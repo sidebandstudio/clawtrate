@@ -19,7 +19,11 @@ import { foldCase } from "./work/reader-find.ts";
 const ALL = "clawtrate-find";
 const CURRENT = "clawtrate-find-current";
 
-type Highlights = { set(name: string, value: unknown): void; delete(name: string): void };
+type Highlights = {
+  get(name: string): Iterable<Range> | undefined;
+  set(name: string, value: unknown): void;
+  delete(name: string): void;
+};
 export const highlights = (): Highlights | null =>
   (globalThis.CSS as unknown as { highlights?: Highlights } | undefined)?.highlights ?? null;
 export const HighlightClass = (

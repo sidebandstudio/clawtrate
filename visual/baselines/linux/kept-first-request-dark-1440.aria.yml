@@ -1,0 +1,68 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Wren's chats" [expanded]
+          - button "Wren"
+          - button "New task with Wren"
+          - list "Wren's tasks":
+            - listitem:
+              - button "Main"
+        - listitem:
+          - button "Otto's chats"
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 6 bots": All 6 bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Wren. Show details.": Wren
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Wren" [level=1]
+    - text: Today 5:40 PM
+    - group "You":
+      - paragraph: Morning. Are you there?
+    - group "Wren":
+      - paragraph: Morning. I'm here and ready to start on your reading list.
+    - status
+  - region "First request":
+    - status: Your first request to Wren wasn't sent.
+    - paragraph: Go through everything I saved this month and sort it by how long it takes to read. Put the three that are worth my weekend at the top, with one sentence each on why. Then list what I can skip, and say so plainly. If two pieces cover the same thing, keep the better one and tell me which you dropped. Leave anything about work for Monday.
+    - button "Ask Wren"
+    - button "Not now"
+  - button "Attach files"
+  - textbox "Message Wren"
+  - button "Send" [disabled]
+  - status
+- status

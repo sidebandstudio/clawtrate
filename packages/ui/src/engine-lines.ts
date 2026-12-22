@@ -2,7 +2,7 @@
 // React and no DOM, so the phone takes them too. A path is given apart, for the code face.
 import type { EngineLine, RunsOnSide } from "@clawtrate/core";
 import { blockedWords } from "./bots/rule-words.ts";
-import { ENGINE_AGENT_NAMES, levelWord } from "./bots/words.ts";
+import { ENGINE_AGENT_NAMES, levelWord, namedSubscription, planInSentence } from "./bots/words.ts";
 
 /** A line's words: `path`, when it has one, goes between `before` and `after`. */
 export type EngineLineWords = { before: string; path: string | null; after: string };
@@ -214,6 +214,22 @@ export function subscriptionLineWords(
 }
 
 /**
+ * A named subscription a bot added, the same on every screen: what the task's bot `bot` did, what
+ * Undo is doing, or that it was removed once the record says so. Its name is the one Settings gives
+ * it ("Your ChatGPT plan · Side"), from the line alone, so it stays once the subscription is gone.
+ */
+export function addedLineWords(
+  line: Extract<EngineLine, { kind: "subscription-added" }>,
+  bot: string,
+  working = false,
+): string {
+  if (line.undone) return `${namedSubscription(line.agent, line.name)} was removed.`;
+  const where = planInSentence(line.agent, line.name);
+  if (working) return `Removing ${where}…`;
+  return `${bot} added ${where}.`;
+}
+
+/**
  * What a line says; `bot` is the task's bot's name, and `botId` its id, which a bot's move needs
  * to say whom it moved (without it, that line has no words here). `working` is a line's own action
  * under way (Undo, on a bot's made line or its own rename). A line with an action gets only its
@@ -274,6 +290,8 @@ export function engineLineWords(
       return botId === undefined
         ? null
         : plain(runsOnLineWords(line, { id: botId, name: bot }, working));
+    case "subscription-added":
+      return plain(addedLineWords(line, bot, working));
     case "subscription-checked":
       return plain(subscriptionLineWords(line, bot));
     case "bot-setting-changed":

@@ -2522,6 +2522,7 @@ export function Shell({
                             ? {
                                 state: setupAsk.state,
                                 ask: () => askSetup(task.key, heldAsk),
+                                drop: () => setSetupAsks((held) => askBecame(held, setupAsk, null)),
                                 refused: setupAsk.refused,
                                 ...(state.connection.engine && setupAsk.job !== undefined
                                   ? { job: setupAsk.job }

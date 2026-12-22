@@ -454,6 +454,11 @@ export const PROJECT: Record<string, Projector> = {
       (line) =>
         line.kind === "runs-on-changed" && line.changeId === text(event.payload, "changeId"),
     ),
+  "subscription.add.undone": (record, event) =>
+    lineUndone(
+      record,
+      (line) => line.kind === "subscription-added" && line.addId === text(event.payload, "addId"),
+    ),
   "checkin.line.undone": (record, event) =>
     lineUndone(
       record,

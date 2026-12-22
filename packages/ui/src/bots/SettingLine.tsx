@@ -1,13 +1,15 @@
 // On the engine, a change a bot made with its Clawtrate tools to what Settings holds, in place in
 // its task, drawn as its own rename is (`OwnRenameLine`): a bot moved to another agent,
-// subscription or model, with Undo that names what it puts back; a subscription it signed in or
-// whose models it read again, which has nothing to undo; a change to its own job, instructions or
-// Ask before changes, with Undo; and a change to how hard it thinks or its fast mode turned off,
-// with Undo. The words are the shared ones (`engine-lines.ts`), the phone's too.
+// subscription or model, with Undo that names what it puts back; a named subscription it added,
+// with Undo while it is unused; a subscription it signed in or whose models it read again, which
+// has nothing to undo; a change to its own job, instructions or Ask before changes, with Undo; and
+// a change to how hard it thinks or its fast mode turned off, with Undo. The words are the shared ones (`engine-lines.ts`), the phone's too.
 import { gatewayStamp, refusedUndoUnfinished, type EngineLine } from "@clawtrate/core";
 import { useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import {
+  addedLineWords,
   runSettingLineWords,
   runsOnLineWords,
   runsOnUndoWords,
@@ -16,6 +18,7 @@ import {
   subscriptionLineWords,
 } from "../engine-lines.ts";
 import {
+  addedLineShows,
   canChangeBots,
   levelGone,
   skillLineShows,
@@ -23,6 +26,9 @@ import {
   UNDO_REFUSED,
   type LineUndo,
 } from "./line-words.ts";
+import { requestProvidersPage } from "./providers-page.ts";
+import { botsOn } from "./runs-on-words.ts";
+import { namedSubscription } from "./words.ts";
 
 /**
  * A bot's move to another model. Undo is offered while the line isn't undone and this connection
@@ -80,6 +86,86 @@ export function RunsOnLine({
           <button type="button" className="button" data-size="sm" onClick={undo}>
             <span>{runsOnUndoWords(line)}</span>
           </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/**
+ * A named subscription a bot added (#4119). Undo, while this connection may change bots, removes
+ * it, until Settings' list says it is signed in, a bot is on it or it is gone; once the record says
+ * so, the line says it was removed, on every device. A refusal is said after the line, and Undo
+ * goes. Beside it, Sign in opens the subscription's page in Settings and starts nothing itself.
+ */
+export function AddedLine({
+  line,
+  bot,
+}: {
+  line: Extract<EngineLine, { kind: "subscription-added" }>;
+  bot: string;
+}) {
+  const state = useClawtrateState();
+  const bridge = useBridge();
+  const [pressed, setPressed] = useState<(LineUndo & { addId: string }) | null>(null);
+  const { accounts } = state;
+  const account = accounts.accounts.find((each) => each.subscription === line.subscriptionId);
+  const shows = addedLineShows(
+    line,
+    pressed?.addId === line.addId ? pressed : null,
+    account,
+    accounts.status === "ready",
+    account === undefined ? 0 : botsOn(account, accounts.bindings).length,
+    canChangeBots(state.connection),
+    state.engineAgents?.find((each) => each.agent === line.agent)?.canSignIn === true,
+  );
+  const undo = () => {
+    const { addId } = line;
+    setPressed({ addId, refused: null });
+    bridge
+      .invoke({ type: "undoSubscriptionAdd", addId, stamp: gatewayStamp(state.connection) })
+      .then(
+        () => setPressed(null),
+        (error: unknown) =>
+          setPressed({ addId, refused: error instanceof Error ? error.message : String(error) }),
+      );
+  };
+  const words = addedLineWords(line, bot, shows.undoing);
+  return (
+    <section
+      className="c-composer-note name-line engine-note"
+      data-tone="neutral"
+      aria-label="Subscription"
+      data-testid="engine-line"
+    >
+      <p className="name-line-words" role="status">
+        {words}
+        {shows.refused !== null && <span>{` ${UNDO_REFUSED} ${shows.refused}`}</span>}
+      </p>
+      {(shows.undo || shows.signIn) && (
+        <div className="name-line-actions">
+          {shows.signIn && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              aria-label={`${FIRST_RUN_WORDS.signIn}: ${namedSubscription(line.agent, line.name)}`}
+              onClick={() => requestProvidersPage(account!.id)}
+            >
+              {FIRST_RUN_WORDS.signIn}
+            </button>
+          )}
+          {shows.undo && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              aria-label={`${UNDO}: ${words}`}
+              onClick={undo}
+            >
+              {UNDO}
+            </button>
+          )}
         </div>
       )}
     </section>

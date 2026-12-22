@@ -52,7 +52,7 @@ import type { LanSetUp } from "./lan/lan.ts";
 import { PORT_TAKEN_EXIT, PortTakenError, startEngine, type Engine } from "./start.ts";
 import { runUpdate, UPDATE_FEED } from "./update.ts";
 import { updateStarter, type StartUpdate } from "./update-calls.ts";
-import { runWorkCommand } from "./work.ts";
+import { defaultWorkHome, runWorkCommand } from "./work.ts";
 import { UPDATE_KEYS } from "./update-keys.ts";
 import { DEFAULT_FEED, ENGINE_FEED, ENGINE_TEAM_ID, ENGINE_VERSION } from "./version.ts";
 import { ENGINE_PROTOCOL } from "./wire/frames.ts";
@@ -245,6 +245,8 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
       // The person's own tunnel program, looked at and changed only when they ask.
       tunnel: tailscaleStarter(real.env),
       lan: realLan(platform),
+      // `work` runs on macOS and Linux.
+      ...(platform !== "win32" && { workHome: defaultWorkHome(personHome) }),
       personHome,
       platform,
       setUp: { start: spawnSetUpProgram, home: personHome },

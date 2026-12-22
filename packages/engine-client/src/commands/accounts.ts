@@ -3,7 +3,8 @@
 // subscription's label is its name, and disconnecting it removes it, its bots moved in the same
 // write when the screen names where; the engine refuses a default one, and one a bot runs on with
 // nowhere named. New bots of an agent start on the subscription the person chose. A folder that
-// moved or changed is confirmed as still the person's.
+// moved or changed is confirmed as still the person's. A named one is added in a folder the engine
+// makes.
 import type { FolderRemoval } from "@clawtrate/core";
 import { renamedMeanwhile } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
@@ -179,5 +180,17 @@ export const ACCOUNT_COMMANDS = {
   async confirmAccountHome(command, { client }) {
     const subscriptionId = subscriptionOf(client, command.profileId);
     await client.command("subscription.home.confirm", { subscriptionId });
+  },
+  // With no home, the engine makes the new subscription's own folder: the id it made is the one
+  // the commit answers with.
+  async addSubscription(command, { client }) {
+    heldTo(client, command.stamp);
+    const { made } = await client.command("subscription.add", {
+      agent: command.agent,
+      name: command.name,
+    });
+    const id = made[0];
+    if (id === undefined) throw new Error("The engine didn't say which subscription it added.");
+    return { profileId: `${command.agent}:${id}` };
   },
 } satisfies Handlers;

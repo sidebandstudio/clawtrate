@@ -41,6 +41,7 @@ import {
   goneVersion,
   heldEdits,
   meetVersions,
+  offeredVersions,
   PAGE_EDIT_WORDS,
   pageFiles,
   pickPart,
@@ -50,6 +51,7 @@ import {
   startVersion,
   useEditsTick,
   versionFailed,
+  versionLate,
   versionsOf,
   versionStarted,
   writeDraft,
@@ -122,18 +124,22 @@ export const interactivePage = (file: ChatFile) =>
 // bytes into srcdoc. Source goes through postMessage to its private worker. `result` names the
 // result whose values the page starts with and keeps (page-values.ts); without it, it keeps none.
 // A version drawn in place of another starts, until it has values of its own, with `start`. While
-// `marking`, the person's pointer and keys go to marking, not to the page (`onMark`).
+// `marking`, the person's pointer and keys go to marking, not to the page (`onMark`). One `away`
+// goes on starting under the version drawn in its place, where nothing reaches it, and says how
+// tall it is once it is drawn.
 export function PageSurface({
   source,
   title,
   result,
   start,
   marking = false,
+  away = false,
   pins,
   onClose,
   onHeight,
   onMark,
   onStarted,
+  onLate,
   onFailed,
 }: {
   source: string;
@@ -141,12 +147,15 @@ export function PageSurface({
   result?: string;
   start?: PageValues;
   marking?: boolean;
+  away?: boolean;
   pins?: readonly Pin[];
   onClose: () => void;
   onHeight: (height: number) => void;
   onMark?: (report: MarkReport) => void;
   /** The page started. */
   onStarted?: () => void;
+  /** The page hasn't started in its time. It goes on starting. */
+  onLate?: () => void;
   /** The page stopped before it started. The height of the version drawn in its place, if any. */
   onFailed?: () => number | undefined;
 }) {
@@ -155,6 +164,14 @@ export function PageSurface({
   // Not drawn in its time. It may only be slow (#4288): it goes on starting under the note, which
   // goes once it draws.
   const [slow, setSlow] = useState(false);
+  const tall = useRef<number | null>(null);
+  const sized = useEffectEvent((height: number) => {
+    tall.current = height;
+    if (!away) onHeight(height);
+  });
+  useEffect(() => {
+    if (!away && tall.current !== null) onHeight(tall.current);
+  }, [away, onHeight]);
   const [runtime, setRuntime] = useState<PageRuntime | null>(() => cachedRuntime);
   // Each Try again: a runtime that didn't load is loaded again, and the frame starts afresh.
   const [attempt, setAttempt] = useState(0);
@@ -173,6 +190,7 @@ export function PageSurface({
   );
   const mark = useEffectEvent((report: MarkReport) => onMark?.(report));
   const startedNow = useEffectEvent(() => onStarted?.());
+  const late = useEffectEvent(() => onLate?.());
   const failed = useEffectEvent(() => onFailed?.());
   const marks = useRef({ marking, pins: pins ?? [] });
   marks.current = { marking, pins: pins ?? [] };
@@ -236,7 +254,10 @@ export function PageSurface({
     }
     // Whether the page itself has started: an error before then is one it never started with.
     let up = false;
-    const timeout = setTimeout(() => setSlow(true), 10000);
+    const timeout = setTimeout(() => {
+      setSlow(true);
+      late();
+    }, 10000);
     function receive(event: MessageEvent) {
       const data = event.data;
       if (!frame?.contentWindow || event.source !== frame.contentWindow || !data?.clawtratePage)
@@ -292,12 +313,12 @@ export function PageSurface({
         if (result !== undefined) pageStopped(result, true);
         // With another version drawn in its place, what is under the page stays where it is: a
         // press on Apply lands on it.
-        onHeight((up ? undefined : failed()) ?? 96);
+        sized((up ? undefined : failed()) ?? 96);
         setError("This page stopped working.");
       } else if (Number.isFinite(data.height)) {
         clearTimeout(timeout);
         setSlow(false);
-        onHeight(Math.min(16000, Math.max(80, Math.ceil(data.height))));
+        sized(Math.min(16000, Math.max(80, Math.ceil(data.height))));
       }
     }
     const theme = new MutationObserver(() => {
@@ -315,7 +336,7 @@ export function PageSurface({
       scheme.removeEventListener("change", update);
       window.removeEventListener("message", receive);
     };
-  }, [source, result, onHeight, error, runtime, attempt]);
+  }, [source, result, error, runtime, attempt]);
   const note = (words: string) => (
     <p className="handed-note" role="status">
       {words}{" "}
@@ -339,12 +360,13 @@ export function PageSurface({
       <iframe
         key={attempt}
         ref={element}
+        inert={slow || away}
         sandbox="allow-scripts"
         referrerPolicy="no-referrer"
         title={title}
         srcDoc={runtime.frame}
       />
-      {slow && note("This page hasn’t started yet.")}
+      {slow && !away && note("This page hasn’t started yet.")}
     </>
   );
 }
@@ -377,7 +399,8 @@ export function InteractivePage(props: { taskKey: string; file: ChatFile } & Pag
   if (id !== null && first !== id)
     return versionStarted(id) ? <RevisedHere first={first!} title={titleOf(file)} /> : null;
   const versions = id === null ? [] : versionsOf(files, id);
-  const offered = versions.filter((each) => !versionFailed(each.artifactId!));
+  const ids = offeredVersions(versions.map((each) => each.artifactId!));
+  const offered = versions.filter((each) => ids.includes(each.artifactId!));
   return (
     <PageSheet
       {...props}
@@ -432,11 +455,15 @@ const NONE: readonly string[] = [];
 
 type Drawable = { file: ChatFile; text: string };
 const didNotStart = ({ file }: Drawable) => versionFailed(file.artifactId ?? "");
-/** A version drawn, and the one it took the place of, with the height that one had. */
+/**
+ * A version drawn, the last that worked before it, with the height that one had, and a revision
+ * past its time to start, still starting under it.
+ */
 type Drawn = Drawable & {
   begun?: PageValues;
   start?: PageValues;
   before?: Drawable & { height: number };
+  late?: Drawn;
 };
 /** The version to draw again once `drawn` didn't start. One that didn't start either is none. */
 const wayBack = (drawn: Drawn) =>
@@ -492,8 +519,9 @@ function PageSheet({
   // didn't start may have written over its own: whatever takes its place begins as it did.
   // One drawn first, made while the page was away, begins with those of the nearest version before
   // it that has any (`drawFirst`). `start` is those values until this version starts or is
-  // restarted. `before` is the version it took the place of, kept with its text: if this one
-  // doesn't start, that one is drawn again without being read again.
+  // restarted. `before` is the last version that started before it, kept with its text: if this
+  // one doesn't start, that one is drawn again without being read again. One that only hasn't
+  // started in its time goes on starting under it (`late`), and takes its place if it starts.
   const [drawn, setDrawn] = useState<Drawn | null>(() =>
     read.status === "shown" ? drawFirst({ file, text: read.text }) : null,
   );
@@ -524,10 +552,17 @@ function PageSheet({
     if (!old) setDrawn(drawFirst(ready));
     else if (old === ready.file.artifactId) setDrawn({ ...drawn, ...ready });
     else {
-      const failed = didNotStart(drawn);
-      const begun = failed ? drawn.begun : pageValues(pageResult(taskKey, old));
-      const before = failed ? drawn.before : { file: drawn.file, text: drawn.text, height };
-      setDrawn({ ...ready, ...(begun && { begun, start: begun }), ...(before && { before }) });
+      const begun = didNotStart(drawn) ? drawn.begun : pageValues(pageResult(taskKey, old));
+      const before = versionStarted(old)
+        ? { file: drawn.file, text: drawn.text, height }
+        : drawn.before;
+      const late = versionLate(old) ? drawn : undefined;
+      setDrawn({
+        ...ready,
+        ...(begun && { begun, start: begun }),
+        ...(before && { before }),
+        ...(late && { late }),
+      });
     }
   }
   // Once a version has started, or is restarted, those before it let go of their values: drawn
@@ -546,6 +581,7 @@ function PageSheet({
       return rest;
     });
   const shownFile = drawn?.file ?? file;
+  const under = drawn?.late;
   const title = titleOf(shownFile);
   const version = shownFile.artifactId;
   const result = version === null ? undefined : pageResult(taskKey, version);
@@ -609,7 +645,7 @@ function PageSheet({
       ? PAGE_EDIT_WORDS.applied(outcome.count)
       : outcome
         ? PAGE_EDIT_WORDS.noPage
-        : latest !== null && versionFailed(latest) && version !== null && !versionFailed(version)
+        : latest !== null && versionFailed(latest) && version !== null && versionStarted(version)
           ? PAGE_EDIT_WORDS.notStarted
           : null;
   // The conversation must keep its keyboard shortcuts when this is inline.
@@ -733,6 +769,37 @@ function PageSheet({
                 <div className="interactive-content" style={{ height }}>
                   {live && drawn !== null ? (
                     <>
+                      {/* First, so the version drawn is over it and it stays as it is once it
+                          takes that one's place. */}
+                      {under && (
+                        <PageSurface
+                          key={`${under.file.artifactId}:${revision}`}
+                          away
+                          title={titleOf(under.file)}
+                          source={under.text}
+                          result={resultOf(under.file)}
+                          onClose={() => {}}
+                          onHeight={setHeight}
+                          onStarted={() => {
+                            forgetPageValues(resultOf(drawn.file));
+                            letGoBefore(version);
+                            startVersion(under.file.artifactId!);
+                            setDrawn((now) => {
+                              if (!now?.late) return now;
+                              const { start: _used, ...rest } = now.late;
+                              return rest;
+                            });
+                          }}
+                          onFailed={() => {
+                            failVersion(under.file.artifactId!);
+                            return void setDrawn((now) => {
+                              if (!now?.late) return now;
+                              const { late: _given, ...rest } = now;
+                              return rest;
+                            });
+                          }}
+                        />
+                      )}
                       <PageSurface
                         key={`${version}:${revision}`}
                         title={title}
@@ -772,6 +839,9 @@ function PageSheet({
                           seedUsed();
                           letGoBefore(version);
                           if (version !== null) startVersion(version);
+                        }}
+                        onLate={() => {
+                          if (version !== null && version !== first) failVersion(version, true);
                         }}
                         onFailed={() => {
                           if (version !== null && version !== first) failVersion(version);

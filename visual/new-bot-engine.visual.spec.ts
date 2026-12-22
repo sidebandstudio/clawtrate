@@ -225,6 +225,35 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`new-bot-engine-dark-${size.name}.png`);
     });
 
+    test("#4119: a long subscription name wraps whole on New bot's Runs on step", async ({
+      page,
+    }) => {
+      const choices = await accountStep(page);
+      const long = "Side project for the spring catalogue and the shop";
+      await page.evaluate((long) => {
+        (
+          window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          }
+        ).clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "codex:work" ? { ...each, label: long, title: long } : each,
+            ),
+          },
+        }));
+      }, long);
+      const title = choices
+        .locator('[data-value="codex:work"] .b-choice-title')
+        .filter({ hasText: long });
+      await expect(title).toHaveText(`Your ChatGPT plan · ${long}`);
+      // Whole: nothing of it is cut off at its end.
+      expect(await title.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true);
+      await picture(page, `new-bot-engine-long-name-dark-${size.name}.png`);
+    });
+
     test("New bot's Runs on step on an agent that lists its models: model and effort", async ({
       page,
     }) => {

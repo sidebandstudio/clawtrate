@@ -33,6 +33,7 @@ import { RETRY_COMMANDS } from "./commands/retry.ts";
 import { LINK_COMMANDS } from "./commands/links.ts";
 import { MENU_COMMANDS } from "./commands/menus.ts";
 import { MODEL_COMMANDS } from "./commands/models.ts";
+import { MOVE_COMMANDS } from "./commands/move-bots.ts";
 import { ROUTINE_COMMANDS } from "./commands/routines.ts";
 import { TASK_LIST_COMMANDS } from "./commands/task-list.ts";
 import { TASK_COMMANDS } from "./commands/tasks.ts";
@@ -124,6 +125,7 @@ export const ANSWERED: Handlers = {
   ...CALL_COMMANDS,
   ...HELP_COMMANDS,
   ...CONNECTION_COMMANDS,
+  ...MOVE_COMMANDS,
 };
 
 export function createEngineSession(

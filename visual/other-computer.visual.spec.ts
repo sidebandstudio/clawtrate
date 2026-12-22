@@ -109,6 +109,39 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `other-computer-sheet-dark-${size.name}.png`);
     });
 
+    test("#4446: only the setup code's sheet shows while it is open; closing it brings Add a computer back as it was", async ({
+      page,
+    }) => {
+      await open(page);
+      const settings = await computer(page);
+      await settings.getByRole("button", { name: /^Add a computer/ }).click();
+      const add = page.getByTestId("add-machine");
+      await add.getByRole("textbox").fill("homelab");
+      const way = add.getByRole("button", { name: /^Have a setup code/ });
+      const place = await add.boundingBox();
+      const code = page.getByTestId("other-computer");
+      const closes = [
+        () => page.keyboard.press("Escape"),
+        () => code.getByRole("button", { name: "Close" }).click(),
+      ];
+      for (const close of closes) {
+        await way.click();
+        await expect(code.getByRole("textbox", { name: "Setup code" })).toBeFocused();
+        await expect(add).toBeHidden();
+        await expect(page.getByRole("dialog", { name: "Add a computer" })).toHaveCount(0);
+        // One scrim, not two: the window behind is as dim as it was.
+        expect(
+          await add.evaluate((sheet) => getComputedStyle(sheet, "::backdrop").visibility),
+        ).toBe("hidden");
+        await close();
+        await expect(code).toHaveCount(0);
+        await expect(add).toBeVisible();
+        await expect(add.getByRole("textbox")).toHaveValue("homelab");
+        await expect(way).toBeFocused();
+        expect(await add.boundingBox()).toEqual(place);
+      }
+    });
+
     test("#4364: a pasted code for a newer Clawtrate says to update", async ({ page }) => {
       await open(page);
       await pasteSheet(page);

@@ -10,6 +10,12 @@ import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
 import type { LanState, PhoneJoined } from "./phone-wifi.ts";
 import {
+  MAX_MOVE_REASON_CHARS,
+  MOVE_BOTS_MAX,
+  type EngineMove,
+  type EngineWork,
+} from "./move-bots.ts";
+import {
   MAX_KEPT_MACHINES,
   MAX_MACHINE_RESULTS_CHARS,
   type KeptMachineEntry,
@@ -1082,6 +1088,14 @@ const engineLine = union<EngineLine, "kind">("kind")({
     to: runsOnSide,
     undone: FLAG,
   }),
+  "subscription-added": object<Extract<EngineLine, { kind: "subscription-added" }>>()({
+    kind: ENUM,
+    subscriptionId: ID,
+    addId: ID,
+    agent: ENUM,
+    name: LINE_NAME,
+    undone: FLAG,
+  }),
   "subscription-checked": object<Extract<EngineLine, { kind: "subscription-checked" }>>()({
     kind: ENUM,
     check: ENUM,
@@ -1632,6 +1646,7 @@ const task = flagged<Task>()({
       paths: list(4, text(MAX_ASKING_CALL_CHARS)),
       tool: text(MAX_ASKING_CALL_CHARS),
     }),
+    ownerOnly: FLAG,
   }),
   // The engine lists at most 16 and leaves the list out past it. Each id is told apart by the same
   // digest as `asking.requestId`.
@@ -1903,6 +1918,7 @@ const account = object<GatewayAccount>()({
   out: object<NonNullable<GatewayAccount["out"]>>()({ until: NUMBER }),
   ownSignIn: ENUM,
   ownSignedOutBecause: ENUM,
+  neverSignedIn: FLAG,
   ownSigningIn: FLAG,
   ownLastSignIn: ENUM,
   ownLastSignInId: ID,
@@ -2424,6 +2440,17 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     bots: object<EngineImport["bots"]>()({ done: NUMBER, total: NUMBER }),
     chats: object<EngineImport["chats"]>()({ done: NUMBER, total: NUMBER }),
     messages: object<EngineImport["messages"]>()({ done: NUMBER }),
+  }),
+  engineWork: object<EngineWork>()({
+    joined: FLAG,
+    move: object<EngineMove>()({
+      id: ID,
+      bots: list(MOVE_BOTS_MAX, object<EngineMove["bots"][number]>()({ id: ID, name: NAME })),
+      moved: NUMBER,
+      state: ENUM,
+      waitsForAllow: FLAG,
+      reason: text(MAX_MOVE_REASON_CHARS),
+    }),
   }),
   engineUpdate: union<EngineUpdateState, "phase">("phase")({
     checking: object<Extract<EngineUpdateState, { phase: "checking" }>>()({ phase: ENUM }),

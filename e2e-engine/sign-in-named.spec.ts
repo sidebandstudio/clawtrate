@@ -67,9 +67,9 @@ test("#4119: Settings signs in a named subscription from its page, on its own fo
       .getByRole("button", { name: /^Subscriptions/ })
       .first()
       .click();
-    // Signed out, amber, with its Sign in on the list: it opens its page.
+    // Never signed in, with its Sign in on the list: it opens its page.
     const row = settings.locator(`li:has([data-account="codex:${id}"])`);
-    await expect(row).toContainText("Signed out");
+    await expect(row).toContainText("Not signed in yet.");
     await row.locator('[data-bs="sign-in"]').click();
     await expect(settings.locator("#b-section-title")).toHaveText(/^Your ChatGPT plan\s·\sWork$/);
     const card = settings.getByTestId("subscription-sign-in");

@@ -13,6 +13,7 @@ import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
 import type { Live } from "./turns/live.ts";
+import type { KeptWork } from "./keep-work.ts";
 import type { OwnerMarks } from "./turns/owner-marks.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
 import { answerForKinds, listsByKind, shellForKinds } from "./kinds-view.ts";
@@ -173,6 +174,8 @@ export interface EngineServerOptions {
    * it, and `sharing.off` turns it off.
    */
   lan?: Pick<Lan, "attach" | "hosts" | "shown" | "shell" | "subscribe" | "off">;
+  /** Whether this computer joined another engine, and its move there, sent in the shell. */
+  ownWork?: Pick<KeptWork, "shell" | "subscribe">;
   /** A device session has been made or has ended. */
   sessionsChanged?: () => void;
   /**
@@ -360,7 +363,7 @@ export function checkOwnerSecret(secret: unknown): void {
 export async function startEngineServer(options: EngineServerOptions): Promise<EngineServer> {
   const { record, ownerSecret, host = "127.0.0.1", port = 0 } = options;
   const { allowedOrigins = [], readers = {}, callers = {}, clock = SYSTEM_CLOCK, live } = options;
-  const { tools, programs, tunnel, lan, sessionsChanged, push, machines } = options;
+  const { tools, programs, tunnel, lan, ownWork, sessionsChanged, push, machines } = options;
   const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   checkOwnerSecret(ownerSecret);
@@ -494,6 +497,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(managing && { machines: shellMachines(connection.kinds) }),
         ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
         ...(lan === undefined ? {} : { lan: lan.shell(seesLan(connection)) }),
+        ...(ownWork && { work: ownWork.shell() }),
       },
       connection.kinds,
     );
@@ -1669,6 +1673,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const unsubscribePrograms = programs?.subscribe(queueShell);
   const unsubscribeTunnel = tunnel?.subscribe(queueShell);
   const unsubscribeLan = lan?.subscribe(queueShell);
+  const unsubscribeWork = ownWork?.subscribe(queueShell);
 
   const shutDown = async (): Promise<void> => {
     unsubscribe();
@@ -1680,6 +1685,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     unsubscribePrograms?.();
     unsubscribeTunnel?.();
     unsubscribeLan?.();
+    unsubscribeWork?.();
     devices.close();
     const stopped = new Promise<void>((resolve) => http.close(() => resolve()));
     http.closeAllConnections();
