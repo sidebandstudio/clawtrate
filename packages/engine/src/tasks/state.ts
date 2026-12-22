@@ -421,7 +421,7 @@ function withFold(db: DatabaseSync): DatabaseSync {
 }
 
 /** The most of `text` whose JSON, without its quotes, takes at most `max` bytes: whole characters. */
-function cutForWire(text: string, max: number): string {
+export function cutForWire(text: string, max: number): string {
   let bytes = 0;
   let end = 0;
   for (const char of text) {

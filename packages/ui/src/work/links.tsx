@@ -3,6 +3,7 @@
 // `<StepFileLinks callId=… />`, and the Work pane uses `showInChat`.
 
 import { createContext, useContext } from "react";
+import type { ExchangeRequest } from "../cards/exchange.ts";
 import { readView, viewKeys, writeView } from "../actions/view-state.ts";
 import type { ArtifactRequest } from "./ArtifactReader.tsx";
 
@@ -27,6 +28,8 @@ export type WorkLinks = {
   goBack(): void;
   /** A file a bot handed over, opened in the pane (section 13). */
   openArtifact?(request: Omit<ArtifactRequest, "nonce" | "openedOn">): void;
+  /** Every message between the open task's bot and another, in the pane's place (#4326). */
+  openExchange?(request: ExchangeRequest): void;
 };
 
 export const WorkLinksContext = createContext<WorkLinks | null>(null);
