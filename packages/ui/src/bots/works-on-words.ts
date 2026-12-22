@@ -1,7 +1,12 @@
 // On the engine, where a bot works: this engine's own machine, or a machine that works for it. Its
 // Works on row, the sheet that moves it, and what its chats say while that machine is away.
 
-import type { Bot, ConnectionState, WorkMachine } from "@clawtrate/core";
+import {
+  MAX_WORK_MACHINES,
+  type Bot,
+  type ConnectionState,
+  type WorkMachine,
+} from "@clawtrate/core";
 import { clockTime, computerLabel, daysAgo, stampTime } from "../format.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { ENGINE_AGENT_NAMES } from "./words.ts";
@@ -32,6 +37,7 @@ export const WORKS_ON_WORDS = {
     `${bot} needs a subscription on ${machine} before it can work there`,
   choose: "Choose…",
   waitingFor: (machine: string) => `Waiting for ${machine}`,
+  removed: "That computer was removed. Choose where this bot works.",
   waiting: "Waiting",
 } as const;
 
@@ -50,6 +56,20 @@ export function awayMachine(
 ): WorkMachine | undefined {
   const found = id === undefined ? undefined : machines?.find((each) => each.id === id);
   return found?.connected === false ? found : undefined;
+}
+
+export function waitingComputer(
+  machines: readonly WorkMachine[] | undefined,
+  id: string | undefined,
+) {
+  if (!machines || id === undefined) return undefined;
+  const machine = machines.find((each) => each.id === id);
+  if (machine?.connected === false)
+    return { label: WORKS_ON_WORDS.waitingFor(machine.name), removed: false };
+  // A full list may have been cut short by the client.
+  if (!machine && machines.length < MAX_WORK_MACHINES)
+    return { label: WORKS_ON_WORDS.removed, removed: true };
+  return undefined;
 }
 
 /** The computer a bot works on, as the Computer tab's first row says it on every device. */

@@ -46,7 +46,7 @@ import {
   type ReactNode,
 } from "react";
 import { useBridge, useClawtrateSelector } from "./bridge.tsx";
-import { awayMachine, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
+import { waitingComputer } from "./bots/works-on-words.ts";
 import { answersOf, typedDraft } from "./cards/question-draft.ts";
 import { pressQuestion } from "./cards/question-press.ts";
 import { shownStamp } from "./stamp.ts";
@@ -570,7 +570,6 @@ export function Composer({
   canAnswer: boolean;
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
-  const workMachines = useClawtrateSelector((state) => state.workMachines);
   const bridge = useBridge();
   const holdingId = useId();
   const missingId = useId();
@@ -2121,7 +2120,6 @@ export function Composer({
       <ShelfRow
         key={message.id}
         message={message}
-        waitsFor={awayMachine(workMachines, message.waitsFor)?.name}
         taskKey={taskKey}
         stopping={view.stopping}
         asking={asking}
@@ -2853,7 +2851,6 @@ function isLive(run: Run): boolean {
  */
 export function ShelfRow({
   message,
-  waitsFor,
   taskKey,
   stopping,
   asking,
@@ -2865,8 +2862,6 @@ export function ShelfRow({
   offline = false,
 }: {
   message: OutgoingMessage;
-  /** On the engine, the machine it waits for, while that one isn't connected. */
-  waitsFor?: string | undefined;
   taskKey: string;
   stopping: boolean;
   asking: boolean;
@@ -2889,6 +2884,7 @@ export function ShelfRow({
   onNotice: (notice: Omit<Notice, "id">) => void;
 }) {
   const bridge = useBridge();
+  const machines = useClawtrateSelector((state) => state.workMachines);
   const writes = (type: string) => type !== "deleteMessage";
   const send = (type: "retryMessage" | "deleteMessage" | "cancelQueued" | "sendQueuedNow") => {
     if (offline && writes(type)) return;
@@ -2968,15 +2964,14 @@ export function ShelfRow({
   const held = message.status === "held";
   // Until the engine's row arrives, Edit and Cancel would name a local id it has never seen.
   const going = message.onItsWay === true;
+  const wait = waitingComputer(machines, message.waitsFor);
   const label = going
     ? message.unanswered
       ? "Send unconfirmed"
       : "Sending"
     : held
       ? "Held until you answer"
-      : waitsFor !== undefined
-        ? WORKS_ON_WORDS.waitingFor(waitsFor)
-        : "Sends when it's done";
+      : (wait?.label ?? "Sends when it's done");
   const edit = (
     <button
       type="button"
@@ -3010,13 +3005,13 @@ export function ShelfRow({
     <div className="shelf-row" data-kind={message.status} data-testid="shelf-row">
       <span className="glyph" data-state="queued" aria-hidden="true" />
       <span className="shelf-text">
-        <b>{label}</b>{" "}
+        <b data-wrap={wait?.removed ? "" : undefined}>{label}</b>{" "}
         <span>
           {message.quotes?.map((q) => q.comment || q.text).join(" ")} {message.text}
         </span>
       </span>
       {!going && (engine ? !message.replyToId : held) && edit}
-      {!held && !stopping && !asking && steers && (
+      {!held && !stopping && !asking && steers && !wait?.removed && (
         <button
           type="button"
           className="button"

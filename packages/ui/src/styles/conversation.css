@@ -1257,7 +1257,8 @@ button.status-line[data-tool]:hover > .status-meter {
 }
 
 /* A notice that must be read in full wraps too, and a long name breaks inside its column. */
-.shelf-row[data-wrap] .shelf-text {
+.shelf-row[data-wrap] .shelf-text,
+.shelf-text b[data-wrap] {
   white-space: normal;
   line-height: 1.45;
   overflow-wrap: anywhere;
