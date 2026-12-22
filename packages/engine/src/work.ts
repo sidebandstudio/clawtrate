@@ -316,12 +316,14 @@ function outward(event: AgentEvent, folders: readonly (string | undefined)[]): A
     }
     return path;
   };
-  let { detail } = event;
+  // What it read is this computer's, and the home reads nothing of it.
+  const { reads: _reads, ...rest } = event;
+  let { detail } = rest;
   for (const folder of folders) {
     if (folder !== undefined && detail !== undefined) detail = detail.replaceAll(folder, ".");
   }
   return {
-    ...event,
+    ...rest,
     ...(detail !== undefined && { detail }),
     ...(event.changes && {
       changes: event.changes.map((change) => ({ ...change, path: named(change.path) })),

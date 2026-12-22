@@ -1473,6 +1473,12 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE check_ins ADD COLUMN allowed TEXT CHECK (allowed IN ('owner', 'manage', 'operate'));
     `,
   },
+  {
+    // The files a person gave the bot that an item read (#3867), as a JSON list of
+    // `ReferenceRead`; NULL for an item that read none, or one kept before.
+    version: 86,
+    sql: `ALTER TABLE items ADD COLUMN files_read_json TEXT;`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

@@ -1291,6 +1291,33 @@ export interface WorkItem {
    * `remember` does for an item the file already holds. Nothing of it is the call's to undo.
    */
   existed?: true;
+  /**
+   * On an item that completed: the files the person gave the bot that it read, where its agent's
+   * program said it read them and each was still what they gave. None where the program said nothing
+   * of it, on an item kept before the engine kept them, or for a bot on another machine.
+   */
+  filesRead?: ReferenceRead[];
+}
+
+/**
+ * A file the person gave the bot (`BotReferences.files`), as it was when it was read: by its name
+ * and when it was given, so one given since under that name is told apart.
+ */
+export interface ReferenceRead {
+  name: string;
+  addedAt: number;
+}
+
+/**
+ * What `bot.references.check` answers of each file asked about that the person gave and hasn't
+ * taken back: when they gave it, and how it stands now. `here`: as they gave it. `gone`: no file of
+ * that name is there. `changed`: what is there isn't what they gave. `unread`: it can't be read, so
+ * the engine can't tell.
+ */
+export interface ReferenceNow {
+  name: string;
+  addedAt: number;
+  now: "here" | "gone" | "changed" | "unread";
 }
 
 /**

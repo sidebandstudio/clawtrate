@@ -126,6 +126,10 @@ export {
   type MemoryItems,
   type MemoryUnread,
   type BotReferences,
+  type FileReadState,
+  fileReadState,
+  type ReferenceNow,
+  type ReferenceRead,
   type ReferenceOrigin,
 } from "./memory.ts";
 export * from "./start-tasks.ts";

@@ -182,6 +182,7 @@ import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from 
 import { SentFiles } from "./SentFiles.tsx";
 import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { ReplyFiles } from "./ReplyFiles.tsx";
+import { AnswerFiles } from "./AnswerFiles.tsx";
 import { CitedOpen } from "./CitedOpen.tsx";
 import { citedPlace } from "./work/cited-place.ts";
 import type { Handed } from "./work/reader-steps.ts";
@@ -1226,11 +1227,12 @@ const TranscriptView = memo(function TranscriptView({
     // window of drawn rows, or a section, never begins inside a call and leaves its row out.
     const callStarts = new Map<string, number>();
     // An answer that names a row or a page of the file its question quoted offers to open it there
-    // (#3880), whatever is shown of the work: once its run has ended, under its last message.
-    const ended = new Set(
+    // (#3880), whatever is shown of the work: once its run has ended, under its last message. So
+    // does the line of the files the person gave the bot that its run read (#3867).
+    const ended = new Map(
       transcript.runs
         .filter((run) => run.state === "completed" && run.textComplete && !run.error)
-        .map((run) => run.id),
+        .map((run) => [run.id, run]),
     );
     const answers = new Map<string, string>();
     for (const item of items)
@@ -1369,20 +1371,26 @@ const TranscriptView = memo(function TranscriptView({
           )}
         </CardSlot>,
       );
-      const cited =
+      const answered =
         item.runId &&
-        ended.has(item.runId) &&
         answers.get(item.runId) === item.id &&
         !live.echoes.has(item.id) &&
         !live.incomplete.has(item.id)
-          ? citedPlace(
-              itemText(item),
-              question?.text ?? null,
-              question?.before ?? [],
-              handed.map((each) => each.file.name),
-              !hasMore,
-            )
-          : null;
+          ? ended.get(item.runId)
+          : undefined;
+      if (answered?.filesRead?.length)
+        rows.push(
+          <AnswerFiles key={`read-${item.id}`} botId={bot.id} files={answered.filesRead} />,
+        );
+      const cited = answered
+        ? citedPlace(
+            itemText(item),
+            question?.text ?? null,
+            question?.before ?? [],
+            handed.map((each) => each.file.name),
+            !hasMore,
+          )
+        : null;
       if (cited)
         rows.push(
           <CitedOpen key={`cited-${item.id}`} taskKey={task.key} cited={cited} held={held} />,

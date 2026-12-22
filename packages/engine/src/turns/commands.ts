@@ -1711,7 +1711,7 @@ const RUNNER: Record<string, Decider> = {
     const { itemId, kind, status, title, detail, input, inputCut, startedTaskId } = command.payload;
     // A call of the engine's own tool, as the runner proved it: the tool's name, and the record's
     // title it gave, cut to the limit.
-    const { engineTool, engineTitle, engineExisted, engineRefused } = command.payload;
+    const { engineTool, engineTitle, engineExisted, engineRefused, filesRead } = command.payload;
     const engine =
       typeof engineTool === "string" && ENGINE_TOOL_NAME.test(engineTool)
         ? {
@@ -1762,6 +1762,7 @@ const RUNNER: Record<string, Decider> = {
       ...started,
       ...asked,
       ...engine,
+      ...(filesRead === undefined ? {} : { filesRead }),
     };
     const item: NewEvent = { kind: "item.changed", taskId: turn.taskId, payload };
     // The rest of a completed item's changes go to its task's list in events of the same size.

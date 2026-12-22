@@ -926,7 +926,7 @@ describe("migration 38", () => {
     onTestFinished(() => after.close());
     expect(after.prepare("SELECT * FROM items").all()).toEqual(
       // And from 52, no item from before is a call of the engine's own; from 62, none found its
-      // item already there.
+      // item already there; from 86, none says which given files it read.
       before.map((row) => ({
         ...row,
         started_at: null,
@@ -935,6 +935,7 @@ describe("migration 38", () => {
         engine_tool: null,
         engine_title: null,
         engine_existed: null,
+        files_read_json: null,
       })),
     );
   });
