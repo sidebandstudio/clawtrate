@@ -7,6 +7,7 @@ import {
   megabytes,
   type BotExportRead,
   type BotFile,
+  type BotFileGiven,
   type ConnectionState,
   type ExportFile,
   type GatewayAccount,
@@ -111,8 +112,13 @@ export function exportFileLine(name: InstructionName, file: ExportFile, engine =
 }
 
 /** The values the file is made of, as shown: a change in any of them is a change to review. */
-export const shownBytesKey = (read: BotExportRead, chosen: string[]) =>
+export const shownBytesKey = (
+  read: BotExportRead,
+  chosen: string[],
+  given: readonly BotFileGiven[] = [],
+) =>
   JSON.stringify([
+    given,
     read.name,
     read.label,
     read.picture?.kind === "inline" ? read.picture.url : null,
@@ -207,8 +213,11 @@ export const reviewTitle = (name: string) => `Add ${name}?`;
 export function reviewLine(file: BotFile, fileName: string): string {
   return `${file.label ? `Label: ${file.label} · ` : ""}${fileName}.${file.writtenBy ? ` The file says it was written by ${file.writtenBy}.` : ""}`;
 }
-export const REVIEW_NOTE =
-  "These files will become instructions the new bot may follow when it runs. Read them first: Clawtrate shows them and doesn't run them, and nothing is created until Add Bot.";
+const reviewNote = (texts: string) =>
+  `${texts} will become instructions the new bot may follow when it runs. Read them first: Clawtrate shows them and doesn't run them, and nothing is created until Add Bot.`;
+export const REVIEW_NOTE = reviewNote("How it works and Personality");
+/** On the engine what a bot is for is its Personality, from the file or typed in the review. */
+export const ENGINE_REVIEW_NOTE = reviewNote("What it's for and How it works");
 
 const lines = (text: string) => {
   const count = text === "" ? 0 : text.replace(/\n$/, "").split("\n").length;
