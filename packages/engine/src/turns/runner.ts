@@ -1954,9 +1954,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const told = (note?.unlinked ?? []).map(({ messageId, taskId }) => ({ messageId, taskId }));
       // Replies that came back after a wait ended, with no turn of their own: an ordinary turn
       // gives them, and they count as given from then on.
-      const late = command
-        ? []
-        : record.view((state) => state.lateReplies(task.id, message.ordinal));
+      const late = command ? [] : record.view((state) => state.lateReplies(turn.id));
       const replies = late.map((each) => each.id);
       // The attempt is `sending` in this commit, flushed before the input goes: a restart from
       // here on never gives it again.

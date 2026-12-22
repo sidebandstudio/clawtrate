@@ -19,6 +19,7 @@ import {
 } from "../turns/commands.ts";
 import type {
   Decider,
+  Handoff,
   Message,
   NewEvent,
   Payload,
@@ -35,6 +36,10 @@ import { isClosedTo } from "../bots/bot.ts";
 import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
 import { retriedTurns } from "./tool.ts";
 import { copyFiles, type NamedFile } from "./put.ts";
+
+/** The reply of a handoff's first turn as it came back to the task that asked, once it has. */
+export const cameBack = (state: StateView, handoff: Handoff): Message | undefined =>
+  state.messages(handoff.sourceTaskId).find((message) => message.fromTask === handoff.taskId);
 
 /**
  * The files a handoff carries: those of the request its turn answers, then those of each steer of
@@ -396,6 +401,31 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
   },
 
   /**
+   * A retry's `message_bot` call gives the reply to a request an earlier attempt made and stopped
+   * waiting for: one still to come is the call's alone, as the first call's was, until its own
+   * wait ends (`handoff.late`); one that came back already, and was given to no turn, is given.
+   */
+  "handoff.take"(state, command) {
+    const taskId = typeof command.payload.taskId === "string" ? command.payload.taskId : "";
+    const handoff = state.handoffOf(taskId);
+    if (handoff?.tool !== "message_bot") return NONE;
+    const { sourceTaskId, replyLate } = handoff;
+    const back = cameBack(state, handoff);
+    if (back !== undefined) {
+      if (state.given(back.id) || state.turnOfMessage(back.id) !== undefined) return NONE;
+      const payload = { messageId: back.id };
+      return {
+        events: [{ kind: "message.handed", taskId: sourceTaskId, payload }],
+        effects: [],
+      };
+    }
+    const status = handoff.turnId === null ? undefined : state.turn(handoff.turnId)?.status;
+    if (!replyLate || (status !== "queued" && status !== "running")) return NONE;
+    const payload = { taskId, late: false };
+    return { events: [{ kind: "handoff.late", taskId: sourceTaskId, payload }], effects: [] };
+  },
+
+  /**
    * A new task of a ready bot with its first message, which starts a turn, all in one commit. The
    * task keeps which bot and task started it and is one deeper than that task; a message from
    * another bot is marked as that bot's, and refused when that bot is closed to it. Its name is
@@ -727,9 +757,13 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
     db.prepare("UPDATE bots SET can_use_mac = ? WHERE id = ?").run(Number(on), String(botId));
     if (!on) db.prepare("UPDATE tasks SET can_use_mac = 0 WHERE bot_id = ?").run(String(botId));
   },
+  /** With `late: false`, a call waits for the reply again, and it no longer comes back by itself. */
   "handoff.late"(db, event) {
-    db.prepare("UPDATE handoffs SET reply_back = 2 WHERE task_id = ? AND reply_back = 0").run(
+    const [from, to] = event.payload.late === false ? [2, 0] : [0, 2];
+    db.prepare("UPDATE handoffs SET reply_back = ? WHERE task_id = ? AND reply_back = ?").run(
+      to!,
       String(event.payload.taskId),
+      from!,
     );
   },
   "task.origin"(db, event) {
