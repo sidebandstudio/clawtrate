@@ -412,6 +412,7 @@ export const E2E_ENGINE_SHARED_PATHS = [
   "test/run-temp.ts",
   "test/temp-dir.ts",
   "apps/desktop/src/main/application-menu.ts",
+  "apps/desktop/src/main/call-listen.ts",
   "apps/desktop/src/main/dictate.ts",
   "apps/desktop/src/main/machine-commands.ts",
   "apps/desktop/src/main/notifications.ts",
