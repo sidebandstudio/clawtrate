@@ -1488,6 +1488,12 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         CHECK (arrival_unconfirmed IN (0, 1));
     `,
   },
+  {
+    version: 88,
+    // A bot a machine's move made arrive here: that machine sends nothing more of it, wherever it
+    // works since (`move.ts`). No earlier row says: no released build moved a bot.
+    sql: `ALTER TABLE bots ADD COLUMN arrived INTEGER NOT NULL DEFAULT 0 CHECK (arrived IN (0, 1));`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
