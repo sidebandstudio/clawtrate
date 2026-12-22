@@ -266,7 +266,9 @@ describe("a bot's profile on the engine", () => {
     await waitFor(
       () => ids(view).includes("profile-AGENTS.md") && row("bot-job-field")?.props.value === draft,
     );
-    await act(async () => row("bot-job")!.findByProps({ label: "Cancel" }).props.onPress());
+    await act(async () =>
+      row("bot-job")!.findByProps({ label: "Cancel" }).props.onPress({ nativeEvent: {} }),
+    );
     await waitFor(() => job() === changed);
     await pressButton(view, "profile-AGENTS.md");
     await waitFor(() => tree(view).includes(text));
