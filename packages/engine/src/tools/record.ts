@@ -14,6 +14,7 @@ import { TASK_ONLY } from "../turns/task-result.ts";
 import {
   checkedMessage,
   lateReply,
+  replyRun,
   sendToTask,
   whyCommandRefused,
   whyNotRunnable,
@@ -371,22 +372,25 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
   },
   /**
    * A `message_bot` call that waited, its wait ended before the reply: the reply comes back to the
-   * task the call was made in when it comes, with no turn of its own. One that came already, its
-   * task's first turn finished, comes back now.
+   * task the call was made in when it comes, with no turn of its own. With `back`, its program gave
+   * the call up while its run went on, and the reply starts a turn there, as one not waited for
+   * does. One that came already, its task's first turn finished, comes back now.
    */
   "handoff.late"(state, command, newId) {
     const taskId = typeof command.payload.taskId === "string" ? command.payload.taskId : "";
     const handoff = state.handoffOf(taskId);
     if (handoff?.tool !== "message_bot" || handoff.replyBack || handoff.replyLate) return NONE;
+    const back = command.payload.back === true;
     const first = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
     if (first?.status === "queued" || first?.status === "running") {
-      const payload = { taskId };
+      const payload = { taskId, ...(back && { back }) };
       return {
         events: [{ kind: "handoff.late", taskId: handoff.sourceTaskId, payload }],
         effects: [],
       };
     }
     if (first?.status !== "finished") return NONE;
+    if (back) return replyRun(state, handoff, first, newId);
     return { events: lateReply(state, handoff, first, newId), effects: [] };
   },
   /**
@@ -761,9 +765,13 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
     db.prepare("UPDATE bots SET can_use_mac = ? WHERE id = ?").run(Number(on), String(botId));
     if (!on) db.prepare("UPDATE tasks SET can_use_mac = 0 WHERE bot_id = ?").run(String(botId));
   },
-  /** With `late: false`, a call waits for the reply again, and it no longer comes back by itself. */
+  /**
+   * With `late: false`, a call waits for the reply again, and it no longer comes back by itself.
+   * With `back`, it comes back as a reply not waited for does.
+   */
   "handoff.late"(db, event) {
-    const [from, to] = event.payload.late === false ? [2, 0] : [0, 2];
+    const [from, to] =
+      event.payload.late === false ? [2, 0] : event.payload.back === true ? [0, 1] : [0, 2];
     db.prepare("UPDATE handoffs SET reply_back = ? WHERE task_id = ? AND reply_back = ?").run(
       to!,
       String(event.payload.taskId),

@@ -29,7 +29,7 @@ import type {
 import { ENGINE_VERSION } from "../version.ts";
 import type { EngineRecord } from "../record.ts";
 import type { OwnerMarks } from "../turns/owner-marks.ts";
-import type { EngineCall, ToolGrants } from "../turns/runner.ts";
+import type { EngineCall, GrantCalls, ToolGrants } from "../turns/runner.ts";
 import type { StoredEvent } from "../types.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { BotError } from "../bots/files.ts";
@@ -65,6 +65,7 @@ import { startTask } from "./start-task.ts";
 import { createTurnSignIns, signInAgent } from "./sign-in.ts";
 import { setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
 import {
+  SESSION_ENDED,
   ToolRefusal,
   type Tool,
   type ToolContext,
@@ -210,6 +211,7 @@ interface Grant {
    * so does this endpoint, as a machine can call it on its own.
    */
   readonly elsewhere: boolean;
+  readonly waiting: GrantCalls["waiting"];
   /** The engine asks the person about this session's calls itself (`asking.ts`). */
   readonly asks: boolean;
   /** The running turn's `start_task` calls so far. */
@@ -343,7 +345,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
 
   const end = (grant: Grant): void => {
     grants.delete(grant.hash.toString("hex"));
-    for (const call of grant.calls) call.abort.abort();
+    for (const call of grant.calls) call.abort.abort(SESSION_ENDED);
     // An ended session's tickets and receipts prove nothing from here.
     grant.tickets.clear();
     grant.receipts?.clear();
@@ -455,6 +457,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           const key = `${turnId}\n${requestId}`;
           const done = (answer: RequestAnswer | undefined) => {
             waiters.delete(key);
+            grant.waiting?.(turnId, requestId, false);
             until.removeEventListener("abort", aborted);
             resolve(answer);
           };
@@ -462,6 +465,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           if (until.aborted) return aborted();
           // Waiting before it opens, so an answer can never come before anyone waits.
           waiters.set(key, { taskId: grant.taskId, turnId, resolve: done });
+          grant.waiting?.(turnId, requestId, true);
           until.addEventListener("abort", aborted);
           try {
             if (!open()) done(undefined);
@@ -744,6 +748,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         heard: false,
         ran: 0,
         elsewhere: calls.elsewhere === true,
+        waiting: calls.waiting,
         asks: calls.asks === true,
         starts: undefined,
       };
