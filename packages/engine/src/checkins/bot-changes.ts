@@ -125,7 +125,7 @@ function routineRunOf(state: StateView, taskId: string) {
     // Only the brief a task was started with, or a try of it again: never a later message there.
     const first = started.turnId === null ? undefined : state.turn(started.turnId);
     if (fromTask === undefined && first?.messageId !== message.id) return undefined;
-    turn = state.turn(started.sourceTurnId);
+    turn = started.sourceTurnId === null ? undefined : state.turn(started.sourceTurnId);
   }
   return undefined;
 }

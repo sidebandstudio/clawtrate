@@ -681,6 +681,8 @@ describe("the control socket", () => {
       // This start's own id, its start finished: what `update` waits for.
       start: expect.stringMatching(/^[0-9a-f-]{36}$/),
       running: true,
+      // What `update` waits on, for a while, before it restarts the engine.
+      turnsRunning: false,
     });
     const made = await askControl(home, { request: "code", host: HOST }, process.platform);
     expect(made).toMatchObject({

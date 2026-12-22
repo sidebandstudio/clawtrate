@@ -33,7 +33,12 @@ import type {
   TaskFile,
   Turn,
 } from "../types.ts";
-import { MAX_MESSAGE_FILES, MAX_SENT_FILE_BYTES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
+import {
+  MAX_MESSAGE_FILES,
+  MAX_SENT_FILE_BYTES,
+  MAX_TASK_FILE_BYTES,
+  reachesComputer,
+} from "../wire/frames.ts";
 import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
 import { shownName } from "../bots/index.ts";
 import { isClosedTo } from "../bots/bot.ts";
@@ -42,7 +47,7 @@ import { MOVED_DURING_RUN, OTHER_COMPUTER, retriedTurns } from "./tool.ts";
 import type { OutgoingFile } from "./outgoing.ts";
 import { copyFiles, nameRefusal, type NamedFile } from "./put.ts";
 import { firstMessageOf, MAX_TASKS_PER_MESSAGE, MESSAGE_FULL } from "../turns/first-message.ts";
-import { carried } from "../turns/speaker.ts";
+import { carried, speakerColumns } from "../turns/speaker.ts";
 import { ownWritten, turnDepth } from "./written.ts";
 
 /**
@@ -514,13 +519,16 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
   },
   /**
    * A `message_bot` call that waited was given the reply: the item of the call that asked says so
-   * from then on. Nothing for a reply that comes back as a message of its own.
+   * from then on. Nothing for a reply that comes back as a message of its own: one that was to
+   * and couldn't, as its bot could run nothing just then, is only what the call was given.
    */
   "handoff.replied"(state, command) {
     const taskId = typeof command.payload.taskId === "string" ? command.payload.taskId : "";
     const handoff = state.handoffOf(taskId);
     const target = state.task(taskId);
-    if (handoff?.tool !== "message_bot" || handoff.replyBack || handoff.replyLate) return NONE;
+    if (handoff?.tool !== "message_bot") return NONE;
+    if ((handoff.replyBack || handoff.replyLate) && cameBack(state, handoff)) return NONE;
+    if (handoff.turnId === null || state.turn(handoff.turnId)?.status !== "finished") return NONE;
     if (target === undefined || state.task(handoff.sourceTaskId) === undefined) return NONE;
     const targetState = target.archivedAt === null ? "open" : "archived";
     const payload = { taskId, targetState, targetEnd: "replied" };
@@ -607,7 +615,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     }
     // The turn keeps its computer even if the person moves the bot while it runs.
     const machine = source === undefined ? state.bot(parent.botId)?.worksOn : source.worksOn;
-    if (machine != null && machine !== target.worksOn) {
+    if (!reachesComputer(machine, target.worksOn)) {
       return { refused: fromBot === undefined ? MOVED_DURING_RUN : OTHER_COMPUTER };
     }
     // Refused as `message.send` refuses one, before anything is kept: a new task has no model.
@@ -1055,8 +1063,9 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
       hash: string;
     };
     db.prepare(
-      `INSERT INTO messages (id, task_id, role, text, status, turn_id, file_json, created_at, ordinal, from_task)
-       VALUES (?, ?, 'bot', ?, 'whole', ?, ?, ?, ?, ?)`,
+      `INSERT INTO messages (id, task_id, role, text, status, turn_id, file_json, created_at, ordinal,
+         from_task, person_id, allowed)
+       VALUES (?, ?, 'bot', ?, 'whole', ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       messageId,
       event.taskId,
@@ -1070,6 +1079,7 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
       event.occurredAt,
       ordinal,
       typeof event.payload.fromTask === "string" ? event.payload.fromTask : null,
+      ...speakerColumns(db, event.payload.speaker),
     );
     if (event.payload.copies) {
       copyFiles(db, event);

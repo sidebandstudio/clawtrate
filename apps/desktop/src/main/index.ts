@@ -120,6 +120,7 @@ import {
 } from "./menu-bar.ts";
 import { createMenuBarItem } from "./menu-bar-item.ts";
 import { computerInvitation, computerLaunch, installedOffers } from "./computer-launch.ts";
+import { heldKeyboard } from "./computer-keyboard.ts";
 import { computerMode } from "./computer-mode.ts";
 import {
   answerOtherComputerCommand,
@@ -158,7 +159,7 @@ import {
   usesSecureStorage,
 } from "./secret-box.ts";
 import { deviceNameOf, sealedComputerStore, withOtherComputer } from "../host/other-computer.ts";
-import { dialSameComputer } from "../host/same-computer.ts";
+import { dialSameComputer, runsBeside } from "../host/same-computer.ts";
 import { sealedMachineStore, withMachines, type MachinesRuntime } from "../host/machines.ts";
 import { savedViews } from "../host/saved-view.ts";
 import { windowRecovery } from "../host/window-recovery.ts";
@@ -828,6 +829,12 @@ async function saveHandedFiles(
   }
 }
 
+/** A bot starting on this Mac doesn't take the keyboard from a person writing here. */
+const keyboard = heldKeyboard(
+  () => BrowserWindow.getFocusedWindow(),
+  () => app.focus({ steal: true }),
+);
+
 function localComputer(stopped?: () => void) {
   return appComputer(
     APP_ID,
@@ -835,6 +842,7 @@ function localComputer(stopped?: () => void) {
     () => systemPreferences.isTrustedAccessibilityClient(false),
     (url) => shell.openExternal(url),
     stopped,
+    keyboard,
   );
 }
 
@@ -877,6 +885,8 @@ async function startOnEngine(): Promise<boolean> {
   // This computer's background engine, which `open` asks before it dials this computer's own address.
   const background = backgroundEngineHome(SETUP.kind, STARTUP.userData, () => app.getPath("home"));
   const open = dialSameComputer({ home: background });
+  // Where this app runs, for every engine it reaches: whether or not the app looks for its own.
+  const runsHere = runsBeside({ home: background });
   // Looked for and joined only by a person's own launch, and by none while `JOINS_THIS_MAC` is off.
   const here = joinsThisMac(JOINS_THIS_MAC, SETUP.kind, process.platform)
     ? await (
@@ -943,9 +953,11 @@ async function startOnEngine(): Promise<boolean> {
       local: started,
       store: here?.store ?? computers,
       open,
+      runsHere,
       deviceName: deviceNameOf(hostname()),
       ...(here && { left: here.left, background: here }),
     }),
+    runsHere,
     // The person's own `ssh`, settings and agent; the home and account as the system has them.
     transport: machineTransport({
       env: process.env,
@@ -1681,7 +1693,12 @@ const computer =
             socket,
             (stop) =>
               botComputer(
-                installedComputer(APP_ID, join(process.resourcesPath, "..", "Helpers"), stop),
+                installedComputer(
+                  APP_ID,
+                  join(process.resourcesPath, "..", "Helpers"),
+                  stop,
+                  keyboard,
+                ),
               ),
             menuItem.activity,
             ended,

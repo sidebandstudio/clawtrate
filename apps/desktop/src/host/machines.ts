@@ -12,6 +12,8 @@ import {
   type BridgePolicy,
   type BridgeSession,
   type ClawtrateState,
+  type Joining,
+  type JoinRequest,
   type KeptMachineState,
   type MachineCall,
   type MachineCheck,
@@ -28,6 +30,7 @@ import {
 import type { SecretBox } from "@clawtrate/core/node";
 import {
   createEngineClient,
+  EngineRefusal,
   createStartRecovery,
   DEVICE_SESSION_ENDED,
   ENGINE_SEND_LIMITS,
@@ -78,8 +81,11 @@ import {
   REVOKE_WAIT_MS,
   SAVE_FAILED,
   sealedListStore,
+  waitsForYes,
+  YES_WAIT_MS,
   type OtherComputerRuntime,
 } from "./other-computer.ts";
+import type { RunsHere } from "./same-computer.ts";
 import { pairingId, type Pairing, type SavedView, type SavedViews } from "./saved-view.ts";
 
 /**
@@ -222,6 +228,8 @@ export type MachinesOptions = {
   deviceName: string;
   /** Dials an engine through a forward's socket (`throughSocket`). */
   open?: (socketPath: string, url: string) => EngineSocket;
+  /** Where this app runs, by an engine's id alone (`runsBeside`); without it nothing is said. */
+  runsHere?: RunsHere;
   joinWaitMs?: number;
   revokeWaitMs?: number;
   /** `QUIT_WAIT_MS` unless a test changes it. */
@@ -439,6 +447,8 @@ type Machine = {
   // Bound: `keepLatest` keeps each to the latest KEPT_CODES; both go with the machine.
   phoneCodes: Set<string>;
   phonesJoined: Set<string>;
+  /** Of those codes, the ones whose wait for a yes this app said yes to (`ownJoins`). */
+  phonesLetIn: Set<string>;
   /** The latest phone that joined with a code made there, as its engine said it. */
   phoneJoined: PhoneJoined | null;
   /** Stops following its client; and looks again at it once an SSH try that held its dial is done. */
@@ -449,6 +459,20 @@ type Machine = {
 /** Its bot home's id: the id it was kept with, else its first pairing's, as before it had one. */
 const idOf = (kept: KeptMachine) =>
   kept.id ?? pairingId({ kind: "machine", device: kept.device.id });
+
+/**
+ * The devices waiting for a yes that this app lets in by itself: each that gave a phone's code it
+ * asked for over SSH (`asked`, by the code's id), once (`letIn`), and only while this connection
+ * may say yes. Never one that gave another code, whatever it calls itself.
+ */
+export const ownJoins = (
+  joining: Joining | undefined,
+  asked: ReadonlySet<string>,
+  letIn: ReadonlySet<string>,
+): JoinRequest[] =>
+  joining?.letIn === true
+    ? joining.requests.filter(({ codeId }) => asked.has(codeId) && !letIn.has(codeId))
+    : [];
 
 export async function withMachines(options: MachinesOptions): Promise<MachinesRuntime> {
   const { computers, transport, store: kept$, pkg, deviceName } = options;
@@ -494,6 +518,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     check: null,
     phoneCodes: new Set(),
     phonesJoined: new Set(),
+    phonesLetIn: new Set(),
     phoneJoined: null,
     unfollow: () => {},
     redial: () => {},
@@ -976,6 +1001,19 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       followed?.store.subscribe(() => {
         if (followed !== machine.client) return;
         if (followed.state.connection.error?.code === DEVICE_SESSION_ENDED) endPairing(machine);
+        for (const { id, codeId } of ownJoins(
+          followed.state.joining,
+          machine.phoneCodes,
+          machine.phonesLetIn,
+        )) {
+          keepLatest(machine.phonesLetIn, codeId);
+          followed
+            .call("device.join.answer", { requestId: id, yes: true })
+            .catch((error: unknown) => {
+              // Lost with its connection: said again while that one still waits.
+              if (!(error instanceof EngineRefusal)) machine.phonesLetIn.delete(codeId);
+            });
+        }
         // Only the client in use: the one it replaced may still say something after the swap.
         if (followed.state.discovery.botsRead) machine.carried = null;
         dialAgain(followed);
@@ -1174,17 +1212,24 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     machine.stopRun = new AbortController();
   };
 
+  // By the engine's id, never the address: a forward's is loopback wherever it leads, and `ssh` to
+  // this computer's own name leads back here.
+  const here = async (engineId: string) => options.runsHere?.(engineId);
   const deviceClient = (device: PairedDevice, socketPath: string) =>
     createEngineClient({
       device,
       open: (url) => open(socketPath, url),
+      here,
       reconnect: false,
       fileLimits: ENGINE_SEND_LIMITS,
       shownComputer: (name) => shownComputer(name),
       showsFiles: true,
     });
 
-  /** Dials `url`: let in by `engineId`, refused as a session that engine ended, or anything else. */
+  /**
+   * Dials `url`: let in by `engineId`, refused as a session that engine ended, or anything else. Once
+   * that engine says it waits for a yes, it goes on until the wait ends there or `signal` does here.
+   */
   const joined = (next: EngineClient, url: string, engineId: string, signal: AbortSignal) =>
     new Promise<"in" | "ended" | "mismatch" | "failed">((resolve) => {
       const end = (outcome: "in" | "ended" | "mismatch" | "failed") => {
@@ -1194,8 +1239,14 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         resolve(outcome);
       };
       const aborted = () => end("failed");
+      let waited = false;
       const stop = next.store.subscribe(() => {
         const { status, error, gatewayId } = next.state.connection;
+        if (!waited && waitsForYes(next)) {
+          waited = true;
+          clearTimeout(timer);
+          timer = setTimeout(aborted, YES_WAIT_MS);
+        }
         if (status === "connected") end(gatewayId === engineId ? "in" : "failed");
         else if (status === "error")
           end(
@@ -1207,7 +1258,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           );
         else if (status === "reconnecting") end("failed");
       });
-      const timer = setTimeout(aborted, joinWaitMs);
+      let timer = setTimeout(aborted, joinWaitMs);
       signal.addEventListener("abort", aborted, { once: true });
       if (signal.aborted) return aborted();
       void next.connect({ url }).catch(aborted);
@@ -1252,7 +1303,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         resolve();
       };
       const check = () => {
-        if (pairing.state.connection.status !== "connecting") end();
+        // One that waits for a yes made no session: leaving ends the wait there.
+        if (pairing.state.connection.status !== "connecting" || waitsForYes(pairing)) end();
       };
       const timer = setTimeout(end, revokeWaitMs);
       const stop = pairing.store.subscribe(check);
@@ -1346,6 +1398,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         pair: { code: made.code, name: deviceName },
         onPaired: (given) => (paired = given),
         open: (address) => open(socketPath, address),
+        here,
+        waits: true,
         reconnect: false,
         fileLimits: ENGINE_SEND_LIMITS,
         showsFiles: true,

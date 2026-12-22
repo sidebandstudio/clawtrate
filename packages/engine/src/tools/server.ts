@@ -165,7 +165,7 @@ const MANAGING: ReadonlySet<Tool> = new Set([
   setOwnModel,
 ]);
 const NOT_MANAGING =
-  "Someone in this task can't change bot settings, so you can't make this change here.";
+  "Someone whose words you were given can't change bot settings, so you can't make this change here.";
 
 export interface ToolEndpointOptions {
   /** Absent while off. A standalone Mac engine without its app gets null. */

@@ -4,7 +4,7 @@
 // when its standard input ends or it is asked to stop.
 // `clawtrate-engine serve`, `pair`, `status`, `sharing off`, `tunnel on|off` and `lan on|off`: the engine with no
 // app (`serve.ts`). `clawtrate-engine service install`, `uninstall` and `status`: `serve` kept
-// running (`service.ts`). `clawtrate-engine update [--back | --check]`: a packaged engine brought to
+// running (`service.ts`). `clawtrate-engine update [--now | --back | --check]`: a packaged engine brought to
 // the newest release, back to the one before, or only told whether there is a newer one (`update.ts`). `clawtrate-engine work`: this computer as a
 // machine another engine's bots work on (`work.ts`). `clawtrate-engine --version` (or `version`): the
 // engine's version, the wire's protocol and the record's schema, with `--json` as one JSON object.
@@ -324,7 +324,7 @@ async function serviceCommand(argv: readonly string[]): Promise<void> {
 }
 
 /**
- * `update [--back | --check]`. The feed's address and its keys are the build's constants, and the fetch is
+ * `update [--now | --back | --check]`. The feed's address and its keys are the build's constants, and the fetch is
  * Node's own: nothing in the arguments or the environment can name another.
  */
 /** What a signal ignored does: nothing. */

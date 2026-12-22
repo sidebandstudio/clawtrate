@@ -27,6 +27,7 @@ import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
 import type { MachineState } from "./ssh-machines.ts";
 import type { LanState, PhoneJoined } from "./phone-wifi.ts";
 import type { EngineWork } from "./move-bots.ts";
+import type { Joining, JoinWait } from "./joining.ts";
 
 export type ConnectionStatus =
   /** No gateway configured yet. */
@@ -278,6 +279,8 @@ export type ConnectionState = {
   lan?: LanState;
   /** On the engine, to its owner: the latest phone or app that joined with a code. */
   joined?: PhoneJoined;
+  /** On the engine, this device's wait for a yes after it gave its code, and how it ended. */
+  join?: JoinWait;
   /** The desktop app on a Mac: the engine that runs in the background there, when there is one. */
   backgroundEngine?: BackgroundEngine;
 };
@@ -1849,6 +1852,8 @@ export type ClawtrateState = {
   engineImport?: EngineImport;
   /** On an engine that moves this computer's bots to another it joined: whether it has, and the move. */
   engineWork?: EngineWork;
+  /** On the engine, to a connection that may change settings: the devices waiting for a yes. */
+  joining?: Joining;
   /** On the engine, to its owner alone: the Google accounts and what each bot may do on them. */
   connections?: ConnectionsState;
   /** On the engine, its own update from the app (`EngineUpdateState`). */

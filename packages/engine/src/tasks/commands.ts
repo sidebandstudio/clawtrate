@@ -93,7 +93,7 @@ function notifySender(
   targetState: "open" | "archived" | "gone",
 ): NewEvent[] {
   const handoff = state.handoffOf(taskId);
-  return handoff?.tool === "message_bot"
+  return handoff?.tool === "message_bot" || handoff?.tool === "person"
     ? [{ kind: "handoff.target", taskId: handoff.sourceTaskId, payload: { taskId, targetState } }]
     : [];
 }

@@ -138,12 +138,28 @@ export function stamped(kind: string, from: From | undefined, event: NewEvent): 
 }
 
 /**
- * A turn's words: its own message, every person's message in it, given or still waiting, and the
- * replies that came back late and were given with it. A retry's are those of the turns it retries
- * too: what joined them is in what its agent is given.
+ * A turn's words: its own message, every person's message in it, given or still waiting, and all
+ * that was given late with it (`lateReplies`): replies, messages handed to another bot, and answers
+ * an archive set aside. So are the words behind each answer its own calls to another bot waited
+ * for. A retry's are those of the turns it retries too: what joined them is in
+ * what its agent is given.
  */
-const wordsOf = (state: StateView, turn: Turn) =>
-  state.wordsOf(turn, [...retriedTurns(state, turn), turn.id]);
+function wordsOf(state: StateView, turn: Turn): (Speaker & { late: boolean })[] {
+  const turns = [...retriedTurns(state, turn), turn.id];
+  return [
+    ...state.wordsOf(turn, turns),
+    // An answer a call waited for counts as one that comes back later does. Whose the words of a
+    // turn since deleted were isn't known, so they allow the least.
+    ...state.answersGiven(turns).flatMap((id) => {
+      const answered = state.turn(id);
+      const words = answered && wordsOf(state, answered);
+      return (words ?? [{ person: null, allowed: "operate" as const }]).map((each) => ({
+        ...each,
+        late: true,
+      }));
+    }),
+  ];
+}
 
 /** The words of the turn, or none when there is no such turn. */
 const wordsIn = (state: StateView, turnId: string | undefined): Speaker[] => {

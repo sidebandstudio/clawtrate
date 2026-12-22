@@ -170,7 +170,8 @@ async function app(
     revokeWaitMs: 2_000,
     quietRetryMs: QUIET_MS,
   });
-  onTestFinished(() => runtime.client.stop());
+  // The app's own quit, which waits for its last save: a folder removed under one can stay (#4624).
+  onTestFinished(() => runtime.stop());
   return { runtime, dialled };
 }
 
@@ -916,6 +917,22 @@ describe("bots on another computer", () => {
       here: false,
     });
     expect(dialled).toEqual([]);
+  });
+
+  it("#4124: a code an engine from before the wait refused to read isn't used when the second hello never got there", async () => {
+    const sockets = [() => refusingSocket("malformed"), unreachableSocket];
+    const { runtime, dialled } = await app(
+      await thisMac(),
+      sealedComputerStore(join(tempDir("kept-"), "other"), null),
+      undefined,
+      () => sockets.shift()!(),
+    );
+    const link = engineLink("studio.example.net", "ABCDEFGHIJKLMNOPQRST");
+    expect(await runtime.connect(link)).toEqual({
+      kind: "unreachable",
+      name: "studio.example.net",
+    });
+    expect(dialled).toHaveLength(2);
   });
 
   it("tells a used code from an expired one, and an address that doesn't answer", async () => {

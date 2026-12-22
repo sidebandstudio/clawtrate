@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { ComputerPreview } from "../computer.ts";
 
-type Probe = "?" | "a" | "r" | "s" | "i" | "k" | `p${string}`;
+export type Probe = "?" | "a" | "r" | "s" | "i" | "f" | "k" | `p${string}`;
 export type MacConsole = string | { paired: string };
 
 // Only one question can be outstanding on a pipe. Stop on EOF, a late reply or an idle viewer.
