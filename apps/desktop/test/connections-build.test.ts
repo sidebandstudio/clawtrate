@@ -65,8 +65,12 @@ it.skipIf(process.platform === "win32")(
 );
 
 it("#4249: a failed compile keeps the compiler's words without a client, hides them with one, and leaves no file", () => {
-  const failed = Object.assign(new Error("Command failed: made-up words"), { status: 1 });
-  compiler.mockImplementation(() => {
+  let failed: unknown;
+  // As Node's own error does, it quotes the whole command.
+  compiler.mockImplementation((command, args) => {
+    failed = Object.assign(new Error(`Command failed: ${command} ${args!.join(" ")}`), {
+      status: 1,
+    });
     throw failed;
   });
   const failure = (env: NodeJS.ProcessEnv): unknown => {
