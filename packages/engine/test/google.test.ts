@@ -1375,6 +1375,55 @@ it("#4283: an engine stopped while a confirmed Disconnect waits its turn to ask 
   expect(await s.keychain.get(id)).toBeUndefined();
 });
 
+it("#4283: while a Disconnect waits behind another account's sign-in no account's token is renewed, and once Google is asked to revoke another account's is", async () => {
+  const s = await setup();
+  await s.sign();
+  const id = s.current().id;
+  // Another account, whose token has run out.
+  s.fake.address = "second@example.com";
+  s.fake.subject = randomUUID();
+  s.fake.expires = 1;
+  await s.sign();
+  s.fake.expires = 3600;
+  const second = s.record.shell().connections!.find((row) => row.id !== id)!.id;
+  const renewed = () => s.accounts.use!.access(second, new AbortController().signal);
+
+  const held = {
+    beforeExchange: Promise.withResolvers<void>(),
+    beforeRevoke: Promise.withResolvers<void>(),
+  };
+  const reached = {
+    beforeExchange: Promise.withResolvers<void>(),
+    beforeRevoke: Promise.withResolvers<void>(),
+  };
+  for (const at of ["beforeExchange", "beforeRevoke"] as const) {
+    onTestFinished(() => held[at].resolve());
+    s.fake[at] = async () => {
+      reached[at].resolve();
+      await held[at].promise;
+    };
+  }
+  s.fake.address = "third@example.com";
+  s.fake.subject = randomUUID();
+  const signing = s.sign();
+  await reached.beforeExchange.promise;
+  const other = s.calls(await owner(s.server.port));
+  const leaving = disconnectGoogle(other, id, s.record.shell().sequence, async () => true);
+  await vi.waitFor(() =>
+    expect(s.record.shell().connections!.find((row) => row.id === id)?.revokePending).toBe(true),
+  );
+  await expect(renewed()).rejects.toThrow();
+  expect(s.fake.refreshes).toBe(0);
+
+  held.beforeExchange.resolve();
+  expect((await signing).kind).toBe("connected");
+  await reached.beforeRevoke.promise;
+  expect(await renewed()).toEqual(expect.any(String));
+  expect(s.fake.refreshes).toBe(1);
+  held.beforeRevoke.resolve();
+  expect((await leaving).kind).toBe("disconnected");
+});
+
 it("#4283: a sign-in to the account Google answers after its Disconnect brings no access back, and the newest sign-in is the one kept to revoke", async () => {
   const s = await setup();
   await s.sign();

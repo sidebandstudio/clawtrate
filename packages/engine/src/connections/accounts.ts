@@ -210,8 +210,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
           );
         }
       } catch {
-        // Disconnected meanwhile: the newest sign-in stays, only to be revoked with the account,
-        // since Google may already refuse the one before.
+        // Disconnected meanwhile: the newest sign-in stays, only to be revoked with the account.
         if (leaving(id)) return { refused: inFlight };
         if (old) await store!.set(id, old);
         else await store!.delete(id);
