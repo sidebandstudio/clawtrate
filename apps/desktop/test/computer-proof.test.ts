@@ -159,6 +159,7 @@ it("#3348: the private version and enabled peer appear only in the selected Mac 
   expect(config.extraMetadata).toEqual({ version });
   expect(config.mac?.target).toEqual([{ target: "zip", arch: ["arm64", "x64"] }]);
   expect(config.mac?.extendInfo).toMatchObject({ ClawtrateComputerLink: "1" });
+  expect(config.mac?.protocols).toBeUndefined();
   expect(config.mac?.notarize).toBe(true);
   expect(builderConfig({}, "45.7.0").mac?.extendInfo).not.toHaveProperty("ClawtrateComputerLink");
   expect(linkDefinitions(team, "desktop", proof)).toContain("-DLINK_ENABLED=1");

@@ -179,9 +179,8 @@ export function builderConfig(
       // What macOS shows when the speech helper asks for the microphone and speech recognition.
       extendInfo: { ...USAGE_STRINGS, ...(proof && { ClawtrateComputerLink: "1" }) },
       notarize: signMac && notarizeWith(env) !== null,
-      // Clawtrate's links, in Info.plist: macOS hands each to the app as `open-url`. The Windows
-      // installer registers the scheme itself (installer.nsh).
-      protocols: [{ name: "Clawtrate link", schemes: [CHAT_LINK_SCHEME] }],
+      // A trial shares the regular app's identifier and could take its links.
+      ...(!proof && { protocols: [{ name: "Clawtrate link", schemes: [CHAT_LINK_SCHEME] }] }),
     },
     dmg: { writeUpdateInfo: false },
     win: {
