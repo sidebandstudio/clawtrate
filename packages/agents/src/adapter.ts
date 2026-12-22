@@ -608,6 +608,45 @@ export type TurnEndedEvent =
     };
 
 /**
+ * Tokens by what they were: read new, those written to the prompt's cache included; read again
+ * from that cache; and written.
+ */
+export interface TokensUsed {
+  readonly read: number;
+  readonly reread: number;
+  readonly written: number;
+}
+
+/** What a program says was used: only the parts it gives. */
+export interface UsageCount {
+  readonly tokens?: TokensUsed;
+  /** Its own reckoning of the cost, in a currency's code or a unit of its own. */
+  readonly cost?: { readonly amount: number; readonly unit: string };
+}
+
+/**
+ * What the program says was used so far, while a turn runs and before its `turn_ended`: each
+ * report replaces the one before. A program that says nothing has none.
+ */
+export interface UsageEvent {
+  readonly type: "usage";
+  readonly turnId: string;
+  /** `turn`: this turn's own. `conversation`: the program's running total, earlier turns included. */
+  readonly of: "turn" | "conversation";
+  readonly count: UsageCount;
+  /**
+   * With a conversation's total, what of it this turn is known to have used at least: a total that
+   * grew by less was begun again from nothing.
+   */
+  readonly atLeast?: TokensUsed;
+  /**
+   * `whole`: a call cut short is counted too. `part`: some of the turn's work isn't in it, such as
+   * a helper's. Not there: every call that had come back.
+   */
+  readonly covers?: "whole" | "part";
+}
+
+/**
  * What the agent's program said of itself and not of a turn, in its own words: a warning, that a
  * tool server of the session did not start, or, for a session given the engine's `toolServer`,
  * that the server it has under that server's name is up (`engine_tools_ready`). Whether that
@@ -638,6 +677,7 @@ export type AgentEvent =
   | WorkItemEvent
   | RequestEvent
   | TurnEndedEvent
+  | UsageEvent
   | LimitsEvent
   | CommandsEvent
   | ToolsEvent

@@ -22,6 +22,7 @@ import type {
   TurnFailure,
   ToolServer,
   TurnInput,
+  UsageEvent,
   WorkItemEvent,
   WorkItemKind,
   WorkItemStatus,
@@ -71,6 +72,8 @@ export type ScriptStep =
   | { readonly type: "pause"; readonly ms: number }
   /** Reports limits, as a program does when it learns them. */
   | { readonly type: "limits"; readonly limits: AgentLimits }
+  /** Says what was used so far, as a program does once a call to its model came back. */
+  | ({ readonly type: "usage" } & Pick<UsageEvent, "of" | "count" | "atLeast" | "covers">)
   /** Reports what it offers by name, as a program does when it learns it or it changes. */
   | { readonly type: "commands"; readonly commands: readonly AgentCommand[] }
   /** Says the tools the session has, by the program's names (`ToolsEvent`). */
@@ -366,6 +369,8 @@ class ScriptedSession implements AgentSession {
         turn.wake = null;
       } else if (step.type === "limits") {
         this.#emit({ type: "limits", limits: step.limits });
+      } else if (step.type === "usage") {
+        this.#emitFor(turn, { ...step, turnId: turn.id });
       } else if (step.type === "commands") {
         this.#emit({ type: "commands", commands: step.commands });
       } else if (step.type === "tools") {

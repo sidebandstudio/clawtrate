@@ -10,6 +10,8 @@ import {
   ENGINE_TICKET,
   ENGINE_TICKET_ARGUMENT,
   TOOLS_MAX,
+  tokensUsed,
+  usageCount,
 } from "@clawtrate/agents";
 import type {
   AgentAdapter,
@@ -261,6 +263,14 @@ function fitsEvent(event: Members): boolean {
         (failure.kind !== "no_answer" || isText(failure.step))
       );
     }
+    case "usage":
+      return (
+        isText(turnId) &&
+        (event.of === "turn" || event.of === "conversation") &&
+        usageCount(event.count) !== undefined &&
+        maybe(event.atLeast, (tokens) => tokensUsed(tokens) !== undefined) &&
+        maybe(event.covers, (covers) => covers === "whole" || covers === "part")
+      );
     case "commands":
       return (
         listOf(
@@ -335,6 +345,15 @@ function heardEvent(event: Members): AgentEvent | undefined {
       ...event,
       title: (event.title as string).slice(0, LINE_CHARS),
       ...(isText(detail) && { detail: detail.slice(0, DETAIL_CHARS) }),
+    } as unknown as AgentEvent;
+  }
+  if (event.type === "usage") {
+    // The record keeps it: the counts alone, and nothing sent along with them.
+    const { type, turnId, of, count, atLeast, covers } = event;
+    const said = { type, turnId, of, count: usageCount(count), covers };
+    return {
+      ...said,
+      ...(atLeast !== undefined && { atLeast: tokensUsed(atLeast) }),
     } as unknown as AgentEvent;
   }
   if (event.type !== "request") return event as unknown as AgentEvent;

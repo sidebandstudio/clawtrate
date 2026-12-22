@@ -5,6 +5,7 @@ export type { AgentTransport, ProgramExit } from "./transport.ts";
 export { OpenWork } from "./settle.ts";
 export { MODELS_READ_MS } from "./models.ts";
 export { cleanText, graphemes } from "./text.ts";
+export { addTokens, lessTokens, NO_TOKENS, tokensUsed, usageCount } from "./usage.ts";
 export {
   agentCommands,
   COMMAND_NAME_MAX_CHARS,

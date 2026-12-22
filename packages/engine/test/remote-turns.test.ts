@@ -1735,6 +1735,45 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     );
   });
 
+  it("#4318: what a run there used is kept at home under its machine, and what isn't a count is dropped", async () => {
+    const used = (count: object): ScriptStep => ({
+      type: "usage",
+      of: "conversation",
+      count: count as never,
+    });
+    const agent = new ScriptedAgent({
+      sessionId: "conversation-there",
+      capabilities: { permissionModes: [...MODES] },
+      turns: [
+        [
+          used({ tokens: { read: 40, reread: 200, written: 6 }, note: "said along with it" }),
+          used({ tokens: { read: -5, reread: 0, written: 9 } }),
+          used({ cost: { amount: "9", unit: "USD" } }),
+          { type: "say", pieces: ["Planned."] },
+        ],
+      ],
+    });
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    const counts = await ask(at.me, "read", "work.counts", { since: 0, use: true });
+    expect((counts.value as { rows: Frame[] }).rows).toEqual([
+      {
+        botId: at.botId,
+        taskId: at.taskId,
+        checkInId: null,
+        source: "person",
+        subscriptionId: "codex",
+        worksOn: at.machineId,
+        runs: 1,
+        counted: 1,
+        partly: 0,
+        unreported: 0,
+        used: { tokens: { read: 40, reread: 200, written: 6 } },
+      },
+    ]);
+  });
+
   it("#2531: nothing runs on a machine whose own switch is off, whatever the home asks", async () => {
     const agent = scripted(
       [{ type: "say", pieces: ["First"] }],

@@ -73,6 +73,7 @@ import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
 import type { ReplyFiles } from "../tools/reply-files.ts";
 import type { TaskFiles } from "./files.ts";
+import type { UsageReading } from "./usage.ts";
 import { briefHandoff, lateRepliesHandoff, taskHandoff } from "./handoff.ts";
 import { TaskAnswer } from "./task-result.ts";
 import type { Live } from "./live.ts";
@@ -696,6 +697,8 @@ interface Running {
   limitReached?: boolean;
   /** The bytes its reports have written, counted for a turn on a machine (`KEPT_A_TURN`). */
   kept: number;
+  /** What its program last said was used, by the conversation it ran in: a turn can go on in another. */
+  readonly usage: Map<string | null, UsageReading>;
 }
 
 function newRunning(id: string, taskId: string): Running {
@@ -728,6 +731,7 @@ function newRunning(id: string, taskId: string): Running {
     reported: new Map(),
     answer: new TaskAnswer(),
     kept: 0,
+    usage: new Map(),
   };
 }
 
@@ -1007,6 +1011,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...failed,
       ...(turn.delegated && { delegated: true }),
       ...(turn.replyBack && { answerIds: turn.answer.ids }),
+      ...(turn.usage.size > 0 && { usage: [...turn.usage.values()] }),
     });
     // A skill the agent wrote in one program's place gets its link in the other's.
     const { session } = turn;
@@ -1293,6 +1298,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // The folder this session was opened in, kept with the id only while it is still the one
       // confirmed (the decider's check). It goes no further than this engine's own command.
       home: held.home,
+      ...(!again && (held.fresh || held.moved || held.gone) && { begun: true }),
       ...(model === undefined ? {} : { model }),
       ...(effort === undefined ? {} : { effort }),
       ...(tier === undefined ? {} : { tier }),
@@ -1411,6 +1417,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const turn = active.get(taskId);
     // Work that outlives its turn is not the next turn's.
     if (turn === undefined || turn.session !== held || event.turnId !== turn.id) return;
+    // Kept as the turn ends, in that commit, whatever ends it.
+    if (event.type === "usage") {
+      const { type: _type, turnId: _turnId, ...said } = event;
+      turn.usage.set(held.sessionId, { ...said, conversation: held.sessionId });
+      return;
+    }
     // Only the receipt for the accepted start can still add to this turn. In particular,
     // never let another message, command or question turn into a second attempt at the work.
     if (

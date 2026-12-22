@@ -15,6 +15,7 @@ import { mailChanged } from "../connections/record.ts";
 import { messageQuotes } from "./quotes.ts";
 import { askedOfCall, keptInput } from "./call-asked.ts";
 import { taskResult } from "./task-result.ts";
+import { runUsed, type RunUsed } from "./usage.ts";
 import { cancelRetriesForMessage, deleteAttempts, folderHolds } from "./retry.ts";
 import { isId as isModelId } from "../agents/models.ts";
 import {
@@ -1525,8 +1526,10 @@ const RUNNER: Record<string, Decider> = {
     if (status !== "finished" && status !== "stopped" && status !== "failed") {
       return { refused: "A turn ends finished, stopped or failed." };
     }
+    const { usage } = command.payload;
     if (command.payload.delegated && status === "finished") {
-      const events = finishedDelegation(state, turn);
+      // Its program was ended as the task it started took over, so its last call may be cut.
+      const events = finishedDelegation(state, turn, runUsed(state, turn, usage, false));
       if (events) return { events, effects: [] };
     }
     const detail =
@@ -1560,6 +1563,7 @@ const RUNNER: Record<string, Decider> = {
             ...why,
             ...ranOn(turn),
             handed: turn.handed,
+            ...runUsed(state, turn, usage, status === "finished"),
           },
         },
         ...(status === "finished" ? [] : takenWaits(state, turn)),
@@ -1769,6 +1773,8 @@ const RUNNER: Record<string, Decider> = {
       ...(subscription === undefined ? {} : { subscription }),
       // Only whether its folder was checked: the folder itself never leaves the engine.
       ...(opened === undefined ? {} : { inFolder: true }),
+      // The program began it just now: what it has used counts from nothing.
+      ...(command.payload.begun === true && { begun: true }),
       ...ran,
     };
     return {
@@ -1993,7 +1999,11 @@ function requeued(state: StateView, message: Message, newId: () => string, given
 }
 
 /** The binding proves the start even if the program or the engine died before the receipt. */
-function finishedDelegation(state: StateView, turn: Turn): NewEvent[] | undefined {
+function finishedDelegation(
+  state: StateView,
+  turn: Turn,
+  used: { used?: RunUsed } = {},
+): NewEvent[] | undefined {
   if (turn.status !== "running" || turn.stopRequested) return undefined;
   const started = state.delegation(turn.id);
   if (!started) return undefined;
@@ -2025,6 +2035,7 @@ function finishedDelegation(state: StateView, turn: Turn): NewEvent[] | undefine
       delegatedTaskId: started.taskId,
       ...ranOn(turn),
       handed: true,
+      ...used,
     },
   });
   return events;

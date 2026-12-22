@@ -2185,10 +2185,38 @@ export interface WorkCountRow {
   runs: number;
 }
 
+/**
+ * A row of `work.counts` asked with `use`: also by task, by the subscription its runs ran on, by
+ * the machine bots work on they ran on, and by what a cost is counted in.
+ */
+export interface WorkUseRow extends WorkCountRow {
+  taskId: string;
+  /** Null for a run kept before the engine kept which. */
+  subscriptionId: string | null;
+  /** The machine's id; not there for the engine's own computer. */
+  worksOn?: string;
+  /** Of `runs`, those whose program said what they used: `used` sums these alone. */
+  counted: number;
+  /** Of `counted`, those known to have used more than their program said. */
+  partly: number;
+  /** Of `runs`, those given to their program since counting began that ended with nothing said. */
+  unreported: number;
+  /** Tokens where the program counts them, and its own reckoning of the cost where it gives one. */
+  used: {
+    tokens?: { read: number; reread: number; written: number };
+    cost?: { amount: number; unit: string };
+  };
+}
+
 /** What `work.counts` answers: the rows since `since`, an engine time in milliseconds. */
-export interface WorkCounts {
+export interface WorkCounts<Row extends WorkCountRow = WorkCountRow> {
   since: number;
-  rows: WorkCountRow[];
+  rows: Row[];
+  /**
+   * Asked with `use`: when the engine began to keep what runs use, an engine time. Only there when
+   * a run since `since` ended before it.
+   */
+  countedFrom?: number;
 }
 
 /** An agent program as `help.check` tells it: as last looked at, never looked at again for it. */
