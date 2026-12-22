@@ -114,7 +114,10 @@ function withoutQuotes<T extends { text?: unknown; quotes?: unknown }>(message: 
 }
 
 /** An event as a connection with `view` is sent it. */
-export function viewEvent(event: StoredEvent, view: View): StoredEvent {
+export function viewEvent(given: StoredEvent, view: View): StoredEvent {
+  // Who said it is the engine's own record (`turns/speaker.ts`): no client is sent it.
+  const { speaker: _speaker, ...payload } = given.payload;
+  const event = "speaker" in given.payload ? { ...given, payload } : given;
   const kept = withoutUsed(event);
   const retried = view.retries ? kept : olderEvent(kept);
   const recovered = view.recovery ? retried : eventWithoutRecovery(retried);

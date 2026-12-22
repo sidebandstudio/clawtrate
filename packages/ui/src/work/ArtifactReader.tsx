@@ -314,6 +314,7 @@ export function ArtifactReader({
   others = [],
   creature = null,
   stepper = null,
+  alone = false,
 }: {
   /** The bot's creature, for the reading view's title pill. */
   creature?: ReactNode;
@@ -333,6 +334,11 @@ export function ArtifactReader({
   steps?: ReactNode;
   /** The other text files handed over in this task, to compare this one with (F-638). */
   others?: readonly Handed[];
+  /**
+   * Opened away from the conversation it was handed over in: nothing here goes to that chat, asks
+   * about the file or gives it the whole window.
+   */
+  alone?: boolean;
 }) {
   // While it is open, the docked pane is at its reading width (#1370).
   useReading();
@@ -512,13 +518,8 @@ export function ArtifactReader({
   );
   // Asking keeps the person with the file (#3864): in the whole window the conversation's own
   // composer floats over the file, and the passage waits in it there.
-  const { action: ask, ask: askQuote } = useAskAboutThis({
-    bridge,
-    bodyRef,
-    title: file.name,
-    place,
-    announce,
-  });
+  const asking = useAskAboutThis({ bridge, bodyRef, title: file.name, place, announce });
+  const { action: ask, ask: askQuote } = alone ? { action: null, ask: null } : asking;
 
   // The reading view's ask for the chat's composer: this file, the page on screen for a kind with
   // pages, and the file handed to the host as a chosen file is when a message goes.
@@ -767,6 +768,7 @@ export function ArtifactReader({
             onShowInChat={() =>
               onShowInChat(currentRow(request.taskKey, request.file, request.rowId))
             }
+            alone={alone}
             tools={tools}
             steps={steps}
             reading={wide ? { creature, steps: stepper, onClose: () => onWide(false) } : null}
@@ -845,6 +847,7 @@ export function ArtifactView({
   steps,
   onCompare,
   compare = null,
+  alone = false,
 }: {
   /** The reading view (the file in the whole window): its bar replaces the head. */
   reading?: {
@@ -897,6 +900,8 @@ export function ArtifactView({
   onCompare?: () => void;
   /** The comparison, in the body's place while it shows. */
   compare?: ReactNode;
+  /** Away from its conversation (`ArtifactReader`): no way to that chat or the whole window. */
+  alone?: boolean;
 }) {
   const name = file.name;
   const factsId = `artifact-facts-${useId()}`;
@@ -1077,35 +1082,38 @@ export function ArtifactView({
             <InfoTip id={factsId} about={name} describes={false} />
             <HeadActions actions={headActions} width={headWidth} />
             {/* A file with nothing to show has only its facts: the whole window adds nothing. */}
-            {(phase.status === "loading" ||
-              (phase.status === "failed" && !phase.gone) ||
-              (content && content.body !== "none")) && (
-              <button
-                type="button"
-                className="icon-button"
-                data-variant="quiet"
-                aria-label={wideName}
-                aria-pressed={wide}
-                title={wide ? `${wideName} (Esc)` : wideName}
-                onClick={() => onWide(!wide)}
-                data-testid="artifact-wide"
-              >
-                {wide ? <CollapseIcon /> : <ExpandIcon />}
-              </button>
-            )}
+            {!alone &&
+              (phase.status === "loading" ||
+                (phase.status === "failed" && !phase.gone) ||
+                (content && content.body !== "none")) && (
+                <button
+                  type="button"
+                  className="icon-button"
+                  data-variant="quiet"
+                  aria-label={wideName}
+                  aria-pressed={wide}
+                  title={wide ? `${wideName} (Esc)` : wideName}
+                  onClick={() => onWide(!wide)}
+                  data-testid="artifact-wide"
+                >
+                  {wide ? <CollapseIcon /> : <ExpandIcon />}
+                </button>
+              )}
           </div>
           {/* Its facts, one press away: what it is, its size, who sent it and when. */}
           <InfoCard id={factsId} block>
             <ArtifactFacts file={factsOf(file, phase)} sentAt={sentAt} bot={bot} />
           </InfoCard>
-          <div className="reader-source-row">
-            <p className="reader-source">
-              <button type="button" className="button" data-size="sm" onClick={onShowInChat}>
-                Show in chat
-              </button>
-            </p>
-            {steps}
-          </div>
+          {!alone && (
+            <div className="reader-source-row">
+              <p className="reader-source">
+                <button type="button" className="button" data-size="sm" onClick={onShowInChat}>
+                  Show in chat
+                </button>
+              </p>
+              {steps}
+            </div>
+          )}
         </>
       )}
       {actionNote && (

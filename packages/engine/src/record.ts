@@ -22,6 +22,7 @@ import { shellSubscriptions } from "./subscriptions/record.ts";
 import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
 import { shellTasks, withArchivedTasks } from "./tasks/state.ts";
+import { stamped } from "./turns/speaker.ts";
 import type {
   Command,
   CommitResult,
@@ -57,6 +58,9 @@ export type EventListener = (event: StoredEvent) => void;
 export function openRecord(path: string, options: RecordOptions = {}): EngineRecord {
   return new EngineRecord(openDatabase(path), options);
 }
+
+/** How long a write that must follow one that failed waits before each of its few tries. */
+const RETRY_LATER_MS: readonly number[] = [1_000, 10_000, 60_000];
 
 /** The meta key of the port kept between starts. */
 const PORT = "port";
@@ -107,6 +111,7 @@ export class EngineRecord {
   readonly #deciders: Record<string, Decider>;
   readonly #projectors: Record<string, Projector>;
   readonly #accessExpiry: ReturnType<typeof access.expireAccess>;
+  readonly #retries = new Set<NodeJS.Timeout>();
   readonly #newId: () => string;
   readonly #listeners = new Set<EventListener>();
   readonly #wakers = new Set<() => void>();
@@ -493,9 +498,30 @@ export class EngineRecord {
     return this.#worker;
   }
 
+  /**
+   * A write that must follow one that failed, such as what became of an email: tried again after
+   * each of `delays` until it takes, and never waited for. Its tries end when the record closes.
+   */
+  retryLater(write: () => void, delays: readonly number[] = RETRY_LATER_MS): void {
+    const [delay, ...rest] = delays;
+    if (delay === undefined || !this.#db.isOpen) return;
+    const timer = setTimeout(() => {
+      this.#retries.delete(timer);
+      if (!this.#db.isOpen) return;
+      try {
+        write();
+      } catch {
+        this.retryLater(write, rest);
+      }
+    }, delay).unref();
+    this.#retries.add(timer);
+  }
+
   /** Stops the worker, without waiting for a handler in flight, then closes the database. */
   close(): void {
     this.#accessExpiry.close();
+    for (const timer of this.#retries) clearTimeout(timer);
+    this.#retries.clear();
     void this.#worker?.stop();
     if (this.#db.isOpen) this.#db.close();
   }
@@ -582,7 +608,10 @@ export class EngineRecord {
         call ? CALL_SETTLED : SETTLED_LINE,
       );
     }
-    const events = decision.events.map((event) => this.#append(command, event));
+    // Who sent a client's messages and routines is the server's word, never the payload's.
+    const events = decision.events.map((event) =>
+      this.#append(command, stamped(command.kind, command.from, event)),
+    );
     if (command.kind === "connection.record") bindConnectionSubject(db, command.payload);
     markClientUse(db, command, events);
     for (const effect of decision.effects) {

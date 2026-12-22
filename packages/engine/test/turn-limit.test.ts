@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
+import { ScriptedAgent, type AgentEvent, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   COMMAND_SCOPES,
@@ -97,7 +97,7 @@ function engine(turns: ScriptStep[][], path = recordPath(), canSteer = false) {
       db.close();
     }
   };
-  return { record, clock, worker, runner, command, taskId, paused, effects };
+  return { record, clock, worker, runner, command, taskId, paused, effects, agent };
 }
 
 const turns = (record: EngineRecord, taskId: string) => record.snapshot(taskId).turns;
@@ -304,6 +304,110 @@ describe("the turn limit", () => {
     await vi.waitFor(() => expect(going()).toHaveLength(MAX_LANES + 1));
     expect(e.effects("request.respond", "pending")).toBe(tasks.length - MAX_LANES - 1);
   });
+
+  it("#4259 #4455: a run waiting only on an approval of the call it holds takes no place, so eight keep no other run from starting", async () => {
+    const e = engine([
+      [
+        { type: "work", id: "c-1", kind: "tool_call", title: "Run make", status: "running" },
+        {
+          type: "ask",
+          id: "a-1",
+          kind: "approval",
+          prompt: "Run make?",
+          options: [{ id: "once", label: "Allow once" }],
+          itemId: "c-1",
+        },
+      ],
+    ]);
+    const tasks = [e.taskId];
+    for (let n = 0; n < MAX_LANES; n += 1) tasks.push(taskIdOf(createTask(e.record, `task-${n}`)));
+    const asked = (taskId: string) => e.record.snapshot(taskId).requests.length === 1;
+    const waiting = tasks.slice(0, MAX_LANES);
+    for (const taskId of waiting) e.command("message.send", { taskId, text: "Hello" });
+    await vi.waitFor(() => expect(waiting.filter(asked)).toEqual(waiting));
+    const ninth = tasks[MAX_LANES]!;
+    e.command("message.send", { taskId: ninth, text: "Hello" });
+    await vi.waitFor(() => expect(asked(ninth)).toBe(true));
+  });
+
+  it.each([
+    {
+      how: "the person answers the question it gave up as it asks another",
+      wake: (e: ReturnType<typeof engine>, tell: (event: AgentEvent) => void) => {
+        const [request] = e.record.snapshot(e.taskId).requests;
+        const { turnId, id: requestId } = request!;
+        e.command("request.answer", { turnId, requestId, answer: { text: "That one" } });
+        const asks = { type: "request", turnId, kind: "question", options: [] } as const;
+        tell({ ...asks, id: requestId, prompt: "Which one?", status: "dismissed" });
+        tell({ ...asks, id: "q-2", prompt: "Which other?", status: "open" });
+        return () => e.effects("request.respond", "succeeded") === 1;
+      },
+    },
+    {
+      how: "its program doesn't take the person's words",
+      wake: (e: ReturnType<typeof engine>) => {
+        e.command("message.send", { taskId: e.taskId, text: "Also this." });
+        return () => e.effects("turn.steer", "succeeded") === 1;
+      },
+    },
+  ])(
+    "#4259 #4455: a run still waiting on a person when $how holds no place, and its limit leaves the wait out",
+    async ({ wake }) => {
+      const e = engine([ASKS], recordPath(), true);
+      // Each session's runner, by its turn: to tell it what the script doesn't. Words given mid-run
+      // are refused.
+      const told = new Map<string, (event: AgentEvent) => void>();
+      const open = e.agent.openSession.bind(e.agent);
+      e.agent.openSession = async (input) => {
+        const session = await open(input);
+        return {
+          subscribe: (listener) =>
+            session.subscribe((event) => {
+              if (event.type === "turn_started") told.set(event.turnId, listener);
+              listener(event);
+            }),
+          startTurn: (turn) => session.startTurn(turn),
+          steerTurn: async () => {
+            throw new Error("Not now.");
+          },
+          interruptTurn: () => session.interruptTurn(),
+          respond: (answer) => session.respond(answer),
+          close: () => session.close(),
+        };
+      };
+      e.command("settings.set", { turnLimitMinutes: 3 });
+      const tasks = [e.taskId];
+      for (let n = 1; n < MAX_LANES; n += 1)
+        tasks.push(taskIdOf(createTask(e.record, `task-${n}`)));
+      for (const taskId of tasks) e.command("message.send", { taskId, text: "Hello" });
+      const asked = (taskId: string) => e.record.snapshot(taskId).requests.length === 1;
+      await vi.waitFor(() => expect(tasks.filter(asked)).toEqual(tasks));
+      const turnOf = (taskId: string) => turns(e.record, taskId)[0]!.id;
+      // Seven of the eight work on: the eighth place is the waiting run's own.
+      const others = tasks.slice(1);
+      for (const taskId of others) {
+        const turnId = turnOf(taskId);
+        const work = { id: "w-1", kind: "command", title: "make", status: "running" } as const;
+        told.get(turnId)!({ type: "work_item", turnId, ...work });
+      }
+      const woken = wake(e, told.get(turnOf(e.taskId))!);
+      await vi.waitFor(() => expect(woken()).toBe(true));
+      const ninth = taskIdOf(createTask(e.record, "task-ninth"));
+      e.command("message.send", { taskId: ninth, text: "Hello" });
+      await vi.waitFor(() => expect(asked(ninth)).toBe(true));
+      // Past the limit the working runs stop; the waiting one goes on.
+      e.clock.advance(3 * MINUTE + TURN_LIMIT_CHECK_MS);
+      await vi.waitFor(() =>
+        expect(others.map((taskId) => turns(e.record, taskId)[0]?.stopReason)).toEqual(
+          others.map(() => "limit"),
+        ),
+      );
+      expect(turns(e.record, e.taskId)[0]).toMatchObject({
+        status: "running",
+        stopRequested: false,
+      });
+    },
+  );
 
   it("#4259: a person's words to a run that waits on them wait for a place too", async () => {
     const e = engine([ASKS], recordPath(), true);

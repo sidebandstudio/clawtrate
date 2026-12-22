@@ -747,7 +747,7 @@ describe("a bot adds a named subscription", () => {
       refused: ADD_TOOL_REFUSALS.noSignIn("codex"),
     });
     expect(ADD_TOOL_REFUSALS.noSignIn("codex")).toBe(
-      "Clawtrate can't start Codex's sign-in on this computer, so a subscription can't be added " +
+      "Clawtrate can't start Codex's sign-in on the bot's computer, so a subscription can't be added " +
         "for it here.",
     );
     // Claude Code's it can; Codex's still not.

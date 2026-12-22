@@ -16,6 +16,7 @@ import { signInGoogle } from "../apps/desktop/src/host/google.ts";
 import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
 import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "../packages/agents/src/index.ts";
+import { SYSTEM_CLOCK } from "../packages/engine-client/src/clock.ts";
 import { createEngineClient, type EngineSocket } from "../packages/engine-client/src/index.ts";
 import { startEngine } from "../packages/engine/src/index.ts";
 import type { ConnectionAccess } from "../packages/engine/src/wire/frames.ts";
@@ -916,6 +917,70 @@ for (const ending of ["success", "a refusal", "the engine shutting down"] as con
       await proxy?.close();
     }
   });
+
+test("#3950: an Off with no answer lets the section go at its deadline, says so, and shows only what the record says", async ({
+  page,
+}) => {
+  const desk = await crowdedDesk(page, 1);
+  // The write is taken and never answered; everything else goes through.
+  const proxy = await between(desk.port, undefined, { refuse: [], swallow: ["grant.set"] });
+  // The host's thirty-second waits, ended by hand.
+  const { after } = SYSTEM_CLOCK;
+  const deadlines = new Set<() => void>();
+  SYSTEM_CLOCK.after = (ms, fn) => {
+    if (ms !== 30_000) return after(ms, fn);
+    deadlines.add(fn);
+    return () => deadlines.delete(fn);
+  };
+  try {
+    const { gmail, ask, answer } = writing(desk.access);
+    const drafts = desk.access.getByRole("switch", { name: "Save drafts", exact: true });
+    await desk.runtime.reattach({
+      port: proxy.port,
+      engineId: desk.engineId,
+      ownerSecret: desk.ownerSecret,
+    });
+    await expect.poll(proxy.held).toBeGreaterThan(0);
+    proxy.release();
+    await desk.set(desk.made[0]!, "read", "allow");
+    await expect(gmail).toHaveAttribute("aria-checked", "true");
+    await gmail.click();
+    await ask.getByRole("button", { name: "Turn off" }).press("Enter");
+    await expect.poll(() => proxy.swallowed.length).toBe(1);
+    // Other updates keep arriving, and the section still waits.
+    await desk.set(desk.made[0]!, "draft", "allow");
+    await expect(drafts).toHaveAttribute("aria-checked", "true");
+    await expect(gmail).toHaveAttribute("aria-busy", "true");
+    await expect(answer).toHaveCount(0);
+    await expect(gmail).toBeFocused();
+    const trace = await focusMoves(page);
+
+    expect(deadlines.size).toBe(1);
+    for (const end of deadlines) end();
+    await expect(answer).toHaveText(
+      "No answer came, so this may not have gone through. Check the access shown here before trying again.",
+    );
+    for (const each of [gmail, drafts]) {
+      await expect(each).not.toHaveAttribute("aria-busy");
+      await expect(each).toHaveAttribute("aria-checked", "true");
+    }
+    expect(await trace.moves()).toEqual([]);
+    expect(proxy.swallowed).toHaveLength(1);
+    // The record alone turns it off here.
+    await desk.set(desk.made[0]!, "read", "off");
+    await expect(gmail).toHaveAttribute("aria-checked", "false");
+    // Another change can be made: it goes once, with a wait of its own.
+    await gmail.click();
+    await expect.poll(() => proxy.swallowed.length).toBe(2);
+    await expect(answer).toHaveCount(0);
+    expect(deadlines.size).toBe(1);
+    expect(desk.errors).toEqual([]);
+  } finally {
+    SYSTEM_CLOCK.after = after;
+    await desk.remove();
+    await proxy.close();
+  }
+});
 
 test("#3881 review: with the switch gone after Off, as on a reconnect, App access moves the keyboard nowhere", async ({
   page,

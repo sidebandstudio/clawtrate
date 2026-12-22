@@ -421,6 +421,50 @@ export interface HandedFile {
   document?: TaskDocument;
 }
 
+/** `task.exchange` answers at most this many messages a page, and this many when none is asked. */
+export const EXCHANGE_PAGE = 50;
+/**
+ * A page of `task.exchange` ends before the message that would take its messages past this many
+ * bytes, as JSON writes them, so it fits every host's answer. A page always has one message: one
+ * longer than this alone is cut to it (`cut`).
+ */
+export const EXCHANGE_PAGE_BYTES = 200_000;
+
+/** Where a message stands in the exchange: when it was sent, then the order they were made in. */
+export interface ExchangePlace {
+  at: number;
+  n: number;
+}
+
+/**
+ * One message between two bots, whole: what the task's bot asked the other with `message_bot`, or
+ * the other bot's reply to it.
+ */
+export interface ExchangeMessage extends ExchangePlace {
+  /** The same on every read. */
+  id: string;
+  /** The bot that wrote it. */
+  botId: string;
+  /** The other bot's task it was sent to, or written in. */
+  taskId: string;
+  text: string;
+  /** The files that came with it, each read with `task.file` from `taskId`. */
+  files: TaskFile[];
+  /** `text` is only its start: longer than a page, or all that is kept once its task was deleted. */
+  cut?: true;
+  /** A request that was replied to, whose reply went with the other bot's task. */
+  replyGone?: true;
+}
+
+/** What `task.exchange` answers: a page of the messages, oldest first, the newest page first. */
+export interface Exchange {
+  messages: ExchangeMessage[];
+  /** How many times the task's bot messaged the other, on every page. */
+  asked: number;
+  /** Where the page before this one ends (`before`); null when there is none. */
+  earlier: ExchangePlace | null;
+}
+
 /** A file in a task: what a message shows of it. Its bytes are read with `task.file`. */
 export interface TaskFile {
   id: string;

@@ -9,6 +9,7 @@ import {
 } from "../turns/commands.ts";
 import { isOffered, NOT_OFFERED_LINE } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
+import { carriedRoutine } from "../turns/speaker.ts";
 import type {
   Command,
   Decider,
@@ -257,9 +258,12 @@ function run(
   } else {
     // A bot's own check-in is its words, never the person's.
     const from = checkIn.madeBy === "bot" ? { fromBot: checkIn.botId } : {};
+    // Its words are those of whoever made it or last changed it, never the owner's own.
+    const speaker = carriedRoutine(state.checkInSpeaker(checkIn.id));
     const sent = sendToTask(state, task(), checkIn.text, newId, {
       checkInId: checkIn.id,
       ...from,
+      ...(speaker && { speaker }),
       botId: checkIn.botId,
     });
     events.push(...sent.events);

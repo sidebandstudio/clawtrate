@@ -131,12 +131,27 @@ export function sendGmail(use: GoogleUse) {
       const connectionId = found.id;
       const from = record.view((state) => state.connection(connectionId))!.address;
       const finish = record.beginConnectionAccess({ connectionId, botId, capability: "send" });
+      /**
+       * Writes now, and once more at once if that fails. One that fails twice is tried again later
+       * (`retryLater`), the same write, so the call never waits on it.
+       */
+      const settle = (write: () => void) => {
+        try {
+          write();
+        } catch {
+          try {
+            write();
+          } catch {
+            record.retryLater(write);
+          }
+        }
+      };
       let logged = false;
+      // The first outcome is the row's: one not written yet follows with it, never another.
       const log = (outcome: AccessReport["outcome"], count = 0) => {
         if (logged) return;
-        finish({ outcome, count, itemIds: [] });
-        // Only once it is written: one that failed is written again from the catch below.
         logged = true;
+        settle(() => finish({ outcome, count, itemIds: [] }));
       };
       const grantNow = (since?: number | null): Exclude<GrantUse, "allow"> | "changed" => {
         // A confirmed disconnect under way stops the account here, as its record does.
@@ -256,11 +271,11 @@ export function sendGmail(use: GoogleUse) {
             return refuse("You asked to send a newer email, so this one was not sent.");
           }
           // The call ended before anyone answered, and its turn may go on: the card closes now, so
-          // no Send is taken with nothing left to send it.
-          log("asked");
+          // no Send is taken with nothing left to send it. Its row in the history follows.
           const held = record.view((state) => state.request(turnId, requestId!));
           if (held?.status === "open")
             context.commit("turn.request", { ...request, status: "dismissed" });
+          log("asked");
           return refuse("Nobody approved the email before this call ended, so it was not sent.");
         }
         if (!("optionId" in answer) || answer.optionId !== MAIL_SEND) {
@@ -331,30 +346,27 @@ export function sendGmail(use: GoogleUse) {
           // Gmail said no: it was not sent. Anything else, it may have been: never sent again.
           if (status >= 400 && status < 500) {
             ending = { state: "not-sent" };
-            mark("not-sent");
+            settle(() => mark("not-sent"));
             log("failed");
             if (status === 401) await use.recheck(connectionId, signal, token).catch(() => {});
             return refuse(`Gmail refused to send the email from ${from}, so it was not sent.`);
           }
-          mark("unconfirmed");
+          settle(() => mark("unconfirmed"));
           log("failed");
           return refuse(unconfirmed);
         }
         ending = { state: "sent", receipt: sent };
-        mark("sent", sent);
+        settle(() => mark("sent", sent));
         log("ok", 1);
         return confirmed;
       } catch (error) {
         // An approved email never stays sending, and one Gmail confirmed ends as sent. The record
         // refuses this for an email in any other state. One closing with the engine takes nothing
         // now, and the next start settles it (`mail.restarted`).
-        try {
-          mark(ending.state, "receipt" in ending ? ending.receipt : undefined);
-        } catch {}
-        const sent = ending.state === "sent";
-        try {
-          log(error instanceof ToolRefusal ? "blocked" : sent ? "ok" : "failed", sent ? 1 : 0);
-        } catch {}
+        const end = ending;
+        settle(() => mark(end.state, "receipt" in end ? end.receipt : undefined));
+        const sent = end.state === "sent";
+        log(error instanceof ToolRefusal ? "blocked" : sent ? "ok" : "failed", sent ? 1 : 0);
         // Whatever failed here, the bot is told what became of the email, so it never sends again
         // one that went or may have.
         if (sent) return confirmed;

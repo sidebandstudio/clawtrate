@@ -40,6 +40,8 @@ export const ACCESS_WORDS = {
   tryAgain: "Try again",
   ownerOnly: "Only the owner sees this. It never shows mail, events or drafts.",
   removedBot: "A removed bot",
+  unknown:
+    "No answer came, so this may not have gone through. Check the access shown here before trying again.",
 } as const;
 
 /** The abilities in the order Settings lists them. */
@@ -96,6 +98,16 @@ export function turnOffWords(bot: string, ability: GoogleAbility, address: strin
     title: `Turn off ${ABILITY_WORDS[ability].name} for ${bot}?`,
     body: `${bot} loses access to ${ABILITY_WORDS[ability].doing} on ${address}. ${ACCESS_WORDS.others}`,
   };
+}
+
+/**
+ * What a change that failed says: the refusal's own words, or that no answer came. The desktop app
+ * passes only an error's words, after Electron's own, so the words decide too.
+ */
+export function changeFailed(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  const lost = error instanceof Error && error.name === "OutcomeUnknownError";
+  return lost || /didn't confirm|Lost the preview host/.test(text) ? ACCESS_WORDS.unknown : text;
 }
 
 /** An attempt's outcome, as its row says it. Ask is refused at use. */
