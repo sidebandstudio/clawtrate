@@ -63,7 +63,8 @@ const settingsRules = (tools: string) =>
 export const SETTINGS_RULES = settingsRules(
   "list_subscriptions shows each subscription, whether it is signed in, its models and the bots " +
     "on it; set_bot_model moves a bot to another agent, subscription or model; refresh_models " +
-    "reads a subscription's models again.",
+    "reads a subscription's models again; sign_in_agent opens an agent's own sign-in page on this " +
+    "computer when the person asks for it, and they sign in there, never in the chat.",
 );
 
 /**

@@ -198,6 +198,8 @@ export function noticeLineText(line: NoticeLine, bot: string): string {
 
 /** The option id the agents take as declining a request. */
 export const DECLINE = "decline";
+/** Codex's "Decline and stop", or its Cancel. */
+export const DECLINE_AND_STOP = "cancel";
 
 type Answer = { optionId: string } | { text: string };
 type Decided = { events: NewEvent[]; effects: NewEffect[] };
@@ -1736,7 +1738,7 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
     const { requestId, kind, prompt, options, status, action, itemId } = command.payload;
-    const { text: given, textCut } = command.payload;
+    const { text: given, textCut, ownerOnly } = command.payload;
     const standing = standingAnswer(state, turn.taskId, command.payload);
     // The whole text an approval's words cut, kept as given within its bound, or not at all.
     const whole =
@@ -1753,6 +1755,7 @@ const RUNNER: Record<string, Decider> = {
       ...(action === undefined ? {} : { action }),
       ...(typeof itemId === "string" ? { itemId } : {}),
       ...whole,
+      ...(ownerOnly === true && { ownerOnly }),
     };
     const changed: NewEvent = { kind: "request.changed", taskId: turn.taskId, payload };
     if (standing === undefined) {

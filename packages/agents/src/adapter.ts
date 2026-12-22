@@ -103,7 +103,18 @@ export type EngineToolCard = (
   tool: string,
   input: Record<string, unknown>,
   call?: { readonly turnId: string; readonly itemId: string },
-) => string | { readonly refused: string } | undefined;
+) => string | EngineToolRefusal | undefined;
+
+/** The engine's refusal of a call of one of its tools before any card. */
+export interface EngineToolRefusal {
+  /** Why, in the tool's own words. */
+  readonly refused: string;
+  /**
+   * It holds for the rest of the turn: the tool itself refuses the call if it runs. A program that
+   * can't be told why a call was declined may run it with no card, so the tool says why.
+   */
+  readonly lasting?: true;
+}
 
 export interface NameTaskInput {
   /** What the task is named from. */
@@ -531,6 +542,8 @@ export interface RequestEvent {
    */
   readonly text?: string;
   readonly textCut?: true;
+  /** An approval of one of the engine's tools that only the engine's owner may allow. */
+  readonly ownerOnly?: true;
 }
 
 /** The most usage windows kept for a subscription, including before a session has a listener. */

@@ -675,6 +675,14 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(JSON.stringify(tools)).not.toMatch(/list_subscriptions|refresh_models/);
   });
 
+  it("#4127: a remote session can't open a sign-in on this engine's computer, and isn't told of it", async () => {
+    const { client, instructions } = await reading();
+    const tools = (await client.listTools()).tools;
+    expect(tools.map((tool) => tool.name)).toContain("set_bot_model");
+    expect(JSON.stringify(tools)).not.toContain("sign_in_agent");
+    expect(instructions).not.toContain("sign_in_agent");
+  });
+
   it("#2531: a remote set_bot_model naming another bot is refused, and that bot keeps its model", async () => {
     const { call, me } = await reading();
     const ada = await botNow(me, "Ada");

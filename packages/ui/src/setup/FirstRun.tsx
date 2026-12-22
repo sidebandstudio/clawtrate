@@ -42,6 +42,8 @@ interface Done {
   /** The engine showed this install's installer running while it was pending. */
   installerRan?: true | undefined;
   signIn?: "pending" | "started" | "running" | "failed" | undefined;
+  /** Why it couldn't start, in the engine's words, where it gives them. */
+  signInLine?: string | undefined;
   /** The sign-in's own mark, from its start's answer, where the engine gives one. */
   attempt?: string | undefined;
   command?: boolean;
@@ -183,6 +185,8 @@ function AwaySignIn({
   const facts = AGENT_FACTS[agent];
   const [held, setHeld] = useState<(Held & { running?: boolean; id?: string }) | null>(null);
   const [end, setEnd] = useState<"refused" | "expired" | "failed" | null>(null);
+  /** Why the last start failed, in the engine's words, where it gives them. */
+  const [why, setWhy] = useState<string | undefined>();
   const [code, setCode] = useState("");
   /** Whether a sign-in this step started may still run there. */
   const live = useRef(false);
@@ -224,6 +228,7 @@ function AwaySignIn({
     setStarting(true);
     setOver(false);
     setEnd(null);
+    setWhy(undefined);
     drop();
     sending.current = false;
     live.current = true;
@@ -266,7 +271,10 @@ function AwaySignIn({
           return;
         }
         live.current = false;
-        if (answer.result === "failed") setEnd("failed");
+        if (answer.result === "failed") {
+          setEnd("failed");
+          setWhy(answer.line);
+        }
       },
       () => {
         if (!own()) return;
@@ -370,7 +378,7 @@ function AwaySignIn({
   const title = W.signInOn(where);
   if (end === "failed")
     return (
-      <Step n={2} at="now" title={W.signInDidnt} line={W.signInDidntLine(facts.name)}>
+      <Step n={2} at="now" title={W.signInDidnt} line={why ?? W.signInDidntLine(facts.name)}>
         <div className="fr-acts">
           <Button primary={primary} onClick={() => start(true)}>
             {W.tryAgain}
@@ -691,11 +699,13 @@ export function FirstRun({
               : start.result === "failed"
                 ? "failed"
                 : "started",
+          signInLine: start.result === "failed" ? start.line : undefined,
           attempt: id,
         });
       },
       () => {
-        if (signIns.current[agent] === press) mark(agent, { signIn: "failed" });
+        if (signIns.current[agent] === press)
+          mark(agent, { signIn: "failed", signInLine: undefined });
       },
     );
   };
@@ -943,7 +953,12 @@ export function FirstRun({
     // Stopped, out of time or failed to start: the engine's record says so, whoever pressed.
     else if (mine.signIn === "failed" || (row.lastSignIn !== null && row.lastSignIn !== "finished"))
       second = (
-        <Step n={2} at="now" title={W.signInDidnt} line={W.signInDidntLine(facts.name)}>
+        <Step
+          n={2}
+          at="now"
+          title={W.signInDidnt}
+          line={(mine.signIn === "failed" && mine.signInLine) || W.signInDidntLine(facts.name)}
+        >
           <div className="fr-acts">
             <Button primary={primary} onClick={() => signIn(agent)}>
               {W.signIn}

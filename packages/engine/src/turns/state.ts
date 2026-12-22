@@ -242,25 +242,32 @@ export const toRequest = (row: Row): AgentRequest => ({
 
 /**
  * What a request keeps beside its words, in `action_json`: its action, and the whole text its
- * words cut (`text`, `textCut`), which only an approval with no action has.
+ * words cut (`text`, `textCut`), which only an approval with no action has, and `ownerOnly`.
  */
-function keptDetails(json: unknown): Pick<AgentRequest, "action" | "text" | "textCut"> {
+function keptDetails(
+  json: unknown,
+): Pick<AgentRequest, "action" | "text" | "textCut" | "ownerOnly"> {
   if (json == null) return {};
-  const { text, textCut, ...action } = JSON.parse(String(json)) as Record<string, unknown>;
+  const { text, textCut, ownerOnly, ...action } = JSON.parse(String(json)) as Record<
+    string,
+    unknown
+  >;
   return {
     ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
     ...(typeof text === "string" ? { text } : {}),
     ...(textCut === true ? { textCut: true as const } : {}),
+    ...(ownerOnly === true ? { ownerOnly: true as const } : {}),
   };
 }
 
 /** `action_json` as `keptDetails` reads it, from a request's event. */
 function detailsJson(payload: Record<string, unknown>): string | null {
-  const { action, text, textCut } = payload;
+  const { action, text, textCut, ownerOnly } = payload;
   const kept = {
     ...(typeof action === "object" && action !== null ? action : {}),
     ...(typeof text === "string" ? { text } : {}),
     ...(textCut === true ? { textCut } : {}),
+    ...(ownerOnly === true ? { ownerOnly } : {}),
   };
   return Object.keys(kept).length === 0 ? null : JSON.stringify(kept);
 }

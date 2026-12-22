@@ -22,6 +22,7 @@ export * from "./rules.ts";
 export { ruleRefusal } from "./rule-check.ts";
 export {
   CARD_TEXT_MAX_CHARS,
+  cardDetails,
   cardText,
   ENGINE_PROOF_MAX_CHARS,
   ENGINE_RECEIPT,

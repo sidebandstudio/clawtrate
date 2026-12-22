@@ -489,15 +489,17 @@ export class CodexSession implements AgentSession {
     // turn's tasks of its own past the first ask, saying which one each is.
     const call = own === undefined ? undefined : engineToolCall(method, params, this.#engine?.name);
     const count = call?.tool === "start_task" ? ++turn.startedTasks : undefined;
-    if (call !== undefined && runsWithNoCard(call.tool, count)) {
+    // A call the engine would refuse anyway goes no further than this: the person isn't asked.
+    // Codex's reply carries no words, so the bot is told only that it was declined. One refused for
+    // the rest of the turn runs instead, and the tool itself refuses it and says why.
+    const free = call !== undefined && runsWithNoCard(call.tool, count);
+    const refusal =
+      call === undefined || free ? undefined : engineRefusal(this.#engine!, call.tool, call.input);
+    if (free || refusal?.lasting === true) {
       const result = refusalNow(this.#input) === undefined ? APPROVE_TOOL_CALL : ask.reply([null]);
       return this.#rpc.respond(rpcId, result);
     }
-    // A call the engine would refuse anyway is declined before the person is asked. Codex's reply
-    // carries no words, so the bot is told only that it was declined.
-    if (call !== undefined && engineRefusal(this.#engine!, call.tool, call.input) !== undefined) {
-      return this.#rpc.respond(rpcId, ask.reply([null]));
-    }
+    if (refusal !== undefined) return this.#rpc.respond(rpcId, ask.reply([null]));
     const shown =
       count === undefined ? ask : describeAsk(method, params, own, this.#engine, count, changed);
     for (const event of this.#asks.add(rpcId, shown ?? ask, turn)) this.#emit(event);

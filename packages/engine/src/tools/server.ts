@@ -21,6 +21,7 @@ import {
   STARTED_TASK_ADDRESS,
   TOOL_SERVER_NAME,
   type EngineToolCard,
+  type EngineToolRefusal,
   type RequestAnswer,
 } from "@clawtrate/agents";
 import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
@@ -34,9 +35,11 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { ENGINE_VERSION } from "../version.ts";
 import type { EngineRecord } from "../record.ts";
+import type { OwnerMarks } from "../turns/owner-marks.ts";
 import type { EngineCall, ToolGrants } from "../turns/runner.ts";
 import type { StoredEvent } from "../types.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
+import { isOffered } from "../wire/frames.ts";
 import { BotError } from "../bots/files.ts";
 import { sentence } from "../bots/record.ts";
 import type { DirectCall } from "../server.ts";
@@ -66,6 +69,7 @@ import { ROUTINE_TOOLS } from "./routines.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
 import { startBrief } from "./start-brief.ts";
 import { startTask } from "./start-task.ts";
+import { createTurnSignIns, SIGN_IN_WORDS, signInAgent, signInFor } from "./sign-in.ts";
 import { setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
 import {
   ToolRefusal,
@@ -116,18 +120,21 @@ export const TOOLS: readonly Tool[] = [
   setAsking,
   ...RUN_SETTING_TOOLS,
   ...SETTINGS_TOOLS,
+  signInAgent,
 ];
 
 /**
- * A session on another machine: only its own model, none of this engine's subscriptions, no
- * make_bot, whose bot would work here with this engine's reach, no send_file, which can't take a
- * file from its folder there (`botFile`), and its own memory without the person's profile.
+ * A session on another machine: only its own model, none of this engine's subscriptions or
+ * sign-ins, no make_bot, whose bot would work here with this engine's reach, no send_file, which
+ * can't take a file from its folder there (`botFile`), and its own memory without the person's
+ * profile.
  */
 const TOOLS_ELSEWHERE: readonly Tool[] = [
   ...TOOLS.filter(
     (tool) =>
       tool !== makeBot &&
       tool !== sendFile &&
+      tool !== signInAgent &&
       ![rememberTool, forgetTool, replaceMemoryTool].includes(tool) &&
       !SETTINGS_TOOLS.includes(tool),
   ),
@@ -143,6 +150,8 @@ export interface ToolEndpointOptions {
   record: EngineRecord;
   /** The agents' programs, for the tools of Settings › Subscriptions; absent where none are looked at. */
   programs?: ToolPrograms;
+  /** Which turns have only the owner's words; without it, none is taken to. */
+  owners?: Pick<OwnerMarks, "only">;
   botsRoot: string;
   /** The engine's own folder: handed-over files are stored under `files` in it. */
   home: string;
@@ -390,6 +399,14 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     return work.finally(() => (call.waits = false));
   };
 
+  /** What the turn's calls have started so far, kept until the session's next turn. */
+  const startedIn = (grant: Grant, turnId: string) => {
+    if (grant.started?.turnId !== turnId) grant.started = { turnId, count: 0 };
+    return grant.started;
+  };
+  const signIns = createTurnSignIns(record);
+  const ownerOnly = (turnId: string): boolean => options.owners?.only(turnId) === true;
+
   const contextFor = (
     grant: Grant,
     call: Call,
@@ -462,10 +479,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         held = false;
       };
     },
-    startedThisTurn(turnId) {
-      if (grant.started?.turnId !== turnId) grant.started = { turnId, count: 0 };
-      return grant.started;
-    },
+    startedThisTurn: (turnId) => startedIn(grant, turnId),
+    signInsOf: signIns.of,
+    ownerOnly,
   });
 
   /** The task's running turn, by the record; undefined for none. */
@@ -475,15 +491,16 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   /**
    * Why a call of `name` with `input` would be refused now, before anyone is asked: input the tool
    * would not take, in the words the MCP server refuses it with as it runs, or the tool's own
-   * `refusal`. Undefined for a call that may be asked. A message `message_bot` refuses goes to no
-   * bot, so its work item `call`, when it is known, is marked as one refused while it runs is.
+   * `refusal`, with whether it lasts. Undefined for a call that may be asked. A message
+   * `message_bot` refuses goes to no bot, so its work item `call`, when it is known, is marked as
+   * one refused while it runs is.
    */
   const refusedAnyway = (
     grant: Grant,
     name: string,
     input: Record<string, unknown>,
     call: Parameters<EngineToolCard>[2],
-  ): string | undefined => {
+  ): EngineToolRefusal | undefined => {
     // The tools `register` gives this grant, and no other.
     const offered = [
       ...(grant.elsewhere ? TOOLS_ELSEWHERE : TOOLS),
@@ -495,19 +512,24 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     const given = z.object(tool.input).safeParse(input);
     if (!given.success) {
       const why = getParseErrorMessage(given.error);
-      return new McpError(
+      const { message } = new McpError(
         ErrorCode.InvalidParams,
         `Input validation error: Invalid arguments for tool ${name}: ${why}`,
-      ).message;
+      );
+      return { refused: message };
     }
     if (tool.refusal === undefined) return undefined;
     const turnId = runningTurnOf(grant.taskId);
     const context = contextFor(grant, { abort: new AbortController(), waits: false });
-    let why: string | undefined;
+    let why: EngineToolRefusal | undefined;
     try {
-      why = tool.refusal(given.data, turnId === undefined ? context : { ...context, turnId });
+      const said = tool.refusal(
+        given.data,
+        turnId === undefined ? context : { ...context, turnId },
+      );
+      why = typeof said === "string" ? { refused: said } : said;
     } catch (error) {
-      if (error instanceof ToolRefusal) why = error.message;
+      if (error instanceof ToolRefusal) why = { refused: error.message };
       else lastError = error;
     }
     if (why !== undefined && call !== undefined && tool === messageBot)
@@ -533,7 +555,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         // A call with its ticket is the engine's own from here, for the item the ticket was made
         // for: it is marked before it runs, whatever it then answers.
         const claim = take(grant.tickets, proofIn(extra._meta, ENGINE_TICKET));
-        if (claim !== undefined) grant.onCall?.({ ...claim, tool: tool.name });
+        // Said from the call's start, and of a call that fails too.
+        const own = tool.title?.(input as never);
+        const named = own === undefined ? {} : { title: own };
+        if (claim !== undefined) grant.onCall?.({ ...claim, tool: tool.name, ...named });
         // Without one, a receipt in the answer, when the session takes them.
         const answering =
           claim === undefined && grant.receipts !== undefined
@@ -632,6 +657,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             : hold(grant.receipts!, {
                 turnId: answering,
                 tool: tool.name,
+                ...named,
                 ...titled,
                 ...(told === undefined ? {} : { placed: told }),
               });
@@ -762,11 +788,15 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         // a message will go to (`engineCard`); else the adapter's own words.
         card(tool, input, call) {
           const refused = refusedAnyway(grant, tool, input, call);
-          if (refused !== undefined) return { refused };
+          if (refused !== undefined) return refused;
           if (tool === setEffort.name) {
             const botName = record.view((state) => state.bot(botId)?.name);
             return botName === undefined ? undefined : engineToolPrompt(tool, input, { botName });
           }
+          if (tool === signInAgent.name)
+            return isOffered(input.agent)
+              ? SIGN_IN_WORDS.card(signInFor(input.agent).name)
+              : undefined;
           if (ROUTINE_TOOLS.some((each) => each.name === tool)) {
             const { routine_id: id } = input;
             const routine =
@@ -803,6 +833,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     close() {
       closed = true;
       unsubscribe();
+      signIns.close();
       computer?.close();
       for (const grant of [...grants.values()]) end(grant);
       for (const waiter of [...waiters.values()]) waiter.resolve(undefined);

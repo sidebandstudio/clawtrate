@@ -197,16 +197,20 @@ export function runsOnLineWords(
 export const runsOnUndoWords = (line: Extract<EngineLine, { kind: "runs-on-changed" }>) =>
   `Undo: back to ${backToWords(line.from)}`;
 
-/** A subscription a bot signed in, or whose models it read again, as its line says it. */
+/**
+ * A subscription the person signed in on the page a bot opened, or whose models the bot read again,
+ * as its line says it.
+ */
 export function subscriptionLineWords(
   line: Extract<EngineLine, { kind: "subscription-checked" }>,
   bot: string,
 ): string {
   const where = subscriptionWords(line.agent, line.subscription);
   const models = `${line.models} ${line.models === 1 ? "model" : "models"}`;
-  return line.check === "signed-in"
-    ? `${bot} added ${where}: signed in, ${models} listed.`
-    : `${bot} read the models for ${where} again: ${models} listed.`;
+  if (line.check === "models")
+    return `${bot} read the models for ${where} again: ${models} listed.`;
+  // None counted: the program listed none just then, which is not said as none there.
+  return `${where} is signed in.${line.models === 0 ? "" : ` ${models} available.`}`;
 }
 
 /**

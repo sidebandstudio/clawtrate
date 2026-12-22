@@ -260,9 +260,9 @@ const NONE = { events: [], effects: [] };
 
 export const TOOL_DECIDERS: Record<string, Decider> = {
   /**
-   * A bot's own sign-in of a subscription (`signed-in`) or read of its models (`models`), once the
-   * look after found it signed in: a line in the task, with `models`, the count the tool's own
-   * reply gives. Nothing else changes.
+   * A person's sign-in that a bot opened or waited for (`signed-in`), or a bot's read of a
+   * subscription's models (`models`), once the look after found it signed in: a line in the task,
+   * with `models`, how many that look listed. Nothing else changes.
    */
   "subscription.checked"(state, { payload }, newId) {
     const { taskId, subscriptionId, check, models } = payload;

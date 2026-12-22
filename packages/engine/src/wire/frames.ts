@@ -636,9 +636,10 @@ export type TaskLine =
       replacedBy?: string;
     }
   /**
-   * `subscription-checked`: the task's bot signed in the agent `agent`'s subscription (`signed-in`,
-   * which no tool writes yet) or read its models again (`models`, with `refresh_models`), and the
-   * look after found it signed in and listing `models` models, the count the tool's answer gave.
+   * `subscription-checked`: the agent `agent`'s subscription was signed in while the task's bot
+   * waited, on a page the bot opened or on one already open (`signed-in`, with `sign_in_agent`), or
+   * the bot read its models again (`models`, with `refresh_models`), and the look after found it
+   * signed in and listing `models` models, 0 when a sign-in's look read no list.
    * `subscription` is a named one's name, one line; null for the agent's own. Nothing to undo.
    */
   | {
@@ -1325,6 +1326,8 @@ export interface AgentRequest {
    */
   text?: string;
   textCut?: true;
+  /** Only a connection that holds `owner` may allow it; any that may answer it may decline. */
+  ownerOnly?: true;
 }
 
 /**

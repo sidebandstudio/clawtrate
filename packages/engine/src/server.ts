@@ -13,6 +13,7 @@ import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
 import type { Live } from "./turns/live.ts";
+import type { OwnerMarks } from "./turns/owner-marks.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
 import { answerForKinds, listsByKind, shellForKinds } from "./kinds-view.ts";
 import { viewEvent, viewHeld } from "./older-view.ts";
@@ -34,7 +35,7 @@ import {
 } from "./wire/frames.ts";
 import { CALL_NOT_SETTLEABLE } from "./calls/record.ts";
 import { connectedAccounts, mailNotYours } from "./connections/record.ts";
-import { DECLINE, MAIL_SEND } from "./turns/commands.ts";
+import { DECLINE, DECLINE_AND_STOP, MAIL_SEND } from "./turns/commands.ts";
 import { NOT_SETTLEABLE } from "./import/started.ts";
 import { ENGINE_VERSION } from "./version.ts";
 import {
@@ -179,6 +180,8 @@ export interface EngineServerOptions {
    * approval, or a turn's end; none sends nothing. `log` is told a fixed line when one fails.
    */
   push?: { url: string; log?: (line: string) => void };
+  /** Told what a connection that holds `owner` sent, for a tool that acts only for the owner. */
+  owners?: Pick<OwnerMarks, "sent">;
   /** Runs turns on the machines bots work on, over each one's socket; without it none runs. */
   machines?: MachineHub;
 }
@@ -649,9 +652,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         if (always && !scopes.includes("manage"))
           return { t: "result", id, ok: false, reason: "not allowed" };
         if (typeof turnId === "string" && typeof requestId === "string") {
-          const permission = record.view(
-            (state) => state.request(turnId, requestId)?.action?.computer,
-          );
+          const request = record.view((state) => state.request(turnId, requestId));
+          // Only the owner may allow this one. Whoever may answer it may still decline it.
+          const chosen = (payload.answer as { optionId?: unknown } | null)?.optionId;
+          const declines = chosen === DECLINE || chosen === DECLINE_AND_STOP;
+          if (request?.ownerOnly && !declines && !scopes.includes("owner"))
+            return { t: "result", id, ok: false, reason: "not allowed" };
+          const permission = request?.action?.computer;
           const mayGrant =
             scopes.includes("owner") || (options.macComputer && scopes.includes("manage"));
           if (permission && (permission !== "consent" || !mayGrant))
@@ -667,14 +674,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           : kind === "bot.relocate"
             ? { ...payload, there: thereNow(payload.worksOn) }
             : payload;
-      const { committed, receipt } = record.commit({
+      const { committed, receipt, events } = record.commit({
         id,
         kind,
         payload: given,
         at: clock.now(),
         ...(deviceId && { deviceId }),
       });
-      if (committed && receipt.status === "accepted") approved?.();
+      // Only what this command did now: a repeat of an earlier one, whoever sent that, counts for
+      // nothing here.
+      if (committed && receipt.status === "accepted") {
+        approved?.();
+        if (scopes.includes("owner")) options.owners?.sent(events);
+      }
       // A start, under any id, or a settle answers only from its own kind's receipt, or a start
       // from a settle made before it came: one of another kind kept under the id, as a record from
       // before these formats may hold, is never given back, nor any of its words or ids.
