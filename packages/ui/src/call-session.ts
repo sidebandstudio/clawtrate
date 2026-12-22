@@ -11,6 +11,8 @@
 //   Muted      the microphone is let go at once; the call goes on, and the bot waits.
 //   Hang up    the microphone is let go and the voice stopped at once, before anything is written;
 //              then one `endCall`, with the place a cut reply was heard to (`heard`) first.
+//   Quiet      a call in which nobody said anything for `QUIET_MS` ends by itself, muted or not.
+//              Its own run and a reply being read stop that clock; an open request does not.
 // A call the record says ended elsewhere, or dropped, ends here too and writes nothing. Every
 // callback a source makes is checked against the listening or reading it belongs to, also one that
 // arrives before the call that started it returns.
@@ -30,6 +32,10 @@ import type {
 
 /** How many of the latest levels the meter draws. */
 export const METER_BARS = 24;
+
+/** How long nothing may be said before a call ends by itself. */
+export const QUIET_MS = 10 * 60_000;
+export const QUIET_LINE = "Nothing was said for 10 minutes.";
 
 /** The line under the composer after a call. */
 export type CallLine =
@@ -113,6 +119,10 @@ type Active = {
   taken: Set<string>;
   queue: Reply[];
   working: boolean;
+  /** A run started from this call has not ended yet. */
+  own: boolean;
+  /** Ends the call once nothing was said for `QUIET_MS`. */
+  quiet?: ReturnType<typeof setTimeout> | undefined;
 };
 
 type Listening = {
@@ -181,6 +191,20 @@ export function createCallSession({
   };
 
   /**
+   * Starts the quiet minutes anew, or stops them: while the call's own run goes on without waiting
+   * for the person, and while a reply is read. Called only when one of those changes or something
+   * is said, never for every change of the record.
+   */
+  const count = (mine: Active) => {
+    clearTimeout(mine.quiet);
+    mine.quiet = undefined;
+    const was = on();
+    if (current !== mine || !was || was.callId === null) return;
+    if ((mine.own && !was.asking) || reading || mine.queue.length > 0) return;
+    mine.quiet = setTimeout(() => end(mine, { kind: "failed", message: QUIET_LINE }), QUIET_MS);
+  };
+
+  /**
    * Hear only when it is the person's turn. The microphone is let go while muted or while a request
    * is open, and only paused while the bot works or its reply is read.
    */
@@ -231,6 +255,7 @@ export function createCallSession({
     if (current !== mine || view.phase === "off") return;
     const { callId, hearing } = view;
     current = null;
+    clearTimeout(mine.quiet);
     release();
     const cut = silence(recorded ? null : callId);
     mine.unheard?.();
@@ -258,6 +283,8 @@ export function createCallSession({
     const sent = mine.sent;
     if (current !== mine || mine.working || view.phase !== "working") return;
     if (sent?.messageId && sent.messageId === sent.observed) {
+      mine.own = false;
+      count(mine);
       change({ phase: "listening", levels: [] });
       hear(mine);
     }
@@ -267,6 +294,8 @@ export function createCallSession({
     if (current !== mine) return;
     const sent: SpokenSend = {};
     mine.sent = sent;
+    mine.own = true;
+    count(mine);
     void invoke({ type: "sendSpoken", key, callId, text }).then(
       ({ messageId }) => {
         if (current !== mine || mine.sent !== sent) return;
@@ -297,6 +326,7 @@ export function createCallSession({
         case "words": {
           // Heard before the pause took hold.
           if (open.pause) return;
+          count(mine);
           if (!event.final) return change({ hearing: event.text });
           const text = event.text.trim();
           if (!text || was.callId === null) {
@@ -332,6 +362,7 @@ export function createCallSession({
         }
         const words = mine.early.splice(0);
         change({ callId, since: now(), phase: words.length ? "working" : "listening" });
+        count(mine);
         hear(mine);
         for (const text of words) send(mine, callId, text);
       },
@@ -347,10 +378,12 @@ export function createCallSession({
       const reply = mine.queue.shift();
       if (!reply) {
         change({ phase: mine.working ? "working" : "listening", speaking: null, levels: [] });
+        count(mine);
         return hear(mine);
       }
       const open: Reading = { reply, playback: null };
       reading = open;
+      count(mine);
       change({ phase: "speaking", speaking: reply.messageId, levels: [] });
       hear(mine);
       if (reading !== open) return;
@@ -398,7 +431,14 @@ export function createCallSession({
         set({ ...was, nudge: was.nudge + 1 });
         return;
       }
-      const mine: Active = { asked: false, early: [], taken: new Set(), queue: [], working: false };
+      const mine: Active = {
+        asked: false,
+        early: [],
+        taken: new Set(),
+        queue: [],
+        working: false,
+        own: false,
+      };
       current = mine;
       set({
         phase: "calling",
@@ -430,6 +470,7 @@ export function createCallSession({
       const mine = current;
       if (!was || !was.muted || !mine) return;
       change({ muted: false });
+      count(mine);
       hear(mine);
     },
     stopSpeaking() {
@@ -470,6 +511,8 @@ export function createCallSession({
       }
       const wasWorking = mine.working;
       mine.working = working;
+      const over = mine.own && wasWorking && !working;
+      if (over) mine.own = false;
       if (asking !== was.asking) {
         change({
           asking,
@@ -477,9 +520,10 @@ export function createCallSession({
           ...(asking && { ready: false }),
           ...(was.phase !== "speaking" && { levels: [] }),
         });
+        count(mine);
         hear(mine);
         if (current !== mine) return;
-      }
+      } else if (over) count(mine);
       if (reading) return;
       if (mine.queue.length) return speakNext(mine);
       // A snapshot before the turn starts cannot tell us that it ended without a reply.
