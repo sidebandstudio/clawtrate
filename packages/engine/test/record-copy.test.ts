@@ -13,12 +13,13 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   asideName,
   copyName,
   copyRecord,
+  copyWith,
   EXPIRED_LOOK_MS,
   isCopyOf,
   KEPT_MS,
@@ -324,6 +325,46 @@ describe("putting a copy back", () => {
     });
     back.close();
   });
+});
+
+describe("a copy", () => {
+  it.each([
+    ["on a Mac with a full flush (fullfsync)", "darwin", 1],
+    ["elsewhere as before", "linux", 0],
+  ] as const)(
+    "#4368: is on the drive before a name points to it: written %s, the engine's connection left as it was",
+    (_, platform, full) => {
+      const folder = home();
+      // As the engine runs, without the unit tests' CLAWTRATE_TEST_NO_FULLFSYNC.
+      vi.stubGlobal(
+        "process",
+        Object.create(process, { platform: { value: platform }, env: { value: {} } }),
+      );
+      const { prepare } = DatabaseSync.prototype;
+      const flushOf = (db: DatabaseSync) => prepare.call(db, "PRAGMA fullfsync").get()?.fullfsync;
+      const written: unknown[] = [];
+      vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (
+        this: DatabaseSync,
+        sql,
+      ) {
+        if (sql.startsWith("VACUUM INTO")) written.push(flushOf(this));
+        return prepare.call(this, sql);
+      });
+      onTestFinished(() => {
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+      });
+      // As an engine copies its record before it migrates it: through its own connection.
+      const engine = new DatabaseSync(join(folder, "record.sqlite"));
+      try {
+        copyWith(engine, folder, MADE);
+        expect(written).toEqual([full]);
+        expect(flushOf(engine)).toBe(0);
+      } finally {
+        engine.close();
+      }
+    },
+  );
 });
 
 describe("an engine", () => {

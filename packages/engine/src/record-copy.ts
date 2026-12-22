@@ -27,6 +27,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { flushToDrive } from "./schema.ts";
 
 /** The record in a home. */
 export const RECORD = "record.sqlite";
@@ -370,6 +371,7 @@ function flush(path: string): void {
 function openStopped(path: string): DatabaseSync {
   const db = new DatabaseSync(path, { timeout: 0 });
   try {
+    flushToDrive(db);
     db.exec("PRAGMA locking_mode = EXCLUSIVE");
     return db;
   } catch (error) {
@@ -444,7 +446,15 @@ export function copyWith(db: DatabaseSync, home: string, now: number): Copy {
     closeSync(openSync(temp, "wx", 0o600));
     made = true;
     noteWritten(home, [tempEntry(home, tempName, until)]);
-    db.prepare("VACUUM INTO ?").run(temp);
+    // `VACUUM INTO` writes the copy with its connection's flush, stored on the drive before any
+    // name points to it. An engine's own connection gets back the one it had.
+    const had = db.prepare("PRAGMA fullfsync").get()?.fullfsync;
+    flushToDrive(db);
+    try {
+      db.prepare("VACUUM INTO ?").run(temp);
+    } finally {
+      if (had === 0) db.exec("PRAGMA fullfsync = OFF; PRAGMA checkpoint_fullfsync = OFF");
+    }
     chmodSync(temp, 0o600);
     flush(temp);
     // Second names, each failing on a file there already, then the first one goes: never over a

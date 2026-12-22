@@ -1491,6 +1491,19 @@ function storedVersion(db: DatabaseSync): number {
 }
 
 /**
+ * On macOS `fsync` leaves a write in the drive's cache, where a power cut loses it, and Node has no
+ * `F_FULLFSYNC`. With these on, SQLite asks the drive to store each commit, checkpoint and
+ * `VACUUM INTO` of the connection (#4286, #4368). Every connection to a record turns them on before
+ * its first statement: the last one to close folds the write-ahead file into the record. The unit
+ * tests, which need no power cut's safety, turn them off with `CLAWTRATE_TEST_NO_FULLFSYNC`.
+ */
+export function flushToDrive(db: DatabaseSync): void {
+  if (process.platform === "darwin" && process.env.CLAWTRATE_TEST_NO_FULLFSYNC !== "1") {
+    db.exec("PRAGMA fullfsync = ON; PRAGMA checkpoint_fullfsync = ON");
+  }
+}
+
+/**
  * Opens or creates the database at `path` and brings its schema up to date. `exclusive` keeps it
  * locked for as long as it is open: no other connection, in this process or another, can open it
  * meanwhile, and the system lets the lock go when the process ends, however it ends.
