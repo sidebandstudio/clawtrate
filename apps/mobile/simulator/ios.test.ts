@@ -208,6 +208,7 @@ import {
   engineLearnedSkill,
   engineMadeLines,
   engineMessages,
+  engineMovedLines,
   engineQueuedRounds,
   ENGINE_ROUNDS,
   engineMessagedBot,
@@ -7861,6 +7862,61 @@ describe("the iOS app", () => {
           still,
         ]);
         await shoot("engine-learned-skill-undone", "light");
+      } finally {
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
+      }
+    },
+  );
+
+  it(
+    "on the engine: #4125: a bot's move to another model is its own line with Undo: back to what it ran on, and its read of the models a quiet line, in the Mac's words; Undo puts it back and says so",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const name = "Rowan";
+      onTestFinished(() => engineRemoveBots(engine.url, engine.credential, [name]));
+      const [bot] = await engineBots(engine.url, engine.credential, [name]);
+      const key = await engineMovedLines(engine.url, engine.credential, bot!);
+      const task = { id: `task-${lit(key)}` };
+      const moved = {
+        id: "bot-line-words",
+        text: lit(`${name} moved itself to Garden Small on Codex.`),
+      };
+      const read = {
+        id: "engine-line",
+        text: lit(`${name} read the models for Codex again: 2 models listed.`),
+      };
+      const undo = { id: "runs-on-line-undo", text: lit("Undo: back to Codex") };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-runs-on-lines", [
+          waitFor({ id: "home" }, 120_000),
+          homeRow({ id: `bot-${bot}` }),
+          ...openBotTasks(bot!),
+          waitFor(task, 60_000),
+          tap(task),
+          waitFor({ id: "composer-field" }, 60_000),
+          { tapOn: { id: "jump-to-latest", optional: true } },
+          waitFor(moved, 60_000),
+          see(undo),
+          see(read),
+          still,
+        ]);
+        await shoot("engine-runs-on-lines", "dark");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await pause(1500);
+        await picturedSteps("engine-runs-on-undone", [
+          see(moved),
+          still,
+          capture("engine-runs-on-lines", "light"),
+          tap(undo),
+          waitFor({ id: "bot-line-words", text: lit(`${name} moved back to Codex.`) }, 60_000),
+          notSee({ id: "runs-on-line-undo" }),
+          still,
+        ]);
+        await shoot("engine-runs-on-undone", "light");
       } finally {
         await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
