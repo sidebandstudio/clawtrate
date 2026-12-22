@@ -182,6 +182,7 @@ function settings(
   extra: Partial<ClawtrateState> = {},
   onOpen: ComponentProps<typeof Settings>["onOpen"] = () => {},
   onAddMachine?: () => void,
+  layout?: Panes,
 ) {
   const redact = (text: string) => text;
   const runtime = more.machines
@@ -210,6 +211,7 @@ function settings(
           onClose,
           onOpen,
           onAddMachine,
+          ...(layout && { layout }),
         }),
       ),
     );
@@ -612,7 +614,7 @@ describe("Settings' device switches on iPhone", () => {
     });
 });
 
-function pairedSettings(connected: boolean) {
+function pairedSettings(connected: boolean, layout?: Panes) {
   const machines = createStore<readonly Runtime[]>([]);
   const add = vi.fn();
   const open = vi.fn();
@@ -667,6 +669,7 @@ function pairedSettings(connected: boolean) {
     one.client.state,
     open,
     add,
+    layout,
   );
   return { renderer, machines, one, two, second, open, add };
 }
@@ -1313,6 +1316,78 @@ it("#4632: folding the open iPhone Duo mid-way moves the chosen page and the one
   } finally {
     screen.dispose();
   }
+});
+
+it("#4632: folding or opening the iPhone Duo mid-rename keeps the subscription's sheet and the name typed in it", async () => {
+  const send = vi.fn();
+  const screen = await usageSettings(
+    async (command) => (
+      send(command),
+      command.type === "setAccountLabel" ? undefined : readUsage(command)
+    ),
+    undefined,
+    () => {},
+    true,
+  );
+  const { renderer } = screen;
+  const field = () => renderer.root.findByProps({ testID: "provider-rename-field" });
+  const folded: WindowShape = { ...openDuo("vertical").shape, width: 390, sizeClass: "compact" };
+  try {
+    await screen.render({
+      ...openDuo("vertical"),
+      connection: { canManage: true },
+      accounts: {
+        ...twoPlans,
+        accounts: [
+          twoPlans.accounts[1]!,
+          { ...twoPlans.accounts[1]!, id: "claude:work", label: "Work" },
+        ],
+      },
+    });
+    await screen.button("providers-open");
+    press(renderer, "provider-rename-claude:work");
+    expect(field().props.selectTextOnFocus).toBe(true);
+    act(() => field().props.onChangeText("Stud"));
+    await screen.render({ layout: { kind: "stack" }, shape: folded });
+    expect(stackPaths(renderer)).toEqual([["providers"]]);
+    expect(field().props.value).toBe("Stud");
+    // Drawn again, the field goes on from the half-typed name instead of selecting it.
+    expect(field().props.selectTextOnFocus).toBe(false);
+    act(() => field().props.onChangeText("Studio"));
+    await screen.render(openDuo("vertical"));
+    expect(stackPaths(renderer)).toEqual([[], []]);
+    expect(field().props.value).toBe("Studio");
+    await act(async () =>
+      renderer.root.findByProps({ testID: "provider-rename-done" }).props.onPress({}),
+    );
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "setAccountLabel",
+        profileId: "claude:work",
+        label: "Studio",
+        was: "Work",
+      }),
+    );
+    expect(renderer.root.findAll((node) => node.props.testID === "provider-rename-field")).toEqual(
+      [],
+    );
+  } finally {
+    screen.dispose();
+  }
+});
+
+it("#4632: beside a computer's page on the open iPhone Duo, Settings is for that computer, and choosing another closes the page", () => {
+  const { renderer, two } = pairedSettings(true, openDuo("horizontal").layout);
+  const picker = () => renderer.root.findByProps({ testID: "settings-computer" });
+  press(renderer, "gateway-details-open");
+  press(renderer, "machine-open-2");
+  expect(titles(renderer)).toEqual(["Settings", "Garden Mac 2"]);
+  expect(picker().props.selection).toBe(2);
+  expect(two.send).toHaveBeenCalledWith({ type: "checkEngineUpdate" });
+  act(() => picker().props.onSelectionChange(1));
+  expect(picker().props.selection).toBe(1);
+  expect(titles(renderer)).toEqual(["Settings", "Computers"]);
+  act(() => renderer.unmount());
 });
 
 describe("Usage in iPhone Settings", () => {

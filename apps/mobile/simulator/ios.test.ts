@@ -5458,7 +5458,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "#4632: on the engine: on the open iPhone Duo, Settings keeps its list beside the plan or page chosen in it, with no blank pane and no Back over that page, through switching plans, Subscriptions, a page's Back, Close and folding mid-way",
+    "#4632: on the engine: on the open iPhone Duo, Settings keeps its list beside the plan or page chosen in it, with no blank pane and no Back over that page, through switching plans, Subscriptions, a page's Back, Close and folding mid-way, and a half-typed subscription name stays through opening and folding",
     { tags: ["engine"] },
     async ({ skip }) => {
       if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
@@ -5474,6 +5474,14 @@ describe("the iOS app", () => {
           (task) => task.key === key && task.status === "done",
         ),
       );
+      // An added subscription, which can be renamed, beside the agent's own.
+      const folder = mkdtempSync(join(tmpdir(), "clawtrate-ios-glasshouse-"));
+      onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+      const {
+        made: [added],
+      } = await engineSubscription(url, credential, "Cold frame", folder);
+      onTestFinished(async () => void (await engineRemoveSubscription(url, credential, added!)));
+      const renameField = { id: "provider-rename-field" };
       const close = { id: "settings-close" };
       const subscriptions = { id: "providers-open" };
       const chatGpt = { id: "usage-plan-codex:codex" };
@@ -5514,6 +5522,27 @@ describe("the iOS app", () => {
         waitFor({ id: "usage-open" }, 20_000),
       ]);
       try {
+        // Opening and folding draw Subscriptions again in the other place; the typed name stays.
+        await steps("duo-settings-rename-folded", [
+          scrollTo(subscriptions, "DOWN", SETTINGS_SCROLL_MS),
+          tap(subscriptions),
+          waitFor({ id: "providers" }, 20_000),
+          scrollTo({ id: `provider-rename-codex:${added}` }, "DOWN"),
+          tap({ id: `provider-rename-codex:${added}` }),
+          waitFor(renameField, 20_000),
+          typeInto(renameField.id, "Glass"),
+        ]);
+        await duoPosture("wide");
+        await waitForDuoLabels(renameField, { id: "provider-rename-cancel" });
+        await shoot("duo-settings-rename-wide");
+        await duoPosture("folded");
+        await steps("duo-settings-rename-refolded", [
+          waitFor({ ...renameField, text: "Glass" }, 20_000),
+          tap({ id: "provider-rename-cancel" }),
+          waitGone(renameField),
+          tap({ id: "providers-back" }),
+          waitFor({ id: "usage-open" }, 20_000),
+        ]);
         await duoPosture("wide");
         await waitForDuoLabels({ id: "usage-open" }, close);
         tapDuo({ id: "usage-open" });

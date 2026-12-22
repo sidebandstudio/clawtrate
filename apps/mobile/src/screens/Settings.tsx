@@ -107,7 +107,7 @@ import { profileWords } from "../profile-read.ts";
 import { RuntimeContext, useRuntime, type Runtime } from "../runtime.ts";
 import type { Push, PushKind } from "../push.ts";
 import { NOT_YET } from "../not-available.ts";
-import { Providers, PROVIDERS_TITLE } from "./Providers.tsx";
+import { Providers, PROVIDERS_TITLE, type Rename } from "./Providers.tsx";
 import { EngineUpdateSheet } from "../components/EngineUpdateSheet.tsx";
 import {
   updateOn,
@@ -794,6 +794,7 @@ export function Settings({
     botName?: string;
     period: UsagePeriod;
   } | null>(null);
+  const [rename, setRename] = useState<Rename | null>(null);
   const sheet = useSheetAnimation();
   const vertical = useVerticalBar();
   const inline = fullScreen || vertical;
@@ -803,7 +804,10 @@ export function Settings({
     setChoice(null);
     setRoute([]);
     setUsage(null);
+    setRename(null);
   }
+  // Beside a computer's page on the open Duo, the list is that computer's, so "Settings for" says so.
+  if (splitLayout && detail && detail !== selected) setChoice(detail === home ? null : detail);
   if (!visible && laidOut) setLaidOut(0);
   const update = state.engineUpdate;
   const phase = update?.phase;
@@ -877,6 +881,7 @@ export function Settings({
     setChoice(null);
     setRoute([]);
     setUsage(null);
+    setRename(null);
     setBubbleSaveFailed(false);
     setRecentSaveFailed(false);
     seen();
@@ -1250,6 +1255,8 @@ export function Settings({
               const next = machines.find((each) => each.generation === id);
               if (next && next !== selected) {
                 setUsage(null);
+                // A computer's page beside the list would bring the list back to that computer.
+                setRoute((held) => held.filter((value) => !value.startsWith("machine-")));
                 setChoice(next === home ? null : next);
               }
             }}
@@ -1437,6 +1444,8 @@ export function Settings({
             state={state}
             now={now}
             contentStyle={sheetBody}
+            rename={rename}
+            onRename={setRename}
             onOpenBot={(botId) => {
               close();
               onOpen(runtime, mainRoute(state, botId));
