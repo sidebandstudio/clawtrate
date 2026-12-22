@@ -6,6 +6,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { graphemes } from "@clawtrate/agents";
 import { missingFolderLine } from "../bots/record.ts";
 import { ARCHIVED } from "../turns/commands.ts";
+import { sentBy } from "../turns/speaker.ts";
 import type { Decider, Message, Projector, StateView, StoredEvent } from "../types.ts";
 import {
   callSettleIdOf,
@@ -60,6 +61,15 @@ export interface CallView {
    * reached.
    */
   turnCall(turnId: string): string | undefined;
+  /**
+   * The messages `messageIds` and every person's message in the turns `turnIds`, given to the agent
+   * or not yet: whether each was said on a call, and who sent it (`sentBy`).
+   */
+  saidBy(
+    taskId: string,
+    messageIds: readonly string[],
+    turnIds: readonly string[],
+  ): { spoken: boolean; by: string | null | undefined }[];
   /** Whether ending this turn will finish a reply that belongs to a call. */
   hasStreamingCallReply(taskId: string, turnId: string): boolean;
 }
@@ -139,6 +149,21 @@ export function callView(db: DatabaseSync): CallView {
         )
         .get(turnId, turnId);
       return row === undefined ? undefined : String(row.call_id);
+    },
+    saidBy(taskId, messageIds, turnIds) {
+      return db
+        .prepare(
+          `SELECT call_id IS NOT NULL AS spoken,
+             (SELECT json_extract(payload_json, '$.speaker') FROM events
+              WHERE events.command_id = messages.command_id AND kind = 'message.sent') AS speaker
+           FROM messages WHERE task_id = ? AND (id IN (SELECT value FROM json_each(?))
+             OR (role = 'person' AND turn_id IN (SELECT value FROM json_each(?))))`,
+        )
+        .all(taskId, JSON.stringify(messageIds), JSON.stringify(turnIds))
+        .map((row) => ({
+          spoken: row.spoken === 1,
+          by: sentBy(row.speaker == null ? undefined : JSON.parse(String(row.speaker))),
+        }));
     },
   };
 }

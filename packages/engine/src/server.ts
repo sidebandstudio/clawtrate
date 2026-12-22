@@ -769,12 +769,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const allowed = allowedBy(scopes);
       const owner = isOwners(scopes, deviceId);
       const { committed, receipt } = record.commit({
+        isTheirs: (device) => isTheirCall(device, scopes, deviceId),
         id,
         kind,
         payload: given,
         at: clock.now(),
         ...(deviceId && { deviceId }),
-        ...(allowed && { from: { allowed, owner } }),
+        ...(allowed && { from: { allowed, owner, ...(deviceId && { device: deviceId }) } }),
       });
       if (committed && receipt.status === "accepted") approved?.();
       // A start, under any id, or a settle answers only from its own kind's receipt, or a start

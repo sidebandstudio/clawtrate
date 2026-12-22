@@ -1087,6 +1087,25 @@ const removed = (turn: Turn): NewEvent => ({
   payload: { turnId: turn.id, messageId: turn.messageId },
 });
 
+/**
+ * Whether a message the person sends, `spoken` when it is said on a call, or the `queued` one they
+ * send on, may join the running turn. Once either has something said on a call, all of it must be
+ * this one person's.
+ */
+function mayJoin(
+  state: StateView,
+  turn: Turn,
+  { isTheirs }: Command,
+  { spoken = false, queued }: { spoken?: boolean; queued?: string },
+): boolean {
+  if (isTheirs === undefined) return true;
+  const messageIds = [turn.messageId, ...(queued === undefined ? [] : [queued])];
+  const turnIds = [...retriedTurns(state, turn), turn.id];
+  const said = state.saidBy(turn.taskId, messageIds, turnIds);
+  if (!spoken && !said.some((each) => each.spoken)) return true;
+  return said.every(({ by }) => by !== undefined && isTheirs(by));
+}
+
 /** What a person sends while a turn runs. Each is in the scope table. */
 const PERSON: Record<string, Decider> = {
   "message.send"(state, command, newId) {
@@ -1117,7 +1136,12 @@ const PERSON: Record<string, Decider> = {
       ...(call && { call }),
     };
     const running = state.runningTurn(taskId);
-    if (running === undefined || !running.canSteer || running.stopRequested) {
+    if (
+      running === undefined ||
+      !running.canSteer ||
+      running.stopRequested ||
+      !mayJoin(state, running, command, { spoken: call !== undefined })
+    ) {
       return sendToTask(state, taskId, body, newId, carries);
     }
     const messageId = newId();
@@ -1299,7 +1323,8 @@ const PERSON: Record<string, Decider> = {
       return { refused: "This message waits for the machine it was sent for." };
     }
     if (running !== undefined) {
-      if (!running.canSteer || running.stopRequested) {
+      const joins = mayJoin(state, running, command, { queued: message.id });
+      if (!running.canSteer || running.stopRequested || !joins) {
         return { refused: "The running turn can't take a message now. This one waits for it." };
       }
       const payload = {
