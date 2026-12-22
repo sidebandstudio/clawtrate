@@ -23,6 +23,7 @@ import type { RawContent } from "./raw.ts";
 import {
   CLIP_LINES,
   copiedWords,
+  copyWhat,
   countLines,
   formatJson,
   moreWords,
@@ -268,7 +269,7 @@ export function CodeBlock({
 }: {
   label: string;
   text: string;
-  /** What the copy button names; the label in lower case by default. */
+  /** What the copy button names; by default the label, its first letter lowered. */
   copy?: string;
   tone?: "danger";
   /** The gateway cut it: "text" gives the size received, "structured" does not. */
@@ -283,7 +284,7 @@ export function CodeBlock({
       <div className="code-head">
         <p className="code-label">{label}</p>
         <CopyButton
-          what={copy ?? label.toLowerCase()}
+          what={copy ?? copyWhat(label)}
           text={text}
           selectTarget={() => block.current}
           {...(truncated ? { note: "what was received" } : {})}
@@ -417,7 +418,7 @@ export function RawView({ raw }: { raw: RawContent }) {
       ) : null}
       {missing("Result")}
       {(raw.events ?? []).map(([label, value]) => (
-        <CodeBlock key={label} label={label} text={formatJson(value)} copy={label.toLowerCase()} />
+        <CodeBlock key={label} label={label} text={formatJson(value)} />
       ))}
       {raw.timing && raw.timing.length > 0 && (
         <>
@@ -444,7 +445,7 @@ function CopyRows({ rows, suffix }: { rows: Row[]; suffix: string }) {
           <dd>
             <span className="mono">{row.value}</span>
             {row.value !== RAW_WORDS.notReported && (
-              <CopyButton what={`${row.label.toLowerCase()} ${suffix}`} text={row.value} />
+              <CopyButton what={`${copyWhat(row.label)} ${suffix}`} text={row.value} />
             )}
           </dd>
         </div>

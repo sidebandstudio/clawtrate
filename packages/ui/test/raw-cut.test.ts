@@ -1,6 +1,6 @@
 // The desktop's Raw says what the gateway cut, under the error as under the result, and under a
-// result from history that no engine step holds (conversation.md, section 9). Every text is
-// invented.
+// result from history that no engine step holds (conversation.md, section 9), and names each
+// Copy button in its label's own words (#4162). Every text is invented.
 
 import type { ActionCall } from "@clawtrate/core";
 import { createElement } from "react";
@@ -46,5 +46,19 @@ describe("Raw on the desktop", () => {
     expect(cutNotes(fromHistory({ cut: true }))).toBe(1);
     expect(cutNotes(fromHistory({ cut: true, isError: true }))).toBe(1);
     expect(cutNotes(fromHistory({}))).toBe(0);
+  });
+
+  it("names a Copy button in its label's words, keeping the computer's name as written", () => {
+    const markup = renderToStaticMarkup(
+      createElement(RawView, {
+        raw: {
+          state: "loaded",
+          events: [["The request record, as this Mac sent it", { id: "apr_1" }]],
+          ids: [{ label: "Approval", value: "apr_1" }],
+        },
+      }),
+    );
+    expect(markup).toContain('aria-label="Copy the request record, as this Mac sent it"');
+    expect(markup).toContain('aria-label="Copy approval id"');
   });
 });

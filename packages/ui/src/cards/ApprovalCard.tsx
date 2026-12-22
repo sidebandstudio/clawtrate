@@ -31,6 +31,7 @@ import {
   type RawContent,
 } from "./parts.tsx";
 import { settlingRaw } from "./raw.ts";
+import { copyWhat } from "./raw-format.ts";
 import { availableMac, engineMachine, machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { alwaysAllowedLine } from "../bots/rule-words.ts";
@@ -115,7 +116,7 @@ function ExactBlock({ label, text }: { label: string; text: string }) {
   return (
     <div className="command-line">
       <code ref={code}>{text}</code>
-      <CopyButton what={label.toLowerCase()} text={text} selectTarget={() => code.current} />
+      <CopyButton what={copyWhat(label)} text={text} selectTarget={() => code.current} />
     </div>
   );
 }
