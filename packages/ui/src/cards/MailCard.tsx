@@ -5,7 +5,7 @@
 // recorded Gmail's receipt.
 
 import type { ApprovalCard as Approval, ApprovalDecision, ApprovalMail } from "@clawtrate/core";
-import { useState } from "react";
+import { useState, type FocusEvent, type RefObject } from "react";
 import { useCardEnv } from "./context.tsx";
 import { mailRows, mailShown, mailWords, maySend, pressFailed } from "./mail-words.ts";
 import { engineMachine } from "../format.ts";
@@ -46,14 +46,27 @@ function placeValues(list: HTMLDListElement | null) {
   };
 }
 
+/**
+ * The card whose Send or Don't send was last pressed here, until the press fails. Only its result
+ * takes focus, from the card that held it (ApprovalCard.tsx), so a card that changes without a press
+ * here never takes it. Kept outside the card: once answered, a card on the engine is drawn anew.
+ */
+let pressedHere: string | null = null;
+
 export function MailCardView({
   card,
   mail,
   domId,
+  track,
+  resultRef,
 }: {
   card: Approval;
   mail: ApprovalMail;
   domId: string;
+  /** Whether focus is in the card, for the card around it. */
+  track: { onFocus: () => void; onBlur: (event: FocusEvent) => void };
+  /** What takes focus once the buttons go after a press here. */
+  resultRef: RefObject<HTMLElement | null>;
 }) {
   const env = useCardEnv();
   const [busy, setBusy] = useState(false);
@@ -65,6 +78,8 @@ export function MailCardView({
   // Declining sends nothing: any device that answers cards may.
   const declinable = shown === "waiting" && (mine || env.connection.canApprove);
   const decide = async (decision: ApprovalDecision) => {
+    if (busy) return;
+    pressedHere = card.id;
     setBusy(true);
     setFailed(null);
     try {
@@ -78,12 +93,15 @@ export function MailCardView({
         shownDigest: decision === "deny" ? null : mail.digest,
       });
     } catch (error) {
+      if (pressedHere === card.id) pressedHere = null;
       setFailed(pressFailed(error));
     } finally {
       setBusy(false);
     }
   };
-  const disabled = busy || !env.connected;
+  // A press leaves the buttons focusable: turning one off drops the focus it has, and the result
+  // then has none to take.
+  const off = { disabled: !env.connected, "aria-disabled": busy || undefined };
   const rows = mailRows(mail);
   return (
     <section
@@ -93,13 +111,21 @@ export function MailCardView({
       data-testid="mail-card"
       id={domId}
       aria-labelledby={`${domId}-title`}
+      {...track}
     >
       <header className="request-head">
         <h2 className="request-title" id={`${domId}-title`}>
           {words.title}
         </h2>
       </header>
-      <p className="request-summary mail-line" role={shown === "waiting" ? undefined : "status"}>
+      <p
+        className="request-summary mail-line"
+        role={shown === "waiting" ? undefined : "status"}
+        tabIndex={shown === "waiting" ? undefined : -1}
+        ref={(node) => {
+          if (shown !== "waiting" && pressedHere === card.id) resultRef.current = node;
+        }}
+      >
         {words.line}
       </p>
       <article className="mail-letter" aria-label="The email">
@@ -123,18 +149,13 @@ export function MailCardView({
               type="button"
               className="button"
               data-variant="primary"
-              disabled={disabled}
+              {...off}
               onClick={() => void decide("allow-once")}
             >
               Send
             </button>
           )}
-          <button
-            type="button"
-            className="button"
-            disabled={disabled}
-            onClick={() => void decide("deny")}
-          >
+          <button type="button" className="button" {...off} onClick={() => void decide("deny")}>
             Don’t send
           </button>
         </div>

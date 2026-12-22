@@ -113,6 +113,12 @@ async function show(
 ) {
   await openFixture(page, OPEN, theme);
   await onEngine(page);
+  await fold(page, held, scopes, computer);
+  return page.getByTestId("transcript").getByTestId("mail-card");
+}
+
+/** The task as the engine folds `held` now, as `show` has it. */
+async function fold(page: Page, held: TaskRecord, scopes: string[], computer = "this Mac") {
   const folded = transcriptOf(TASK, { ...held, task: { botId: "otto" } as TaskRecord["task"] }, AT);
   await page.evaluate(
     ({ task, folded, scopes, computer }) => {
@@ -138,7 +144,6 @@ async function show(
     },
     { task: TASK, folded, scopes, computer },
   );
-  return page.getByTestId("transcript").getByTestId("mail-card");
 }
 
 /** An email to more people than one line beside To holds, even at 1440. */
@@ -266,6 +271,36 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       }
       await expect(letter).toContainText(MANY.to.join(", "));
       await picture(card, `mail-card-many-recipients-dark-${size.name}.png`);
+    });
+
+    test("#4177: after a press on Send or Don't send, focus is on the card's result, and a card that changes with no press here takes none", async ({
+      page,
+    }) => {
+      const pressed = () =>
+        page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          return clawtrateFixture.sent.filter(
+            (command: BridgeCommand) => command.type === "resolveApproval",
+          ).length;
+        });
+      for (const [button, key, ended] of [
+        ["Send", "Enter", record("answered", "sending", { optionId: "send" })],
+        ["Don’t send", "Space", record("answered", "declined", { optionId: "decline" })],
+      ] as const) {
+        const card = await show(page, record("open", "waiting"), OWNER, "dark");
+        await card.getByRole("button", { name: button, exact: true }).focus();
+        await page.keyboard.press(key);
+        await expect.poll(pressed).toBe(1);
+        await fold(page, ended, OWNER);
+        await expect(card.getByRole("button")).toHaveCount(0);
+        await expect(card.locator(".mail-line")).toBeFocused();
+      }
+      // Answered elsewhere while Send has focus here: the result takes none.
+      const card = await show(page, record("open", "waiting"), OWNER, "dark");
+      await card.getByRole("button", { name: "Send", exact: true }).focus();
+      await fold(page, record("answered", "declined", { optionId: "decline" }), OWNER);
+      await expect(card.getByRole("heading", { level: 2 })).toHaveText("Not sent");
+      await expect(card.locator(".mail-line")).not.toBeFocused();
     });
 
     test("#4108: Send names the email the card shows, and Don't send names none", async ({
