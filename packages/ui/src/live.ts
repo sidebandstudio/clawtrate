@@ -49,7 +49,7 @@ import {
 } from "@clawtrate/core";
 import type { HandoffStop, RecoveryReason } from "@clawtrate/core";
 import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
-import { machineName } from "./format.ts";
+import { machineName, sentence } from "./format.ts";
 
 /** The state avatar's states (section 4). */
 export type AvatarState =
@@ -614,9 +614,9 @@ export function statusLineName(
 ): string {
   const words = view.state === "waiting" ? "waiting for you" : view.state;
   // A progress note is a sentence of its own, often with its stop.
-  const stop = /[.!?]$/.test(view.phrase) ? "" : ".";
-  if (shows) return `${bot.name}, ${words}: ${view.phrase}${stop} Show the action.`;
-  return `${bot.name}, ${words}${view.phrase.toLowerCase() === words ? "." : `: ${view.phrase}${stop}`}`;
+  const phrase = sentence(view.phrase);
+  if (shows) return `${bot.name}, ${words}: ${phrase} Show the action.`;
+  return `${bot.name}, ${words}${view.phrase.toLowerCase() === words ? "." : `: ${phrase}`}`;
 }
 
 /** The lifecycle words the announcer speaks for a run (section 2). */

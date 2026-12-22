@@ -78,7 +78,7 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
-    - 'group "Otto, idle: Stopping…."': Stopping…
+    - 'group "Otto, idle: Stopping…"': Stopping…
     - status
   - text: Sends when it's done Then send me a summary.
   - button "Edit"

@@ -161,7 +161,7 @@ import {
 import { LeavingStatusLine, StatusLine } from "./StatusLine.tsx";
 import { useNothingNew } from "./nothing-new.ts";
 import { FindBar } from "./Find.tsx";
-import { contextWords, daysAgo, fullDate, machineName, stampTime } from "./format.ts";
+import { contextWords, daysAgo, fullDate, machineName, sentence, stampTime } from "./format.ts";
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
 import { ArrowDownIcon, ArrowLeftIcon, BackIcon, PanelIcon, ScreenIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
@@ -2671,9 +2671,9 @@ export function Conversation({
     }
     const others = arrivals.filter((each) => each.id !== bot?.id && machine === spoken.machine);
     if (others.length) {
-      const words = others.map((each) => `${each.name} needs you`);
-      if (said) words.unshift(said);
-      announcer.say(words.join(". "), words.length === 1 ? others[0]!.id : null);
+      const words = others.map((each) => `${each.name} needs you`).join(". ");
+      if (said) announcer.say(`${sentence(said)} ${words}`);
+      else announcer.say(words, others.length === 1 ? others[0]!.id : null);
     } else if (said) announcer.say(said, owner);
   }
 

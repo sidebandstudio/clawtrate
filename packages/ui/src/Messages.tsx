@@ -59,6 +59,7 @@ import {
   reactionRefused,
   reactionSaid,
   questionQuoteWords,
+  replyLineName,
   replyQuoteWords,
   userCut,
   type CutRef,
@@ -1013,7 +1014,7 @@ export function ReplyQuote({ item }: { item: TranscriptItem }) {
       data-side={item.role === "user" ? "user" : "bot"}
       data-testid="reply-quote"
       disabled={!open}
-      aria-label={`Replying to ${words}. ${open ? "Open the thread" : "Not in the loaded history"}`}
+      aria-label={replyLineName(words, open)}
       onClick={(event) => env.openThread(id, event.currentTarget)}
     >
       <ReplyIcon />
