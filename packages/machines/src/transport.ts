@@ -363,7 +363,8 @@ export interface Reached {
  * - `sign-in-failed`: the box refused the sign-in.
  * - `unreachable`: the box could not be reached (its name included: one that does not resolve), or
  *   did not answer in time.
- * - `ssh-failed`: any other failure, including an answer that could not be read.
+ * - `ssh-failed`: any other failure, including an answer that could not be read. `hostKey`: `ssh`
+ *   refused the key of a host it knows, as when that key changed, so only the person can go on.
  */
 export type ReachFailure =
   | { readonly state: "bad-name" }
@@ -372,7 +373,7 @@ export type ReachFailure =
   | { readonly state: "key-not-kept" }
   | { readonly state: "sign-in-failed" }
   | { readonly state: "unreachable" }
-  | { readonly state: "ssh-failed" };
+  | { readonly state: "ssh-failed"; readonly hostKey?: true };
 
 export type ReachResult = Reached | ReachFailure;
 

@@ -264,8 +264,8 @@ export type Say = {
   stopped?: boolean;
   /** The removal script's lines. */
   remove?: Record<string, string>;
-  /** The box is off the network: every `ssh` fails as one that can't connect. */
-  down?: boolean;
+  /** The box is off the network: every `ssh` fails as one that can't connect, or in these words. */
+  down?: boolean | string;
   /**
    * `pair --tailscale --json`'s answer; by default a code for `PHONE_HOST`. `wait` holds it until an
    * abort; `real` is a code the box's engine made, with its `codeId`, which a phone can redeem, and
@@ -339,7 +339,13 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
       calls.push(step);
       if (options.onCheck) onChecks.push(options.onCheck);
       if (say.down)
-        return answer({ code: 255, stderr: "ssh: connect to host box.example port 22: refused\n" });
+        return answer({
+          code: 255,
+          stderr:
+            typeof say.down === "string"
+              ? say.down
+              : "ssh: connect to host box.example port 22: refused\n",
+        });
       if (say.check && step === (say.check.at ?? "status")) {
         const { link, answered } = say.check;
         const signal = options.signal!;
