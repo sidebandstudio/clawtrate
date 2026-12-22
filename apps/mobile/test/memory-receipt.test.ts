@@ -49,7 +49,7 @@ let state: ClawtrateState = {
   ...initialState,
   bots: [pip, june, otto],
   tasksByBot: { pip: [{ key: KEY, botId: "pip" } as Task] },
-  connection: { ...initialState.connection, status: "connected", canAdmin: true },
+  connection: { ...initialState.connection, status: "connected", canManage: true },
 };
 
 const replaced = (extra: Partial<Step> = {}) =>

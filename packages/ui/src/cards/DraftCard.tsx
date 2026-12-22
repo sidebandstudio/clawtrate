@@ -91,7 +91,7 @@ export function DraftCard({ draft, messageId }: { draft: Draft; messageId: strin
   });
 
   const name = draftFoldedName(draft);
-  const canChange = messageId !== null && env !== null && env.canWrite && bridge !== null;
+  const canChange = messageId !== null && env !== null && env.canOperate && bridge !== null;
   const press = (remove: boolean) => {
     if (!canChange || !bridge || pending) return;
     setPending(true);

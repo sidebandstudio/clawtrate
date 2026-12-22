@@ -74,6 +74,7 @@ export {
   type CodexAccount,
 } from "./codex/account.ts";
 export { ClaudeAdapter, type ClaudeAdapterOptions } from "./claude/adapter.ts";
+export { STOP_TASKS_WAIT_MS } from "./claude/session.ts";
 export { AcpAdapter, type AcpAdapterOptions } from "./acp/adapter.ts";
 export { OPENCODE } from "./acp/opencode.ts";
 export { KIRO } from "./acp/kiro.ts";

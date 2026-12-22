@@ -37,7 +37,7 @@ const connection: ConnectionState = {
   serverVersion: "2026.10.6",
   openclawUpdate: { current: "2026.10.6", latest: "2026.11.6", channel: "latest" },
   scopes: ["operator.read", "operator.admin"],
-  canAdmin: true,
+  canManage: true,
 };
 const run = (patch: Partial<UpdateRunView> = {}): UpdateRunView => ({
   runId: "3f2b8c1d-4e5a-4b6c-8d7e-9f0a1b2c3d4e",
@@ -191,7 +191,7 @@ describe("F-589: the confirmation", () => {
   });
 
   it("F-589: without admin access Update waits", () => {
-    const html = confirm({ ...connection, canAdmin: false, scopes: ["operator.read"] }, 0);
+    const html = confirm({ ...connection, canManage: false, scopes: ["operator.read"] }, 0);
     expect(html).toContain('data-variant="primary" disabled="">Update</button>');
   });
 

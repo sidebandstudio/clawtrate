@@ -147,7 +147,7 @@ const created = (page: Page) =>
   );
 
 async function setAdmin(page: Page, admin: boolean) {
-  await setConnection(page, { canAdmin: admin });
+  await setConnection(page, { canManage: admin });
 }
 
 test.describe("1440", () => {

@@ -92,8 +92,8 @@ const connectionOf = (engine: boolean): ConnectionState => ({
   gatewayId: "gw",
   target: 1,
   connectedAt: 9,
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
   ...(engine ? { engine: true as const, computer: "this Mac" } : {}),
 });
 
@@ -112,7 +112,7 @@ function draw(
     host?: boolean;
   } = {},
 ): string {
-  const connection = { ...connectionOf(engine), canAdmin: admin };
+  const connection = { ...connectionOf(engine), canManage: admin };
   const accounts = { ...initialAccountsState, status: accountsStatus, ...more };
   const state: ClawtrateState = { ...initialState, connection, accounts, bots: [bot] };
   const bridge = {

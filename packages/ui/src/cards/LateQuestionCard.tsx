@@ -40,7 +40,7 @@ export function LateQuestionCard({
   const [own, setOwn] = useState<Record<number, string>>({});
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const writable = env.connected && env.connection.canWrite && sessionId !== null;
+  const writable = env.connected && env.connection.canOperate && sessionId !== null;
   const several = card.questions.length > 1;
 
   if (card.state === "closed") {

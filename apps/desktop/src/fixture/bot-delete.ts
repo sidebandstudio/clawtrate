@@ -171,7 +171,7 @@ export function botDeleteCommands(params: BotDeleteParams) {
       );
     if (command.type !== "deleteBot") return null;
     const state = get();
-    if (!state.connection.canAdmin)
+    if (!state.connection.canManage)
       return Promise.resolve({ kind: "not-sent", message: "Deleting a bot needs admin access." });
     if (!sameStamp(command.stamp, stampOf(state)))
       return Promise.resolve({

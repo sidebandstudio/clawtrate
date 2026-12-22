@@ -731,6 +731,20 @@ test("#3636: the Mac app includes its speech helper but offers no Dictate by def
   expect(helpers().filter(({ command }) => command.includes("ClawtrateSpeech"))).toEqual([]);
 });
 
+/** The files the app's main process has mapped, its loaded modules among them. */
+const mapped = () =>
+  execFileSync("lsof", ["-p", String(APP_PID), "-Fn"], { encoding: "utf8" })
+    .split("\n")
+    .filter((line) => line.startsWith("n"))
+    .map((line) => line.slice(1));
+
+test("#3938: the Mac app carries the signed module that keeps a waiting question's notification at a quit, and has loaded it", () => {
+  test.skip(process.platform !== "darwin", "Mac only");
+  const module = realpathSync(join(APP, "Contents", "Helpers", "ClawtrateNotices.node"));
+  execFileSync("codesign", ["--verify", "--strict", module]);
+  expect(mapped()).toContain(module);
+});
+
 test("feels the trackpad on a Mac through its own signed module, and offers no feedback elsewhere", async () => {
   type Host = { clawtrateHost: { haptic?: (kind: string) => void } };
   const offered = await page.evaluate(
@@ -743,11 +757,7 @@ test("feels the trackpad on a Mac through its own signed module, and offers no f
   expect(offered).toBe("function");
   // The main process loaded the module from the app's Helpers when it started: it is mapped there.
   const loaded = realpathSync(join(APP, "Contents", "Helpers", "ClawtrateHaptics.node"));
-  const mapped = execFileSync("lsof", ["-p", String(APP_PID), "-Fn"], { encoding: "utf8" })
-    .split("\n")
-    .filter((line) => line.startsWith("n"))
-    .map((line) => line.slice(1));
-  expect(mapped).toContain(loaded);
+  expect(mapped()).toContain(loaded);
   // A moment from the page reaches it, and the window goes on answering.
   await page.evaluate(() => (window as unknown as Host).clawtrateHost.haptic!("align"));
   expect(await page.evaluate(() => document.title)).toBeTruthy();

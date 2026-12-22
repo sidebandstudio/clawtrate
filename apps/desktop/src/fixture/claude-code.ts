@@ -165,7 +165,7 @@ export function claudeCodeFixture(param: string | null) {
       case "useClaudeCode": {
         here(state, command.stamp);
         held(state, command.shown);
-        if (!state.connection.canAdmin)
+        if (!state.connection.canManage)
           throw new Error("Changing a bot's settings needs admin access.");
         if (param === "moverefused")
           throw new Error(

@@ -162,7 +162,7 @@ function NewBot({
   const stamp = useOpenedOn(connection);
   const same = sameStamp(stamp, connection);
   const connected = same && connection.status === "connected";
-  const admin = connected && connection.canAdmin;
+  const admin = connected && connection.canManage;
   const hasJob = jobGiven(draft.job);
   const onAccount = draft.step === "account" && hasJob;
   const [startLook] = useState(() => firstLook(simulator));
@@ -199,7 +199,7 @@ function NewBot({
   const [jobMissing, setJobMissing] = useState(false);
   const [problem, setProblem] = useState<"picture" | "create" | null>(null);
   const [granted, setGranted] = useState(false);
-  const hadAdmin = useRef(connection.canAdmin);
+  const hadAdmin = useRef(connection.canManage);
   const { readingAccounts, refresh } = useRefreshAccounts(send, connected, connection.connectedAt);
   useEffect(() => {
     active.current = true;
@@ -213,12 +213,12 @@ function NewBot({
       !hadAdmin.current &&
       connection.upgrade.status === "approved" &&
       connection.upgrade.scopes.includes(ADMIN_SCOPE);
-    hadAdmin.current = connection.canAdmin;
+    hadAdmin.current = connection.canManage;
     if (newlyGranted) {
       setGranted(true);
       announce("Admin access granted. You can change this now.");
     }
-  }, [admin, connection.canAdmin, connection.upgrade]);
+  }, [admin, connection.canManage, connection.upgrade]);
   useEffect(() => {
     if (!granted) return;
     const timer = setTimeout(() => setGranted(false), 4000);
@@ -249,7 +249,7 @@ function NewBot({
   const foot = newBotFoot(creation, working, problem === "create", admin && !!plan && hasJob, on);
   const live = () => {
     const now = client.store.get().connection;
-    return active.current && now.status === "connected" && now.canAdmin && sameStamp(stamp, now);
+    return active.current && now.status === "connected" && now.canManage && sameStamp(stamp, now);
   };
   const submitted = draft.submittedJob;
   const retainedSubmission =

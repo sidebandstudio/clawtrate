@@ -79,7 +79,7 @@ describe("F-042 #799: the line's Undo", () => {
     const state = {
       ...initialState,
       accounts: { ...initialState.accounts, allowed, modelsRefused: refused },
-      connection: { ...initialState.connection, canAdmin: admin, gatewayId },
+      connection: { ...initialState.connection, canManage: admin, gatewayId },
     };
     const bridge = {
       getState: () => state,

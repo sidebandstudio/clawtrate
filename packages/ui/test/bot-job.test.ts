@@ -128,7 +128,7 @@ describe("F-627: the job in Settings, for every bot", () => {
             model: null,
             isDefault: false,
           },
-          connection: { status: "connected", canAdmin: true, connectedAt: 1 } as never,
+          connection: { status: "connected", canManage: true, connectedAt: 1 } as never,
           visible: true,
           announce: () => {},
         }),
@@ -205,7 +205,7 @@ describe("F-627: the job in Settings, for every bot", () => {
   });
 
   it("F-627: the job can be changed only with admin rights, connected", () => {
-    const at = (canAdmin: boolean, status: "connected" | "error") => ({ canAdmin, status });
+    const at = (canManage: boolean, status: "connected" | "error") => ({ canManage, status });
     expect(canChangeJob(at(true, "connected"))).toBe(true);
     expect(canChangeJob(at(false, "connected"))).toBe(false);
     expect(canChangeJob(at(true, "error"))).toBe(false);

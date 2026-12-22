@@ -62,15 +62,15 @@ export const SET_JOB = "Set what it's for";
  * Whether this window can change a bot's job (#1647): admin rights and connected. The Settings row is a field only then, and the conversation's line offers its
  * button only then: never a button that can't open the field.
  */
-export const canChangeJob = (connection: Pick<ConnectionState, "canAdmin" | "status">): boolean =>
-  connection.canAdmin && connection.status === "connected";
+export const canChangeJob = (connection: Pick<ConnectionState, "canManage" | "status">): boolean =>
+  connection.canManage && connection.status === "connected";
 
 /**
  * Whether this window can send the ask to set up (#1743): connected and allowed to write. Its
  * button is drawn only then.
  */
-export const canAsk = (connection: Pick<ConnectionState, "canWrite" | "status">): boolean =>
-  connection.status === "connected" && connection.canWrite;
+export const canAsk = (connection: Pick<ConnectionState, "canOperate" | "status">): boolean =>
+  connection.status === "connected" && connection.canOperate;
 
 /** Whether New bot may go past the job: never without one. */
 export const jobGiven = (job: string) => cleanJob(job) !== "";

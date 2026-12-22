@@ -141,7 +141,7 @@ const REMOVED: Extract<EngineLine, { kind: "routine-changed" }> = {
 const blocked = (reason: string) => Object.assign(new Error(reason), { kind: "undo-blocked" });
 
 /** The engine's state: Otto, whose last rename is `r1`, and Pip, unless `bots` says otherwise. */
-function stateWith(canAdmin = true, bots = ["otto", "pip"]): ClawtrateState {
+function stateWith(canManage = true, bots = ["otto", "pip"]): ClawtrateState {
   return {
     ...initialState,
     connection: {
@@ -149,8 +149,8 @@ function stateWith(canAdmin = true, bots = ["otto", "pip"]): ClawtrateState {
       ...STAMP,
       connectedAt: 5,
       status: "connected",
-      canWrite: true,
-      canAdmin,
+      canOperate: true,
+      canManage,
       engine: true,
     },
     bots: bots.map((id) => ({
@@ -368,7 +368,7 @@ describe("a bot's move to another model on iPhone", () => {
   });
 
   it("#4125: offers Undo only where the connection has manage, and none once undone", async () => {
-    // `canAdmin` is the connection's `manage` scope, as the engine's client folds it.
+    // `canManage` is the connection's `manage` scope, as the engine's client folds it.
     expect((await draw(MOVED, stateWith(true))).buttons()).toEqual(["Undo: back to Codex"]);
     expect((await draw(MOVED, stateWith(false))).buttons()).toEqual([]);
     const undone = await draw({ ...MOVED, undone: true });
@@ -420,7 +420,7 @@ describe("a bot's change to its own settings on iPhone", () => {
   });
 
   it("#4142: offers Undo only where the connection has manage, and none once undone, when the line says what is back", async () => {
-    // `canAdmin` is the connection's `manage` scope, which `bot.setting.undo` asks for.
+    // `canManage` is the connection's `manage` scope, which `bot.setting.undo` asks for.
     expect((await draw(ASKING, stateWith(true))).buttons()).toEqual([
       "Undo: Otto turned on Ask before changes.",
     ]);
@@ -487,7 +487,7 @@ describe("a bot's change to its effort or fast mode on iPhone", () => {
   });
 
   it("#4277: offers Undo only where the connection has manage, and none once undone, when the line says what is back", async () => {
-    // `canAdmin` is the connection's `manage` scope, which `bot.run-setting.undo` asks for.
+    // `canManage` is the connection's `manage` scope, which `bot.run-setting.undo` asks for.
     for (const line of [EFFORT, FAST])
       expect((await draw(line, stateWith(false))).buttons()).toEqual([]);
     const effort = await draw({ ...EFFORT, undone: true });

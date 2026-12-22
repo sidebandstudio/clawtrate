@@ -42,10 +42,10 @@ export const reconnect = (page: Page, step: "dropped" | "greeted" | "read") =>
         const connection = {
           ...state.connection,
           status: "reconnecting" as const,
-          canWrite: false,
+          canOperate: false,
           canAnswer: false,
           canApprove: false,
-          canAdmin: false,
+          canManage: false,
         };
         return { ...state, connection };
       }

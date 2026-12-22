@@ -26,11 +26,11 @@ export function useComposerSkill(
   task: string | null,
   draft: string,
   opened: GatewayStamp,
-  connection: Pick<ConnectionState, "hello" | "status" | "canWrite" | "gatewayId" | "target">,
+  connection: Pick<ConnectionState, "hello" | "status" | "canOperate" | "gatewayId" | "target">,
 ) {
   const { client, send, drafts, redact, engine } = useRuntime();
   const hello =
-    connection.status === "connected" && connection.canWrite && sameStamp(opened, connection)
+    connection.status === "connected" && connection.canOperate && sameStamp(opened, connection)
       ? connection.hello
       : null;
   const { gatewayId, target } = opened;
@@ -63,7 +63,7 @@ export function useComposerSkill(
     return (
       mounted.current === place &&
       live.status === "connected" &&
-      live.canWrite &&
+      live.canOperate &&
       live.hello === place.hello &&
       sameStamp(place, live)
     );

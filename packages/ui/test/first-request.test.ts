@@ -123,8 +123,8 @@ const connection: ConnectionState = {
   gatewayId: READ.gatewayId,
   target: READ.target,
   connectedAt: READ.connectedAt,
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
   engine: true,
   computer: "this Mac",
 };

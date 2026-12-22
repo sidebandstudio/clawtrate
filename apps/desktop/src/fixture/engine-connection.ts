@@ -79,8 +79,8 @@ export const interactive = (state: ClawtrateState): ClawtrateState =>
         connection: {
           ...state.connection,
           scopes: [...INTERACTIVE_SCOPES],
-          requestedScopes: [...INTERACTIVE_SCOPES],
-          canWrite: true,
+          gatewayRequestedScopes: [...INTERACTIVE_SCOPES],
+          canOperate: true,
           canAnswer: true,
           canApprove: true,
         },
