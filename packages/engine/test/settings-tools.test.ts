@@ -11,6 +11,7 @@ import { createAgentWork } from "../src/agents/setup.ts";
 import { botEffectHandlers, COMMAND_SCOPES } from "../src/index.ts";
 import { TOOLS_RULES } from "../src/tools/index.ts";
 import { TOOLS } from "../src/tools/server.ts";
+import { createTurnSignIns, signInAgent } from "../src/tools/sign-in.ts";
 import {
   ADD_TOOL_REFUSALS,
   addSubscription,
@@ -124,6 +125,9 @@ async function settings(
     clock,
   });
   onTestFinished(() => programs.close());
+  // As the tool endpoint keeps them: what each running turn has left of a sign-in.
+  const signIns = createTurnSignIns(record);
+  onTestFinished(() => signIns.close());
   const canSign = new Set<string>();
   const signing = {
     ...programs,
@@ -150,6 +154,7 @@ async function settings(
       record,
       ...(own ? { programs: signing } : {}),
       signal,
+      signInsOf: signIns.of,
       commit(kind: string, payload: Record<string, unknown>) {
         committed.push({ kind, payload });
         return record.commit({ id: `effect:tool:${++n}`, kind, payload, at: Math.max(at, 6000) });
@@ -709,6 +714,65 @@ describe("a bot adds a named subscription", () => {
     expect(s.bot("ada")).toMatchObject({ agent: "claude", subscription: "claude" });
     expect(s.bot("bo")).toMatchObject({ agent: "claude", subscription: "claude" });
     expect(s.record.view((state) => state.newBotSubscription("codex"))).toBe(startsBefore);
+  });
+
+  it("#3873: add_subscription in a turn of the owner's own words leads to its sign-in in the same turn", async () => {
+    const s = await settings();
+    s.canSign.add("codex");
+    s.asked();
+    // The owner's own words began the turn: sign_in_agent takes them.
+    const owners = { ...s.context(), ownerOnly: () => true };
+    const text = String(await s.run(addSubscription, { agent: "codex", name: "Side" }, owners));
+    const id = String(/, id (\S+), /.exec(text)?.[1]);
+    expect(text).toBe(
+      `Added your ChatGPT plan\u00a0·\u00a0Side, id ${id}, in a new, empty folder Clawtrate made for it. It isn't ` +
+        `signed in yet: open its sign-in page now with sign_in_agent, agent codex and subscription ${id}. ` +
+        "No bot runs on it.",
+    );
+    expect(signInAgent.refusal!({ agent: "codex", subscription: id } as never, owners)).toBe(
+      undefined,
+    );
+  });
+
+  it("#3873: add_subscription leaves the sign-in to the person when this turn can't open it", async () => {
+    const s = await settings();
+    s.canSign.add("codex");
+    s.asked();
+    // Words sign_in_agent doesn't take, as a paired device's or a routine's.
+    const theirs = { ...s.context(), ownerOnly: () => false };
+    const text = String(await s.run(addSubscription, { agent: "codex", name: "Side" }, theirs));
+    expect(text).toContain(
+      "It isn't signed in yet: the person signs it in from Settings › Subscriptions.",
+    );
+    expect(text).not.toContain("sign_in_agent");
+  });
+
+  it("#3873: set_bot_model onto one not signed in says to open its sign-in only where this turn can", async () => {
+    const s = await settings({ claude: true, codex: false });
+    s.canSign.add("codex");
+    s.asked();
+    await s.run(listSubscriptions, {});
+    /** Ada moved onto Codex, from Claude Code each time: a bot on it already is told so instead. */
+    const move = async (ownerOnly: boolean) => {
+      if (s.bot("ada").subscription === "codex")
+        await s.run(setBotModel, { subscription: "claude", model: "default" });
+      return s.run(
+        setBotModel,
+        { subscription: "codex", model: "default" },
+        { ...s.context(), ownerOnly: () => ownerOnly },
+      );
+    };
+    expect(await move(true)).toMatch(
+      /so Ada can't answer until it is signed in: open its sign-in page with sign_in_agent\.$/,
+    );
+    expect(await move(false)).toMatch(
+      /so Ada can't answer until the person signs it in from Settings › Subscriptions\.$/,
+    );
+    // Nor where the engine can't start its sign-in here.
+    s.canSign.delete("codex");
+    expect(await move(true)).toMatch(
+      /until the person signs it in from Settings › Subscriptions\.$/,
+    );
   });
 
   it("#4119: add_subscription adds at most one a turn, only in a turn the person's own message started", async () => {

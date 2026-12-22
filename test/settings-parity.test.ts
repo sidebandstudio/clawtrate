@@ -1,13 +1,17 @@
 // Every action a person can take in Settings and on Computers needs a bot tool that takes it too,
 // or a reason it needs none. The actions are read from the screens' own code, so a new button
-// shows up here without anyone listing it. test/settings-parity.json sorts each one.
+// shows up here without anyone listing it, and so are the changes made on the device itself with
+// no bridge command. test/settings-parity.json sorts each one.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { isBackgroundEngineCommand } from "../apps/desktop/src/main/background-engine-commands.ts";
+import { isMachineCommand } from "../apps/desktop/src/main/machine-commands.ts";
+import { isOtherComputerCommand } from "../apps/desktop/src/main/other-computer-commands.ts";
 import type { BridgeCommand } from "../packages/core/src/bridge.ts";
 import { ANSWERED } from "../packages/engine-client/src/session.ts";
+import { rememberTool, replaceMemoryTool } from "../packages/engine/src/tools/memory.ts";
 import { setAsking, setInstructions, setJob } from "../packages/engine/src/tools/own-settings.ts";
 import { RUN_SETTING_TOOLS } from "../packages/engine/src/tools/run-settings.ts";
 import { TOOLS } from "../packages/engine/src/tools/server.ts";
@@ -23,6 +27,9 @@ const SETTINGS_TOOLS = [
   setInstructions,
   setAsking,
   ...RUN_SETTING_TOOLS,
+  // What a person adds or changes in a bot's memory and in About you.
+  rememberTool,
+  replaceMemoryTool,
 ];
 
 const ROOT = join(import.meta.dirname, "..");
@@ -52,7 +59,7 @@ const OTHER_SCREENS = ["Messages.tsx", "TaskModel.tsx", "RailActions.tsx", "Thre
 
 // How many actions still wait for a tool. A change that gives one its tool lowers this number in
 // the same commit; an action put on the list instead of given a tool fails here.
-const NOT_YET = 57;
+const NOT_YET = 52;
 
 interface Parity {
   // A tool may do only the half a bot is allowed: `set_asking` turns Ask before changes on, and only
@@ -63,6 +70,11 @@ interface Parity {
   readonly person: readonly string[];
   readonly gateway: readonly string[];
   readonly otherTools: readonly string[];
+  readonly device: {
+    readonly notYet: string[];
+    readonly reads: string[];
+    readonly person: string[];
+  };
 }
 
 const parity = JSON.parse(readFileSync(join(ROOT, LIST), "utf8")) as Parity;
@@ -146,6 +158,8 @@ interface Scan {
   readonly actions: Map<string, Set<string>>;
   /** A command sent whose type isn't a string literal: its file and line. */
   readonly unread: string[];
+  /** Each device switch the screens keep (`deviceSwitch`), as `preference.<key>`. */
+  readonly switches: Set<string>;
 }
 
 /**
@@ -175,9 +189,17 @@ function scan(ui: string, roots: readonly string[], stops: readonly string[], ki
   }
   const actions = new Map<string, Set<string>>();
   const unread: string[] = [];
+  const switches = new Set<string>();
   for (const [file, source] of read) {
     const at = relative(ui, file);
     const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node) && calledName(node) === "deviceSwitch") {
+        const [key] = node.arguments;
+        if (key === undefined || !ts.isStringLiteralLike(key)) {
+          const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+          unread.push(`${at}:${line + 1}`);
+        } else switches.add(`preference.${key.text}`);
+      }
       if (ts.isObjectLiteralExpression(node)) {
         for (const property of node.properties) {
           if (keyOf(property) !== "type") continue;
@@ -198,7 +220,105 @@ function scan(ui: string, roots: readonly string[], stops: readonly string[], ki
     };
     visit(source);
   }
-  return { actions, unread } satisfies Scan;
+  return { actions, unread, switches } satisfies Scan;
+}
+
+/**
+ * The names of the members of `name` in `file`: an interface's, a type's written as `{ … }`, or
+ * those of the object a function returns last. `within`: of that member's own `{ … }` instead.
+ * Throws when there is no such declaration, so a renamed one fails rather than lists nothing.
+ */
+function members(file: string, name: string, within?: string): string[] {
+  const source = ts.createSourceFile(
+    file,
+    readFileSync(file, "utf8"),
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  const names = (list: readonly (ts.TypeElement | ts.ObjectLiteralElementLike)[]) =>
+    list.map((member) => member.name?.getText(source) ?? "").filter((each) => each !== "");
+  for (const statement of source.statements) {
+    if (ts.isFunctionDeclaration(statement) && statement.name?.text === name) {
+      const last = statement.body?.statements.findLast(ts.isReturnStatement)?.expression;
+      if (last !== undefined && ts.isObjectLiteralExpression(last)) return names(last.properties);
+    }
+    const shape =
+      ts.isInterfaceDeclaration(statement) && statement.name.text === name
+        ? statement.members
+        : ts.isTypeAliasDeclaration(statement) &&
+            statement.name.text === name &&
+            ts.isTypeLiteralNode(statement.type)
+          ? statement.type.members
+          : undefined;
+    if (shape === undefined) continue;
+    if (within === undefined) return names(shape);
+    const inner = shape.find((member) => member.name?.getText(source) === within);
+    const type = inner !== undefined && ts.isPropertySignature(inner) ? inner.type : undefined;
+    if (type !== undefined && ts.isTypeLiteralNode(type)) return names(type.members);
+  }
+  throw new Error(`${relative(ROOT, file)} has no ${within ? `${name}.${within}` : name} to read.`);
+}
+
+// What Settings changes on the device itself sends no bridge command: the app's own updates, the
+// device's notifications, Dictate's switch and the appearance, each read from its host's or store's
+// own type, and the device switches the screens keep (`deviceSwitch`). Each member is sorted in the
+// list's `device`, so a new one shows up here as a screen's new command does. `bridge`: the part
+// of the host on the bridge it is.
+const DEVICE = [
+  {
+    name: "appUpdates",
+    file: "packages/core/src/desktop-updates.ts",
+    type: "DesktopUpdates",
+    bridge: "desktopUpdates",
+  },
+  {
+    name: "notifications",
+    file: "packages/core/src/notifications.ts",
+    type: "DesktopNotifications",
+    bridge: "notifications",
+  },
+  {
+    name: "dictate",
+    file: "packages/core/src/speech.ts",
+    type: "SpeechSource",
+    within: "choice",
+    bridge: "speech",
+  },
+  {
+    name: "appearance",
+    file: "packages/ui/src/appearance/store.ts",
+    type: "createAppearanceStore",
+  },
+] as const;
+// The host's other parts on the bridge, which change no setting: what the host is, and what a call
+// listens and speaks with.
+const NOT_SETTINGS = ["callSpeech", "info", "voice"];
+// How many device changes still wait for a tool, as `NOT_YET` counts the bridge's.
+const DEVICE_NOT_YET = 16;
+
+/** The parts of the host the bridge carries as values, not as functions (`ClawtrateBridge`). */
+function bridgeParts(): string[] {
+  const file = join(ROOT, "packages/core/src/bridge.ts");
+  const source = ts.createSourceFile(
+    file,
+    readFileSync(file, "utf8"),
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  const bridge = source.statements.find(
+    (statement): statement is ts.TypeAliasDeclaration =>
+      ts.isTypeAliasDeclaration(statement) && statement.name.text === "ClawtrateBridge",
+  );
+  if (bridge === undefined || !ts.isTypeLiteralNode(bridge.type))
+    throw new Error("packages/core/src/bridge.ts has no ClawtrateBridge to read.");
+  return bridge.type.members
+    .filter(
+      (member): member is ts.PropertySignature =>
+        ts.isPropertySignature(member) &&
+        member.type !== undefined &&
+        !ts.isFunctionTypeNode(member.type),
+    )
+    .map((member) => member.name.getText(source));
 }
 
 function sorted(list: Iterable<string>): string[] {
@@ -260,15 +380,81 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
   it("#4093: only actions the engine doesn't answer are listed as the gateway's", () => {
     for (const action of parity.gateway) expect(action in ANSWERED, action).toBe(false);
     for (const action of Object.keys(parity.tools)) expect(action in ANSWERED, action).toBe(true);
-    // Which engine this app opens on is the desktop app's own to change, so no engine answers it.
-    const app = (type: string) => isBackgroundEngineCommand({ type } as BridgeCommand);
+    // Which engine this app opens on, and which computer a window shows, are the desktop app's own
+    // to change, so no engine answers them.
+    const is = (own: (command: BridgeCommand) => boolean) => (type: string) =>
+      own({ type } as BridgeCommand);
+    const computers = parity.person.filter(
+      (action) => is(isMachineCommand)(action) || is(isOtherComputerCommand)(action),
+    );
+    // Exactly these four: any other change to a computer needs a tool.
+    expect(sorted(computers)).toEqual([
+      "machineUse",
+      "otherComputerUse",
+      "retryBotHome",
+      "useBotHome",
+    ]);
     for (const action of parity.person) {
-      expect(action in ANSWERED || app(action), action).toBe(true);
+      if (computers.includes(action)) continue;
+      expect(action in ANSWERED || is(isBackgroundEngineCommand)(action), action).toBe(true);
     }
   });
 
   it("#4093: the not-yet list holds exactly as many actions as this test says", () => {
     expect(parity.notYet.length).toBe(NOT_YET);
+  });
+});
+
+describe("#3873: what Settings changes on the device, with no bridge command", () => {
+  const { switches } = scan(UI, ROOTS, OTHER_SCREENS, bridgeKinds());
+  const found = [
+    ...DEVICE.flatMap(({ name, file, type, ...more }) =>
+      members(join(ROOT, file), type, "within" in more ? more.within : undefined).map(
+        (member) => `${name}.${member}`,
+      ),
+    ),
+    ...switches,
+  ];
+  const listed = [...parity.device.notYet, ...parity.device.reads, ...parity.device.person];
+
+  it("#3873: finds the app's updates, notifications, Dictate, the appearance and the device switches", () => {
+    for (const change of [
+      "appUpdates.restart",
+      "notifications.setQuiet",
+      "dictate.set",
+      "appearance.chooseMode",
+      "preference.commands",
+      "preference.thinking",
+    ])
+      expect(found).toContain(change);
+  });
+
+  it("#3873: every device change sits on exactly one list", () => {
+    expect(sorted(listed)).toEqual(sorted(found));
+    expect(listed.length).toBe(new Set(listed).size);
+  });
+
+  it("#3873: every part of the host on the bridge is read here, or changes no setting", () => {
+    const read = DEVICE.flatMap((source) => ("bridge" in source ? [source.bridge] : []));
+    expect(sorted(bridgeParts())).toEqual(sorted([...read, ...NOT_SETTINGS]));
+  });
+
+  it("#3873: the device's not-yet list holds exactly as many changes as this test says", () => {
+    expect(parity.device.notYet.length).toBe(DEVICE_NOT_YET);
+  });
+
+  it("#3873: a member added to a host's type, or to what a store returns, is found", () => {
+    const ui = screensOf({
+      "host.ts": "export interface Host {\n  get(): void;\n  setNew(on: boolean): void;\n}\n",
+      "store.ts": "export function createStore() {\n  return { get() {}, chooseNew() {} };\n}\n",
+      "inner.ts":
+        "export type Source = {\n  listen(): void;\n  choice?: { on(): boolean; set(on: boolean): void };\n};\n",
+    });
+    expect(members(join(ui, "host.ts"), "Host")).toEqual(["get", "setNew"]);
+    expect(members(join(ui, "store.ts"), "createStore")).toEqual(["get", "chooseNew"]);
+    expect(members(join(ui, "inner.ts"), "Source", "choice")).toEqual(["on", "set"]);
+    // One renamed away fails rather than lists nothing.
+    expect(() => members(join(ui, "host.ts"), "Gone")).toThrow("has no Gone to read.");
   });
 });
 

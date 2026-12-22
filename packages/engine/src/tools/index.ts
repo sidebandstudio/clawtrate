@@ -64,8 +64,10 @@ export const SETTINGS_RULES = settingsRules(
   "list_subscriptions shows each subscription, whether it is signed in, its models and the bots " +
     "on it; set_bot_model moves a bot to another agent, subscription or model; refresh_models " +
     "reads a subscription's models again; add_subscription adds a named one of Claude Code or " +
-    "Codex, such as Work, for the person to sign in; sign_in_agent opens a subscription's sign-in " +
-    "page on the bot's computer when the person asks for it, and they sign in there, never in the chat.",
+    "Codex, such as Work, and its answer says whether sign_in_agent opens its sign-in page in " +
+    "the same turn; " +
+    "sign_in_agent opens a subscription's sign-in page on the bot's computer when the person asks " +
+    "for it, and they sign in there, never in the chat.",
 );
 
 /**

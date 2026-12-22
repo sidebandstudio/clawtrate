@@ -6,6 +6,7 @@
 import { z } from "zod";
 import type { BotRow } from "../bots/record.ts";
 import { botNamed } from "./message-bot.ts";
+import { signInOpens } from "./sign-in.ts";
 import { defineTool, refuse, type Tool, type ToolContext, type ToolPrograms } from "./tool.ts";
 import { runsWithoutModel } from "../turns/commands.ts";
 import type { SubscriptionLook } from "../agents/setup.ts";
@@ -80,6 +81,15 @@ async function called(
 
 const agentRow = (programs: ToolPrograms, agent: BotAgent): ShellAgent | undefined =>
   programs.list().find((each) => each.agent === agent);
+
+/**
+ * Whether the bot can open `subscription`'s sign-in page in this turn: the engine can start its
+ * agent's sign-in here, and `sign_in_agent` would take this turn's words. Else the person signs it
+ * in, as from a routine's run, a paired device, or for an agent signed in from Terminal.
+ */
+const opensSignIn = (context: ToolContext, programs: ToolPrograms, subscription: Subscription) =>
+  agentRow(programs, subscription.agent)?.canSignIn === true &&
+  signInOpens(subscription.agent, subscription.id, context);
 
 /**
  * A subscription as Settings names it. On another computer a bot runs on the sign-in there, whose
@@ -307,8 +317,10 @@ export const setBotModel = defineTool({
     const ready =
       signIn === "ready"
         ? `${name} is signed in.`
-        : `${name} is ${signInWords(signIn, undefined)}, so ${bot.name} ` +
-          "can't answer until the person signs it in from Settings › Subscriptions.";
+        : `${name} is ${signInWords(signIn, undefined)}, so ${bot.name} can't answer until ` +
+          (opensSignIn(context, programs, subscription)
+            ? "it is signed in: open its sign-in page with sign_in_agent."
+            : "the person signs it in from Settings › Subscriptions.");
     return `${runsOn} ${ready}`;
   },
 });
@@ -401,8 +413,10 @@ export const addSubscription = defineTool({
     "Adds a named subscription of claude (Claude Code) or codex (Codex), such as a work account " +
     "beside the person's own, as Add a subscription in Settings › Subscriptions does: Clawtrate " +
     "makes a new, empty folder for its sign-in. Use it only when the person asks for one, once a " +
-    "turn, in a turn their own message started. It isn't signed in yet: the person signs it in. " +
-    "It moves no bot and doesn't change where new bots start; once it is signed in, set_bot_model " +
+    "turn, in a turn their own message started. It isn't signed in yet: its answer says whether " +
+    "to open its sign-in page with sign_in_agent in the same turn, where the person signs in, or " +
+    "the person signs it in from Settings. It moves no bot and doesn't change where new bots " +
+    "start; once it is signed in, set_bot_model " +
     "moves a bot onto it. The task shows a line saying you added it, and the person can undo it " +
     "until it is signed in or a bot runs on it. Returns its name and id once it is added, or why " +
     "it was refused.",
@@ -452,10 +466,12 @@ export const addSubscription = defineTool({
     const added =
       made === undefined ? undefined : context.record.view((state) => state.subscription(made.id));
     if (added === undefined) return refuse(SUBSCRIPTION_REFUSALS.noSubscription);
+    const signIn = opensSignIn(context, programs, added)
+      ? `open its sign-in page now with sign_in_agent, agent ${added.agent} and subscription ${added.id}`
+      : "the person signs it in from Settings › Subscriptions";
     return (
       `Added ${nameOf(context, added, "inside")}, id ${added.id}, in a new, empty folder Clawtrate made ` +
-      "for it. It isn't signed in yet: the person signs it in from Settings › Subscriptions. No " +
-      "bot runs on it."
+      `for it. It isn't signed in yet: ${signIn}. No bot runs on it.`
     );
   },
 });
