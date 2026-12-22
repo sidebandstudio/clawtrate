@@ -411,11 +411,14 @@ test("#3880: with older messages not loaded and the task's list unreadable, the 
   expect(asked.length).toBeGreaterThan(0);
 });
 
-test("#3880: a chat left while the task's list is read opens nothing", async ({ page }) => {
+test("#3880: a chat left while the task's list is read opens nothing, and a list that can't be read says so", async ({
+  page,
+}) => {
   test.slow();
   const key = await longTask("Cited Sorb", { "report.csv": PEARS }, ["report.csv"], []);
   let armed = false;
   let answered = false;
+  let refused = false;
   /** The list's read, held back until the chat is left. */
   const read: { id: string; send: () => void }[] = [];
   await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
@@ -424,6 +427,10 @@ test("#3880: a chat left while the task's list is read opens nothing", async ({ 
       const { id, command } = JSON.parse(String(message)) as BridgeClientMessage;
       if (armed && !read.length && command.type === "listHandedFiles" && command.key === key) {
         read.push({ id, send: () => server.send(message) });
+        return;
+      }
+      if (refused && command.type === "listHandedFiles") {
+        ws.send(JSON.stringify({ type: "result", id, ok: false, error: "No list." }));
         return;
       }
       server.send(message);
@@ -445,6 +452,16 @@ test("#3880: a chat left while the task's list is read opens nothing", async ({ 
   await expect.poll(() => answered, { timeout: 30_000 }).toBe(true);
   // Back in the chat: nothing was opened, and the offer is still there.
   await tasks.filter({ hasText: "Stall" }).click();
-  await expect(offer(page, "report.csv", "row 3")).toBeVisible({ timeout: 30_000 });
+  const open = offer(page, "report.csv", "row 3");
+  await expect(open).toBeVisible({ timeout: 30_000 });
   await expect(reader(page)).toHaveCount(0);
+  // The file isn't in the part loaded, so with no list the press opens nothing, says why, and the
+  // button stays for another press, which opens it.
+  refused = true;
+  await open.click();
+  await expect(transcript(page).getByText("Couldn't load this task's files.")).toBeVisible();
+  await expect(reader(page)).toHaveCount(0);
+  refused = false;
+  await open.click();
+  await expect.poll(() => selectedText(page), { timeout: 30_000 }).toEqual(["Plums", "3"]);
 });

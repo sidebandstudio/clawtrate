@@ -36,9 +36,17 @@ const PLACE = /\b(row|page)\s+(\d{1,6})\b/gi;
  * through 6", "row 4 until 6", "row 4 and 6", "row 4 or row 6", and "row 4.5", which is no row.
  */
 const SEVERAL =
-  /\b(?:rows|pages)\s+\d|\b(?:row|page)\s+\d+(?:[.,]\d|\s*(?:[–—-]|to|through|thru|until|till|and|or|&|,|\/|\+)\s*(?:(?:row|page)\s+)?\d)/i;
-/** Where a file name ends in an answer: a table's or a PDF's own ending, and nothing more of it. */
-const NAME_END = /\.(?:csv|tsv|pdf)(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}])/giu;
+  /\b(?:rows|pages)\s+\d|\b(?:row|page)\s+\d+(?:[.,]\d|\s*\(?(?:[–—-]|to|through|thru|until|till|and|or|&|,|\/|\+)\s*(?:(?:row|page)\s+)?\d)/i;
+/** Files that have rows or pages: tables, sheets, documents and slides, by their endings. */
+const KINDS = "csv|tsv|pdf|xls[xmb]?|ods|numbers|docx?|odt|pages|pptx?|odp|key";
+/** Where such a file's name ends in an answer, with whatever goes on after it ("report.csv.bak"). */
+const NAME_END = new RegExp(
+  String.raw`\.(?:${KINDS})(?![\p{L}\p{N}])(?:[-_.][\p{L}\p{N}]+)*`,
+  "giu",
+);
+const OF_KINDS = new RegExp(String.raw`\.(?:${KINDS})$`, "i");
+/** A link's address, as it is or in angle brackets, after the link's text. */
+const ADDRESS = /\]\(\s*(<[^>\n]*>|[^)\s]*)[^)\n]*\)/g;
 /** Marks that close a name written between them, each with the mark that opens it. */
 const CLOSES: Record<string, string> = {
   '"': '"',
@@ -66,6 +74,8 @@ export const CITED_WORDS = {
   noPlace: (name: string, at: CitedAt) =>
     "row" in at ? `${name} has no row ${at.row}.` : `${name} has no page ${at.page}.`,
   many: (name: string) => `More than one ${name} was sent here. Open the one you mean.`,
+  /** As Files says it. */
+  unread: "Couldn't load this task's files.",
 } as const;
 
 /**
@@ -74,7 +84,9 @@ export const CITED_WORDS = {
  * of a longer name; else the word that ends there, a name no one knows.
  */
 function nameAt(text: string, end: number, forms: readonly string[]): string {
-  const opens = CLOSES[text[end] ?? ""];
+  // A sentence's own mark may stand inside the closing one: "report.csv."
+  const close = /[.,;:!?]/.test(text[end] ?? "") ? end + 1 : end;
+  const opens = CLOSES[text[close] ?? ""];
   if (opens !== undefined) {
     const line = text.lastIndexOf("\n", end - 1) + 1;
     const from = text.lastIndexOf(opens, end - 1);
@@ -92,19 +104,48 @@ function nameAt(text: string, end: number, forms: readonly string[]): string {
   return text.slice(start, end);
 }
 
+/** Whether `text` holds `name` on its own, not inside a longer name, whatever its capitals. */
+function holds(text: string, name: string): boolean {
+  const [all, one] = [text.toLowerCase(), name.toLowerCase()];
+  for (let at = all.indexOf(one); one !== "" && at >= 0; at = all.indexOf(one, at + 1)) {
+    const after = all.slice(at + one.length, at + one.length + 2);
+    if (!IN_NAME.test(all[at - 1] ?? " ") && !/^(?:[\p{L}\p{N}_-]|\.[\p{L}\p{N}])/u.test(after))
+      return true;
+  }
+  return false;
+}
+
+/** The file a link's address leads to: its last part, or a web address whole. */
+function addressed(address: string): string {
+  const path = address.replace(/^<|>$/g, "").replace(/[?#].*$/, "");
+  const last = path.split(/[\\/]/).at(-1)!;
+  if (/^https?:/i.test(path)) return OF_KINDS.test(last) ? path : "";
+  try {
+    return decodeURIComponent(last);
+  } catch {
+    return last;
+  }
+}
+
 /**
- * Every file of a table or a PDF that `reply` names, in the form a quote gives a name. `known` are
- * the names the conversation holds; a longer one of them wins over a shorter one it ends with. A
- * link's address isn't read: its text names the file.
+ * Every file that `reply` names, in the form a quote gives a name: one with rows or pages, known
+ * or not, in its words or as a link's address, and any other file of `known`, the names the
+ * conversation holds. A longer known name wins over a shorter one it ends with.
  */
 export function fileMentions(reply: string, known: readonly string[]): string[] {
-  const text = reply.replace(/\]\([^)\s]*\)/g, "]");
+  const text = reply.replace(ADDRESS, "]");
   // Each name as it is and on one line, whole: the form a quote gives it comes after.
   const forms = [...new Set(known.flatMap((name) => [name, name.replace(/\s+/g, " ").trim()]))];
   forms.sort((a, b) => b.length - a.length);
-  return [...text.matchAll(NAME_END)].map((match) =>
-    quoteTitle(nameAt(text, match.index + match[0].length, forms)),
-  );
+  return [
+    ...[...text.matchAll(NAME_END)].map((match) =>
+      nameAt(text, match.index + match[0].length, forms),
+    ),
+    ...[...reply.matchAll(ADDRESS)]
+      .map((match) => addressed(match[1]!))
+      .filter((name) => OF_KINDS.test(name) || forms.includes(name)),
+    ...forms.filter((name) => !OF_KINDS.test(name) && holds(text, name)),
+  ].map(quoteTitle);
 }
 
 /**

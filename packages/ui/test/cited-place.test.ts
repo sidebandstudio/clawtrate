@@ -206,6 +206,25 @@ describe("an answer that names a file", () => {
     ["Row 4 of [old report.csv](old-report.csv).", [], null],
     ["Row 4 of REPORT.CSV.", [], null],
     ["Row 4 matches what summary.PDF says.", [], null],
+    // In italics, or with the sentence's own mark inside the closing one.
+    ["Row 4 of _report.csv_.", [], "report.csv"],
+    ["Row 4 of _other.csv_.", [], null],
+    ["Row 4 of **report.csv.**", [], "report.csv"],
+    ['Row 4 of "my report.csv."', [], null],
+    // Any other file with rows or pages, and any other file the conversation holds.
+    ["Row 4 of budget.xlsx.", ["budget.xlsx"], null],
+    ["Row 4 of budget.xlsx.", [], null],
+    ["Row 4 of the table in Notes.md.", ["notes.md"], null],
+    ["Row 4, as notes.md.txt says.", ["notes.md"], "report.csv"],
+    ["Row 4 of report.csv.bak.", [], null],
+    // A link's address names a file too.
+    ["See [row 4](other.csv).", [], null],
+    ["See [row 4](<old report.csv>).", [], null],
+    ["See [row 4](my%20report.csv).", [], null],
+    ["See [row 4](notes.md).", ["notes.md"], null],
+    ["See [row 4](https://example.com/report.csv).", [], null],
+    ["See [row 4](/work/files/report.csv).", [], "report.csv"],
+    ["See [row 4](https://example.com/rows), it's the dearest.", [], "report.csv"],
     // Unmarked, a word before the name can't be told from a name no one knows: it is read as
     // the quoted file's.
     ["See row 4 of the old report.csv.", [], "report.csv"],
@@ -225,7 +244,8 @@ describe("an answer that names a file", () => {
       "report.csv",
     ]);
     expect(fileMentions("See **Q1  report.csv**, row 4.", [])).toEqual(["Q1 report.csv"]);
-    expect(fileMentions("Nothing here is a table.csvx or a report.csv.bak.", [])).toEqual([]);
+    expect(fileMentions("Nothing here is a table.csvx.", [])).toEqual([]);
+    expect(fileMentions("Row 4 of report.csv.bak.", ["report.csv"])).toEqual(["report.csv.bak"]);
   });
 });
 
@@ -274,6 +294,7 @@ describe("an answer that names more than one place", () => {
     "Rows 4, 6.",
     "Row 4, 6 and 9 cost most.",
     "Row 4 or row 6.",
+    "Row 4 (and 6).",
     "Compare row 4–6 with row 9.",
     "Row 9, and also rows 4 to 6.",
   ];

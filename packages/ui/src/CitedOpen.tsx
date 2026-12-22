@@ -3,8 +3,9 @@
 // is gone, or one no longer in this conversation, is never offered: the line says so instead.
 // While the conversation's older part isn't loaded, the press reads the task's list of files
 // first, and opens only the one file of that name sent before the question: with more than one,
-// the line says so. A press on a chat left, or a connection changed, before the list came opens
-// nothing.
+// the line says so. With no list to tell from, and no such file loaded, the button stays and the
+// line says the files couldn't be loaded. A press on a chat left, or a connection changed, before
+// the list came opens nothing.
 
 import { gatewayStamp, type HandedFileList } from "@clawtrate/core";
 import { useContext, useEffect, useRef, useState } from "react";
@@ -39,7 +40,10 @@ export function CitedOpen({
   const open = useContext(WorkLinksContext)?.openArtifact;
   const file = cited.kind === "open" ? (cited.handed?.file ?? null) : null;
   const gone = useGone(file);
-  const [found, setFound] = useState<{ key: string; said: "many" | "not-here" } | null>(null);
+  const [found, setFound] = useState<{
+    key: string;
+    said: "many" | "not-here" | "unread";
+  } | null>(null);
   const reading = useRef(false);
   const mounted = useRef(false);
   const line = useRef<HTMLParagraphElement>(null);
@@ -50,12 +54,13 @@ export function CitedOpen({
     };
   }, []);
   const said = found && found.key === offerKey(cited) ? found.said : null;
-  // The button the person pressed is gone: the line in its place takes the focus.
+  // The button the person pressed is gone: the line in its place takes the focus it had. Focus
+  // the person has moved elsewhere since stays there.
   useEffect(() => {
-    if (said) line.current?.focus();
+    if (said && document.activeElement === document.body) line.current?.focus();
   }, [said]);
   if (!open) return null;
-  if (cited.kind === "not-here" || gone || said)
+  if (cited.kind === "not-here" || gone || (said && said !== "unread"))
     return (
       <p
         ref={line}
@@ -91,6 +96,7 @@ export function CitedOpen({
     // One press, one read: a press while the list is read does nothing.
     if (reading.current) return;
     reading.current = true;
+    setFound(null);
     let list: HandedFileList | null;
     try {
       list = await bridge.invoke({
@@ -105,8 +111,10 @@ export function CitedOpen({
     if (!mounted.current || !sameStamp(shown, shownStamp(bridge.getState().connection))) return;
     const choice = pressChoice(cited, list, held);
     if (choice && "open" in choice) open(opening(choice.open, shown));
-    else if (choice)
-      setFound({ key: offerKey(cited)!, said: "many" in choice ? "many" : "not-here" });
+    else {
+      const why = choice === null ? "unread" : "many" in choice ? "many" : "not-here";
+      setFound({ key: offerKey(cited)!, said: why });
+    }
   };
   const label = CITED_WORDS.openName(cited.name, cited.at);
   return (
@@ -123,6 +131,7 @@ export function CitedOpen({
         <FileIcon aria-hidden="true" />
         {CITED_WORDS.open(cited.at)}
       </button>
+      {said === "unread" && <span role="status">{CITED_WORDS.unread}</span>}
     </p>
   );
 }
