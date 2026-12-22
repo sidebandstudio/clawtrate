@@ -1628,13 +1628,18 @@ export interface Net {
   /** How long to wait for the site, and how often to ask. */
   waitMs: number;
   pollMs: number;
+  /** How long after a failed read of a new draft to read it again. */
+  rereadMs: number;
 }
 const NET: Net = {
   get: (url, signal, follow) => fetch(url, { redirect: follow ? "follow" : "manual", signal }),
   requestMs: 60_000,
   waitMs: 15 * 60_000,
   pollMs: 20_000,
+  rereadMs: 5_000,
 };
+/** How many times a new draft is read before its publishing stops. */
+const DRAFT_READS = 4;
 
 /** A file's bytes through its public address, following GitHub's redirect unless told not to, or why not. */
 async function download(
@@ -1854,7 +1859,13 @@ export async function publish(
 
   // The draft must hold exactly the prepared files, by GitHub's own digest of each.
   const leftDraft = `It was left a draft: delete it and publish again.`;
-  const draft = githubReleases(runner).find((row) => row.tag_name === plan.tag);
+  // Only a read that fails is made again: what GitHub lists is judged the first time.
+  let draft = readBack(runner, plan.tag);
+  for (let reads = 1; draft === null && reads < DRAFT_READS; reads++) {
+    await new Promise((resolve) => setTimeout(resolve, net.rereadMs));
+    draft = readBack(runner, plan.tag);
+  }
+  if (draft === null) stop(`Could not read the draft ${plan.tag} back from GitHub. ${leftDraft}`);
   if (!draft?.draft || !draft.prerelease)
     stop(`GitHub does not list ${plan.tag} as a draft prerelease.`);
   if (draft.target_commitish !== plan.commit)

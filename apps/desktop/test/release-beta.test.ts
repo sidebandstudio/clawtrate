@@ -1836,6 +1836,7 @@ function site(
     requestMs: 1_000,
     waitMs: 1_000,
     pollMs: 2_000,
+    rereadMs: 1,
   };
 }
 
@@ -2246,6 +2247,70 @@ describe("publishing", () => {
       await stopped(() => publish(hub.runner, VERSION, record, net, place.staging, null)),
     ).toContain("Creating the draft release failed.");
   });
+
+  /** GitHub, where the first `failing` reads of its releases after the upload fail. */
+  const unread = (hub: ReturnType<typeof github>, failing: number) => {
+    const after: string[] = [];
+    const runner: Run = (command, args, options) => {
+      const line = [command, ...args].join(" ");
+      const uploaded = hub.releases.some((row) => row.tag_name === TAG);
+      if (uploaded) after.push(line);
+      const reads = after.filter((each) => each.startsWith("gh api repos/")).length;
+      if (uploaded && line.startsWith("gh api repos/") && reads <= failing) return fail("HTTP 502");
+      return hub.runner(command, args, options);
+    };
+    const count = (start: string) =>
+      hub.calls.filter((call) => call.join(" ").startsWith(start)).length;
+    return { runner, after, count };
+  };
+  const READ = "gh api repos/sidebandstudio/clawtrate/releases";
+
+  it("#4359: reads a new draft again when the first read of it fails, and creates and publishes it once", async () => {
+    const hub = github(dir);
+    const { runner, after, count } = unread(hub, 1);
+    await publish(runner, VERSION, record, net, place.staging, null);
+    const flip = after.findIndex((line) => line.startsWith("gh release edit"));
+    expect(after.slice(0, flip).map((line) => line.startsWith(READ))).toEqual([true, true]);
+    expect(count("gh release create")).toBe(1);
+    expect(count("gh release edit")).toBe(1);
+    expect(hub.releases.at(-1)!.draft).toBe(false);
+  });
+
+  it("#4359: stops after four failed reads of a new draft, and leaves it a draft", async () => {
+    const hub = github(dir);
+    const { runner, after, count } = unread(hub, Infinity);
+    expect(await stopped(() => publish(runner, VERSION, record, net, place.staging, null))).toBe(
+      `Could not read the draft ${TAG} back from GitHub. It was left a draft: delete it and publish again.`,
+    );
+    expect(after.map((line) => line.startsWith(READ))).toEqual([true, true, true, true]);
+    expect(count("gh release create")).toBe(1);
+    expect(hub.releases.at(-1)!.draft).toBe(true);
+  });
+
+  it.each([
+    [
+      "another file",
+      (row: ReleaseRow) => void (row.assets[0]!.digest = `sha256:${sha256("other")}`),
+    ],
+    ["another commit", (row: ReleaseRow) => void (row.target_commitish = "f".repeat(40))],
+    ["other notes", (row: ReleaseRow) => void (row.body = "Other notes.")],
+    ["its release already public", (row: ReleaseRow) => void (row.draft = false)],
+  ])(
+    "#4359: a new draft with %s is refused by the first read that works, and never read again",
+    async (_what, change) => {
+      const hub = github(dir);
+      const { runner, after, count } = unread(hub, 1);
+      const changing: Run = (command, args, options) => {
+        const result = runner(command, args, options);
+        if (args[0] === "release" && args[1] === "create") change(hub.releases.at(-1)!);
+        return result;
+      };
+      await stopped(() => publish(changing, VERSION, record, net, place.staging, null));
+      expect(after.map((line) => line.startsWith(READ))).toEqual([true, true]);
+      expect(count("gh release create")).toBe(1);
+      expect(count("gh release edit")).toBe(0);
+    },
+  );
 
   it("leaves the draft unpublished when GitHub's digest of a file is not the prepared one", async () => {
     const hub = github(dir);
@@ -2661,6 +2726,7 @@ describe("withdrawing", () => {
       requestMs: 20,
       waitMs: 1_000,
       pollMs: 2_000,
+      rereadMs: 1,
     };
     expect(await stopped(() => withdraw(hub(false).runner, VERSION, hanging, null))).toBe(
       `Could not tell what the site serves (no answer in time). Check ${BETA_FEED_URL} yourself.`,
@@ -2681,6 +2747,7 @@ describe("withdrawing", () => {
       requestMs: 60_000,
       waitMs: 300,
       pollMs: 50,
+      rereadMs: 1,
     };
     const started = Date.now();
     expect(await stopped(() => withdraw(hub(false).runner, VERSION, slowAfterFirst, null))).toBe(
