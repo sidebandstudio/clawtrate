@@ -51,6 +51,7 @@ import type {
   RefusalKind,
   BotPurged,
   DevicePaired,
+  GoogleOffer,
   Message,
   Sharing,
   ShellLan,
@@ -129,6 +130,8 @@ export interface EngineServerOptions {
   /** An installed app can accept a bot grant without sharing a viewer. */
   macComputer?: true | "access";
   virtualScreen?: true;
+  /** Said in the local owner's `welcome` alone, with or without an account. */
+  google?: GoogleOffer;
   /** Origins let in besides the server's own. A socket from a browser page sends one. */
   allowedOrigins?: readonly string[];
   /**
@@ -474,6 +477,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   const seesAccounts = (connection: Connection): boolean =>
     connection.scopes?.includes("owner") === true;
+  // A Host header alone cannot make an externally bound listener local. Neither the device-only
+  // listener nor a paired session on loopback can act for the owner.
+  const isLocalOwner = (
+    connection: Connection,
+    scopes: readonly Scope[],
+    deviceId: string | undefined,
+  ): boolean =>
+    deviceId === undefined &&
+    scopes.includes("owner") &&
+    !connection.deviceHost &&
+    loopbackOnly &&
+    loopback.includes(connection.host);
   const seesLan = (connection: Connection): boolean =>
     connection.deviceId === undefined || connection.lan;
   const shellKey = (connection: Connection): string =>
@@ -506,6 +521,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     scopes: readonly Scope[],
     frame: ClientFrame & { t: "command" },
     deviceId: string | undefined,
+    localOwner: boolean,
   ): ServerFrame => {
     const { id, kind, payload } = frame;
     if (id.startsWith(REPORT_ID_PREFIX))
@@ -521,6 +537,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const needs = commandScope(kind);
     if (needs === undefined) return { t: "result", id, ok: false, reason: "unknown command" };
     if (!scopes.includes(needs)) return { t: "result", id, ok: false, reason: "not allowed" };
+    // A new grant is the local owner's alone. The owner's credential through another host or a
+    // listener on every address can still take access away (Off, Remove), never give it.
+    if (kind === "grant.set" && payload.mode !== "off" && !localOwner)
+      return { t: "result", id, ok: false, reason: "not allowed" };
     // A settle goes under the one id made from its start's, checked before the record, so no other
     // receipt kept under the id it came with is read out or given back: the same words for all.
     if (
@@ -991,6 +1011,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     send(connection, {
       t: "welcome",
       ...(scopes.includes("owner") && { connections: true as const }),
+      // What a new Google sign-in offers here and whether Disconnect works: the owner on this
+      // computer alone is told, and nothing of any account.
+      ...(options.google &&
+        isLocalOwner(connection, scopes, deviceId) && {
+          google: { groups: [...options.google.groups], disconnect: options.google.disconnect },
+        }),
       replyQuotes: true,
       pushKinds: true,
       routineRestore: true,
@@ -1080,7 +1106,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       case "hello":
         return refuse(connection, "malformed");
       case "command":
-        return send(connection, command(scopes, frame, deviceId));
+        return send(
+          connection,
+          command(scopes, frame, deviceId, isLocalOwner(connection, scopes, deviceId)),
+        );
       case "read":
       case "call": {
         if (frame.t === "call" && frame.kind === UNDERSTANDS) {
@@ -1124,14 +1153,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         };
         const deviceName =
           deviceId && frame.kind === "computer.view" ? devices.name(deviceId) : undefined;
-        // A Host header alone cannot make an externally bound listener local. Neither the
-        // device-only listener nor a paired session on loopback can act for the owner.
-        const localOwner =
-          deviceId === undefined &&
-          scopes.includes("owner") &&
-          !connection.deviceHost &&
-          loopbackOnly &&
-          loopback.includes(connection.host);
+        const localOwner = isLocalOwner(connection, scopes, deviceId);
         const caller: Caller = {
           deviceId,
           host: connection.host,

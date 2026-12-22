@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import type { AgentAdapter } from "@clawtrate/agents";
-import { googleAccounts, type GoogleOptions } from "./connections/accounts.ts";
+import { googleAccounts, offeredGroups, type GoogleOptions } from "./connections/accounts.ts";
+import { grantSet } from "./connections/record.ts";
 import { retryEffectHandlers } from "./turns/retry.ts";
 import { canAskFirst, createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
 import { isClosedTo } from "./bots/bot.ts";
@@ -523,6 +524,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...subscriptionDeciders({ engineHome: folder }),
       "bot.create": botCreate((agent) => canAskFirst(agents, agent)),
       "bot.setting.change": settingChange((agent) => canAskFirst(agents, agent)),
+      // A new grant only for a group this build offers, never on an account being disconnected.
+      "grant.set": grantSet(offeredGroups(options.google), (id) => accounts?.stopping(id) === true),
       ...(importFrom === undefined ? IMPORT_UNAVAILABLE.deciders : {}),
     };
     const version = options.version ?? ENGINE_VERSION;
@@ -759,6 +762,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
       ...(options.computer === undefined ? {} : { computer: options.computer }),
       ...(screen && { virtualScreen: true as const }),
+      google: accounts.offered,
       ...(options.control?.platform === "darwin" &&
         tools.computer &&
         (options.computerHost?.preview

@@ -93,6 +93,8 @@ export class EngineRecord {
       digest: string;
       connectionId: string;
       approvedBy?: "owner" | (() => boolean);
+      /** Ends the call's wait once a disconnect closed its card. */
+      stop?: () => void;
     }
   >();
   /** Available only on a record opened with its own bots folder. */

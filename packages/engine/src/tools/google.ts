@@ -52,7 +52,7 @@ function refusal(why: Blocked["why"], ability: Ability, address: string): string
     case "stale":
       return `Your permission to ${what} on ${address} was given before your agent changed or you were set up again, so it no longer applies. Only the owner can allow it again.`;
     case "unconfirmed":
-      return `The identity of ${address} is not confirmed. The owner needs to reconnect it.`;
+      return `The identity of ${address} is not confirmed, so it can't be used. The owner can only disconnect it.`;
     case "disconnected":
       return `${address} is not connected. The owner needs to reconnect it.`;
     case "missing-scope":
@@ -106,7 +106,7 @@ async function using(
   // account was reconnected, while it ran is another grant, and this call gets nothing under it.
   const since = record.view((state) => state.grantSince(connectionId, botId, ability));
   const check = () => {
-    // A confirmed disconnect under way stops the account here, before its record says so.
+    // A confirmed disconnect under way stops the account here, as its record does.
     if (use.stopping(connectionId)) throw new Blocked("disconnected");
     const why = record.view((state) => state.grantUse(connectionId, botId, ability));
     if (why !== "allow") throw new Blocked(why);

@@ -2181,6 +2181,12 @@ export const isGoogleGroup = (value: unknown): value is GoogleGroup =>
 export const googleGroup = (scope: GoogleScope): GoogleGroup =>
   scope === "calendar.events.readonly" ? "calendar" : "mail";
 
+/** What a new Google sign-in may ask for on this engine, and whether it can disconnect an account. */
+export interface GoogleOffer {
+  groups: GoogleGroup[];
+  disconnect: boolean;
+}
+
 export type ConnectionScope = GoogleScope | "calendar.events";
 export type ConnectionCapability = "read" | "draft" | "send" | "calendar-read" | "calendar-change";
 
@@ -2205,6 +2211,11 @@ export interface ShellConnection {
    * Sent either way. An engine from before sends none, which says nothing of it.
    */
   confirmed?: boolean;
+  /**
+   * Local access has ended. Google may have confirmed revocation before the keychain item could
+   * be deleted. The owner can retry or remove the sign-in here. No bot can use it.
+   */
+  revokePending?: true;
   /** A missing bot or capability has no access. */
   grants: ConnectionGrant[];
 }
@@ -2463,6 +2474,12 @@ export type ServerFrame =
       t: "welcome";
       /** This owner can see account grants and change them with grant.set. */
       connections?: true;
+      /**
+       * Only to the owner on the engine's own computer, even with no account: the groups a new
+       * sign-in may ask for (none when sign-in is off) and whether a saved account can be
+       * disconnected (`connection.disconnect.ask`). Absent from an engine from before it.
+       */
+      google?: GoogleOffer;
       replyQuotes?: true;
       /** `device.push.set` takes `offKinds`: an engine without it refuses the whole set. */
       pushKinds?: true;
