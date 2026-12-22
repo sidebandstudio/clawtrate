@@ -29,6 +29,8 @@ import { NewConnection } from "./record.ts";
 
 export interface GoogleOptions {
   clientId: string;
+  /** What Google calls the desktop client's secret: in every copy of the app, for Google alone. */
+  clientSecret: string;
   groups: readonly GoogleGroup[];
   keychain: ConnectionKeychain<GoogleToken>;
   /** Only an engine started by a check supplies its local provider. */
@@ -97,7 +99,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
   const clientId = options?.clientId.trim() ?? "";
   const allowed = options?.groups.filter(isGoogleGroup) ?? [];
   const store = options?.keychain;
-  const provider = googleProvider(clientId, options?.testOrigin);
+  const provider = googleProvider(clientId, options?.clientSecret ?? "", options?.testOrigin);
   const closing = new AbortController();
   let pending: Attempt | undefined;
   let busy: Promise<unknown> | undefined;

@@ -3,32 +3,53 @@ import { join } from "node:path";
 import { nodeHeaders } from "./haptics.ts";
 
 /**
- * The release's public Google sign-in settings: a desktop client id and the permitted groups, then
- * the same two for an early client, which an engine uses only when its home asks. Both Mac builds
- * that compile connections.node, the app's and the standalone engine's, get these.
+ * The release's public Google sign-in settings: a desktop client id, the value Google calls its
+ * client secret and the permitted groups, then the same three for an early client, which an engine
+ * uses only when its home asks. Both Mac builds that compile connections.node, the app's and the
+ * standalone engine's, get these.
  */
 export const RELEASE_CONNECTION_VARIABLES = [
   "CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID",
+  "CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET",
   "CLAWTRATE_RELEASE_GOOGLE_GROUPS",
   "CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID",
+  "CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_SECRET",
   "CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS",
 ] as const;
 
+/** Which variable a client id or its client secret lacks, by name and never with a value, or null. */
+export function missingConnectionVariable(env: NodeJS.ProcessEnv): string | null {
+  const [id, secret, , earlyId, earlySecret] = RELEASE_CONNECTION_VARIABLES;
+  for (const [one, other] of [
+    [id, secret],
+    [earlyId, earlySecret],
+  ] as const) {
+    if (!env[one]?.trim() === !env[other]?.trim()) continue;
+    const [missing, given] = env[one]?.trim() ? [other, one] : [one, other];
+    return `${missing} is missing: ${given} is set, and Google sign-in needs both.`;
+  }
+  return null;
+}
+
 /**
  * Only the release inputs go into the signed binary. Runtime environment variables have no effect.
- * Without an early client id, the text has no `early`.
+ * Without a client id the text has no `clientSecret`, and without an early one no `early`. One
+ * given without the other is refused.
  */
 export function releaseConnections(env: NodeJS.ProcessEnv): string {
-  const [clientId, groups, earlyClientId, earlyGroups] = RELEASE_CONNECTION_VARIABLES;
-  const read = (id: string, list: string) => ({
-    clientId: env[id]?.trim() ?? "",
+  const missing = missingConnectionVariable(env);
+  if (missing) throw new Error(missing);
+  const [id, secret, groups, earlyId, earlySecret, earlyGroups] = RELEASE_CONNECTION_VARIABLES;
+  const read = (client: string, word: string, list: string) => ({
+    clientId: env[client]?.trim() ?? "",
+    ...(env[word]?.trim() && { clientSecret: env[word].trim() }),
     groups: (env[list] ?? "")
       .split(",")
       .map((value) => value.trim())
       .filter((value) => value === "mail" || value === "calendar"),
   });
-  const early = read(earlyClientId, earlyGroups);
-  return JSON.stringify({ ...read(clientId, groups), ...(early.clientId && { early }) });
+  const early = read(earlyId, earlySecret, earlyGroups);
+  return JSON.stringify({ ...read(id, secret, groups), ...(early.clientId && { early }) });
 }
 
 /** Every settings text in `bytes`, as the C string `releaseConnections` gives the compiler. */
@@ -105,11 +126,16 @@ export function connectionsProblem(module: Uint8Array, expected: string): string
   return null;
 }
 
-/** One Node-API module for the app's utility process and the standalone Mac engine. */
+/**
+ * One Node-API module for the app's utility process and the standalone Mac engine. The settings are
+ * among the compiler's arguments, so neither its words nor the failed command are ever printed.
+ */
 export function buildConnections(file: string, env: NodeJS.ProcessEnv): void {
-  execFileSync("/usr/bin/xcrun", [
+  const settings = releaseConnections(env);
+  const headers = nodeHeaders();
+  const args = [
     "clang",
-    "-DCLAWTRATE_CONNECTIONS=" + JSON.stringify(releaseConnections(env)),
+    "-DCLAWTRATE_CONNECTIONS=" + JSON.stringify(settings),
     "-fobjc-arc",
     "-Wall",
     "-Werror",
@@ -123,7 +149,7 @@ export function buildConnections(file: string, env: NodeJS.ProcessEnv): void {
     "-undefined",
     "dynamic_lookup",
     "-isystem",
-    nodeHeaders(),
+    headers,
     "-framework",
     "Foundation",
     "-framework",
@@ -133,5 +159,13 @@ export function buildConnections(file: string, env: NodeJS.ProcessEnv): void {
     join(import.meta.dirname, "mac", "connections.m"),
     "-o",
     file,
-  ]);
+  ];
+  try {
+    execFileSync("/usr/bin/xcrun", args, { stdio: "ignore" });
+  } catch (error) {
+    const { status } = error as { status?: number | null };
+    throw new Error(
+      `connections.node could not be compiled (exit ${status ?? "unknown"}). To read the compiler's words, build without Google sign-in settings.`,
+    );
+  }
 }

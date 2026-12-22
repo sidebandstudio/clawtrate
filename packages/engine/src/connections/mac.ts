@@ -11,6 +11,7 @@ interface NativeStore {
 
 interface Settings {
   clientId?: unknown;
+  clientSecret?: unknown;
   groups?: unknown;
 }
 
@@ -20,8 +21,9 @@ interface Settings {
  */
 export function googleConfiguration(config: string, early = false) {
   const own = JSON.parse(config) as Settings & { early?: Settings | null };
-  const read = ({ clientId, groups }: Settings) => ({
+  const read = ({ clientId, clientSecret, groups }: Settings) => ({
     clientId: typeof clientId === "string" ? clientId.trim() : "",
+    clientSecret: typeof clientSecret === "string" ? clientSecret.trim() : "",
     groups: Array.isArray(groups) ? groups.filter(isGoogleGroup) : [],
   });
   const settings = read(own);

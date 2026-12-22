@@ -346,12 +346,16 @@ it("#3633: a Mac without packaged configuration stays off even with runtime envi
   vi.stubEnv("CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID", "desktop");
   vi.stubEnv("CLAWTRATE_RELEASE_GOOGLE_GROUPS", "calendar");
   try {
-    expect(googleConfiguration("{}")).toEqual({ clientId: "", groups: [] });
+    expect(googleConfiguration("{}")).toEqual({ clientId: "", clientSecret: "", groups: [] });
     expect(
       googleConfiguration(
-        JSON.stringify({ clientId: "packaged", groups: ["calendar", "unknown"] }),
+        JSON.stringify({
+          clientId: "packaged",
+          clientSecret: "made-up",
+          groups: ["calendar", "unknown"],
+        }),
       ),
-    ).toEqual({ clientId: "packaged", groups: ["calendar"] });
+    ).toEqual({ clientId: "packaged", clientSecret: "made-up", groups: ["calendar"] });
   } finally {
     vi.unstubAllEnvs();
   }
@@ -2368,15 +2372,20 @@ it("#4249: Connect finds a pending removal without reviving access, and the retr
 });
 
 it("#4249: a build's early client counts only while the home asks, and the build's own client always wins", () => {
-  const early = { clientId: " early-client ", groups: ["mail", "drive", 7, "calendar"] };
-  const off = { clientId: "", groups: [] };
+  const early = {
+    clientId: " early-client ",
+    clientSecret: " made-up-early ",
+    groups: ["mail", "drive", 7, "calendar"],
+  };
+  const off = { clientId: "", clientSecret: "", groups: [] };
   const second = JSON.stringify({ ...off, early });
   expect(googleConfiguration(second)).toEqual(off);
   expect(googleConfiguration(second, true)).toEqual({
     clientId: "early-client",
+    clientSecret: "made-up-early",
     groups: ["mail", "calendar"],
   });
-  const own = { clientId: "own-client", groups: ["calendar"] };
+  const own = { clientId: "own-client", clientSecret: "made-up-own", groups: ["calendar"] };
   for (const asked of [false, true]) {
     expect(googleConfiguration(JSON.stringify({ ...own, early }), asked)).toEqual(own);
     // Its own client wins even with no group to offer.
@@ -2388,7 +2397,14 @@ it("#4249: a build's early client counts only while the home asks, and the build
     expect(googleConfiguration(JSON.stringify(off), asked)).toEqual(off);
     expect(googleConfiguration(JSON.stringify(own), asked)).toEqual(own);
   }
-  for (const junk of [null, 1, "early-client", [], {}, { clientId: 1, groups: "mail" }])
+  for (const junk of [
+    null,
+    1,
+    "early-client",
+    [],
+    {},
+    { clientId: 1, clientSecret: 2, groups: "mail" },
+  ])
     expect(googleConfiguration(JSON.stringify({ ...off, early: junk }), true)).toEqual(off);
 });
 
@@ -2539,4 +2555,71 @@ it("#4249: a start leaves an account signed in with this build's own client id a
   await get.mock.results[0]!.value;
   expect(s.current()).toEqual(before);
   expect(s.fake.paths).toHaveLength(asked);
+});
+
+it("#4249: Google gets the client secret with a code and a refresh alone, and it reaches no address, account, event or frame", async () => {
+  const s = await setup();
+  s.fake.expires = 1;
+  const sent: { url: string; body: string }[] = [];
+  const real = globalThis.fetch;
+  const watched = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    sent.push({ url: String(input), body: String(init?.body ?? "") });
+    return real(input, init);
+  });
+  onTestFinished(() => watched.mockRestore());
+  const { clientSecret } = s.google;
+  await s.sign();
+  const { id } = s.current();
+  await s.engine.call("connection.refresh", { connectionId: id });
+  expect(s.fake.refreshes).toBe(1);
+  const kept = JSON.stringify(await s.keychain.get(id));
+  expect(
+    await disconnectGoogle(s.engine, id, s.record.shell().sequence, async () => true),
+  ).toMatchObject({ kind: "disconnected" });
+  const tokens = sent.filter(({ url }) => url.endsWith("/token"));
+  expect(tokens.map(({ body }) => new URLSearchParams(body).get("grant_type"))).toEqual([
+    "authorization_code",
+    "refresh_token",
+  ]);
+  // Compared as true or false, so a failure prints no value.
+  const holds = (text: string) => text.includes(clientSecret);
+  expect(tokens.every(({ body }) => holds(body))).toBe(true);
+  const others = sent.filter((request) => !tokens.includes(request));
+  expect(others.some(({ url }) => url.endsWith("/revoke"))).toBe(true);
+  expect(others.some(({ body }) => holds(body))).toBe(false);
+  expect(sent.some(({ url }) => holds(url))).toBe(false);
+  expect(s.fake.authorizations.some((query) => holds(String(query)))).toBe(false);
+  expect(holds(kept)).toBe(false);
+  expect(holds(s.me.texts.join("") + JSON.stringify(s.frames))).toBe(false);
+  const db = new DatabaseSync(s.path, { readOnly: true });
+  onTestFinished(() => db.close());
+  for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all())
+    expect(holds(JSON.stringify(db.prepare(`SELECT * FROM "${String(name)}"`).all()))).toBe(false);
+});
+
+it("#4249: without the client secret Google refuses the code and the refresh, and neither changes an account", async () => {
+  const s = await setup();
+  s.fake.expires = 1;
+  await s.sign();
+  const before = s.current();
+  await s.accounts.close();
+  await s.server.close();
+  const accounts = googleAccounts(s.record, { ...s.google, clientSecret: "" });
+  onTestFinished(accounts.close);
+  const server = await serve(s.record, { callers: accounts.callers, google: accounts.offered });
+  const engine = s.calls(await owner(server.port));
+  await expect(engine.call("connection.refresh", { connectionId: before.id })).rejects.toThrow(
+    "The account could not be updated.",
+  );
+  expect(s.fake.refreshes).toBe(0);
+  const again = {
+    kind: "connection.reconnect",
+    connectionId: before.id,
+    groups: ["mail", "calendar"],
+  } as const;
+  expect(await signInGoogle(engine, again, local, new AbortController().signal, s.browser)).toEqual(
+    { kind: "failed" },
+  );
+  expect(s.fake.exchanges).toBe(1);
+  expect(s.current()).toEqual(before);
 });

@@ -31,5 +31,5 @@ export function googleFrom(config: string, home: string) {
 export const EARLY_BUILD = JSON.stringify({
   clientId: "",
   groups: [],
-  early: { clientId: "early-client", groups: ["calendar"] },
+  early: { clientId: "early-client", clientSecret: "made-up-early", groups: ["calendar"] },
 });

@@ -26,6 +26,7 @@ import { RESERVATION_FILE } from "../packaging/reservation.ts";
 import { OUTPUT_VARIABLE, packageOutput } from "../packaging/output.ts";
 import { builderConfig } from "../packaging/config.ts";
 import { basename, dirname, join } from "node:path";
+import { inspect } from "node:util";
 import type * as Fs from "node:fs";
 import {
   afterAll,
@@ -517,32 +518,36 @@ describe("the build's environment", () => {
     expect(JSON.parse(releaseConnections(env))).toEqual({ clientId: "", groups: [] });
   });
 
-  it("#4249: passes the early client's two settings to the app build, and its text says them after the build's own", () => {
+  it("#4249: passes the early client's settings to the app build, and its text says them after the build's own", () => {
     const early = {
       CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID: "early-client",
+      CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_SECRET: "made-up-early",
       CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS: "calendar, drive ,mail,",
     };
     const env = buildEnvironment({ ...early, OTHER: "ignored" }, signing, 1_790_000_000);
     expect(env).toMatchObject(early);
     expect(env).not.toHaveProperty("OTHER");
     expect(releaseConnections(env)).toBe(
-      '{"clientId":"","groups":[],"early":{"clientId":"early-client","groups":["calendar","mail"]}}',
+      '{"clientId":"","groups":[],"early":{"clientId":"early-client","clientSecret":"made-up-early","groups":["calendar","mail"]}}',
     );
   });
 
   it("#3679: passes the public sign-in settings to the app build, and nothing else", () => {
     expect(RELEASE_CONNECTION_VARIABLES).toEqual([
       "CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID",
+      "CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET",
       "CLAWTRATE_RELEASE_GOOGLE_GROUPS",
       "CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID",
+      "CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_SECRET",
       "CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS",
     ]);
     const env = buildEnvironment(
       {
         PATH: "/usr/bin",
         CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
-        CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail,calendar,drive",
         CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET: "made-up-secret",
+        CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail,calendar,drive",
+        CLAWTRATE_RELEASE_GOOGLE_CLIENT_KEY: "made-up-other",
         GOOGLE_APPLICATION_CREDENTIALS: "/elsewhere/credentials.json",
         CLAWTRATE_GOOGLE_CLIENT_ID: "runtime-client",
         UNRELATED: "ignored",
@@ -553,6 +558,7 @@ describe("the build's environment", () => {
     expect(env).toEqual({
       PATH: "/usr/bin",
       CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
+      CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET: "made-up-secret",
       CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail,calendar,drive",
       CSC_KEYCHAIN: signing.keychain,
       CSC_NAME: IDENTITY,
@@ -561,9 +567,10 @@ describe("the build's environment", () => {
       CLAWTRATE_NIGHTLY_UPDATE_FEED_URL: BETA_FEED_URL,
       SOURCE_DATE_EPOCH: "1790000000",
     });
-    expect(JSON.stringify(env)).not.toContain("made-up-secret");
+    expect(JSON.stringify(env)).not.toContain("made-up-other");
     expect(JSON.parse(releaseConnections(env))).toEqual({
       clientId: "test-desktop-client",
+      clientSecret: "made-up-secret",
       groups: ["mail", "calendar"],
     });
   });
@@ -572,6 +579,7 @@ describe("the build's environment", () => {
 describe("#3814: every slice of both Mac modules carries this release's sign-in settings", () => {
   const settings = releaseConnections({
     CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
+    CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET: "made-up-secret",
     CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail,calendar",
   });
   const off = releaseConnections({});
@@ -623,11 +631,13 @@ describe("#3814: every slice of both Mac modules carries this release's sign-in 
     const release = (more: NodeJS.ProcessEnv) =>
       releaseConnections({
         CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
+        CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET: "made-up-secret",
         CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail,calendar",
         ...more,
       });
     const both = release({
       CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID: "early-client",
+      CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_SECRET: "made-up-early",
       CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS: "mail",
     });
     const module = connectionsModule(both);
@@ -637,6 +647,7 @@ describe("#3814: every slice of both Mac modules carries this release's sign-in 
     expect(() => requireEngineConnections(engine, VERSION, both)).not.toThrow();
     const other = release({
       CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID: "other-client",
+      CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_SECRET: "made-up-early",
       CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS: "mail",
     });
     for (const [carried, expected] of [
@@ -679,6 +690,7 @@ describe("#3814: every slice of both Mac modules carries this release's sign-in 
     const other = connectionsModule(
       releaseConnections({
         CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
+        CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET: "made-up-secret",
         CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail",
       }),
     );
@@ -721,6 +733,7 @@ describe("#3814: every slice of both Mac modules carries this release's sign-in 
       const earlyFile = join(tempDir("clawtrate-connections-"), "connections.node");
       const early = {
         CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID: "early-client",
+        CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_SECRET: "made-up-early",
         CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS: "calendar",
       };
       // clang leaves an empty folder in TMPDIR for each architecture: here, the test's own.
@@ -728,6 +741,7 @@ describe("#3814: every slice of both Mac modules carries this release's sign-in 
       try {
         buildConnections(file, {
           CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
+          CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET: "made-up-secret",
           CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail,calendar",
         });
         buildConnections(earlyFile, early);
@@ -748,6 +762,31 @@ describe("#3814: every slice of both Mac modules carries this release's sign-in 
     },
   );
 });
+
+it.skipIf(process.platform !== "darwin")(
+  "#4249: a failed compile names neither the settings nor the compiler's arguments",
+  () => {
+    vi.stubEnv("TMPDIR", tempDir("clawtrate-connections-tmp-"));
+    let failure: unknown;
+    try {
+      // A folder that isn't there: the compiler can't write its output.
+      buildConnections(join(tempDir("clawtrate-connections-"), "missing", "connections.node"), {
+        CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
+        CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET: "made-up-secret",
+        CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail",
+      });
+    } catch (error) {
+      failure = error;
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(failure).toBeInstanceOf(Error);
+    // As Node prints an error nobody caught: its message, stack and every property.
+    const printed = inspect(failure, { depth: null });
+    expect(printed).toContain("connections.node could not be compiled (exit 1).");
+    expect(printed).not.toMatch(/made-up-secret|test-desktop-client|CLAWTRATE_CONNECTIONS/);
+  },
+);
 
 describe("versions", () => {
   const DATED = ["v0.1.1-beta.20261211.5", "v0.1.1-beta.20261211.4", "v0.1.0"];
@@ -1153,6 +1192,7 @@ describe("preparing a beta from start to finish, with stand-ins for every tool",
 
   it("#3814: builds nothing when the release asks for sign-in settings and the engine carries the default", async () => {
     vi.stubEnv("CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID", "test-desktop-client");
+    vi.stubEnv("CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET", "made-up-secret");
     vi.stubEnv("CLAWTRATE_RELEASE_GOOGLE_GROUPS", "mail,calendar");
     try {
       // The app and the engine both carry the default.
@@ -1166,6 +1206,29 @@ describe("preparing a beta from start to finish, with stand-ins for every tool",
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it("#4249: builds nothing with a client id or its client secret alone, naming the missing variable and no value", async () => {
+    const pairs = [
+      ["CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID", "CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET"],
+      ["CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID", "CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_SECRET"],
+    ] as const;
+    for (const [id, secret] of pairs)
+      for (const [given, missing] of [
+        [id, secret],
+        [secret, id],
+      ] as const) {
+        vi.stubEnv(given, "made-up-value");
+        try {
+          const { runner, calls } = tools(builds(place.appDir));
+          expect(await stopped(() => prepare(runner, NOW, place))).toBe(
+            `${missing} is missing: ${given} is set, and Google sign-in needs both. Nothing was built.`,
+          );
+          expect(calls.some((call) => call.command === process.execPath)).toBe(false);
+        } finally {
+          vi.unstubAllEnvs();
+        }
+      }
   });
 
   it("builds nothing when the engine's feed is not this release's", async () => {

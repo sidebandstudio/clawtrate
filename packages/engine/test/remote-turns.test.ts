@@ -225,7 +225,12 @@ async function machineAndHome(
     const running = await startEngine({
       home: engineHome,
       remoteTurns: true,
-      google: { clientId: "test", groups: ["mail", "calendar"], keychain: memoryKeychain() },
+      google: {
+        clientId: "test",
+        clientSecret: "made-up",
+        groups: ["mail", "calendar"],
+        keychain: memoryKeychain(),
+      },
       ownerSecret: SECRET,
       agents: new Map([["codex", agent]]),
       env: { ONLY_AT_HOME: "home-value" },
