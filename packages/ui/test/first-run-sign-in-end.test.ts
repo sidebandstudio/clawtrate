@@ -49,7 +49,7 @@ vi.mock("../src/CommandText.tsx", async () => {
 let opened: string[] = [];
 vi.stubGlobal("window", { open: (url: string) => void opened.push(url) });
 vi.stubGlobal("document", { activeElement: null });
-const { FirstRun } = await import("../src/setup/FirstRun.tsx");
+const { FirstRun, SubscriptionSignIn } = await import("../src/setup/FirstRun.tsx");
 
 const row = (change: Partial<EngineAgent> = {}): EngineAgent => ({
   agent: "codex",
@@ -74,9 +74,9 @@ const ACCOUNTS = [
 /**
  * The page, one Codex row, on another computer (`away`) or here. Each start is answered when the
  * test says; each stop is counted; the bridge's state is the row last given to the page, or the
- * one the host has before the page does.
+ * one the host has before the page does. With `named`, that subscription's own card in place of it.
  */
-function mount(away: boolean, first: EngineAgent, strict = false) {
+function mount(away: boolean, first: EngineAgent, strict = false, named?: GatewayAccount) {
   let latest = first;
   let hello = 1;
   const answers: ((answer: AgentSignInStart) => void)[] = [];
@@ -100,6 +100,14 @@ function mount(away: boolean, first: EngineAgent, strict = false) {
     },
   } as unknown as ClawtrateBridge;
   const view = () => {
+    if (named !== undefined)
+      return createElement(SubscriptionSignIn, {
+        row: latest,
+        account: named,
+        computer: "Fixture",
+        away,
+        hello,
+      });
     const page = createElement(FirstRun, {
       agents: [latest],
       accounts: [],
@@ -319,6 +327,23 @@ for (const away of [true, false]) {
       // One the app doesn't list: the engine's own words.
       await page.press(away ? W.tryAgain : W.signIn);
       await page.answer(1, { result: "failed", reason: "signing-in", line, subscription: "gone" });
+      expect(page.failedLine()).toBe(line);
+    });
+
+    it("#4119: a named subscription's failed sign-in never points inside the program, which signs in the agent's own", async () => {
+      const work = { ...ACCOUNTS[1]!, ownSignIn: "not-signed-in" } as GatewayAccount;
+      const page = mount(away, row(), false, work);
+      pages.push(page);
+      await page.open();
+      await page.press(W.signIn);
+      await page.answer(0, { result: "failed", reason: "could-not-start" });
+      expect(page.failedLine()).toBe(
+        "Try again. If you did finish in the browser, press Check again.",
+      );
+      // The engine's own sentence for it still comes first.
+      await page.press(W.tryAgain);
+      const line = "Codex is already signing in for Side. Finish that first.";
+      await page.answer(1, { result: "failed", reason: "signing-in", line });
       expect(page.failedLine()).toBe(line);
     });
 

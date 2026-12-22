@@ -115,6 +115,8 @@ export const FIRST_RUN_WORDS = {
   signInDidnt: "Sign-in didn't finish.",
   signInDidntLine: (name: string) =>
     `Try again, or sign in inside ${name} itself, then press Check again.`,
+  /** A named subscription's: signing in inside the program itself signs in the agent's own. */
+  signInDidntNamedLine: "Try again. If you did finish in the browser, press Check again.",
   signInThere: (name: string) => `Sign in inside ${name} itself, then press Check again.`,
   // On another computer (a paired app): its name, and the sign-in by code.
   on: (where: string) => `On ${where}`,

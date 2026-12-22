@@ -440,7 +440,14 @@ export function AwaySignIn({
   const title = W.signInOn(where);
   if (end === "failed")
     return (
-      <Step n={n} at="now" title={W.signInDidnt} line={why ?? W.signInDidntLine(facts.name)}>
+      <Step
+        n={n}
+        at="now"
+        title={W.signInDidnt}
+        line={
+          why ?? (profileId === undefined ? W.signInDidntLine(facts.name) : W.signInDidntNamedLine)
+        }
+      >
         <div className="fr-acts">
           <Button primary={primary} onClick={() => start(true)}>
             {W.tryAgain}
@@ -661,7 +668,7 @@ export function SubscriptionSignIn({
       <Step
         at="now"
         title={W.signInDidnt}
-        line={(was === "failed" && mine.signInLine) || W.signInDidntLine(facts.name)}
+        line={(was === "failed" && mine.signInLine) || W.signInDidntNamedLine}
       >
         <div className="fr-acts">
           <Button primary onClick={signIn}>
