@@ -5,7 +5,9 @@ import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { answerControl } from "../src/control.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
+import type { ServerOwner } from "../src/server.ts";
 import {
   outcomeOf,
   TURNS_RUNNING,
@@ -50,10 +52,23 @@ describe("engine.update", () => {
     const now = calls["engine.update"]!({ now: true }, signal);
     await expect.poll(() => starts.length).toBe(1);
     // The home goes with it: a service that runs another home is not restarted.
-    expect(starts[0]!.args).toEqual(["--home", "/engine/home", "--json"]);
+    expect(starts[0]!.args).toEqual(["--home", "/engine/home", "--now", "--json"]);
     expect(starts[0]!.home).toBe("/engine/home");
     starts[0]!.answer('{"updated":false,"current":"1.0.0"}\n');
     expect(await now).toEqual({ value: { result: "current", current: "1.0.0" } });
+  });
+
+  it("#2888: lets the program wait for turns that start meanwhile, unless asked to update now", async () => {
+    const { start, starts } = standIn();
+    const calls = callers(start);
+    const waits = calls["engine.update"]!({}, signal);
+    await expect.poll(() => starts.length).toBe(1);
+    expect(starts[0]!.args).toEqual(["--home", "/engine/home", "--json"]);
+    starts[0]!.answer('{"refused":"no-feed"}\n');
+    await waits;
+    void calls["engine.update"]!({ now: true }, signal);
+    await expect.poll(() => starts.length).toBe(2);
+    expect(starts[1]!.args).toEqual(["--home", "/engine/home", "--now", "--json"]);
   });
 
   it("runs one at a time: a second call, turns running or not, gets the first one's answer", async () => {
@@ -189,6 +204,21 @@ describe("on the wire", () => {
       value: { result: "failed", reason: "not-packaged" },
     });
     expect(asked).toEqual([home, home]);
+  });
+
+  it("#2888: the control socket says whether a turn is running or queued, for the update to wait on", async () => {
+    const record = testRecord();
+    const owner = {
+      sharing: () => ({ on: false, devices: 0 }),
+      tunnel: () => undefined,
+      lan: () => undefined,
+    } as unknown as ServerOwner;
+    const engine = { port: 1, engineId: "e", owner, turnsRunning: () => record.turnsRunning() };
+    const clock = { after: () => () => {} };
+    const status = () => answerControl(engine, '{"request":"status"}', signal, clock);
+    expect(await status()).toMatchObject({ ok: true, turnsRunning: false });
+    sendMessage(record, taskIdOf(createTask(record)), "send-1");
+    expect(await status()).toMatchObject({ ok: true, turnsRunning: true });
   });
 
   it("counts a queued or running turn of the record as one a restart would stop", () => {

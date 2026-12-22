@@ -109,6 +109,12 @@ export const UPDATE_WAITS = {
   codesign: 30_000,
   /** The new version answering `--version --json`. */
   version: 15_000,
+  /**
+   * Before the service's restart, its engine's running and queued turns ending: the restart then
+   * stops the ones still at work, and the engine that starts records what it did to each
+   * (`Turn.recovery`).
+   */
+  turns: 10 * 60_000,
   /** The service's engine answering on the new version after its restart, its start finished. */
   up: 60_000,
   /**
@@ -119,6 +125,8 @@ export const UPDATE_WAITS = {
 };
 /** How often the service's engine is asked for its version while it comes up. */
 const UP_POLL_MS = 500;
+/** How often it is asked whether turns still run, before its restart. */
+const TURNS_POLL_MS = 2_000;
 
 /** The system's own programs, `tar` and `codesign`, are looked for here alone. */
 const SYSTEM_ENV: Readonly<Record<string, string>> = { PATH: "/usr/bin:/bin" };
@@ -231,7 +239,7 @@ const refuse = (reason: UpdateRefusal, line = LINES[reason]): Refusal => new Ref
 export const UPDATE_LOCK = ".update.lock";
 /**
  * A lock older than this is taken over whatever pid it holds: no run lasts so long, as its steps'
- * waits come to under 20 minutes together, so a pid the system has given to another program since
+ * waits come to under 30 minutes together, so a pid the system has given to another program since
  * keeps an update out for this long at most.
  */
 export const LOCK_STALE_MS = 60 * 60_000;
@@ -1425,7 +1433,7 @@ async function finishSwitch(
 /** `update`, `update --back` or `update --check`, as `argv` says. */
 export async function runUpdate(options: UpdateOptions): Promise<void> {
   // `--home` is what `engine.update` adds: the update restarts a service only when it runs that home.
-  let values: { back?: boolean; check?: boolean; json?: boolean; home?: string };
+  let values: { back?: boolean; check?: boolean; json?: boolean; home?: string; now?: boolean };
   try {
     ({ values } = parseArgs({
       args: [...options.argv],
@@ -1434,6 +1442,7 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
         check: { type: "boolean" },
         json: { type: "boolean" },
         home: { type: "string" },
+        now: { type: "boolean" },
       },
       strict: true,
       allowPositionals: false,
@@ -1471,7 +1480,7 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
     const home = serviceFor(options, root, undefined)?.home;
     if (home !== undefined) removeExpired(home, (options.clock ?? SYSTEM_CLOCK).now());
     if (values.back === true) await goBack(options, root, waits, say, answer);
-    else await update(options, root, waits, say, answer, values.home);
+    else await update(options, root, waits, say, answer, values.home, values.now === true);
   } catch (error) {
     // An error of the computer's own may name a path the feed gave: only the fixed sentence is said.
     throw error instanceof Refusal ? error : refuse("failed");
@@ -1547,6 +1556,7 @@ async function update(
   say: Say,
   answer: Answer,
   home: string | undefined,
+  now: boolean,
 ): Promise<void> {
   const { fetch, version: from } = options;
   const release = await newerRelease(options, waits, say, answer);
@@ -1555,6 +1565,7 @@ async function update(
   const mac = options.platform === "darwin";
   const to = release.version;
   say(`Found version ${to}; this engine runs ${from}.`);
+  const service = serviceFor(options, root, home);
   // 5 to 9 in a folder of its own inside the root, so the last move is a rename.
   const temp = mkdtempSync(join(root, ".update-"));
   let migrates: boolean;
@@ -1571,7 +1582,6 @@ async function update(
     say(`Checked ${to}: its package is the signed one, and it says it is ${to}.`);
     // A package that does not say what it reads is taken to migrate.
     migrates = schema === undefined || schema > options.schema;
-    const service = serviceFor(options, root, home);
     if (migrates && service !== undefined) {
       // Before anything stops: the engine still runs, and answers the app that asked.
       const room = roomFor(service.home, options.free ?? freeBytes);
@@ -1594,6 +1604,7 @@ async function update(
       // Removed at the next run.
     }
   }
+  if (service !== undefined && !now) await turnsEnded(service, options, waits.turns, say);
   // 10 and 11.
   const { running } = await switchTo(options, root, from, to, waits, { home, migrates });
   tidy(root);
@@ -1612,6 +1623,33 @@ async function update(
   }
   // On macOS, whether the Node program's team was checked: a build with no team skips it.
   answer({ updated: true, from, to, ...(mac && { teamChecked: options.team !== undefined }) });
+}
+
+/**
+ * Waits up to `wait` while the service's engine says a turn is running or queued, so the restart
+ * does not cut a bot off in the middle of its turn. An engine that does not say, as one from
+ * before `turnsRunning`, or does not answer, is not waited for.
+ */
+async function turnsEnded(
+  service: PackagedService,
+  options: UpdateOptions,
+  wait: number,
+  say: Say,
+): Promise<void> {
+  const clock = options.clock ?? SYSTEM_CLOCK;
+  const until = clock.now() + wait;
+  const minutes = Math.round(wait / 60_000);
+  for (let first = true; ; first = false) {
+    const answer = await options.ask(service.home).catch(() => undefined);
+    if (answer?.ok !== true || answer.turnsRunning !== true) return;
+    if (clock.now() >= until) {
+      say(`Bots are still working after ${minutes} minutes, so the restart stops their turns.`);
+      return;
+    }
+    if (first)
+      say(`Bots are working, so the restart waits up to ${minutes} minutes for them to finish.`);
+    await clock.sleep(TURNS_POLL_MS);
+  }
 }
 
 /** `update --back`: `current` to the version `previous` names, and `previous` to this one. */
