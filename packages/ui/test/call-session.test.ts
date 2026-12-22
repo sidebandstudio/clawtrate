@@ -12,7 +12,13 @@ import {
   type TranscriptItem,
 } from "@clawtrate/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createCallSession, type CallLine, type CallView } from "../src/call-session.ts";
+import {
+  createCallSession,
+  QUIET_LINE,
+  QUIET_MS,
+  type CallLine,
+  type CallView,
+} from "../src/call-session.ts";
 
 const KEY = "agent:otto:disk";
 const start = { type: "startCall", key: KEY, voice: null, pace: 1 };
@@ -222,7 +228,8 @@ it("#3530: mute ignores reports inside cancel and unmute opens just one new list
   expect(h.speech.microphoneOn).toBe(false);
   expect(h.speech.cancels).toBe(1);
   expect(h.session.view()).toMatchObject({ muted: true, hearing: "" });
-  expect(vi.getTimerCount()).toBe(0);
+  // Only the call's quiet minutes are counted: nothing listens.
+  expect(vi.getTimerCount()).toBe(1);
   h.session.unmute();
   h.session.unmute();
   expect(h.speech.listens).toBe(2);
@@ -991,6 +998,96 @@ it("#3665: Mute lets the microphone go for good, also when it lets a waiting rep
   expect(h.session.view()).toMatchObject({ phase: "listening", muted: true });
   expect(h.speech.microphoneOn).toBe(false);
   expect(h.speech.listens).toBe(1);
+  h.session.hangUp();
+  h.off(ended);
+});
+
+const quiet = { kind: "failed", message: QUIET_LINE } as const;
+
+it("#3665: a call in which nobody says anything for ten minutes ends by itself, muted or not, and says why", async () => {
+  for (const muted of [false, true]) {
+    const h = harness();
+    await h.open();
+    if (muted) h.session.mute();
+    await run(QUIET_MS - 1);
+    expect(h.session.view()).toMatchObject({ phase: "listening", muted });
+    // The record changing meanwhile is nothing said.
+    h.sync([]);
+    await run(1);
+    h.off(quiet);
+    expect(h.sent).toEqual([start, end]);
+  }
+});
+
+it("#3665: what is said, also a phrase still being heard, starts the ten minutes again", async () => {
+  const h = harness();
+  await h.open();
+  await run(QUIET_MS - SAY_WORD_MS - 1);
+  h.speech.say("Hello there");
+  await run(SAY_WORD_MS);
+  expect(h.session.view()).toMatchObject({ phase: "listening", hearing: "Hello" });
+  await run(SAY_WORD_MS + SAY_PAUSE_MS);
+  h.sync([], true);
+  h.sync([]);
+  expect(h.session.view().phase).toBe("listening");
+  await run(QUIET_MS - 1);
+  expect(h.session.view().phase).toBe("listening");
+  await run(1);
+  h.off(quiet);
+});
+
+it("#3665: the ten minutes wait for the call's own run and for its reply to be read, and start after both", async () => {
+  const h = harness();
+  await h.open();
+  h.speech.say("Take your time");
+  await run(3 * SAY_WORD_MS + SAY_PAUSE_MS);
+  h.sync([], true);
+  await run(2 * QUIET_MS);
+  expect(h.session.view().phase).toBe("working");
+  h.sync([reply("r1", "Done")]);
+  expect(h.session.view().phase).toBe("speaking");
+  await run(1000);
+  expect(h.voice.spoken).toEqual(["Done"]);
+  expect(h.session.view().phase).toBe("listening");
+  await run(QUIET_MS - 1000);
+  expect(h.session.view().phase).toBe("listening");
+  await run(1000);
+  h.off(quiet);
+});
+
+it("#3665: a run the call didn't start, and a request that waits for the person, don't stop the ten minutes", async () => {
+  const typed = harness();
+  await typed.open();
+  typed.sync([], true);
+  await run(QUIET_MS);
+  typed.off(quiet);
+
+  const asked = harness();
+  await asked.open();
+  asked.speech.say("Delete it");
+  await run(2 * SAY_WORD_MS + SAY_PAUSE_MS);
+  asked.sync([], true);
+  await run(QUIET_MS);
+  asked.sync([], true, true);
+  await run(QUIET_MS - 1);
+  expect(asked.session.view()).toMatchObject({ asking: true });
+  // Answered: the run goes on, and the minutes wait for it again.
+  asked.sync([], true);
+  await run(QUIET_MS);
+  expect(asked.session.view().phase).toBe("working");
+  asked.sync([], true, true);
+  await run(QUIET_MS);
+  asked.off(quiet);
+});
+
+it("#3665: Unmute starts the ten minutes again, and a call that is over keeps no clock", async () => {
+  const h = harness();
+  await h.open();
+  h.session.mute();
+  await run(QUIET_MS - 1);
+  h.session.unmute();
+  await run(QUIET_MS - 1);
+  expect(h.session.view()).toMatchObject({ phase: "listening", muted: false });
   h.session.hangUp();
   h.off(ended);
 });
