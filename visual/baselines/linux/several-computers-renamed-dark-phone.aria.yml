@@ -1,0 +1,11 @@
+- status
+- region "Kitchen Mac":
+  - button "Back to Computers"
+  - heading "Kitchen Mac" [level=3]
+  - text: Over SSH Connected
+  - button "Switch to Kitchen Mac": Switch
+  - text: Name Kitchen Mac Its own name is mac-mini.
+  - button "Rename Kitchen Mac": Rename
+  - button "Remove Clawtrate from Kitchen Mac…"
+  - status: Renamed to Kitchen Mac
+- status

@@ -2942,3 +2942,161 @@ describe("#4227: a removal that stops halfway, or whose answer is lost", () => {
     expect(entries(runtime).map((each) => each.id)).toContain(boxId);
   });
 });
+
+describe("#4178: a name of the person's own for a computer", () => {
+  /** Rename of the computer `homeId` names, as the window presses it. */
+  const rename = (runtime: App, homeId: string, name: string | null) =>
+    pressCode(runtime, { type: "otherComputerRename", homeId, name });
+
+  /** `box` over SSH and `studio` by setup code, `studio` in use, every write landed. */
+  async function two() {
+    const { box, fakes, transport } = await twoBoxes();
+    const studio = await codeComputer("studio", "Cy");
+    const files = keptFiles();
+    const ssh = held(sealedMachineStore(files.machines, fakeBox()));
+    const runtime = await app(await thisMac(), transport, files, undefined, ssh.store);
+    await addMachine(runtime, "box");
+    expect((await runtime.connect(await studio.link())).kind).toBe("connected");
+    await until(runtime.client.store, () =>
+      entries(runtime).some((each) => each.name === "studio"),
+    );
+    await runtime.written();
+    const [boxId, studioId] = [idOf(runtime, "box"), idOf(runtime, "studio")];
+    return { box, fakes, transport, studio, files, ssh, runtime, boxId, studioId };
+  }
+  const namesOf = (runtime: App, id: string) => {
+    const { name, ownName, called } = homeOf(runtime, id)!;
+    return { name, ownName, called };
+  };
+
+  it("#4178: a computer over SSH and one by setup code are each shown by it, and by their own again once cleared", async () => {
+    const { runtime, box, studio, boxId, studioId } = await two();
+    expect(namesOf(runtime, boxId)).toEqual({ name: "box", ownName: "box", called: undefined });
+    expect(await rename(runtime, boxId, "Attic")).toEqual({ state: "renamed" });
+    expect(await rename(runtime, studioId, "Den")).toEqual({ state: "renamed" });
+    expect(namesOf(runtime, boxId)).toEqual({ name: "Attic", ownName: "box", called: "Attic" });
+    expect(namesOf(runtime, studioId)).toEqual({ name: "Den", ownName: "studio", called: "Den" });
+    // The one in use, wherever the window says it.
+    expect(runtime.client.state.connection.otherComputer?.name).toBe("Den");
+    await switchTo(runtime, "Attic", "Ada");
+    const { connection } = runtime.client.state;
+    expect(connection.computer).toBe("Attic");
+    expect(connection.otherComputer).toMatchObject({ name: "Attic", host: "box" });
+    expect(connection.machine?.kept?.name).toBe("Attic");
+    // It is told to neither computer.
+    for (const computer of [box, studio])
+      expect((await computer.devices()).map((device) => device.name)).toEqual(["Studio Mac"]);
+
+    // Its own name typed is the same as none.
+    expect(await rename(runtime, boxId, "box")).toEqual({ state: "renamed" });
+    expect(await rename(runtime, studioId, null)).toEqual({ state: "renamed" });
+    expect(namesOf(runtime, boxId)).toEqual({ name: "box", ownName: "box", called: undefined });
+    expect(namesOf(runtime, studioId)).toEqual({
+      name: "studio",
+      ownName: "studio",
+      called: undefined,
+    });
+  });
+
+  it("#4178: it stays through a relaunch, and a cleared one stays cleared", async () => {
+    const { runtime, transport, files, boxId, studioId } = await two();
+    await rename(runtime, boxId, "Attic");
+    await rename(runtime, studioId, "Den");
+    await runtime.close();
+    const again = await app(await thisMac(), transport, files);
+    expect(namesOf(again, boxId)).toEqual({ name: "Attic", ownName: "box", called: "Attic" });
+    expect(namesOf(again, studioId)).toMatchObject({ name: "Den", called: "Den" });
+    await connectedEach(again);
+    expect(namesOf(again, studioId)).toEqual({ name: "Den", ownName: "studio", called: "Den" });
+    await rename(again, boxId, null);
+    await rename(again, studioId, null);
+    await again.close();
+    const last = await app(await thisMac(), transport, files);
+    expect(entries(last).map((each) => each.name)).toEqual(["studio", "box"]);
+  });
+
+  it("#4178: a computer over SSH is still reached by its SSH name, by a reconnect, Connect again, a second Add and Remove", async () => {
+    // The transport here answers for `box` and `mini` only: a call by another name throws.
+    const { box, fakes, runtime, files, boxId } = await two();
+    await rename(runtime, boxId, "Attic");
+    const dialled = vi.spyOn(fakes.box.transport, "forward");
+    await box.owner.call("device.revoke", { deviceId: (await box.devices())[0]!.id });
+    await until(runtime.client.store, () => listed(runtime).box?.revoked);
+    expect(await againOnBox(runtime, boxId)).toBe("done");
+    expect(new Set(dialled.mock.calls.map(([name]) => name))).toEqual(new Set(["box"]));
+    expect(namesOf(runtime, boxId)).toEqual({ name: "Attic", ownName: "box", called: "Attic" });
+
+    await addMachine(runtime, "box");
+    expect(entries(runtime).filter((each) => each.kind === "ssh")).toHaveLength(1);
+    expect(listed(runtime).box).toMatchObject({ target: "box", name: "Attic" });
+    await runtime.written();
+    expect(await onDisk(files.machines)).toHaveProperty("box");
+
+    expect(await press(runtime, { type: "machineRemove", homeId: boxId })).toMatchObject({
+      state: "removed",
+    });
+    expect(fakes.box.calls).toContain("remove");
+  });
+
+  it("#4178: a computer by setup code keeps it when its session ends and a new code connects it again", async () => {
+    const { runtime, studio, files, studioId } = await endedCode();
+    expect(await rename(runtime, studioId, "Den")).toEqual({ state: "renamed" });
+    expect(homeOf(runtime, studioId)).toMatchObject({ name: "Den", ended: true });
+    expect(await paste(runtime, studioId, await studio.link())).toEqual({ kind: "connected" });
+    expect(namesOf(runtime, studioId)).toEqual({ name: "Den", ownName: "studio", called: "Den" });
+    await runtime.written();
+    const kept = await sealedComputerStore(files.computers, fakeBox()).load();
+    expect(kept?.others?.map((each) => each.called)).toEqual(["Den"]);
+  });
+
+  it("#4178: a name of the person's that a computer by setup code later takes as its own is dropped", async () => {
+    const { runtime, studio, home, files, studioId } = await endedCode();
+    expect(await rename(runtime, studioId, "Den")).toEqual({ state: "renamed" });
+    // Its engine comes back on a computer called Den now.
+    studio.owner.stop();
+    await studio.engine.close();
+    const den = await codeComputer("Den", null, home);
+    expect(await paste(runtime, studioId, await den.link())).toEqual({ kind: "connected" });
+    await until(runtime.client.store, () => homeOf(runtime, studioId)?.ownName === "Den");
+    expect(namesOf(runtime, studioId)).toEqual({ name: "Den", ownName: "Den", called: undefined });
+    await runtime.written();
+    const kept = await sealedComputerStore(files.computers, fakeBox()).load();
+    expect(kept?.others?.map(({ name, called }) => [name, called])).toEqual([["Den", undefined]]);
+  });
+
+  it("#4178: two computers may share one, each then told apart by its short code", async () => {
+    const { runtime, boxId, studioId } = await two();
+    await rename(runtime, boxId, "Den");
+    expect(await rename(runtime, studioId, "Den")).toEqual({ state: "renamed" });
+    const names = [boxId, studioId].map((id) => homeOf(runtime, id)!.name);
+    for (const name of names) expect(name).toMatch(/^Den · \S+$/);
+    expect(new Set(names).size).toBe(2);
+    expect(homeOf(runtime, boxId)).toMatchObject({ called: "Den", ownName: "box" });
+  });
+
+  it("#4178: a write that fails changes nothing, and one no longer listed says so", async () => {
+    const { runtime, files, boxId, studioId } = await two();
+    // Neither sealed file's next copy can be written.
+    await mkdir(files.machines + ".next");
+    await mkdir(files.computers + ".next");
+    expect(await rename(runtime, boxId, "Attic")).toEqual({ state: "save-failed" });
+    expect(await rename(runtime, studioId, "Den")).toEqual({ state: "save-failed" });
+    expect(namesOf(runtime, boxId)).toMatchObject({ name: "box", called: undefined });
+    expect(namesOf(runtime, studioId)).toMatchObject({ name: "studio", called: undefined });
+    expect(await rename(runtime, "home-gone", "Den")).toEqual({ state: "not-found" });
+  });
+
+  it("#4178: a Rename pressed while a removal of that computer writes doesn't bring it back", async () => {
+    const { runtime, ssh, files, boxId } = await two();
+    ssh.hold();
+    const removing = press(runtime, { type: "machineForget", homeId: boxId });
+    await ssh.saving;
+    const renaming = rename(runtime, boxId, "Attic");
+    ssh.release();
+    expect(await removing).toEqual({ state: "removed" });
+    expect(await renaming).toEqual({ state: "not-found" });
+    await runtime.written();
+    expect(homeOf(runtime, boxId)).toBeUndefined();
+    expect(await onDisk(files.machines)).toEqual({});
+  });
+});

@@ -297,6 +297,11 @@ export type BridgeCommand =
   | { type: "otherComputerConnect"; text: string; by?: string; homeId?: string }
   | { type: "otherComputerUse"; computer: "this" | "other" }
   | { type: "otherComputerForget"; homeId?: string }
+  /**
+   * A name of the person's own for the computer `homeId`, by SSH or setup code, kept on this one
+   * only; null gives it its own name back.
+   */
+  | { type: "otherComputerRename"; homeId: string; name: string | null }
   | { type: "useBotHome"; homeId: string }
   | { type: "retryBotHome"; homeId: string }
   | { type: "otherComputerPhoneCode"; retry?: boolean }
@@ -1603,6 +1608,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   otherComputerConnect: OtherComputerAnswer;
   otherComputerUse: void;
   otherComputerForget: MachineResult;
+  otherComputerRename: MachineResult;
   useBotHome: boolean;
   retryBotHome: void;
   otherComputerPhoneCode: OtherComputerPhoneCode;
@@ -4154,6 +4160,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "otherComputerForget":
       if (command.homeId === undefined) return { type: command.type };
       return { type: command.type, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
+    case "otherComputerRename":
+      if (
+        command.name !== null &&
+        (typeof command.name !== "string" || !isDeviceName(command.name))
+      )
+        throw new Error("That name can't be used.");
+      return {
+        type: "otherComputerRename",
+        homeId: shortText(command.homeId, MAX_ID_CHARS, "home"),
+        name: command.name,
+      };
     case "useBotHome":
     case "retryBotHome":
       return { type: command.type, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };

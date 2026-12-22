@@ -41,6 +41,7 @@
     "otherComputerForget",
     "otherComputerPhoneCode",
     "otherComputerRead",
+    "otherComputerRename",
     "otherComputerUse",
     "pairedDeviceRemove",
     "pairedDeviceRename",

@@ -663,6 +663,14 @@
   padding: 0 14px;
 }
 
+.pd-rename > small {
+  flex: 1 0 100%;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
 .pd-section > .pd-note {
   margin: 0 0 10px;
 }

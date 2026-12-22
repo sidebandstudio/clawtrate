@@ -16,6 +16,7 @@ export type OtherComputerCommand = Extract<
       | "otherComputerConnect"
       | "otherComputerUse"
       | "otherComputerForget"
+      | "otherComputerRename"
       | "otherComputerPhoneCode";
   }
 >;
@@ -57,7 +58,7 @@ export async function answerOtherComputerCommand<C extends OtherComputerCommand>
           ? { kind: "failed", name: nameOf(command.text) }
           : command.type === "otherComputerPhoneCode"
             ? { kind: "failed" }
-            : command.type === "otherComputerForget"
+            : command.type === "otherComputerForget" || command.type === "otherComputerRename"
               ? { state: "unconfirmed" }
               : undefined) as Answer;
   if (computers === null || !caller()) return refused();
@@ -75,6 +76,8 @@ export async function answerOtherComputerCommand<C extends OtherComputerCommand>
         return (await computers.use(command.computer)) as Answer;
       case "otherComputerForget":
         return (await computers.forget(command.homeId)) as Answer;
+      case "otherComputerRename":
+        return (await computers.rename(command.homeId, command.name)) as Answer;
       default:
         return (await computers.phoneCode(command.retry === true)) as Answer;
     }

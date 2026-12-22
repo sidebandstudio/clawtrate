@@ -21,9 +21,11 @@ import {
   ConnectOtherBody,
   footWords,
   isTailscaleHost,
+  addedInUse,
   lineText,
   loadingWord,
   machineView,
+  onSavedMachine,
   OTHER_WORDS,
   OtherComputerCover,
   SavedWait,
@@ -458,7 +460,13 @@ describe("Settings › Machines", () => {
 
     it("says why the host stopped, and the one thing that fixes it", () => {
       const words = (gaveUp: WaitGaveUp) =>
-        unreachedWords(studio({ status: "reconnecting", wait: { since: at, failed: 1, gaveUp } }));
+        unreachedWords(
+          studio({
+            status: "reconnecting",
+            wait: { since: at, failed: 1, gaveUp },
+            otherComputer: { name: "studio", host: "studio", current: true, here: "this Mac" },
+          }),
+        );
       expect(words({ why: "unreachable" })).toEqual({
         title: "Can't reach studio.",
         line: ["Check that the computer is online."],
@@ -487,6 +495,54 @@ describe("Settings › Machines", () => {
       const mismatch = { code: "PROTOCOL_MISMATCH", message: "", hint: null };
       expect(unreachedWords(studio({ status: "error", error: mismatch }))).toBeNull();
       expect(unreachedWords({ ...thisMac, status: "error", error: malformed })).toBeNull();
+    });
+
+    it("#4178: under a name of the person's own, a command and the SSH settings still go by the SSH name", () => {
+      const words = (gaveUp: WaitGaveUp) =>
+        unreachedWords(
+          studio({
+            status: "reconnecting",
+            wait: { since: at, failed: 1, gaveUp },
+            otherComputer: { name: "Den", host: "homelab", current: true, here: "this Mac" },
+          }),
+        )!;
+      expect(words({ why: "unreachable" }).title).toBe("Can't reach Den.");
+      expect(words({ why: "sign-in-failed" }).title).toContain("Den");
+      expect(lineText(words({ why: "sign-in-failed" }).line)).toBe(
+        "Check that ssh homelab works in Terminal, then press Try again.",
+      );
+      expect(words({ why: "host-unknown", runOnce: "ssh homelab" }).title).toBe(
+        "homelab isn't one of your known SSH hosts yet.",
+      );
+      const kept = words({ why: "key-not-kept" });
+      expect(kept.title).toBe("Can't check Den's key");
+      expect(lineText(kept.line)).toContain("homelab");
+      expect(lineText(kept.line)).not.toContain("Den");
+    });
+
+    it("#4178: a finished setup is still the computer's in use under a name of the person's own", () => {
+      const kept = { name: "Den", current: true, revoked: false, removal: null };
+      const run = { name: "homelab", step: "connect", status: "done" as const, results: {} };
+      const machine = { kept, list: [{ ...kept, id: "home-homelab", target: "homelab" }], run };
+      expect(addedInUse(studio({ machine }))).toBe(run);
+      expect(addedInUse(studio({ machine: { ...machine, run: { ...run, name: "mini" } } }))).toBe(
+        null,
+      );
+    });
+
+    it("#4178: a machine over SSH called what this Mac is called is told apart from it by id", () => {
+      const kept = { name: "this Mac", current: true, revoked: false, removal: null };
+      const list = [{ ...kept, id: "home-homelab", target: "homelab" }];
+      const connection = { ...thisMac, machine: { kept, list, run: null } };
+      // Its client isn't up yet: the window shows this Mac's engine.
+      expect(onSavedMachine({ botHomeId: "home-here", connection })).toBe(false);
+      expect(onSavedMachine({ botHomeId: "home-homelab", connection })).toBe(true);
+      // An earlier host lists no ids.
+      const named = { ...connection, machine: { kept, run: null } };
+      expect(onSavedMachine({ botHomeId: "home-homelab", connection: named })).toBe(true);
+      expect(
+        onSavedMachine({ botHomeId: "home-homelab", connection: { ...named, computer: "mini" } }),
+      ).toBe(false);
     });
 
     it("this computer's own engine: slow, then unreached, once the window has seen it away for 15 seconds and for five minutes", () => {

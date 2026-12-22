@@ -158,7 +158,7 @@ import { onQuotes } from "./quotes.ts";
 import { availableScreen, engineMachine } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
-import { useWait } from "./OtherComputer.tsx";
+import { addedInUse, onSavedMachine, useWait } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
 import { openFoldsAround } from "./folds.ts";
 
@@ -191,10 +191,6 @@ function canFocus(element: HTMLElement | null): element is HTMLElement {
 
 /** How long "Access granted" stays on the strip. */
 export const GRANTED_FOR_MS = 4000;
-
-function onSavedMachine({ machine, computer }: ClawtrateState["connection"]): boolean {
-  return machine?.kept?.current === true && machine.kept.name === computer;
-}
 
 export function Shell({
   state: read,
@@ -624,10 +620,8 @@ export function Shell({
   } = state.connection;
   const onlyBot = state.bots[0];
   const machine = state.connection.machine;
-  const onMachine = onSavedMachine(state.connection);
-  const ran = machine?.run;
-  const addedMachine =
-    onMachine && ran?.status === "done" && ran.name === machine?.kept?.name ? ran : null;
+  const onMachine = onSavedMachine(state);
+  const addedMachine = onMachine ? addedInUse(state.connection) : null;
   // Continue sign-in on an empty remote machine only when no other machine has bots to show.
   const firstBotSetup =
     (!state.botHomes ||
@@ -1002,8 +996,8 @@ export function Shell({
   const lookIn = async (path: string, picked = false) => {
     const chosen = await chooseHome(path);
     if (chosen === null) {
-      const live = bridge.getState().connection;
-      if (picked && !onSavedMachine(live) && live.scopes.includes("owner"))
+      const live = bridge.getState();
+      if (picked && !onSavedMachine(live) && live.connection.scopes.includes("owner"))
         setFolderNote("interrupted");
       return null;
     }

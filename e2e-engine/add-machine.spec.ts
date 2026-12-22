@@ -324,7 +324,7 @@ test("#4082: Connect again from the page of a computer that isn't in use connect
     await away.getByRole("button", { name: "Connect again" }).click();
     // Paired there again: connected, still not in use.
     await expect(away.getByTestId("machine-state")).toHaveText("Connected", { timeout: 30_000 });
-    await expect(away.getByRole("button")).toHaveText(["Switch"]);
+    await expect(away.getByRole("button")).toHaveText(["Switch", "Rename"]);
     expect(made.machines.client.state.botHomes?.find((home) => home.current)?.kind).toBe("here");
     expect(made.machines.client.state.connection.machine?.list).toEqual([
       expect.objectContaining({ target: "box", current: false, revoked: false }),
@@ -493,7 +493,7 @@ test("#4082: a computer added with a setup code stays listed once its engine end
     await sheet.getByRole("button", { name: "Connect", exact: true }).click();
     await expect(sheet).toHaveCount(0, { timeout: 30_000 });
     await expect(state).toHaveText("Connected");
-    await expect(away.getByRole("button")).toHaveText(["Switch"]);
+    await expect(away.getByRole("button")).toHaveText(["Switch", "Rename"]);
     expect(again.client.state.botHomes?.find((home) => home.current)?.kind).toBe("here");
     expect(await devices()).toHaveLength(1);
   } finally {

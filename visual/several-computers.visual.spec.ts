@@ -589,6 +589,46 @@ async function answerCodes(page: Page) {
     );
 }
 
+/**
+ * The computer `mac-mini` as the host lists it: with its own name, and Rename answered as the host
+ * answers it, the new name on its home and its entry.
+ */
+async function renames(page: Page) {
+  await page.evaluate(() => {
+    const host = window as unknown as Fixture;
+    const fixture = host.clawtrateFixture;
+    const { invoke } = fixture;
+    const named = (called: string | null) =>
+      fixture.setState((state) => {
+        const machine = state.connection.machine!;
+        const list = machine.list!.map((each) =>
+          each.target === "mac-mini" ? { ...each, name: called ?? "mac-mini" } : each,
+        );
+        return {
+          ...state,
+          botHomes: state.botHomes!.map((home) => {
+            if (home.id !== "home-mac-mini") return home;
+            const { called: _, ...rest } = home;
+            return {
+              ...rest,
+              name: called ?? "mac-mini",
+              ownName: "mac-mini",
+              ...(called !== null && { called }),
+            };
+          }),
+          connection: { ...state.connection, machine: { ...machine, kept: list[0]!, list } },
+        };
+      });
+    named(null);
+    fixture.invoke = async (command) => {
+      if (command.type !== "otherComputerRename") return invoke(command);
+      host.machineCalls.push(command);
+      named(command.name);
+      return { state: "renamed" };
+    };
+  });
+}
+
 /** The machine row for `name` in Computers: its title starts with the name. */
 const row = (settings: Locator, name: string) =>
   settings
@@ -1069,6 +1109,108 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("away-removed"));
       });
 
+      test("#4178: Rename on another computer's page: its field, then the new name with its own name under it, there, on the list and in Remove", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, MACHINES);
+        await renames(page);
+        await row(settings, "mac-mini").locator(".mh-open").click();
+        const named = settings.getByTestId("computer-name");
+        const rename = named.getByRole("button", { name: /^Rename/ });
+        await expect(rename).toHaveAccessibleName("Rename mac-mini");
+        await picture(page, name("name"));
+
+        await rename.click();
+        const field = named.getByRole("textbox", { name: "New name for mac-mini" });
+        await expect(field).toBeFocused();
+        await expect(field).toHaveAttribute("placeholder", "mac-mini");
+        await field.fill("Kitchen Mac");
+        await picture(page, name("renaming"));
+        await page.keyboard.press("Enter");
+        expect(await calls(page)).toEqual([
+          { type: "otherComputerRename", homeId: "home-mac-mini", name: "Kitchen Mac" },
+        ]);
+        await expect(named).toContainText("Its own name is mac-mini.");
+        await expect(rename).toBeFocused();
+        await expect(settings.getByTestId("b-announcer")).toHaveText("Renamed to Kitchen Mac");
+        await picture(page, name("renamed"));
+
+        // While another is typed, its own name stays in sight; a refusal is said of the field.
+        await rename.click();
+        const again = named.getByRole("textbox", { name: "New name for Kitchen Mac" });
+        await expect(again).toHaveAccessibleDescription("Its own name is mac-mini.");
+        await again.fill("The Mac in the kitchen that everyone in the house shares for photos");
+        await page.keyboard.press("Enter");
+        const refused = "That name can't be used. Use one line of up to 60 characters.";
+        await expect(settings.getByTestId("computer-name-problem")).toHaveText(refused);
+        await expect(again).toHaveAttribute("aria-invalid", "true");
+        await expect(again).toHaveAccessibleDescription(`Its own name is mac-mini. ${refused}`);
+        await expect(again).toBeFocused();
+        await picture(page, name("rename-refused"));
+        await page.keyboard.press("Escape");
+
+        await settings.getByRole("button", { name: "Remove Clawtrate from Kitchen Mac…" }).click();
+        const sheet = page.getByTestId("machine-remove");
+        await expect(sheet.locator("#machine-remove-own")).toHaveText("Its own name is mac-mini.");
+        await picture(page, name("renamed-remove"));
+        await sheet.getByRole("button", { name: "Cancel" }).click();
+
+        // Escape leaves the name as it was, and Settings open.
+        await rename.click();
+        await again.fill("Nope");
+        await page.keyboard.press("Escape");
+        await expect(again).toHaveCount(0);
+        await expect(rename).toBeFocused();
+        await settings.getByRole("button", { name: "Back to Computers" }).click();
+        await expect(row(settings, "Kitchen Mac")).toHaveCount(1);
+        await expect(row(settings, "mac-mini")).toHaveCount(0);
+
+        // An empty field brings its own name back.
+        await row(settings, "Kitchen Mac").locator(".mh-open").click();
+        await rename.click();
+        await again.fill("");
+        await page.keyboard.press("Enter");
+        await expect(rename).toHaveAccessibleName("Rename mac-mini");
+        expect((await calls(page)).slice(1)).toEqual([
+          { type: "otherComputerRename", homeId: "home-mac-mini", name: null },
+        ]);
+      });
+
+      test("#4178: Rename, and the field, keep the keyboard when the card around them changes", async ({
+        page,
+      }) => {
+        await open(page, theme, MACHINES);
+        await renames(page);
+        await inUse(page, "mac-mini");
+        const settings = await computersAgain(page);
+        await row(settings, "mac-mini").locator(".mh-open").click();
+        const named = settings.getByTestId("computer-name");
+        const rename = named.getByRole("button", { name: "Rename mac-mini" });
+        const connection = (status: "connected" | "reconnecting") =>
+          page.evaluate((status) => {
+            (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+              ...state,
+              botHomes: state.botHomes!.map((home) =>
+                home.current ? { ...home, connected: status === "connected" } : home,
+              ),
+              connection: { ...state.connection, status },
+            }));
+          }, status);
+        const connected = settings.getByText("Connected · over SSH");
+        await expect(connected).toBeVisible();
+        await rename.focus();
+        await connection("reconnecting");
+        await expect(connected).toHaveCount(0);
+        await expect(rename).toBeFocused();
+        await page.keyboard.press("Enter");
+        const field = named.getByRole("textbox", { name: "New name for mac-mini" });
+        await field.fill("Kitchen");
+        await connection("connected");
+        await expect(connected).toBeVisible();
+        await expect(field).toBeFocused();
+        await expect(field).toHaveValue("Kitchen");
+      });
+
       test("#4082: Remove and Add a computer while a removal runs say so, and do nothing", async ({
         page,
       }) => {
@@ -1346,6 +1488,24 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await editor.getByRole("button", { name: "Close", exact: true }).click();
       await expect(editor).toHaveCount(0);
       await expect(card(page)).toBeInViewport({ ratio: 1 });
+      expect(await calls(page)).toEqual([]);
+    });
+
+    test("#4281: a computer's name being written in Settings, which closes: the keyboard goes to the card's title too", async ({
+      page,
+    }) => {
+      await open(page, "dark", ["box", "mac-mini"]);
+      await renames(page);
+      await connected(page);
+      const now = await computersAgain(page);
+      await row(now, "mac-mini").locator(".mh-open").click();
+      await now.getByRole("button", { name: "Rename mac-mini" }).click();
+      const field = now.getByRole("textbox", { name: "New name for mac-mini" });
+      await field.fill("Kitchen");
+      await endBox(page, { current: true, checking: false });
+      await expect(field).toHaveCount(0);
+      await expect(title(page)).toBeFocused();
+      await page.keyboard.press("Space");
       expect(await calls(page)).toEqual([]);
     });
 
