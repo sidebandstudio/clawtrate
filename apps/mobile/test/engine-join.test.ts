@@ -397,6 +397,18 @@ describe("an engine's link", () => {
     });
   });
 
+  it("#4364: a link for a newer Clawtrate is told apart by its start alone, and nothing in it is read", () => {
+    const { setup, learned } = codes();
+    for (const link of [
+      "clawtrate://enroll?",
+      ` CLAWTRATE://enroll?host=studio.example.com&code=${CODE}\n`,
+    ])
+      expect(setup.inspect(link), link).toEqual({ problem: "newer" });
+    expect(learned).toEqual([]);
+    for (const link of ["clawtrate://enroll", "clawtrate://enrolled?a=b"])
+      expect(setup.inspect(link), link).toEqual({ problem: "invalid" });
+  });
+
   it("scrubs the code it read wherever it could show", () => {
     const { setup, learned } = codes();
     setup.inspect(pairLink("127.0.0.1:4410", CODE));

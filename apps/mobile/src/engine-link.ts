@@ -6,6 +6,7 @@ export {
   engineUrl,
   isEngineLink,
   isLoopback,
+  isNewerLink,
   parseEngineLink,
   savedEngineUrl,
   type EngineLink,

@@ -116,6 +116,7 @@ export const OTHER_WORDS = {
   pasteCode: "Paste a setup code",
   problems: {
     invalid: "That isn't a setup code Clawtrate can use.",
+    newer: "This code needs a newer Clawtrate. Update Clawtrate, then try again.",
     expired: "This code has expired. Make a new one on that computer.",
     used: "This code couldn't be used. It may have been used already. Make a new one on that computer.",
     phone: "Clawtrate couldn't make a code.",
@@ -1134,7 +1135,7 @@ export function ConnectOtherBody({
 }) {
   const ready = read?.kind === "read" && !busy;
   const shown =
-    problem ?? (read?.kind === "invalid" ? { line: OTHER_WORDS.problems.invalid } : null);
+    problem ?? (read && read.kind !== "read" ? { line: OTHER_WORDS.problems[read.kind] } : null);
   return (
     <div className="b-confirm other-sheet">
       <div className="other-sheet-head">

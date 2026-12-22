@@ -17,7 +17,10 @@ export type OtherComputer = {
 /** A pasted setup link, read before anything connects. */
 export type OtherComputerRead =
   /** Where it leads; `here` when that is this computer's own address. */
-  { kind: "read"; host: string; here: boolean } | { kind: "invalid" };
+  | { kind: "read"; host: string; here: boolean }
+  /** A link only a newer Clawtrate reads. */
+  | { kind: "newer" }
+  | { kind: "invalid" };
 
 /** What Connect ended in. Nothing of the engine's words comes back. */
 export type OtherComputerAnswer =

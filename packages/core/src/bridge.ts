@@ -2008,7 +2008,8 @@ export type ClawtrateBridge = {
   save?(file: { name: string; data: ArrayBuffer }): Promise<SaveResult>;
   /**
    * Paste in Connect to another computer: the setup link the clipboard holds, as the desktop host
-   * writes it again, or null for anything else. Absent where the host has none.
+   * writes it again, the start alone of one for a newer Clawtrate, or null for anything else.
+   * Absent where the host has none.
    */
   pasteSetupLink?(): Promise<string | null>;
   /**

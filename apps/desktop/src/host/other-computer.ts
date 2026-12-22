@@ -31,6 +31,7 @@ import {
   engineLink,
   engineUrl,
   handedForSave,
+  isNewerLink,
   savedEngineUrl,
   PAIR_CODE_REFUSED,
   parseEngineLink,
@@ -1365,6 +1366,7 @@ export async function withOtherComputer(
     },
 
     read(text) {
+      if (isNewerLink(text)) return { kind: "newer" };
       const link = parseEngineLink(text);
       if (link === null) return { kind: "invalid" };
       see(link.code);

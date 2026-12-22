@@ -45,6 +45,7 @@ export const SETUP_CODE_WORDS = {
   connectTo: "Connect to your computer?",
   problems: {
     invalid: "That isn't a setup code Clawtrate can use.",
+    newer: "This code needs a newer Clawtrate. Update Clawtrate, then try again.",
     "unsafe-address":
       "That address can't be used safely. Clawtrate needs an encrypted address that isn't this phone's own.",
     expired: "This code has expired. Make a new one in Clawtrate on your computer.",
