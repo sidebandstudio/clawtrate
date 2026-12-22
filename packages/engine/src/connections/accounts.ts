@@ -240,8 +240,9 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
   }
 
   /**
-   * Google gave a sign-in for an account disconnected here. Before it is kept, the record says its
-   * removal is pending, so whatever ends this sign-in, the owner can still revoke or remove it.
+   * Google gave a sign-in for an account disconnected here, so it lists Clawtrate again. The record
+   * says its removal is pending before the sign-in is kept: whatever ends it, and even if the
+   * keychain refuses it, the owner sees that and chooses what happens next.
    */
   function removable(previous: Account): Account {
     if (previous.state !== "disconnected") return previous;

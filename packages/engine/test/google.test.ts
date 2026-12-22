@@ -1451,6 +1451,24 @@ for (const end of ["the engine is killed", "Clawtrate closes"] as const)
     expect(await s.keychain.get(id)).toBeUndefined();
   });
 
+it("#4283: when the keychain is locked as a disconnected account signs in again, the account says its removal is pending and never that Google confirmed it", async () => {
+  const s = await setup();
+  await s.sign();
+  const id = s.current().id;
+  const remove = () => disconnectGoogle(s.engine, id, s.record.shell().sequence, async () => true);
+  await remove();
+  const locked = (["get", "set", "delete"] as const).map((use) =>
+    vi.spyOn(s.keychain, use).mockRejectedValue(new Error("locked")),
+  );
+  const again = { kind: "connection.reconnect", connectionId: id, groups: ["mail"] } as const;
+  expect((await s.sign(again)).kind).toBe("failed");
+  for (const use of locked) use.mockRestore();
+  expect(s.current()).toMatchObject({ state: "needs-reconnect", revokePending: true, grants: [] });
+  expect(await s.keychain.get(id)).toBeUndefined();
+  expect(await remove()).toEqual({ kind: "removed-here" });
+  expect(s.fake.revocations).toBe(1);
+});
+
 it("#4283: an engine killed after recording a new account keeps its sign-in at the next start", async () => {
   const s = await setup();
   vi.spyOn(s.record, "signInEnded").mockImplementation(() => {});
@@ -2176,6 +2194,7 @@ it("#4249: Connect with a disconnected account names its row, which stays discon
   const again = { kind: "connection.reconnect", connectionId: id, groups: ["mail"] } as const;
   expect(await s.sign(again)).toEqual({ kind: "connected", connectionId: id });
   expect(s.current()).toMatchObject({ state: "connected", grants: [] });
+  expect(s.current()).not.toHaveProperty("revokePending");
 });
 
 it("#4249: Connect finds a pending removal without reviving access or replacing the sign-in kept for a retry", async () => {
