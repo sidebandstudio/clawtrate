@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { inTurns } from "../bots/files.ts";
 import { mailbox } from "./record.ts";
 
 /** At most this many events a call returns. */
@@ -17,6 +18,9 @@ const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const origins = {
   calendar: "https://www.googleapis.com/calendar/v3",
   gmail: "https://gmail.googleapis.com/gmail/v1",
+  // Takes the message itself, not as base64 in JSON: up to 36,700,160 bytes (`mediaUpload` in
+  // Gmail's discovery document), with the same permission as the address above.
+  gmailUpload: "https://gmail.googleapis.com/upload/gmail/v1",
 };
 
 /** Google answered with an error status, or with something the engine will not read. */
@@ -280,34 +284,156 @@ export interface MailInput {
 }
 
 /**
- * The email exactly as it would go, in Gmail's raw form, and the SHA-256 of that whole message:
- * the same input always gives the same message, so its digest names it. Undefined when an address
- * is not simple, or when it is to nobody.
+ * The lines of the email's own header fields, and those of its text with the fields that say how it
+ * is written. Undefined when an address is not simple, or when it is to nobody.
  */
-export function mailMessage(input: MailInput): { raw: string; digest: string } | undefined {
+function mailLines(input: MailInput): { head: string[]; text: string[] } | undefined {
   const { from, to, cc, bcc, subject, body } = input;
   const addresses = [...to, ...cc, ...bcc];
   if (!to.length || addresses.length > MAX_ADDRESSES || !addresses.every(mailbox) || !mailbox(from))
     return undefined;
-  const text = Buffer.from(body.replace(/\r?\n/g, "\r\n")).toString("base64");
-  const message = [
+  const head = [
     `From: ${from}`,
     addressHeader("To", to),
     ...(cc.length ? [addressHeader("Cc", cc)] : []),
     ...(bcc.length ? [addressHeader("Bcc", bcc)] : []),
     `Subject: ${encodedHeader(subject.replace(/[\r\n]+/g, " "))}`,
     "MIME-Version: 1.0",
+  ];
+  const text = [
     'Content-Type: text/plain; charset="UTF-8"',
     "Content-Transfer-Encoding: base64",
     "",
-    ...(text.match(/.{1,76}/g) ?? []),
+    ...base64Lines(Buffer.from(body.replace(/\r?\n/g, "\r\n"))),
   ];
-  const bytes = Buffer.from(message.join("\r\n"));
+  return { head, text };
+}
+
+/** Bytes in base64, in lines of 76 characters, the most RFC 2045 section 6.8 allows. */
+const base64Lines = (bytes: Buffer): string[] => bytes.toString("base64").match(/.{1,76}/g) ?? [];
+
+/**
+ * The email exactly as it would go, in Gmail's raw form, and the SHA-256 of that whole message:
+ * the same input always gives the same message, so its digest names it. Undefined when an address
+ * is not simple, or when it is to nobody.
+ */
+export function mailMessage(input: MailInput): { raw: string; digest: string } | undefined {
+  const lines = mailLines(input);
+  if (!lines) return undefined;
+  const bytes = Buffer.from([...lines.head, ...lines.text].join("\r\n"));
   return {
     raw: bytes.toString("base64url"),
     digest: createHash("sha256").update(bytes).digest("hex"),
   };
 }
+
+/** A file an email carries, whole. */
+export interface MailFile {
+  name: string;
+  type: string;
+  bytes: Uint8Array;
+}
+
+/**
+ * What stands between the parts of an email with files. Every part is in base64, which has no `-`,
+ * so no line of one can be read as this. It is always the same, as the same input has to give the
+ * same message.
+ */
+const BOUNDARY = "=_part";
+/** How much of a file one step encodes and digests: whole base64 lines of 57 bytes. */
+const PIECE_BYTES = 57 * 8192;
+
+/**
+ * A file's name as its part gives it: plain when it is short and has only characters that mean
+ * nothing here, else in UTF-8 as RFC 2231 writes it, a few characters to a line. A line break or a
+ * quote in a name never reaches the message as one.
+ */
+function fileNameField(name: string): string {
+  if (/^[\w ().,+-]{1,60}$/.test(name)) return ` filename="${name}"`;
+  const lines: string[] = [];
+  let line = "";
+  for (const char of name.toWellFormed()) {
+    const written = /^[\w.-]$/.test(char)
+      ? char
+      : Array.from(Buffer.from(char), (byte) => `%${byte.toString(16).padStart(2, "0")}`)
+          .join("")
+          .toUpperCase();
+    if (line.length + written.length > 54) {
+      lines.push(line);
+      line = "";
+    }
+    line += written;
+  }
+  if (lines.length === 0) return ` filename*=UTF-8''${line}`;
+  return [...lines, line]
+    .map((each, n) => ` filename*${n}*=${n === 0 ? "UTF-8''" : ""}${each}`)
+    .join(";\r\n");
+}
+
+/**
+ * A file's type as its part gives it. A message or a set of parts may not be written in base64
+ * (RFC 2045 section 6.4), so a saved email goes as plain bytes, as does a type that is not simple.
+ */
+const fileType = (type: string): string =>
+  /^(?!message\/|multipart\/)[a-z0-9]+\/[a-z0-9.+-]{1,100}$/i.test(type)
+    ? type
+    : "application/octet-stream";
+
+function* messageWithFiles(
+  input: MailInput,
+  files: readonly MailFile[],
+): Generator<void, { message: Buffer; digest: string } | undefined> {
+  const lines = mailLines(input);
+  if (!lines) return undefined;
+  const { head, text } = lines;
+  const hash = createHash("sha256");
+  const pieces: Buffer[] = [];
+  const add = (words: string) => {
+    const piece = Buffer.from(words);
+    hash.update(piece);
+    pieces.push(piece);
+  };
+  add(
+    [
+      ...head,
+      `Content-Type: multipart/mixed; boundary="${BOUNDARY}"`,
+      "",
+      `--${BOUNDARY}`,
+      ...text,
+    ].join("\r\n"),
+  );
+  for (const { name, type, bytes } of files) {
+    add(
+      [
+        "",
+        `--${BOUNDARY}`,
+        `Content-Type: ${fileType(type)}`,
+        "Content-Transfer-Encoding: base64",
+        "Content-Disposition: attachment;",
+        fileNameField(name),
+        "",
+        "",
+      ].join("\r\n"),
+    );
+    const whole = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (let at = 0; at < whole.length; at += PIECE_BYTES) {
+      if (at > 0) add("\r\n");
+      add(base64Lines(whole.subarray(at, at + PIECE_BYTES)).join("\r\n"));
+      yield;
+    }
+  }
+  add(`\r\n--${BOUNDARY}--\r\n`);
+  return { message: Buffer.concat(pieces), digest: hash.digest("hex") };
+}
+
+/**
+ * The email with its files exactly as it would go, and the SHA-256 of that whole message, as
+ * `mailMessage` gives one without: the same words and the same files, with the same names in the
+ * same order, always give the same message. A large one takes a while, so it is made a piece at a
+ * time and the engine goes on with other work in between. Undefined as for `mailMessage`.
+ */
+export const mailMessageWithFiles = (input: MailInput, files: readonly MailFile[]) =>
+  inTurns(messageWithFiles(input, files));
 
 /** Gmail answered a send, but not with the message it sent: whether it went is not known. */
 export class SendUnconfirmed extends Error {}
@@ -343,16 +469,23 @@ export function googleApi(testOrigin?: string) {
     signal: AbortSignal,
     body?: unknown,
   ) {
+    // A whole message for Gmail's upload address, up to 36 MB: a second more for each 150 KB.
+    const upload = Buffer.isBuffer(body) ? (body as Buffer<ArrayBuffer>) : undefined;
     const base = testOrigin ? testOrigin + new URL(origins[api]).pathname : origins[api];
     const response = await fetch(base + path, {
       method: body === undefined ? "GET" : "POST",
       headers: {
         authorization: `Bearer ${access}`,
-        ...(body !== undefined && { "content-type": "application/json" }),
+        ...(body !== undefined && {
+          "content-type": upload ? "message/rfc822" : "application/json",
+        }),
       },
-      ...(body !== undefined && { body: JSON.stringify(body) }),
+      ...(body !== undefined && { body: upload ?? JSON.stringify(body) }),
       redirect: "error",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+      signal: AbortSignal.any([
+        signal,
+        AbortSignal.timeout(15_000 + Math.ceil((upload?.length ?? 0) / 150)),
+      ]),
     });
     if (!response.ok) {
       await response.body?.cancel();
@@ -462,15 +595,20 @@ export function googleApi(testOrigin?: string) {
       await call("gmail", "/users/me/drafts", access, signal, { message: { raw } });
     },
     /**
-     * Gmail's send, once, for a message the person approved: the sent message's id, Gmail's own
-     * receipt. An error status throws `GoogleRefused`; an answer without the sent message's id,
-     * or one that can't be read, throws `SendUnconfirmed`. Any other failure is passed on as it
-     * came. Nothing here sends again.
+     * Gmail's send, once, for a message the person approved, in its raw form or, with files, as the
+     * message itself (`mailMessageWithFiles`), which goes to the upload address: the sent message's
+     * id, Gmail's own receipt. An error status throws `GoogleRefused`; an answer without the sent
+     * message's id, or one that can't be read, throws `SendUnconfirmed`. Any other failure is passed
+     * on as it came. Nothing here sends again.
      */
-    async send(access: string, raw: string, signal: AbortSignal): Promise<string> {
+    async send(access: string, message: string | Buffer, signal: AbortSignal): Promise<string> {
       let sent: Record<string, unknown>;
       try {
-        sent = await call("gmail", "/users/me/messages/send", access, signal, { raw });
+        const path = "/users/me/messages/send";
+        sent =
+          typeof message === "string"
+            ? await call("gmail", path, access, signal, { raw: message })
+            : await call("gmailUpload", `${path}?uploadType=media`, access, signal, message);
       } catch (error) {
         // An answer that came with a success status but could not be read.
         if (error instanceof GoogleRefused && error.status === 0) throw new SendUnconfirmed();
