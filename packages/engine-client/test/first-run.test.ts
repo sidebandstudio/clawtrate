@@ -83,6 +83,7 @@ async function setUp(options: { claudeTurns?: (readonly ScriptStep[])[] } = {}) 
                   code: SHORT_CODE,
                   ended: new Promise<never>(() => {}),
                   stop: async () => {},
+                  exited: Promise.resolve(),
                 },
               }),
             }
