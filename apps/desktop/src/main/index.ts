@@ -1052,7 +1052,6 @@ async function startInterface(): Promise<void> {
       systemPreferences.unsubscribeNotification(saverOn);
       systemPreferences.unsubscribeNotification(saverOff);
     });
-    const bundle = join(process.resourcesPath, "..", "..");
     updates.installWhenIdle(
       async () =>
         idleInstallHold({
@@ -1070,7 +1069,7 @@ async function startInterface(): Promise<void> {
                 .read?.("devices.list", {})
                 .catch(() => undefined)
             : [],
-          asksPassword: asksForPassword(bundle),
+          asksPassword: asksForPassword(join(process.resourcesPath, "..", "..")),
           now: Date.now(),
         }) === null,
       () => (thisMac && quitQuestion(thisMac.state) ? "keep" : undefined),

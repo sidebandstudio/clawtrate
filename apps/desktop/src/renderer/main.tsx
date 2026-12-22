@@ -33,7 +33,7 @@ async function boot() {
       if (!runUndoOnOffer()) api.undoInPage();
     });
     // An update that installs by itself waits while anything here is unsent.
-    if (api.platform === "darwin") followUnsent(api.setUnsent);
+    if (api.setUnsent) followUnsent(api.setUnsent);
     if (api.platform === "win32") {
       keepCaptionColor();
       followComputerKeys(api.computerKeys);

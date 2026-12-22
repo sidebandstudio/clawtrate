@@ -225,7 +225,8 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // On Windows, `computerKeys` keeps F10 with the controlled computer, `windowMenu` asks
   // for the menu at a point, `onWindowMenuKey` hears F10 or Alt
   // alone and `onFullScreen` hears the window enter and leave full screen.
-  // Only on a Mac, `haptic` asks for a tap on the trackpad. Anything else here is a regression.
+  // Only on a Mac, `haptic` asks for a tap on the trackpad and `setUnsent` says whether the window
+  // holds anything unsent. Anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
     "chooseFolder",
@@ -252,6 +253,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "send",
     "setBackground",
     "setBadge",
+    ...(process.platform === "darwin" ? ["setUnsent"] : []),
     "undoInPage",
     "windowMenu",
     "zoomFactor",
