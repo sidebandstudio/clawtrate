@@ -102,7 +102,7 @@ export function quitAsk(
   const keeps = !answers(background)
     ? ""
     : own?.bots.length
-      ? "Only bots that run in the background keep working. "
+      ? "On this Mac, only bots that run in the background keep working. "
       : "Your bots keep working. ";
   const detail = `${keeps}Notifications on this Mac stop until you open Clawtrate again.`;
   const dialog = working
@@ -116,14 +116,25 @@ export function quitAsk(
  * it. An engine that is gone says so instead, and one that says nothing is waited for `ms`.
  */
 export async function caughtUp(
-  clients: Pick<EngineClient, "readNow">[],
+  clients: Pick<EngineClient, "readNow" | "store">[],
   ms = 1_000,
 ): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)));
-  const read = clients.map((client) => client.readNow("devices.list", {}));
+  const stops: (() => void)[] = [];
+  // No read goes on a connection that is closing. It still says connected a moment longer.
+  const left = ({ store }: Pick<EngineClient, "store">) =>
+    new Promise<void>((resolve) => {
+      const check = () => {
+        if (store.get().connection.status !== "connected") resolve();
+      };
+      stops.push(store.subscribe(check));
+      check();
+    });
+  const read = clients.map((client) => client.readNow("devices.list", {}) ?? left(client));
   await Promise.race([Promise.allSettled(read), late]);
   clearTimeout(timer);
+  for (const stop of stops) stop();
 }
 
 /**

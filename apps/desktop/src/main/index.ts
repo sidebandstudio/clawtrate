@@ -1730,7 +1730,9 @@ const askQuit = quitAsker({
   now: () => ({ own: thisMac?.state ?? null, background: inBackground() }),
   // This Mac began to shut down while the quit was held: it goes ahead, with nothing asked.
   show: (question) =>
-    quitting ? 1 : dialog.showMessageBoxSync({ ...question, defaultId: 0, cancelId: 2 }),
+    quitting || endingSession
+      ? 1
+      : dialog.showMessageBoxSync({ ...question, defaultId: 0, cancelId: 2 }),
   caughtUp: () => {
     const background = inBackground();
     return caughtUp([

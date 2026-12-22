@@ -1,4 +1,4 @@
-import type { Task, TaskStatus } from "@clawtrate/core";
+import { createStore, initialState, type Task, type TaskStatus } from "@clawtrate/core";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -194,7 +194,7 @@ const behind = (
 
 const STOPS = "Notifications on this Mac stop until you open Clawtrate again.";
 const KEEPS = `Your bots keep working. ${STOPS}`;
-const ONLY = `Only bots that run in the background keep working. ${STOPS}`;
+const ONLY = `On this Mac, only bots that run in the background keep working. ${STOPS}`;
 const FIRST = ["Keep in menu bar", "Quit", "Cancel"];
 const WORKING = ["Keep working", "Quit and stop", "Cancel"];
 
@@ -411,15 +411,33 @@ describe("quitting while bots also run in the background on this Mac", () => {
   });
 
   it("#4124: a held quit waits for each engine's answer, and never past its limit", async () => {
+    const engine = (
+      status: "connected" | "reconnecting",
+      readNow: () => Promise<unknown> | null,
+    ) => {
+      const { connection } = initialState;
+      const store = createStore({ ...initialState, connection: { ...connection, status } });
+      return { store, readNow };
+    };
     const answer = Promise.withResolvers<void>();
+    // Its connection is closing: no read goes on it, though it says connected a moment longer.
+    const closing = engine("connected", () => null);
     let done = false;
-    const held = caughtUp([{ readNow: () => answer.promise }, { readNow: () => null }], 60_000);
+    const held = caughtUp(
+      [engine("connected", () => answer.promise), engine("reconnecting", () => null), closing],
+      60_000,
+    );
     void held.then(() => (done = true));
     await decided();
-    expect(done).toBe(false);
     answer.reject(new Error("gone"));
+    await decided();
+    expect(done).toBe(false);
+    closing.store.set({
+      ...initialState,
+      connection: { ...initialState.connection, status: "reconnecting" },
+    });
     await held;
-    await caughtUp([{ readNow: () => new Promise(() => {}) }], 1);
+    await caughtUp([engine("connected", () => new Promise(() => {}))], 1);
   });
 });
 
@@ -493,7 +511,9 @@ describe("the main process's own part of a quit", () => {
     const confirm = part("function confirmQuit(", "\n}");
     expect(confirm.indexOf("endingSession) return;")).toBeLessThan(confirm.indexOf("askQuit("));
     expect(confirm).toContain("endingSession) return;");
-    expect(part("const askQuit", "\n});")).toMatch(/quitting \? 1 : dialog\.showMessageBoxSync/);
+    expect(part("const askQuit", "\n});")).toMatch(
+      /quitting \|\| endingSession\s+\? 1\s+: dialog\.showMessageBoxSync/,
+    );
   });
 
   it("#4124: Keep in menu bar closes the window as the last close does, also when asked again", () => {
