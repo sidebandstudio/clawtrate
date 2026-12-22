@@ -255,7 +255,9 @@ it.each(["ask", "full"] as const)(
     expect(JSON.stringify(view.toJSON())).toContain(
       permissions === "full" ? off : "Remove one and Pip asks again.",
     );
-    await act(async () => view.root.findByProps({ label: "Remove" }).props.onPress());
+    await act(async () =>
+      view.root.findByProps({ label: "Remove" }).props.onPress({ nativeEvent: {} }),
+    );
     expect(send).toHaveBeenLastCalledWith({
       type: "removeAllowedAction",
       action,
