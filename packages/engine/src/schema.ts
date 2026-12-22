@@ -1497,7 +1497,7 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
   {
     version: 89,
     // The join a bot dropped in a move went to: the engine's id and this computer's session there
-    // (`move.ts`). Only that join can finish its move; a row dropped before, with none, can't.
+    // (`move.ts`). A null join predates this record, so only a matching landing can confirm it.
     sql: "ALTER TABLE bots ADD COLUMN arrival_join TEXT;",
   },
 ];

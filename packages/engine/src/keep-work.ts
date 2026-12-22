@@ -63,22 +63,22 @@ export function keepWork(options: {
   const changed = (): void => {
     for (const listener of [...listeners]) listener();
   };
-  let joined = false;
+  let joined: string | undefined;
   let move: ShellMove | undefined;
   let running: Promise<void> | undefined;
   let cancel = (): void => {};
 
   const look = (): void => {
     if (stop.signal.aborted) return;
-    let kept;
+    let now: string | undefined;
     try {
-      kept = readWork(home).home;
+      const kept = readWork(home).home;
+      if (kept && !kept.leaving) now = joinKey(kept);
     } catch {
-      kept = undefined;
+      now = undefined;
     }
-    const now = kept !== undefined && kept.leaving !== true;
-    if (now && !joined && move?.state !== "moving") {
-      const bots = own.unconfirmed(joinKey(kept)).slice(0, MOVE_BOTS_MAX);
+    if (now && now !== joined && move?.state !== "moving") {
+      const bots = own.unconfirmed(now).slice(0, MOVE_BOTS_MAX);
       move =
         bots.length === 0
           ? undefined
@@ -178,7 +178,7 @@ export function keepWork(options: {
   };
 
   return {
-    shell: () => ({ joined, ...(move && { move }) }),
+    shell: () => ({ joined: joined !== undefined, ...(move && { move }) }),
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
