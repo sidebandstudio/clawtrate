@@ -760,6 +760,8 @@ interface Running {
   warnings: { said: number; more: number; agent?: string };
   /** When each streaming message, and each thought, was last written to the record. */
   readonly written: Map<string, number>;
+  /** Each streaming message's, and each thought's, newest piece not written yet, and its timer. */
+  readonly unwritten: Map<string, { write: () => void; cancel: () => void }>;
   /** The items whose call's input has been reported: it goes once, in the first report. */
   readonly inputs: Set<string>;
   /**
@@ -829,6 +831,7 @@ function newRunning(id: string, taskId: string): Running {
     skillLines: 0,
     warnings: { said: 0, more: 0 },
     written: new Map(),
+    unwritten: new Map(),
     whole: new Set(),
     inputs: new Set(),
     engine: new Map(),
@@ -1081,6 +1084,36 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     await Promise.all(closed.map(([taskId, held]) => closeSession(taskId, held)));
   };
 
+  /**
+   * A piece of a reply or a thought that came within `STREAM_WRITE_MS` of its last write is written
+   * once that time is over, the newest only, so a chat opened while the bot pauses reads all of it.
+   */
+  const writeLater = (turn: Running, id: string, write: () => void): void => {
+    const known = turn.unwritten.get(id);
+    if (known !== undefined) {
+      known.write = write;
+      return;
+    }
+    const due = turn.written.get(id)! + STREAM_WRITE_MS - clock.now();
+    const later = {
+      write,
+      cancel: clock.after(due, () => {
+        turn.unwritten.delete(id);
+        // Never after its run ended, however it ended, or the engine began closing.
+        if (!turn.ended && !closing) later.write();
+      }),
+    };
+    turn.unwritten.set(id, later);
+  };
+  /** Its pieces not written yet are never written: the one id's, or all of the turn's. */
+  const dropUnwritten = (turn: Running, id?: string): void => {
+    for (const [each, later] of turn.unwritten) {
+      if (id !== undefined && each !== id) continue;
+      later.cancel();
+      turn.unwritten.delete(each);
+    }
+  };
+
   const finish = (
     turn: Running,
     status: "finished" | "stopped" | "failed",
@@ -1091,6 +1124,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn.ended = true;
     turn.stopWait?.();
     turn.delegated?.cancel();
+    dropUnwritten(turn);
     // A time without its zone would be read in this computer's: it is taken as none.
     const resetsAt = failure?.kind === "usage_limit" ? zonedTime(failure.resetsAt) : NaN;
     const detail =
@@ -1211,6 +1245,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn.generation = Number(event.payload.generation);
     turn.prefix = `${turn.id}~${turn.generation}`;
     turn.left = held;
+    dropUnwritten(turn);
     // As before its session opened: a Stop, a steer or its machine's going finds it so.
     delete turn.session;
     delete turn.told;
@@ -1450,8 +1485,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       live.publish({ taskId: turn.taskId, turnId: turn.id, messageId, text: event.text });
       // Stored now and then, so the log grows with a reply's duration, not its pieces.
       const last = turn.written.get(messageId);
-      if (last !== undefined && clock.now() - last < STREAM_WRITE_MS) return;
+      if (last !== undefined && clock.now() - last < STREAM_WRITE_MS)
+        return writeLater(turn, messageId, () => store(turn, event, messageId));
     }
+    store(turn, event, messageId);
+  };
+
+  const store = (turn: Running, event: MessageEvent, messageId: string): void => {
     // A whole reply's links to files in the bot's folder point at those files, handed in the task
     // after it: its place is kept first, with its words as written.
     // Not from another machine: its links name files in its folder there, not here.
@@ -1467,6 +1507,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
                 report(turn, "turn.message", { messageId, text: event.text, whole: false });
             },
           );
+    dropUnwritten(turn, messageId);
     turn.written.set(messageId, clock.now());
     if (!event.streaming) {
       turn.whole.add(messageId);
@@ -1728,11 +1769,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         noteWait(turn);
         // A program may send a thought piece by piece, all of it so far each time. It is stored as
         // a reply is: now and then while it goes on, and whole once it ends.
-        if (kind === "thinking" && status === "running") {
-          const last = turn.written.get(itemId);
-          if (last !== undefined && clock.now() - last < STREAM_WRITE_MS) return;
-          turn.written.set(itemId, clock.now());
-        }
+        const thought = kind === "thinking" && status === "running";
+        const last = turn.written.get(itemId);
+        const later = thought && last !== undefined && clock.now() - last < STREAM_WRITE_MS;
         if (kind !== "thinking") markProgress(turn, turn.answer.act(itemId), true);
         // Named in the bot's folder, so no full path is written. A file-change item is titled by
         // those names only, never by what the agent called it.
@@ -1781,10 +1820,18 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ...(filesRead.length > 0 && { filesRead }),
         };
         if (kind === "tool_call") turn.reported.set(itemId, shown);
-        report(turn, "turn.item", {
-          ...shown,
-          ...inputOf(turn, itemId, files ? undefined : event.input),
-        });
+        const write = () => {
+          if (thought) turn.written.set(itemId, clock.now());
+          report(turn, "turn.item", {
+            ...shown,
+            ...inputOf(turn, itemId, files ? undefined : event.input),
+          });
+        };
+        if (later) writeLater(turn, itemId, write);
+        else {
+          dropUnwritten(turn, itemId);
+          write();
+        }
         // A call the bot's rules refused is a row in the chat: what, and the rule. Once an item.
         if (event.blocked !== undefined && status === "failed") {
           commitAs(turn.taskId, `${turn.prefix}:blocked:${itemId}`, "turn.notice", {
@@ -2660,6 +2707,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       closing = true;
       unsubscribe();
       stopLimitCheck();
+      for (const turn of active.values()) dropUnwritten(turn);
       let cancel = () => {};
       const giveUp = new Promise<void>(
         (resolve) => (cancel = clock.after(SESSION_OPEN_WAIT_MS, resolve)),
