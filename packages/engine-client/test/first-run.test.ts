@@ -304,6 +304,38 @@ describe("the first-run page on the engine", () => {
     expect(run.signIns("codex").map((each) => each.ends)).toEqual([0]);
   });
 
+  it("#4119: signs a named subscription in by its account, and Stop ends that one alone", async () => {
+    const run = await setUp();
+    run.place("codex");
+    run.opened();
+    await until(run.client, (state) => row(state, "codex")?.state === "not-signed-in");
+    const { made } = await run.client.command("subscription.add", { agent: "codex", name: "Work" });
+    const profileId = `codex:${made[0]}`;
+    await until(run.client, (state) =>
+      state.accounts.accounts.some((each) => each.id === profileId),
+    );
+    expect(await run.apply({ type: "signInAgent", agent: "codex", profileId })).toEqual({
+      result: "started",
+      id: expect.any(String),
+    });
+    // Its program runs on the subscription's own folder.
+    const [launch] = run.signIns("codex");
+    expect(launch?.env.CODEX_HOME?.endsWith(join("subscriptions", made[0]!))).toBe(true);
+    // The agent's own waits: the engine names the one under way, for the app to say.
+    expect(await run.apply({ type: "signInAgent", agent: "codex" })).toEqual({
+      result: "failed",
+      reason: "signing-in",
+      line: "Codex is already signing in for Work. Finish that first.",
+      subscription: made[0],
+    });
+    await run.apply({ type: "stopAgentSignIn", agent: "codex", profileId });
+    expect(run.signIns("codex").map((each) => each.ends)).toEqual([1]);
+    // An account no longer listed is refused before anything is sent.
+    await expect(
+      run.apply({ type: "signInAgent", agent: "codex", profileId: "codex:gone" }),
+    ).rejects.toThrow("That account isn't listed any more.");
+  });
+
   it("on a paired connection, Claude Code's code goes once to its sign-in, and nothing keeps it", async () => {
     const run = await setUp();
     run.place("claude");

@@ -19,6 +19,7 @@ import { engineAgentLogo } from "../agent-logos.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { requestAgentsPage } from "../setup/agents-page.ts";
+import { SubscriptionSignIn } from "../setup/FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { LookAgain } from "./AccountChoices.tsx";
@@ -213,14 +214,24 @@ export function useProvidersSection({
       </button>
     );
 
-  // Signed back in as first run signs it in: its page, at that agent's row, over the shell. Only
-  // where that page can open: on the engine, to a connection that may, with the agent's row there.
+  // Signed back in as first run signs it in. The agent's own: its page, at that agent's row, over
+  // the shell, where that page can open: on the engine, to a connection that may, with the agent's
+  // row there. A named one: on its own page, where the engine can start its agent's sign-in.
+  const agentRow = (account: GatewayAccount) =>
+    (engineAgents ?? []).find((each) => each.agent === account.provider);
+  const namedSignIn = (account: GatewayAccount) =>
+    !isAgentsOwn(account) &&
+    (account.ownSignIn === "not-signed-in" ||
+      account.ownSignIn === "unchecked" ||
+      account.ownSignIn === "unknown") &&
+    agentRow(account)?.canSignIn === true;
   const canSignIn = (account: GatewayAccount) =>
     admin &&
     connection.engine === true &&
-    signedOut(account) &&
     !account.homeChanged &&
-    (engineAgents ?? []).some((each) => each.agent === account.provider);
+    (isAgentsOwn(account)
+      ? signedOut(account) && agentRow(account) !== undefined
+      : account.ownSignIn === "not-signed-in" && namedSignIn(account));
   const signInButton = (account: GatewayAccount, filled: boolean) =>
     canSignIn(account) && (
       <button
@@ -229,6 +240,7 @@ export function useProvidersSection({
         data-variant={filled ? "primary" : undefined}
         data-bs="sign-in"
         onClick={() => {
+          if (!isAgentsOwn(account)) return go(account.id);
           if (requestAgentsPage(account.provider as EngineAgentKind, "providers")) onClose();
         }}
       >
@@ -452,8 +464,24 @@ export function useProvidersSection({
           </button>
         </div>
       ));
+    // Not signed in: its sign-in, at the top, as first run has it (#4119).
+    const row = agentRow(account);
+    const signInCard = admin &&
+      connection.engine === true &&
+      !account.homeChanged &&
+      namedSignIn(account) &&
+      row !== undefined && (
+        <SubscriptionSignIn
+          row={row}
+          account={account}
+          computer={connection.computer ?? "this computer"}
+          away={!owner}
+          hello={connection.hello}
+        />
+      );
     const body = (
       <div className="settings-cards" data-testid="subscription" data-account={account.id}>
+        {signInCard}
         {account.homeChanged && (
           <div className="facts settings-card" data-testid="home-changed">
             <div className="settings-card-row">

@@ -104,6 +104,13 @@ export const FIRST_RUN_WORDS = {
     `${name} opens its sign-in page in your browser. Clawtrate never sees your sign-in.`,
   signingIn: (name: string) => `${name} is signing you in`,
   signingInLine: "Finish there. This turns to Ready when you're signed in.",
+  /** On a named subscription's page in Settings, which has no Ready to turn to (#4119). */
+  signingInHereLine: "Finish there. This page shows Signed in when you're done.",
+  /** Above a named subscription's Sign in: the page signs in whichever account the browser has. */
+  signInWithAccount: (name: string) => `Sign in with the account for ${name}.`,
+  /** Another of the agent's subscriptions is signing in, by the name Settings gives it. */
+  signingInFor: (name: string, subscription: string) =>
+    `${name} is already signing in for ${subscription}. Finish that first.`,
   waitingFor: (name: string) => `Waiting for ${name}`,
   signInDidnt: "Sign-in didn't finish.",
   signInDidntLine: (name: string) =>
