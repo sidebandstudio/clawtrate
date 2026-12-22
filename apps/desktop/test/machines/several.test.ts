@@ -92,11 +92,12 @@ async function codeComputer(
   host: string,
   bot: string | null,
   home = join(tempDir("code-"), "home"),
+  programs = agents(),
 ) {
   const engine = await startEngine({
     home,
     ownerSecret: SECRET,
-    agents: agents(),
+    agents: programs,
     env: {},
     computer: { host, os: "macOS 26.1", arch: "arm64" },
   });
@@ -3563,5 +3564,64 @@ describe("#4509: a computer's own name, shown without .local", () => {
     expect(shown()).toEqual(["attic.local", "attic", "studio"]);
     expect(its("code").name).toBe("studio.local");
     expect(runtime.client.state.connection.computer).toBe("studio.local");
+  });
+});
+
+describe("#4568: two computers of the same name, where their own clients write it", () => {
+  const clientOf = (runtime: App, { engineId }: { engineId: string }) =>
+    [...runtime.homeClients().values()].find(
+      (each) => each.state.connection.gatewayId === engineId,
+    )!;
+
+  it("#4568: Runs on and a subscription's line say studio.local beside studio, and studio once it is alone", async () => {
+    // Found and signed in there, so the line places it on the computer.
+    const ready = () => {
+      const found = agents();
+      const look = async () => ({ found: true, signedIn: true, models: [] });
+      Object.assign(found.get("codex")!, { look });
+      return found;
+    };
+    const { transport } = await twoBoxes();
+    const first = await codeComputer("studio.local", "Cy", undefined, ready());
+    const second = await codeComputer("studio", "Eve", undefined, ready());
+    const runtime = await app(await thisMac(), transport, keptFiles());
+    /** Adds it, opens its bot's task, and gives what "Runs on" and its subscription's line say. */
+    const added = async (computer: typeof first) => {
+      expect((await runtime.connect(await computer.link())).kind).toBe("connected");
+      const client = clientOf(runtime, computer.engine);
+      const key = await until(
+        client.store,
+        (state) => Object.values(state.tasksByBot).flat()[0]?.key,
+      );
+      client.follow(key);
+      const says = () => {
+        const { transcripts, accounts } = client.state;
+        const line = accounts.accounts.find((each) => each.provider === "codex")?.detail;
+        return [transcripts[key]?.runsOn, line];
+      };
+      await until(client.store, () => says()[0] && says()[1]?.includes(" on "));
+      return says;
+    };
+    const one = await added(first);
+    expect(one()).toEqual(["studio", "Through Codex on studio."]);
+    const two = await added(second);
+    expect(one()).toEqual(["studio.local", "Through Codex on studio.local."]);
+    expect(two()).toEqual(["studio", "Through Codex on studio."]);
+    await runtime.forget(idOf(runtime, "studio"));
+    expect(one()).toEqual(["studio", "Through Codex on studio."]);
+  });
+
+  it("#4568: computers just added over SSH are compared by the names their engines say", async () => {
+    const there = (host: string) =>
+      engineBox({ computer: { host, os: "Ubuntu 24.04", arch: "x64" } });
+    const attic = await there("attic.local");
+    const loft = await there("attic");
+    const transport = routed({ one: boxTransport(attic), two: boxTransport(loft) });
+    const runtime = await app(await thisMac(), transport, keptFiles());
+    const says = ({ engine }: typeof attic) => clientOf(runtime, engine).state.connection.computer;
+    await addMachine(runtime, "one");
+    expect(says(attic)).toBe("attic");
+    await addMachine(runtime, "two");
+    expect([says(attic), says(loft)]).toEqual(["attic.local", "attic"]);
   });
 });

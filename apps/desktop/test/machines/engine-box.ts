@@ -91,7 +91,9 @@ export async function socketInFront(port: number) {
 }
 
 /** The engine on the box, its owner's client there, and the devices it lets in. */
-export async function engineBox(options: Pick<Parameters<typeof startEngine>[0], "update"> = {}) {
+export async function engineBox(
+  options: Pick<Parameters<typeof startEngine>[0], "computer" | "update"> = {},
+) {
   const home = join(tempDir("box-"), "home");
   const started = (port?: number) =>
     startEngine({
