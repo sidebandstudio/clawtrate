@@ -14,6 +14,8 @@
 //   quiet         as on, with no attempts today
 //   unreadable    as granted, with club's attempts unreadable
 //   alone         desk alone, with only Otto allowed something on it
+//   asking        as on, with Pip allowed to save drafts and set to ask before sending on desk, and
+//                 a third attempt today: Pip's email, refused
 
 import type {
   BridgeCommand,
@@ -22,6 +24,7 @@ import type {
   GoogleAbility,
   GoogleAccount,
   GoogleActivity,
+  GoogleSendActivity,
 } from "@clawtrate/core";
 
 const SCENES = [
@@ -36,6 +39,7 @@ const SCENES = [
   "quiet",
   "unreadable",
   "alone",
+  "asking",
 ] as const;
 export type ConnectionsScene = (typeof SCENES)[number];
 
@@ -66,7 +70,7 @@ const LONG_NAME = "The allotment society's newsletter helper";
 
 let failing = false;
 /** What today's attempts read as: two on desk, none at all, or club's unreadable. */
-let reads: "two" | "none" | "unreadable" = "two";
+let reads: "two" | "none" | "unreadable" | "sending" = "two";
 
 /** Every bot allowed something on desk (`granted`), in the bots' order. */
 const EVERY_BOT: GoogleAccount["bots"] = [
@@ -79,7 +83,14 @@ const EVERY_BOT: GoogleAccount["bots"] = [
 
 export function connectionsScene(scene: ConnectionsScene, state: ClawtrateState): ClawtrateState {
   failing = scene === "failing";
-  reads = scene === "quiet" ? "none" : scene === "unreadable" ? "unreadable" : "two";
+  reads =
+    scene === "quiet"
+      ? "none"
+      : scene === "unreadable"
+        ? "unreadable"
+        : scene === "asking"
+          ? "sending"
+          : "two";
   const desk: GoogleAccount =
     scene === "disconnected"
       ? { ...DESK, state: "disconnected", offered: [] }
@@ -87,17 +98,22 @@ export function connectionsScene(scene: ConnectionsScene, state: ClawtrateState)
         ? { ...DESK, bots: EVERY_BOT }
         : scene === "reconnect"
           ? { ...DESK, state: "needs-reconnect", bots: EVERY_BOT }
-          : scene === "alone"
+          : scene === "asking"
             ? {
                 ...DESK,
-                bots: [{ botId: "otto", allowed: ["calendar-read"], renew: [], stored: true }],
+                bots: [{ botId: "pip", allowed: ["draft"], renew: [], send: "ask", stored: true }],
               }
-            : scene === "stale"
+            : scene === "alone"
               ? {
                   ...DESK,
-                  bots: [{ botId: "otto", allowed: [], renew: ["calendar-read"], stored: true }],
+                  bots: [{ botId: "otto", allowed: ["calendar-read"], renew: [], stored: true }],
                 }
-              : DESK;
+              : scene === "stale"
+                ? {
+                    ...DESK,
+                    bots: [{ botId: "otto", allowed: [], renew: ["calendar-read"], stored: true }],
+                  }
+                : DESK;
   const accounts =
     scene === "older"
       ? [desk, CLUB].map((each) => ({ ...each, confirmed: false, grantsKnown: false }))
@@ -141,6 +157,13 @@ function activity(connectionId: string): GoogleActivity[] {
   ];
 }
 
+/** Pip's email on desk, two minutes before the page's clock, refused (`asking`). */
+function sends(connectionId: string): GoogleSendActivity[] {
+  if (connectionId !== DESK.id || reads !== "sending") return [];
+  const at = Date.now() - 2 * 60_000;
+  return [{ id: 3, at, botId: "pip", botName: "Pip", ability: "send", outcome: "denied" }];
+}
+
 export function connectionsCommand(
   command: BridgeCommand,
   get: () => ClawtrateState,
@@ -149,17 +172,20 @@ export function connectionsCommand(
   if (
     command.type !== "setGoogleAccess" &&
     command.type !== "removeGoogleAccess" &&
-    command.type !== "readGoogleActivity"
+    command.type !== "readGoogleActivity" &&
+    command.type !== "readGoogleSendActivity"
   )
     return undefined;
   const state = get();
   const held = state.connections;
   const account = held?.accounts.find((each) => each.id === command.connectionId);
   if (!held || !account) return Promise.reject(new Error("This isn't available yet."));
-  if (command.type === "readGoogleActivity")
+  if (command.type === "readGoogleActivity" || command.type === "readGoogleSendActivity")
     return reads === "unreadable" && account.id === CLUB.id
       ? Promise.reject(new Error("This isn't available yet."))
-      : Promise.resolve(activity(account.id));
+      : Promise.resolve(
+          command.type === "readGoogleActivity" ? activity(account.id) : sends(account.id),
+        );
   if (failing) return Promise.reject(new Error("The bot or account has changed."));
   const change = (next: GoogleAccount) =>
     set({
@@ -183,10 +209,12 @@ export function connectionsCommand(
     list.filter((ability) => !abilities.includes(ability));
   const allowed = [...left(was?.allowed ?? []), ...(mode === "allow" ? abilities : [])];
   const renew = left(was?.renew ?? []);
-  const stored = allowed.length > 0 || renew.length > 0;
+  // Drafts turned off take sending with them.
+  const send = mode === "off" && abilities.includes("draft") ? undefined : was?.send;
+  const stored = allowed.length > 0 || renew.length > 0 || send !== undefined;
   change({
     ...account,
-    bots: stored ? [...others, { botId, allowed, renew, stored }] : others,
+    bots: stored ? [...others, { botId, allowed, renew, ...(send && { send }), stored }] : others,
   });
   return Promise.resolve();
 }

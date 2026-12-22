@@ -431,6 +431,136 @@ test("#4249: Activity names an account it couldn't read, shows the others, and r
   await expect(activity.getByTestId("access-today")).toContainText("Otto · Read calendar");
 });
 
+/** The engine's record changes while the page is open: its accounts, or its bots. */
+const record = (
+  page: Page,
+  change: { accounts?: "none" | "back" | "no access"; without?: string },
+) =>
+  page.evaluate(({ accounts, without }) => {
+    type State = {
+      bots: { id: string }[];
+      connections?: { reviewed: number; accounts: { bots: unknown[] }[] };
+    };
+    const held = window as unknown as {
+      clawtrateFixture: { setState(change: (state: State) => State): void };
+      was?: State["connections"];
+    };
+    held.clawtrateFixture.setState((state) => {
+      const { connections, ...rest } = state;
+      if (accounts === "none") held.was = connections;
+      const now =
+        accounts === "none"
+          ? undefined
+          : accounts === "back"
+            ? held.was
+            : accounts === "no access" && connections
+              ? { ...connections, accounts: connections.accounts.map((e) => ({ ...e, bots: [] })) }
+              : connections;
+      return {
+        ...rest,
+        bots: state.bots.filter((bot) => bot.id !== without),
+        ...(now && { connections: now }),
+      };
+    });
+  }, change);
+
+test("#4249: a bot whose allowed access stopped working has no face on the list, and its access can still be removed", async ({
+  page,
+}) => {
+  await connections(page, "stale");
+  await expect(row(page, "desk@example.com")).toContainText("No access");
+  await expect(row(page, "desk@example.com").getByRole("img")).toHaveCount(0);
+  const shown = await account(page, "desk@example.com");
+  await expect(tab(page, "Otto")).toHaveAttribute("aria-selected", "true");
+  await expect(shown.getByRole("button", { name: "Remove Otto's access" })).toBeVisible();
+  // Turned on again, it has access: its face is back.
+  await shown.getByRole("switch", { name: "Read calendar", exact: true }).click();
+  await page.getByRole("button", { name: "Back to Connections" }).click();
+  await expect(
+    row(page, "desk@example.com").getByRole("img", { name: "Otto has access" }),
+  ).toBeVisible();
+});
+
+test("#4249: each account's row carries its address in its name", async ({ page }) => {
+  await connections(page, "on");
+  const list = page.getByTestId("connections");
+  for (const address of ["desk@example.com", "club@example.com"])
+    await expect(
+      list.getByRole("button", { name: `Google, ${address} No access`, exact: true }),
+    ).toHaveCount(1);
+});
+
+test('#4249: the keyboard on "…" goes to the bot\'s tab once nothing is left in it', async ({
+  page,
+}) => {
+  await connections(page, "alone");
+  await account(page, "desk@example.com");
+  const more = page.getByRole("button", { name: "Manage Google" });
+  await more.click();
+  await page.keyboard.press("Escape");
+  await expect(more).toBeFocused();
+  await record(page, { accounts: "no access" });
+  await expect(more).toHaveCount(0);
+  await expect(tab(page, "Otto")).toBeFocused();
+});
+
+for (const [card, open] of [
+  ["connections-more", "Manage Google"],
+  ["connections-accounts", "Switch, desk@example.com"],
+] as const)
+  test(`#4249: a card over the page (${card}) goes with the accounts, and stays gone when they're back`, async ({
+    page,
+  }) => {
+    await connections(page, "granted");
+    await account(page, "desk@example.com");
+    await page.getByRole("button", { name: open }).click();
+    await expect(page.getByTestId(card)).toBeVisible();
+    await record(page, { accounts: "none" });
+    await expect(page.getByTestId(card)).toHaveCount(0);
+    await record(page, { accounts: "back" });
+    await expect(page.getByTestId("access-address")).toHaveText("desk@example.com");
+    await expect(page.getByTestId(card)).toHaveCount(0);
+  });
+
+test("#4249: Activity shows every bot's attempts once the bot chosen is removed", async ({
+  page,
+}) => {
+  await connections(page, "granted");
+  await page.getByRole("button", { name: "Activity", exact: true }).click();
+  const rows = page.getByTestId("access-today").getByRole("listitem");
+  const choice = page.getByRole("combobox", { name: "Bot" });
+  await choice.selectOption({ label: "Pip" });
+  await expect(rows).toHaveCount(1);
+  await record(page, { without: "pip" });
+  await expect(choice.locator("option:checked")).toHaveText("All bots");
+  await expect(rows).toHaveCount(2);
+});
+
+test("#4249: sending on Ask shows as Ask, says who approves, and today's emails are in Activity", async ({
+  page,
+}) => {
+  await connections(page, "asking");
+  await expect(
+    row(page, "desk@example.com").getByRole("img", { name: "Pip has access" }),
+  ).toBeVisible();
+  const shown = await account(page, "desk@example.com");
+  await expect(tab(page, "Pip")).toHaveAttribute("aria-selected", "true");
+  await expect(shown.getByTestId("access-send")).toHaveText("Ask");
+  await expect(shown.getByText("Asks you before each email.")).toBeVisible();
+  await expect(shown.getByText("Not available yet.")).toHaveCount(0);
+  await expect(
+    shown.getByText("Only the person who connected this account can approve an email."),
+  ).toBeVisible();
+  await tab(page, "Otto").click();
+  await expect(shown.getByTestId("access-send")).toHaveText("Off");
+  await page.getByRole("button", { name: "Back to Connections" }).click();
+  await page.getByRole("button", { name: "Activity", exact: true }).click();
+  const rows = page.getByTestId("access-today").getByRole("listitem");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toContainText("Pip · Send email");
+  await expect(rows.first()).toContainText("Refused");
+});
+
 test("#3635: someone who isn't the owner has no accounts, so Settings offers no Connections", async ({
   page,
 }) => {

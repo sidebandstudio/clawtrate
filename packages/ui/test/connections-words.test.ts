@@ -6,11 +6,14 @@ import {
   ACCESS_WORDS,
   accountNeeds,
   allowedFor,
+  attemptName,
   changeFailed,
+  hasAccess,
   haveAccess,
   holds,
   outcomeWord,
   renewFor,
+  sendOf,
   startOfDay,
   todays,
 } from "../src/connections/words.ts";
@@ -65,6 +68,30 @@ describe("Connections words", () => {
     expect(allowedFor(desk, "wren")).toEqual([]);
     expect(holds(desk, "wren")).toBe(true);
     expect(holds(desk, "june")).toBe(false);
+  });
+
+  it("#4249: a bot has access only by what is in effect: something allowed, or sending on Ask", () => {
+    const only = (entry: Partial<GoogleAccount["bots"][number]>) => ({
+      ...desk,
+      bots: [{ botId: "pip", allowed: [], renew: [], stored: true, ...entry }],
+    });
+    expect(hasAccess(only({ allowed: ["read"] }), "pip")).toBe(true);
+    expect(hasAccess(only({ send: "ask" }), "pip")).toBe(true);
+    expect(sendOf(only({ send: "ask" }), "pip")).toBe("ask");
+    // Set before the bot last changed, or an old Ask on an ability: refused, though Remove takes it.
+    for (const entry of [{ renew: ["read" as const] }, { send: "stale" as const }, {}]) {
+      expect(hasAccess(only(entry), "pip")).toBe(false);
+      expect(holds(only(entry), "pip")).toBe(true);
+    }
+    expect(hasAccess(desk, "june")).toBe(false);
+  });
+
+  it("#4249: names an attempt to send, and never says that no bot can send", () => {
+    expect(attemptName("send")).toBe("Send email");
+    expect(attemptName("draft")).toBe("Save drafts");
+    expect(ACCESS_WORDS.whyNote).toBe(
+      "Google words its draft permission as managing drafts and sending mail. Save drafts never sends. An email goes only when Send email is on Ask and you approve that email.",
+    );
   });
 
   it("#4249: Remove's question names the bot and the account, and that other bots keep theirs", () => {

@@ -21,6 +21,7 @@ import {
   CloseIcon,
   EditIcon,
   LockIcon,
+  MoreIcon,
   PersonIcon,
   SendIcon,
   ShieldIcon,
@@ -41,6 +42,7 @@ import {
   holds,
   renewFor,
   SEND_ASK_OFFERED,
+  sendOf,
 } from "./words.ts";
 
 const ICONS: Record<GoogleAbility, ReactNode> = {
@@ -118,6 +120,7 @@ export function AccountPage({
     const allowed = allowedFor(account, bot.id);
     // Allowed before the bot's setup changed: shown off, with a line, until it's turned on again.
     const renew = renewFor(account, bot.id);
+    const asks = sendOf(account, bot.id) === "ask";
     permissions = (
       <SettingsGroup heading={ACCESS_WORDS.permissions}>
         <BotTabs bots={bots} bot={bot} base={id} onBot={onBot} />
@@ -159,7 +162,7 @@ export function AccountPage({
                   </div>
                 );
               })}
-              <SendRow />
+              <SendRow asks={asks} />
             </SettingsCard>
           </div>
           {holds(account, bot.id) ? (
@@ -169,7 +172,7 @@ export function AccountPage({
           ) : (
             <p className="cx-line">{ACCESS_WORDS.startsOff(bot.name)}</p>
           )}
-          {SEND_ASK_OFFERED && (
+          {(SEND_ASK_OFFERED || asks) && (
             <p className="cx-line cx-lock">
               <LockIcon />
               {ACCESS_WORDS.approveLine}
@@ -216,11 +219,15 @@ export function AccountPage({
   );
 }
 
-/** Send email: Off, and not offered yet. */
-export function SendRow() {
+/** Send email: Ask when the engine recorded that, else Off. It can't be chosen here yet. */
+export function SendRow({ asks }: { asks: boolean }) {
   return (
-    <SettingsRow icon={<SendIcon />} title={ACCESS_WORDS.send} line={ACCESS_WORDS.sendLine}>
-      {ACCESS_WORDS.off}
+    <SettingsRow
+      icon={<SendIcon />}
+      title={ACCESS_WORDS.send}
+      line={asks ? ACCESS_WORDS.sendAsks : ACCESS_WORDS.sendLine}
+    >
+      <span data-testid="access-send">{asks ? ACCESS_WORDS.ask : ACCESS_WORDS.off}</span>
     </SettingsRow>
   );
 }
@@ -297,7 +304,40 @@ function BotTabs({
   );
 }
 
-/** Remove {bot}'s access. Gone with what it removed: the keyboard goes to the bot's tab. */
+/** A button that goes with what it acts on: the keyboard on it goes to the bot's tab. */
+function useLandOnTab(ref: RefObject<HTMLButtonElement | null>) {
+  useLayoutEffect(() => {
+    const button = ref.current;
+    return () => {
+      if (button && document.activeElement === button) queueMicrotask(landOnTab);
+    };
+  }, [ref]);
+}
+
+/** "…", while it holds something. */
+export function MoreButton({
+  buttonRef,
+  onPress,
+}: {
+  buttonRef: RefObject<HTMLButtonElement | null>;
+  onPress: () => void;
+}) {
+  useLandOnTab(buttonRef);
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      className="icon-button cx-more-button"
+      aria-label={ACCESS_WORDS.more}
+      aria-haspopup="dialog"
+      onClick={onPress}
+    >
+      <MoreIcon />
+    </button>
+  );
+}
+
+/** Remove {bot}'s access. */
 function RemoveButton({
   name,
   busy,
@@ -308,12 +348,7 @@ function RemoveButton({
   onPress: () => void;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    const button = ref.current;
-    return () => {
-      if (button && document.activeElement === button) queueMicrotask(landOnTab);
-    };
-  }, []);
+  useLandOnTab(ref);
   return (
     <button
       ref={ref}
