@@ -332,22 +332,21 @@ export const taskRowName = (title: string, bot: string, when: string) =>
 
 /**
  * Who sent a message hit: the person, the bot, a routine in the person's place, or another bot in
- * it (`MessageHit.fromBot`), named by `name` as the chat names it. Without `name`, that bot's
- * message is the person's role.
+ * it (`MessageHit.fromBot`), named by `name` as the chat names it. A message the task's own bot sent
+ * is that bot's. Without `name`, another bot's message is the person's role.
  */
 export type HitSender = MessageHit["role"] | "routine" | { bot: string };
 export const hitSender = (
-  hit: Pick<MessageHit, "role" | "routine" | "fromBot">,
+  hit: Pick<MessageHit, "role" | "routine" | "fromBot" | "botId">,
   name?: (id: string) => string,
 ): HitSender =>
   hit.routine
     ? "routine"
-    : hit.fromBot !== undefined && name !== undefined
-      ? { bot: name(hit.fromBot) }
-      : hit.role;
-
-/** Another bot with the bot it wrote to; alone when both have one name, as for its own task. */
-const botTo = (from: string, bot: string) => (from === bot ? bot : `${from} to ${bot}`);
+    : hit.fromBot === hit.botId
+      ? "assistant"
+      : hit.fromBot !== undefined && name !== undefined
+        ? { bot: name(hit.fromBot) }
+        : hit.role;
 
 /**
  * Who a message row says sent it: a bot by name, and the person, as "You", or another bot with the
@@ -355,7 +354,7 @@ const botTo = (from: string, bot: string) => (from === bot ? bot : `${from} to $
  */
 export const messageSender = (sender: HitSender, bot: string) =>
   typeof sender === "object"
-    ? botTo(sender.bot, bot)
+    ? `${sender.bot} to ${bot}`
     : sender === "routine"
       ? "Routine"
       : sender === "user"
@@ -370,7 +369,7 @@ export const messageRowName = (
   timestamp: number | null,
   snippet: string,
 ) =>
-  `Message in ${title}, from ${typeof sender === "object" ? botTo(sender.bot, bot) : sender === "routine" ? "a routine" : sender === "user" ? `you to ${bot}` : bot}${timestamp !== null ? `, ${dayAndTime(timestamp)}` : ""}: ${snippet}`;
+  `Message in ${title}, from ${typeof sender === "object" ? `${sender.bot} to ${bot}` : sender === "routine" ? "a routine" : sender === "user" ? `you to ${bot}` : bot}${timestamp !== null ? `, ${dayAndTime(timestamp)}` : ""}: ${snippet}`;
 
 /** A link row's accessible name, and why it can't be handed over when it can't. */
 export const linkRowName = (link: Pick<IndexedLink, "address" | "refused">, title: string) =>

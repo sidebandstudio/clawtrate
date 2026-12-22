@@ -261,12 +261,13 @@ it("#4355: a message another bot sent names that bot by the name it has now, a g
   }
 });
 
-it("#4355: a reply a bot got from its own task names that bot once, not as sent to itself", () => {
-  const sender = hitSender({ role: "user", fromBot: "ada" }, () => "Ada");
-  expect(messageSender(sender, "Ada")).toBe("Ada");
-  expect(messageRowName(TITLE, sender, "Ada", null, SENT)).toBe(
-    `Message in ${TITLE}, from Ada: ${SENT}`,
-  );
+it("#4355: a message a bot sent in its own task names that bot alone, and one from another bot of the same name says both", () => {
+  const said = (fromBot: string) => {
+    const sender = hitSender({ role: "user", botId: "ada", fromBot }, () => "Ada");
+    return [messageSender(sender, "Ada"), messageRowName(TITLE, sender, "Ada", null, SENT)];
+  };
+  expect(said("ada")).toEqual(["Ada", `Message in ${TITLE}, from Ada: ${SENT}`]);
+  expect(said("ada-2")).toEqual(["Ada to Ada", `Message in ${TITLE}, from Ada to Ada: ${SENT}`]);
 });
 
 it("task results age in place and keep the full activity time in their name", async () => {
