@@ -26,11 +26,13 @@ vi.mock("react-dom", async (actual) => ({
   ...(await actual<object>()),
   createPortal: (children: unknown) => children,
 }));
-// Markup renders have no browser storage or external-store subscriptions: defaults for device switches.
+// Markup renders have no browser storage or external-store subscriptions: the device switches,
+// off unless a test turns them on (`render`).
+const shown = vi.hoisted(() => ({ commands: false, thinking: false }));
 vi.mock("../src/preferences.ts", async (original) => ({
   ...(await original<Record<string, unknown>>()),
-  useShowCommands: () => [false, () => {}],
-  useShowThinking: () => [false, () => {}],
+  useShowCommands: () => [shown.commands, () => {}],
+  useShowThinking: () => [shown.thinking, () => {}],
 }));
 vi.mock("../src/task-model.ts", async (original) => ({
   ...(await original<Record<string, unknown>>()),
@@ -84,12 +86,9 @@ const asked = (requestId: string, prompt: string) =>
     status: "open",
   });
 
-/** Ada's long turn: a question answered, a steer, and a second question still open. */
-function asking(
-  more: () => StoredEvent[] = () => [],
-  bots: { id: string; name: string }[] = [],
-): Transcript {
-  const empty = fromSnapshot({
+/** The record of a task that holds nothing yet. */
+const empty = () =>
+  fromSnapshot({
     t: "task.snapshot",
     taskId: KEY,
     sequence: 0,
@@ -100,7 +99,13 @@ function asking(
     requests: [],
     earlier: false,
   });
-  const record = applyEvents(empty, [
+
+/** Ada's long turn: a question answered, a steer, and a second question still open. */
+function asking(
+  more: () => StoredEvent[] = () => [],
+  bots: { id: string; name: string }[] = [],
+): Transcript {
+  const record = applyEvents(empty(), [
     person("m1", "Plan the garden", 1, { startsTurn: "u1" }),
     event("turn.began", { turnId: "u1", canSteer: true }),
     said("b1", "I'll look at the beds first.", 2),
@@ -117,7 +122,8 @@ function asking(
 }
 
 /** The real Conversation, on the engine, drawn to HTML with this transcript loaded. */
-function render(transcript: Transcript): string {
+function render(transcript: Transcript, switches = { commands: false, thinking: false }): string {
+  Object.assign(shown, switches);
   const state: ClawtrateState = {
     ...initialState,
     connection: {
@@ -291,5 +297,65 @@ describe("a bot's questions in a long turn on the engine", () => {
       "u1:q2",
     ]);
     expect(withOpenQuestions(transcript, false)).toBe(transcript);
+  });
+
+  it("#4163: an answered question stays before the reply that uses it, and the run line counts every call", () => {
+    const ran = (itemId: string, title: string) =>
+      event("item.changed", { turnId: "u1", itemId, kind: "command", status: "completed", title });
+    // The engine's own ask_question call, as its record keeps it: running while the question waits.
+    const ask = (status: string) =>
+      event("item.changed", {
+        turnId: "u1",
+        itemId: "i3",
+        kind: "tool_call",
+        status,
+        title: "clawtrate: ask_question",
+        engineTool: "ask_question",
+      });
+    const record = applyEvents(empty(), [
+      person("m1", "Plan the garden", 1, { startsTurn: "u1" }),
+      event("turn.began", { turnId: "u1", canSteer: true }),
+      ran("i1", "cat beds.md"),
+      ran("i2", "cat seeds.md"),
+      ask("running"),
+      asked("q1", ROSES),
+      event("request.answered", { turnId: "u1", requestId: "q1", answer: { optionId: "roses" } }),
+      person("a1", "Roses", 2, {
+        turnId: "u1",
+        callsBefore: 3,
+        answers: { turnId: "u1", requestId: "q1" },
+      }),
+      ask("completed"),
+      event("bot.message", {
+        messageId: "b1",
+        turnId: "u1",
+        text: "Roses it is.",
+        status: "whole",
+        ordinal: 3,
+        callsBefore: 3,
+      }),
+      event("turn.ended", { turnId: "u1", status: "finished" }),
+    ]);
+    const html = render(
+      { ...transcriptOf(KEY, record, 5), loadedAt: 5 },
+      { commands: true, thinking: true },
+    );
+    const reply = html.indexOf("Roses it is.");
+    const at = places(html, [
+      "Plan the garden",
+      `data-testid="question-quote"`,
+      "<p>Roses</p>",
+      "Roses it is.",
+    ]);
+    expect(at.every((place) => place >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    for (const call of ["i1", "i2", "i3"]) {
+      expect(html.indexOf(`data-call="${call}"`)).toBeGreaterThan(-1);
+      expect(html.indexOf(`data-call="${call}"`)).toBeLessThan(reply);
+    }
+    expect(html).not.toContain(`data-testid="question-card"`);
+    // Every call the engine recorded is drawn: the line has no "shown" count.
+    expect(html).toContain(`<span class="run-count">3 actions</span>`);
+    expect(html).not.toContain("run-shown");
   });
 });

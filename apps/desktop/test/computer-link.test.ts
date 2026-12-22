@@ -220,7 +220,12 @@ it.runIf(process.platform === "darwin")(
   "#3348: the paired permission checks and preview compile on both Mac architectures",
   () => {
     // Exercise the code omitted from ordinary builds without creating a capture program.
-    for (const arch of ["arm64", "x86_64"])
+    const paired = ["-DLINK_ENABLED=1", '-DAPP_ID="test.desktop"', '-DTEAM_REQUIREMENT="never"'];
+    for (const [arch, build] of [
+      ["arm64", paired],
+      ["x86_64", paired],
+      ["arm64", []],
+    ] as const)
       execFileSync("/usr/bin/xcrun", [
         "clang",
         "-fobjc-arc",
@@ -230,9 +235,7 @@ it.runIf(process.platform === "darwin")(
         "-arch",
         arch,
         "-mmacosx-version-min=12.0",
-        "-DLINK_ENABLED=1",
-        '-DAPP_ID="test.desktop"',
-        '-DTEAM_REQUIREMENT="never"',
+        ...build,
         join(source, "console.m"),
         join(source, "preview.m"),
       ]);

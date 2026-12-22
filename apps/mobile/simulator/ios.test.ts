@@ -242,6 +242,7 @@ import {
   ENGINE_HOLDER,
   HELD_FIRST,
   HELD_GROWN,
+  HELD_LONG,
   heldDone,
   engineBotSettings,
   engineBotClosedTo,
@@ -395,6 +396,25 @@ const LARGEST_TEXT_SCROLL_MS = 180_000;
  * local pace. A scroll stops once its row is in view, so a passing check takes no longer.
  */
 const SETTINGS_SCROLL_MS = 120_000;
+
+// At the largest text size a swipe can skip the only position where a whole plan fits.
+// Find part of the card, bring it to the middle, then check the full label without a read time.
+function silentPlan(name: string): Step[] {
+  const card = { text: `.*${lit(name)}\\. .* hasn.t shared this plan.s limits yet\\.` };
+  return [
+    {
+      scrollUntilVisible: {
+        element: card,
+        direction: "DOWN",
+        timeout: SETTINGS_SCROLL_MS,
+        visibilityPercentage: 50,
+        centerElement: true,
+      },
+    },
+    still,
+    see(card),
+  ];
+}
 
 /** The welcome's line for someone with only the phone, as VoiceOver reads it, its link inside. */
 const getMacLine = `${SETUP_CODE_WORDS.getMac}${SETUP_CODE_WORDS.macSite}.`;
@@ -5627,14 +5647,16 @@ describe("the iOS app", () => {
       onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Juno"]));
       const juno = (await engineBots(engine.url, engine.credential, ["Juno"]))[0]!;
       const task = await engineTask(engine.url, engine.credential, juno, "Water the ferns");
-      const flip = async (name: string) => {
-        await steps(`${name}-open`, [
-          tap(homeBar.settings),
-          waitFor({ id: "settings" }),
-          scrollTo({ id: "recent-on-home" }, "DOWN", SETTINGS_SCROLL_MS),
-        ]);
-        await steps(name, [await tapFastSwitch("recent-on-home")]);
-      };
+      const recent = { id: "recent-on-home" };
+      const flip = [
+        ...openSettings,
+        scrollTo(recent, "DOWN", SETTINGS_SCROLL_MS),
+        still,
+        // The system toggle can report its whole row. Tap the switch at the trailing end.
+        tap({ ...recent, point: "90%,50%" }),
+        still,
+        notSee({ id: "recent-on-home-line", text: lit("This iPhone couldn't save this choice.") }),
+      ];
       const close = [tap({ id: "settings-close" }), waitFor({ id: "home" })];
       launch({ fresh: true, engine: true, recent: false });
       await steps("engine-recent-off", [
@@ -5645,9 +5667,9 @@ describe("the iOS app", () => {
         scrollTo({ id: "home-all" }, "DOWN"),
       ]);
       await shoot("engine-recent-off");
-      await flip("engine-recent-turn-on");
-      await shoot("engine-recent-switch-on");
-      await steps("engine-recent-on", [
+      await picturedSteps("engine-recent-on", [
+        ...flip,
+        capture("engine-recent-switch-on"),
         ...close,
         waitFor({ id: "home-recent", text: "Recent" }, 20_000),
         waitFor({ id: `recent-${task}` }),
@@ -5658,8 +5680,7 @@ describe("the iOS app", () => {
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: "home-recent", text: "Recent" }, 60_000),
       ]);
-      await flip("engine-recent-turn-off");
-      await steps("engine-recent-off-again", [...close, notSee({ id: "home-recent" })]);
+      await steps("engine-recent-off-again", [...flip, ...close, notSee({ id: "home-recent" })]);
     },
   );
 
@@ -6934,17 +6955,21 @@ describe("the iOS app", () => {
               closeMenu,
               waitGone("Select Text", 10_000),
             );
-          await steps(`engine-hidden-task-${tag}`, [
-            ...composer,
-            ...chatAction("Task details"),
-            waitFor({ id: "task-info" }, 20_000),
-            notSee({ id: "phone-computer-row" }),
-          ]);
-          await shoot(`engine-hidden-task-${tag}`, "dark");
-          launch({ engine: true });
+          const task = await beforePicture(
+            `engine-hidden-task-${tag}`,
+            [
+              ...composer,
+              ...chatAction("Task details"),
+              waitFor({ id: "task-info" }, 20_000),
+              notSee({ id: "phone-computer-row" }),
+            ],
+            "dark",
+          );
           const settings = await beforePicture(
             `engine-hidden-settings-${tag}`,
             [
+              ...task,
+              ...backToBots(),
               waitFor({ id: "home" }, 120_000),
               ...openSettings,
               waitFor({ id: "usage-open" }),
@@ -7612,9 +7637,9 @@ describe("the iOS app", () => {
         tap({ id: "new-bot-open" }),
         still,
         typeInto("new-bot-name", name),
-        "hideKeyboard",
+        // Next stays above the keyboard. With no job it focuses the empty field.
         tap({ id: "new-bot-next" }),
-        see({ id: "new-bot-job-error", text: lit(NEEDS_A_JOB) }),
+        waitFor({ id: "new-bot-job-error", text: lit(NEEDS_A_JOB) }),
         capture("engine-new-bot-job-required"),
         typeInto("new-bot-job", job),
         { pressKey: "Enter" },
@@ -8034,8 +8059,7 @@ describe("the iOS app", () => {
             waitFor({ id: "usage-screen" }, 20_000),
             waitFor({ text: "Limits" }, 20_000),
             waitFor({ text: "Your ChatGPT plan.*: 42% used.*limit 18% used.*" }, 20_000),
-            // Another check's silent subscription says its plan's limits aren't shared yet.
-            scrollTo({ text: ".*Work\\. .* hasn.t shared this plan.s limits yet\\." }, "DOWN"),
+            ...silentPlan("Work"),
             notSee({ id: "usage-limits-retry" }),
             notSee({ id: "usage-limits-not-yet" }),
           ]);
@@ -8237,12 +8261,14 @@ describe("the iOS app", () => {
             scrollTo(fast, "DOWN", SETTINGS_SCROLL_MS),
             still,
             waitFor({ ...fast, enabled: true }, 30_000),
+            // Tap the switch where it is now, in the flow that scrolled it into view.
+            ...(tag === "default" ? [tap({ ...fast, checked: false, enabled: true })] : []),
           ]);
           if (tag === "default")
-            await steps("engine-profile-fast-on", [
-              see({ ...fast, checked: false }),
-              await tapFastSwitch(fast.id),
-            ]);
+            await until(
+              "the engine keeps fast mode on",
+              async () => (await engineBotSettings(url, credential, ada)).fast,
+            );
           await picturedSteps(`engine-profile-skill-own-${tag}`, [
             waitFor({ ...fast, checked: true, enabled: true }, 30_000),
             see({ id: "bot-fast-mode-line", text: lit(FAST_MODE_COST) }),
@@ -8331,27 +8357,13 @@ describe("the iOS app", () => {
           ]);
           await shoot(`engine-profile-routines-${tag}`, "dark");
           launch({ engine: true });
-          const spareCard = { text: ".*Spare\\. .* hasn.t shared this plan.s limits yet\\." };
           await steps(`engine-profile-usage-${tag}`, [
             waitFor({ id: "home" }, 120_000),
             ...openSettings,
             waitFor({ id: "usage-open" }),
             tap({ id: "usage-open" }),
             waitFor({ id: "usage-screen" }, 20_000),
-            // Spare was never read, so no time is said of it (#2211). At the largest size its plan
-            // card is over half a screen tall, so one swipe can pass the place where all of it
-            // shows: found in part, it is brought to the middle and seen there.
-            {
-              scrollUntilVisible: {
-                element: spareCard,
-                direction: "DOWN",
-                timeout: SETTINGS_SCROLL_MS,
-                visibilityPercentage: 50,
-                centerElement: true,
-              },
-            },
-            still,
-            see(spareCard),
+            ...silentPlan("Spare"),
             notSee({ text: ".*: no limits reported\\." }),
             notSee({ id: "usage-limits-retry" }),
           ]);
@@ -8387,7 +8399,7 @@ describe("the iOS app", () => {
           await engineModel(url, credential, fern, "garden-retired");
           textSize(size);
           launch({ fresh: true, engine: true });
-          await steps(`engine-fast-refused-open-${tag}`, [
+          await picturedSteps(`engine-fast-refused-${tag}`, [
             waitFor({ id: "home" }, 120_000),
             homeRow({ id: `bot-${fern}` }),
             ...openBotTasks(fern),
@@ -8397,15 +8409,11 @@ describe("the iOS app", () => {
             scrollTo(fast, "DOWN", SETTINGS_SCROLL_MS),
             still,
             waitFor({ ...fast, enabled: true }, 30_000),
-          ]);
-          await steps(`engine-fast-refused-${tag}`, [
-            await tapFastSwitch(fast.id),
+            tap({ ...fast, enabled: true }),
             waitFor(refused, 30_000),
             notSee(fast),
             still,
-          ]);
-          await shoot(`engine-fast-refused-${tag}`, "dark");
-          await steps(`engine-fast-refused-words-${tag}`, [
+            capture(`engine-fast-refused-${tag}`, "dark"),
             see({
               ...refused,
               text: lit(noFastModeWords("This model", "In Clawtrate on your computer")),
@@ -8482,18 +8490,26 @@ describe("the iOS app", () => {
         await shoot("engine-effort-choices", "dark");
         await steps("engine-effort-high", [
           tap(high),
-          scrollTo(value("High"), "UP", 60_000),
+          // The row stays in view and changes once the choice is sent. Scrolling before then
+          // passes it by.
+          waitFor(value("High"), 60_000),
           notSee({ id: "profile-effort-error" }),
         ]);
         await until("the engine keeps High effort", async () => (await kept()).effort === "high");
         await shoot("engine-effort-high", "dark");
-        await steps("engine-fast-open", [...toFast, see({ ...fast, checked: false }), see(cost)]);
         await steps("engine-fast-on", [
-          await tapFastSwitch(fast.id),
+          ...toFast,
+          see({ ...fast, checked: false }),
+          see(cost),
+          tap({ ...fast, checked: false, enabled: true }),
+        ]);
+        // The engine first: a press that never registered fails here, and a switch that shows an
+        // older reading fails in the next steps.
+        await until("the engine keeps fast mode on", async () => (await kept()).fast);
+        await steps("engine-fast-shown", [
           waitFor({ ...fast, checked: true, enabled: true }, 30_000),
           notSee({ text: "Couldn.t change fast mode.*" }),
         ]);
-        await until("the engine keeps fast mode on", async () => (await kept()).fast);
         await shoot("engine-fast-on", "dark");
         // Each change left the bot's other settings as they were.
         expect(await kept()).toEqual({ model: "garden-large", effort: "high", fast: true });
@@ -8510,12 +8526,12 @@ describe("the iOS app", () => {
         // Read again from the engine after a relaunch while fast mode is on, which a new bot never shows.
         textSize("large");
         await reread("default", true);
-        await steps("engine-fast-off", [
-          await tapFastSwitch(fast.id),
+        await steps("engine-fast-off", [tap({ ...fast, checked: true, enabled: true })]);
+        await until("the engine keeps fast mode off", async () => !(await kept()).fast);
+        await steps("engine-fast-off-shown", [
           waitFor({ ...fast, checked: false, enabled: true }, 30_000),
           see(cost),
         ]);
-        await until("the engine keeps fast mode off", async () => !(await kept()).fast);
         expect(await kept()).toEqual({ model: "garden-large", effort: "high", fast: false });
         // And at the largest text size.
         textSize("accessibility-extra-extra-extra-large");
@@ -10267,9 +10283,14 @@ describe("the iOS app", () => {
         waitFor(lit(`Noted: ${words}`), 90_000),
         // The system's Back: held, it lists the pages beneath (#3490).
         { longPressOn: back },
+        still,
+        // Held, Back opens its menu and the chat stays. If it went back instead, "Home" would name
+        // the whole list, and a tap on it would open the task in the middle.
+        notSee(home),
         waitFor("Home"),
         capture("home-back-menu", "dark"),
         tap("Home"),
+        waitFor(home),
         waitFor(start),
         tap(start),
         waitFor({ id: "new-task-bot", text: ".*Ada.*" }),
@@ -11814,6 +11835,10 @@ describe("the iOS app", () => {
     },
   );
 
+  // A long streaming reply opens at the end. Its first paragraph is off screen until we
+  // scroll back after the turn finishes. Only the last paragraph is marked as streaming.
+  const heldTail = lit(HELD_LONG.split("\n\n").at(-1)!);
+
   /** A bot of `name` on the check's engine whose turns hold their replies, and a way to let them go on. */
   const holdingBot = async (name: string, job = ENGINE_HOLDER) => {
     const engine = env.engine;
@@ -11884,7 +11909,7 @@ describe("the iOS app", () => {
         waitFor({ id: taskRow, text: `${lit(title)}, working, now` }, 30_000),
         see({ id: "state-working", childOf: { id: taskRow } }),
         tap({ id: taskRow }),
-        ...loadOrTryAgain(`${lit(HELD_FIRST)}.*`),
+        ...loadOrTryAgain(heldTail),
         // Text streams with no tool call: the bot is writing, not thinking. The task opens at its
         // end and follows it.
         waitFor({ id: "running-text", text: "Writing" }, 60_000),
@@ -11900,13 +11925,7 @@ describe("the iOS app", () => {
         waitGone({ id: "running" }, 240_000),
         // The reply's last words: the turn wrote it whole.
         waitFor(lit(heldDone(asked)), 60_000),
-        {
-          scrollUntilVisible: {
-            element: { text: `${lit(HELD_FIRST)}.*` },
-            direction: "UP",
-            timeout: 60_000,
-          },
-        },
+        scrollTo({ text: `${lit(HELD_FIRST)}.*` }, "UP", 60_000),
       ]);
 
       await finished(key);
@@ -11950,7 +11969,6 @@ describe("the iOS app", () => {
       // Several screens of it, still being written.
       await goOn(key);
       const taskRow = { id: `task-${lit(key)}` };
-      const reply = `${lit(HELD_FIRST)}.*`;
       launch({ fresh: true, engine: true });
       await steps("status-line", [
         waitFor({ id: "home" }, 120_000),
@@ -11958,8 +11976,8 @@ describe("the iOS app", () => {
         ...openBotTasks(bot),
         waitFor(taskRow, 30_000),
         tap(taskRow),
-        waitFor(reply, 90_000),
         scrollTo({ id: "running" }, "DOWN", 180_000),
+        waitFor({ id: "streaming-reply", text: heldTail }, 90_000),
         // The bot's avatar beside the phrase, one element by the desktop's name.
         waitFor({ id: "running", text: "Nell, thinking: Writing\\." }, 30_000),
         see({ id: "running-text", text: "Writing" }),
@@ -11980,7 +11998,7 @@ describe("the iOS app", () => {
         // The reply's last words, below the screen once the chat shows the reply from its start:
         // the turn wrote it whole.
         scrollTo({ text: lit(heldDone(asked)) }, "DOWN", 180_000),
-        { scrollUntilVisible: { element: { text: reply }, direction: "UP", timeout: 60_000 } },
+        scrollTo({ text: `${lit(HELD_FIRST)}.*` }, "UP", 60_000),
         navBack(),
         waitFor(taskRow, 20_000),
         ...backToBots(),

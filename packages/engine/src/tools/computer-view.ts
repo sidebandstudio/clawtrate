@@ -9,6 +9,7 @@ import {
   type ComputerSession,
 } from "../computer.ts";
 import type { DirectCall } from "../server.ts";
+import { MAC_OWN_WINDOW } from "../wire/frames.ts";
 import type { Payload } from "../types.ts";
 import type { ToolContext } from "./tool.ts";
 import type { computerActivity } from "./computer-activity.ts";
@@ -284,6 +285,8 @@ export function computerView(
       const signal = AbortSignal.any([remote.stop.signal, AbortSignal.timeout(remaining)]);
       try {
         const result = await remote.session.perform(action, signal, now + remaining);
+        // Nothing was sent. The device keeps control and can use another window.
+        if (held === active && result.status === "own-window") return { refused: MAC_OWN_WINDOW };
         if (
           held !== active ||
           signal.aborted ||

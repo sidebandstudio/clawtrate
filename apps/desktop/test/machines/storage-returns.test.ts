@@ -13,7 +13,12 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../../test/temp-dir.ts";
-import { sealedMachineStore, withMachines } from "../../src/host/machines.ts";
+import {
+  sealedMachineStore,
+  withMachines,
+  type KeptMachine,
+  type KeptMachines,
+} from "../../src/host/machines.ts";
 import {
   sealedComputerStore,
   withOtherComputer,
@@ -256,6 +261,80 @@ describe("the computers' store, after a launch that couldn't read it", () => {
       await store.save(computer(3, true));
       expect(onDisk(path), `locked at launch: ${locked}`).toEqual(computer(3, true));
     }
+  });
+});
+
+const machine = (n: number, current = false): KeptMachine => ({
+  name: `box-${n}`,
+  device: { id: `box-device-${n}`, token: `box-token-${n}` },
+  current,
+  id: `machine-${n}`,
+});
+
+/** What the machines' file at `path` holds, unsealed. */
+const machinesOnDisk = (path: string) => onDisk(path) as unknown as KeptMachines | null;
+
+/** `list` kept over SSH as the file holds it, then a store that loaded it while secure storage said no. */
+async function skippedMachines(list: object) {
+  const path = join(tempDir("kept-"), "machine");
+  const sealer = switchable();
+  await writeFile(path, await sealer.box.encrypt(JSON.stringify(list)));
+  sealer.state.available = false;
+  const store = sealedMachineStore(path, sealer.box);
+  expect(await store.load()).toBeNull();
+  return { path, store, ...sealer };
+}
+
+describe("the store of the machines over SSH, after a launch that couldn't read it", () => {
+  it("#4082: the first save once secure storage answers keeps the machines kept before, none of them in use", async () => {
+    const before = { ...machine(1, true), others: [machine(2)] };
+    const { path, store, state, box } = await skippedMachines(before);
+    // Still no answer: nothing is written, and the save says so.
+    expect(await store.save(machine(3, true))).toBe(false);
+    expect(machinesOnDisk(path)).toEqual(before);
+    state.available = true;
+    expect(await store.save(machine(3, true))).toBe(true);
+    const kept = { ...machine(3, true), others: [machine(1), machine(2)] };
+    expect(machinesOnDisk(path)).toEqual(kept);
+    expect(await sealedMachineStore(path, box).load()).toEqual(kept);
+    // A later save in that run keeps them too, with none of its own left.
+    await store.save(null);
+    expect(machinesOnDisk(path)).toEqual({ ...machine(1), others: [machine(2)] });
+  });
+
+  it("#4082: an entry that can't be read is written back exactly", async () => {
+    const damaged = {
+      name: "box-9",
+      device: { id: "box-device-9" },
+      current: true,
+      more: [1, null],
+    };
+    const { path, store, state } = await skippedMachines({
+      ...machine(1, true),
+      others: [damaged, machine(2)],
+    });
+    state.available = true;
+    await store.save(machine(3, true));
+    expect(machinesOnDisk(path)).toEqual({
+      ...machine(3, true),
+      others: [machine(1), machine(2), damaged],
+    });
+  });
+
+  it("#4082: only a machine saved with the same id or the same pairing takes a carried one's place, never one with its name", async () => {
+    const { path, store, state } = await skippedMachines({
+      ...machine(1, true),
+      others: [machine(2), machine(3)],
+    });
+    state.available = true;
+    const sameId = { ...machine(4), id: "machine-1" };
+    const samePairing = { ...machine(5), device: machine(2).device };
+    const sameName = { ...machine(6, true), name: "box-3" };
+    await store.save({ ...sameName, others: [sameId, samePairing] });
+    expect(machinesOnDisk(path)).toEqual({
+      ...sameName,
+      others: [sameId, samePairing, machine(3)],
+    });
   });
 });
 
@@ -590,6 +669,44 @@ describe("the app's host, after a launch that couldn't use secure storage", () =
       await c.devices(),
       (await box.devices()).length,
     ]).toEqual([1, 1, 1, 1]);
+  });
+
+  it("#4082: machines over SSH kept before are all back after adding another once it answers", async () => {
+    const box = await engineBox();
+    await seedBox(box.owner, "Bo");
+    const ssh = boxTransport(box).transport;
+    const kept = profile();
+    /** Adds the machine `name` in a launch, and waits for its run to end. */
+    const add = async ({ runtime }: Host, name: string) => {
+      runtime.add(name);
+      const run = await until(runtime.client.store, (state) => {
+        const ran = state.connection.machine?.run;
+        return ran?.name === name && ran.status !== "running" && ran;
+      });
+      expect(run.status).toBe("done");
+    };
+    const first = await launch(kept, ssh);
+    await add(first, "box");
+    await add(first, "mini");
+    await first.quit();
+
+    kept.state.available = false;
+    const second = await launch(kept, ssh);
+    expect(second.runtime.client.state.connection.machine).toBeUndefined();
+    kept.state.available = true;
+    await add(second, "studio");
+    await second.quit();
+
+    const third = await launch(kept, ssh);
+    const list = third.runtime.client.state.connection.machine?.list;
+    expect(list?.map((each) => [each.name, each.current])).toEqual([
+      ["studio", true],
+      ["box", false],
+      ["mini", false],
+    ]);
+    // Each still on the session it was let in with.
+    await homesOnce(third.runtime, ["here", "ssh", "ssh", "ssh"]);
+    expect(await box.devices()).toHaveLength(3);
   });
 
   it("#3872: what that run pairs again or forgets stays that way, and nothing it never showed is lost", async () => {

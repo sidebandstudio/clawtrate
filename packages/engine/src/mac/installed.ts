@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { ComputerHost, ComputerSession } from "../computer.ts";
 import { startDriver } from "./driver.ts";
 import { macComputer } from "./host.ts";
+import { outsideClawtrate } from "./own-window.ts";
 import { macPipe, screenPreview } from "./preview.ts";
 
 function availability(reply: string) {
@@ -44,6 +45,7 @@ export function installedComputer(
         if (result !== "ready") probe.close();
         return result;
       },
+      outsideClawtrate(probe),
       async (signal) => {
         if (viewer) return start(signal);
         // Keep Apple's Stop available between tool calls, even without a viewer.

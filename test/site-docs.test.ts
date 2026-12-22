@@ -160,3 +160,14 @@ it("#3664: the current Mac guide names the four jobs, their limits and the sampl
   );
   expect(chapter).toContain('href="../#jobs"');
 });
+
+it("#4005: the install chapter sends Windows readers to the Windows download page and says it is unsigned", () => {
+  // The section before the Mac install section, whose own opening tag ends `before`.
+  const before = page.split('id="install-the-mac-beta"')[0]!;
+  const ahead = before.slice(0, before.lastIndexOf("<section"));
+  const words = ahead.slice(ahead.lastIndexOf("<section")).replace(/\s+/g, " ");
+  expect(words).not.toContain("Windows builds are not published yet.");
+  expect(words).toContain('<a href="../download/windows/">the Windows download page</a>');
+  expect(words).toContain("It isn't signed yet");
+  expect(existsSync(new URL("../download/windows/index.html", DOCS))).toBe(true);
+});

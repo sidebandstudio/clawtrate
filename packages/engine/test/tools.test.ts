@@ -81,6 +81,7 @@ import {
 import { browserPath } from "../src/tools/page-preview.ts";
 import { CALL_TURN_HEADER, NOT_ITS_TURN } from "../src/tools/server.ts";
 import { connect, manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
+import { standInMac } from "./stand-in-mac.ts";
 
 /** A turn that waits until the test lets it go, then says "Done". */
 const HOLD: ScriptStep[] = [
@@ -790,6 +791,7 @@ if (role === "session") {
 process.stdin.on("data", command => {
   const file = ${JSON.stringify(state)};
   if (String(command) === "i" && fs.existsSync(file + ".dialog")) return console.log("dialog");
+  if (/^[kp]/.test(String(command))) return console.log("clear");
   if (String(command) === "a") fs.writeFileSync(file, "ready");
   if (String(command) === "s") fs.appendFileSync(file + ".setup", "s");
   console.log(role === "check" || role === "session" ? fs.readFileSync(file, "utf8") : "/9j/" + role);
@@ -1749,6 +1751,227 @@ if (process.argv[2] === "serve") {
     expect(bot).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(e.record.eventsAfter(0))).not.toMatch(/private-picture|private input/);
   }
+
+  const BOT_OWN_WINDOW =
+    "Clawtrate's own window is only for the person. Press cmd+space to open another app.";
+
+  it("#4192: with Clawtrate in front, a bot opens TextEdit from Spotlight and types a line", async () => {
+    const { landed, host } = standInMac(PNG.toString("base64"));
+    const e = await engine({ computerHost: host });
+    e.commit("computer.permission", { botId: "ada", on: true });
+    const { call } = await e.client((await e.working()).token);
+    expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+    const ok = { error: false, text: "Input sent. Check the result with a screenshot." };
+    // Each call follows the last at once, before the keyboard has moved.
+    expect(await call("computer", { action: "key", keys: "cmd+space" })).toEqual(ok);
+    expect(await call("computer", { action: "type", text: "TextEdit" })).toEqual(ok);
+    expect(await call("computer", { action: "key", keys: "enter" })).toEqual(ok);
+    expect(await call("computer", { action: "type", text: "The garden opens" })).toEqual(ok);
+    expect(landed).toEqual([
+      ["Spotlight", "TextEdit"],
+      ["Spotlight", "enter"],
+      ["TextEdit", "The garden opens"],
+    ]);
+  });
+
+  // 60 characters. The driver gets 16, 16, 16 and 12.
+  const LINE = "The garden opens at nine, and the gate stays open until six.";
+  const PART = 'Typed the first 32 of 60 characters, ending in "ne, and th", then stopped. ';
+  const REST = "Don't type that part again. ";
+
+  /** A bot with the keyboard in TextEdit. `typed` is what reached it. */
+  async function typing(path = "direct") {
+    const { mac, landed, host } = standInMac(PNG.toString("base64"));
+    mac.focus = "TextEdit";
+    const e = await engine({ computerHost: path === "linked" ? viaMacSession(host) : host });
+    e.commit("computer.permission", { botId: "ada", on: true });
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    const type = (text: string) => call("computer", { action: "type", text });
+    const typed = () => landed.map(([app, text]) => (expect(app).toBe("TextEdit"), String(text)));
+    return { e, mac, taskId, call, type, typed };
+  }
+
+  it.each(["direct", "linked"])(
+    "#4192: typing that stops part-way says how much went in, and the rest completes it once (%s)",
+    async (path) => {
+      const { mac, type, typed } = await typing(path);
+      mac.typing = (count) => {
+        // The keyboard moves once the second piece is in.
+        if (count === 2) queueMicrotask(() => (mac.focus = "Clawtrate"));
+      };
+      expect(await type(LINE)).toEqual({ error: true, text: PART + REST + BOT_OWN_WINDOW });
+      expect(typed()).toEqual(["The garden opens", " at nine, and th"]);
+      // Nothing more goes in, so this answer has nothing to say about a first part.
+      expect(await type(LINE.slice(32))).toEqual({ error: true, text: BOT_OWN_WINDOW });
+      mac.focus = "TextEdit";
+      expect((await type(LINE.slice(32))).error).toBe(false);
+      expect(typed().join("")).toBe(LINE);
+    },
+    15000,
+  );
+
+  it.each([
+    { check: "locked", error: true, reason: "This Mac is locked." },
+    {
+      check: "accessibility",
+      error: true,
+      reason: "Clawtrate needs Accessibility access on this Mac.",
+    },
+    { check: "dialog", error: false, reason: "A person needs to answer the dialog on this Mac." },
+  ] as const)(
+    "#4192: typing cut off part-way keeps its own reason after the count ($check)",
+    async ({ check, error, reason }) => {
+      const { e, mac, taskId, type, typed } = await typing();
+      mac.typing = (count) => {
+        if (count === 2) mac.check = check;
+      };
+      expect(await type(LINE)).toEqual({ error, text: PART + REST + reason });
+      expect(typed()).toHaveLength(2);
+      // No card that would type it all again once answered.
+      expect(e.record.view((state) => state.openRequests(taskId))).toEqual([]);
+    },
+  );
+
+  it("#4192: a driver that fails part-way is counted only up to the piece before", async () => {
+    const { mac, type, typed } = await typing();
+    mac.typing = (count) => {
+      if (count === 2) throw new Error("private detail");
+    };
+    expect(await type(LINE)).toEqual({
+      error: true,
+      text:
+        'Typed the first 16 of 60 characters, ending in "rden opens", then stopped. ' +
+        REST +
+        "The next few characters may have been typed too. This Mac couldn't carry out that action.",
+    });
+    expect(typed()).toEqual(["The garden opens"]);
+  });
+
+  it("#4192: typing never splits an emoji, and counts it as one character", async () => {
+    const { mac, type, typed } = await typing();
+    const family = "👨‍👩‍👧‍👦";
+    const text = "Planting day " + family.repeat(3) + " é\u0301\nBring gloves";
+    mac.typing = (count) => {
+      if (count === 3) queueMicrotask(() => (mac.focus = "Clawtrate"));
+    };
+    expect(await type(text)).toEqual({
+      error: true,
+      text:
+        `Typed the first 18 of 31 characters, ending in " day ${family.repeat(3)} é\u0301", then stopped. ` +
+        REST +
+        BOT_OWN_WINDOW,
+    });
+    expect(typed()).toEqual(["Planting day ", family.repeat(2), family + " é\u0301"]);
+  });
+
+  /** An approval and a bot's access, both answered by any input that lands in Clawtrate. */
+  async function clawtrateOnScreen(sendLabel: string) {
+    const pressed = vi.fn(() => {
+      e.commit("request.answer", { ...request, answer: { optionId: "allow_once" } });
+      e.commit("computer.permission", { botId: "bo", on: true });
+    });
+    const { mac, landed, host } = standInMac(PNG.toString("base64"), pressed);
+    const e = await engine({ computerHost: host });
+    e.commit("computer.permission", { botId: "ada", on: true });
+    const { taskId, token } = await e.working();
+    const other = await e.working("bo");
+    const turnId = e.record.snapshot(other.taskId).turns[0]!.id;
+    const request = { turnId, requestId: "approval" };
+    e.commit("turn.request", {
+      ...request,
+      kind: "approval",
+      prompt: "Bo wants to go ahead",
+      options: [
+        { id: "allow_once", label: sendLabel },
+        { id: "decline", label: "Don't" },
+      ],
+      status: "open",
+    });
+    const unanswered = () => {
+      expect(pressed).not.toHaveBeenCalled();
+      expect(landed.filter(([app]) => app === "Clawtrate")).toEqual([]);
+      expect(e.record.view((state) => state.openRequests(other.taskId))).toHaveLength(1);
+      expect(e.record.view((state) => state.bot("bo")?.canUseMac)).toBe(false);
+    };
+    unanswered();
+    return { e, mac, landed, taskId, token, unanswered };
+  }
+
+  it.each(["Send", "Allow"])(
+    "#4192: computer use never presses anything in Clawtrate: a bot can't press %s or change a bot's access",
+    async (label) => {
+      const { e, mac, landed, token, unanswered } = await clawtrateOnScreen(label);
+      const { call } = await e.client(token);
+      expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+      const refused = { error: true, text: BOT_OWN_WINDOW };
+      for (const args of [
+        { action: "click", x: 20, y: 20 },
+        { action: "double_click", x: 20, y: 20 },
+        { action: "right_click", x: 20, y: 20 },
+        { action: "scroll", x: 20, y: 20, direction: "down" },
+        { action: "drag", x: 120, y: 20, to_x: 20, to_y: 20 },
+        { action: "key", keys: "enter" },
+        { action: "type", text: "yes\n" },
+      ])
+        expect(await call("computer", args)).toEqual(refused);
+      unanswered();
+      expect(landed).toEqual([]);
+      // The turn goes on with the same picture.
+      expect((await call("computer", { action: "click", x: 120, y: 20 })).error).toBe(false);
+      expect(mac.focus).toBe("TextEdit");
+      expect((await call("computer", { action: "type", text: "yes" })).error).toBe(false);
+      expect(landed).toEqual([
+        ["TextEdit", "click"],
+        ["TextEdit", "yes"],
+      ]);
+    },
+    15000,
+  );
+
+  it.each(["Send", "Allow"])(
+    "#4192: computer use never presses anything in Clawtrate: a controlling device can't press %s or change a bot's access, and keeps control",
+    async (label) => {
+      const { e, mac, landed, taskId, unanswered } = await clawtrateOnScreen(label);
+      const desk = await pairViewer(e.server.port, taskId, "Desk");
+      await desk.call("computer.view", { full: true });
+      expect(await desk.call("computer.control", { take: true })).toBe(true);
+      const input = async (value: Frame) => {
+        const view = await desk.call("computer.view", { full: true });
+        expect(view).toMatchObject({ control: true, frameId: expect.any(String) });
+        expect(view).not.toHaveProperty("occupied");
+        const { frameId } = view as { frameId: string };
+        const { id: _id, ...answer } = await desk.request("computer.input", {
+          frameId,
+          input: value,
+        });
+        return answer;
+      };
+      const refused = {
+        t: "answer",
+        ok: false,
+        reason: "Clawtrate can't be used through the screen. Use it on this device.",
+      };
+      const [x, y] = [0.1, 0.2];
+      for (const value of [
+        { action: "click", x, y },
+        { action: "double_click", x, y },
+        { action: "right_click", x, y },
+        { action: "scroll", x, y, direction: "down", amount: 2 },
+        { action: "drag", x: 0.8, y, to_x: x, to_y: y },
+        { action: "key", keys: "enter" },
+        { action: "type", text: "y" },
+      ])
+        expect(await input(value)).toEqual(refused);
+      unanswered();
+      expect(landed).toEqual([]);
+      const sent = { t: "answer", ok: true, value: true };
+      expect(await input({ action: "click", x: 0.8, y })).toEqual(sent);
+      expect(mac.focus).toBe("TextEdit");
+      expect(await input({ action: "type", text: "y" })).toEqual(sent);
+    },
+    15000,
+  );
 
   it("answers only a live session's token, never a page, and keeps the token out of the record", async () => {
     const logged = (["log", "info", "warn", "error", "debug"] as const).map((method) =>

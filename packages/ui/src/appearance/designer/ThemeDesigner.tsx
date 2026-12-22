@@ -22,6 +22,7 @@ import { haptic } from "../../haptics.ts";
 import { ArrowUpIcon, CheckIcon, ChevronIcon, ClockIcon, UndoIcon } from "../../icons.tsx";
 import { Menu, type MenuEntry } from "../../Menu.tsx";
 import { CloseSettings, OpenSettings } from "../../settings-close.ts";
+import { SETTINGS_SECTIONS, sectionNameOn } from "../../settings-meta.ts";
 import { useUndoOffer } from "../../undo-shortcut.ts";
 import { AdjustTheme } from "../AdjustTheme.tsx";
 import { ownPicture } from "../scene.ts";
@@ -71,6 +72,7 @@ export const unavailableLine = (name?: string) =>
     ? "Choose where to design this."
     : `${name} isn't available now, so choose where to design this.`;
 const PLACEHOLDER = "Describe a color palette…";
+const [, ACCOUNTS] = SETTINGS_SECTIONS.find(([id]) => id === "accounts")!;
 
 function Spark() {
   return (
@@ -397,7 +399,7 @@ export function DesignerCard({
   listed: AskableSubscriptions;
 }) {
   const bridge = useBridge();
-  const { accounts } = useClawtrateState();
+  const { accounts, connection } = useClawtrateState();
   const session = designerSession(bridge);
   const studio = useSession(session);
   const progress = designerProgress(session);
@@ -506,6 +508,7 @@ export function DesignerCard({
   const [preference, prefer] = useState(imagePreference);
   const [needsPlan, showPlanHelp] = useState(false);
   const openSettings = useContext(OpenSettings);
+  const accountsName = sectionNameOn(connection.engine === true, "accounts", ACCOUNTS);
   const [replace, allowReplace] = useState<{ target: string; wallpaper: string }>();
   const extended = useSyncExternalStore(
     host.subscribe ?? NO_SUBSCRIBE,
@@ -867,7 +870,7 @@ export function DesignerCard({
                   openSettings?.("accounts");
                 }}
               >
-                Accounts
+                {accountsName}
               </a>
               , or continue without it.
             </>

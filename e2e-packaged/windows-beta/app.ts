@@ -4,11 +4,14 @@
 // leaves open. A start with a debugging port is automated, so its engine runs the scripted agent
 // (apps/desktop/src/engine/mode.ts): no agent program runs. Run only on a disposable runner.
 
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFile, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
 import { withinLimit } from "../real-update/verdict.ts";
+
+const run = promisify(execFile);
 
 /** Polls `probe` until it gives something other than null, for at most `ms`. */
 export async function until<T>(
@@ -26,15 +29,48 @@ export async function until<T>(
   }
 }
 
+// Windows PowerShell started from a PowerShell 7 step inherits its module path, which hides its
+// own modules, the certificate drive among them: it finds its own without it.
+const powershellEnv = () =>
+  Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => name.toLowerCase() !== "psmodulepath"),
+  );
+const powershellArgs = (script: string) => [
+  "-NoProfile",
+  "-NonInteractive",
+  "-ExecutionPolicy",
+  "Bypass",
+  "-Command",
+  script,
+];
+
 /** Runs a PowerShell script and returns what it printed; a script that throws fails the call. */
 export function powershell(script: string): string {
-  const ran = spawnSync(
-    "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
-    { encoding: "utf8", timeout: 120_000 },
-  );
-  if (ran.status !== 0) throw new Error(`PowerShell failed: ${ran.stderr || ran.stdout}`);
+  const ran = spawnSync("powershell.exe", powershellArgs(script), {
+    encoding: "utf8",
+    timeout: 120_000,
+    env: powershellEnv(),
+  });
+  if (ran.status !== 0)
+    throw new Error(`PowerShell failed: ${ran.stderr || ran.stdout || ran.error || ran.signal}`);
   return ran.stdout.trim();
+}
+
+/** As `powershell`, without blocking this process: for a script that needs this process to answer. */
+export async function powershellAsync(script: string): Promise<string> {
+  try {
+    const { stdout } = await run("powershell.exe", powershellArgs(script), {
+      encoding: "utf8",
+      timeout: 120_000,
+      env: powershellEnv(),
+    });
+    return stdout.trim();
+  } catch (error) {
+    const failed = error as { stderr?: string; stdout?: string };
+    throw new Error(`PowerShell failed: ${failed.stderr || failed.stdout || String(error)}`, {
+      cause: error,
+    });
+  }
 }
 
 export interface Installation {
@@ -138,6 +174,8 @@ export interface Running {
  * its window's page once its bridge is there.
  */
 export async function launch(location: string, userData: string): Promise<Running> {
+  // A port file left from an earlier start would name that start's port.
+  rmSync(join(userData, "DevToolsActivePort"), { force: true });
   const child = spawn(
     join(location, "Clawtrate.exe"),
     [`--user-data-dir=${userData}`, "--remote-debugging-port=0"],
@@ -157,7 +195,8 @@ export async function launch(location: string, userData: string): Promise<Runnin
   const target = await until("the app's window", 60_000, async () => {
     const listed = await fetch(`http://127.0.0.1:${port}/json/list`, {
       signal: AbortSignal.timeout(10_000),
-    });
+    }).catch(() => null);
+    if (!listed?.ok) return null;
     const targets = (await listed.json()) as { type: string; webSocketDebuggerUrl: string }[];
     return targets.find((each) => each.type === "page") ?? null;
   });

@@ -671,6 +671,17 @@ describe("assembling the site", () => {
     return new Response("", { status: 404 });
   };
 
+  it("#4005: assembling a Mac-only release removes the Windows offer from the install guide", async () => {
+    fixture();
+    mkdirSync(join(source, "docs"));
+    writeFileSync(
+      join(source, "docs/index.html"),
+      "Guide<!-- windows-installer -->Windows<!-- /windows-installer -->",
+    );
+    await assembleSite(source, output, oneBeta, undefined, null);
+    expect(readFileSync(join(output, "docs/index.html"), "utf8")).toBe("Guide");
+  });
+
   it("refuses, deploying nothing, when there is no site source", async () => {
     await expect(assembleSite(source, output, none, undefined, null)).rejects.toThrow(
       "index.html does not exist: there is no site to deploy.",
