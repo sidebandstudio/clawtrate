@@ -159,7 +159,7 @@ export async function googleServer() {
     if (url.pathname !== "/token" || form.get("client_id") !== clientId) return bad();
     const query = fake.authorizations.at(-1)!;
     let refresh: string | undefined;
-    let subject = fake.subject;
+    let subject: string = fake.subject;
     const renewing = form.get("grant_type") === "refresh_token";
     if (renewing) {
       const known = offline.get(form.get("refresh_token") ?? "");
