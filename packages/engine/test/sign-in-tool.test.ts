@@ -881,7 +881,7 @@ describe("#4119: a bot signs in a named subscription", () => {
   it("#4119: a folder that moved or changed says so in the engine's own words, and opens nothing", async () => {
     const { e, work, inputs, home } = await named();
     inputs[0]!.subscription = work;
-    renameSync(home, `${home}-moved`);
+    renameSync(home, join(tempDir("before-"), "home"));
     mkdirSync(home);
     await e.say(ASK);
     const shown = await e.ended(1);

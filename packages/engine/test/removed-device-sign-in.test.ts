@@ -341,7 +341,7 @@ describe("removing a device also ends a sign-in it started, then looks at its su
     );
     expect(await ask(phone.peer, AWAY, { subscription })).toMatchObject(STARTED);
     await e.remove(phone.id);
-    renameSync(home, `${home}-before`);
+    renameSync(home, join(tempDir("before-"), "home"));
     mkdirSync(home);
     expect(await ask(e.me, "agents.look", { subscription })).toHaveProperty("refused");
     const payload = { subscriptionId: subscription };

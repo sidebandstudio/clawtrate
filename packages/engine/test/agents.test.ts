@@ -1330,7 +1330,7 @@ describe("a sign-in", () => {
     placeProgram(folder, "claude");
     const signal = new AbortController().signal;
     const moved = addSubscription("claude");
-    renameSync(moved.home, `${moved.home}-moved`);
+    renameSync(moved.home, join(tempDir("before-"), "home"));
     mkdirSync(moved.home);
     expect(await work.signInUntilEnded(moved.id, signal)).toEqual({
       line: "Work's folder has moved or changed. Confirm it under Subscriptions.",
@@ -1442,7 +1442,7 @@ describe("a sign-in", () => {
     const looks = e.looks();
     const next = e.signIn();
     await settle();
-    renameSync(e.home, `${e.home}-before`);
+    renameSync(e.home, join(tempDir("before-"), "home"));
     mkdirSync(e.home);
     e.exit();
     expect(await next).toEqual(NOT_STARTED);
