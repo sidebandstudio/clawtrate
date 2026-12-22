@@ -3335,15 +3335,17 @@ test.describe("the room, with messages after the card", () => {
           await run(page, 1_000);
           await expect(page.getByTestId("repeat-on")).toBeVisible();
           await risen(page);
+          // Out of view below many messages, the room goes once the page has seen that it is.
+          const gone = view === "not at the end" && many;
+          if (gone) await expect(page.locator(".rrepeat-room")).toHaveCount(0);
           const now = await drawn(page);
           // Nothing above moves; the line takes the card's top; the page keeps its height.
           expect(now.head).toBe(was.head);
           expect(now.box).toBe(was.box);
           expect(now.scrollTop).toBe(was.scrollTop);
           // The room left at the chat's end: kept while any of it can be in view, the scroll range
-          // as it was; already out of view below many messages, it has gone at once.
-          if (view === "not at the end" && many) {
-            expect(await kept(page)).toBe(false);
+          // as it was; already out of view below many messages, it has gone.
+          if (gone) {
             expect(now.end).toBeLessThan(was.end);
           } else {
             expect(await kept(page)).toBe(true);
