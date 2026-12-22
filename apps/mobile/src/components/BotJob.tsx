@@ -22,7 +22,13 @@ import { Button, Txt } from "./ui.tsx";
 
 type JobRead = { job: string | null; stamp: GatewayStamp };
 
-type Draft = { text: string; expected: string | null; masked: boolean };
+type Draft = {
+  text: string;
+  expected: string | null;
+  masked: boolean;
+  scope: string;
+  at: number | null;
+};
 
 export function BotJob({
   active = true,
@@ -40,10 +46,14 @@ export function BotJob({
   onPersonality?: () => void;
 }) {
   const { client, send, redact } = useRuntime();
-  const [read, retry] = useKeyedRead(scope, load);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  // Hold the field's original read while typing. Save checks its digest and a reconnect reads afresh.
+  const [read, retry] = useKeyedRead(
+    scope !== null && draft?.at === connection.connectedAt ? draft.scope : scope,
+    load,
+  );
   const loaded = read.status === "ready" ? read.value : null;
   const [saved, setSaved] = useState<{ read: JobRead; job: string } | null>(null);
-  const [draft, setDraft] = useState<Draft | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
@@ -187,7 +197,7 @@ export function BotJob({
               onPress={() => {
                 if (!current() || pending.current) return;
                 field.current = null;
-                setDraft({ text: initial, masked, expected });
+                setDraft({ text: initial, masked, expected, scope, at: connection.connectedAt });
                 setProblem(null);
               }}
             />
