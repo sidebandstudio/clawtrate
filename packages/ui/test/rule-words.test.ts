@@ -157,6 +157,28 @@ describe("#3548: a bot's rules in words", () => {
     ).toEqual(["shell", "web", "mcp__docs", "mcp__my-notes"]);
   });
 
+  it("#4320: doesn't offer a server or a tool a rule already names, however the rule spells it", () => {
+    const tools = ["mcp__my_docs", "mcp__mail__read_all", "mcp__course"];
+    const deny = ["mcp__My-Docs", "mcp__mail__Read-All", "shell"];
+    expect(
+      ruleChoices({ tools, rules: { deny, status: { deny: {} } } }).map((each) => each.pattern),
+    ).toEqual(["web", "mcp__course", "mcp__mail"]);
+  });
+
+  it("#4320: says a rule can be got around on each program that can't limit a bot's files", () => {
+    const deny = ["mcp__clawtrate__message_bot"];
+    const rules = { deny, status: { deny: { mcp__clawtrate__message_bot: "bypassable" } } };
+    const hints = ["codex", "opencode", "copilot", "kiro"].map(
+      (agent) => ruleRows(rules, agent, "Juniper")[0]?.hint,
+    );
+    expect(hints).toEqual(
+      ["Codex", "OpenCode", "GitHub Copilot", "Kiro"].map(
+        (program) =>
+          `${program} can't limit which files Juniper changes, so this can be got around.`,
+      ),
+    );
+  });
+
   it("#3548: adds a rule and sets the only files, keeping the rest", () => {
     expect(withRule(undefined, "shell")).toEqual({ deny: ["shell"] });
     expect(withRule(STUDY, "web")).toEqual({

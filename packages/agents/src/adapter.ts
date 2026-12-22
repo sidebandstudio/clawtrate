@@ -70,7 +70,8 @@ export interface OpenSessionInput {
   readonly permissionMode?: PermissionMode;
   /**
    * The bot's rules, which the adapter holds in every mode or refuses to open the session: only an
-   * agent whose kind `RULES_ENFORCED` lists the rules' kinds for is given them.
+   * agent whose kind `RULES_ENFORCED` lists the rules' kinds for is given them. One about the
+   * engine's own tools can be given to any: the engine holds it (`heldByEngine`).
    */
   readonly rules?: BotRules;
   /**

@@ -16,6 +16,9 @@ export interface BotRules {
   readonly writeOnly?: readonly string[];
 }
 
+/** The name each program knows the engine's own tool server by. */
+export const TOOL_SERVER_NAME = "clawtrate";
+
 /** What a rule is about, as each agent program enforces it or not. */
 export type RuleKind = "shell" | "web" | "server" | "tool" | "builtin" | "write-only";
 
@@ -24,7 +27,8 @@ export type RuleKind = "shell" | "web" | "server" | "tool" | "builtin" | "write-
  * around it: the shell is allowed, and a command can reach a site or write a file all the same; or
  * the bot may write any file, and a bot that can change any file can change what its agent program
  * runs next time (its user settings, a shell's startup file). `not-enforced`: this agent program
- * has no way for the engine to hold it, so the bot's turns do not run while it is set.
+ * has no way for the engine to hold it, and the engine doesn't hold it itself (`heldByEngine`), so
+ * the bot's turns do not run while it is set.
  */
 export type RuleStatus = "enforced" | "bypassable" | "not-enforced";
 
@@ -40,6 +44,7 @@ const ALL: readonly RuleKind[] = ["shell", "web", "server", "tool", "builtin", "
  * What each agent program's adapter enforces. Claude Code: its hook before each tool, which runs
  * in every mode, sub-agents' tools included. Codex: only settings it reads at start, which turn its
  * shell, its web search or a whole tool server off; it has no hook the engine can answer per call.
+ * A rule about the engine's own tools is held on every program, listed here or not (`heldByEngine`).
  */
 export const RULES_ENFORCED: Readonly<Record<string, readonly RuleKind[]>> = {
   claude: ALL,
@@ -81,7 +86,16 @@ export function serverOf(pattern: string): { server: string; tool?: string } {
 }
 
 /**
- * The one form a tool server's name, or a rule about a whole server, is compared in: as Codex
+ * Whether the engine itself holds the rule `pattern`, whatever program the bot runs on: it is about
+ * the engine's own tools, each call of which the engine checks before it does anything. Only by the
+ * engine's server's exact name: spelled another way, it can be about another server too, which only
+ * the program could hold it for.
+ */
+export const heldByEngine = (pattern: string): boolean =>
+  pattern.startsWith("mcp__") && serverOf(pattern).server === TOOL_SERVER_NAME;
+
+/**
+ * The one form a tool server's name, a rule about one or a tool of one is compared in: as Codex
  * starts the names of its tools, with each character but a letter, a digit or `_` as `_`, and in
  * one case.
  */
@@ -90,6 +104,10 @@ export const serverForm = (name: string): string =>
     .replace(/^mcp__/u, "")
     .replace(/[^A-Za-z0-9_]/gu, "_")
     .toLowerCase()}`;
+
+/** Whether `name` is a tool server as `ToolsEvent.unheld` names one, whether or not `deny` takes it. */
+export const isServerForm = (name: string): boolean =>
+  name.length <= RULE_MAX_CHARS && /^mcp__[A-Za-z0-9_-]+$/u.test(name);
 
 /**
  * Whether the rule `pattern` is about the tool server `name` on Codex, however either is spelled:
@@ -153,7 +171,7 @@ export const FILE_TOOLS: readonly string[] = ["Write", "Edit", "MultiEdit", "Not
 
 /**
  * Each rule's status on an agent program that enforces the kinds `enforced`, less the tool servers
- * `unheld` (`ToolsEvent.unheld`). Nothing is
+ * `unheld` (`ToolsEvent.unheld`); one the engine holds itself is held on each. Nothing is
  * `enforced` while the bot may write any file: neither `writeOnly` nor a denial of every file tool
  * holds its writes, so it could change what its program runs next time, its shell back on included.
  * Past that, only `shell` is `enforced` while the shell is allowed.
@@ -167,8 +185,8 @@ export function ruleStatuses(
   const writesHeld =
     (enforced.includes("write-only") && rules.writeOnly !== undefined) ||
     (enforced.includes("builtin") && FILE_TOOLS.every((tool) => rules.deny.includes(tool)));
-  const status = (kind: RuleKind): RuleStatus =>
-    !enforced.includes(kind)
+  const status = (kind: RuleKind, own = false): RuleStatus =>
+    !own && !enforced.includes(kind)
       ? "not-enforced"
       : writesHeld && (kind === "shell" || shellHeld)
         ? "enforced"
@@ -179,7 +197,7 @@ export function ruleStatuses(
         pattern,
         unheld.some((each) => isAboutServer(pattern, each))
           ? "not-enforced"
-          : status(ruleKind(pattern)),
+          : status(ruleKind(pattern), heldByEngine(pattern)),
       ]),
     ),
     ...(rules.writeOnly === undefined ? {} : { writeOnly: status("write-only") }),
@@ -360,7 +378,8 @@ const isUnknown = (tool: string): boolean =>
 
 /**
  * The pattern of `deny` that refuses a call of `tool`, by Claude Code's name for it, with `input`;
- * or none. `web` refuses a tool of the program's own that the engine doesn't know, too.
+ * or none. `web` refuses a tool of the program's own that the engine doesn't know, too. A tool
+ * server and its tools are matched however either is spelled (`serverForm`).
  */
 export function denyingRule(
   deny: readonly string[],
@@ -374,7 +393,9 @@ export function denyingRule(
       case "web":
         return goesOnline(tool, input) || isUnknown(tool);
       case "server":
-        return tool.startsWith(`${pattern}__`);
+        return tool.startsWith("mcp__") && serverForm(tool).startsWith(`${serverForm(pattern)}__`);
+      case "tool":
+        return tool.startsWith("mcp__") && serverForm(tool) === serverForm(pattern);
       default:
         return tool === pattern;
     }

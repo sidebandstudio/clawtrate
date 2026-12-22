@@ -376,6 +376,21 @@ describe("#3548: a bot's rules on the engine", () => {
     });
   });
 
+  it("#4320: a rule for a server Codex can't be held to reads as not enforced, whatever the server's name starts or ends in", async () => {
+    const tools = { type: "tools" as const, tools: [], unheld: ["mcp___x", "mcp__a_"] };
+    const agent = new ScriptedAgent({ turns: [[tools, { type: "say", pieces: ["Hi."] }]] });
+    const { peer, botId } = await engineWith("codex", agent);
+    const taskId = made(await command(peer, "task.create", { botId, title: "Notes" }));
+    await command(peer, "message.send", { taskId, text: "Hello" });
+    await ended(peer, taskId);
+    const deny = ["mcp__-x", "mcp__a-", "mcp__b"];
+    await command(peer, "bot.update", { botId, rules: { deny } });
+    const bot = await shownBot(peer, botId, (each) => each.rules !== undefined);
+    expect(bot.ruleStatus).toEqual({
+      deny: { "mcp__-x": "not-enforced", "mcp__a-": "not-enforced", mcp__b: "bypassable" },
+    });
+  });
+
   it("#4320: a rule Codex can't be held to says so of Codex alone, also when the bot moves while it is checked", async () => {
     const checking = Promise.withResolvers<void>();
     const checked = Promise.withResolvers<void>();

@@ -3,6 +3,10 @@ import { join } from "node:path";
 import type { HookInput, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { AcpAdapter } from "../src/acp/adapter.ts";
+import { COPILOT } from "../src/acp/copilot.ts";
+import { KIRO } from "../src/acp/kiro.ts";
+import { OPENCODE } from "../src/acp/opencode.ts";
 import { Asks } from "../src/claude/asks.ts";
 import { Translator } from "../src/claude/events.ts";
 import { queryOptions } from "../src/claude/launch.ts";
@@ -615,6 +619,19 @@ describe("#4320: a rule about a tool server on Codex", () => {
     });
   });
 
+  it("#4320: a bot whose rule is about Clawtrate's tools is given nothing when Codex started a server named alike", async () => {
+    const recording = loadRecording("program_notices/codex_transcript.ndjson");
+    const entries = JSON.parse(
+      JSON.stringify(recording.entries).replaceAll('"docs"', '"Clawtrate"'),
+    ) as typeof recording.entries;
+    const play = playCodex({ ...recording, entries });
+    const opened = play
+      .open({ rules: { deny: ["mcp__clawtrate"] } })
+      .then((session) => session.startTurn({ turnId: "t1", text: "Say hi.", files: [] }));
+    await expect(opened).rejects.toMatchObject({ unheld: ["mcp__clawtrate"] });
+    expect(play.sent.map((frame) => frame.method)).not.toContain("turn/start");
+  });
+
   it("#4320: a bot is given nothing when Codex started a denied server before its first message", async () => {
     const label = "mcpServer/startupStatus/updated";
     const play = playCodex("program_notices", { holdAt: [label] }, undefined, {
@@ -654,6 +671,81 @@ describe("#4320: a rule about a tool server on Codex", () => {
     expect(ruleStatuses(rules, RULES_ENFORCED.codex!, ["mcp__docs"])).toEqual({
       deny: { mcp__docs: "not-enforced", mcp__mail: "bypassable" },
     });
+  });
+});
+
+describe("#4320: a rule about Clawtrate's own tools", () => {
+  const OWN = ["mcp__clawtrate", "mcp__clawtrate__message_bot"];
+
+  it("#4320: is held on every program, and enforced only where the bot's files and commands are limited", () => {
+    for (const program of ["claude", "codex", "opencode", "copilot", "kiro"]) {
+      const enforced = RULES_ENFORCED[program] ?? [];
+      expect(unenforced({ deny: OWN }, enforced), program).toEqual([]);
+      expect(Object.values(ruleStatuses({ deny: OWN }, enforced).deny), program).toEqual([
+        "bypassable",
+        "bypassable",
+      ]);
+    }
+    const limited = { deny: [...OWN, "shell"], writeOnly: ["habits.md"] };
+    expect(ruleStatuses(limited, RULES_ENFORCED.claude!).deny).toEqual({
+      mcp__clawtrate: "enforced",
+      mcp__clawtrate__message_bot: "enforced",
+      shell: "enforced",
+    });
+    // Spelled another way it may mean another server, and one alike is one Codex can't turn off.
+    expect(unenforced({ deny: ["mcp__Clawtrate", "mcp__clawtrate2__send"] }, [])).toHaveLength(2);
+    expect(
+      ruleStatuses({ deny: OWN }, RULES_ENFORCED.codex!, ["mcp__clawtrate"]).deny.mcp__clawtrate,
+    ).toBe("not-enforced");
+  });
+
+  it("#4320: a rule refuses a tool of a server however either is spelled, and no other", () => {
+    const tool = "mcp__clawtrate__message_bot";
+    for (const rule of [...OWN, "mcp__Clawtrate", "mcp__CLAWTRATE__Message-Bot"])
+      expect(denyingRule([rule], tool), rule).toBe(rule);
+    expect(denyingRule(["mcp__my-docs"], "mcp__My_Docs__read")).toBe("mcp__my-docs");
+    const others = ["mcp__claw", "mcp__clawtrate2", "mcp__clawtrate__message", "message_bot"];
+    expect(denyingRule([...others, "mcp__mail__message_bot", "shell", "web"], tool)).toBe(
+      undefined,
+    );
+  });
+
+  it("#4320: a bot on OpenCode, Copilot or Kiro starts with it, and with no rule that only its program could hold", async () => {
+    for (const agent of [OPENCODE, COPILOT, KIRO]) {
+      const start = vi.fn(() => {
+        throw new Error("started");
+      });
+      const adapter = new AcpAdapter({ agent, version: "1", start });
+      const opening = (deny: string[]) =>
+        adapter
+          .openSession({ cwd: "/work", instructions: "", env: {}, model: "a/b", rules: { deny } })
+          .catch((error: unknown) => error);
+      const stopped = await opening([...OWN, "shell"]);
+      expect(stopped).toBeInstanceOf(RulesNotHeldError);
+      expect(stopped).toMatchObject({ message: notHeldLine(agent.name, ["running commands"]) });
+      expect(start).not.toHaveBeenCalled();
+      await opening(OWN);
+      expect(start).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("#4320: a bot on Codex starts with it, without Clawtrate's server for a rule about all, and Codex is asked nothing", async () => {
+    const start = vi.fn(() => {
+      throw new Error("no such program");
+    });
+    const startProgram = vi.fn<StartProgram>();
+    const adapter = new CodexAdapter({ version: "0.0.0", start, startProgram });
+    const toolServer = { url: "http://127.0.0.1:1/mcp", bearerToken: "made-up-token" };
+    for (const deny of OWN) {
+      const rules = { deny: [deny] };
+      const input = { cwd: "/tmp/bot", instructions: "", env: {}, toolServer, rules };
+      await adapter.openSession(input).catch(() => {});
+    }
+    const off = (start.mock.calls as unknown as [{ args: string[] }][]).map(([launch]) =>
+      launch.args.includes("mcp_servers.clawtrate.enabled=false"),
+    );
+    expect(off).toEqual([true, false]);
+    expect(startProgram).not.toHaveBeenCalled();
   });
 });
 
