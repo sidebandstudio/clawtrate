@@ -256,7 +256,7 @@ It resolves with `{ port, engineId, close() }` once the socket listens.
 
 ### On a standalone Mac
 
-The standalone Mac engine ships without an app bundle. Only the desktop app carries the computer driver. In ordinary builds, a standalone `serve` reports that computer use is unavailable and offers no Mac controls to paired devices.
+The standalone Mac engine ships without an app bundle. Only the desktop app carries the computer driver. In ordinary builds, a standalone `serve` reports that computer use is unavailable and offers no Mac controls to paired devices. An engine with no screen to show answers its owner’s `computer.view` with “This view is unavailable.”, and looks at nothing. A paired device is refused.
 
 Only a [private Mac trial](development/packaging.md#private-mac-computer-use-trials) connects the [standalone engine](../packages/engine/src/mac/packaged.ts) to the installed app. The engine checks the release team, version and feed before offering computer use. Starting the service leaves the app closed. A request can check the installation without opening it.
 
