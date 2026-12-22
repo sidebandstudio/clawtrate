@@ -234,7 +234,7 @@ test("#4314: another bot's message and the brief a bot starts a task with show n
   await call("message_bot", { bot: "Knot", message: `The ${link} changed.` });
   const messaged = transcript(page).getByTestId("messaged-card");
   const summary = messaged.locator(":scope > summary");
-  await expect(summary).toHaveAccessibleName("Messaged Knot. Replied.");
+  await expect(summary).toHaveAccessibleName(`Messaged Knot: The ${link} changed. Replied.`);
   await summary.click();
   await messaged.getByRole("button", { name: "Open this message in Knot's task" }).click();
   const received = transcript(page).getByTestId("received-card");

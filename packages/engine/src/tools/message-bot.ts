@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { engineToolPrompt } from "@clawtrate/agents";
-import { sameName } from "../bots/record.ts";
+import { sameName, type BotRow } from "../bots/record.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { cameBack, MAX_TASK_CHAIN } from "./record.ts";
@@ -26,14 +26,17 @@ export const MAX_WAITING_CALLS = 2;
 
 /**
  * The bot `bot` names, as `message_bot` sends to it: the bot with that id, else the one bot with
- * that name in any case; undefined for none or several. A card names the bot from this too.
+ * that name in any case; undefined for none or several. A removed bot is named only when no other
+ * is. A card names the bot from this too.
  */
-export function botNamed<Bot extends { readonly id: string; readonly name: string }>(
-  bots: readonly Bot[],
-  bot: string,
-): Bot | undefined {
-  const named = bots.filter((each) => sameName(each.name, bot));
-  return bots.find((each) => each.id === bot) ?? (named.length === 1 ? named[0] : undefined);
+export function botNamed<
+  Bot extends { readonly id: string; readonly name: string; readonly status?: string },
+>(bots: readonly Bot[], bot: string): Bot | undefined {
+  const among = (each: readonly Bot[]) => {
+    const named = each.filter(({ name }) => sameName(name, bot));
+    return each.find(({ id }) => id === bot) ?? (named.length === 1 ? named[0] : undefined);
+  };
+  return among(bots.filter(({ status }) => status !== "removed")) ?? among(bots);
 }
 
 /**
@@ -48,6 +51,15 @@ export function engineCard(
   const bot = tool === messageBot.name ? input.bot : undefined;
   const target = typeof bot === "string" ? botNamed(bots, bot) : undefined;
   return target && engineToolPrompt(tool, input, { botName: target.name });
+}
+
+/** Why no message goes to a bot that is not ready, as the bot that asks and the person both read it. */
+function whyNotReady(target: BotRow): string {
+  if (target.status === "removed") return `${target.name} was removed.`;
+  if (target.status === "creating") return `${target.name} is still being set up.`;
+  return target.failure === "missing"
+    ? `${target.name}'s folder is missing.`
+    : `${target.name} couldn't be set up.`;
 }
 
 /**
@@ -94,9 +106,7 @@ function recipient(context: ToolContext, bot: string) {
   );
   if (target === undefined) return { refused: `No bot is named ${bot}.` };
   if (target.id === context.botId) return { refused: "You cannot message yourself." };
-  if (target.status !== "ready") {
-    return { refused: `${target.name} is not ready: it is ${target.status}.` };
-  }
+  if (target.status !== "ready") return { refused: whyNotReady(target) };
   return { target };
 }
 
@@ -138,6 +148,7 @@ export const messageBot = defineTool({
     try {
       const payload = startOf(target.id, message, release === undefined);
       asked = startCounted(context, payload, "message_bot");
+      if (!asked.found) context.tellStarted?.(asked.taskId);
       const turnId = asked.firstTurnId;
       // Found, its first turn may have ended already: the answer is the record's, with no wait. Not
       // one whose reply has a turn of its own here, behind this one, which carries on from it.
@@ -194,6 +205,7 @@ export const messageBot = defineTool({
     }
     const messages = context.record.view((state) => state.messageBotReply(context.taskId, taskId));
     const reply = messages.map((each) => each.text).join("\n\n");
+    if (reply.trim() !== "") context.commit("handoff.replied", { taskId });
     const preview = cutAtWord(reply, MAX_REPLY_CHARS);
     const first = messages[0];
     if (caller && first && (preview !== reply || reply.length > MAX_TOOL_RESULT_CHARS)) {

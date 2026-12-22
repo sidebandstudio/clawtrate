@@ -379,6 +379,18 @@ describe("in ask, Claude Code's permission callback", () => {
     expect(stand.events).toEqual([]);
   });
 
+  it("#3844: the engine is told which call it is asked about before a card, so it can mark one it refuses", async () => {
+    const asked: Parameters<EngineToolCard>[] = [];
+    const stand = asking(SERVER, true, (...call) => {
+      asked.push(call);
+      return { refused: "June was removed." };
+    });
+    const input = { bot: "June", message: "Hi" };
+    const options = { signal: new AbortController().signal, toolUseID: "tool-1", requestId: "r" };
+    await stand.asks.decide("turn-1", named("message_bot"), input, options);
+    expect(asked).toEqual([["message_bot", input, { turnId: "turn-1", itemId: "tool-1" }]]);
+  });
+
   it("with full access runs every tool as before", async () => {
     const full = asking(SERVER, false);
     for (const [tool, input] of ASKING)

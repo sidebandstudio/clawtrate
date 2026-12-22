@@ -728,6 +728,23 @@ function settledHandoff(state: StateView, turn: Turn, status: string): NewEvent[
   return [handoffStop(handoff, stop)];
 }
 
+/**
+ * On the task whose `message_bot` call started `turn`, its handoff's first: how that run ended, as
+ * the call's item says it from then on (`StateView.targetEnd`). Nothing for a run that finished: its
+ * reply is told once a call is given it (`handoff.replied`), or is a message of its own.
+ */
+function endedTarget(state: StateView, turn: Turn, status: string): NewEvent[] {
+  const handoff = state.handoffTo(turn.id);
+  if (status === "finished") return [];
+  if (handoff?.tool !== "message_bot" || handoff.taskId !== turn.taskId) return [];
+  const { sourceTaskId, taskId } = handoff;
+  const target = state.task(taskId);
+  if (target === undefined || state.task(sourceTaskId) === undefined) return [];
+  const targetState = target.archivedAt === null ? "open" : "archived";
+  const payload = { taskId, targetState, targetEnd: status };
+  return [{ kind: "handoff.target", taskId: sourceTaskId, payload }];
+}
+
 /** A first turn's own words, before the cut for delivery. */
 export function replyWords(messages: Message[]): string {
   return messages
@@ -775,6 +792,7 @@ function startedFields(state: StateView, turn: Turn, startedTaskId: unknown): Pa
   const bound = handoff?.sourceTurnId === turn.id ? handoff : undefined;
   const target = state.task(startedTaskId);
   if (!bound && target?.startedBy?.taskId !== turn.taskId) return {};
+  const targetEnd = bound?.tool === "message_bot" ? state.targetEnd(startedTaskId) : undefined;
   return {
     startedTaskId,
     ...(bound?.turnId ? { startedTurnId: bound.turnId } : {}),
@@ -783,6 +801,7 @@ function startedFields(state: StateView, turn: Turn, startedTaskId: unknown): Pa
       ? {
           messagedBotId: bound.botId,
           targetState: !target ? "gone" : target.archivedAt === null ? "open" : "archived",
+          ...(targetEnd === undefined ? {} : { targetEnd }),
         }
       : {}),
   };
@@ -1569,6 +1588,7 @@ const RUNNER: Record<string, Decider> = {
         },
         ...(status === "finished" ? [] : takenWaits(state, turn)),
         ...settledHandoff(state, turn, status),
+        ...endedTarget(state, turn, status),
         ...back.events,
       ],
       effects: back.effects,
@@ -1642,7 +1662,7 @@ const RUNNER: Record<string, Decider> = {
     const { itemId, kind, status, title, detail, input, inputCut, startedTaskId } = command.payload;
     // A call of the engine's own tool, as the runner proved it: the tool's name, and the record's
     // title it gave, cut to the limit.
-    const { engineTool, engineTitle, engineExisted } = command.payload;
+    const { engineTool, engineTitle, engineExisted, engineRefused } = command.payload;
     const engine =
       typeof engineTool === "string" && ENGINE_TOOL_NAME.test(engineTool)
         ? {
@@ -1651,6 +1671,7 @@ const RUNNER: Record<string, Decider> = {
               ? { engineTitle: engineTitle.slice(0, MAX_ENGINE_TITLE_CHARS) }
               : {}),
             ...(engineExisted === true ? { engineExisted } : {}),
+            ...(engineRefused === true ? { engineRefused } : {}),
           }
         : {};
     const started = startedFields(state, turn, startedTaskId);
@@ -2090,6 +2111,7 @@ function endedByRestart(
     },
     ...takenWaits(state, turn),
     ...settledHandoff(state, turn, "stopped"),
+    ...endedTarget(state, turn, "stopped"),
   ];
 }
 

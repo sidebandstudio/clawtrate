@@ -51,9 +51,11 @@ import {
   senderOf,
   sentText,
   sentVerb,
+  spokenLine,
   targetChips,
   type MessagedKey,
 } from "./model.ts";
+import { CUT_WORDS } from "../message-words.ts";
 import { typeWords } from "../work/artifact.ts";
 import { cardDomId } from "./placement.ts";
 import {
@@ -85,6 +87,7 @@ function SentItem({
   verb,
   at,
   text,
+  cut,
   chips,
 }: {
   sender: Bot;
@@ -92,6 +95,8 @@ function SentItem({
   verb: string;
   at: number | null;
   text: string | null;
+  /** Only the start of the message is in `text`. */
+  cut?: boolean;
   chips?: ReactNode;
 }) {
   return (
@@ -108,6 +113,7 @@ function SentItem({
         ) : (
           <p className="exchange-note">The gateway's record of this call has no message text.</p>
         )}
+        {cut && <p className="exchange-note">{CUT_WORDS.notice}</p>}
         {chips}
       </div>
     </li>
@@ -176,7 +182,11 @@ export function BotMessageCardView({
   const landed = useLanded(LIVE_STATES.has(key));
   const first = firstLineOf(card.text);
   // The engine gave neither the message nor a reply: the conversation is in the recipient's task.
-  const onlyTask = env.connection.engine === true && card.text === null && card.reply === null;
+  const onlyTask =
+    env.connection.engine === true &&
+    card.text === null &&
+    card.reply === null &&
+    (key === "sent" || key === "replied");
   const domId = cardDomId({ kind: "bot-message", id: card.id });
   const names = { sender: sender.name, recipient: recipient.name, task: task?.title ?? null };
 
@@ -255,11 +265,7 @@ export function BotMessageCardView({
         first={first}
         word={line.word}
         tone={tone}
-        name={
-          first
-            ? `${line.verb} ${target}: ${first} ${line.name}.`
-            : `${line.verb} ${target}. ${line.name}.`
-        }
+        name={spokenLine(`${line.verb} ${target}`, first, line.name)}
         onLanded={landed.end}
       />
       <div className="card peer-line-body">
@@ -297,7 +303,15 @@ export function BotMessageCardView({
           </ol>
         ) : (
           <ol className="exchange">
-            <SentItem sender={sender} verb={sentVerb(key)} at={card.requestedAt} text={card.text} />
+            {(card.text !== null || !card.engine) && (
+              <SentItem
+                sender={sender}
+                verb={sentVerb(key)}
+                at={card.requestedAt}
+                text={card.text}
+                cut={card.textCut === true}
+              />
+            )}
             {cameBack}
           </ol>
         )}
@@ -680,7 +694,8 @@ export function ReceivedCardView({
         {message.sourceSessionKey && senderId && env.openTask && (
           <button
             type="button"
-            className="link-button"
+            className="button"
+            data-size="sm"
             aria-label={`Open this message in ${senderName}'s task`}
             onClick={() => {
               if (returnPoint?.taskKey !== message.sourceSessionKey) {

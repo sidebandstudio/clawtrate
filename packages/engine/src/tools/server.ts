@@ -20,6 +20,7 @@ import {
   refusalText,
   STARTED_TASK_ADDRESS,
   TOOL_SERVER_NAME,
+  type EngineToolCard,
   type RequestAnswer,
 } from "@clawtrate/agents";
 import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
@@ -191,6 +192,7 @@ interface Grant {
           tool: string;
           title?: string;
           existed?: true;
+          refused?: true;
           placed?: (itemId: string) => void;
         }
       >
@@ -473,12 +475,14 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   /**
    * Why a call of `name` with `input` would be refused now, before anyone is asked: input the tool
    * would not take, in the words the MCP server refuses it with as it runs, or the tool's own
-   * `refusal`. Undefined for a call that may be asked.
+   * `refusal`. Undefined for a call that may be asked. A message `message_bot` refuses goes to no
+   * bot, so its work item `call`, when it is known, is marked as one refused while it runs is.
    */
   const refusedAnyway = (
     grant: Grant,
     name: string,
     input: Record<string, unknown>,
+    call: Parameters<EngineToolCard>[2],
   ): string | undefined => {
     // The tools `register` gives this grant, and no other.
     const offered = [
@@ -499,13 +503,16 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     if (tool.refusal === undefined) return undefined;
     const turnId = runningTurnOf(grant.taskId);
     const context = contextFor(grant, { abort: new AbortController(), waits: false });
+    let why: string | undefined;
     try {
-      return tool.refusal(given.data, turnId === undefined ? context : { ...context, turnId });
+      why = tool.refusal(given.data, turnId === undefined ? context : { ...context, turnId });
     } catch (error) {
-      if (error instanceof ToolRefusal) return error.message;
-      lastError = error;
-      return undefined;
+      if (error instanceof ToolRefusal) why = error.message;
+      else lastError = error;
     }
+    if (why !== undefined && call !== undefined && tool === messageBot)
+      grant.onCall?.({ ...call, tool: name, refused: true });
+    return why;
   };
 
   /** `madeIn`: for a session on a machine, the turn its call was made in, as the home says it. */
@@ -538,6 +545,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         let title: string | undefined;
         let existed: true | undefined;
         let placed: ((itemId: string) => void) | undefined;
+        let refused: true | undefined;
         let isError = false;
         const settled = grant.elsewhere ? undefined : saysUnderWay(extra);
         try {
@@ -565,14 +573,26 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           }
           // This call's own turn, so a tool can hold what it does to the turn that asked for it.
           const turnId = claim?.turnId ?? madeIn ?? runningTurnOf(grant.taskId);
-          const call = turnId === undefined ? context : { ...context, turnId };
+          const call = {
+            ...context,
+            ...(turnId === undefined ? {} : { turnId }),
+            ...(claim === undefined
+              ? {}
+              : {
+                  tellStarted: (started: string) =>
+                    grant.onCall?.({ ...claim, tool: tool.name, startedTaskId: started }),
+                }),
+          };
           const result: ToolResult = await tool.run(input as never, call);
           ({ text, startedTaskId, png, title, existed, placed } =
             typeof result === "string" ? { text: result } : result);
         } catch (error) {
           isError = true;
-          if (error instanceof ToolRefusal) text = error.message;
-          else if (error instanceof BotError) text = sentence(error.message);
+          if (error instanceof ToolRefusal) {
+            text = error.message;
+            // It refuses only before it starts a task, so the message went to no bot.
+            if (tool === messageBot) refused = true;
+          } else if (error instanceof BotError) text = sentence(error.message);
           else {
             lastError = error;
             text = "The tool failed.";
@@ -598,6 +618,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         const titled = {
           ...(!isError && title !== undefined && title !== "" ? { title } : {}),
           ...(!isError && existed === true ? { existed } : {}),
+          ...(refused === true ? { refused } : {}),
         };
         if (claim !== undefined && Object.keys(titled).length > 0)
           grant.onCall?.({ ...claim, tool: tool.name, ...titled });
@@ -739,8 +760,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         // A call the engine would refuse anyway is refused with no card. A card names the bot whose
         // effort changes, or the bot's own routine a change is for, as it is called now, or the bot
         // a message will go to (`engineCard`); else the adapter's own words.
-        card(tool, input) {
-          const refused = refusedAnyway(grant, tool, input);
+        card(tool, input, call) {
+          const refused = refusedAnyway(grant, tool, input, call);
           if (refused !== undefined) return { refused };
           if (tool === setEffort.name) {
             const botName = record.view((state) => state.bot(botId)?.name);

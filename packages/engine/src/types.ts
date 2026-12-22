@@ -20,6 +20,7 @@ import type {
   Payload,
   RefusalKind,
   StoredEvent,
+  TargetEnd,
   Task,
   Turn,
   WorkItem,
@@ -214,6 +215,8 @@ export interface StateView
   pendingHandoffsTo(botId: string): Handoff[];
   /** The task's own binding, if a tool started it. */
   handoffOf(taskId: string): Handoff | undefined;
+  /** How the run a `message_bot` call started in `taskId` ended, as the call's item says it. */
+  targetEnd(taskId: string): TargetEnd | undefined;
   /**
    * The call an item's agent program gave, as kept: undefined when none was kept, null when it did
    * not fit.

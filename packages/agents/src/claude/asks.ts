@@ -244,7 +244,9 @@ export class Asks {
     }
     // A call the engine would refuse anyway is refused before the person is asked.
     const refused =
-      engineTool === undefined ? undefined : engineRefusal(this.#engine!, engineTool, input);
+      engineTool === undefined
+        ? undefined
+        : engineRefusal(this.#engine!, engineTool, input, { turnId, itemId: toolUseID });
     if (refused !== undefined) return { behavior: "deny", message: refused, toolUseID };
     const lasting = this.#lasting(turnId, options.suggestions ?? []);
     const always =

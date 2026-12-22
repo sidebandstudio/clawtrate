@@ -231,18 +231,28 @@ export type Step = {
   /** Paths of fields cut to their bound (`bounds.ts`); the transcript or `readStepRaw` holds them whole. */
   cut?: string[];
   /**
-   * On the engine, a `message_bot` call that started a task of another bot: that bot and that task,
-   * which draw the call as its Messaged card (`selectMessageCards`), and that task's first turn, the
-   * recipient's run, when the engine named it. `raw` stays the engine's record.
+   * On the engine, a `message_bot` call to another bot: that bot, and once the call started a task
+   * of it that task, which draw the call as its Messaged card (`selectMessageCards`), and that
+   * task's first turn, the recipient's run, when the engine named it. `raw` stays the engine's
+   * record. `botId` is absent only when the call named a bot the list does not hold.
    */
   messaged?: {
-    botId: string;
-    taskId: string;
+    botId?: string;
+    taskId?: string;
     turnId?: string;
     unavailable?: "archived" | "gone" | "unlisted";
+    /** What the call asked, word for word; `askedCut` when only its start is here. */
+    asked?: string;
+    askedCut?: true;
     /**
-     * The other bot's reply came back to this task: a message here names that task as the one it
-     * came from (the record's `fromTask`). The reply is its own "Message from" line.
+     * `waiting` while the call runs; `refused` when the engine sent the message to no bot. Once the
+     * bot was given it: its run `failed` or was `stopped`, or the call failed (`timed-out`) or was
+     * ended with its run (`cut-off`) before a reply came. Absent once it is sent with no more said.
+     */
+    outcome?: "waiting" | "refused" | "failed" | "stopped" | "timed-out" | "cut-off";
+    /**
+     * The other bot replied: to the call that waited for it, or in a message here that names that
+     * task as the one it came from (the record's `fromTask`), its own "Message from" line.
      */
     replied?: true;
   };

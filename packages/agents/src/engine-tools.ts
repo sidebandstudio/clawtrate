@@ -336,13 +336,15 @@ export function engineCard(
 /**
  * Why the engine refuses a call of its tool before any card, when it would refuse the call
  * anyway: the call is refused with these words and the person is asked nothing. Undefined: ask.
+ * `call` is its work item, when the adapter knows it.
  */
 export function engineRefusal(
   server: EngineServer,
   tool: string,
   input: Record<string, unknown>,
+  call?: Parameters<EngineToolCard>[2],
 ): string | undefined {
-  const said = server.card?.(tool, input);
+  const said = server.card?.(tool, input, call);
   return typeof said === "object" ? said.refused : undefined;
 }
 

@@ -77,6 +77,11 @@ export interface ToolContext {
     /** Tasks, routines and files an earlier attempt of this turn made, as its calls found them. */
     found?: Set<string>;
   };
+  /**
+   * Puts the task this call started on its work item at once, so a call that never returns still
+   * names it. Only a call that came with its ticket is known by its item before it is done.
+   */
+  tellStarted?(taskId: string): void;
 }
 
 /** What the tools use of the agents' programs: the same looks and sign-ins the app's calls run. */

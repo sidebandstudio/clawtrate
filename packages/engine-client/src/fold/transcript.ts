@@ -8,6 +8,8 @@ import {
   type ChatDocument,
   chatDocument,
   cleanFileName,
+  cleanLine,
+  cutText,
   emptyActivity,
   type EngineLine,
   type InterSessionMessage,
@@ -16,6 +18,8 @@ import {
   type MessageReaction,
   type MissedRun,
   MAX_HISTORY_ITEMS,
+  MAX_SHOWN_NAME_CHARS,
+  MAX_STEP_BODY_CHARS,
   parseThreadLinkMarkdown,
   type OutgoingMessage,
   type RoutineBrief,
@@ -623,6 +627,53 @@ function listedIndexOf(tasks: Listed): ListedIndex {
   return index;
 }
 
+/**
+ * The bot a `message_bot` call names, as the engine finds it (`botNamed`): the one with that id,
+ * else the one with that name in any case; undefined for none or several.
+ */
+export function askedBotOf(bots: ReadonlyMap<string, string>, named: string): Named | undefined {
+  const own = bots.get(named);
+  if (own !== undefined) return { id: named, name: own };
+  const same = [...bots].filter(([, name]) => name.toLowerCase() === named.toLowerCase());
+  return same.length === 1 ? { id: same[0]![0], name: same[0]![1] } : undefined;
+}
+
+/** What a call asked, cut after a whole word when it is longer than a step keeps. */
+function requestOf({ asked }: WorkItem): Pick<Messaged, "asked" | "askedCut"> {
+  if (asked === undefined) return {};
+  const kept = cutText(asked, MAX_STEP_BODY_CHARS);
+  if (kept === asked) return { asked };
+  return { asked: kept.replace(/\s+\S*$/u, "") || kept, askedCut: true };
+}
+
+/**
+ * A `message_bot` call that started no task, as its card: one the engine refused, so that no bot was
+ * given it, named as it named the bot when the list holds none such. Any other says nothing of
+ * whether the bot was given it, so it is no card: one that runs names its task as soon as it starts
+ * it, and one that found an earlier turn's request starts none, and that request has its own line.
+ */
+function unsentOf(
+  item: WorkItem,
+  task: Task,
+  botNames: ReadonlyMap<string, string>,
+): Messaged | null {
+  if (item.askedBot === undefined || item.status !== "failed" || item.refused !== true) return null;
+  const bot = askedBotOf(botNames, item.askedBot);
+  if (bot?.id === task.botId) return null;
+  const name = bot?.name ?? cleanLine(item.askedBot, MAX_SHOWN_NAME_CHARS);
+  if (name === "") return null;
+  return { ...(bot && { botId: bot.id }), name, ...requestOf(item), outcome: "refused" };
+}
+
+/** What became of a message a bot was given, from its call and its run; nothing once just sent. */
+function outcomeOf(item: WorkItem): Pick<Messaged, "outcome"> {
+  if (item.status === "running") return { outcome: "waiting" };
+  if (item.targetEnd === "failed" || item.targetEnd === "stopped")
+    return { outcome: item.targetEnd };
+  if (item.status === "completed") return {};
+  return { outcome: item.status === "failed" ? "timed-out" : "cut-off" };
+}
+
 /** The handoff confirms the send. Older engines named only the started task. */
 function messagedOf(
   item: WorkItem,
@@ -632,9 +683,11 @@ function messagedOf(
   repliedFrom: ReadonlySet<string>,
 ): Messaged | null {
   const taskId = item.startedTaskId;
-  if (item.kind !== "tool_call" || item.status !== "completed" || taskId === undefined) return null;
+  if (item.kind !== "tool_call" || task === null) return null;
+  if (taskId === undefined) return unsentOf(item, task, botNames);
+  if (item.status !== "completed" && item.messagedBotId === undefined) return null;
   const botId = item.messagedBotId ?? listedIndex.ownerByTask.get(taskId);
-  if (botId === undefined || task === null || botId === task.botId) return null;
+  if (botId === undefined || botId === task.botId) return null;
   const name = botNames.get(botId);
   if (name === undefined && item.messagedBotId === undefined) return null;
   const listed = name !== undefined && (listedIndex.keysByBot.get(botId)?.has(taskId) ?? false);
@@ -644,13 +697,15 @@ function messagedOf(
       : listed
         ? undefined
         : "unlisted";
+  const replied = repliedFrom.has(taskId) || item.targetEnd === "replied";
   return {
     botId,
     name: name ?? "another bot",
     taskId,
+    ...requestOf(item),
     ...(unavailable ? { unavailable } : {}),
     ...(item.startedTurnId ? { turnId: item.startedTurnId } : {}),
-    ...(repliedFrom.has(taskId) ? { replied: true as const } : {}),
+    ...(replied ? { replied: true as const } : outcomeOf(item)),
   };
 }
 

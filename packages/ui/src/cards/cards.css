@@ -646,6 +646,7 @@
 
 .peer-line-first {
   min-width: 0;
+  unicode-bidi: isolate;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -732,10 +733,10 @@
   }
 }
 
-/* Opened: the exchange, under the line. */
+/* Opened: the exchange, centred under the line. The box around it is as wide as its longest text. */
 .peer-line > .peer-line-body {
   width: min(100%, 480px);
-  margin-top: 6px;
+  margin: 6px auto 0;
   padding: 12px 14px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);

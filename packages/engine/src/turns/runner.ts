@@ -305,6 +305,10 @@ export interface EngineCall {
   readonly title?: string;
   /** The call found what it was to make already there, and made nothing (`remember`). */
   readonly existed?: true;
+  /** The call was refused before it did anything (`message_bot`). */
+  readonly refused?: true;
+  /** The task the call has started, told while it still waits (`message_bot`). */
+  readonly startedTaskId?: string;
 }
 
 /** What the session's grant is told and keeps of its calls of the engine's tools. */
@@ -667,10 +671,10 @@ interface Running {
   /** The items whose call's input has been reported: it goes once, in the first report. */
   readonly inputs: Set<string>;
   /**
-   * The calls of the engine's own tools its handler took this turn, by item: the tool, and the
-   * record's title once known. The first proof for an item holds; another tool's is not taken.
+   * The calls of the engine's own tools its handler took this turn, by item: the tool, and what the
+   * handler has told of the call since. The first proof for an item holds; another tool's is not taken.
    */
-  readonly engine: Map<string, { tool: string; title?: string; existed?: true }>;
+  readonly engine: Map<string, Omit<EngineCall, "turnId" | "itemId">>;
   /** Each tool call's last report this turn, without its input: a proof that comes after it adds to it. */
   readonly reported: Map<string, Payload>;
   /** Set by the record, never by the program's account of a call. No more work on this turn. */
@@ -739,15 +743,15 @@ function newRunning(id: string, taskId: string): Running {
 export const MAX_ENGINE_CALLS_A_TURN = 256;
 
 /** An item's report's fields that say it is a call of the engine's own tool, and its title. */
-const engineFields = (
-  call: { tool: string; title?: string; existed?: true } | undefined,
-): Payload =>
+const engineFields = (call: Omit<EngineCall, "turnId" | "itemId"> | undefined): Payload =>
   call === undefined
     ? {}
     : {
         engineTool: call.tool,
         ...(call.title === undefined ? {} : { engineTitle: call.title }),
         ...(call.existed === true ? { engineExisted: true } : {}),
+        ...(call.refused === true ? { engineRefused: true } : {}),
+        ...(call.startedTaskId === undefined ? {} : { startedTaskId: call.startedTaskId }),
       };
 
 /** Whether a message is a person's own, and runs one of the commands the bot's agent offers. */
@@ -851,8 +855,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   /**
-   * A call of the engine's own tool, proved for an item of the turn: kept, the first tool and the
-   * first title holding, and an item already reported is reported again with it. `again` false:
+   * A call of the engine's own tool, proved for an item of the turn: kept, the first tool, title
+   * and started task holding, and an item already reported is reported again with it. `again` false:
    * the caller reports the item itself.
    */
   const markEngine = (turn: Running, call: EngineCall, again = true): void => {
@@ -861,11 +865,22 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (known === undefined && turn.engine.size >= MAX_ENGINE_CALLS_A_TURN) return;
     const title = known?.title ?? call.title;
     const existed = known?.existed ?? call.existed;
-    if (known !== undefined && known.title === title && known.existed === existed) return;
+    const refused = known?.refused ?? call.refused;
+    const startedTaskId = known?.startedTaskId ?? call.startedTaskId;
+    if (
+      known !== undefined &&
+      known.title === title &&
+      known.existed === existed &&
+      known.refused === refused &&
+      known.startedTaskId === startedTaskId
+    )
+      return;
     const kept = {
       tool: call.tool,
       ...(title === undefined ? {} : { title }),
       ...(existed === true ? { existed } : {}),
+      ...(refused === true ? { refused } : {}),
+      ...(startedTaskId === undefined ? {} : { startedTaskId }),
     };
     turn.engine.set(call.itemId, kept);
     const last = turn.reported.get(call.itemId);
