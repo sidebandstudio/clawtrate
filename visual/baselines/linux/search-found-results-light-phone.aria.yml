@@ -76,7 +76,6 @@
       - button "Add a reaction to Pip's message"
       - button "Reply in a thread to Pip's message"
       - button "More for Pip's message"
-    - group: 2 actions
     - status
   - button "Attach files"
   - textbox "Message Pip"

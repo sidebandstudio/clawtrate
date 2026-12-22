@@ -19,7 +19,8 @@ test("#3036: a failed run says Couldn't finish above, in and below its card, cou
 }) => {
   const botId = await seedBot(own.url, "Pip");
   await seedTask(own.url, botId, "Notes");
-  await page.goto(own.url);
+  // The run line shows only with Show commands on (#3888).
+  await page.goto(`${own.url}&commands=show`);
   const bot = page.getByTestId("bot-list").getByRole("button", { name: /^Pip(,|$)/ });
   if ((await bot.getAttribute("aria-expanded")) !== "true") await bot.click();
   await page

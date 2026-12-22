@@ -5,9 +5,9 @@
 
 import { StepFileLinks, WorkLinksContext } from "../work/links.tsx";
 import {
-  actionsLineOf,
   actionWords,
   botIdFromSessionKey,
+  callFromStep,
   foldLineOf,
   FORGOTTEN_PUT_BACK,
   forgottenItem,
@@ -16,6 +16,7 @@ import {
   lineOf,
   makeBotMainChat,
   openChatWith,
+  outcomeCounts,
   outcomeOf,
   readableOf,
   screenControlRefusal,
@@ -26,6 +27,7 @@ import {
   type FeedMember,
   type MemoryEntry,
   type ReadingContext,
+  type Run,
   type RunLine,
   type Step,
   type Thought,
@@ -64,6 +66,7 @@ import {
   ownToolWords,
 } from "../live.ts";
 import { rememberedItem } from "../memory/memory-groups.ts";
+import { OwnLine } from "../OwnLine.tsx";
 import { useNow } from "../StatusLine.tsx";
 import { ClawtrateMark } from "./ClawtrateMark.tsx";
 import { KindIcon } from "./icons.tsx";
@@ -549,6 +552,63 @@ function ForgetMemory({ call, env }: { call: ActionCall; env: ActionEnv }) {
       </button>
       {error && <span role="alert"> {error}</span>}
     </p>
+  );
+}
+
+/** Whether a finished run's step changed something that stays changed and has no line elsewhere. */
+function changedAlone(step: Step): boolean {
+  if (step.status !== "done") return false;
+  switch (step.engineTool) {
+    case "remember":
+      return !!step.engineTitle && step.existed !== true;
+    case "forget":
+      return !!step.engineTitle;
+    case "schedule_check_in":
+      return step.existed !== true;
+    case "set_bot_picture":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/**
+ * A finished run's changes that stay changed after it and have no line of the engine's or card of
+ * their own, while commands are not shown (#3888): each memory it saved or forgot ("Remembered
+ * “…”", "Forgot “…”"), each routine it scheduled and its new picture is a Clawtrate line of its own,
+ * in the row's words, as a skill note's is, opening as a note does to what the bot said it did and
+ * its Forget or Undo where it has one. With commands shown, the run's line holds their rows instead,
+ * so each shows once. A remember or a schedule has its line unless the engine recorded that it found
+ * the item already there (`existed: true`, kept since schema 62), as Forget reads it.
+ */
+export function ChangeLines({ run }: { run: Run }) {
+  const env = useActionEnv();
+  return (
+    <>
+      {run.steps.filter(changedAlone).map((step) => {
+        const call = seen(callFromStep(step, run), env);
+        const memory = step.engineTool === "remember" || step.engineTool === "forget";
+        return (
+          <OwnLine
+            key={step.id}
+            words={rowLine(call, env).object}
+            testId={memory ? "memory-line" : "change-line"}
+          >
+            {(open) =>
+              open && (
+                <div className="skill-notes">
+                  <div className="skill-note">
+                    {call.text && <p className="skill-note-text">{call.text}</p>}
+                    <ForgotUndo call={call} env={env} />
+                    <ForgetMemory call={call} env={env} />
+                  </div>
+                </div>
+              )
+            }
+          </OwnLine>
+        );
+      })}
+    </>
   );
 }
 
@@ -1052,9 +1112,9 @@ export function ThoughtLine({
 // The run line -------------------------------------------------------------------------
 
 /**
- * "4 actions · 1 failed": the action cards of history that names no run, behind
- * one line of their own while commands are not shown (7.11), counted as a run
- * line counts them. Kept open as a run line is.
+ * "4 actions": the folded cards of a run with no run line, such as a cancelled one, behind a line of
+ * their own, counted as a run line counts them, with no failed count (#3888). Kept open as a run
+ * line is.
  */
 export function ActionsLine({
   id,
@@ -1067,7 +1127,10 @@ export function ActionsLine({
 }) {
   const env = useActionEnv();
   const [open, setOpen] = useView<boolean>(env.taskKey, viewKeys.run(id), false);
-  const words = actionsLineOf(calls, env.ctx);
+  const words = [
+    actionWords.RUN_LINE.actions(calls.length),
+    ...outcomeCounts(calls, env.ctx).problems,
+  ].join(" · ");
   return (
     <details
       className="run-line"
@@ -1085,13 +1148,15 @@ export function ActionsLine({
   );
 }
 
-/** "Worked for 1m 12s · 14 actions", after everything the run put in the transcript (7.7). */
+/**
+ * "Worked for 1m 12s · 14 actions", after everything the run put in the transcript (7.7), while
+ * commands are shown. It never counts the actions that failed (#3888).
+ */
 export function RunLineView({
   runId,
   line,
   model,
   children,
-  notes,
   fold = false,
   single,
 }: {
@@ -1105,32 +1170,28 @@ export function RunLineView({
   fold?: boolean;
   /** A fold's only action: the line is then that action's finished row, its time and chevron. */
   single?: ActionCall | undefined;
-  /** Without commands shown, the run's action cards, its list (7.11). */
+  /** A folded run's action cards, its list. */
   children?: ReactNode;
-  /**
-   * The gateway's skill notes that follow the run (F-560): their words on the line, and, opened,
-   * their text and undo.
-   */
-  notes?: { words: string; body: ReactNode } | null;
 }) {
   const env = useActionEnv();
   const [open, setOpen] = useView<boolean>(env.taskKey, viewKeys.run(runId), false);
   // A turn's own record where the view keeps them, never the task's level now; elsewhere the task's.
   const effort = env.runEfforts ? (env.runEfforts.get(runId) ?? null) : env.effort;
   const record = model && actionWords.RUN_LINE.record(model, effort);
-  const named = notes ? `${line.text} · ${notes.words}` : line.text;
+  const named = [
+    line.label,
+    actionWords.RUN_LINE.actions(line.actions),
+    line.shown < line.actions ? actionWords.RUN_LINE.shown(line.shown) : null,
+    ...line.problems,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const time = line.worked !== null && line.worked >= 1000 ? elapsed(line.worked) : null;
-  const extras = (
-    <>
-      {line.failed > 0 && <span className="run-failed">{line.failed} failed</span>}
-      {line.problems.map((problem) => (
-        <span key={problem} className="run-problem">
-          {problem}
-        </span>
-      ))}
-      {notes && <span className="run-skill">{notes.words}</span>}
-    </>
-  );
+  const extras = line.problems.map((problem) => (
+    <span key={problem} className="run-problem">
+      {problem}
+    </span>
+  ));
   // One action, done: the fold is its finished row, the mark and its words, then the time.
   const one = fold && single && line.actions === 1 ? rowLine(seen(single, env), env) : null;
   const row = one?.clawtrate && !one.stateInLabel ? one : null;
@@ -1139,9 +1200,7 @@ export function RunLineView({
       className="event-line tool-fold"
       data-single=""
       title={record || undefined}
-      aria-label={[`${row.object} · Clawtrate`, time, ...line.problems, notes?.words ?? null]
-        .filter(Boolean)
-        .join(" · ")}
+      aria-label={[`${row.object} · Clawtrate`, time, ...line.problems].filter(Boolean).join(" · ")}
     >
       <ClawtrateMark hidden />
       <span className="run-single">{row.object}</span>
@@ -1158,9 +1217,7 @@ export function RunLineView({
       aria-label={[
         `${line.actions} ${line.actions === 1 ? "action" : "actions"}`,
         time,
-        line.failed > 0 ? `${line.failed} failed` : null,
         ...line.problems,
-        notes?.words ?? null,
       ]
         .filter(Boolean)
         .join(" · ")}
@@ -1200,29 +1257,16 @@ export function RunLineView({
               <span className="run-shown">{line.shown} shown</span>
             </>
           )}
-          {line.failed > 0 && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="run-failed">{line.failed} failed</span>
-            </>
-          )}
           {line.problems.map((problem) => (
             <span key={problem}>
               <span aria-hidden="true">· </span>
               <span className="run-problem">{problem}</span>
             </span>
           ))}
-          {notes && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="run-skill">{notes.words}</span>
-            </>
-          )}
           <ChevronIcon className="chevron" />
         </summary>
       )}
       {children && <div className="run-actions">{children}</div>}
-      {notes?.body}
       {/* The id is copied whole and kept on the line for what reads it, never drawn. */}
       <p className="run-record" data-run-id={runId}>
         {/* The dot stays with the record's last word, so a long model never leaves it alone. */}

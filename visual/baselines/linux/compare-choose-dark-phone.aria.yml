@@ -30,7 +30,6 @@
     - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
     - button "Save voice-note.wav": Save
     - status
-    - group: Worked for 3s 1 action
     - group "You":
       - paragraph: And the route as a spreadsheet?
     - toolbar "Actions for your message":

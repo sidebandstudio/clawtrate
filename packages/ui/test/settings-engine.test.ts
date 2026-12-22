@@ -131,7 +131,15 @@ beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
 
 describe("Settings on the engine", () => {
   it("#3706: lists Your plan first and Subscriptions after it, names the Gateway section Machines, and opens Machines for it; a gateway's list keeps its own names", () => {
-    const gateway = ["Accounts", "Usage", "Gateway", "General", "Appearance", "Updates"];
+    const gateway = [
+      "Accounts",
+      "Usage",
+      "Gateway",
+      "General",
+      "Appearance",
+      "Updates",
+      "Advanced",
+    ];
     expect(nav(draw("general", false))).toEqual(gateway);
     expect(nav(draw("general", true))).toEqual([
       "Your plan",
@@ -141,6 +149,7 @@ describe("Settings on the engine", () => {
       "General",
       "Appearance",
       "Updates",
+      "Advanced",
     ]);
     expect(draw("gateway", true)).toContain('<h3 id="b-section-title" tabindex="-1">Computers');
   });
@@ -167,8 +176,8 @@ describe("Settings on the engine", () => {
     // The engine stops every turn at it, whichever device started it.
     expect(html).toContain("For every bot, whichever device started the reply.");
     expect(gateway).toContain("For replies started on this device.");
-    // Bots has no row left on the engine, so no card; the two switches are for experts.
-    expect(groups(html)).toEqual(["Conversation", "For experts"]);
+    // Bots has no row left on the engine, so no card; the two switches are in Advanced (#3888).
+    expect(groups(html)).toEqual(["Conversation"]);
   });
 
   it("Machines: this Mac where the bots live, running, Add a machine and a phone; nothing of a gateway's", () => {
@@ -312,16 +321,35 @@ describe("Settings on the engine", () => {
 });
 
 describe("#3737: Settings in plain words", () => {
-  it("#3737: General says when a reply stops, and keeps Show thinking and Show commands under For experts", () => {
+  it("#3737: General says when a reply stops", () => {
     for (const engine of [true, false]) {
       const html = draw("general", engine);
       expect(html).toContain(">Stop a reply that runs longer than</label>");
       expect(html).not.toMatch(/turn time limit/i);
-      expect(groups(html)).toEqual(["Conversation", "For experts"]);
-      const experts = html.slice(html.indexOf(">For experts<"));
-      expect(experts).toContain('data-testid="show-thinking"');
-      expect(experts).toContain('data-testid="show-commands"');
-      expect(experts).not.toContain('data-testid="turn-limit"');
+      expect(groups(html)).toEqual(["Conversation"]);
+    }
+  });
+
+  it("#3888: Show thinking and Show commands are a section of their own, Advanced, right after Updates, both off, with Credits and licenses; General and Updates hold neither", () => {
+    for (const engine of [true, false]) {
+      const names = nav(draw("general", engine));
+      expect(names.at(-1)).toBe("Advanced");
+      expect(names.at(-2)).toBe("Updates");
+      const html = draw("advanced", engine);
+      expect(html).toContain('<h3 id="b-section-title" tabindex="-1">Advanced');
+      for (const id of ["show-thinking", "show-commands"])
+        expect(html).toMatch(new RegExp(`aria-checked="false"[^>]*data-testid="${id}"`));
+      expect(html.indexOf('data-testid="show-thinking"')).toBeLessThan(
+        html.indexOf('data-testid="show-commands"'),
+      );
+      expect(html).toContain('data-testid="credits-open"');
+      expect(html).toContain("Credits and licenses");
+      for (const section of ["general", "updates"] as const) {
+        const other = draw(section, engine);
+        expect(other).not.toContain('data-testid="show-thinking"');
+        expect(other).not.toContain('data-testid="show-commands"');
+        expect(other).not.toContain('data-testid="credits-open"');
+      }
     }
   });
 
@@ -350,8 +378,8 @@ describe("#3737: Settings in plain words", () => {
   );
 
   it.each([
-    ["thinking", "general"],
-    ["commands", "general"],
+    ["thinking", "advanced"],
+    ["commands", "advanced"],
     ["quiet hours", "general"],
     ["notifications", "general"],
     ["long replies", "general"],

@@ -68,7 +68,8 @@ test("F-321: on the engine, the file a run changed is marked Changed this run, t
   await reader.getByRole("tab", { name: "Changes" }).click();
   const changes = reader.getByTestId("changes");
   await expect(changes.locator(".change-summary")).toHaveText("2 changes in this task");
-  await expect(changes.getByRole("button", { name: "Show in chat" })).toHaveCount(2);
+  // With Show commands off the chat draws no steps, so no change offers to go to one (#3888).
+  await expect(changes.getByRole("button", { name: "Show in chat" })).toHaveCount(0);
   await expect(changes.locator(".change-note")).toHaveCount(0);
   await reader.getByRole("button", { name: "Back to this task's files" }).click();
   await expect(mark(page, "this-run")).toHaveText(/Changed this run$/);
@@ -81,7 +82,8 @@ test("a run that called a Clawtrate tool folds its steps under its line, and Sho
 }) => {
   const botId = await seedBot(own.url, "Knotwing");
   await seedTask(own.url, botId, "Tide log");
-  await page.goto(own.url);
+  // The run's line, its fold, shows only with Show commands on (#3888).
+  await page.goto(`${own.url}&commands=show`);
   const bot = page.getByTestId("bot-list").getByRole("button", { name: /^Knotwing(,|$)/ });
   if ((await bot.getAttribute("aria-expanded")) !== "true") await bot.click();
   await page

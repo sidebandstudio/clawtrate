@@ -1,6 +1,7 @@
 // The top of a long conversation whose latest page of history begins inside a run of many actions
-// (#1670), at desktop and phone width, dark first. Read on to the run's start, the person's message
-// heads the conversation with the run's line under it. A page that begins inside the run with no
+// (#1670), at desktop and phone width, dark first, with commands hidden, as by default, so no run
+// line is drawn (#3888). Read on to the run's start, the person's message heads the conversation.
+// A page that begins inside the run with no
 // way to read before it shows the run's rows alone, as every such page did before; one whose
 // earlier pages couldn't be read says so in one line above it. Reaching the top of a conversation
 // with more before it reads the page before, the reader's place kept, and no time is drawn over an
@@ -56,7 +57,9 @@ const SCENES = [
   {
     scene: "history-cut-in-run",
     ready: async (page: Page) => {
-      await expect(page.getByTestId("run-line").first()).toBeVisible();
+      await expect(
+        page.getByTestId("transcript").locator('.msg[data-role="assistant"]').first(),
+      ).toBeVisible();
       await expect(page.getByTestId("earlier-not-shown")).toHaveCount(0);
     },
   },
@@ -71,7 +74,8 @@ for (const theme of [...THEMES].reverse()) {
           await openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed`, theme);
           await ready(page);
           const transcript = page.getByTestId("transcript");
-          await expect(transcript.getByTestId("run-line").first()).toBeVisible();
+          await expect(transcript.locator('.msg[data-role="assistant"]').first()).toBeVisible();
+          await expect(transcript.getByTestId("run-line")).toHaveCount(0);
           // The top of the conversation: where the reader scrolls up to.
           await expect
             .poll(async () => {
@@ -159,7 +163,7 @@ test.describe("reaching the top (#1670)", () => {
   test("#1670: no time is drawn over an item that draws nothing", async ({ page }) => {
     await openFixture(page, `scene=history-actions-first&${OTTO_DISK}&panel=closed`);
     const transcript = page.getByTestId("transcript");
-    await expect(transcript.getByTestId("run-line").first()).toBeVisible();
+    await expect(transcript.locator('.msg[data-role="assistant"]').first()).toBeVisible();
     const stamps = await transcript.locator(".stamp").evaluateAll((all) =>
       all.map((stamp) => ({
         shown: stamp.checkVisibility(),

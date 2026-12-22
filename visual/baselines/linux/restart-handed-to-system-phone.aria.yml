@@ -10,5 +10,4 @@
     - radio "Beta" [disabled]
     - text: Beta
   - group: Build details
-  - button "Credits and licenses"
   - status: Clawtrate handed the update to the macOS updater. After restart, Clawtrate reports the version that is running.

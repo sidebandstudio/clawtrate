@@ -1,4 +1,5 @@
-// A bot's "Forgot" row on the engine offers Undo (#3563), dark, at 1440 and at phone width. The
+// A bot's "Forgot" line on the engine offers Undo (#3563), a line of its own while Show commands is
+// off and the run's row while it is on (#3888), dark, at 1440 and at phone width. The
 // transcript is the engine client's fold of a made-up record (packages/engine-client/src/fold/
 // transcript.ts): one turn whose `forget` call archived an item, then the bot's reply. Undo's answer
 // is the fixture's, as the engine client's `undoForgottenMemory` would give it.
@@ -83,9 +84,12 @@ const held: TaskRecord = {
   live: {},
 };
 
-/** Otto's disk task as the engine folds the record; Undo answered as `answer` says. */
-async function onForgot(page: Page, answer: "put back" | "gone") {
-  await openFixture(page, OPEN, "dark");
+/**
+ * Otto's disk task as the engine folds the record; Undo answered as `answer` says, with Show
+ * commands as `commands` says.
+ */
+async function onForgot(page: Page, answer: "put back" | "gone", commands = "") {
+  await openFixture(page, `${OPEN}${commands}`, "dark");
   await onEngine(page);
   const folded = transcriptOf(TASK, { ...held, task: { botId: "otto" } as TaskRecord["task"] }, AT);
   await page.evaluate(
@@ -117,13 +121,12 @@ async function onForgot(page: Page, answer: "put back" | "gone") {
 
 const transcript = (page: Page) => page.getByTestId("transcript");
 
-/** The run's line opened, then the Forgot row opened to its Undo. */
+/** With Show commands off, the Forgot line of its own, the run's only line, opened to its Undo. */
 async function openRow(page: Page) {
-  await transcript(page).getByTestId("run-line").locator(":scope > summary").click();
-  const row = transcript(page).locator('[data-testid="tool-call"][data-call="forget"]');
-  await expect(row.locator(":scope > summary")).toHaveAccessibleName(
-    `Forgot “${ITEM}” · Clawtrate`,
-  );
+  await expect(transcript(page).getByTestId("run-line")).toHaveCount(0);
+  const row = transcript(page).getByTestId("memory-line");
+  await expect(row).toHaveCount(1);
+  await expect(row.locator(":scope > summary")).toHaveAccessibleName(`Forgot “${ITEM}”`);
   await row.locator(":scope > summary").click();
   return row;
 }
@@ -132,7 +135,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`A bot's Forgot row on the engine at ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
-    test("#3563: offers Undo, which puts the item back and says so", async ({ page }) => {
+    test("#3563 #3888: with Show commands off, a Forgot line of its own offers Undo, which puts the item back and says so", async ({
+      page,
+    }) => {
       await onForgot(page, "put back");
       const row = await openRow(page);
       const undo = row.getByRole("button", { name: `Undo: forgot ${ITEM}` });
@@ -157,6 +162,23 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const row = await openRow(page);
       await row.getByRole("button", { name: `Undo: forgot ${ITEM}` }).click();
       await expect(row.getByRole("status")).toHaveText("That memory is no longer in the archive.");
+    });
+
+    test("#3888: with Show commands on, the Forgot row shows once, in the run's line, with its Undo", async ({
+      page,
+    }) => {
+      await onForgot(page, "put back", "&commands=show");
+      await transcript(page).getByTestId("run-line").locator(":scope > summary").click();
+      await expect(transcript(page).getByTestId("memory-line")).toHaveCount(0);
+      const row = transcript(page).locator('[data-call="forget"]');
+      await expect(row).toHaveCount(1);
+      await expect(row.locator(":scope > summary")).toHaveAccessibleName(
+        `Forgot “${ITEM}” · Clawtrate`,
+      );
+      await row.locator(":scope > summary").click();
+      await expect(
+        transcript(page).getByRole("button", { name: `Undo: forgot ${ITEM}` }),
+      ).toHaveCount(1);
     });
   });
 }

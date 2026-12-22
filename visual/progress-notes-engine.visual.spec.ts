@@ -1,6 +1,6 @@
 // A bot's progress notes on the engine (#3704), dark, at 1440 and at phone width. A finished turn
-// shows its answer under the person's message and folds its notes into its run line, beside its
-// actions, in order; a running turn says its latest note on its live line and draws no note as a
+// shows its answer under the person's message; with commands hidden, as by default, its notes leave
+// with its actions and no run line follows it (#3888); a running turn says its latest note on its live line and draws no note as a
 // reply. The transcript is the engine client's fold of a made-up record
 // (packages/engine-client/src/fold/transcript.ts), the notes marked as the engine marks them.
 import { test, type Page } from "@playwright/test";
@@ -132,16 +132,17 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`Progress notes on the engine at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test("#3704 a finished turn shows its answer and folds its notes beside its actions", async ({
+    test("#3704 #3888 a finished turn shows its answer alone, with no run line and none of its notes", async ({
       page,
     }) => {
       await openFixture(page, OPEN);
       await onEngine(page);
       await turnIs(page, record(true));
       await expect(bubbles(page)).toHaveText([ANSWER]);
-      const line = transcript(page).getByTestId("run-line");
-      await line.locator(":scope > summary").click();
-      await expect(line.locator(".run-note")).toHaveText(NOTES);
+      await expect(transcript(page).getByTestId("run-line")).toHaveCount(0);
+      await expect(transcript(page).locator(".run-note")).toHaveCount(0);
+      for (const note of NOTES)
+        await expect(transcript(page).getByText(note, { exact: true })).toHaveCount(0);
       await picture(transcript(page), `progress-notes-ended-dark-${size.name}.png`);
     });
 

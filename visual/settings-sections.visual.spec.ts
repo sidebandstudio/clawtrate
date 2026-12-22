@@ -1,8 +1,9 @@
 // Settings' frame (bots.md section 7): five sections, Accounts first; a row that holds more opens a
 // page one level down, which slides in and back, while a section change cross-fades; the list's
 // foot shows the app's version. Where each way into Settings lands. Pictures: the list with
-// Accounts open (dark and light), General, the Gateway, its Details, and a page once it is in.
-import { test, type Page } from "@playwright/test";
+// Accounts open (dark and light), General, Advanced, the Gateway, its Details, and a page once it is
+// in.
+import { test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,
   expect,
@@ -63,6 +64,16 @@ for (const size of [WIDE, PHONE]) {
         await settings.getByRole("button", { name: "General", exact: true }).click();
         await expect(heading(page)).toHaveText("General");
         await picture(page, `settings-sections-general-${theme}-${size.name}.png`);
+        if (size.phone) expect(await scrolledPast(page)).toBe(0);
+      });
+
+      // Advanced, right after Updates: Show thinking, Show commands and the credits (#3888).
+      test("Advanced", async ({ page }) => {
+        await openFixture(page, ADMIN, theme);
+        const settings = await open(page);
+        await settings.getByRole("button", { name: "Advanced", exact: true }).click();
+        await expect(heading(page)).toHaveText("Advanced");
+        await picture(page, `settings-sections-advanced-${theme}-${size.name}.png`);
         if (size.phone) expect(await scrolledPast(page)).toBe(0);
       });
 
@@ -147,14 +158,14 @@ test.describe("settings sections, how they move and where they open", () => {
     await openFixture(page, ADMIN, "dark");
     const settings = await open(page);
     const view = settings.locator(".b-view");
-    await settings.getByRole("button", { name: "Updates", exact: true }).click();
+    await settings.getByRole("button", { name: "Advanced", exact: true }).click();
     await expect(view).toHaveAttribute("data-move", "cross");
     const credits = settings.getByTestId("credits-open");
     await credits.click();
     await expect(view).toHaveAttribute("data-move", "in");
     await expect(heading(page)).toBeFocused();
     await expect(heading(page)).toHaveText("Credits and licenses");
-    await settings.getByRole("button", { name: "Back to Updates" }).click();
+    await settings.getByRole("button", { name: "Back to Advanced" }).click();
     await expect(view).toHaveAttribute("data-move", "back");
     await expect(credits).toBeFocused();
     // Only transform and opacity move, for a fifth of a second at most.
@@ -175,11 +186,29 @@ test.describe("settings sections, how they move and where they open", () => {
     expect(new Set(frames)).toEqual(new Set(["opacity", "transform"]));
   });
 
+  test("#3888: Advanced's row has a mark of its own, never the Settings button's gear", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN, "dark");
+    const gear = await page
+      .getByRole("button", { name: "Settings", exact: true })
+      .locator("svg")
+      .innerHTML();
+    const settings = await open(page);
+    const mark = await settings
+      .getByRole("button", { name: "Advanced", exact: true })
+      .locator("svg")
+      .first()
+      .innerHTML();
+    expect(mark).not.toBe("");
+    expect(mark).not.toBe(gear);
+  });
+
   test("under reduced motion nothing moves", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await openFixture(page, ADMIN, "dark");
     const settings = await open(page);
-    await settings.getByRole("button", { name: "Updates", exact: true }).click();
+    await settings.getByRole("button", { name: "Advanced", exact: true }).click();
     await settings.getByTestId("credits-open").click();
     await expect(
       settings.locator(".b-view").evaluate((each) => getComputedStyle(each).animationName),
@@ -190,7 +219,7 @@ test.describe("settings sections, how they move and where they open", () => {
     await openFixture(page, ADMIN, "dark");
     const settings = await open(page);
     await expect(heading(page)).toHaveText("Accounts");
-    await settings.getByRole("button", { name: "Updates", exact: true }).click();
+    await settings.getByRole("button", { name: "Advanced", exact: true }).click();
     await settings.getByTestId("credits-open").click();
     await page.keyboard.press("Escape");
     await open(page);
@@ -202,6 +231,7 @@ test.describe("settings sections, how they move and where they open", () => {
     for (const [query, section] of [
       ["quiet hours", "General"],
       ["default model", "Accounts"],
+      ["commands", "Advanced"],
     ] as const) {
       await page.keyboard.press("ControlOrMeta+K");
       await page.keyboard.type(query);
@@ -226,7 +256,7 @@ test.describe("settings sections, how they move and where they open", () => {
     }) => {
       await openFixture(page, query, "dark");
       const settings = await open(page);
-      for (const section of ["Accounts", "General", "Usage", "Gateway"]) {
+      for (const section of ["Accounts", "General", "Usage", "Gateway", "Advanced"]) {
         await settings.getByRole("button", { name: section, exact: true }).click();
         await expect(heading(page)).toHaveText(section);
         await settle(page);
@@ -241,24 +271,23 @@ test.describe("settings sections, how they move and where they open", () => {
     });
 
   // General as cards: labels in order, no filled button, every control inside a card, and
-  // each row where it belongs; a press still turns a switch.
-  test("General is cards under their labels, with no filled button", async ({ page }) => {
+  // each row where it belongs; a press still turns a switch. Show thinking and Show commands are
+  // in Advanced (#3888).
+  test("General and Advanced are cards under their labels, with no filled button", async ({
+    page,
+  }) => {
     await openFixture(page, ADMIN, "dark");
     const settings = await open(page);
     await settings.getByRole("button", { name: "General", exact: true }).click();
     const body = settings.locator(".b-section-body");
-    await expect(body.locator("h4.b-group")).toHaveText([
-      "Conversation",
-      "Notifications",
-      "For experts",
-    ]);
+    await expect(body.locator("h4.b-group")).toHaveText(["Conversation", "Notifications"]);
     await expect(body.locator('.button[data-variant="primary"]')).toHaveCount(0);
     const cards = body.locator(".settings-card");
-    await expect(cards).toHaveCount(3);
+    await expect(cards).toHaveCount(2);
     const controls = body.locator("button, input");
     const inCards = cards.locator("button, input");
     await expect(controls).toHaveCount(await inCards.count());
-    const [conversation, notifications, experts] = [cards.nth(0), cards.nth(1), cards.nth(2)];
+    const [conversation, notifications] = [cards.nth(0), cards.nth(1)];
     await expect(conversation.getByRole("switch")).toHaveCount(0);
     await expect(
       conversation.getByRole("spinbutton", { name: "Stop a reply that runs longer than" }),
@@ -267,28 +296,59 @@ test.describe("settings sections, how they move and where they open", () => {
       notifications.getByRole("switch", { name: "Notifications on this Mac" }),
     ).toBeVisible();
     await expect(notifications.getByRole("switch", { name: "Quiet hours" })).toBeVisible();
-    await expect(experts.getByRole("switch")).toHaveCount(2);
-    const thinking = experts.getByRole("switch", { name: "Show thinking" });
     // Each row with an "i" has one grey line, said once.
-    const lines: Array<[string, string]> = [
+    const check = async (cardsOf: Locator, lines: Array<[string, string]>) => {
+      const rows = cardsOf.locator(":scope > div:not(.info-tip-card, .form-error)");
+      await expect(rows).toHaveCount(lines.length);
+      for (const [i, [name, line]] of lines.entries()) {
+        await expect(rows.nth(i)).toContainText(name);
+        await expect(rows.nth(i).locator("small")).toHaveText(line);
+        await expect(body.getByText(line, { exact: true })).toHaveCount(1);
+      }
+    };
+    await check(conversation.or(notifications), [
       ["Stop a reply that runs longer than", "For replies started on this device."],
       ["Notifications on this Mac", "System alerts for every bot and task."],
       ["Quiet hours", "No notifications on this device between two times."],
+    ]);
+    await expect(body.getByRole("switch", { name: /^Show (thinking|commands)$/ })).toHaveCount(0);
+
+    // Advanced: one card, the two switches, then Credits and licenses, as its last row.
+    await settings.getByRole("button", { name: "Advanced", exact: true }).click();
+    await expect(heading(page)).toHaveText("Advanced");
+    await expect(body.locator('.button[data-variant="primary"]')).toHaveCount(0);
+    const advanced = body.locator(".settings-card");
+    await expect(advanced).toHaveCount(1);
+    await expect(body.locator("button, input")).toHaveCount(
+      await advanced.locator("button, input").count(),
+    );
+    await expect(advanced.nth(0).getByRole("switch")).toHaveCount(2);
+    const switchRows = advanced.locator(":scope > div.b-row");
+    await expect(switchRows).toHaveCount(2);
+    const switchLines: Array<[string, string]> = [
       ["Show thinking", "A bot's reasoning, when its model shares it."],
-      ["Show commands", "Each action a bot takes, as its own card."],
+      [
+        "Show commands",
+        "Each action a bot takes, in the chat. Off, you see only what it says and asks.",
+      ],
     ];
-    const rows = conversation
-      .or(notifications)
-      .or(experts)
-      .locator(":scope > div:not(.info-tip-card, .form-error)");
-    await expect(rows).toHaveCount(lines.length);
-    for (const [i, [name, line]] of lines.entries()) {
-      await expect(rows.nth(i)).toContainText(name);
-      await expect(rows.nth(i).locator("small")).toHaveText(line);
-      await expect(body.getByText(line, { exact: true })).toHaveCount(1);
+    for (const [i, [name, line]] of switchLines.entries()) {
+      await expect(switchRows.nth(i)).toContainText(name);
+      await expect(switchRows.nth(i).locator("small")).toHaveText(line);
     }
+    const credits = advanced.getByTestId("credits-open");
+    await expect(credits).toHaveText(/Credits and licenses/);
+    expect((await credits.boundingBox())!.y).toBeGreaterThan(
+      (await switchRows.nth(1).boundingBox())!.y,
+    );
+    const thinking = advanced.nth(0).getByRole("switch", { name: "Show thinking" });
+    const commands = advanced.nth(0).getByRole("switch", { name: "Show commands" });
+    await expect(thinking).toHaveAttribute("aria-checked", "false");
+    await expect(commands).toHaveAttribute("aria-checked", "false");
     await thinking.click();
     await expect(thinking).toHaveAttribute("aria-checked", "true");
+    // Each on its own.
+    await expect(commands).toHaveAttribute("aria-checked", "false");
   });
 
   // Accounts as cards: each group a card under its label, then the found accounts, Connect an

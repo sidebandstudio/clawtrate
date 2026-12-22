@@ -101,32 +101,6 @@ const holdUpdateReads = () => {
   });
 };
 
-// The rows drawn both before and after the settings are read are the same nodes: focus on Credits
-// and licenses, the card's last row, stays there when the first read lands after a retry.
-test("F-231: Credits and licenses keeps focus when the settings finish loading after a retry", async ({
-  page,
-}) => {
-  await page.addInitScript(holdUpdateReads);
-  await openFixture(page, "scene=main", "light");
-  await expect.poll(() => page.evaluate(() => window.updateProbe.active)).toBe(1);
-  await page.keyboard.press("ControlOrMeta+,");
-  await page.getByRole("button", { name: "Updates", exact: true }).click();
-  const retry = page.getByRole("button", { name: "Retry reading settings" });
-  await page.keyboard.press("Tab");
-  await expect(retry).toBeFocused();
-  await page.evaluate(() => {
-    window.updateProbe.readable = true;
-  });
-  await page.keyboard.press("Enter");
-  await expect(retry).toHaveAttribute("aria-disabled", "true");
-  const credits = page.getByTestId("credits-open");
-  await page.keyboard.press("Tab");
-  await expect(credits).toBeFocused();
-  await page.evaluate(() => window.updateProbe.emit(1, { kind: "not-checked" }));
-  await expect(page.getByTestId("update-line")).toHaveText("Not checked yet.");
-  await expect(credits).toBeFocused();
-});
-
 // Hold the initial read and command replies independently of subscription events.
 test("F-231 F-030: Settings and the sidebar keep the latest revision across reopen", async ({
   page,

@@ -1259,7 +1259,7 @@ test("#3881 review: an Off's answer doesn't move the keyboard once the person is
     await ask.getByRole("button", { name: "Turn off" }).press("Enter");
     await expect.poll(wire.waiting).toBeGreaterThan(0);
     await expect(gmail).toBeFocused();
-    await settingsPage(page).getByRole("button", { name: "General", exact: true }).click();
+    await settingsPage(page).getByRole("button", { name: "Advanced", exact: true }).click();
     const thinking = page.getByRole("switch", { name: "Show thinking", exact: true });
     await thinking.focus();
     await expect(thinking).toBeFocused();
