@@ -1419,11 +1419,12 @@ describe.each(ROWS)(
             taskId,
           }).receipt.made[0],
         );
-      const removed = e.ok("checkin.bot.change", {
-        ...bot,
-        checkInId: brief("Morning brief"),
-        change: "removed",
-      });
+      // Removed now by the server's clock, which the app's Undo is timed by: within its hour.
+      const removed = e.ok(
+        "checkin.bot.change",
+        { ...bot, checkInId: brief("Morning brief"), change: "removed" },
+        Date.now(),
+      );
       brief("Evening brief");
       const line = removed.events.find((event) => event.kind === "message.sent");
       const messageId = String((line?.payload as { messageId: unknown }).messageId);
