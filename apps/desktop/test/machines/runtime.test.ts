@@ -8,7 +8,7 @@ import {
   type MachineRun,
 } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -17,6 +17,7 @@ import { tempDir } from "../../../../test/temp-dir.ts";
 import { throughSocket } from "../../src/host/machine-socket.ts";
 import {
   lasting,
+  ownJoins,
   sealedMachineStore,
   withCarried,
   withMachines,
@@ -24,6 +25,7 @@ import {
 } from "../../src/host/machines.ts";
 import { withOtherComputer, sealedComputerStore } from "../../src/host/other-computer.ts";
 import { startHostRuntime } from "../../src/host/runtime.ts";
+import { runsBeside, type RunsHere } from "../../src/host/same-computer.ts";
 import { answerMachineCommand } from "../../src/main/machine-commands.ts";
 import { pairedDevicesHost } from "../../src/host/paired-devices.ts";
 import { answerOtherComputerCommand } from "../../src/main/other-computer-commands.ts";
@@ -39,13 +41,17 @@ import {
 } from "@clawtrate/engine-client";
 import {
   agents,
+  answering,
   boxTransport,
+  doorCode,
   engineBox,
+  heldWaits,
   PHONE_CODE,
   PHONE_HOST,
   PKG,
   seedBox,
   stampOf,
+  tellsOfWait,
   until,
   type Say,
 } from "./engine-box.ts";
@@ -100,6 +106,9 @@ async function app(
   retryFirstMs = 60_000,
   open?: (socketPath: string, url: string) => EngineSocket,
   restartRetryMs?: number,
+  joinWaitMs?: number,
+  /** Where it runs; by default this computer has no engine's folder of its own. */
+  runsHere: RunsHere = runsBeside({ home: join(tempDir("beside-"), "none") }),
 ) {
   const computers = await withOtherComputer({
     local,
@@ -111,6 +120,7 @@ async function app(
     computers,
     transport,
     store,
+    runsHere,
     pkg: PKG,
     deviceName: "Studio Mac",
     revokeWaitMs: 2_000,
@@ -118,6 +128,7 @@ async function app(
     quietRetryMs: QUIET_MS,
     ...(open ? { open } : {}),
     ...(restartRetryMs === undefined ? {} : { restartRetryMs }),
+    ...(joinWaitMs === undefined ? {} : { joinWaitMs }),
   });
   onTestFinished(() => runtime.close());
   return runtime;
@@ -223,9 +234,16 @@ const onMachine = (runtime: Awaited<ReturnType<typeof app>>) =>
   );
 
 /** A machine to add, with a bot of its own, and the app beside it. */
-async function added(say: Say = {}, retryFirstMs?: number) {
+async function added(
+  say: Say = {},
+  retryFirstMs?: number,
+  boxed?: Parameters<typeof engineBox>[0],
+  open?: Parameters<typeof app>[4],
+  joinWaitMs?: number,
+  runsHere?: (boxHome: string) => RunsHere,
+) {
   const local = await thisMac();
-  const box = await engineBox();
+  const box = await engineBox(boxed);
   await seedBox(box.owner);
   const fake = boxTransport(box, say);
   const path = join(tempDir("kept-"), "machine");
@@ -234,13 +252,23 @@ async function added(say: Say = {}, retryFirstMs?: number) {
     fake.transport,
     sealedMachineStore(path, fakeBox()),
     retryFirstMs,
+    open,
+    undefined,
+    joinWaitMs,
+    runsHere?.(box.home),
   );
   return { local, box, fake, path, runtime };
 }
 
 /** The same, added through every step and in use. */
-async function inUse(say: Say = {}, retryFirstMs?: number) {
-  const made = await added(say, retryFirstMs);
+async function inUse(
+  say: Say = {},
+  retryFirstMs?: number,
+  boxed?: Parameters<typeof engineBox>[0],
+  open?: Parameters<typeof app>[4],
+  runsHere?: Parameters<typeof added>[5],
+) {
+  const made = await added(say, retryFirstMs, boxed, open, undefined, runsHere);
   made.runtime.add("box");
   expect((await ended(made.runtime)).status).toBe("done");
   await onMachine(made.runtime);
@@ -259,7 +287,167 @@ const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 /** The package's answer for a removal that worked, as the fake machine gives it. */
 const REMOVED = { state: "removed", lingering: null, lingerOffCommand: null };
 
+/** The join's own wait, which only these tests end. */
+const JOIN_WAIT = 20_001;
+/** An engine whose devices with a code from its control socket wait for a yes, after its first. */
+const WAITING = { waitForYes: "always", control: { platform: process.platform } } as const;
+const count = (calls: string[], call: string) => calls.filter((each) => each === call).length;
+
+describe("a machine whose engine has this app wait for a yes", () => {
+  /** An Add that waits there, past the join's own wait, with a device there that may answer. */
+  async function waiting() {
+    const wait = heldWaits(JOIN_WAIT);
+    const { told, open } = tellsOfWait(throughSocket);
+    const made = await added({ pair: "door" }, undefined, WAITING, open, JOIN_WAIT);
+    const tablet = await answering(made.box.owner, made.box.engine.port);
+    made.runtime.add("box");
+    await told;
+    wait.pass(JOIN_WAIT);
+    return { ...made, tablet };
+  }
+
+  it("#4124: an Add goes on past the join's own wait, no other starts meanwhile, and a yes there finishes it", async () => {
+    const { fake, runtime, tablet } = await waiting();
+    expect(runOf(runtime.client.state)).toMatchObject({ step: "connect", status: "running" });
+    expect(runtime.add("attic")).toEqual({ state: "busy" });
+    expect(await runtime.connect(engineLink("127.0.0.1:1", PHONE_CODE))).toMatchObject({
+      kind: "failed",
+      reason: "A computer is being added or removed. Try again when that's done.",
+    });
+    expect(count(fake.calls, "close")).toBe(0);
+    await tablet.says(true);
+    expect((await ended(runtime)).status).toBe("done");
+    await onMachine(runtime);
+    // One code and one forward for all of it.
+    expect(fake.codes).toHaveLength(1);
+    expect(count(fake.calls, "forward")).toBe(1);
+  });
+
+  it.each(["a no", "a forward that drops"] as const)(
+    "#4124: %s while an Add waits stops it as a refused code does, and its forward closes",
+    async (end) => {
+      const { box, fake, runtime, tablet } = await waiting();
+      if (end === "a no") await tablet.says(false);
+      else await fake.drop();
+      const run = await ended(runtime);
+      expect(run.status).toBe("stopped");
+      expect(run.results.connect).toEqual({ state: "connect-failed", at: "pair" });
+      await vi.waitFor(() => expect(count(fake.calls, "close")).toBe(1));
+      await until(box.owner.store, (state) => state.joining === undefined);
+      expect((await box.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
+      expect(fake.codes).toHaveLength(1);
+    },
+  );
+
+  it("#4124: Cancel, and a quit, end the wait there at once and close its forward", async () => {
+    const { box, fake, runtime } = await inUse({}, undefined, WAITING);
+    // What is let go of there, and a quit, would wait these long: neither is needed.
+    heldWaits(2_000, 2_500);
+    const [device] = await box.devices();
+    await box.owner.call("device.revoke", { deviceId: device!.id });
+    await until(runtime.client.store, (state) => state.connection.machine?.kept?.revoked === true);
+    fake.say.pair = "door";
+    const again = async () => {
+      expect(runtime.connectAgain()).toEqual({ state: "started" });
+      await until(box.owner.store, (state) => state.joining?.requests.length === 1);
+    };
+    const gone = async (forwards: number) => {
+      await until(box.owner.store, (state) => state.joining === undefined);
+      await vi.waitFor(() => expect(count(fake.calls, "close")).toBe(forwards));
+      expect(await box.devices()).toEqual([]);
+    };
+    await again();
+    expect(runtime.cancelConnectAgain()).toEqual({ state: "stopped" });
+    expect((await ended(runtime)).status).toBe("stopped");
+    // The one the machine had before stays until it is connected again, or a quit.
+    await gone(1);
+    await again();
+    await runtime.close();
+    await gone(3);
+  });
+});
+
 describe("a machine reached over SSH", () => {
+  describe("where the app says it runs", () => {
+    /** Every frame the app sent on each socket through a forward. */
+    function recorder() {
+      const sockets: Record<string, unknown>[][] = [];
+      const open = (socketPath: string, url: string): EngineSocket => {
+        const socket = throughSocket(socketPath, url);
+        const sent: Record<string, unknown>[] = [];
+        sockets.push(sent);
+        const send = socket.send.bind(socket);
+        socket.send = (data) => {
+          sent.push(JSON.parse(data) as Record<string, unknown>);
+          send(data);
+        };
+        return socket;
+      };
+      const said = (key: "pair" | "credential") =>
+        sockets
+          .filter(([hello]) => hello !== undefined && key in hello)
+          .map((sent) => sent.filter((frame) => frame.kind === "device.here"));
+      return { sockets, open, said };
+    }
+
+    it.each([
+      ["another computer", undefined, false],
+      ["this computer, by its own name", (home: string) => runsBeside({ home }), true],
+    ])(
+      "#4124: at %s: said after the welcome of its pairing and of each later connection, in no hello",
+      async (_, runsHere, here) => {
+        const { sockets, open, said } = recorder();
+        const control = { control: { platform: process.platform } };
+        const { fake } = await inUse({}, 20, control, open, runsHere);
+        await vi.waitFor(() =>
+          expect(said("pair")).toEqual([[expect.objectContaining({ payload: { here } })]]),
+        );
+        await fake.drop();
+        await vi.waitFor(
+          () => expect(said("credential").flat()).toMatchObject([{ payload: { here } }]),
+          { timeout: 10_000 },
+        );
+        const hellos = sockets.flatMap(([hello]) => (hello === undefined ? [] : [hello]));
+        for (const hello of hellos)
+          expect(Object.keys(hello)).toEqual(
+            "pair" in hello ? ["t", "protocol", "pair", "waits"] : ["t", "protocol", "credential"],
+          );
+      },
+    );
+
+    it("#4124: nothing, while this computer's folder doesn't say which engine it has", async () => {
+      const { open, said } = recorder();
+      const home = join(tempDir("beside-"), "h");
+      mkdirSync(home, { mode: 0o700 });
+      const looks: ReturnType<RunsHere>[] = [];
+      await inUse({}, undefined, {}, open, () => (...asked) => {
+        const told = runsBeside({ home })(...asked);
+        looks.push(told);
+        return told;
+      });
+      expect(await Promise.all(looks)).toEqual([undefined]);
+      await new Promise(setImmediate);
+      expect(said("pair")).toEqual([[]]);
+    });
+  });
+
+  it("#4124: answers by itself only its own codes' requests, once, while it may say yes", () => {
+    const request = (id: string, codeId: string) => ({
+      id,
+      codeId,
+      name: "iPhone",
+      askedAt: 1,
+      expiresAt: 2,
+    });
+    const asked = new Set(["mine"]);
+    const joining = { letIn: true, requests: [request("r1", "mine"), request("r2", "other")] };
+    expect(ownJoins(joining, asked, new Set())).toEqual([request("r1", "mine")]);
+    // A second one with the same name and another code, and one already answered, get none.
+    expect(ownJoins(joining, asked, new Set(["mine"]))).toEqual([]);
+    expect(ownJoins({ ...joining, letIn: false }, asked, new Set())).toEqual([]);
+    expect(ownJoins(undefined, asked, new Set())).toEqual([]);
+  });
+
   it("is added step by step, pairs once, and then the app lists only that engine's bots", async () => {
     const { box, fake, runtime } = await added();
     expect(botNames(runtime.client.state)).toEqual(["Mia"]);
@@ -1413,6 +1601,7 @@ describe("a machine reached over SSH", () => {
       const device = createEngineClient({
         pair: { code, name },
         onPaired: (given) => (paired = given),
+        waits: true,
         open: (url) => new WebSocket(url) as unknown as EngineSocket,
       });
       onTestFinished(() => device.stop());
@@ -1459,6 +1648,94 @@ describe("a machine reached over SSH", () => {
       await runtime.useMachine("this");
       expect(await removes(runtime, tablet.id)).toEqual({ kind: "failed" });
       expect((await box.devices()).map((device) => device.name)).toContain("Tablet");
+    });
+
+    it("#4124: a phone that waits with the code asked for here is let in by this app; no other request is answered", async () => {
+      const { box, fake, runtime } = await inUse({}, undefined, {
+        waitForYes: "always",
+        control: { platform: process.platform },
+      });
+      // Another code from that computer, given by a device that calls itself the same.
+      const another = (await doorCode(box.home)) as unknown as { code: string; codeId: string };
+      const stranger = createEngineClient({
+        pair: { code: another.code, name: "iPhone" },
+        onPaired() {},
+        waits: true,
+        open: (url) => new WebSocket(url) as unknown as EngineSocket,
+      });
+      onTestFinished(() => stranger.stop());
+      void stranger.connect({ url: `ws://127.0.0.1:${box.engine.port}/ws` });
+      await until(stranger.store, (state) => state.connection.join !== undefined);
+
+      fake.say.phone = "door";
+      const made = await ask(runtime);
+      if (made.kind !== "made") throw new Error("No code.");
+      const phone = await pairs(box, parseEngineLink(made.link)!.code, "iPhone");
+      expect((await box.devices()).map((device) => device.id)).toContain(phone.id);
+      const waiting = await until(
+        box.owner.store,
+        (state) => state.joining?.requests.length === 1 && state.joining.requests,
+      );
+      expect(waiting).toMatchObject([{ codeId: another.codeId, name: "iPhone" }]);
+      expect(stranger.state.connection.status).toBe("connecting");
+    });
+
+    it("#4124: this app's yes for that code, lost with its connection, is said again on the next one", async () => {
+      const said: string[] = [];
+      let lose = async () => {};
+      const open = (socketPath: string, url: string): EngineSocket => {
+        const socket = throughSocket(socketPath, url);
+        const send = socket.send.bind(socket);
+        socket.send = (data) => {
+          if (!data.includes('"device.join.answer"')) return send(data);
+          said.push(data);
+          if (said.length > 1) return send(data);
+          void lose();
+        };
+        return socket;
+      };
+      const { box, fake, runtime } = await inUse({}, 20, WAITING, open);
+      lose = fake.drop;
+      fake.say.phone = "door";
+      const made = await ask(runtime);
+      if (made.kind !== "made") throw new Error("No code.");
+      const phone = await pairs(box, parseEngineLink(made.link)!.code, "iPhone");
+      expect((await box.devices()).map((device) => device.id)).toContain(phone.id);
+      expect(said).toHaveLength(2);
+    });
+
+    it("#4124: this app's yes for that code isn't said again once the engine refused it", async () => {
+      let said = 0;
+      const open = (socketPath: string, url: string): EngineSocket => {
+        const socket = throughSocket(socketPath, url);
+        const send = socket.send.bind(socket);
+        socket.send = (data) => {
+          if (!data.includes('"device.join.answer"')) return send(data);
+          said += 1;
+          // As for one that is no longer waiting.
+          const frame = JSON.parse(data) as { payload: object };
+          send(JSON.stringify({ ...frame, payload: { ...frame.payload, requestId: "gone" } }));
+        };
+        return socket;
+      };
+      const { box, fake, runtime } = await inUse({}, undefined, WAITING, open);
+      fake.say.phone = "door";
+      const made = await ask(runtime);
+      if (made.kind !== "made") throw new Error("No code.");
+      const phone = createEngineClient({
+        pair: { code: parseEngineLink(made.link)!.code, name: "iPhone" },
+        onPaired() {},
+        waits: true,
+        open: (url) => new WebSocket(url) as unknown as EngineSocket,
+      });
+      onTestFinished(() => phone.stop());
+      void phone.connect({ url: `ws://127.0.0.1:${box.engine.port}/ws` });
+      await vi.waitFor(() => expect(said).toBe(1));
+      // A change there after the refusal, which this app is shown.
+      await seedBox(box.owner, "Wren");
+      await until(runtime.client.store, (state) => botNames(state).includes("Wren"));
+      expect(said).toBe(1);
+      expect(phone.state.connection.status).toBe("connecting");
     });
 
     it("Paired devices: the machine's own connection with this app's device there; the joining sheet keeps its guard", async () => {

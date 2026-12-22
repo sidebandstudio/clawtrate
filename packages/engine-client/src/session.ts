@@ -36,6 +36,7 @@ import { LINK_COMMANDS } from "./commands/links.ts";
 import { MENU_COMMANDS } from "./commands/menus.ts";
 import { MODEL_COMMANDS } from "./commands/models.ts";
 import { MOVE_COMMANDS } from "./commands/move-bots.ts";
+import { JOIN_COMMANDS } from "./commands/joining.ts";
 import { ROUTINE_COMMANDS } from "./commands/routines.ts";
 import { TASK_LIST_COMMANDS } from "./commands/task-list.ts";
 import { TASK_COMMANDS } from "./commands/tasks.ts";
@@ -130,6 +131,7 @@ export const ANSWERED: Handlers = {
   ...CONNECTION_COMMANDS,
   ...WORK_MACHINE_COMMANDS,
   ...MOVE_COMMANDS,
+  ...JOIN_COMMANDS,
 };
 
 export function createEngineSession(

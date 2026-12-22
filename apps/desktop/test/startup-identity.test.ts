@@ -459,6 +459,22 @@ it("connects to other computers only through the check, which looks in the launc
   expect(asked.mock.calls.map(([name]) => name)).not.toContain("home");
 });
 
+it("#4124: says where it runs to every engine by the launch's own folder, though it looks for none", async () => {
+  const beside = vi.spyOn(await import("../src/host/same-computer.ts"), "runsBeside");
+  const computers = vi.spyOn(await import("../src/host/other-computer.ts"), "withOtherComputer");
+  const machines = vi.spyOn(await import("../src/host/machines.ts"), "withMachines");
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  await startUp("darwin", true);
+  await vi.waitFor(() => expect(machines).toHaveBeenCalledOnce());
+  expect(beside).toHaveBeenCalledOnce();
+  expect(basename(beside.mock.calls[0]![0].home)).toBe("background-engine");
+  const runsHere = beside.mock.results[0]!.value;
+  expect(computers.mock.calls[0]![0].runsHere).toBe(runsHere);
+  expect(machines.mock.calls[0]![0].runsHere).toBe(runsHere);
+});
+
 describe("this Mac's background engine as the app starts", () => {
   /** A start with the look switched on; `person`: as a person's own launch, which alone looks. */
   async function switchedOn(packaged: boolean, person = false, joined = false) {
