@@ -29,7 +29,7 @@ export const startTask = defineTool({
       .describe("A short name for the task; made from the message when left out."),
   },
   run({ message, title, handoff }, context) {
-    const events = startCounted(
+    const { taskId, found } = startCounted(
       context,
       {
         botId: context.botId,
@@ -39,13 +39,14 @@ export const startTask = defineTool({
       },
       "start_task",
     );
-    const taskId = String(events[0]?.taskId);
     const next =
       handoff === "here"
         ? " The task owns the work. Its result will appear here automatically. End this turn now."
         : handoff === "task"
           ? " The work and result stay in that task. End this turn now."
           : "";
-    return { text: `Started task ${taskId}.${next}`, startedTaskId: taskId };
+    // One an earlier attempt of this turn started is named by the call that started it, alone.
+    const text = `Started task ${taskId}.${next}`;
+    return found ? text : { text, startedTaskId: taskId };
   },
 });

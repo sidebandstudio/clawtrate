@@ -85,6 +85,16 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
 export class EngineRecord {
   /** Made when the record was created and kept with it. */
   readonly engineId: string;
+  /** Only while a send call lives. No connection or device identity on the card or in its answer. */
+  readonly pendingMail = new Map<
+    string,
+    {
+      turnId: string;
+      digest: string;
+      connectionId: string;
+      approvedBy?: "owner" | (() => boolean);
+    }
+  >();
   /** Available only on a record opened with its own bots folder. */
   readonly inventory?: (
     payload: Payload,

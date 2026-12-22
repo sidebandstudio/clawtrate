@@ -188,6 +188,7 @@ export function sendGmail(use: GoogleUse) {
         const since = record.view((state) => state.grantSince(connectionId, botId, "send"));
         turnId = runningTurn(context);
         requestId = `mail-${randomUUID()}`;
+        record.pendingMail.set(requestId, { turnId, connectionId, digest: mail.digest });
         const request = {
           turnId,
           requestId,
@@ -269,7 +270,12 @@ export function sendGmail(use: GoogleUse) {
         }
         // From here to the request nothing is waited for, so nothing can come between these checks
         // and the email.
-        if (stopped()) {
+        const approvedBy = record.pendingMail.get(requestId)?.approvedBy;
+        if (
+          stopped() ||
+          (approvedBy !== "owner" && !approvedBy?.()) ||
+          record.view((s) => s.request(turnId, requestId!)?.action?.mail?.digest) !== mail.digest
+        ) {
           mark("not-sent");
           log("failed");
           return refuse(halted);
@@ -321,6 +327,8 @@ export function sendGmail(use: GoogleUse) {
         if (sent) return confirmed;
         if (ending.state === "unconfirmed") return refuse(unconfirmed);
         throw error;
+      } finally {
+        if (requestId) record.pendingMail.delete(requestId);
       }
     },
   });

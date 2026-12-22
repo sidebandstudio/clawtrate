@@ -76,6 +76,6 @@
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
     - status
-  - region "Access": Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+  - region "Access": Read-only. You can follow Otto's work and read its approvals and questions here, but not answer them.
   - status: Reconnecting
 - status

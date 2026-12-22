@@ -357,7 +357,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const key = JSON.stringify([request.turnId, request.id, deviceId ?? null]);
     if (refusedSends.has(key)) return;
     const target = record.view((state) => {
-      const connectionId = state.connectionFor(from)?.id;
+      const connectionId =
+        record.pendingMail.get(request.id)?.connectionId ?? state.connectionFor(from)?.id;
       const botId = state.task(request.taskId)?.botId;
       return connectionId && botId ? { connectionId, botId } : undefined;
     });
@@ -402,8 +403,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     [...connections].some((connection) => connection.deviceId === id && !connection.refused);
   const readTable: Readonly<Record<string, DirectRequest | DirectCall>> = {
     ...record.readers(),
-    "devices.list": () => ({ value: devices.list(deviceConnected) }),
-    "machines.list": () => ({ value: devices.list(deviceConnected, true) }),
+    "devices.list": (_payload: Payload, _signal?: AbortSignal, caller?: Caller) => ({
+      value: devices.list(deviceConnected, caller?.localOwner ? "owner" : "devices"),
+    }),
+    "machines.list": () => ({ value: devices.list(deviceConnected, "machines") }),
     "help.check": (payload: Payload) => readHelp(record, programs, payload, clock.now()),
     ...readers,
   };
@@ -546,8 +549,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { t: "result", id, ok: false, reason: LINK_NOT_YOURS };
     }
     try {
-      // An email a bot asks to send goes only from the app of the person who connected its
-      // account. Declining or skipping sends nothing, so any device that answers cards may.
+      // The original owner still approves directly. A paired device must belong to the
+      // person who connected this particular account. Declining or skipping sends nothing.
+      let approved: (() => void) | undefined;
       if (kind === "request.answer") {
         const { turnId, requestId } = payload;
         const request =
@@ -556,10 +560,33 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             : undefined;
         const mail = request?.action?.mail;
         const chosen = (payload.answer as { optionId?: unknown } | null)?.optionId;
-        if (request && mail && chosen !== DECLINE && !connectedAccounts(scopes, deviceId)) {
-          if (chosen === MAIL_SEND) refusedSend(request, mail.from, deviceId);
-          const machine = options.computer?.host;
-          return { t: "result", id, ok: false, reason: mailNotYours(mail.from, machine) };
+        if (request?.status === "open" && mail && chosen !== DECLINE) {
+          const call = record.pendingMail.get(request.id);
+          const pending =
+            call?.turnId === request.turnId && call.digest === mail.digest ? call : undefined;
+          const owner = connectedAccounts(scopes, deviceId);
+          const paired = deviceId !== undefined && devices.ownerApproval(deviceId);
+          const permitted = () =>
+            !!paired &&
+            paired() &&
+            pending !== undefined &&
+            record.view((state) => state.connectedHere(pending.connectionId));
+          if (!owner && (chosen !== MAIL_SEND || !permitted())) {
+            if (chosen === MAIL_SEND) refusedSend(request, mail.from, deviceId);
+            return {
+              t: "result",
+              id,
+              ok: false,
+              reason: mailNotYours(mail.from, options.computer?.host),
+            };
+          }
+          // The normal answer check still requires this card's digest. Only the command
+          // that actually moved this request to sending may record who approved it.
+          if (pending && chosen === MAIL_SEND) {
+            approved = () => {
+              pending.approvedBy = owner ? "owner" : permitted;
+            };
+          }
         }
       }
       if (kind === "request.answer") {
@@ -588,6 +615,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         at: clock.now(),
         ...(deviceId && { deviceId }),
       });
+      if (committed && receipt.status === "accepted") approved?.();
       // A start, under any id, or a settle answers only from its own kind's receipt, or a start
       // from a settle made before it came: one of another kind kept under the id, as a record from
       // before these formats may hold, is never given back, nor any of its words or ids.
@@ -936,7 +964,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
   // A machine whose end was not kept, as when the engine stopped first: its bots come back now.
-  const machinesNow = devices.list(() => false, true).map(({ id }) => id);
+  const machinesNow = devices.list(() => false, "machines").map(({ id }) => id);
   for (const machineId of record.machinesWorkedOn()) {
     if (!machinesNow.includes(machineId)) machineGone(machineId);
   }
@@ -1096,7 +1124,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         };
         const deviceName =
           deviceId && frame.kind === "computer.view" ? devices.name(deviceId) : undefined;
-        const caller = { deviceId, host: connection.host, ...(deviceName && { deviceName }) };
+        // A Host header alone cannot make an externally bound listener local. Neither the
+        // device-only listener nor a paired session on loopback can act for the owner.
+        const localOwner =
+          deviceId === undefined &&
+          scopes.includes("owner") &&
+          !connection.deviceHost &&
+          loopbackOnly &&
+          loopback.includes(connection.host);
+        const caller: Caller = {
+          deviceId,
+          host: connection.host,
+          ...(localOwner && { localOwner: true }),
+          ...(deviceName && { deviceName }),
+        };
         const answer = direct(scopes, frame, connection, caller);
         if (answer instanceof Promise) return void answer.then(reply);
         return reply(answer);
@@ -1315,6 +1356,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const address = http.address();
   if (address === null || typeof address === "string") throw new Error("The server has no port.");
   const loopback = ["127.0.0.1", "localhost", "[::1]"].map((name) => `${name}:${address.port}`);
+  const loopbackOnly = address.address === "127.0.0.1" || address.address === "::1";
   const hosts = (options.allowedHosts ?? loopback).map((host) => host.toLowerCase());
   // An agent reaches the tools on the loopback name of the address listened on, and `/mcp` answers
   // to that name and port as well as to the allowed hosts.

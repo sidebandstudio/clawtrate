@@ -35,6 +35,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.rename": "manage",
   "bot.rename.undo": "manage",
   "bot.runs-on.undo": "manage",
+  "bot.run-setting.undo": "manage",
   "bot.make.undo": "manage",
   "bot.update": "manage",
   "bot.picture": "manage",
@@ -199,6 +200,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "device.code.create": "manage",
   "device.revoke": "manage",
   "device.rename": "manage",
+  "device.owner.set": "owner",
   // A work code lets a machine run bots: made only on a connection with `manage`, never by the
   // control socket, which any program of this user on this computer can open.
   "machine.code.create": "manage",

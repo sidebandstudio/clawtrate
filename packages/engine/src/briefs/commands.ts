@@ -7,7 +7,7 @@ import { isClosedTo } from "../bots/bot.ts";
 import { clockTime, lineZone } from "../checkins/commands.ts";
 import { BRIEF_READS, type CheckIn } from "../checkins/state.ts";
 import { usableTimeZone } from "../situation.ts";
-import type { Decider, Payload, StateView } from "../types.ts";
+import type { Decider, Message, Payload, StateView } from "../types.ts";
 import {
   BRIEF_SECTIONS,
   endOfDay,
@@ -339,6 +339,20 @@ export function briefText(state: StateView, brief: Brief, timeZone: string): str
     parts.push("**Sources**", notes.map((line, index) => `${index + 1}. ${line}`).join("\n"));
   }
   return parts.join("\n\n");
+}
+
+/**
+ * A message's words as a turn of `botId` on another machine is given them (#2531): a brief its bot
+ * published keeps its own rows, but not the Sources `briefText` put last when one names another
+ * bot's work.
+ */
+export function wordsElsewhere(message: Pick<Message, "text" | "brief">, botId: string): string {
+  const { brief, text } = message;
+  const at = text.lastIndexOf("\n\n**Sources**\n\n");
+  const others = BRIEF_SECTIONS.some((section) =>
+    brief?.sections[section].some((item) => item.sources.some((each) => each.botId !== botId)),
+  );
+  return others && at !== -1 ? text.slice(0, at) : text;
 }
 
 const NOTHING = { events: [], effects: [] };

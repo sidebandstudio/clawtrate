@@ -72,9 +72,17 @@
         - code: du
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
-    - paragraph: Otto is waiting for an approval or an answer. This device can't see it on a read-only connection.
-    - 'group "Otto, thinking: Waiting for an answer."': Waiting for an answer
+    - group "You":
+      - paragraph: Can you check the backup log from last night too?
+    - toolbar "Actions for your message":
+      - button "More for your message"
+    - region "Otto wants to run a command. Needs approval.":
+      - heading "Otto wants to run a command" [level=2]
+      - group: Details
+      - paragraph: You can read this request but not answer it from this device.
+    - paragraph: Otto is waiting for an approval or an answer. This device can read it but not answer it.
+    - 'group "Otto, thinking: Waiting for an answer."': Waiting for an answer · 1 action
     - status
-  - region "Access": Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+  - region "Access": Read-only. You can follow Otto's work and read its approvals and questions here, but not answer them.
   - status
 - status

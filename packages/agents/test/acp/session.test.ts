@@ -96,7 +96,7 @@ describe("a turn's words", () => {
     expect(heard.of("work_item").at(-1)).toMatchObject({
       kind: "tool_call",
       status: "completed",
-      title: "Read a.ts",
+      title: "Read",
     });
   });
 

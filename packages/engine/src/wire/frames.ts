@@ -658,6 +658,33 @@ export type TaskLine =
       undone: boolean;
     }
   /**
+   * `run-setting-changed`: the task's bot changed its own effort with `set_effort`, or turned its
+   * own fast mode off with `set_fast_mode`, in the one `bot.update` the bot's settings send. It
+   * keeps what was there (`from`) and what the change set (`to`). An effort's `from` is null where
+   * none was set, and `fromShown` is the level the effort menu showed then, which the line names.
+   * `bot.run-setting.undo` naming `changeId` puts `from` back while the setting is still `to`;
+   * `undone` once it has.
+   */
+  | {
+      kind: "run-setting-changed";
+      botId: string;
+      changeId: string;
+      setting: "effort";
+      from: string | null;
+      fromShown: string;
+      to: string;
+      undone: boolean;
+    }
+  | {
+      kind: "run-setting-changed";
+      botId: string;
+      changeId: string;
+      setting: "fast";
+      from: true;
+      to: false;
+      undone: boolean;
+    }
+  /**
    * `skill-left`: the engine left something in a place of the bot's skills as it was. `reason` is
    * `in-the-way` for something that is not the link the engine makes, at a name it makes one or at
    * another case or form of that name, and `place` for a place (`.claude/skills` or
@@ -876,6 +903,10 @@ export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed
  * provider (`failureChoice`). It is about that choice alone: no subscription or agent is taken to be
  * signed out by it.
  */
+/**
+ * `machine-away`: the machine the turn ran on disconnected after it was given its input, so how it
+ * ended there isn't known (`cutOffLine`). It never runs again by itself.
+ */
 export type FailureKind =
   | "busy"
   | "usage-limit"
@@ -887,6 +918,7 @@ export type FailureKind =
   | "home-changed"
   | "auth-required"
   | "choice-needed"
+  | "machine-away"
   | "other";
 
 /**
@@ -2305,6 +2337,8 @@ export interface DeviceSummary {
   lastSeenAt: number;
   /** Whether a socket of it is open now. */
   connected: boolean;
+  /** Only the owner on the engine's own computer sees which pairings they marked. */
+  ownerDevice?: true;
 }
 
 /**

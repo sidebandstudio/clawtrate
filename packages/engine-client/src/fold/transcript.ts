@@ -179,6 +179,20 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
         return { ...said, job: line.job, jobCut: line.jobCut === true };
       return said;
     }
+    case "run-setting-changed": {
+      // The words name the levels the effort menu showed; what Undo puts back stays the engine's.
+      const { botId, changeId, setting, undone } = line;
+      if (line.setting === "fast") return { kind: line.kind, botId, changeId, setting, undone };
+      return {
+        kind: line.kind,
+        botId,
+        changeId,
+        setting,
+        from: line.fromShown,
+        to: line.to,
+        undone,
+      };
+    }
     case "routine-changed": {
       const { checkInId, name, change, until, kinds, undone } = line;
       const kept = until === undefined ? {} : { until };
@@ -286,9 +300,9 @@ function buildTurnIndexes(
 }
 
 /**
- * The last call of its turn a bot message, or a person's answer to its question, came after, as
- * the engine counted them then (`callsBefore`), never by its time. Undefined when no call came
- * first, or where it came was not kept.
+ * The last call of its turn a bot message, a person's answer to its question, or a person's steer
+ * came after, as the engine counted them then (`callsBefore`), never by its time. Undefined when no
+ * call came first, or where it came was not kept.
  */
 function followsOf(
   callsByTurn: ReadonlyMap<string, readonly WorkItem[]>,
@@ -298,7 +312,7 @@ function followsOf(
   if (
     before === undefined ||
     before === 0 ||
-    (message.role !== "bot" && message.answers === undefined) ||
+    (message.role !== "bot" && message.answers === undefined && message.status !== "steered") ||
     message.turnId === null
   )
     return undefined;

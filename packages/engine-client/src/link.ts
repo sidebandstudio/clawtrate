@@ -87,7 +87,10 @@ function queryOf(query: string): Map<string, string[]> | null {
       if (field === "") continue;
       const at = field.indexOf("=");
       const name = decode(at === -1 ? field : field.slice(0, at));
-      values.set(name, [...(values.get(name) ?? []), decode(at === -1 ? "" : field.slice(at + 1))]);
+      const value = decode(at === -1 ? "" : field.slice(at + 1));
+      const prior = values.get(name);
+      if (prior) prior.push(value);
+      else values.set(name, [value]);
     }
   } catch {
     return null;

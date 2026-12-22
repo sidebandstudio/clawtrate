@@ -264,13 +264,7 @@ for (const size of SIZES) {
       for (const view of BASELINES) {
         const name = `${view.scene}${view.prepare ? `-${view.rows.split(" ")[0]}` : ""}`;
         test(`${view.rows}: ${name} matches its baseline`, async ({ page }) => {
-          // The gateway's question until the engine draws an answer after the calls before it (#4199).
-          await open(
-            page,
-            view.scene,
-            theme,
-            view.scene === "actions-question" ? "&gateway=on" : "",
-          );
+          await open(page, view.scene, theme);
           await expect(
             page.locator(".transcript :is(details.card.action, .thought)").first(),
           ).toBeVisible();
@@ -778,7 +772,8 @@ test.describe("action cards", () => {
   test("F-091: a call waiting for approval is its waiting card, then the approval card, counted once", async ({
     page,
   }) => {
-    await open(page, "run-waiting");
+    // On the gateway until the engine links an approval to the call it waits on (#4211).
+    await open(page, "run-waiting", "light", "&gateway=on");
     const waiting = cards(page).last();
     await expect(line(waiting)).toHaveAccessibleName(
       /^Wants to run rm -rf \/srv\/media\/cache\/thumbs, waiting for you$/,

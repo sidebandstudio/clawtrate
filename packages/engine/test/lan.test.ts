@@ -373,6 +373,43 @@ describe("without openssl", () => {
 });
 
 describe("the listener on the local network", () => {
+  it("#3617: a Wi-Fi pairing cannot see or change the owner's mark", async () => {
+    const { me } = await engineIn(join(tempDir("lan-"), "home"));
+    const on = await turnOn(me);
+    const { device, frame } = await pairOver(
+      on.port,
+      on.pin,
+      codeOf(await ask(me, "device.code.create")),
+    );
+    const { id } = (frame as { device: { id: string } }).device;
+    expect(await ask(me, "device.owner.set", { deviceId: id, ownerDevice: true })).toEqual({
+      value: null,
+    });
+    device.send({
+      t: "call",
+      id: "mark",
+      kind: "device.owner.set",
+      payload: { deviceId: id, ownerDevice: false },
+    });
+    expect(await device.next()).toMatchObject({
+      t: "answer",
+      id: "mark",
+      ok: false,
+      reason: "not allowed",
+    });
+    device.send({ t: "read", id: "list", kind: "devices.list", payload: {} });
+    const list = await device.next();
+    expect(list).toMatchObject({ t: "answer", id: "list", ok: true, value: [{ id }] });
+    expect((list.value as Frame[])[0]).not.toHaveProperty("ownerDevice");
+    me.send({ t: "read", id: "mine", kind: "devices.list", payload: {} });
+    expect(await me.next()).toMatchObject({
+      t: "answer",
+      id: "mine",
+      ok: true,
+      value: [{ id, ownerDevice: true }],
+    });
+  });
+
   it("lets in a device that checks the pin, with a code that carries the pin", async () => {
     const { engine, me } = await engineIn(join(tempDir("lan-"), "home"));
     const on = await turnOn(me);

@@ -2,9 +2,10 @@
 // conversation says what happened, with Undo naming the name it puts back. The lines match their
 // baselines at 1440 and phone width in both themes; Undo and Close are reached by keyboard and
 // named for what they do; a name the bot wrote is shown only as text; the bot's settings list its
-// recent name changes; a connection that can't change bots shows no Undo. The scenes
-// are written in the gateway's own shapes (apps/desktop/src/fixture/bot-name.ts); the live check
-// is in e2e-engine/accounts-more.spec.ts.
+// recent name changes; a connection that can't change bots shows no Undo. Only a gateway judges
+// a name from the bot's edits of its file, so the scenes open on one and are written in its own
+// shapes (apps/desktop/src/fixture/bot-name.ts); the engine's line, from its own rename tool, is
+// visual/bot-lines-engine.visual.spec.ts, and its live check e2e-engine/accounts-more.spec.ts.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/types.ts";
 import { contextFor, expect, openFixture, settle, SIZES, THEMES } from "./fixture.ts";

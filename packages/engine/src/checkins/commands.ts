@@ -146,7 +146,8 @@ function missedFields(checkIn: CheckIn, dueAt: number) {
 
 /**
  * One run of a check-in: its record, and what it sends. With `next`, the schedule moves to it
- * (null: no run is left, so it turns off); without, it stays where it was.
+ * (null: no run is left, so it turns off); without, it stays where it was. `away`: the name of the
+ * machine its bot works on, which wasn't connected when it came due.
  */
 function run(
   state: StateView,
@@ -156,6 +157,7 @@ function run(
   newId: () => string,
   next?: number | null,
   tooSoon = false,
+  away?: string,
 ): Decision {
   const events: NewEvent[] = [];
   let effects: NewEffect[] = [];
@@ -218,6 +220,10 @@ function run(
     // Nothing is made for it, as for a failure, but nothing failed: no subscription is chosen yet.
     status = "skipped-no-subscription";
     reason = unrunnable;
+  } else if (away !== undefined) {
+    // Nothing is made for it: it would only wait for the machine, and never runs elsewhere.
+    status = "skipped-away";
+    reason = `${away} wasn't connected.`;
   } else if (lastTurn?.status === "queued" || lastTurn?.status === "running") {
     status = "skipped-busy";
     const waiting =
@@ -695,8 +701,9 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
   },
 
   /**
-   * The scheduler's: a run that is due. Its command id is made from the check-in and the slot, so
-   * the same run is decided once; a slot the schedule has moved past does nothing.
+   * The scheduler's: a run that is due, with `away`, the name of its bot's machine when that isn't
+   * connected. Its command id is made from the check-in and the slot, so the same run is decided
+   * once; a slot the schedule has moved past does nothing.
    */
   "checkin.fire"(state, command, newId) {
     const checkIn = checkInOf(state, command);
@@ -711,7 +718,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     // schedule or a change of the clock says.
     const last = checkIn.madeBy === "bot" ? state.lastSentRun(checkIn.id) : undefined;
     const tooSoon = last !== undefined && command.at - last.firedAt < BOT_MIN_EVERY_MS;
-    return run(state, checkIn, slot, due, newId, afterFiring(checkIn, command.at), tooSoon);
+    const next = afterFiring(checkIn, command.at);
+    return run(state, checkIn, slot, due, newId, next, tooSoon, text(command.payload, "away"));
   },
 
   /**

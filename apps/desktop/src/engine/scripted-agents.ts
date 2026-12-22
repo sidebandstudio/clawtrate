@@ -234,6 +234,10 @@ export function scriptFor(text: string, context = ""): ScriptStep[] {
     ];
   // "which row …": an answer about the table the message asked about (#3864).
   if (/\bwhich row\b/i.test(text)) return [{ type: "say", pieces: [ROW_ANSWER] }];
+  // "point at row 4", "point at page 2 of notes.pdf": an answer naming that place, written in two
+  // pieces (#3880).
+  const pointed = /\bpoint at ((?:row|page) \d+(?: of \S+)?)/i.exec(text)?.[1];
+  if (pointed) return [{ type: "say", pieces: ["See ", `${pointed}.`] }];
   if (/\bquestion\b/i.test(text))
     return [
       {

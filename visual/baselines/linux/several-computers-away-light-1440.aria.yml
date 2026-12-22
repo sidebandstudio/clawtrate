@@ -23,5 +23,6 @@
   - heading "mac-mini" [level=3]
   - text: Over SSH Connected
   - button "Switch to mac-mini": Switch
+  - button "Remove Clawtrate from mac-mini…"
   - status
 - status

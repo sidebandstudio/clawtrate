@@ -101,8 +101,16 @@ export type PdfZoom = {
   onScale: (scale: number) => void;
   /** The place in the head the page indicator goes to when the head has room for it. */
   slot?: HTMLElement | null;
-  /** Where the file's place is kept, and for which content: the page it reopens at (F-634). */
-  place?: { where: PlaceWhere; version: string } | null;
+  /**
+   * Where the file's place is kept, and for which content: the page it reopens at (F-634). `start`
+   * is the page an answer named (#3880), from 1, while the file is still to open at it: then
+   * `took`, or `none` when the file has no such page.
+   */
+  place?: {
+    where: PlaceWhere;
+    version: string;
+    start?: { page: () => number | null; took: () => void; none: () => void };
+  } | null;
   /** The reader's Find, whose bar the viewer draws over its pages. */
   find?: PdfFindControl | null;
   /**
@@ -328,7 +336,17 @@ export function PdfPageList({
     const scroller = scrollerRef.current;
     if (restored.current || !scroller || view.width === 0 || !sizes) return;
     restored.current = true;
-    const kept = placeRef.current && keptPage(placeRef.current.where, placeRef.current.version);
+    // Opened at the page an answer named, when the file has it; else where it was read last. A
+    // page past the pages shown that the file has is passed by: the viewer says only some show.
+    const start = placeRef.current?.start;
+    const named = start?.page() ?? null;
+    start?.took();
+    if (named !== null && named > total) start?.none();
+    const opened = named !== null && named <= shown ? { at: named - 1, within: 0 } : null;
+    const at = placeRef.current;
+    // The page opened at is the place kept from now on, as a page asked for by number is.
+    if (opened && at) keepPage(at.where, at.version, opened);
+    const kept = opened ?? (at && keptPage(at.where, at.version));
     if (!kept || kept.at >= shown) return;
     scroller.scrollTop = topOf(layout, kept);
     keptScroll.current = { layout, left: scroller.scrollLeft, top: scroller.scrollTop };
@@ -338,7 +356,7 @@ export function PdfPageList({
       jumped.current = scroller.scrollTop;
       queueMicrotask(() => setAsked(kept.at));
     }
-  }, [layout, view.width, sizes, shown]);
+  }, [layout, view.width, sizes, shown, total]);
 
   // Use the boxes on screen even during a zoom. Their canvases may still be
   // drawn at the previous width, whose offsets can be many pages away.
