@@ -155,8 +155,9 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       return { kind: line.kind, botId, renameId, from, to, undone };
     }
     case "skill-learned": {
-      const { botId, changeId, name, change, undone } = line;
-      return { kind: line.kind, botId, changeId, name, change, undone };
+      const { botId, changeId, name, change, noUndo, undone } = line;
+      const kind = line.kind;
+      return { kind, botId, changeId, name, change, ...(noUndo && { noUndo }), undone };
     }
     case "brief-proposed": {
       const { botId, proposalId, routineId, change, days, time, timeZone, phone } = line;
@@ -187,6 +188,10 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       if (setting === "job" && typeof line.job === "string")
         return { ...said, job: line.job, jobCut: line.jobCut === true };
       return said;
+    }
+    case "asking-turned-off": {
+      const { botId, by, device } = line;
+      return { kind: line.kind, botId, by, ...(device === undefined ? {} : { device }) };
     }
     case "run-setting-changed": {
       // The words name the level as the engine says it; what Undo puts back stays the engine's.

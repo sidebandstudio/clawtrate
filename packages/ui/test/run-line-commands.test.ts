@@ -163,6 +163,19 @@ const saving: Run = newRun(
   T - 5_000,
 );
 
+/** A finished run of one draft saved in Gmail, or not, as the engine recorded who it is to. */
+const drafting = (status: Step["status"], to?: string): Run => ({
+  ...saving,
+  id: "run-3",
+  steps: [
+    {
+      ...step("draft", status),
+      ...engineTool("save_gmail_draft"),
+      ...(to === undefined ? {} : { engineTitle: to }),
+    },
+  ],
+});
+
 describe("#3888: the run line and Show commands", () => {
   it("with Show commands off there is no run line, and nothing counts the failed action", () => {
     const html = draw(true);
@@ -212,5 +225,32 @@ describe("#3888: the run line and Show commands", () => {
     expect(html).toContain('aria-label="Scheduled “Morning tide”"');
     expect(html).toContain('aria-label="Changed the bot&#x27;s picture"');
     expect(draw(false, [], saving)).not.toContain('data-testid="change-line"');
+  });
+});
+
+describe("#4471: a draft the bot saved in Gmail", () => {
+  it("#4471: with Show commands off, a saved draft is a line of its own that says who it is to, and with it on there is none", () => {
+    for (const to of ["ferry@example.com", "ferry@example.com and 2 others"]) {
+      const html = draw(true, [], drafting("done", to));
+      expect(html.match(/data-testid="change-line"/g)).toHaveLength(1);
+      expect(html).toContain(`aria-label="Saved a draft to ${to}"`);
+      expect(draw(false, [], drafting("done", to))).not.toContain('data-testid="change-line"');
+    }
+  });
+
+  it("#4471: a draft saved on an engine that kept no one it is to says only that it was saved", () => {
+    expect(draw(true, [], drafting("done"))).toContain('aria-label="Saved a draft"');
+  });
+
+  it("#4471: a draft that failed, or whose end the engine doesn't know, has no line, beside one that was saved", () => {
+    const saved = drafting("done", "ferry@example.com");
+    for (const status of ["failed", "unknown", "running"] as const) {
+      const [other] = drafting(status).steps;
+      const both = { ...saved, steps: [...saved.steps, { ...other!, id: "tool:other" }] };
+      expect(draw(true, [], both).match(/data-testid="change-line"/g)).toHaveLength(1);
+      expect(draw(true, [], drafting(status))).toBe("");
+    }
+    // Nor one Gmail may have saved, which keeps who it is to: the engine can't say it was saved.
+    expect(draw(true, [], drafting("failed", "ferry@example.com"))).toBe("");
   });
 });

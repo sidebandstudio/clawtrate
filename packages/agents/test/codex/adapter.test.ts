@@ -501,7 +501,7 @@ describe("the Codex adapter", () => {
 
   it("passes on Codex's warnings and a tool server that failed to start, nothing for one that started", async () => {
     // Hand-made from what Codex sends: the vendored protocol has no type for either notification.
-    const play = playCodex("program_notices");
+    const play = playCodex("program_notices", {}, undefined, { own: ["docs"] });
     const session = await play.open();
     await session.startTurn(turn("Say hi."));
     await play.events.until(ended);
@@ -527,10 +527,13 @@ describe("the Codex adapter", () => {
     });
     expect(warnings).toHaveLength(2);
     expect(warnings[0]?.startsWith(OWN_SETTING_WARNING)).toBe(true);
-    // #3548: each tool server of this conversation, once, as a rule names it.
-    expect(play.events.of("tools")).toEqual([
-      { type: "tools", tools: ["mcp__clawtrate", "mcp__docs"] },
-    ]);
+    // #3548, #4320: each tool server of this conversation, once, as a rule names it: the person's
+    // own, which a rule can turn off, apart from the rest.
+    expect(play.events.of("tools").at(-1)).toEqual({
+      type: "tools",
+      tools: ["mcp__docs"],
+      unheld: ["mcp__clawtrate"],
+    });
   });
 
   it("starts Codex with its home set to the session's, on top of the environment as given", async () => {

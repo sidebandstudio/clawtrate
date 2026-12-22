@@ -43,10 +43,14 @@ export type IdleHold =
   | "asks-password";
 
 /** The run an install would end now: one at work, or one still going that waits for an answer. */
-function runHold(engine: IdleFacts["engine"]): "bot-working" | "run-waiting" | null {
+function runHold(
+  engine: IdleFacts["engine"],
+): "bot-working" | "run-waiting" | "engine-busy" | null {
   if (!engine) return null;
   // The quit's own count: a bot with a run going (`quitQuestion`).
   if (workingBotIds(engine).length > 0) return "bot-working";
+  // Only a move holds this app's link to another engine. Runs it serves aren't in our task list.
+  if (engine.engineWork?.move?.state === "moving") return "engine-busy";
   // A question whose run has ended outlives the restart, so only a live run's request holds it.
   return Object.values(engine.tasksByBot)
     .flat()
@@ -83,7 +87,6 @@ export function idleInstallHold(facts: IdleFacts): IdleHold | null {
   if (
     engine &&
     (engine.engineImport !== undefined ||
-      engine.engineWork?.move?.state === "moving" ||
       engine.engineAgents?.some((agent) => agent.installing || agent.signingIn) ||
       engine.accounts.accounts.some((account) => account.ownSigningIn))
   )

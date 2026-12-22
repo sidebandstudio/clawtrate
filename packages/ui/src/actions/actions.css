@@ -495,6 +495,17 @@
   white-space: nowrap;
 }
 
+/* A saved draft's line goes on to another row, so how many others it is to is never cut (#4471). */
+.run-line > summary.event-line[data-wraps] {
+  padding-block: 4px;
+  border-radius: var(--radius-md);
+}
+
+.event-line[data-wraps] > .run-skill {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .skill-notes {
   display: flex;
   flex-direction: column;

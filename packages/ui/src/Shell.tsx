@@ -73,7 +73,7 @@ import {
   type Place,
   type Swipe,
 } from "./history.ts";
-import { useShowCommands } from "./preferences.ts";
+import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { badgeCount, quietOnCall, type HiddenTask } from "./unread.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import {
@@ -1738,6 +1738,11 @@ export function Shell({
     ],
   );
   const revealReady = reveal !== null && reveal.key === taskKey && transcript?.status === "ready";
+  // A finished run's progress notes are drawn only with either switch on; a hit on one that isn't
+  // lands on its run's reply (#4453).
+  const [commandsShown] = useShowCommands();
+  const [thinkingShown] = useShowThinking();
+  const notesDrawn = commandsShown || thinkingShown;
   /** The open task's transcript as of the last render: what a reveal's frames read its items from. */
   const shownTranscript = useRef(transcript);
   useEffect(() => {
@@ -1754,7 +1759,8 @@ export function Shell({
       if (!still()) return;
       // The hit's item, by its id: the message's own element, or the item's row (`foundElement`).
       const main = mainRef.current;
-      const unit = main && foundElement(main, shownTranscript.current, reveal.messageId);
+      const unit =
+        main && foundElement(main, shownTranscript.current, reveal.messageId, notesDrawn);
       const scroller = main?.querySelector(".transcript");
       if (unit && scroller) {
         // One item at a time: what an earlier result landed on in this chat keeps no ring.
@@ -1813,7 +1819,7 @@ export function Shell({
     };
     raf = requestAnimationFrame(find);
     return () => cancelAnimationFrame(raf);
-  }, [revealReady, reveal, stillOnMachine]);
+  }, [revealReady, reveal, stillOnMachine, notesDrawn]);
 
   // The mark stays while its chat is the one shown: another chat, Routines, Settings or the list
   // opened after it ends it, and coming back shows none.
@@ -1851,7 +1857,7 @@ export function Shell({
     const frame = requestAnimationFrame(() => {
       const main = mainRef.current;
       const scroller = main?.querySelector(".transcript");
-      const found = main && foundElement(main, shownTranscript.current, ringed);
+      const found = main && foundElement(main, shownTranscript.current, ringed, notesDrawn);
       setMention(
         scroller && found
           ? newerMention(scroller, shownTranscript.current, found, foundTerm)
@@ -1859,7 +1865,7 @@ export function Shell({
       );
     });
     return () => cancelAnimationFrame(frame);
-  }, [ringed, foundTerm, revealing, messagesKept]);
+  }, [ringed, foundTerm, revealing, messagesKept, notesDrawn]);
   const newer = useMemo<Newer | null>(
     () =>
       mention &&
@@ -1927,7 +1933,6 @@ export function Shell({
 
   // The way between a step and its file (work-pane.md, section 10). Without commands shown the
   // chat draws no steps, so nothing offers to go to one (#3888).
-  const [commandsShown] = useShowCommands();
   // Turning them off ends every way to a step in that same change, not in a later effect: Back to
   // the file and its ⌘[, and what was said about a step. ⌘[ then goes back in the conversation.
   useEffect(

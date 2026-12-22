@@ -1,16 +1,47 @@
 // Skills a bot learns as it works. Its own skills (`listBotFiles`: `skills/<name>/SKILL.md`, or one
-// its agent wrote as a folder of its own where its program looks) are read as a turn begins and
-// again as it ends; one made or changed between is that turn's, whatever wrote it, and gets a line
-// in the task (`skill-learned`) with Undo. The earlier text of a changed skill is kept in the record
-// (`skill_changes`), never sent. Undo (`bot.skill.undo`) archives and never deletes: a new skill's
-// folder moves to `archive/skills/<name>-<time>` and the engine's links to it go from where the
-// agents' programs look; a changed skill gets its earlier text back, and the text it replaces goes
-// to `archive/skills/<name>-<time>/SKILL.md`. Undo is refused once the skill changed again.
-import { renameSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
-import { asMessage, BotError, entryAt, PLAIN_NAME, walk, writeFile } from "./files.ts";
+// its agent wrote as a folder of its own where its program looks) are read whole, every file
+// (`skill-files.ts`), as a turn begins and again as it ends; one made or changed between is that
+// turn's, whatever wrote it, and gets a line in the task (`skill-learned`) with Undo. What the
+// changed files of a changed skill were before is kept in the record (`skill_changes`), never sent.
+//
+// Undo (`bot.skill.undo`) archives and never deletes: a new skill's folder moves to
+// `archive/skills/<name>-<time>` and the engine's links to it go from where the agents' programs
+// look; a changed skill gets back every file the turn changed or removed, and each file that takes
+// the place of, or that the turn added, goes to the same path in `archive/skills/<name>-<time>/`.
+// Undo is refused once any file of the skill changed again. A new skill moves in one step at any
+// size: one not known whole is held to its listing instead (`LISTED`). A change Undo could not bring
+// back whole, such as one to a skill too large to read, gets its line with `noUndo`: this app offers
+// none there, and one from before it is refused.
+import { renameSync, rmdirSync, unlinkSync } from "node:fs";
+import { basename, join } from "node:path";
+import {
+  asMessage,
+  BotError,
+  confirmFolders,
+  entryAt,
+  PLAIN_NAME,
+  readSteadyBytes,
+  walk,
+  writeFile,
+} from "./files.ts";
+import {
+  isOther,
+  mainSum,
+  readSkillFiles,
+  skillHash,
+  sumOf,
+  type NotWhole,
+  type SeenFiles,
+  type SkillFiles,
+} from "./skill-files.ts";
 import { isEngineSkillEntry, SKILL_PLACES } from "./skills.ts";
-import { listBotFiles, readBotFile } from "./index.ts";
+import {
+  BOT_COPY_MAX_BYTES,
+  BOT_FILE_MAX_BYTES,
+  listBotFiles,
+  readBotFile,
+  SKILL_MAX_BYTES,
+} from "./index.ts";
 import type { Decider, Payload, Projector, Reader } from "../types.ts";
 
 /** Why Undo is refused when the skill is not as the turn left it. */
@@ -18,52 +49,182 @@ export const SKILL_CHANGED_SINCE =
   "That skill changed after this, so Undo would lose the newer text. It was left as it is.";
 /** Why Undo is refused for a change already undone, or one the record no longer has. */
 export const SKILL_NOTHING_TO_UNDO = "There is nothing to undo.";
+/** Why Undo is refused for a skill, or a change to one, past a limit. */
+export const SKILL_TOO_LARGE_TO_UNDO = "That skill is too large to undo.";
+/** Why Undo is refused for a change to something the engine never opens, such as a link. */
+export const SKILL_CANT_UNDO = "That change can't be undone.";
 
-/** A skill as read: the file its text is in, in the bot's folder, the text and its hash. */
-export interface SeenSkill {
-  path: string;
-  text: string;
+/** The files and folders of a bot's skills that are listed, all together. */
+export const SKILLS_LISTED_MAX = 20_000;
+/** The files and folders of a bot's skills that are read, all together. */
+export const SKILLS_FILES_MAX = 2000;
+/** The most the record keeps of one change, in bytes: as much as the largest `SKILL.md`. */
+export const SKILL_CHANGE_MAX_BYTES = BOT_FILE_MAX_BYTES;
+
+/** All of a skill's files as read, with one hash of them. */
+interface WholeSkill extends SkillFiles {
   hash: string;
+  /** The bytes of each file small enough for the record to keep. */
+  bytes: Map<string, Uint8Array>;
 }
 
-/** A skill a turn made or changed; `before` is the earlier text of a changed one. */
+/** A skill as seen: its `SKILL.md`, in the bot's folder, its listing's hash and its files (`SeenFiles`). */
+export interface SeenSkill {
+  path: string;
+  listed: string | null;
+  listedAll: boolean;
+  /** Its `SKILL.md`'s `sum`. */
+  main: string;
+  whole: WholeSkill | NotWhole;
+}
+
+/** A skill a turn made or changed; `before` is what a changed one's files were (`Before`), as JSON. */
 export interface LearnedSkill {
   name: string;
   path: string;
   change: "made" | "changed";
+  /**
+   * `WHOLE` and the hash of the whole skill, `LISTED` and its listing's for a made one not known
+   * whole, or `NO_UNDO` and why there is none; from an engine before that, the hash of its
+   * `SKILL.md`'s text.
+   */
   hash: string;
+  /** From an engine before whole skills, the earlier text of its `SKILL.md`. */
   before: string | null;
+  /** Undo could not bring all of it back, so there is none. */
+  noUndo?: true;
 }
 
+/** What a turn changed in a skill, each path from the skill's folder. */
+interface Before {
+  files: {
+    path: string;
+    /** The file as it was; null for one the turn added. */
+    was: { sum: string; mode: number; base64: string } | null;
+    /** Its `sum` as the turn left it; null for one the turn removed. */
+    left: string | null;
+  }[];
+  /** The folders the turn added, and those it removed. */
+  added: string[];
+  removed: string[];
+}
+
+const WHOLE = "whole:";
+/**
+ * This misses what a listing does: a file written since that kept its id, size and time. It moves to
+ * the archive with the rest.
+ */
+const LISTED = "listed:";
+const NO_UNDO = "no-undo:";
 const SKILL_FILE = /^(?:skills|\.claude\/skills|\.agents\/skills)\/([^/]+)\/SKILL\.md$/;
 
-/** The bot's own skills now, by name; the first place that has one, as `listBotFiles` orders them. */
-export function readSkills(root: string, id: string): Map<string, SeenSkill> {
-  const seen = new Map<string, SeenSkill>();
-  for (const { name: path, hash } of listBotFiles(root, id)) {
+/**
+ * The bot's own skills now, by name; the first place that has one, as `listBotFiles` orders them.
+ * Null for one not known at all now, whose `SKILL.md` went as it was read.
+ */
+export function readSkills(root: string, id: string): Map<string, SeenSkill | null> {
+  const found = new Map<string, string>();
+  for (const { name: path } of listBotFiles(root, id)) {
     const name = SKILL_FILE.exec(path)?.[1];
-    // A skill too large to read is never kept, so never undone.
-    if (name === undefined || hash === null || seen.has(name)) continue;
-    const read = readBotFile(root, id, path);
-    if (read.hash !== null) seen.set(name, { path, text: read.text, hash: read.hash });
+    if (name !== undefined && !found.has(name)) found.set(name, path);
+  }
+  const seen = new Map<string, SeenSkill | null>();
+  const room = { listed: SKILLS_LISTED_MAX, files: SKILLS_FILES_MAX, bytes: BOT_COPY_MAX_BYTES };
+  for (const [name, path] of [...found].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    seen.set(name, null);
+    try {
+      const skill = walk(join(root, id), path.split("/").slice(0, -1), false);
+      if (skill === undefined) continue;
+      const bytes = new Map<string, Uint8Array>();
+      let files: SeenFiles;
+      try {
+        files = readSkillFiles(skill, room, (file, data) => {
+          if (data.length <= SKILL_CHANGE_MAX_BYTES) bytes.set(file, data);
+        });
+      } catch {
+        files = { listed: null, listedAll: false, whole: "other" }; // It changed as it was listed.
+      }
+      const { whole, ...listing } = files;
+      if (typeof whole === "string") {
+        seen.set(name, { path, ...listing, main: mainSum(skill), whole });
+        continue;
+      }
+      const main = whole.files.get("SKILL.md")?.sum ?? "";
+      seen.set(name, { path, ...listing, main, whole: { ...whole, bytes, hash: hashOf(whole) } });
+    } catch {
+      // Gone or replaced as it was read: not known, so never this turn's.
+    }
   }
   return seen;
 }
 
-/** What a turn made or changed, from the skills as it began and as it ended. One it removed is not. */
+const sumsOf = (files: SkillFiles["files"]): Map<string, string> =>
+  new Map([...files].map(([path, { sum }]) => [path, sum]));
+const hashOf = ({ files }: SkillFiles): string => WHOLE + skillHash(sumsOf(files));
+
+/** What Undo needs to bring `was` back from `now`, or why it could not bring it all back. */
+function beforeOf(was: WholeSkill, now: WholeSkill): Before | NotWhole {
+  const files: Before["files"] = [];
+  let kept = 0;
+  for (const path of new Set([...was.files.keys(), ...now.files.keys()])) {
+    const [old, left] = [was.files.get(path), now.files.get(path)];
+    if (old?.sum === left?.sum) continue;
+    if (left !== undefined && isOther(left)) return "other";
+    if (old === undefined) {
+      files.push({ path, was: null, left: left!.sum });
+      continue;
+    }
+    if (isOther(old) || now.folders.has(path)) return "other";
+    const bytes = was.bytes.get(path);
+    kept += bytes?.length ?? 0;
+    if (bytes === undefined || kept > SKILL_CHANGE_MAX_BYTES) return "large";
+    const base64 = Buffer.from(bytes).toString("base64");
+    files.push({ path, was: { sum: old.sum, mode: old.mode, base64 }, left: left?.sum ?? null });
+  }
+  const added = [...now.folders].filter((path) => !was.folders.has(path));
+  const removed = [...was.folders].filter((path) => !now.folders.has(path));
+  return { files, added, removed };
+}
+
+/**
+ * Whether a skill changed between two looks: by its files where both know them, else by its
+ * `SKILL.md` and, where both have one, its listing.
+ */
+const isChanged = (was: SeenSkill, now: SeenSkill): boolean => {
+  if (typeof was.whole !== "string" && typeof now.whole !== "string") {
+    return was.whole.hash !== now.whole.hash;
+  }
+  const listed = was.listed !== null && now.listed !== null;
+  return was.main !== now.main || (listed && was.listed !== now.listed);
+};
+
+/**
+ * What a turn made or changed, from the skills as it began and as it ended, each with what Undo needs
+ * or `noUndo`. One it removed is not, nor one not known at either end.
+ */
 export function learnedSkills(
-  before: ReadonlyMap<string, SeenSkill>,
-  after: ReadonlyMap<string, SeenSkill>,
+  before: ReadonlyMap<string, SeenSkill | null>,
+  after: ReadonlyMap<string, SeenSkill | null>,
 ): LearnedSkill[] {
   return [...after].flatMap(([name, now]): LearnedSkill[] => {
     const was = before.get(name);
-    if (was?.hash === now.hash) return [];
-    const { path, hash } = now;
-    return [
-      was === undefined
-        ? { name, path, change: "made", hash, before: null }
-        : { name, path, change: "changed", hash, before: was.text },
+    if (now === null || was === null) return [];
+    if (was !== undefined && !isChanged(was, now)) return [];
+    const change = was === undefined ? "made" : "changed";
+    const learned = { name, path: now.path, change } as const;
+    const without = (why: NotWhole): LearnedSkill[] => [
+      { ...learned, hash: NO_UNDO + why, before: null, noUndo: true },
     ];
+    if (was === undefined && typeof now.whole === "string" && now.listedAll) {
+      return [{ ...learned, hash: LISTED + now.listed, before: null }];
+    }
+    if (was?.whole === "large" || now.whole === "large") return without("large");
+    if (was?.whole === "other" || now.whole === "other") return without("other");
+    const { hash } = now.whole;
+    if (was === undefined) return [{ ...learned, hash, before: null }];
+    const kept = beforeOf(was.whole, now.whole);
+    if (typeof kept === "string") return without(kept);
+    return [{ ...learned, hash, before: JSON.stringify(kept) }];
   });
 }
 
@@ -76,27 +237,39 @@ function partsOf(name: string, path: string): string[] {
   return parts;
 }
 
+const changedSince = () => new BotError("invalid", asMessage(SKILL_CHANGED_SINCE));
+
 /**
  * Undoes `change` in the bot's folder at `at`: archives a made skill, or puts a changed one's
- * earlier text back and archives the text it replaces. Refused, with nothing changed, unless the
- * skill's file is as the turn left it.
+ * earlier files back and archives what they replace. Refused, with nothing changed, unless the
+ * skill is as the turn left it, or as an Undo of this change that was cut short left it.
  */
 export function undoLearned(root: string, id: string, change: LearnedSkill, at: number): void {
-  const parts = partsOf(change.name, change.path);
-  const unchanged = () => {
-    if (readBotFile(root, id, change.path).hash !== change.hash) {
-      throw new BotError("invalid", asMessage(SKILL_CHANGED_SINCE));
-    }
-  };
-  unchanged();
-  const folder = join(root, id);
-  const archive = walk(folder, ["archive", "skills"], true)!;
-  const kept = `${change.name}-${Math.floor(at)}`;
-  if (entryAt(join(archive.at(-1)!.path, kept)) !== undefined) {
-    throw new BotError("invalid", "that skill was just archived");
+  if (change.hash.startsWith(NO_UNDO)) {
+    const large = change.hash === `${NO_UNDO}large`;
+    throw new BotError("invalid", asMessage(large ? SKILL_TOO_LARGE_TO_UNDO : SKILL_CANT_UNDO));
   }
+  const parts = partsOf(change.name, change.path);
+  const folder = join(root, id);
+  const kept = `${change.name}-${Math.floor(at)}`;
+  const whole = change.hash.startsWith(WHOLE);
+  const unchanged = () => {
+    const hash = whole
+      ? readWhole(folder, parts.slice(0, -1)).hash
+      : change.hash.startsWith(LISTED)
+        ? listedNow(folder, parts.slice(0, -1))
+        : readBotFile(root, id, change.path).hash;
+    if (hash !== change.hash) throw changedSince();
+  };
+  if (whole && change.before !== null) {
+    putBack(folder, parts.slice(0, -1), kept, change.hash, JSON.parse(change.before) as Before);
+    return;
+  }
+  unchanged();
+  const archive = walk(folder, ["archive", "skills"], true)!;
+  if (entryAt(join(archive.at(-1)!.path, kept)) !== undefined) throw justArchived();
   const skill = walk(folder, parts.slice(0, -1), false);
-  if (skill === undefined) throw new BotError("invalid", asMessage(SKILL_CHANGED_SINCE));
+  if (skill === undefined) throw changedSince();
   if (change.before === null) {
     unchanged();
     renameSync(skill.at(-1)!.path, join(archive.at(-1)!.path, kept));
@@ -107,9 +280,110 @@ export function undoLearned(root: string, id: string, change: LearnedSkill, at: 
     }
     return;
   }
+  // A change an engine before whole skills kept: the text of its `SKILL.md`.
   const replaced = readBotFile(root, id, change.path).text;
   writeFile(walk(folder, ["archive", "skills", kept], true)!, "SKILL.md", replaced);
   writeFile(skill, "SKILL.md", change.before, unchanged);
+}
+
+const justArchived = () => new BotError("invalid", "that skill was just archived");
+
+/**
+ * The skill in the bot's `folder` at `parts` as it is now, or the refusal of one that changed. An
+ * Undo cut short may have left files of both ends of the turn in it, so there is room for both.
+ */
+function readWhole(folder: string, parts: string[]): SkillFiles & { hash: string } {
+  try {
+    const skill = walk(folder, parts, false);
+    const read = skill && readSkillFiles(skill, undefined, undefined, 2).whole;
+    if (typeof read === "object") return { ...read, hash: hashOf(read) };
+  } catch {
+    // Not as the turn left it: that could be read whole.
+  }
+  throw changedSince();
+}
+
+/** The skill in the bot's `folder` at `parts` by its listing now, or the refusal of one that changed. */
+function listedNow(folder: string, parts: string[]): string {
+  try {
+    const skill = walk(folder, parts, false);
+    // No room for bytes, so none are read.
+    const seen = skill && readSkillFiles(skill, { listed: Infinity, files: 0, bytes: 0 });
+    if (seen?.listedAll === true) return LISTED + seen.listed;
+  } catch {
+    // Not as the turn left it: that could be listed.
+  }
+  throw changedSince();
+}
+
+/**
+ * Puts back what the skill at `parts` was before a turn, a file at a time, each at once: first a copy
+ * of every file that will be replaced goes to `archive/skills/<kept>/`, then the files the turn added
+ * move there, then the earlier files take their places. So wherever this is cut short, each file is
+ * as it was or as the turn left it, and whatever the turn left that is gone from the skill is in the
+ * archive. The same change can then be undone again: a file already back is taken as done.
+ */
+function putBack(folder: string, parts: string[], kept: string, hash: string, before: Before) {
+  const now = readWhole(folder, parts);
+  const sums = sumsOf(now.files);
+  const due = before.files.filter(
+    (file) => (sums.get(file.path) ?? null) !== (file.was?.sum ?? null),
+  );
+  const asLeft = new Map(sums);
+  for (const file of before.files) {
+    if (due.includes(file)) continue;
+    if (file.left === null) asLeft.delete(file.path);
+    else asLeft.set(file.path, file.left);
+  }
+  if (WHOLE + skillHash(asLeft) !== hash) throw changedSince();
+  // A folder made since at the name of a file that comes back.
+  if (due.some((file) => file.was !== null && now.folders.has(file.path))) throw changedSince();
+  if (entryAt(join(folder, "archive", "skills", kept)) !== undefined) throw justArchived();
+
+  const below = (top: string[], path: string, make: boolean) =>
+    walk(folder, [...top, ...path.split("/").slice(0, -1)], make);
+  const archived = ["archive", "skills", kept];
+  /** The bytes of the file `path`, which is still as the turn left it. */
+  const asTurnLeft = (path: string, sum: string): { bytes: Uint8Array; mode: number } => {
+    const at = below(parts, path, false);
+    const entry = at && entryAt(join(at.at(-1)!.path, basename(path)));
+    const bytes = entry && readSteadyBytes(at, basename(path), SKILL_MAX_BYTES);
+    if (bytes === undefined || sumOf(bytes, entry!.mode) !== sum) throw changedSince();
+    return { bytes, mode: entry!.mode & 0o777 };
+  };
+  for (const { path, was, left: sum } of due) {
+    if (was === null || sum === null) continue;
+    const { bytes, mode } = asTurnLeft(path, sum);
+    writeFile(below(archived, path, true)!, basename(path), bytes, undefined, mode);
+  }
+  for (const { path, was, left: sum } of due) {
+    if (was !== null) continue;
+    const to = below(archived, path, true)!;
+    asTurnLeft(path, sum!);
+    const from = below(parts, path, false)!;
+    renameSync(join(from.at(-1)!.path, basename(path)), join(to.at(-1)!.path, basename(path)));
+    confirmFolders([...from, ...to]);
+  }
+  // Deepest first. One that holds something else, such as a program's leftovers, stays.
+  for (const path of [...before.added].sort().reverse()) {
+    try {
+      const at = below(parts, path, false);
+      if (at !== undefined) rmdirSync(join(at.at(-1)!.path, basename(path)));
+    } catch {
+      // Not empty, or already gone.
+    }
+  }
+  for (const { path, was, left: sum } of due) {
+    if (was === null) continue;
+    const at = below(parts, path, true)!;
+    const unchanged = () => {
+      if (sum !== null) asTurnLeft(path, sum);
+      else if (entryAt(join(at.at(-1)!.path, basename(path))) !== undefined) throw changedSince();
+    };
+    const bytes = Buffer.from(was.base64, "base64");
+    writeFile(at, basename(path), bytes, unchanged, was.mode);
+  }
+  for (const path of before.removed) walk(folder, [...parts, ...path.split("/")], true);
 }
 
 const text = (payload: Payload, key: string): string | undefined => {
@@ -134,6 +408,7 @@ export const LEARNED_DECIDERS: Record<string, Decider> = {
       "hash",
     ].map((key) => text(payload, key));
     const { change, before } = payload;
+    const noUndo = payload.noUndo === true;
     const task = taskId === undefined ? undefined : state.task(taskId);
     const valid =
       task !== undefined &&
@@ -145,11 +420,15 @@ export const LEARNED_DECIDERS: Record<string, Decider> = {
       SKILL_FILE.exec(path)?.[1] === name &&
       hash !== undefined &&
       ((change === "made" && before === null) ||
-        (change === "changed" && typeof before === "string"));
+        (change === "changed" && (noUndo ? before === null : typeof before === "string")));
     if (!valid) return { events: [], effects: [] };
     const changeId = newId();
     const messageId = newId();
-    const line = { kind: "skill-learned", botId, turnId, changeId, name, change, undone: false };
+    const line = {
+      ...{ kind: "skill-learned", botId, turnId, changeId, name, change, undone: false },
+      // An app from before this offers Undo all the same, and it is refused.
+      ...(noUndo && { noUndo }),
+    };
     return {
       events: [
         // No task: what it keeps, the earlier text among it, is never sent to an app.

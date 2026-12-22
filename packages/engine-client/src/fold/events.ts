@@ -871,11 +871,15 @@ export const PROJECT: Record<string, Projector> = {
         ...(typeof payload.itemId === "string" ? { itemId: payload.itemId } : {}),
         ...(typeof payload.text === "string" ? { text: payload.text } : {}),
         ...(payload.textCut === true ? { textCut: true as const } : {}),
+        ...(payload.stopAsking === "asked" ? { stopAsking: "asked" as const } : {}),
       };
       next = { ...record, requests: [...record.requests, request] };
     } else if (action?.mail !== undefined) {
       // What became of an email a bot asked to send, as the engine recorded it.
       next = editRequest(record, payload, (request) => ({ ...request, action }));
+    } else if (payload.stopAsking === "changed") {
+      // The setting it asks about was changed elsewhere, which closed it.
+      next = editRequest(record, payload, (request) => ({ ...request, stopAsking: "changed" }));
     }
     // The agent stopped waiting: an approval is closed, a question stays open (it never expires).
     const status = text(payload, "status");

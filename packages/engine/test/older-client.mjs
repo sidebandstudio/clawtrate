@@ -344,6 +344,20 @@ for await (const line of createInterface({ input: process.stdin })) {
         held: JSON.stringify(client.state).includes(words),
         thrown,
       });
+    } else if (what === "choose") {
+      const label = line.slice("choose ".length);
+      const card = (client.state.transcripts[taskId]?.questions ?? []).find(
+        (each) => each.status === "pending",
+      );
+      const { id, options } = card.questions[0];
+      const option = options.find((each) => each.label === label).index;
+      await session.apply({
+        type: "answerQuestion",
+        key: taskId,
+        questionId: card.id,
+        answers: { [id]: [{ option }] },
+      });
+      out({ chosen: label, thrown });
     } else if (what === "stop") {
       await session.apply({ type: "stopRun", key: taskId, runId: arg });
       out({ done: true });

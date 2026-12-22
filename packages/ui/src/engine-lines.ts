@@ -1,6 +1,7 @@
 // The words of a line the engine wrote in a task (`engineLine`), for any screen: plain text, no
 // React and no DOM, so the phone takes them too. A path is given apart, for the code face.
 import type { EngineLine, RunsOnSide } from "@clawtrate/core";
+import { askingTurnedOffWords } from "./cards/stop-asking-words.ts";
 import { blockedWords } from "./bots/rule-words.ts";
 import { ENGINE_AGENT_NAMES, levelWord, namedSubscription, planInSentence } from "./bots/words.ts";
 
@@ -296,6 +297,8 @@ export function engineLineWords(
       return plain(subscriptionLineWords(line, bot));
     case "bot-setting-changed":
       return plain(settingLineWords(line, bot, working));
+    case "asking-turned-off":
+      return plain(askingTurnedOffWords(line, bot, false));
     case "run-setting-changed":
       return plain(runSettingLineWords(line, bot, working));
     case "routine-changed":

@@ -454,7 +454,48 @@ test("#4046: a hit in a bot-started task's brief lands on the brief, ringed", as
   await landsAtPhoneWidth(page, brief);
 });
 
-test("#4046: a hit in a progress note folded under a run still going opens its live row", async ({
+/** A run's reply landed on for a hit on one of its notes the chat doesn't draw, ringed (#4453). */
+async function landedOnReply(page: Page, text: string) {
+  const reply = unit(page, text);
+  await expect(palette(page)).toHaveCount(0);
+  await expect(reply).toHaveAttribute("data-found", "ring");
+  await expect(page.locator(".transcript [data-found-ring]")).toHaveCount(1);
+  expect(
+    await reply.evaluate(
+      (element) =>
+        element.matches("[data-found-ring]") || element.querySelector("[data-found-ring]") !== null,
+    ),
+  ).toBe(true);
+  await expect(reply).toBeInViewport();
+}
+
+test("#4453: with Show commands off, a hit in a finished run's progress note lands on its reply, and the way back returns", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Fern");
+  await openBot(page, "Fern");
+  await composer(page).fill("Narrate only");
+  await composer(page).press("Enter");
+  await expect(page.getByTestId("status-line")).toContainText(SAID.narrationFirst);
+  own.release();
+  await expect(unit(page, SAID.narrationLast)).toHaveCount(1);
+  await say(page, "Give me the long answer", () => expect(longEnds(page)).toHaveCount(1));
+  // The note isn't drawn: its run has no line with Show commands off (#3888).
+  await expect(transcript(page).getByText(SAID.narrationMiddle, { exact: true })).toHaveCount(0);
+  await expect(unit(page, SAID.narrationLast)).not.toBeInViewport();
+  await search(page, SAID.narrationMiddle);
+  await expect(messageRows(page)).toHaveCount(1);
+  await messageRows(page).click();
+  await landedOnReply(page, SAID.narrationLast);
+  await picture(page, "search-note");
+  const back = transcript(page).locator("..").getByTestId("way-back");
+  await expect(back).toHaveText("Back to where you were");
+  await back.click();
+  await expect(longEnds(page)).toBeInViewport();
+  await expect(page.locator(".transcript [data-found]")).toHaveCount(0);
+});
+
+test("#4046 #4453: a hit in a progress note folded under a run still going opens its live row, then its reply once it ends", async ({
   page,
 }) => {
   await seedBot(own.url, "Sorrel");
@@ -471,9 +512,14 @@ test("#4046: a hit in a progress note folded under a run still going opens its l
   await messageRows(page).click();
   await landedWhole(page, live);
   await expect(page.getByTestId("status-line")).toHaveAttribute("aria-expanded", "true");
-  // Once it ends, its notes go with its run line, which shows only with Show commands on (#3888).
+  // Once it ends, its notes go with its run line, which shows only with Show commands on (#3888):
+  // the same hit lands on its reply.
   own.release();
   await expect(transcript(page).getByText(SAID.readOwn, { exact: true })).toHaveCount(1);
+  await expect(panel).toHaveCount(0);
+  await again(page);
+  await messageRows(page).click();
+  await landedOnReply(page, SAID.readOwn);
 });
 
 /** Landed on, and still there once the landing's scroll has been seen and answered. */
@@ -486,7 +532,7 @@ async function staysLanded(page: Page, item: Locator) {
   await landedWhole(page, item);
 }
 
-test("#4046: a hit in an early note of a long run still going lands on the note and stays there", async ({
+test("#4046 #4453: a hit in an early note of a long run lands on the note while it goes, then on its reply", async ({
   page,
 }) => {
   await seedBot(own.url, "Yarrow");
@@ -510,4 +556,10 @@ test("#4046: a hit in an early note of a long run still going lands on the note 
   expect(await below()).toBeGreaterThan(0.25);
   own.release();
   await expect(transcript(page).getByText(WALK.end, { exact: true })).toHaveCount(1);
+  // Ended, with Show commands off: the note isn't drawn, and the hit lands on the run's reply.
+  await openBot(page, "Yarrow");
+  await expect(transcript(page).getByText(WALK.first, { exact: true })).toHaveCount(0);
+  await search(page, WALK.first);
+  await messageRows(page).click();
+  await landedOnReply(page, WALK.end);
 });

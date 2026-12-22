@@ -79,6 +79,19 @@ describe("open requests", () => {
     expect(taskOf(row({ asking }), undefined).asking).not.toHaveProperty("live");
   });
 
+  it("#4144: a bot asking to turn its Ask before changes off keeps the engine's mark", () => {
+    const asking = {
+      requestId: "a0",
+      turnId: "turn-1",
+      kind: "approval" as const,
+      prompt: "Let Ada work without asking you first?",
+      createdAt: 1,
+    };
+    const marked = row({ asking: { ...asking, stopAsking: true } });
+    expect(taskOf(marked, undefined).asking).toMatchObject({ stopAsking: true });
+    expect(taskOf(row({ asking }), undefined).asking).not.toHaveProperty("stopAsking");
+  });
+
   it("#3923: leaves out a list it can't take whole: absent, too long or of another shape", () => {
     expect(taskOf(row({}), undefined)).not.toHaveProperty("openRequests");
     const full = taskOf(row({ openRequests: open(MAX_OPEN_REQUEST_IDS) }), undefined);
