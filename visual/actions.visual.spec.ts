@@ -18,6 +18,7 @@ import {
   SIZES,
   THEMES,
 } from "./fixture.ts";
+import { framesAtOnce, timesSaid, watchLiveRegions } from "./live-regions.ts";
 import {
   markReadingLine,
   readingLineSamples,
@@ -590,6 +591,19 @@ test.describe("action cards", () => {
        return { ...state, tasksByBot: tasks };`,
     );
     await expect(page.getByTestId("run-line")).not.toContainText("effort");
+  });
+
+  test("#4560: a second copy is said again, however late the page is drawn", async ({ page }) => {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await open(page, "actions-short", "dark");
+    const run = page.getByTestId("run-line");
+    await line(run).click();
+    await watchLiveRegions(page);
+    for (const times of [1, 2]) {
+      if (times === 2) await framesAtOnce(page);
+      await run.getByRole("button", { name: "Copy run id" }).click();
+      await expect.poll(() => timesSaid(page, "Copied run id")).toBe(times);
+    }
   });
 
   test("#3582: Copy run id copies the whole id and shows a check, by pointer or key; refused, it says so", async ({

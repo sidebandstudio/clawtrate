@@ -16,6 +16,7 @@ import {
   type SVGProps,
 } from "react";
 import { shownExactly } from "@clawtrate/core";
+import { spokenAfter } from "../announcer.ts";
 import { selectContents } from "../clipboard.ts";
 import { COPIED_MS, CopyFace, useCopied } from "../copied.tsx";
 import { useShowCommands } from "../preferences.ts";
@@ -142,10 +143,13 @@ const AnnounceContext = createContext<(text: string) => void>(() => undefined);
 /** One polite live region for what a card's action did: "Copied arguments". */
 export function Announcer({ children }: { children: ReactNode }) {
   const [message, setMessage] = useState("");
+  const last = useRef("");
   const announce = useCallback((text: string) => {
-    // A repeated message is spoken again.
     setMessage("");
-    requestAnimationFrame(() => setMessage(text));
+    requestAnimationFrame(() => {
+      last.current = spokenAfter(last.current, text);
+      setMessage(last.current);
+    });
   }, []);
   return (
     <AnnounceContext.Provider value={announce}>

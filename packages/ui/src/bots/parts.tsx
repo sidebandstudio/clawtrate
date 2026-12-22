@@ -5,6 +5,7 @@
 import { MAX_BOT_JOB_CHARS, NEEDS_A_JOB, type ConnectionState } from "@clawtrate/core";
 import { JOB_EXAMPLE, JOB_PROMPT, jobGiven } from "./setup-ask.ts";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { spokenAfter } from "../announcer.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
 import { CheckIcon, ChevronIcon, ClockIcon, CloseIcon, CopyIcon, WarnIcon } from "../icons.tsx";
@@ -395,11 +396,14 @@ export function Select({
 /** One polite live region and a way to speak into it. */
 export function useAnnouncer(): [ReactNode, (text: string, still?: () => boolean) => void] {
   const [text, setText] = useState("");
+  const last = useRef("");
   // `still` says whether the words still apply when the frame comes.
   const announce = useCallback((next: string, still?: () => boolean) => {
     setText("");
     requestAnimationFrame(() => {
-      if (still?.() ?? true) setText(next);
+      if (!(still?.() ?? true)) return;
+      last.current = spokenAfter(last.current, next);
+      setText(last.current);
     });
   }, []);
   const node = (

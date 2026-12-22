@@ -35,6 +35,36 @@ export async function watchLiveRegions(page: Page): Promise<void> {
   });
 }
 
+/**
+ * From now on a frame asked for outside a press comes at once, before anything told in the same task
+ * is drawn: the latest a page can be drawn, on any computer. A line emptied and filled again around
+ * one frame is then drawn once, filled. Frames asked for one inside another come at once a few
+ * times, then as usual, so a loop of them still ends.
+ */
+export async function framesAtOnce(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const next = window.requestAnimationFrame.bind(window);
+    let depth = 0;
+    window.requestAnimationFrame = (run) => {
+      if (window.event !== undefined || depth === 3) return next(run);
+      const inner = depth + 1;
+      queueMicrotask(() => {
+        depth = inner;
+        try {
+          run(performance.now());
+        } finally {
+          depth = 0;
+        }
+      });
+      return 0;
+    };
+  });
+}
+
 /** Every line the live regions said since `watchLiveRegions`, in order. */
 export const spokenLines = (page: Page): Promise<string[]> =>
   page.evaluate(() => (window as unknown as { said: string[] }).said);
+
+/** How often `words` were said since `watchLiveRegions`. */
+export const timesSaid = async (page: Page, words: string): Promise<number> =>
+  (await spokenLines(page)).filter((line) => line.trim() === words).length;

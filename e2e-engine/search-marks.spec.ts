@@ -397,16 +397,6 @@ test("#4469: a card stays shut only when its first line shows the words as they 
 test("#4560: the same result opened twice is said twice, however late the page is drawn", async ({
   page,
 }) => {
-  // React draws once a message it sends itself arrives. Held back past the next frame, as on a busy
-  // computer, what it was told in between is drawn at once.
-  await page.addInitScript(() => {
-    const { set } = Object.getOwnPropertyDescriptor(MessagePort.prototype, "onmessage")!;
-    Object.defineProperty(MessagePort.prototype, "onmessage", {
-      set(this: MessagePort, run: (event: MessageEvent) => void) {
-        set!.call(this, (event: MessageEvent) => setTimeout(() => run(event), 40));
-      },
-    });
-  });
   await seedBot(own.url, "Rill");
   await openBot(page, own.url, "Rill");
   await say(page, KESTREL.ask);
@@ -423,6 +413,26 @@ test("#4560: the same result opened twice is said twice, however late the page i
   const opened = expect.stringMatching(/^Opened /);
   await land(page, "KESTREL");
   await expect.poll(said).toEqual([opened]);
+  // From here a frame asked for within a frame comes at once, before anything of the first is drawn:
+  // the latest a page can be drawn, on any computer.
+  await page.evaluate(() => {
+    const next = window.requestAnimationFrame.bind(window);
+    let within = false;
+    window.requestAnimationFrame = (run) => {
+      if (within) {
+        queueMicrotask(() => run(performance.now()));
+        return 0;
+      }
+      return next((time) => {
+        within = true;
+        try {
+          run(time);
+        } finally {
+          within = false;
+        }
+      });
+    };
+  });
   await land(page, "KESTREL");
   await expect.poll(said).toEqual([opened, opened]);
 });
