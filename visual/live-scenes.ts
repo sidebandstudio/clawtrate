@@ -15,6 +15,8 @@ export const LIVE_VIEWS: Array<{
   {
     scene: "main",
     rows: "F-456",
+    // A device that reads; this Mac's engine lets its owner write.
+    query: "&access=read",
     ready: (page) => expect(page.getByTestId("access-bar")).toContainText("Read-only."),
   },
   {
@@ -72,6 +74,7 @@ export const LIVE_VIEWS: Array<{
   },
   {
     scene: "run-stopped-follow-up",
+    query: "&gateway=on",
     rows: "F-296 F-298",
     ready: (page) =>
       expect(page.getByTestId("stop-note").last()).toContainText(
@@ -160,6 +163,7 @@ export const LIVE_VIEWS: Array<{
   },
   {
     scene: "not-run-api-key",
+    query: "&gateway=on",
     rows: "F-480",
     ready: (page) => expect(page.getByTestId("turn-error")).toContainText("Change account"),
   },
@@ -167,16 +171,14 @@ export const LIVE_VIEWS: Array<{
     scene: "not-run-other",
     rows: "F-480",
     ready: (page) =>
-      expect(page.getByTestId("turn-error")).toContainText(
-        "The gateway's reason is under Details.",
-      ),
+      expect(page.getByTestId("turn-error")).toContainText("The reason is under Details."),
   },
   {
     scene: "not-run-setting-up",
     rows: "F-480",
     ready: (page) =>
       expect(page.getByTestId("turn-error")).toContainText(
-        "The gateway was still setting up this task, so this message didn't run. Try again.",
+        "The task was still being set up. Try again.",
       ),
   },
   {
@@ -246,7 +248,7 @@ export const LIVE_VIEWS: Array<{
   {
     scene: "not-started",
     rows: "",
-    ready: (page) => expect(page.getByTestId("turn-error")).toContainText("didn't start a run"),
+    ready: (page) => expect(page.getByTestId("turn-error")).toContainText("No reason was given."),
   },
   {
     scene: "run-failed",
@@ -256,7 +258,8 @@ export const LIVE_VIEWS: Array<{
   {
     scene: "run-turn-limit",
     rows: "F-100",
-    ready: (page) => expect(page.getByTestId("turn-error")).toContainText("50 minute limit"),
+    ready: (page) =>
+      expect(page.getByTestId("turn-error")).toContainText("turn reached the time limit"),
   },
   {
     scene: "stop-failed",
@@ -281,12 +284,14 @@ export const LIVE_VIEWS: Array<{
   },
   {
     scene: "not-sent-another-gateway",
+    query: "&gateway=on",
     rows: "F-480",
     ready: (page) =>
       expect(page.getByTestId("shelf-row")).toContainText("It was written for another gateway"),
   },
   {
     scene: "not-sent-files-unavailable",
+    query: "&gateway=on",
     rows: "F-480",
     ready: (page) =>
       expect(page.getByTestId("shelf-row")).toContainText(
@@ -305,6 +310,7 @@ export const LIVE_VIEWS: Array<{
   },
   {
     scene: "send-unknown",
+    query: "&gateway=on",
     rows: "F-075",
     ready: (page) =>
       expect(page.getByTestId("outgoing")).toContainText(
@@ -313,6 +319,7 @@ export const LIVE_VIEWS: Array<{
   },
   {
     scene: "offline-send",
+    query: "&gateway=on",
     rows: "F-287 F-104",
     ready: (page) =>
       expect(page.getByTestId("outgoing").last()).toContainText("Sends when reconnected"),

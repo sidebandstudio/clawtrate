@@ -208,7 +208,13 @@ for (const size of SIZES) {
       for (const view of BASELINES) {
         const name = `${view.scene}${view.prepare ? `-${view.rows.split(" ")[0]}` : ""}`;
         test(`${view.rows}: ${name} matches its baseline`, async ({ page }) => {
-          await open(page, view.scene, theme);
+          // Mixed gateway history shows the same thought twice on the engine (#4172).
+          await open(
+            page,
+            view.scene,
+            theme,
+            view.scene === "actions-thought" ? "&gateway=on" : "",
+          );
           await expect(
             page.locator(".transcript :is(details.card.action, .thought)").first(),
           ).toBeVisible();
@@ -355,7 +361,7 @@ test.describe("action cards", () => {
       const card = page.locator(`[data-call="${id}"]`);
       await line(card).click();
       await card.getByRole("tab", { name: "Raw" }).click();
-      return card.getByRole("region", { name: "What the gateway sent" });
+      return card.getByRole("region", { name: "What this Mac sent" });
     };
     const absent = await raw("old-absent");
     await expect(absent.getByTestId("raw-missing")).toHaveText("ArgumentsArguments weren't kept.");
@@ -373,7 +379,7 @@ test.describe("action cards", () => {
   }) => {
     // One call of a reloaded run: the engine's step holds the call's start as history sent it,
     // and no result.
-    await open(page, "actions-short");
+    await open(page, "actions-short", "light", "&gateway=on");
     await setState(
       page,
       `const key = "agent:otto:disk-space"; const t = state.transcripts[key]; const base = t.runs[0];
@@ -755,7 +761,7 @@ test.describe("action cards", () => {
     const timedOut = commands.locator(".fold-rows .step").nth(1);
     await timedOut.locator(":scope > summary").click();
     await timedOut.getByRole("tab", { name: "Raw" }).click();
-    await expect(timedOut.getByRole("region", { name: "What the gateway sent" })).toContainText(
+    await expect(timedOut.getByRole("region", { name: "What this Mac sent" })).toContainText(
       "Command timed out after 120 seconds.",
     );
     // A mixed fold: the first problem in row order, its count, and a waiting member waits.
@@ -835,7 +841,7 @@ test.describe("action cards", () => {
       "ENOENT: no such file or directory",
     );
     await rows.nth(1).getByRole("tab", { name: "Raw" }).click();
-    await expect(rows.nth(1).getByRole("region", { name: "What the gateway sent" })).toContainText(
+    await expect(rows.nth(1).getByRole("region", { name: "What this Mac sent" })).toContainText(
       "read",
     );
   });
@@ -864,7 +870,7 @@ test.describe("action cards", () => {
     const raw = command.getByRole("tab", { name: "Raw" });
     await expect(raw).toBeFocused();
     await expect(raw).toHaveAttribute("aria-selected", "true");
-    const panel = command.getByRole("region", { name: "What the gateway sent" });
+    const panel = command.getByRole("region", { name: "What this Mac sent" });
     await expect(panel).toContainText("exec");
     await expect(panel).toContainText("tail -n 2 logs/backup-2026-11-15.log");
     await expect(panel).toContainText("03:25:03 backup: finished ok");
@@ -884,7 +890,7 @@ test.describe("action cards", () => {
   test("F-423: reasoning before a reply is one folded line over it; opened it shows the text, with Raw; no card, no run line", async ({
     page,
   }) => {
-    await open(page, "actions-thought");
+    await open(page, "actions-thought", "light", "&gateway=on");
     const thought = page.locator(".thought");
     await expect(thought).toHaveCount(1);
     // History keeps no times for a reasoning block: the line says "Thought", never a zero.
@@ -1001,7 +1007,11 @@ test.describe("action cards", () => {
   test("F-423: the Thought line of reasoning that led to a Messaged card's call is inside that card, not left in the conversation", async ({
     page,
   }) => {
-    await openFixture(page, "scene=messaged-started&commands=show&thinking=show", "light");
+    await openFixture(
+      page,
+      "gateway=on&scene=messaged-started&commands=show&thinking=show",
+      "light",
+    );
     const card = page.getByTestId("messaged-card");
     await expect(card).toHaveCount(1);
     // Reasoning before the send, as the engine records it: a reasoning step before the call.

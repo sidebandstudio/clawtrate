@@ -76,8 +76,9 @@
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
     - status
+  - status: Can't reach this bot's computer right now.
   - button "Attach files"
-  - textbox "Offline. Messages send when you reconnect."
+  - textbox "Message Otto"
   - button "Send" [disabled]
   - status: Reconnecting
 - button "Close work panel"

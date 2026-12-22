@@ -5,6 +5,7 @@
 // calls answers it, or, at `older`, as one without them.
 
 import type { BridgeCommand, ClawtrateState, EngineUpdateState } from "@clawtrate/core";
+import { withEngineTier } from "./engine-connection.ts";
 
 /** The engine's version, and the one it updates to: the fixture app's own (`updates.ts`). */
 const OLD = "0.0.9";
@@ -65,10 +66,8 @@ export function engineUpdateScene(scene: EngineUpdateScene, state: ClawtrateStat
           )
         : state.tasksByBot,
     connection: {
-      ...state.connection,
-      engine: true,
+      ...withEngineTier(state.connection, "manage"),
       computer: "Devbox",
-      scopes: ["read", "operate", "manage"],
       serverVersion: scene === "updated" ? NEW : OLD,
       ...(scene === "restarting" && { status: "reconnecting" as const, retryAt: null }),
     },

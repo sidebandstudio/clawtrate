@@ -10,19 +10,27 @@
     - group "You":
       - paragraph: The media box has been slow all evening. Can you check whether something is wrong?
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: Nothing alarming that I can see from here. The system log is outside my workspace, so I could not read it. The inventory says the media box has a 500 GB disk, and the last note about it is from March.
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group: 2 actions · 1 failed
     - group "You":
       - paragraph: Keep an eye on it and tell me if the disk fills up.
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: Will do. I added a note so I check the disk each morning and tell you above 90%.
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group: 1 action
     - paragraph: Session resumed after a gateway restart.
@@ -30,6 +38,8 @@
     - group "You":
       - paragraph: The media box says the disk is 94% full. What is eating the space?
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - heading "Found" [level=3]
@@ -48,11 +58,15 @@
         - listitem: Pruning unused images is also safe, but the next update will download them again.
       - paragraph: Should I clear the transcode cache? I will move it aside first so it can be restored.
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group: 2 actions
     - group "You":
       - paragraph: Yes, clear the transcode cache.
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: Done. The disk is now at 61%.
@@ -86,252 +100,374 @@
         - code: du
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group: 2 actions · 1 unknown
     - group "You":
       - paragraph: "Check 1: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 2: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 3: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 4: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 5: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 6: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 7: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 8: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 9: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 10: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 11: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 12: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 13: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 14: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 15: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 16: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 17: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 18: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 19: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 20: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: Drive two's spare sectors are holding steady at forty.
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 22: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 23: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 24: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 25: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 26: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 27: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 28: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 29: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 30: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 31: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 32: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 33: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 34: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 35: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 36: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 37: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 38: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 39: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 40: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 41: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 42: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 43: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 44: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 45: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 46: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 47: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 48: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 49: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 50: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 51: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 52: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 53: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 54: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 55: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 56: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 57: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 58: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: "Check 59: the cache folder is still in order."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Check 60: the cache folder is still in order."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - status
   - button "Jump to latest"
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - status: Opened Disk almost full on the media box, at the user message of Nov 16

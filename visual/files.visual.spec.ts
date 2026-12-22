@@ -60,7 +60,7 @@ const SCENES: Scene[] = [
   },
   {
     name: "files-changes",
-    query: `${FILES}&files=loaded&checkout=1`,
+    query: `gateway=on&${FILES}&files=loaded&checkout=1`,
     ready: async (page) => {
       await listed(page);
       await openRow(page, "disk-2026-11-16.md");
@@ -99,7 +99,7 @@ const SCENES: Scene[] = [
   },
   {
     name: "files-tabs-scroll",
-    query: `${FILES}&files=loaded`,
+    query: `gateway=on&${FILES}&files=loaded`,
     ready: async (page) => {
       await listed(page);
       // A larger text size than the bar was drawn for: its tabs no longer fit.

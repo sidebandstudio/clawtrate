@@ -30,7 +30,11 @@ const WORDS = {
 };
 
 async function section(page: Page, name: string, query = "", theme: "dark" | "light" = "dark") {
-  await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed&access=admin${query}`, theme);
+  await openFixture(
+    page,
+    `gateway=on&scene=composer&${OTTO_DISK}&panel=closed&access=admin${query}`,
+    theme,
+  );
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await settings.getByRole("button", { name, exact: true }).click();
@@ -156,7 +160,7 @@ test.describe("F-613: the explanation behind an i", () => {
   }) => {
     await openFixture(
       page,
-      `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=write&uview=usage&budget=none`,
+      `gateway=on&scene=main&${OTTO_DISK}&panel=open&tab=settings&access=write&uview=usage&budget=none`,
       "dark",
     );
     await page.getByTestId("budget-new").click();
@@ -223,7 +227,7 @@ test.describe("F-613: the explanation behind an i", () => {
     await page.keyboard.press("Escape");
     await openFixture(
       page,
-      `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=write&uview=usage&budget=none`,
+      `gateway=on&scene=main&${OTTO_DISK}&panel=open&tab=settings&access=write&uview=usage&budget=none`,
       "dark",
     );
     await page.getByTestId("budget-new").click();
@@ -259,7 +263,7 @@ test.describe("F-613: the explanation behind an i", () => {
   }) => {
     await openFixture(
       page,
-      `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=write&uview=usage&budget=none`,
+      `gateway=on&scene=main&${OTTO_DISK}&panel=open&tab=settings&access=write&uview=usage&budget=none`,
       "dark",
     );
     await page.getByTestId("budget-new").click();
@@ -327,7 +331,7 @@ for (const size of [WIDE, PHONE]) {
     test(`F-613: a budget's tokens with its "i" open`, async ({ page }) => {
       await openFixture(
         page,
-        `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=write&uview=usage&budget=none`,
+        `gateway=on&scene=main&${OTTO_DISK}&panel=open&tab=settings&access=write&uview=usage&budget=none`,
         "dark",
       );
       await page.getByTestId("budget-new").click();

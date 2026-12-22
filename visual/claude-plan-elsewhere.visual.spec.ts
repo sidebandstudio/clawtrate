@@ -105,7 +105,11 @@ for (const size of [WIDE, PHONE])
     test("F-681: Settings shows the row and its page; Use moves the chosen bot, said once, with focus on its result; Message puts the cursor in that bot's chat", async ({
       page,
     }) => {
-      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&claude=elsewhere`, "dark");
+      await openFixture(
+        page,
+        `gateway=on&scene=main&${OTTO_DISK}&access=admin&claude=elsewhere`,
+        "dark",
+      );
       await page.keyboard.press("ControlOrMeta+,");
       await settings(page).getByRole("button", { name: "Accounts", exact: true }).click();
       const entry = settings(page).getByTestId("existing-sign-in");
@@ -158,7 +162,11 @@ test.describe("the Claude plan where the app can't prove the gateway is here, ea
   test("F-681: before the host has answered, Settings' page says only Checking…", async ({
     page,
   }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&claude=elsewhere`, "dark");
+    await openFixture(
+      page,
+      `gateway=on&scene=main&${OTTO_DISK}&access=admin&claude=elsewhere`,
+      "dark",
+    );
     await page.evaluate(() => (window as unknown as Hooks).clawtrateFixture.holdClaudeChecks());
     await page.keyboard.press("ControlOrMeta+,");
     await settings(page).getByRole("button", { name: "Accounts", exact: true }).click();
@@ -172,7 +180,7 @@ test.describe("the Claude plan where the app can't prove the gateway is here, ea
   test("F-681: a move made checked here, read after the proof is gone, says only what the app can know; its card reads again on the new handshake, and Undo carries that answer", async ({
     page,
   }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&claude=plan`, "dark");
+    await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}&access=admin&claude=plan`, "dark");
     await page.keyboard.press("ControlOrMeta+,");
     await settings(page).getByRole("button", { name: "Accounts", exact: true }).click();
     await settings(page).getByTestId("existing-sign-in").click();

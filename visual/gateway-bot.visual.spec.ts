@@ -17,6 +17,7 @@ import {
 } from "./fixture.ts";
 
 const SHOWN = SIZES.filter((size) => size.name === "1440" || size.name === "phone");
+const CHAT = `gateway=on&${OTTO_DISK}&panel=closed`;
 const WIDE = SHOWN[0]!;
 
 const rail = (page: Page) => page.getByTestId("bot-list");
@@ -68,7 +69,7 @@ test.describe("the gateway's own bot", () => {
   test("the fixture's Main Bot is a bot Clawtrate made, listed beside the gateway's own bot, which is out of view", async ({
     page,
   }) => {
-    await openFixture(page, `${OTTO_DISK}&panel=closed`, "light");
+    await openFixture(page, CHAT, "light");
     type Shape = {
       bots: Array<{ id: string; name: string; isDefault: boolean; avatarUrl: string | null }>;
       tasksByBot: Record<string, Array<{ key: string }>>;
@@ -105,7 +106,7 @@ test.describe("the gateway's own bot", () => {
   test("F-562: with another bot, the gateway's own bot is not in the rail, Hidden bots, the rail's search or the search palette, and no bot is starred", async ({
     page,
   }) => {
-    await openFixture(page, `${OTTO_DISK}&panel=closed&hidden=marlow&gatewaybot=off`, "light");
+    await openFixture(page, `${CHAT}&hidden=marlow&gatewaybot=off`, "light");
     await expect(railBot(page, "Otto")).toBeVisible();
     // Juniper, the Main Bot, is listed; the gateway's own bot is not.
     await expect(railBot(page, "Juniper")).toBeVisible();
@@ -150,7 +151,7 @@ test.describe("the gateway's own bot", () => {
   test("F-562: the dock badge counts no unread task of the gateway's own bot while it is out of view", async ({
     page,
   }) => {
-    await openFixture(page, `${OTTO_DISK}&panel=closed&gatewaybot=off`, "light");
+    await openFixture(page, `${CHAT}&gatewaybot=off`, "light");
     await expect(railBot(page, "Otto")).toBeVisible();
     const badge = () =>
       page.evaluate(
@@ -180,7 +181,7 @@ test.describe("the gateway's own bot", () => {
   test("F-562: the gateway's own bot opened while it waited stays open, and in the rail, after its wait ends, until another bot is opened", async ({
     page,
   }) => {
-    await openFixture(page, `${OTTO_DISK}&panel=closed&gatewaybot=off`, "light");
+    await openFixture(page, `${CHAT}&gatewaybot=off`, "light");
     await setState(page, ownWait("waiting"));
     await railBot(page, "main").click();
     const heading = page.getByRole("heading", { level: 1 });
@@ -199,7 +200,11 @@ test.describe("the gateway's own bot", () => {
   test("F-562: the gateway's own bot open while it waits stays open, and in the rail, when the switch is turned off, until another bot is opened", async ({
     page,
   }) => {
-    await openFixture(page, `bot=main&task=${OWN_MAIN}&panel=closed&gatewaybot=on`, "light");
+    await openFixture(
+      page,
+      `gateway=on&bot=main&task=${OWN_MAIN}&panel=closed&gatewaybot=on`,
+      "light",
+    );
     await setState(page, ownWait("waiting"));
     // Its main conversation: the heading is the bot's name (docs/design/bot-opens-main.md).
     const heading = page.getByRole("heading", { level: 1 });
@@ -222,7 +227,7 @@ test.describe("the gateway's own bot", () => {
   test("F-562: the palette's file results follow the bots the sidebar lists while it stays open", async ({
     page,
   }) => {
-    await openFixture(page, `${OTTO_DISK}&panel=closed&gatewaybot=off&search=on`, "light");
+    await openFixture(page, `${CHAT}&gatewaybot=off&search=on`, "light");
     await setState(page, ownWait("waiting"));
     await expect(railBot(page, "main")).toBeVisible();
     const found = await palette(page, "porch-light");
@@ -240,11 +245,7 @@ test.describe("the gateway's own bot", () => {
   test("F-562: Search each bot for more keeps a message already found in a task of the gateway's own bot", async ({
     page,
   }) => {
-    await openFixture(
-      page,
-      `${OTTO_DISK}&panel=closed&gatewaybot=off&search=on&src=truncated`,
-      "light",
-    );
+    await openFixture(page, `${CHAT}&gatewaybot=off&search=on&src=truncated`, "light");
     // Its answer, the one message that says "sunset".
     const messages = (await palette(page, "sunset")).getByTestId("search-group-messages");
     const found = messages.getByRole("option").filter({ hasText: "sunset" });
@@ -259,7 +260,11 @@ test.describe("the gateway's own bot", () => {
   test("F-562: a saved open bot out of view gives way for good, and the gateway's own bot starting to wait never takes the conversation", async ({
     page,
   }) => {
-    await openFixture(page, `bot=main&task=${OWN_MAIN}&panel=closed&gatewaybot=off`, "light");
+    await openFixture(
+      page,
+      `gateway=on&bot=main&task=${OWN_MAIN}&panel=closed&gatewaybot=off`,
+      "light",
+    );
     const heading = page.getByRole("heading", { level: 1 });
     await expect(railBot(page, "Marlow")).toBeVisible();
     await expect(page.getByTestId("transcript")).not.toContainText(OWN_WORDS);
@@ -282,7 +287,11 @@ test.describe("the gateway's own bot", () => {
   test("F-562: a routine of the gateway's own bot made again as new keeps that bot in the editor's list", async ({
     page,
   }) => {
-    await openFixture(page, `scene=main&routines=on&access=admin&gatewaybot=off`, "light");
+    await openFixture(
+      page,
+      `gateway=on&scene=main&routines=on&access=admin&gatewaybot=off`,
+      "light",
+    );
     // Plan the week, made the gateway's own bot's for this check.
     await setState(
       page,
@@ -314,7 +323,7 @@ test.describe("the gateway's own bot", () => {
   });
 
   test("F-562: the only bot on the gateway shows, starred, as before", async ({ page }) => {
-    await openFixture(page, `${OTTO_DISK}&panel=closed&gatewaybot=off`, "light");
+    await openFixture(page, `${CHAT}&gatewaybot=off`, "light");
     await setState(page, ONLY_ITS_OWN);
     await expect(railBot(page, "main")).toHaveAccessibleName(/, primary bot/);
     await expect(rail(page).getByTestId("bot")).toHaveCount(1);
@@ -323,7 +332,7 @@ test.describe("the gateway's own bot", () => {
   test("F-562: while one of its tasks waits on the person it shows, and leaves once answered", async ({
     page,
   }) => {
-    await openFixture(page, `${OTTO_DISK}&panel=closed&gatewaybot=off`, "light");
+    await openFixture(page, `${CHAT}&gatewaybot=off`, "light");
     await expect(railBot(page, "main")).toHaveCount(0);
     await setState(page, ownWait("waiting"));
     await expect(railBot(page, "main")).toHaveAccessibleName(/waiting for you/);
@@ -335,7 +344,7 @@ test.describe("the gateway's own bot", () => {
   test("F-562: the gateway's own bot opened from a link stays kept through the switch, while the person opens another of its tasks", async ({
     page,
   }) => {
-    await openFixture(page, `${OTTO_DISK}&panel=closed&gatewaybot=off&search=on`, "light");
+    await openFixture(page, `${CHAT}&gatewaybot=off&search=on`, "light");
     await setState(page, SECOND_OWN);
     const heading = page.getByRole("heading", { level: 1 });
     // Opened from a search result, out of the rail's rule.
@@ -358,7 +367,7 @@ test.describe("the gateway's own bot", () => {
   test("F-562: a gateway's own bot kept open on one gateway is neither listed nor opened on another whose own bot has the same id", async ({
     page,
   }) => {
-    await openFixture(page, `${OTTO_DISK}&panel=closed&gatewaybot=off&search=on`, "light");
+    await openFixture(page, `${CHAT}&gatewaybot=off&search=on`, "light");
     // The gateway's own bot (`main`), opened from a search result and kept.
     const found = await palette(page, "porch");
     await found.getByTestId("search-group-messages").getByRole("option").first().click();
@@ -377,7 +386,7 @@ test.describe("the gateway's own bot", () => {
   test("F-562: a gateway's own bot kept open stays open, listed and saved through a reconnect to the same gateway, before and after its name returns", async ({
     page,
   }) => {
-    await openFixture(page, `${OTTO_DISK}&panel=closed&gatewaybot=off&search=on`, "light");
+    await openFixture(page, `${CHAT}&gatewaybot=off&search=on`, "light");
     const transcript = page.getByTestId("transcript");
     const found = await palette(page, "porch");
     await found.getByTestId("search-group-messages").getByRole("option").first().click();
@@ -418,7 +427,11 @@ test.describe("the gateway's own bot", () => {
   test("F-562: a new routine whose bot is deleted falls back to a bot the rail lists, never the gateway's own", async ({
     page,
   }) => {
-    await openFixture(page, `scene=main&routines=on&access=admin&gatewaybot=off`, "light");
+    await openFixture(
+      page,
+      `gateway=on&scene=main&routines=on&access=admin&gatewaybot=off`,
+      "light",
+    );
     const back = page.getByRole("button", { name: "Back to bots" });
     if (await back.isVisible().catch(() => false)) await back.click();
     await page.getByRole("button", { name: "Routines", exact: true }).click();
@@ -442,7 +455,7 @@ test.describe("the gateway's own bot", () => {
   }) => {
     await openFixture(
       page,
-      `bot=main&task=${OWN_MAIN}&panel=closed&search=on&gatewaybot=on`,
+      `gateway=on&bot=main&task=${OWN_MAIN}&panel=closed&search=on&gatewaybot=on`,
       "light",
     );
     const transcript = page.getByTestId("transcript");
@@ -480,7 +493,7 @@ for (const size of SHOWN) {
     test.use(contextFor(size));
 
     test(`F-562: the rail without the gateway's own bot, at ${size.name}`, async ({ page }) => {
-      await openFixture(page, `${OTTO_DISK}&panel=closed&gatewaybot=off`);
+      await openFixture(page, `${CHAT}&gatewaybot=off`);
       await showList(page);
       await expect(railBot(page, "Otto")).toBeVisible();
       await paintedFinal(page);
@@ -488,7 +501,7 @@ for (const size of SHOWN) {
     });
 
     test(`F-562: the gateway's own bot as the only bot, at ${size.name}`, async ({ page }) => {
-      await openFixture(page, `${OTTO_DISK}&panel=closed&gatewaybot=off`);
+      await openFixture(page, `${CHAT}&gatewaybot=off`);
       await setState(page, ONLY_ITS_OWN);
       await showList(page);
       await expect(rail(page).getByTestId("bot")).toHaveCount(1);
@@ -499,7 +512,7 @@ for (const size of SHOWN) {
     test(`F-562: the gateway's own bot while it waits on you, at ${size.name}`, async ({
       page,
     }) => {
-      await openFixture(page, `${OTTO_DISK}&panel=closed&gatewaybot=off`);
+      await openFixture(page, `${CHAT}&gatewaybot=off`);
       await setState(page, ownWait("waiting"));
       await showList(page);
       await expect(railBot(page, "main")).toHaveAccessibleName(/waiting for you/);

@@ -17,7 +17,8 @@ import {
 
 type Scene = { name: string; query: string; ready: (page: Page) => Promise<void> };
 
-const PANE = `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=write`;
+const USAGE = `gateway=on&scene=main&${OTTO_DISK}&access=write`;
+const PANE = `${USAGE}&panel=open&tab=settings`;
 const PAGE = `${PANE}&uview=usage`;
 
 const usagePage = async (page: Page) => {
@@ -76,20 +77,24 @@ const SCENES: Scene[] = [
   { name: "usage-page-computing", query: `${PAGE}&usage=computing`, ready: usagePage },
   { name: "usage-page-nocost", query: `${PAGE}&usage=nocost`, ready: usagePage },
   { name: "usage-page-partial", query: `${PAGE}&usage=partial`, ready: usagePage },
-  { name: "usage-settings", query: `scene=main&${OTTO_DISK}&access=write`, ready: settingsUsage },
+  {
+    name: "usage-settings",
+    query: USAGE,
+    ready: settingsUsage,
+  },
   {
     name: "usage-settings-nolimits",
-    query: `scene=main&${OTTO_DISK}&access=write&usage=nolimits`,
+    query: `${USAGE}&usage=nolimits`,
     ready: settingsUsage,
   },
   {
     name: "usage-line-warned",
-    query: `scene=main&${OTTO_DISK}&access=write&budget=warn`,
+    query: `${USAGE}&budget=warn`,
     ready: (page) => expect(page.getByTestId("budget-line")).toBeVisible(),
   },
   {
     name: "usage-composer-reached",
-    query: `scene=main&${OTTO_DISK}&access=write&budget=reached&plimit=near`,
+    query: `${USAGE}&budget=reached&plimit=near`,
     ready: async (page) => {
       await expect(page.getByTestId("budget-reached-note")).toBeVisible();
       await expect(page.getByTestId("limit-note")).toBeVisible();
@@ -98,14 +103,14 @@ const SCENES: Scene[] = [
   // Windows the gateway names "168h", "5h", "Week" and "Opus", said in the app's words.
   {
     name: "limit-words-note",
-    query: `scene=main&${OTTO_DISK}&access=write&plimit=words`,
+    query: `${USAGE}&plimit=words`,
     ready: async (page) => {
       await expect(page.getByTestId("limit-note").first()).toBeVisible();
     },
   },
   {
     name: "limit-words-usage",
-    query: `scene=main&${OTTO_DISK}&access=write&plimit=words`,
+    query: `${USAGE}&plimit=words`,
     ready: settingsUsage,
   },
 ];
@@ -125,7 +130,7 @@ for (const size of SIZES) {
       // At phone width, Settings › Usage whole, down to Budgets.
       if (size.phone)
         test("usage: usage-settings, the whole section", async ({ page }) => {
-          await openFixture(page, `scene=main&${OTTO_DISK}&access=write`, theme);
+          await openFixture(page, USAGE, theme);
           await settingsUsage(page);
           await wholeSection(page);
           await settle(page);
@@ -150,7 +155,7 @@ test.describe("usage cards", () => {
     const usage = page.getByTestId("usage-page").first();
     await expect(usage.locator(".c-budget-card")).toHaveCount(1);
     await expect(usage.locator(".c-budget-card").getByTestId("budget")).toBeVisible();
-    await openFixture(page, `scene=main&${OTTO_DISK}&access=write&usage=nolimits`, "dark");
+    await openFixture(page, `${USAGE}&usage=nolimits`, "dark");
     await settingsUsage(page);
     const none = page.getByTestId("limits-none");
     await expect(page.locator(".facts.settings-card.c-limits").filter({ has: none })).toHaveCount(

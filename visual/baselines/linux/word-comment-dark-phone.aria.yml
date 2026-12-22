@@ -81,7 +81,6 @@
   - tablist "Work":
     - tab "Library" [selected]
     - tab "Details"
-    - tab "Computer"
   - tabpanel "Library":
     - button "Back to this task's files"
     - heading "site-notes.docx" [level=3]

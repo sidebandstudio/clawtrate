@@ -11,7 +11,7 @@ test("F-614: while OpenClaw restarts, the strip, the footer and the announcement
   page,
 }) => {
   // Connected, then the gateway says it is restarting and the connection drops.
-  await openFixture(page, `scene=main&${OTTO_DISK}`, "dark");
+  await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}`, "dark");
   await page.evaluate(() => {
     const fixture = (
       window as unknown as {
@@ -37,7 +37,7 @@ test("F-614: while OpenClaw restarts, the strip, the footer and the announcement
   await expect(page.getByTestId("announcer")).toHaveText("Restarting OpenClaw");
   await expect(strip).not.toBeFocused();
 
-  await openFixture(page, `scene=restart-late&${OTTO_DISK}`, "dark");
+  await openFixture(page, `gateway=on&scene=restart-late&${OTTO_DISK}`, "dark");
   await expect(strip.locator(".strip-long")).toHaveText(
     "OpenClaw hasn't come back from its restart",
   );
@@ -59,7 +59,7 @@ for (const [size, theme] of [
     test("F-614: the strip and the footer while OpenClaw restarts match their baselines", async ({
       page,
     }) => {
-      await openFixture(page, `scene=restarting&${OTTO_DISK}`, theme);
+      await openFixture(page, `gateway=on&scene=restarting&${OTTO_DISK}`, theme);
       await expect(page.getByTestId("status-strip")).toContainText("Restarting OpenClaw");
       await settle(page);
       await expect(page).toHaveScreenshot(`gateway-restart-strip-${theme}-${size.name}.png`);

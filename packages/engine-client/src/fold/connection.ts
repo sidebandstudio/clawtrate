@@ -15,7 +15,7 @@ import {
  * runs go to, its `deliver.phone` is honoured, and a brief may have no routine behind it; an engine
  * without all three says nothing.
  */
-type Welcome = Extract<ServerFrame, { t: "welcome" }>;
+export type Welcome = Extract<ServerFrame, { t: "welcome" }>;
 
 /**
  * What one message may carry on the engine: any file up to its ceiling, a picture included, and

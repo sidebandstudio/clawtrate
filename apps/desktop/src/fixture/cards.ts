@@ -1327,10 +1327,13 @@ export function cardScene(name: CardSceneName, now: number): CardScene {
           ...state.connection,
           status: reconnecting ? "reconnecting" : state.connection.status,
           retryAt: reconnecting ? now + 4000 : state.connection.retryAt,
-          scopes,
-          canWrite: true,
-          canApprove: !readOnly,
-          canAnswer: !readOnly,
+          // This Mac's engine already lets its owner approve and answer.
+          ...(!state.connection.engine && {
+            scopes,
+            canWrite: true,
+            canApprove: !readOnly,
+            canAnswer: !readOnly,
+          }),
         },
         tasksByBot: withTasks,
         transcripts: { ...state.transcripts, [task]: transcript },

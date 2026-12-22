@@ -10,6 +10,8 @@
     - group "You":
       - paragraph: Put both trail reviews in one PDF and attach it.
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: Both reviews are in this two-page draft.
@@ -27,11 +29,15 @@
     - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
     - status: The gateway didn't hand this file over, so it can't be saved.
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group: Worked 1 action
     - group "You":
       - paragraph: And the route as a spreadsheet?
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
     - button "Save route.csv": Save
@@ -39,6 +45,8 @@
     - group "You":
       - paragraph: Write up the disk report, and the script you used.
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: Here are the report and the script.
@@ -58,11 +66,10 @@
     - button "Save cleanup.log": Save
     - status
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
   - status
 - complementary "Work":
   - tabpanel "Library":
@@ -79,5 +86,10 @@
       - list:
         - listitem "Page 1 of 2": Lake loop review
         - listitem "Page 2 of 2": Ridge path review
+    - button "Attach files"
+    - textbox "Ask Otto about this file"
+    - text: Page 1
+    - button "Remove Page 1"
+    - button "Send" [disabled]
   - status
 - status

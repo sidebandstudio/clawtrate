@@ -47,9 +47,7 @@ test("a send while the engine is away links nothing it doesn't show, and keeps i
   await expect(chipOf(page)).toHaveCount(1);
   await field.fill("Compare it with this one");
   await field.press("Enter");
-  await expect(page.getByRole("group", { name: "Notifications" })).toContainText(
-    "Its tasks couldn't be read. Send it again.",
-  );
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
   await expect(chipOf(page)).toHaveCount(1);
   await expect(field).toHaveValue("Compare it with this one");
   expect((await sends(page)).sent).toEqual([]);

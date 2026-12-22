@@ -322,7 +322,7 @@ const OVERLAYS: [string, string, (page: Page) => Promise<void>][] = [
   ],
   [
     "the gateway's rename dialog",
-    "scene=main",
+    "gateway=on&scene=main",
     async (page) => {
       await showList(page);
       await card(page).click();

@@ -9,6 +9,7 @@ import type {
   OtherComputerPhoneCode,
   OtherComputerRead,
 } from "@clawtrate/core";
+import { withEngineTier } from "./engine-connection.ts";
 
 /** The other computer the pictures show. */
 export const OTHER_HOST = "studio.example.net";
@@ -21,8 +22,7 @@ export function onOtherComputer(state: ClawtrateState, current: boolean): Clawtr
   return {
     ...state,
     connection: {
-      ...state.connection,
-      engine: true,
+      ...withEngineTier(state.connection, current ? "manage" : "owner"),
       computer: current ? OTHER_NAME : here,
       otherComputer: { name: OTHER_NAME, host: OTHER_HOST, current, here },
     },

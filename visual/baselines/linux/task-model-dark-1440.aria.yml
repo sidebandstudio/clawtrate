@@ -51,7 +51,7 @@
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Studio, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
@@ -141,7 +141,6 @@
   - tablist "Work":
     - tab "Library"
     - tab "Details" [selected]
-    - tab "Computer"
   - tabpanel "Details":
     - paragraph: Disk almost full on the media box
     - heading "Model About this task's model" [level=3]:
@@ -149,8 +148,6 @@
       - button "About this task's model"
     - 'button "Model: dev-1"': dev-1
     - 'button "How hard it thinks: Medium"': How hard it thinks Medium
-    - text: "Fast mode Quicker and costs more: it uses your limit faster, or you pay extra."
-    - switch "Fast mode"
     - term: Last activity
     - definition: Today 5:36 PM
   - status

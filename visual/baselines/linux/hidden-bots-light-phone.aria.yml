@@ -7,35 +7,44 @@
       - heading "Bots" [level=2]
       - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
     - listitem:
       - list "Bot list":
         - listitem:
           - button "Otto's chats" [expanded]
           - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
           - button "More for Otto"
+          - button "New task with Otto"
           - list "Otto's tasks":
             - listitem:
               - button "Main"
               - button "More for Main"
             - listitem:
               - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
               - button "More for Rotate the logs on every machine in the rack before the disks fill up again"
             - listitem:
               - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
               - button "More for Disk almost full on the media box"
             - listitem:
               - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
               - button "More for Weekly backup check"
             - listitem:
               - button "Show 11 more"
+            - listitem:
+              - button "Settled"
         - listitem:
           - button "Juniper's chats"
           - button "Juniper, 3 tasks, unread, research": Juniper research
           - button "More for Juniper"
+          - button "New task with Juniper"
         - listitem:
           - button "Pip's chats"
           - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
           - button "More for Pip"
+          - button "New task with Pip"
         - listitem:
           - button "Hidden bots 2" [expanded]
           - list "Hidden bots":
@@ -43,14 +52,16 @@
               - button "Marlow's chats"
               - button "Marlow, editing": Marlow editing
               - button "More for Marlow"
+              - button "New task with Marlow"
             - listitem:
               - button "Quartermaster of the Family Calendar and Errands's chats"
               - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
               - button "More for Quartermaster of the Family Calendar and Errands"
+              - button "New task with Quartermaster of the Family Calendar and Errands"
     - listitem:
       - button "Show all 3 bots": All 3 bots
   - status
   - button "Routines"
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - status

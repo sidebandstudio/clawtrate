@@ -10,6 +10,7 @@ import {
   NOW,
   openFixture,
   OTTO_DISK,
+  paintedFinal,
   settle,
   showList,
   SIZES,
@@ -2019,6 +2020,8 @@ for (const width of [320, 390]) {
         const message = page.locator(`[data-message="${row}"]`);
         const pills = message.getByTestId("reaction");
         await expect(pills).toHaveCount(4);
+        // Let the new reactions finish moving the transcript before positioning it by hand.
+        await paintedFinal(page);
         const header = (await page.locator(".conversation-header").boundingBox())!;
         await topAt(message.locator(".msg > .bubble"), header.y + header.height + 10);
         await settle(page);
@@ -2079,7 +2082,7 @@ for (const width of [320, 390]) {
       test(`F-066: a short held message ${whose} just under the status strip keeps its actions where the transcript shows, off Retry, each button and Retry with its 44 px hit area`, async ({
         page,
       }) => {
-        await open(page);
+        await open(page, "message-actions&gateway=on");
         await shortThenLong(page);
         await loseConnection(page);
         const strip = page.getByTestId("status-strip");
@@ -2108,7 +2111,7 @@ for (const width of [320, 390]) {
       test(`F-066: when the connection drops while a short held message ${whose} just under the header shows its actions, they move past the status strip's fade and off Retry, each button and Retry with its 44 px hit area`, async ({
         page,
       }) => {
-        await open(page);
+        await open(page, "message-actions&gateway=on");
         await shortThenLong(page);
         const message = page.locator('[data-message="row-short"]');
         const header = (await page.locator(".conversation-header").boundingBox())!;
@@ -2449,7 +2452,7 @@ for (const size of [WIDE, PHONE]) {
     test("F-073 F-067: a reply survives switching tasks until it is sent or cleared", async ({
       page,
     }) => {
-      await open(page, "message-actions&gatewayName=Studio", "dark");
+      await open(page, "message-actions&gateway=on&gatewayName=Studio", "dark");
       const quote = page.getByTestId("reply-quote").first();
       const input = page.getByTestId("thread-input");
       const close = page.getByRole("button", { name: "Close the thread" });

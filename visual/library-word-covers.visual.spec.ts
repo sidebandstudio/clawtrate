@@ -138,7 +138,7 @@ test.describe("library word covers behaviour", () => {
     await page.addInitScript(
       () => ((globalThis as { fileReadsSeen?: string[] }).fileReadsSeen = []),
     );
-    await openFixture(page, ROWS.replace("&wifi=off", ""));
+    await openFixture(page, `gateway=on&${ROWS.replace("&wifi=off", "")}`);
     await expect(row(page, "usage.png").locator("img.file-thumb")).toBeVisible();
     await expect(row(page, "survey.docx").locator(".file-icon svg")).toBeVisible();
     await expect(page.locator(".file-cover")).toHaveCount(0);

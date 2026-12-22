@@ -6,7 +6,8 @@
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, hold, openFixture, release, settle, SIZES } from "./fixture.ts";
 
-const PIP = "scene=main&bot=pip&panel=open&tab=settings";
+// The gateway's delete, with its workspace folder box (`gateway=on`).
+const PIP = "gateway=on&scene=main&bot=pip&panel=open&tab=settings";
 
 const sentDeletes = (page: Page) =>
   page.evaluate(() =>
@@ -218,7 +219,7 @@ test.describe("behaviour", () => {
     // The gateway's own bot, which the app still calls the Main Bot, shown by the switch.
     await openFixture(
       page,
-      "scene=main&bot=main&panel=open&tab=settings&access=admin&gatewaybot=on",
+      "gateway=on&scene=main&bot=main&panel=open&tab=settings&access=admin&gatewaybot=on",
       "light",
     );
     await expect(page.getByTestId("delete-main-note")).toHaveText(

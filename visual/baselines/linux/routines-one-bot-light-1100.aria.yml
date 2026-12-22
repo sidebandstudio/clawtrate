@@ -40,7 +40,7 @@
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "This Mac, running."
+  - button "Studio, running."
   - button "Settings"
 - separator "Sidebar width"
 - main "Routines":
@@ -82,6 +82,5 @@
           - time: 3:00 AM
           - text: Certificate renewal Otto · Custom schedule
   - text: "Routines' time zone: New York"
-  - paragraph: Routines on this Mac run only while Clawtrate is open.
   - status
 - status

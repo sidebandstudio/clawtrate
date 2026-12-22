@@ -75,7 +75,6 @@
   - tablist "Work":
     - tab "Library" [selected]
     - tab "Details"
-    - tab "Computer"
   - tabpanel "Library":
     - button "Back to this task's files"
     - heading "lake-and-ridge-field-guide.pdf" [level=3]

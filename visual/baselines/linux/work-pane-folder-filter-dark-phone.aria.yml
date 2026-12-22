@@ -72,28 +72,26 @@
     - group: Worked 1 action
     - group: Worked 5 actions 1 unknown
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - button "Close work panel"
 - dialog "Work":
   - button "Bot settings"
   - button "Close work panel"
-  - heading "Otto" [level=2]
-  - button "About changing Otto's name"
-  - paragraph: home server operations
+  - button "Change Otto's picture"
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
     - tab "Library" [selected]
     - tab "Details"
-    - tab "Computer"
   - tabpanel "Library":
     - button "Back to the workspace"
     - heading "logs" [level=3]
     - 'button "Sort: Name"': Name
-    - paragraph:
-      - code: logs
-      - text: · 300 items · Sorted by name among the 250 loaded.
+    - paragraph: · Sorted by name among the 250 loaded.
     - text: Checked 5:39 PM
     - button "Refresh the file list"
     - searchbox "Filter this folder by name": transcode
@@ -102,6 +100,6 @@
       - listitem:
         - button "transcode.log, 3.4 MB, changed 5:29 PM": transcode.log 5:29 PM 3.4 MB
       - listitem:
-        - button "Show 50 more · 250 of 300"
+        - button "Show more"
   - status
 - status

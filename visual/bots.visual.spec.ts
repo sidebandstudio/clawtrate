@@ -87,7 +87,7 @@ test("F-015: the primary bot's avatar carries a small round badge with a star at
   page,
 }) => {
   // The gateway's default bot, `main`, shown by the switch; no other bot has the badge.
-  await openFixture(page, `scene=main&${OTTO_DISK}&pins=otto&gatewaybot=on`, "light");
+  await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}&pins=otto&gatewaybot=on`, "light");
   await expect(page.getByTestId("primary-star")).toHaveCount(1);
   const own = bot(page, "main");
   await expect(own).toHaveAccessibleName(/, primary bot$/);
@@ -539,7 +539,7 @@ test("F-031: a sort control offers Recent activity, the default, Name and Your o
 test("F-266: in Your order, a dragged bot keeps its place after a restart, and the control says This device only", async ({
   page,
 }) => {
-  await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
+  await openFixture(page, `scene=main&${OTTO_DISK}&access=read`, "light");
   const sort = page.getByRole("button", { name: /^Sort bots/ });
   await sort.click();
   const manual = page.getByRole("menuitemradio", { name: "Your order" });
@@ -772,7 +772,7 @@ test("F-023: the shell gives the host the number of unread tasks for the dock ba
         (window as unknown as { clawtrateFixture: { badge: number | null } }).clawtrateFixture
           .badge,
     );
-  await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
+  await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}`, "light");
   // Unread: Juniper's e-book apps, Otto's backup check and Pip's week.
   await expect.poll(badge).toBe(3);
   // Opening one reads it; it stays read after it is left.
@@ -925,7 +925,7 @@ test("F-558: the sidebar, open conversation and open dialogs follow renamed, new
   await expect(page.getByTestId("rail-dialog")).toHaveCount(0);
   await expect(page.locator(".title-pill-name")).toHaveText("Juniper");
 
-  // When every bot is gone, the conversation shows the empty state.
+  // When every bot is gone, the conversation offers to set up the first one again.
   await page.evaluate(() => {
     const fixture = (
       window as unknown as {
@@ -936,5 +936,5 @@ test("F-558: the sidebar, open conversation and open dialogs follow renamed, new
     ).clawtrateFixture;
     fixture.setState((state) => ({ ...state, bots: [], tasksByBot: {} }));
   });
-  await expect(page.getByText("No bots to show")).toBeVisible();
+  await expect(page.getByText("Set up your first bot")).toBeVisible();
 });

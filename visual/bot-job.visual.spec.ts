@@ -112,7 +112,8 @@ for (const size of [WIDE, PHONE]) {
       await expect(page.getByText(FIRST_REQUEST_EXAMPLE, { exact: true })).toBeVisible();
       await expect(page.getByRole("button", { name: "Ask Wren" })).toBeVisible();
       await expect(page.locator('.msg[data-role="user"]')).toHaveCount(0);
-      await settle(page);
+      // The rail keeps Otto's old task list mounted until its closing animation finishes.
+      await expect(page.getByRole("list", { name: "Otto's tasks" })).toHaveCount(0);
       await expect(page).toHaveScreenshot(`bot-job-not-asked-dark-${size.name}.png`);
     });
 

@@ -58,7 +58,7 @@ test.describe("the default conversation (7.11)", () => {
     await expect(kept).toHaveCount(1);
     await expect(kept).toBeVisible();
     await expect(kept).toContainText("1 failed: couldn't run a command");
-    await expect(kept).toContainText("Waiting for approval");
+    await expect(kept).toContainText("Waiting for you");
     // The rest are only in the closed run line, the unavailable memory search included.
     const listed = runLine(page).locator(".run-actions details.card.action");
     await expect(listed).toHaveCount(2);
@@ -297,7 +297,7 @@ test.describe("the default conversation (7.11)", () => {
     page,
   }) => {
     // The fixture keeps the gateway's own bot shown; here every switch is at its default.
-    await open(page, "actions-repeat", "&gatewaybot=off");
+    await open(page, "actions-repeat", "&gateway=on&gatewaybot=off");
     await expect(transcript(page).locator("details.thought")).toHaveCount(0);
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);

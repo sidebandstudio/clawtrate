@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./help": "./src/commands/help.ts"
+    "./help": "./src/commands/help.ts",
+    "./fold": "./src/fold/entry.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json"

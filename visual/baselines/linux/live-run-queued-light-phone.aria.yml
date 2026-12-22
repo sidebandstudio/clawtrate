@@ -80,6 +80,7 @@
     - 'group "Otto, working: Reading files."': Reading files · 1 action
     - status
   - text: Sends when it's done Then send me a summary.
+  - button "Edit"
   - button "Tell it now"
   - button "Cancel"
   - button "Attach files"

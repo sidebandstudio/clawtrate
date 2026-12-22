@@ -380,7 +380,7 @@ test.describe("your order, desktop", () => {
   test("F-624: on a gateway that keeps the arrangement, the order goes there with the arrangement's own change", async ({
     page,
   }) => {
-    await openFixture(page, `scene=rail-write&${OTTO_DISK}`);
+    await openFixture(page, `gateway=on&scene=rail-write&${OTTO_DISK}`);
     const from = await page.evaluate(
       () =>
         (window as unknown as { clawtrateFixture: { sent: unknown[] } }).clawtrateFixture.sent
@@ -419,7 +419,7 @@ test.describe("your order and the bots this device leaves out", () => {
   test("F-624: a pinned move, with the gateway's own bot pinned and not listed on this device, leaves it pinned and in its place in what is written", async ({
     page,
   }) => {
-    await openFixture(page, `scene=rail-synced&${OTTO_DISK}`);
+    await openFixture(page, `gateway=on&scene=rail-synced&${OTTO_DISK}`);
     // The gateway's arrangement pins its own bot first; this device doesn't list that bot.
     await page.evaluate(() =>
       (

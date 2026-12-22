@@ -51,7 +51,7 @@
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
@@ -129,9 +129,9 @@
     - group "You":
       - paragraph: Can you check the backup log from last night too?
     - alert:
-      - paragraph: The gateway didn't start a run for this message
+      - paragraph: This message didn't run
       - button "Dismiss this error"
-      - paragraph: It didn't say why.
+      - paragraph: No reason was given.
       - button "Try again"
     - status
   - button "Attach files"

@@ -746,7 +746,7 @@ test.describe("the computer button, recovery and the machine", () => {
   }) => {
     await openFixture(
       page,
-      `scene=main&bot=clawtrate-main-bot&task=agent:clawtrate-main-bot:ebook-apps&panel=closed&tab=files&computer=active`,
+      `gateway=on&scene=main&bot=clawtrate-main-bot&task=agent:clawtrate-main-bot:ebook-apps&panel=closed&tab=files&computer=active`,
       "light",
     );
     const button = page.getByTestId("computer-button");

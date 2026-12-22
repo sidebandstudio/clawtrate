@@ -40,7 +40,7 @@ const larger = (scope: Locator, label: string) =>
 
 /** The flowchart report open in the pane, its three flowcharts drawn: the first two's texts. */
 async function flowcharts(page: Page) {
-  await openFixture(page, `scene=artifact-diagram&${OTTO_DISK}&panel=closed`, "dark");
+  await openFixture(page, `scene=artifact-diagram&access=read&${OTTO_DISK}&panel=closed`, "dark");
   await pressFileRow(page, opener(page, "disk-flowcharts.md"));
   await expect(reader(page)).toHaveAttribute("data-body", "markdown");
   const images = reader(page).locator(".md .md-diagram img");
@@ -435,7 +435,7 @@ test.describe("rows under a diagram drawn again at the end", () => {
   test("#3144: a file's row under a message's diagram stays put in the task that draws the picture and when it loads", async ({
     page,
   }) => {
-    await openFixture(page, `scene=artifact-diagram&${OTTO_DISK}&panel=closed`, "dark");
+    await openFixture(page, `scene=artifact-diagram&access=read&${OTTO_DISK}&panel=closed`, "dark");
     const message = page.locator(".msg-unit").filter({ has: page.getByTestId("bot-file") });
     await expect(message.locator(".md-diagram img")).toBeVisible();
     await holdAnswers(page);

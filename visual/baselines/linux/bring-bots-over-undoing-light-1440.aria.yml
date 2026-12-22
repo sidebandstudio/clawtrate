@@ -6,17 +6,44 @@
   - list:
     - listitem:
       - heading "Bots" [level=2]
+      - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
       - button "Add a bot"
     - listitem:
-      - strong: No bots
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto"
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper"
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow"
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip"
+          - button "New task with Pip"
   - status
   - button "Routines"
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
-  - heading "No bots to show" [level=1]
+  - button "Otto. Show details.": Otto
+  - button "Show work panel"
+  - heading "Otto" [level=1]
+  - heading "Nothing here yet" [level=2]
+  - paragraph: Ask Otto anything. Bigger work can go in its own task.
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - dialog "Undoing…":
   - heading "Undoing…" [level=2]

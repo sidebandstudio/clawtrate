@@ -77,6 +77,7 @@
     - 'group "Otto, idle: Stopping…."': Stopping…
     - status
   - text: Sends when it's done Then send me a summary.
+  - button "Edit"
   - button "Cancel"
   - button "Attach files"
   - textbox "Queue a message for Otto"

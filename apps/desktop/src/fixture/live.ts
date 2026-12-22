@@ -32,6 +32,7 @@ import {
   withoutHeld,
 } from "@clawtrate/core";
 import { MAIN_BOT, OPEN_TASK } from "./data.ts";
+import { interactive } from "./engine-connection.ts";
 
 export const LIVE_SCENES = [
   "access-asking",
@@ -115,18 +116,6 @@ const REQUEST_ID = "7c41d09e-52b3-4e8a-9f10-3d6b2a7e9c41";
 const withTranscript = (state: ClawtrateState, change: (t: Transcript) => Transcript) => ({
   ...state,
   transcripts: { ...state.transcripts, [OPEN_TASK]: change(state.transcripts[OPEN_TASK]!) },
-});
-
-const interactive = (state: ClawtrateState): ClawtrateState => ({
-  ...state,
-  connection: {
-    ...state.connection,
-    scopes: [...INTERACTIVE_SCOPES],
-    requestedScopes: [...INTERACTIVE_SCOPES],
-    canWrite: true,
-    canAnswer: true,
-    canApprove: true,
-  },
 });
 
 const upgrade = (

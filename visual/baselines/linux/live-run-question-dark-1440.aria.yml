@@ -51,7 +51,7 @@
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
@@ -143,7 +143,7 @@
   - text: Held until you answer Also keep anything from this month.
   - button "Edit"
   - button "Cancel"
-  - text: Otto asked you a question
+  - text: Otto asked a question. Queued messages still run if you stop.
   - button "Review"
   - button "Attach files"
   - textbox "Type your answer, or pick one above"

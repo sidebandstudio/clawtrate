@@ -4,7 +4,7 @@
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 
-const SETTINGS = `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=admin&lock=bound`;
+const SETTINGS = `gateway=on&scene=main&${OTTO_DISK}&panel=open&tab=settings&access=admin&lock=bound`;
 
 const sent = (page: Page) =>
   page.evaluate(() =>
@@ -107,7 +107,7 @@ test.describe("the model list's line", () => {
   test("F-042 #799: without admin access, the reason and no button", async ({ page }) => {
     await openFixture(
       page,
-      `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=write&lock=bound&modellist=refused`,
+      `gateway=on&scene=main&${OTTO_DISK}&panel=open&tab=settings&access=write&lock=bound&modellist=refused`,
     );
     const refused = page.getByTestId("bot-settings").getByTestId("model-refused");
     await expect(refused).toHaveText(
