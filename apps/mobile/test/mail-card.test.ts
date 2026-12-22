@@ -159,6 +159,7 @@ async function drawn(
         taskKey: KEY,
         opened: OPENED,
         enabled: true,
+        on: undefined,
       }),
     );
   await act(async () => {

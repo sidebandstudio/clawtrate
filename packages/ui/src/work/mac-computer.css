@@ -1,3 +1,7 @@
+/* The Computer tab's first row, above the screen when there is one. */
+.computer-place {
+  margin-bottom: var(--space-3);
+}
 .mac-row {
   border: 0;
   cursor: pointer;
