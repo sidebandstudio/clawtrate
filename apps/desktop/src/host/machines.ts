@@ -696,6 +696,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         },
         ...(machine === null ? {} : { machine }),
         ...(used.phoneJoined === null ? {} : { joined: used.phoneJoined }),
+        // This Mac's, whichever computer's bots show.
+        ...(here.backgroundEngine && { backgroundEngine: here.backgroundEngine }),
       },
     };
   };

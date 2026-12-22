@@ -14,6 +14,35 @@ export type OtherComputer = {
   here: string;
 };
 
+/**
+ * The desktop app on a Mac: what is known of the engine that runs in the background there
+ * (`this-mac.ts` in the desktop app). Only the host makes it; no engine or other device is sent it.
+ */
+export type BackgroundEngine = {
+  /**
+   * Open to apps; starting; `held` closed after an update that failed; `stopped`, joined before and
+   * nothing runs there now; `gone`, its folder is gone or holds another engine; `too-old`, or
+   * `too-new`, for this app to show its bots; `no-answer`.
+   */
+  state: "open" | "starting" | "held" | "stopped" | "gone" | "too-old" | "too-new" | "no-answer";
+  /** The version it said it runs, when it said one. */
+  version?: string;
+  /** Held: `failing`, its update failed; `no-copy`, it couldn't copy its record first. */
+  why?: "failing" | "no-copy";
+  /** Open: whether it lets devices in. */
+  sharing?: boolean;
+  /** Why the app doesn't join it by itself, and leaves that to the person. */
+  offer?:
+    | "device-removed"
+    | "computer-removed"
+    | "session-unreadable"
+    | "no-secure-storage"
+    | "unfinished"
+    | "sharing-off";
+  /** The app is open on its bots (`on`), or on an engine of its own beside it (`beside`). */
+  app: "on" | "beside";
+};
+
 /** A pasted setup link, read before anything connects. */
 export type OtherComputerRead =
   /** Where it leads; `here` when that is this computer's own address. */

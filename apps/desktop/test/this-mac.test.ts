@@ -34,13 +34,14 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { JOINS_THIS_MAC, joinsThisMac } from "../src/engine/mode.ts";
 import {
   idOf,
+  RENAMED,
   sealedComputerStore,
   withOtherComputer,
   type KeptComputer,
 } from "../src/host/other-computer.ts";
 import { startHostRuntime } from "../src/host/runtime.ts";
 import { dialSameComputer } from "../src/host/same-computer.ts";
-import { holdsNothing, openThisMac, type ThisMacOptions } from "../src/host/this-mac.ts";
+import { holdsNothing, joinNotes, openThisMac, type ThisMacOptions } from "../src/host/this-mac.ts";
 
 const SECRET = "owner-secret-6c1f-4a2b-9d0e-7b3a-11ce";
 const SRC = fileURLToPath(new URL("../src", import.meta.url));
@@ -240,7 +241,11 @@ async function ownWithABot(at: Mac) {
 }
 
 /** The app on its own engine, with the other computers beside it, as the main process puts it. */
-async function withOwn(at: Mac, { here, open }: Awaited<ReturnType<typeof start>>) {
+async function withOwn(
+  at: Mac,
+  { here, open }: Awaited<ReturnType<typeof start>>,
+  more: Partial<Parameters<typeof withOtherComputer>[0]> = {},
+) {
   const local = await startHostRuntime({
     kind: "desktop",
     displayName: "Clawtrate Desktop",
@@ -254,6 +259,7 @@ async function withOwn(at: Mac, { here, open }: Awaited<ReturnType<typeof start>
     deviceName: "Studio Mac",
     left: here.left,
     revokeWaitMs: 2_000,
+    ...more,
   });
   const quit = async () => {
     runtime.client.stop();
@@ -1292,6 +1298,8 @@ describe("each state the background engine can be in", () => {
       code,
     }));
     const { here } = await start(at, {
+      // Later than either version it says: it is too old, not too new.
+      version: "3.0.0",
       open: (url) => {
         const socket = dial(url);
         const send = socket.send.bind(socket);
@@ -1349,6 +1357,8 @@ describe("each state the background engine can be in", () => {
 
   it("#4124: the app joins by itself once an engine that was starting opens", async () => {
     const at = mac();
+    // It ran here before and keeps its sharing on: off for a moment, it would only be offered.
+    await (await background(at.home)).close();
     const starting = await standIn(at.home, () => ({ ok: false, reason: "settling" }));
     const { here, client } = await start(at);
     expect(here.status().engine).toEqual({ state: "starting", version: null });
@@ -1400,3 +1410,275 @@ async function freePort(not: number): Promise<number> {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   return port === not ? freePort(not) : port;
 }
+
+describe("what the windows are told of this Mac's background engine", () => {
+  const told = (state: ClawtrateState) => state.connection.backgroundEngine;
+
+  /** The windows' state on the background engine the app opened on, as the main process puts it. */
+  async function windowsOn({ here, open }: Awaited<ReturnType<typeof start>>) {
+    const runtime = await withOtherComputer({
+      local: await here.engine!.started,
+      store: here.store,
+      open,
+      deviceName: "Studio Mac",
+      left: here.left,
+      background: here,
+    });
+    onTestFinished(() => runtime.client.stop());
+    return runtime.client.store;
+  }
+
+  it("#4124: each state of the engine reaches the windows by itself: stopped, open, stopped, a failed update", async () => {
+    const at = mac();
+    const first = await background(at.home);
+    const joined = await start(at);
+    await connected(joined.client!);
+    await joined.quit();
+    await first.close();
+    const windows = await windowsOn(await start(at));
+    expect(told(windows.get())).toEqual({ state: "stopped", app: "on" });
+    const again = await background(at.home);
+    await until(windows, (state) => told(state)?.state === "open");
+    expect(told(windows.get())).toEqual({
+      state: "open",
+      version: expect.any(String),
+      sharing: true,
+      app: "on",
+    });
+    await again.close();
+    await until(windows, (state) => told(state)?.state === "stopped");
+    await standIn(at.home, () => ({ ok: false, reason: "held", why: "failing", version: "2.0.0" }));
+    await until(windows, (state) => told(state)?.state === "held");
+    expect(told(windows.get())).toEqual({
+      state: "held",
+      version: "2.0.0",
+      why: "failing",
+      app: "on",
+    });
+  });
+
+  it("#4124: sharing that is off reaches the windows by itself once the engine opens, and on at the next start", async () => {
+    const at = mac();
+    const starting = await standIn(at.home, () => ({ ok: false, reason: "starting" }));
+    const windows = await windowsOn(await start(at));
+    expect(told(windows.get())).toEqual({ state: "starting", app: "on" });
+    await starting.close();
+    const { owner } = await background(at.home, { shares: false });
+    await until(windows, (state) => told(state)?.offer !== undefined);
+    expect(told(windows.get())).toEqual({
+      state: "open",
+      version: expect.any(String),
+      sharing: false,
+      offer: "sharing-off",
+      app: "on",
+    });
+    await owner.call("device.code.create", {});
+    const next = await start(at);
+    const shown = await windowsOn(next);
+    await connected(next.client!);
+    expect(told(shown.get())).toEqual({
+      state: "open",
+      version: expect.any(String),
+      sharing: true,
+      app: "on",
+    });
+  });
+
+  it.each([
+    ["removed there", "removed-there", "device-removed"],
+    ["removed here", "removed-here", "computer-removed"],
+    ["whose try never ended", "trying", "unfinished"],
+    ["whose session can't be read", "joined", "session-unreadable"],
+  ] as const)(
+    "#4124: an engine %s reaches the windows as an offer, beside the app's own",
+    async (_, session, offer) => {
+      const at = mac();
+      const { engine } = await background(at.home);
+      joinNotes(at.notes).set(engine.engineId, session);
+      const started = await start(at);
+      const { runtime } = await withOwn(at, started, { background: started.here });
+      expect(told(runtime.client.state)).toEqual({
+        state: "open",
+        version: expect.any(String),
+        sharing: true,
+        offer,
+        app: "beside",
+      });
+    },
+  );
+
+  it("#4124: sharing that is off, no secure storage, and one added by another address reach the windows beside the app's own", async () => {
+    const at = mac();
+    const { owner, engine } = await background(at.home, { shares: false });
+    const besideOwn = async (more: Parameters<typeof start>[1] = {}) => {
+      const started = await start(at, more);
+      const { runtime, quit } = await withOwn(at, started, { background: started.here });
+      const shown = told(runtime.client.state);
+      await quit();
+      return shown;
+    };
+    const open = { state: "open", version: expect.any(String), app: "beside" };
+    expect(await besideOwn()).toEqual({ ...open, sharing: false, offer: "sharing-off" });
+    await owner.call("device.code.create", {});
+    expect(await besideOwn({ secure: async () => false })).toEqual({
+      ...open,
+      sharing: true,
+      offer: "no-secure-storage",
+    });
+    // Listed already by another address: there is nothing to offer.
+    await sealedComputerStore(at.kept, fakeBox()).save({
+      host: "studio.example.com",
+      device: { id: "d-1", token: "" },
+      name: "Studio",
+      current: false,
+      engineId: engine.engineId,
+      replaced: true,
+    });
+    expect(await besideOwn()).toEqual({ ...open, sharing: true });
+  });
+
+  it.each([
+    ["an earlier version", "0.1.0", "too-old"],
+    ["a later version", "9.0.0", "too-new"],
+    ["a version that can't be compared", "source", "too-old"],
+  ] as const)(
+    "#4124: an engine of another protocol that runs %s is too old or too new",
+    async (_, version, state) => {
+      const at = mac();
+      const { engine, owner, port } = await background(join(at.run, "real"));
+      const { code } = (await owner.call("device.code.create", {})) as { code: string };
+      const answer = { ok: true, engineId: engine.engineId, port, version, sharing: true, code };
+      await standIn(at.home, () => answer);
+      const started = await start(at, {
+        retryFirstMs: 60_000,
+        open: (url) => {
+          const socket = dial(url);
+          const send = socket.send.bind(socket);
+          socket.send = (data) => send(String(data).replace(/"protocol":\d+/, '"protocol":0'));
+          return socket;
+        },
+      });
+      expect(started.here.status().engine).toEqual({ state, version });
+      expect(told((await windowsOn(started)).get())).toEqual({ state, version, app: "on" });
+    },
+  );
+
+  it("#4124: with a bot on each side, the background engine is This Mac and the app's own is This Mac while Clawtrate is open", async () => {
+    const at = mac();
+    await ownWithABot(at);
+    const { owner } = await background(at.home);
+    await createBot(owner, "Otto");
+    const started = await start(at);
+    expect(started.here.engine).toBeNull();
+    const listed = async (more: Parameters<typeof withOwn>[2] = {}) => {
+      const app = await withOwn(at, started, more);
+      const homes = await until(
+        app.runtime.client.store,
+        ({ botHomes }) =>
+          botHomes?.length === 2 && botHomes.every((home) => home.bots.length > 0) && botHomes,
+      );
+      return { ...app, homes };
+    };
+    const names = (homes: { name: string; ownName?: string; bots: { name: string }[] }[]) =>
+      homes.map(({ name, ownName, bots }) => ({
+        name,
+        ownName,
+        bots: bots.map((bot) => bot.name),
+      }));
+    // With the switch off, as before: this computer, and the engine by the name it says.
+    const off = await listed();
+    expect(names(off.homes)).toEqual([
+      { name: off.runtime.local.state.connection.computer, ownName: undefined, bots: ["Mia"] },
+      { name: "studio", ownName: "studio", bots: ["Otto"] },
+    ]);
+    await off.quit();
+    const on = await listed({ background: started.here });
+    expect(names(on.homes)).toEqual([
+      { name: "This Mac, while Clawtrate is open", ownName: undefined, bots: ["Mia"] },
+      { name: "This Mac", ownName: "This Mac", bots: ["Otto"] },
+    ]);
+    expect(on.runtime.client.state.connection.otherComputer?.name).toBe("This Mac");
+    // A name the person gave it still wins.
+    expect(await on.runtime.rename(on.homes[1]!.id, "Studio desk")).toEqual(RENAMED);
+    expect(on.runtime.client.state.botHomes!.map(({ name }) => name)).toEqual([
+      "This Mac, while Clawtrate is open",
+      "Studio desk",
+    ]);
+  });
+
+  it("#4124: with the switch off, and with no background engine, the windows' state is the same as before, field for field", async () => {
+    const at = mac();
+    // A computer listed before, not connected, so that both lists are drawn.
+    await sealedComputerStore(at.kept, fakeBox()).save({
+      host: "127.0.0.1:1",
+      device: { id: "d-1", token: "" },
+      name: "Studio",
+      current: false,
+      engineId: "00000000-0000-4000-8000-000000000000",
+    });
+    const started = await start(at);
+    expect(started.here.status().engine).toEqual({ state: "none" });
+    expect(started.here.shown()).toBeUndefined();
+    const local = await startHostRuntime({
+      kind: "desktop",
+      displayName: "Clawtrate Desktop",
+      version: "0.2.0",
+      engine: { home: at.own, agents: agents(), env: {} },
+    });
+    onTestFinished(() => local.stop());
+    const windows = async (more: Partial<Parameters<typeof withOtherComputer>[0]>) => {
+      const runtime = await withOtherComputer({
+        local,
+        store: started.here.store,
+        open: started.open,
+        deviceName: "Studio Mac",
+        ...more,
+      });
+      onTestFinished(() => runtime.client.stop());
+      return runtime.client;
+    };
+    // Switched off, the main process gives it nothing of this Mac.
+    const without = await windows({});
+    const beside = await windows({ left: started.here.left, background: started.here });
+    // Both read at one moment: the app's own engine is still telling them more.
+    const [off, none] = [without.state, beside.state];
+    expect(none).toStrictEqual(off);
+    expect(off.botHomes!.map(({ name }) => name)).toEqual([
+      local.client.state.connection.computer,
+      "Studio",
+    ]);
+    expect("backgroundEngine" in none.connection).toBe(false);
+  });
+
+  it("#4124: no token, code or folder of this Mac's reaches the windows", async () => {
+    const at = mac();
+    await background(at.home);
+    const sent: string[] = [];
+    const started = await start(at, {
+      open: (url, host) => {
+        const socket = dial(url, host);
+        const send = socket.send.bind(socket);
+        socket.send = (data) => {
+          sent.push(String(data));
+          send(data);
+        };
+        return socket;
+      },
+    });
+    const windows = await windowsOn(started);
+    const seen = [JSON.stringify(windows.get())];
+    windows.subscribe(() => seen.push(JSON.stringify(windows.get())));
+    await connected(started.client!);
+    const code = sent.map((frame) => /"code":"([^"]+)"/.exec(frame)?.[1]).find(Boolean);
+    const [kept] = await keptAt(at);
+    const secrets = [code, kept!.device.token, at.home, at.notes, at.kept, at.own];
+    expect(secrets.every((secret) => typeof secret === "string" && secret.length > 0)).toBe(true);
+    for (const state of seen) for (const secret of secrets) expect(state).not.toContain(secret);
+    expect(told(windows.get())).toEqual({
+      state: "open",
+      version: expect.any(String),
+      sharing: true,
+      app: "on",
+    });
+  });
+});
