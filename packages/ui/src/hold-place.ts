@@ -1,6 +1,6 @@
 import { JUMP_OPENED } from "./folds.ts";
 import { useLayoutEffect, useRef, type RefObject } from "react";
-import { blockAtLine, onLanding, rowAtEdge } from "./reading-line.ts";
+import { blockAtLine, onPlaced, rowAtEdge } from "./reading-line.ts";
 
 /** How close to the end counts as "reading the latest", in pixels. */
 export const NEAR_BOTTOM_PX = 96;
@@ -48,6 +48,9 @@ function caretTop(caret: Caret): number | null {
  * scroll, a press on something above it, or Find moving to a match (#4294) gives the place back to
  * the reading line; so does the item going, or folding away (#4266).
  *
+ * A fold Find opens for a match grows the content with nothing scrolled. The place is read again
+ * once Find has put the view, and an end the fold pushed below the view is no longer followed.
+ *
  * The scroller's one child holds all its content, so its resizes are seen, and each message in it
  * carries `data-item`. The transcript and a reply thread (#3403) both hold their place this way.
  */
@@ -57,6 +60,8 @@ export function useHoldPlace(
   followTop: RefObject<number | null>,
   toEnd: () => void,
   batchStart?: string | null,
+  /** Stops following the end, as the reader's own scroll up does. */
+  leaveEnd?: () => void,
 ) {
   const lastBatch = useRef(batchStart);
   const afterDrawing = useRef<(prepended: boolean) => void>(() => {});
@@ -268,10 +273,17 @@ export function useHoldPlace(
       landed.current = [];
       record();
     };
-    const stopLanding = onLanding(element, (items) => {
-      if (items.length === 0 && landed.current.length === 0) return;
-      landed.current = items;
-      record();
+    const stopPlaced = onPlaced(element, {
+      landed(items) {
+        if (items.length === 0 && landed.current.length === 0) return;
+        landed.current = items;
+        record();
+      },
+      revealed() {
+        const below = element.scrollHeight - element.scrollTop - element.clientHeight;
+        if (following.current && below >= 1) leaveEnd?.();
+        record();
+      },
     });
     record();
     observer.observe(element);
@@ -283,14 +295,14 @@ export function useHoldPlace(
     element.addEventListener("scroll", scrolled, { passive: true });
     element.addEventListener("click", pressed, true);
     return () => {
-      stopLanding();
+      stopPlaced();
       observer.disconnect();
       drawn.disconnect();
       element.removeEventListener("scroll", scrolled);
       element.removeEventListener("click", pressed, true);
       afterDrawing.current = () => {};
     };
-  }, [scroller, following, followTop, toEnd]);
+  }, [scroller, following, followTop, toEnd, leaveEnd]);
   useLayoutEffect(() => {
     const prepended = lastBatch.current !== batchStart;
     lastBatch.current = batchStart;

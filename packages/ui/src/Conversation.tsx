@@ -1080,7 +1080,8 @@ const TranscriptView = memo(function TranscriptView({
     return () => observer.disconnect();
   }, []);
 
-  // Show all draws a message's rest below where the reader is: their place stays (#1257).
+  // Show all draws a message's rest below where the reader is: their place stays (#1257). So does
+  // the match Find opened a fold for.
   const holdPlace = useCallback(() => {
     pinAt(null);
     following.current = false;
@@ -1157,7 +1158,7 @@ const TranscriptView = memo(function TranscriptView({
       }),
     [task.key, jumpToLatest, toPlace],
   );
-  useHoldPlace(scroller, following, followTop, follow, firstDrawn);
+  useHoldPlace(scroller, following, followTop, follow, firstDrawn, holdPlace);
 
   // Drawing more history moves just the start of the window. Keep the previous rows
   // intact so a prepend does not rebuild and reconcile every message already shown.
