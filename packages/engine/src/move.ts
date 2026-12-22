@@ -155,7 +155,7 @@ export interface Leaving {
   digest: string;
   files(): { name: string; bytes: Uint8Array }[];
   /** The files a person gave it (#3857), as they gave them. */
-  references(): { name: string; text: string; addedAt: number }[];
+  references(): { name: string; text: string; addedAt: number; imported?: true }[];
   /** A task's conversation, a part at a time. */
   pages(taskId: string): Iterable<ChatEntry[]>;
 }
@@ -388,7 +388,9 @@ export function ownBots(options: {
       const large = files.find((file) => file.hash === null);
       if (large !== undefined) return fileTooLarge(large.name);
     }
-    digest.update(JSON.stringify([files, references.map(({ name, hash }) => [name, hash])]));
+    digest.update(
+      JSON.stringify([files, references.map(({ name, hash, imported }) => [name, hash, imported])]),
+    );
     return {
       born: row.createdAt,
       bot,
@@ -408,9 +410,10 @@ export function ownBots(options: {
           throw new MoveRefused(UNREADABLE);
         }),
       references: () =>
-        references.map(({ name, addedAt }) => {
+        references.map(({ name, addedAt, imported }) => {
           try {
-            return { name, text: readReferenceFile(folder, name, given), addedAt };
+            const text = readReferenceFile(folder, name, given);
+            return { name, text, addedAt, ...(imported && { imported }) };
           } catch (error) {
             if (error instanceof BotError) throw new MoveRefused(MOVE_CHANGED);
             throw error;
@@ -694,15 +697,19 @@ export function moveLander(options: {
       case "reference": {
         const botId = landing();
         const { name, text, addedAt } = body;
+        // Left out by an engine from before it was kept: the file then reads as the owner's.
+        const imported = body.imported === true;
         if (typeof name !== "string" || typeof text !== "string" || !isTime(addedAt)) break;
         const folder = join(botsRoot, botId);
         const given = record.referencesGiven(botId);
-        if (given.some((each) => each.name === name && each.hash === hashText(text))) return {};
+        const hashed = hashText(text);
+        const same = given.find((each) => each.name === name && each.hash === hashed);
+        if (same !== undefined && (same.imported === true) === imported) return {};
         try {
           // One of that name an earlier try gave is replaced.
           const files = referenceFiles(folder, given).filter((file) => file.name !== name);
           const { hash, size } = addReferenceFile(folder, name, text, files);
-          record.giveReference(botId, name, addedAt, hash, size);
+          record.giveReference(botId, name, addedAt, hash, size, [], imported);
         } catch (error) {
           if (error instanceof BotError) break;
           throw error;
