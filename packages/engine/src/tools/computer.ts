@@ -6,6 +6,7 @@ import type { DirectRequest } from "../bots/work.ts";
 import { input, actionOf } from "./computer-actions.ts";
 import { computerActivity } from "./computer-activity.ts";
 import { computerView } from "./computer-view.ts";
+import { computerWords, type ComputerWords } from "./computer-words.ts";
 import {
   characters,
   inspectInstallation,
@@ -17,21 +18,6 @@ import { defineTool, refuse, ToolRefusal, type Tool, type ToolContext } from "./
 import { startedByOwn } from "./written.ts";
 
 const stopped = "Computer use stopped.";
-const noHost = "Computer use is unavailable on this Mac.";
-/** The engine on a Mac with no host for the screen: the background service, as Add a computer runs it. */
-const background =
-  "This Mac's engine runs in the background, where computer use isn't available. " +
-  "System Settings and restarting Clawtrate won't change that.";
-const unavailable = "This Mac couldn't carry out that action.";
-/** Which copy of Clawtrate is in the way. The bot passes it on to the person. Never a path. */
-export const COPY_REFUSALS = {
-  copies:
-    "There is more than one copy of Clawtrate on this Mac. The other one may be in Downloads, or " +
-    "on a disk image that is still open. Keep only the one in Applications, then ask again.",
-  outside:
-    "Clawtrate has to be in the Applications folder before a bot can use this Mac. Move it " +
-    "there, open it, then ask again.",
-};
 
 /** The session guide and the tool listing must give the same fallback rule. */
 export const COMPUTER_RULES =
@@ -45,7 +31,7 @@ export const COMPUTER_RULES =
   "Before you click something that sends, posts, buys, deletes, or changes an account or a " +
   "setting for the person, ask them with ask_question, unless they already asked for exactly " +
   "that. " +
-  "If computer says this Mac's engine runs in the background, tell the person that plainly in " +
+  "If computer says the engine runs in the background, tell the person that plainly in " +
   "one line, and don't send them to permissions, System Settings or a restart: none of them " +
   "changes it. " +
   "If computer says where Clawtrate has to be, or that there is more than one copy of it, tell the " +
@@ -68,7 +54,7 @@ function typedSoFar(action: ComputerAction, { typed }: ComputerResult) {
   );
 }
 
-function resultOf(result: ComputerResult, typed = "") {
+function resultOf(result: ComputerResult, words: ComputerWords, typed = "") {
   const refuse = (reason: string): never => {
     throw new ToolRefusal(typed + reason);
   };
@@ -83,22 +69,18 @@ function resultOf(result: ComputerResult, typed = "") {
     case "stale":
       return refuse("Take a fresh screenshot before using those coordinates.");
     case "locked":
-      return refuse("This Mac is locked.");
     case "display":
-      return refuse("This Mac has no available display.");
     case "copies":
     case "outside":
-      return refuse(COPY_REFUSALS[result.status]);
+    case "accessibility":
+    case "recording":
+      return refuse(words[result.status]);
     case "own-window":
       return refuse(
         "Clawtrate's own window is only for the person. Press cmd+space to open another app.",
       );
-    case "accessibility":
-      return refuse("Clawtrate needs Accessibility access on this Mac.");
-    case "recording":
-      return refuse("Clawtrate needs Screen Recording access on this Mac.");
     default:
-      return refuse(unavailable);
+      return refuse(words.failed);
   }
 }
 
@@ -176,15 +158,13 @@ async function inspect(
   installation: NonNullable<ComputerHost["installation"]>,
   signal: AbortSignal,
   stop: AbortController,
+  words: ComputerWords,
 ) {
   const status = await inspectInstallation(installation, signal);
   if (signal.aborted) return refuse(stopped);
   if (status === "ready" || status === "missing") return status;
   stop.abort();
-  if (status === "locked") return refuse("This Mac is locked.");
-  if (status === "display") return refuse("This Mac has no available display.");
-  if (status === "copies" || status === "outside") return refuse(COPY_REFUSALS[status]);
-  return refuse(noHost);
+  return refuse(status === "failed" ? words.noHost : words[status]);
 }
 
 async function confirmApp(
@@ -192,24 +172,25 @@ async function confirmApp(
   offeredInstall: boolean,
   signal: AbortSignal,
   stop: AbortController,
+  words: ComputerWords,
 ) {
   // Recheck after any wait. The Mac may have locked, the app may have changed,
   // or a viewer may have used the previous launch while the card was open.
-  if ((await inspect(installation, signal, stop)) === "ready") return;
+  if ((await inspect(installation, signal, stop, words)) === "ready") return;
   if (!offeredInstall || !installation.install) {
     stop.abort();
-    return refuse(noHost);
+    return refuse(words.noHost);
   }
   try {
     await installation.install(signal);
   } catch {
     if (signal.aborted) return refuse(stopped);
     stop.abort();
-    return refuse(noHost);
+    return refuse(words.noHost);
   }
-  if ((await inspect(installation, signal, stop)) !== "ready") {
+  if ((await inspect(installation, signal, stop, words)) !== "ready") {
     stop.abort();
-    return refuse(noHost);
+    return refuse(words.noHost);
   }
 }
 
@@ -232,7 +213,8 @@ const mayUse = (
   );
 
 /** A single turn owns the display. A second call cannot queue input behind a pending approval. */
-export function computerTool(host: ComputerHost | null) {
+export function computerTool(host: ComputerHost | null, name?: string) {
+  const words = computerWords(name);
   let owner:
     | {
         botId: string;
@@ -263,6 +245,7 @@ export function computerTool(host: ComputerHost | null) {
       return dispatch;
     },
     activity,
+    name,
   );
 
   // Keep the request open while System Settings is in front. Only the Mac can settle it.
@@ -327,8 +310,8 @@ export function computerTool(host: ComputerHost | null) {
       const turn = record.snapshot(taskId, 1).turns.find((t) => t.status === "running");
       if (!turn || turn.stopRequested || context.signal.aborted) return refuse(stopped);
       const bot = record.view((state) => state.bot(botId));
-      if (!bot || turn.worksOn !== undefined) return refuse("This bot can't use this Mac.");
-      if (!host) return refuse(background);
+      if (!bot || turn.worksOn !== undefined) return refuse(words.otherBot);
+      if (!host) return refuse(words.background);
       if (view.stopped(taskId, turn.id)) return refuse(stopped);
       if (!owner) {
         const stop = new AbortController();
@@ -345,10 +328,10 @@ export function computerTool(host: ComputerHost | null) {
         };
       }
       const run = owner;
-      if (run.turnId !== turn.id) return refuse("This Mac is already in use.");
+      if (run.turnId !== turn.id) return refuse(words.inUse);
       if (run.stopReason) return run.stopReason;
       if (run.stop.signal.aborted) return refuse(stopped);
-      if (run.busy) return refuse("This Mac is already in use.");
+      if (run.busy) return refuse(words.inUse);
       run.busy = true;
       const signal = AbortSignal.any([context.signal, run.stop.signal]);
       try {
@@ -357,7 +340,7 @@ export function computerTool(host: ComputerHost | null) {
         let result: ComputerResult = { status: "ready" };
         const installation = !run.inspected ? host.installation : undefined;
         const missingApp =
-          installation && (await inspect(installation, signal, run.stop)) === "missing";
+          installation && (await inspect(installation, signal, run.stop, words)) === "missing";
         if (missingApp || !allowed()) {
           // An installed app may already be reporting a missing Mac grant. A check on
           // a closed link uses the passive probe and cannot launch the desktop.
@@ -374,7 +357,7 @@ export function computerTool(host: ComputerHost | null) {
             state?.status === "failed"
           ) {
             run.stop.abort();
-            return resultOf(state);
+            return resultOf(state, words);
           }
           const app = missingApp
             ? bot.canUseMac
@@ -391,7 +374,7 @@ export function computerTool(host: ComputerHost | null) {
           if (installation) {
             let verified = false;
             try {
-              await confirmApp(installation, !!missingApp, signal, run.stop);
+              await confirmApp(installation, !!missingApp, signal, run.stop, words);
               verified = !signal.aborted;
             } finally {
               // Settle the card and the grant together, even when verification failed.
@@ -474,17 +457,13 @@ export function computerTool(host: ComputerHost | null) {
           result.status === "confirmation" ||
           result.status === "dialog"
         ) {
-          run.stopReason = {
-            "capture-failed": "Clawtrate couldn't capture this Mac's screen.",
-            confirmation: "Screen capture needs confirmation on this Mac.",
-            dialog: "A person needs to answer the dialog on this Mac.",
-          }[result.status];
+          run.stopReason = words[result.status];
           run.stop.abort();
           host.close();
           return typed + run.stopReason;
         }
         if (result.status === "locked" || result.status === "display") run.stop.abort();
-        return resultOf(result, typed);
+        return resultOf(result, words, typed);
       } catch (error) {
         if (signal.aborted && !(error instanceof ToolRefusal)) return refuse(stopped);
         throw error;
@@ -513,9 +492,8 @@ export function computerTool(host: ComputerHost | null) {
           })),
         "computer.set"({ botId, on }: Payload) {
           const { receipt } = commit("computer.permission", { botId, on });
-          return receipt.status === "refused"
-            ? { refused: receipt.error ?? stopped }
-            : { value: null };
+          // The record refuses a switch only for a bot that is gone or works on another computer.
+          return receipt.status === "refused" ? { refused: words.otherBot } : { value: null };
         },
         "computer.settings"({ turnId, requestId }: Payload) {
           if (!waiting || waiting.turnId !== turnId || waiting.requestId !== requestId)
