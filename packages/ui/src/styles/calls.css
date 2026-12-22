@@ -359,7 +359,7 @@ button.call-row-pill:hover {
 
 /* The strip: floating at the top of the chat, over the messages, with who hears under it. */
 .call-top,
-.transcript-wrap:has(> .call-top) > .transcript {
+.transcript-wrap:has(> .call-top) > :is(.transcript, .way-back) {
   --call-top: calc((var(--header-height) + var(--title-pill-height)) / 2 + 8px);
 }
 

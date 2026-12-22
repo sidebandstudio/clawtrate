@@ -108,6 +108,7 @@
       - button "More for Otto's message"
     - group: 2 actions · 1 unknown
     - status
+  - button "Back to Plan the week"
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]

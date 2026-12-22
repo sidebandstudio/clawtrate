@@ -265,6 +265,14 @@ describe("a chat held open out of sight", () => {
     expect(held.unread).toBe(true);
   });
 
+  it("#4069: a reply in a chat left and kept only for the way back from a search result is left unread", async () => {
+    const kept = await answered(async (me, key) => {
+      await me.apply({ type: "openSession", key });
+      await me.apply({ type: "openSession", key, preview: true, spare: true });
+    });
+    expect(kept.unread).toBe(true);
+  });
+
   it("#4268: a held chat the window opens as its own counts as read, as an open one does (the control)", async () => {
     const shown = await answered(async (me, key) => {
       await me.apply({ type: "openSession", key, preview: true });
