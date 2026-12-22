@@ -247,8 +247,11 @@ export function settingEntries(
   );
 }
 
-/** General's long-reply row went by Turn time limit: those words still find it. */
-const GENERAL_FOUND_BY = ["time limit", "turn"];
+/**
+ * General's long-reply row went by Turn time limit, and the microphone's switch by Dictate: those
+ * words still find them.
+ */
+const GENERAL_FOUND_BY = ["time limit", "turn", "dictate", "microphone"];
 /** The button on an approval that puts a row there. */
 const ALLOWED_FOUND_BY = ["always allow"];
 

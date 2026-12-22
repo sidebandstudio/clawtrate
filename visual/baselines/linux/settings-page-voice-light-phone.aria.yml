@@ -1,0 +1,18 @@
+- status
+- region "General":
+  - button "Back to settings"
+  - heading "General" [level=3]
+  - heading "Conversation" [level=4]
+  - text: Stop a reply that runs longer than
+  - button "About stopping a long reply"
+  - text: For every bot, whichever device started the reply.
+  - spinbutton "Stop a reply that runs longer than minutes": "50"
+  - group "Dictation":
+    - heading "Dictation" [level=4]
+    - text: Show microphone In testing
+    - button "About Show microphone"
+    - text: Dictated text appears as a draft for review.
+    - switch "Show microphone"
+    - paragraph: Speech stays on this device.
+  - status
+- status
