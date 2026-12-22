@@ -1276,7 +1276,12 @@ const TranscriptView = memo(function TranscriptView({
           {item.missedRun ? (
             <MissedRunLine line={item.missedRun} />
           ) : item.engineLine ? (
-            <EngineLine line={item.engineLine} bot={bot.name} messageId={item.messageId} />
+            <EngineLine
+              line={item.engineLine}
+              bot={bot.name}
+              botId={bot.id}
+              messageId={item.messageId}
+            />
           ) : updateLine ? (
             <UpdateLine
               line={updateLine}
@@ -1322,6 +1327,7 @@ const TranscriptView = memo(function TranscriptView({
     task.key,
     noticeScope,
     bot.name,
+    bot.id,
     starter,
   ]);
   const cut = firstDrawn === null ? 0 : (starts.get(firstDrawn) ?? 0);

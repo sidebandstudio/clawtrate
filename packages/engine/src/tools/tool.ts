@@ -1,5 +1,6 @@
 import type { RequestAnswer } from "@clawtrate/agents";
 import type { z } from "zod";
+import type { AgentWork } from "../agents/setup.ts";
 import { readBotBytes } from "../bots/index.ts";
 import type { EngineRecord } from "../record.ts";
 import type { CommitResult, Message, Payload, StoredEvent } from "../types.ts";
@@ -15,6 +16,11 @@ export interface ToolContext {
    */
   readonly turnId?: string;
   readonly record: EngineRecord;
+  /**
+   * The agents' programs on this computer, as Settings › Subscriptions reaches them: their looks,
+   * sign-ins and the models they listed. Absent where the engine looks at none.
+   */
+  readonly programs?: ToolPrograms;
   /** Where the bots' folders are. */
   readonly botsRoot: string;
   /**
@@ -55,6 +61,9 @@ export interface ToolContext {
     replies?: Map<string, Message>;
   };
 }
+
+/** What the tools use of the agents' programs: the same looks and sign-ins the app's calls run. */
+export type ToolPrograms = Pick<AgentWork, "list" | "signInOf" | "subscribe" | "callers">;
 
 /** One turn starts at most this many tasks, with `start_task` and `message_bot` together. */
 export const MAX_TASKS_PER_TURN = 5;

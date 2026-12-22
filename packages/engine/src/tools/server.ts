@@ -51,7 +51,14 @@ import { renameBot } from "./rename-bot.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
 import { startBrief } from "./start-brief.ts";
 import { startTask } from "./start-task.ts";
-import { ToolRefusal, type Tool, type ToolContext, type ToolResult } from "./tool.ts";
+import { SETTINGS_TOOLS } from "./subscriptions.ts";
+import {
+  ToolRefusal,
+  type Tool,
+  type ToolContext,
+  type ToolPrograms,
+  type ToolResult,
+} from "./tool.ts";
 
 export const MCP_PATH = "/mcp";
 /** What may leave a stored file that nothing holds. */
@@ -81,6 +88,7 @@ export const TOOLS: readonly Tool[] = [
   rememberTool,
   forgetTool,
   replaceMemoryTool,
+  ...SETTINGS_TOOLS,
 ];
 
 export interface ToolEndpointOptions {
@@ -89,6 +97,8 @@ export interface ToolEndpointOptions {
   /** Present only while Google sign-in is configured: the tools that use a granted account. */
   google?: GoogleUse;
   record: EngineRecord;
+  /** The agents' programs, for the tools of Settings › Subscriptions; absent where none are looked at. */
+  programs?: ToolPrograms;
   botsRoot: string;
   /** The engine's own folder: handed-over files are stored under `files` in it. */
   home: string;
@@ -272,6 +282,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     botId: grant.botId,
     taskId: grant.taskId,
     record,
+    ...(options.programs === undefined ? {} : { programs: options.programs }),
     botsRoot,
     ...(grant.elsewhere && { elsewhere: true }),
     profile: join(options.home, PROFILE_FOLDER),

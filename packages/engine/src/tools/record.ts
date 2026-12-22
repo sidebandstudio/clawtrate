@@ -18,7 +18,8 @@ import {
   whyNotRunnable,
 } from "../turns/commands.ts";
 import type { Decider, NewEvent, Payload, Projector, Reader, StateView, Turn } from "../types.ts";
-import { MAX_MESSAGE_FILES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
+import { AGENT_NAMES, MAX_MESSAGE_FILES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
+import { nameInLine } from "../bots/make.ts";
 import { shownName } from "../bots/index.ts";
 import { isClosedTo } from "../bots/bot.ts";
 import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
@@ -217,6 +218,53 @@ const CHAIN_FULL =
 const NONE = { events: [], effects: [] };
 
 export const TOOL_DECIDERS: Record<string, Decider> = {
+  /**
+   * A bot's own sign-in of a subscription (`signed-in`) or read of its models (`models`), once the
+   * look after found it signed in: a line in the task, with `models`, the count the tool's own
+   * reply gives. Nothing else changes.
+   */
+  "subscription.checked"(state, { payload }, newId) {
+    const { taskId, subscriptionId, check, models } = payload;
+    const task = typeof taskId === "string" ? state.task(taskId) : undefined;
+    const found =
+      typeof subscriptionId === "string" ? state.subscription(subscriptionId) : undefined;
+    if (
+      task === undefined ||
+      found === undefined ||
+      (check !== "signed-in" && check !== "models") ||
+      typeof models !== "number" ||
+      !Number.isSafeInteger(models) ||
+      models < 0
+    )
+      return { events: [], effects: [] };
+    const line = {
+      kind: "subscription-checked",
+      check,
+      agent: found.agent,
+      subscription: found.isDefault ? null : nameInLine(found.name),
+      models,
+    };
+    const named = `${AGENT_NAMES[found.agent]}${found.isDefault ? "" : ` (${found.name})`}`;
+    const text =
+      check === "signed-in" ? `${named} is signed in.` : `${named}'s models were read again.`;
+    return {
+      events: [
+        {
+          kind: "message.sent",
+          taskId: task.id,
+          payload: {
+            messageId: newId(),
+            role: "system",
+            text,
+            status: "whole",
+            ordinal: (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1,
+            line,
+          },
+        },
+      ],
+      effects: [],
+    };
+  },
   // A person can answer before an installation or a final Mac check fails.
   // Use the recorded choice to grant access and confirm that same card atomically.
   "computer.confirm"(state, { payload }) {

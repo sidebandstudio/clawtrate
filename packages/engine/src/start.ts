@@ -623,8 +623,19 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // error, never thrown from the record's listener or an upload's end.
     const files = createFileStore(folder, { log: log ?? fileNotRemovedToStderr });
     accounts = googleAccounts(record, options.google);
+    const { setUp } = options;
+    // Before the tools: a bot's Subscriptions tools reach the programs as the app's calls do.
+    programs = createAgentWork({
+      record,
+      agents,
+      env: { ...env },
+      cwd: folder,
+      clock,
+      ...(setUp === undefined ? {} : { setUp }),
+    });
     tools = createToolEndpoint({
       record,
+      programs,
       botsRoot,
       home: folder,
       files,
@@ -644,7 +655,6 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       home: folder,
       clock,
     });
-    const { setUp } = options;
     const machines =
       options.remoteTurns === true &&
       createMachineHub({
@@ -658,14 +668,6 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
             )
             .map(({ id, name }) => ({ id, name })),
       });
-    programs = createAgentWork({
-      record,
-      agents,
-      env: { ...env },
-      cwd: folder,
-      clock,
-      ...(setUp === undefined ? {} : { setUp }),
-    });
     const kept = suggested === undefined ? record.rememberedPort() : undefined;
     const { fixedPort } = options;
     const port = suggested ?? kept ?? fixedPort?.fallback;

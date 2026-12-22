@@ -102,6 +102,8 @@ const FILE_TESTS = new Map([
   ["e2e-packaged/real-update/summary.ts", ["test/real-update-verdict.test.ts"]],
   ["playwright.packaged.config.ts", ["test/packaged-overlay-diagnostics.test.ts"]],
   ["visual/fixture.ts", ["test/visual-pictures.test.ts"]],
+  ["test/settings-parity.json", ["test/settings-parity.test.ts"]],
+  ["packages/core/src/bridge.ts", ["test/settings-parity.test.ts"]],
   [
     "packages/ui/src/styles/tokens.css",
     [
@@ -175,6 +177,8 @@ function sharedReaders(file: string): string[] {
   if (doc) return [doc];
   if (file.startsWith("packages/ui/src/") && file.endsWith(".css"))
     return ["packages/ui/test/colour-literals.test.ts"];
+  // The parity check reads the screens' code for the commands they send.
+  if (/^packages\/ui\/src\/.+\.tsx?$/.test(file)) return ["test/settings-parity.test.ts"];
   if (/^playwright\.(engine|packaged|updates|visual)\.config\.ts$/.test(file))
     return file === "playwright.visual.config.ts"
       ? ["test/playwright-configs.test.ts", "test/visual-light.test.ts"]

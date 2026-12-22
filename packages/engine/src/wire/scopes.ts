@@ -34,6 +34,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.duplicate": "manage",
   "bot.rename": "manage",
   "bot.rename.undo": "manage",
+  "bot.runs-on.undo": "manage",
   "bot.make.undo": "manage",
   "bot.update": "manage",
   "bot.picture": "manage",

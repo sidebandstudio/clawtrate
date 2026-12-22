@@ -259,6 +259,7 @@ import type {
   EngineUpdateState,
   EngineLine,
   ProposalReceipt,
+  RunsOnSide,
   MissedRun,
   MessageReaction,
   PairingRequest,
@@ -955,6 +956,20 @@ const BRIEF_ID = id(MAX_BRIEF_ID_CHARS);
 const PROPOSED_DAYS = list(7, scalar(1));
 const PROPOSED_TIME = text(7);
 const PROPOSED_ZONE = text(MAX_TIME_ZONE_CHARS + 2);
+// The engine cuts each of the four names in its lines about what a bot runs on to 80 characters
+// (`nameInLine`): the bot's, a named subscription's on either kind of line, and a model's. It takes
+// an effort of at most 100 (`checkSetting`). Bounds count JSON characters, so each has room for its
+// two quotes and an escape at every character: what the engine kept whole stays whole here.
+const LINE_NAME = text(80 * 2 + 2);
+const LINE_EFFORT = text(100 * 2 + 2);
+const runsOnSide = object<RunsOnSide>()({
+  agent: ENUM,
+  subscriptionId: ID,
+  subscription: LINE_NAME,
+  modelId: NAME,
+  model: LINE_NAME,
+  effort: LINE_EFFORT,
+});
 // The engine cuts a line's name to 100 characters and its path to 200.
 const engineLine = union<EngineLine, "kind">("kind")({
   "fresh-start": object<Extract<EngineLine, { kind: "fresh-start" }>>()({
@@ -1026,6 +1041,22 @@ const engineLine = union<EngineLine, "kind">("kind")({
       time: PROPOSED_TIME,
       timeZone: PROPOSED_ZONE,
     }),
+  }),
+  "runs-on-changed": object<Extract<EngineLine, { kind: "runs-on-changed" }>>()({
+    kind: ENUM,
+    botId: ID,
+    changeId: ID,
+    bot: LINE_NAME,
+    from: runsOnSide,
+    to: runsOnSide,
+    undone: FLAG,
+  }),
+  "subscription-checked": object<Extract<EngineLine, { kind: "subscription-checked" }>>()({
+    kind: ENUM,
+    check: ENUM,
+    agent: ENUM,
+    subscription: LINE_NAME,
+    models: NUMBER,
   }),
 });
 const briefSource = union<BriefSource, "kind">("kind")({

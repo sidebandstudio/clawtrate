@@ -173,9 +173,12 @@ export function TaskModel({
   useEffect(() => {
     scopeNow.current = scope;
   }, [scope]);
-  const readKey = scope;
+  // The catalog is the bot's agent's and subscription's as well: a move of the bot reads it again.
+  const runsOn = accounts.bindings.find((each) => each.botId === bot.id);
+  const readKey = JSON.stringify([scope, runsOn?.provider ?? null, runsOn?.account ?? null]);
   const models = held?.key === readKey ? held.answer : { status: "loading" as const };
-  // Only the newest read's answer is taken, and none after the task or connection changed.
+  // Only the newest read's answer is taken, and none after the task, connection or bot's
+  // subscription changed.
   const reads = useRef(0);
   useEffect(() => {
     if (!visible || !interactive || read === null) return;

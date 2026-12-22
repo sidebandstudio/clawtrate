@@ -1,5 +1,6 @@
 // Undo on a line the engine wrote in a task: a bot a bot made, removed (`bot.make.undo`), a bot's
-// own rename, put back (`bot.rename.undo`), and a skill it learned, archived (`bot.skill.undo`).
+// own rename, put back (`bot.rename.undo`), a skill it learned, archived (`bot.skill.undo`), and
+// what a bot runs on, put back (`bot.runs-on.undo`).
 // The first two resolve once their line says it is undone, or once the work failed, when the line
 // keeps its Undo; a skill's resolves once the engine has archived it. A refusal is the engine's,
 // in its words.
@@ -84,5 +85,12 @@ export const LINE_COMMANDS = {
     heldTo(client, command.stamp);
     const { botId, changeId } = command;
     await client.call("bot.skill.undo", { botId, changeId });
+  },
+  // One write in the engine: what the bot runs on is the record's from that commit, and its line
+  // says it is undone in the same one.
+  async undoRunsOn(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, changeId } = command;
+    await client.command("bot.runs-on.undo", { botId, changeId });
   },
 } satisfies Handlers;

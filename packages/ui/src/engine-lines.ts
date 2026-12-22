@@ -1,7 +1,8 @@
 // The words of a line the engine wrote in a task (`engineLine`), for any screen: plain text, no
 // React and no DOM, so the phone takes them too. A path is given apart, for the code face.
-import type { EngineLine } from "@clawtrate/core";
+import type { EngineLine, RunsOnSide } from "@clawtrate/core";
 import { blockedWords } from "./bots/rule-words.ts";
+import { ENGINE_AGENT_NAMES } from "./bots/words.ts";
 
 /** A line's words: `path`, when it has one, goes between `before` and `after`. */
 export type EngineLineWords = { before: string; path: string | null; after: string };
@@ -46,15 +47,71 @@ export function skillLineWords(
   return made ? `Learned a skill: ${line.name}` : `Updated the skill ${line.name}`;
 }
 
+/** An agent's subscription as a line names it: "Codex" for its own, "Codex (Work)" for a named one. */
+const subscriptionWords = (agent: string, subscription: string | null) => {
+  const name = ENGINE_AGENT_NAMES[agent] ?? agent;
+  return subscription === null ? name : `${name} (${subscription})`;
+};
+
+/** What a bot runs on, as its line says it: "Opus 4.6 on Claude Code". */
+export function runsOnWords(side: RunsOnSide): string {
+  const where = subscriptionWords(side.agent, side.subscription);
+  return side.model === null ? `${where}, its own choice of model` : `${side.model} on ${where}`;
+}
+
+/** What a bot goes back to, as Undo says it: "Codex", or "GPT-5 on Codex" where a model was chosen. */
+function backToWords(side: RunsOnSide): string {
+  const where = subscriptionWords(side.agent, side.subscription);
+  return side.model === null ? where : `${side.model} on ${where}`;
+}
+
 /**
- * What a line says; `bot` is the task's bot's name. `working` is a line's own action under way
- * (Undo, on a bot's made line or its own rename). A line with an action gets only its words;
- * its buttons and what became of them are the screen's. Null for a kind this build doesn't know.
+ * A bot's move to another agent, subscription or model, the same on every screen: what the task's
+ * bot `bot` did, what Undo is doing, or what it did once the record says so. Whether it moved
+ * itself goes by the bots' ids, so a rename since changes nothing of it.
+ */
+export function runsOnLineWords(
+  line: Extract<EngineLine, { kind: "runs-on-changed" }>,
+  bot: { id: string; name: string },
+  working = false,
+): string {
+  const itself = line.botId === bot.id;
+  if (line.undone)
+    return itself
+      ? `${bot.name} moved back to ${backToWords(line.from)}.`
+      : `${bot.name} moved ${line.bot} back to ${backToWords(line.from)}.`;
+  if (working) return `Putting back ${backToWords(line.from)}…`;
+  return `${bot.name} moved ${itself ? "itself" : line.bot} to ${runsOnWords(line.to)}.`;
+}
+
+/** A line's Undo, whole: "Undo: back to Codex", or "Undo: back to GPT-5 on Codex". */
+export const runsOnUndoWords = (line: Extract<EngineLine, { kind: "runs-on-changed" }>) =>
+  `Undo: back to ${backToWords(line.from)}`;
+
+/** A subscription a bot signed in, or whose models it read again, as its line says it. */
+export function subscriptionLineWords(
+  line: Extract<EngineLine, { kind: "subscription-checked" }>,
+  bot: string,
+): string {
+  const where = subscriptionWords(line.agent, line.subscription);
+  const models = `${line.models} ${line.models === 1 ? "model" : "models"}`;
+  return line.check === "signed-in"
+    ? `${bot} added ${where}: signed in, ${models} listed.`
+    : `${bot} read the models for ${where} again: ${models} listed.`;
+}
+
+/**
+ * What a line says; `bot` is the task's bot's name, and `botId` its id, which a bot's move needs
+ * to say whom it moved (without it, that line has no words here). `working` is a line's own action
+ * under way (Undo, on a bot's made line or its own rename). A line with an action gets only its
+ * words; its buttons and what became of them are the screen's. Null for a kind this build doesn't
+ * know.
  */
 export function engineLineWords(
   line: EngineLine,
   bot: string,
   working = false,
+  botId?: string,
 ): EngineLineWords | null {
   switch (line.kind) {
     case "fresh-start":
@@ -100,6 +157,12 @@ export function engineLineWords(
       );
     case "skill-learned":
       return plain(skillLineWords(line, working));
+    case "runs-on-changed":
+      return botId === undefined
+        ? null
+        : plain(runsOnLineWords(line, { id: botId, name: bot }, working));
+    case "subscription-checked":
+      return plain(subscriptionLineWords(line, bot));
     default:
       return null;
   }

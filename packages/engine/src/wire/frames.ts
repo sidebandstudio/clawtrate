@@ -592,6 +592,34 @@ export type TaskLine =
       undone: boolean;
     }
   /**
+   * `runs-on-changed`: the task's bot moved the bot `botId` (itself or another, named `bot` then,
+   * one line) from what it ran on (`from`) to `to`, with its `set_bot_model` tool, in the one
+   * `bot.update` the bot's settings send. `bot.runs-on.undo` naming `changeId` puts `from` back
+   * while the bot still runs on `to`; `undone` once it has.
+   */
+  | {
+      kind: "runs-on-changed";
+      botId: string;
+      changeId: string;
+      bot: string;
+      from: RunsOnLine;
+      to: RunsOnLine;
+      undone: boolean;
+    }
+  /**
+   * `subscription-checked`: the task's bot signed in the agent `agent`'s subscription (`signed-in`,
+   * which no tool writes yet) or read its models again (`models`, with `refresh_models`), and the
+   * look after found it signed in and listing `models` models, the count the tool's answer gave.
+   * `subscription` is a named one's name, one line; null for the agent's own. Nothing to undo.
+   */
+  | {
+      kind: "subscription-checked";
+      check: "signed-in" | "models";
+      agent: BotAgent;
+      subscription: string | null;
+      models: number;
+    }
+  /**
    * `skill-left`: the engine left something in a place of the bot's skills as it was. `reason` is
    * `in-the-way` for something that is not the link the engine makes, at a name it makes one or at
    * another case or form of that name, and `place` for a place (`.claude/skills` or
@@ -687,6 +715,20 @@ export type TaskLine =
         timeZone: string;
       } | null;
     };
+
+/**
+ * What a bot ran on, or runs on, as a `runs-on-changed` line keeps it: the agent, the subscription
+ * (its id, and a named one's name, one line; null for the agent's own), the model (its id, and its
+ * name as the list had it then, one line; both null for the agent's own choice) and the effort.
+ */
+export interface RunsOnLine {
+  agent: BotAgent;
+  subscriptionId: string;
+  subscription: string | null;
+  modelId: string | null;
+  model: string | null;
+  effort: string | null;
+}
 
 /** The most characters of a skill's name a `skill-left` line shows; its path, twice that. */
 export const LINE_SKILL_CHARS = 100;

@@ -1,11 +1,13 @@
 // A line the engine wrote in a task (`engineLine`), drawn in place from its fields: a quiet
 // centred line that wraps, a path in the code face, a name in quotes, neither a link.
-// A bot's own lines (one it made, its own rename) are notes with their buttons (`MadeLine`,
-// `OwnRenameLine`); a skill it learned is a tool row with Undo (`SkillLine`); a brief it proposed is
-// a card to turn on (`BriefProposal`).
+// A bot's own lines (one it made, its own rename, a change it made to Settings) are notes with
+// their buttons (`MadeLine`, `OwnRenameLine`, `RunsOnLine`, `SubscriptionLine`); a skill it
+// learned is a tool row with Undo (`SkillLine`); a brief it proposed is a card to turn on
+// (`BriefProposal`).
 import type { EngineLine as Line, MissedRun } from "@clawtrate/core";
 import { OwnRenameLine } from "./bots/NameLine.tsx";
 import { MadeLine } from "./bots/NewBotLine.tsx";
+import { RunsOnLine, SubscriptionLine } from "./bots/SettingLine.tsx";
 import { SkillLine } from "./bots/SkillLine.tsx";
 import { BriefProposal } from "./brief/Proposal.tsx";
 import { useCardEnv, useMinuteClock } from "./cards/context.tsx";
@@ -25,14 +27,20 @@ export function MissedRunLine({ line }: { line: MissedRun }) {
   );
 }
 
-/** `messageId`: the message the line is in, which a press on a proposal's card names. */
+/**
+ * `bot` is the task's bot's name, and `botId` its id, which a bot's move needs to say whom it
+ * moved: without it, that line draws nothing. `messageId`: the message the line is in, which a
+ * press on a proposal's card names.
+ */
 export function EngineLine({
   line,
   bot,
+  botId,
   messageId,
 }: {
   line: Line;
   bot: string;
+  botId?: string;
   messageId?: string | undefined;
 }) {
   if (line.kind === "bot-made") return <MadeLine line={line} maker={bot} />;
@@ -40,6 +48,9 @@ export function EngineLine({
   if (line.kind === "skill-learned") return <SkillLine line={line} />;
   if (line.kind === "brief-proposed")
     return <BriefProposal line={line} bot={bot} messageId={messageId} />;
+  if (line.kind === "runs-on-changed")
+    return botId === undefined ? null : <RunsOnLine line={line} bot={{ id: botId, name: bot }} />;
+  if (line.kind === "subscription-checked") return <SubscriptionLine line={line} bot={bot} />;
   // Where a conversation brought over ends: not a message, so it has no actions of its own.
   if (line.kind === "fresh-start") {
     const words = freshStartWords(line.product, line.at, bot);

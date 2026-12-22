@@ -223,6 +223,39 @@ describe("a record's title as a tool row shows it", () => {
   });
 });
 
+it("#4093: a line about what a bot runs on keeps its 80-character names and its 100-character effort whole", () => {
+  for (const each of ["B", '"', "\\", "👍"]) {
+    const name = each.repeat(80);
+    const effort = (each === "👍" ? "e" : each).repeat(100);
+    const side = {
+      agent: "codex",
+      subscriptionId: "work",
+      subscription: name,
+      modelId: "gpt",
+      model: name,
+      effort,
+    };
+    const engineLine = {
+      kind: "runs-on-changed",
+      botId: "ada",
+      changeId: "change",
+      bot: name,
+      from: side,
+      to: side,
+      undone: false,
+    };
+    const checked = {
+      kind: "subscription-checked",
+      check: "models",
+      agent: "codex",
+      subscription: name,
+      models: 1,
+    };
+    const kept = enforce(TRANSCRIPT, { items: [{ engineLine }, { engineLine: checked }] });
+    expect(kept.items.map((item) => item.engineLine)).toEqual([engineLine, checked]);
+  }
+});
+
 it("#3612: retaining a missed run keeps an 80-character name with multi-code-point emoji", () => {
   const name = "👍🏽".repeat(80);
   const missedRun = {

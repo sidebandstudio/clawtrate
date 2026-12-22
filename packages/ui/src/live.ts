@@ -149,6 +149,15 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ["start_brief", ["gather your brief", "Gathering your brief", "Gathered your brief"]],
   ["publish_brief", ["write your brief", "Writing your brief", "Wrote your brief"]],
   ["propose_brief", ["propose a brief", "Proposing a brief", "Proposed a brief"]],
+  [
+    "list_subscriptions",
+    ["list the subscriptions", "Listing the subscriptions", "Listed the subscriptions"],
+  ],
+  ["set_bot_model", ["change a bot's model", "Changing a bot's model", "Changed a bot's model"]],
+  [
+    "refresh_models",
+    ["read the models again", "Reading the models again", "Read the models again"],
+  ],
 ]);
 const OTHER_TOOL: ToolWords = ["use a tool", "Using a tool", "Used a tool"];
 

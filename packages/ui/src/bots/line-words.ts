@@ -76,14 +76,14 @@ export function renameLineShows(
   };
 }
 
-type Learned = Extract<EngineLine, { kind: "skill-learned" }>;
+type Undoable = Extract<EngineLine, { kind: "skill-learned" | "runs-on-changed" }>;
 
 /**
- * What a learned skill's row shows. `pressed` is this view's Undo of this line (its `changeId`'s),
- * or null; `canChange` `canChangeBots`. Undo goes while it runs and once the record says it is
- * undone; a refusal is said after the row, and Undo goes.
+ * What a learned skill's row, or a bot's move to another model, shows. `pressed` is this view's
+ * Undo of this line (its `changeId`'s), or null; `canChange` `canChangeBots`. Undo goes while it
+ * runs and once the record says it is undone; a refusal is said after the row, and Undo goes.
  */
-export function skillLineShows(line: Learned, pressed: LineUndo | null, canChange: boolean) {
+export function skillLineShows(line: Undoable, pressed: LineUndo | null, canChange: boolean) {
   const undoing = !line.undone && pressed !== null && pressed.refused === null;
   const refused = line.undone ? null : (pressed?.refused ?? null);
   return { undoing, refused, undo: canChange && !line.undone && !undoing && refused === null };

@@ -1148,6 +1148,94 @@ describe.each(ROWS)(
   },
 );
 
+// A bot's own change to what it runs on, its Undo, and its check of a subscription are line kinds
+// no released app draws: each leaves them out, in a snapshot and live, and draws the rest as before.
+describe.each(ROWS)(
+  "$tag, given a bot's lines about its model and a subscription",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4093: leaves the lines out in a snapshot and live, throws nothing on an Undo, and draws the rest as before", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const record = e.record();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      let calls = 0;
+      /** A command as the bot's tools commit it. */
+      const fromTool = (kind: string, payload: Record<string, unknown>) => {
+        const { receipt, events } = record.commit({
+          id: `${REPORT_ID_PREFIX}older-${++calls}`,
+          kind,
+          payload,
+          at: 5000 + calls,
+        });
+        expect(receipt.status, `${kind}: ${receipt.error}`).toBe("accepted");
+        return events;
+      };
+      const moved = (model: string) =>
+        fromTool("bot.update", { botId: "ada", model, effort: null, by: "bot", taskId });
+      /** A turn the person asked for, begun and finished. */
+      const asked = (text: string) => {
+        e.ok("message.send", { taskId, text });
+        const { id } = e.turns(taskId).at(-1)!;
+        e.ok("turn.begin", { turnId: id, subscriptionId: "codex" });
+        e.ok("turn.end", { turnId: id, status: "finished" });
+      };
+      const kinds = new Set(["runs-on-changed", "subscription-checked"]);
+      /** The task's messages as the engine holds them: the new lines, and every other. */
+      const held = () => {
+        const messages = record.snapshot(taskId).messages;
+        const line = (each: (typeof messages)[number]) => kinds.has(String(each.line?.kind));
+        return {
+          lines: messages.filter(line).map((each) => each.id),
+          rest: messages.filter((each) => !line(each)).map((each) => each.id),
+        };
+      };
+      asked("Use the bigger model");
+      moved("gpt-big");
+      fromTool("subscription.checked", {
+        taskId,
+        subscriptionId: "codex",
+        check: "models",
+        models: 1,
+      });
+      expect(held().lines).toHaveLength(2);
+
+      const { port } = await serve(record);
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const kept = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(kept.history).toEqual(held().rest);
+
+      // Live: another change, its Undo marking the line, and another check.
+      asked("Try the small one");
+      const changed = moved("gpt-small").find((each) => each.kind === "message.sent");
+      const line = (changed?.payload as { line?: { changeId?: string } } | undefined)?.line;
+      e.ok("bot.runs-on.undo", { botId: "ada", changeId: String(line?.changeId) });
+      // The Undo's own effect: the line it names is marked undone in the record.
+      const undone = record
+        .snapshot(taskId)
+        .messages.find(
+          (each) => each.line?.kind === "runs-on-changed" && each.line.changeId === line?.changeId,
+        )?.line;
+      expect(undone).toMatchObject({ undone: true });
+      fromTool("subscription.checked", {
+        taskId,
+        subscriptionId: "codex",
+        check: "signed-in",
+        models: 0,
+      });
+      expect(held().lines).toHaveLength(4);
+      // A message after the Undo and the check: drawn only once the app took both before it.
+      asked("And after that");
+      const live = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(live.history).toEqual(held().rest);
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
 // A document a bot sends in several formats is recorded on each format's file (`document`). An app
 // from before reads none of it: each format is a file of its own, in a snapshot and live.
 describe.each(ROWS)(

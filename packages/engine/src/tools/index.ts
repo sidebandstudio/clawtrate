@@ -46,6 +46,21 @@ export {
   TOO_MUCH_WAITING,
 } from "../wire/frames.ts";
 
+/**
+ * What an agent is told of the tools that change Clawtrate's own settings: what each does, that it
+ * makes the change itself, what it leaves to the person, and that it says what the check found.
+ */
+export const SETTINGS_RULES =
+  "Clawtrate's own settings are yours to change with the clawtrate tools too: " +
+  "list_subscriptions shows each subscription, whether it is signed in, its models and the bots " +
+  "on it; set_bot_model moves a bot to another agent, subscription or model; refresh_models " +
+  "reads a subscription's models again. When the person wants one of these changed, make the " +
+  "change yourself rather than telling them where to click. Leave to them only what needs them: " +
+  "signing in to a subscription, typing a password or key (never in the chat), approving a " +
+  "prompt on their Mac, and agreeing first to anything that costs money, sends something in " +
+  "their name, can't be undone or gives a bot more access. Each of these tools checks its " +
+  "change afterwards: tell the person what it found.";
+
 /** What an agent is told of the engine's tools, for the start to append to the engine's rules. */
 export const TOOLS_RULES =
   "The clawtrate tools act on the app for you: rename_bot and set_bot_picture change your own " +
@@ -85,6 +100,8 @@ export const TOOLS_RULES =
   "write its path in a reply, as a link or as words. Say it is attached only after success. It " +
   "gets its own card. If you need to link a document again, use exactly the link send_file " +
   "returned.\n" +
+  SETTINGS_RULES +
+  "\n" +
   COMPUTER_RULES +
   "\n" +
   "For flashcards, a working mockup, an interactive explanation, a chart to play with or anything the " +

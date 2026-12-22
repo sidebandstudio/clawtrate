@@ -1143,6 +1143,11 @@ export type BridgeCommand =
    * text archived. Refused once the skill changed again.
    */
   | { type: "undoLearnedSkill"; botId: string; changeId: string; stamp: GatewayStamp }
+  /**
+   * On the engine: put back what a bot ran on before another bot's Clawtrate tool moved it, its
+   * `runs-on-changed` line's `changeId`. Refused once the bot runs on something else again.
+   */
+  | { type: "undoRunsOn"; botId: string; changeId: string; stamp: GatewayStamp }
   /** On the engine: the bot's own skills, from its folder, and its agent's, as last reported. */
   | { type: "listBotSkills"; botId: string }
   /** On the engine: one of the bot's own skills, its description and instructions apart. */
@@ -1760,6 +1765,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readMemoryChange: MemoryChange;
   undoMemoryChange: void;
   undoLearnedSkill: void;
+  undoRunsOn: void;
   listBotSkills: BotSkills;
   readBotSkill: BotSkillRead;
   addBotSkill: void;
@@ -3647,6 +3653,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "undoLearnedSkill":
       return {
         type: "undoLearnedSkill",
+        botId: botId(command.botId),
+        changeId: id(command.changeId, "change"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "undoRunsOn":
+      return {
+        type: "undoRunsOn",
         botId: botId(command.botId),
         changeId: id(command.changeId, "change"),
         stamp: gatewayStampOf(command.stamp),

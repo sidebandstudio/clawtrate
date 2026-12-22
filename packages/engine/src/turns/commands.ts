@@ -1194,6 +1194,9 @@ export const needsSubscription = (bot: Pick<BotRow, "worksOn" | "subscriptionCho
 export const noSubscriptionLine = (name: string): string =>
   `${name} needs a subscription chosen here before it can work.`;
 
+/** Whether a turn on `agent` runs with no model chosen, as `whyNotRunnable` checks it. */
+export const runsWithoutModel = (agent: BotAgent): boolean => !CHOICE_REQUIRED[agent];
+
 /**
  * Why a task's bot can't run a turn now, or undefined when it can: its agent isn't one this engine
  * offers (a record a newer build wrote), it came here from a machine with no subscription chosen
@@ -1208,7 +1211,7 @@ export function whyNotRunnable(
   if (bot === undefined) return undefined;
   if (!isOffered(bot.agent)) return NOT_OFFERED_LINE;
   if (needsSubscription(bot)) return noSubscriptionLine(bot.name);
-  if (!CHOICE_REQUIRED[bot.agent] || task.model !== null) return undefined;
+  if (runsWithoutModel(bot.agent) || task.model !== null) return undefined;
   const chosen = bot.model !== null && bot.modelSubscription === bot.subscription;
   return chosen ? undefined : CHOICE_NEEDED_LINE;
 }
