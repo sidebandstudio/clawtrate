@@ -9,7 +9,7 @@ import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { googleServer } from "../../engine/test/google-server.ts";
 import { connectionsOf } from "../src/fold/connections.ts";
 import { NotAvailable, RETRY_FIRST_MS } from "../src/index.ts";
-import { bot, engine, peer, until } from "./engine.ts";
+import { bot, connected, engine, peer, until } from "./engine.ts";
 
 const account = (more: Partial<ShellConnection> = {}): ShellConnection => ({
   id: "desk",
@@ -269,6 +269,7 @@ describe("the owner's choices on an account", () => {
     onTestFinished(remote.close);
     const e = await engine([], { google: { ...remote.google, groups: ["mail", "calendar"] } });
     const me = await peer(e.address);
+    await connected(me.client);
     const sign = () =>
       signInGoogle(
         me.client,
@@ -299,6 +300,7 @@ describe("the owner's choices on an account", () => {
     onTestFinished(remote.close);
     const e = await engine([], { google: { ...remote.google, groups: ["mail", "calendar"] } });
     const me = await peer(e.address);
+    await connected(me.client);
     remote.fake.address = "desk@example.com";
     // The engine answers the finish, and the connection drops before the app reads the answer.
     me.hold.when = (frame) =>
