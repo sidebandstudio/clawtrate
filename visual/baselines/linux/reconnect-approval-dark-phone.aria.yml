@@ -78,13 +78,15 @@
     - group "You":
       - paragraph: Can you check the backup log from last night too?
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - region "Otto wants to run a command. Needs approval.":
       - heading "Otto wants to run a command" [level=2]
       - group: Details
       - button "Allow" [disabled]
       - button "Don't allow" [disabled]
-    - 'group "Otto, blocked: Reconnecting. Last seen waiting for an answer."': Reconnecting. Last seen waiting for an answer · 1 action
+    - 'group "Otto, blocked: Reconnecting. Last seen waiting for you."': Reconnecting. Last seen waiting for you · 1 action
     - status
   - status: Can't reach this bot's computer right now.
   - text: Otto wants to run a command
