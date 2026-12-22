@@ -1,0 +1,45 @@
+// Row icons Advanced needs that the app's set (icons.tsx) doesn't have, drawn the same
+// way: a 16px grid and a 1.6px round stroke.
+
+import type { SVGProps } from "react";
+
+type IconProps = SVGProps<SVGSVGElement>;
+
+function Icon({ children, className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      className={className ? `icon ${className}` : "icon"}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      {children}
+    </svg>
+  );
+}
+
+export const BrainIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M8 3.75v9" />
+    <path d="M8 3.75a2 2 0 0 0-3.5-.5A2 2 0 0 0 3 6.5a2.1 2.1 0 0 0 .5 3.75A2.25 2.25 0 0 0 8 12.75" />
+    <path d="M8 3.75a2 2 0 0 1 3.5-.5A2 2 0 0 1 13 6.5a2.1 2.1 0 0 1-.5 3.75A2.25 2.25 0 0 1 8 12.75" />
+  </Icon>
+);
+
+export const CommandIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M6 6V3.8A2.2 2.2 0 1 0 3.8 6h8.4A2.2 2.2 0 1 0 10 3.8v8.4a2.2 2.2 0 1 0 2.2-2.2H3.8A2.2 2.2 0 1 0 6 12.2Z" />
+  </Icon>
+);
+
+export const BookIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M8 4.5C6.5 3.3 4.5 3 2 3.25v9c2.5-.25 4.5.05 6 1.25 1.5-1.2 3.5-1.5 6-1.25v-9C11.5 3 9.5 3.3 8 4.5Z" />
+    <path d="M8 4.5v9" />
+  </Icon>
+);

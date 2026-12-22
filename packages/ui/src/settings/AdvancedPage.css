@@ -1,0 +1,11 @@
+/* Settings › Advanced. An opened "i" sits inside the card, under its row. */
+.sp-page .sp-card > .info-tip-card {
+  margin: 0 22px 14px;
+  border-top: 0;
+}
+
+@media (max-width: 687px) {
+  .sp-page .sp-card > .info-tip-card {
+    margin-inline: 16px;
+  }
+}

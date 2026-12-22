@@ -313,30 +313,29 @@ test.describe("settings sections, how they move and where they open", () => {
     ]);
     await expect(body.getByRole("switch", { name: /^Show (thinking|commands)$/ })).toHaveCount(0);
 
-    // Advanced: one card, the two switches, then Credits and licenses, as its last row.
+    // Advanced: the two switches in Inside a run, then Credits and licenses in About Clawtrate
+    // (#4658).
     await settings.getByRole("button", { name: "Advanced", exact: true }).click();
     await expect(heading(page)).toHaveText("Advanced");
     await expect(body.locator('.button[data-variant="primary"]')).toHaveCount(0);
-    const advanced = body.locator(".settings-card");
-    await expect(advanced).toHaveCount(1);
+    await expect(body.locator("h4")).toHaveText(["Inside a run", "About Clawtrate"]);
+    const advanced = body.locator(".sp-card");
+    await expect(advanced).toHaveCount(2);
     await expect(body.locator("button, input")).toHaveCount(
       await advanced.locator("button, input").count(),
     );
     await expect(advanced.nth(0).getByRole("switch")).toHaveCount(2);
-    const switchRows = advanced.locator(":scope > div.b-row");
+    const switchRows = advanced.locator(":scope > .sp-row:has(.b-switch)");
     await expect(switchRows).toHaveCount(2);
     const switchLines: Array<[string, string]> = [
       ["Show thinking", "A bot's reasoning, when its model shares it."],
-      [
-        "Show commands",
-        "Each action a bot takes, in the chat. Off, you see only what it says and asks.",
-      ],
+      ["Show commands", "See the commands behind a bot's actions."],
     ];
     for (const [i, [name, line]] of switchLines.entries()) {
       await expect(switchRows.nth(i)).toContainText(name);
-      await expect(switchRows.nth(i).locator("small")).toHaveText(line);
+      await expect(switchRows.nth(i).locator(".sp-line")).toHaveText(line);
     }
-    const credits = advanced.getByTestId("credits-open");
+    const credits = advanced.nth(1).getByTestId("credits-open");
     await expect(credits).toHaveText(/Credits and licenses/);
     expect((await credits.boundingBox())!.y).toBeGreaterThan(
       (await switchRows.nth(1).boundingBox())!.y,

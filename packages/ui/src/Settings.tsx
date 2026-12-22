@@ -36,6 +36,7 @@ import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
 import { AllowedSection } from "./bots/AllowedSection.tsx";
 import { QuietHoursRow } from "./bots/NotificationsRow.tsx";
+import { AdvancedPage } from "./settings/AdvancedPage.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { ALLOWED_LABEL } from "./bots/rule-words.ts";
 import { useLastVerified, useMachineChange } from "./machine-change.ts";
@@ -46,7 +47,6 @@ import {
   UpdatesWithOpenClaw,
 } from "./bots/UpdateOpenClaw.tsx";
 import { machineName } from "./format.ts";
-import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { AppearanceModes, AppearanceSection } from "./appearance/AppearanceSection.tsx";
 import { CloseSettings } from "./settings-close.ts";
 import { PanelBoundary } from "./PanelBoundary.tsx";
@@ -280,38 +280,6 @@ function SwitchRow({
         />
       </div>
       <InfoCard id={`${id}-note`}>{note}</InfoCard>
-    </>
-  );
-}
-
-/** "Show thinking" and "Show commands", both off by default (conversation.md, 7.11). */
-function ShownSwitches({ announce }: { announce: (text: string) => void }) {
-  const [commands, setCommands] = useShowCommands();
-  const [thinking, setThinking] = useShowThinking();
-  return (
-    <>
-      <SwitchRow
-        id="show-thinking"
-        label="Show thinking"
-        line="A bot's reasoning, when its model shares it."
-        note="Shows a bot's reasoning: Thought lines in the conversation, and its thinking while it works."
-        on={thinking}
-        onToggle={() => {
-          setThinking(!thinking);
-          announce(thinking ? "Thinking hidden" : "Thinking shown");
-        }}
-      />
-      <SwitchRow
-        id="show-commands"
-        label="Show commands"
-        line="Each action a bot takes, in the chat. Off, you see only what it says and asks."
-        note="When on, each action shows as a card with its command or call, in the chat and in the Computer tab."
-        on={commands}
-        onToggle={() => {
-          setCommands(!commands);
-          announce(commands ? "Commands hidden" : "Commands shown");
-        }}
-      />
     </>
   );
 }
@@ -856,19 +824,7 @@ export function Settings({
           title: "Advanced",
           back: toNav,
           foot: null,
-          body: (
-            <div className="settings-cards settings-advanced">
-              <div className="facts settings-card">
-                <ShownSwitches announce={announce} />
-                <OpenRow
-                  name={SETTINGS_PAGES.credits[1]}
-                  page="credits"
-                  onOpen={() => openPage("credits")}
-                  testId="credits-open"
-                />
-              </div>
-            </div>
-          ),
+          body: <AdvancedPage announce={announce} onOpenCredits={() => openPage("credits")} />,
         };
     }
   };

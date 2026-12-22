@@ -1,0 +1,39 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Allowed without asking"
+    - button "Computers"
+    - button "Your iPhone"
+    - button "General"
+    - button "Appearance"
+    - button "Updates"
+    - button "Advanced"
+    - paragraph: Clawtrate 0.1.0
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Advanced":
+  - heading "Advanced" [level=3]
+  - group "Inside a run":
+    - heading "Inside a run" [level=4]
+    - text: Show thinking
+    - button "About Show thinking"
+    - text: A bot's reasoning, when its model shares it.
+    - switch "Show thinking"
+    - text: Show commands
+    - button "About Show commands"
+    - text: See the commands behind a bot's actions.
+    - switch "Show commands"
+  - group "About Clawtrate":
+    - heading "About Clawtrate" [level=4]
+    - button "Credits and licenses"
+  - status
+- status
