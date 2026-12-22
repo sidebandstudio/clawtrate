@@ -3,8 +3,11 @@
 //   Calling    the microphone is asked for; once it is on, the engine is asked to start the call.
 //   Listening  each thing the person says, ended by a pause, goes as the task's message, said in
 //              the call (`sendSpoken`).
-//   Working    the bot's turn runs; words heard now are dropped (talking over the bot comes later).
-//   Speaking   each reply the record tags with this call is read aloud, in order.
+//   Working    the bot's turn runs, and the listening is paused.
+//   Speaking   each reply the record tags with this call is read aloud, in order, once its run is
+//              over and the listening has paused. The person can stop the one being read.
+//   Asking     a question or an approval is open: the microphone is let go until it closes. It is
+//              answered on its card, never by voice.
 //   Muted      the microphone is let go at once; the call goes on, and the bot waits.
 //   Hang up    the microphone is let go and the voice stopped at once, before anything is written;
 //              then one `endCall`, with the place a cut reply was heard to (`heard`) first.
@@ -15,8 +18,8 @@ import type {
   ClawtrateBridge,
   SpeechEvent,
   SpeechAccess,
-  SpeechListening,
-  SpeechSource,
+  CallListening,
+  CallSpeechSource,
   TaskCall,
   TranscriptItem,
   VoiceEvent,
@@ -45,7 +48,11 @@ export type CallView =
       callId: string | null;
       /** When the call came on (`now()`), or null while calling. */
       since: number | null;
+      /** The microphone is on. False from its start until it says so. */
+      ready: boolean;
       muted: boolean;
+      /** A question or an approval is open in the task: nothing is listened to until it closes. */
+      asking: boolean;
       /** The latest levels of whoever is talking, oldest first, at most `METER_BARS`. */
       levels: readonly number[];
       /** The person's words still being heard, not yet sent. */
@@ -58,13 +65,19 @@ export type CallView =
 
 export const CALL_OFF: CallView = { phase: "off", line: null };
 
-/** What the chat holds of the call: its record, its replies so far, and whether its bot works. */
+/** What the chat holds of the call: its record, its replies so far, and what its bot is at. */
 export type CallRecord = {
   call: TaskCall | undefined;
   /** The transcript's stored items, including the person's messages. Never include live text. */
   replies: readonly TranscriptItem[];
+  /** The replies among them that were cut short, by their ids: those are never read aloud. */
+  cut?: ReadonlySet<string>;
+  /** The replies whose run goes on, by their ids: until it is over, one can still be a note. */
+  unfinished?: ReadonlySet<string>;
   /** True while the task has a running or queued turn, including one waiting on the person. */
   working: boolean;
+  /** True while a question or an approval is open in the task. */
+  asking?: boolean;
 };
 
 export type CallSession = {
@@ -87,6 +100,7 @@ export type CallSession = {
 type On = Exclude<CallView, { phase: "off" }>;
 
 type Reply = { messageId: string; text: string };
+type Reading = { reply: Reply; playback: VoicePlayback | null };
 type SpokenSend = { messageId?: string; observed?: string };
 type Active = {
   asked: boolean;
@@ -97,6 +111,14 @@ type Active = {
   taken: Set<string>;
   queue: Reply[];
   working: boolean;
+};
+
+type Listening = {
+  handle: CallListening;
+  /** The pause asked for last, and whether nothing more is heard since. Null while it hears. */
+  pause: { quiet: boolean } | null;
+  /** The reply waiting to be read once nothing more is heard. */
+  then?: (() => void) | undefined;
 };
 
 /** Hold reports made inside listen or speak until we have the handle to cancel or stop. */
@@ -126,7 +148,7 @@ export function createCallSession({
   now = Date.now,
 }: {
   key: string;
-  speech: SpeechSource;
+  speech: CallSpeechSource;
   voice: VoiceSource;
   invoke: ClawtrateBridge["invoke"];
   onChange: (view: CallView) => void;
@@ -136,8 +158,8 @@ export function createCallSession({
   let view: CallView = CALL_OFF;
   // Each object is also the token checked by its own reports and command answers.
   let current: Active | null = null;
-  let listening: { handle: SpeechListening } | null = null;
-  let reading: { reply: Reply; playback: VoicePlayback | null } | null = null;
+  let listening: Listening | null = null;
+  let reading: Reading | null = null;
 
   const set = (next: CallView) => {
     view = next;
@@ -153,19 +175,53 @@ export function createCallSession({
     const open = listening;
     listening = null;
     open?.handle.cancel();
+    open?.then?.();
+  };
+
+  /**
+   * Hear only when it is the person's turn. The microphone is let go while muted or while a request
+   * is open, and only paused while the bot works or its reply is read.
+   */
+  const hear = (mine: Active) => {
+    const was = on();
+    if (current !== mine || !was) return;
+    if (was.muted || was.asking) return release();
+    const open = listening;
+    if (was.phase === "calling" || was.phase === "listening") {
+      if (!open) return listen(mine);
+      if (!open.pause) return;
+      open.pause = null;
+      open.handle.resume();
+    } else if (open && !open.pause) {
+      // The phrase being heard is dropped, so its caption goes too.
+      if (was.hearing) change({ hearing: "" });
+      const pause = { quiet: false };
+      open.pause = pause;
+      open.handle.pause(() => {
+        if (listening !== open || open.pause !== pause) return;
+        pause.quiet = true;
+        const then = open.then;
+        delete open.then;
+        then?.();
+      });
+    }
+  };
+
+  /** Writes how much of a reply was heard; false when it was all of it, which needs no write. */
+  const heard = (callId: string, { messageId, text }: Reply, upTo: number) => {
+    if (upTo >= text.length) return false;
+    void invoke({ type: "heard", key, callId, messageId, upTo }).catch(() => {});
+    return true;
   };
 
   /** Invalidate the reading before stop can report. Only a local cut writes a position. */
   const silence = (callId: string | null) => {
     const open = reading;
     reading = null;
-    if (!open?.playback) return false;
-    const upTo = open.playback.stop();
-    if (callId === null || upTo >= open.reply.text.length) return false;
-    void invoke({ type: "heard", key, callId, messageId: open.reply.messageId, upTo }).catch(
-      () => {},
-    );
-    return true;
+    if (!open) return false;
+    // Cut before the listening had paused: none of it was heard.
+    const upTo = open.playback?.stop() ?? 0;
+    return callId !== null && heard(callId, open.reply, upTo);
   };
 
   /** Release both sources before writing. An end already in the record needs no writes. */
@@ -176,7 +232,9 @@ export function createCallSession({
     release();
     const cut = silence(recorded ? null : callId);
     if (!recorded && callId !== null) {
-      const incomplete = cut || hearing.trim() !== "";
+      // None of the replies still waiting to be read was heard.
+      const waiting = mine.queue.filter((reply) => heard(callId, reply, 0));
+      const incomplete = cut || waiting.length > 0 || hearing.trim() !== "";
       void invoke({
         type: "endCall",
         key,
@@ -195,8 +253,10 @@ export function createCallSession({
   const resume = (mine: Active) => {
     const sent = mine.sent;
     if (current !== mine || mine.working || view.phase !== "working") return;
-    if (sent?.messageId && sent.messageId === sent.observed)
+    if (sent?.messageId && sent.messageId === sent.observed) {
       change({ phase: "listening", levels: [] });
+      hear(mine);
+    }
   };
 
   const send = (mine: Active, callId: string, text: string) => {
@@ -214,10 +274,8 @@ export function createCallSession({
   };
 
   const listen = (mine: Active) => {
-    if (current !== mine || listening || on()?.muted) return;
-    let discarding = false;
     const events = reports<SpeechEvent>();
-    const open = { handle: speech.listen(events.report) };
+    const open: Listening = { handle: speech.listen(events.report), pause: null };
     listening = open;
     events.deliver((event) => {
       if (current !== mine || listening !== open) return;
@@ -225,19 +283,16 @@ export function createCallSession({
       if (!was) return;
       switch (event.kind) {
         case "ready":
-          if (was.phase === "calling" && !mine.asked) ask(mine);
+          change({ ready: true });
+          if (current === mine && was.phase === "calling" && !mine.asked) ask(mine);
           return;
         case "level":
           if (was.muted || was.phase !== "listening") return;
           change({ levels: [...was.levels, clamp(event.level)].slice(-METER_BARS) });
           return;
         case "words": {
-          // A partial heard over the bot can settle after it stops. Drop the whole utterance.
-          if (discarding || was.muted || was.phase === "working" || was.phase === "speaking") {
-            discarding = !event.final;
-            if (was.hearing) change({ hearing: "" });
-            return;
-          }
+          // Heard before the pause took hold.
+          if (open.pause) return;
           if (!event.final) return change({ hearing: event.text });
           const text = event.text.trim();
           if (!text || was.callId === null) {
@@ -247,6 +302,7 @@ export function createCallSession({
           delete mine.sent;
           mine.working = false;
           change({ phase: "working", levels: [], hearing: "" });
+          hear(mine);
           send(mine, was.callId, text);
           return;
         }
@@ -272,6 +328,7 @@ export function createCallSession({
         }
         const words = mine.early.splice(0);
         change({ callId, since: now(), phase: words.length ? "working" : "listening" });
+        hear(mine);
         for (const text of words) send(mine, callId, text);
       },
       (error: unknown) => {
@@ -286,33 +343,47 @@ export function createCallSession({
       const reply = mine.queue.shift();
       if (!reply) {
         change({ phase: mine.working ? "working" : "listening", speaking: null, levels: [] });
-        return;
+        return hear(mine);
       }
-      const open: { reply: Reply; playback: VoicePlayback | null } = { reply, playback: null };
+      const open: Reading = { reply, playback: null };
       reading = open;
       change({ phase: "speaking", speaking: reply.messageId, levels: [] });
+      hear(mine);
       if (reading !== open) return;
-      const events = reports<VoiceEvent>();
-      open.playback = voice.speak(reply.text, settings, events.report);
-      let starting = true;
-      events.deliver((event) => {
-        if (current !== mine || reading !== open || view.phase === "off") return;
-        switch (event.kind) {
-          case "level":
-            change({ levels: [...view.levels, clamp(event.level)].slice(-METER_BARS) });
-            return;
-          case "spoken":
-            // stop returns the authoritative position, including any progress since this report.
-            return;
-          case "failed":
-            return end(mine, { kind: "failed", message: event.message });
-          case "done":
-            reading = null;
-            if (!starting) speakNext(mine);
-        }
-      });
-      starting = false;
+      // The microphone must not hear the reply, so it is read only once the pause has taken hold.
+      if (listening && !listening.pause?.quiet) {
+        listening.then = () => {
+          if (current !== mine || reading !== open) return;
+          read(mine, open);
+          speakNext(mine);
+        };
+        return;
+      }
+      read(mine, open);
     }
+  };
+
+  const read = (mine: Active, open: Reading) => {
+    const events = reports<VoiceEvent>();
+    open.playback = voice.speak(open.reply.text, settings, events.report);
+    let starting = true;
+    events.deliver((event) => {
+      if (current !== mine || reading !== open || view.phase === "off") return;
+      switch (event.kind) {
+        case "level":
+          change({ levels: [...view.levels, clamp(event.level)].slice(-METER_BARS) });
+          return;
+        case "spoken":
+          // stop returns the authoritative position, including any progress since this report.
+          return;
+        case "failed":
+          return end(mine, { kind: "failed", message: event.message });
+        case "done":
+          reading = null;
+          if (!starting) speakNext(mine);
+      }
+    });
+    starting = false;
   };
 
   return {
@@ -329,26 +400,30 @@ export function createCallSession({
         phase: "calling",
         callId: null,
         since: null,
+        ready: false,
         muted: false,
+        asking: false,
         levels: [],
         hearing: "",
         speaking: null,
         nudge: 0,
       });
-      listen(mine);
+      hear(mine);
     },
     mute() {
       const was = on();
       if (!was || was.muted || was.phase === "calling") return;
+      // Muted first: a reply waiting for the pause is read inside `release`.
+      const levels = was.phase === "speaking" ? was.levels : [];
+      change({ muted: true, ready: false, hearing: "", levels });
       release();
-      change({ muted: true, hearing: "", levels: was.phase === "speaking" ? was.levels : [] });
     },
     unmute() {
       const was = on();
       const mine = current;
       if (!was || !was.muted || !mine) return;
       change({ muted: false });
-      listen(mine);
+      hear(mine);
     },
     stopSpeaking() {
       const mine = current;
@@ -364,7 +439,7 @@ export function createCallSession({
       current.disconnected = true;
       end(current, { kind: "dropped" }, true);
     },
-    sync({ call, replies, working }) {
+    sync({ call, replies, cut, unfinished, working, asking = false }) {
       const mine = current;
       const was = on();
       if (!mine || !was || !call) return;
@@ -378,21 +453,33 @@ export function createCallSession({
         const id = item.messageId;
         if (item.callId !== call.id || !id) continue;
         if (mine.sent && item.role === "user") mine.sent.observed = id;
-        if (item.role !== "assistant" || mine.taken.has(id)) continue;
+        if (item.role !== "assistant" || mine.taken.has(id) || unfinished?.has(id)) continue;
         // The engine client puts a stored reply's original text in one block. Its spaces count.
         const block = item.blocks[0];
         if (block?.kind !== "text") continue;
         mine.taken.add(id);
+        if (item.progress || cut?.has(id)) continue;
         mine.queue.push({ messageId: id, text: block.text });
       }
       const wasWorking = mine.working;
       mine.working = working;
+      if (asking !== was.asking) {
+        change({
+          asking,
+          hearing: "",
+          ...(asking && { ready: false }),
+          ...(was.phase !== "speaking" && { levels: [] }),
+        });
+        hear(mine);
+        if (current !== mine) return;
+      }
       if (reading) return;
       if (mine.queue.length) return speakNext(mine);
       // A snapshot before the turn starts cannot tell us that it ended without a reply.
-      if (was.phase === "working" && wasWorking && !working)
+      if (was.phase === "working" && wasWorking && !working) {
         change({ phase: "listening", levels: [] });
-      else resume(mine);
+        hear(mine);
+      } else resume(mine);
     },
     clearLine() {
       if (view.phase === "off" && view.line) set(CALL_OFF);

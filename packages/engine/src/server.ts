@@ -55,6 +55,7 @@ import type {
   RefusalKind,
   BotAgent,
   BotPurged,
+  Call,
   DevicePaired,
   GoogleOffer,
   Message,
@@ -548,6 +549,31 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   ): boolean =>
     startedBy === (deviceId ?? null) ||
     (isOwners(scopes, deviceId) && (startedBy === null || isOwners([], startedBy)));
+  /** Whether a call is of the person this connection is sent to (`Call.yours`). */
+  const isYours = (connection: Connection, startedBy: string | null | undefined): boolean =>
+    isTheirCall(startedBy ?? null, connection.scopes ?? [], connection.deviceId);
+  /** A snapshot or a page of history as this connection is sent it. */
+  const heldFor = <T extends Parameters<typeof viewHeld>[0] & { calls?: Call[] }>(
+    held: T,
+    connection: Connection,
+  ): T => {
+    const seen = viewHeld(held, connection);
+    if (seen.calls === undefined || seen.calls.length === 0) return seen;
+    const calls = record.view((state) =>
+      seen.calls!.map((call) => ({
+        ...call,
+        yours: isYours(connection, state.callStartedBy(call.id)),
+      })),
+    );
+    return { ...seen, calls };
+  };
+  /** An event as this connection is sent it. */
+  const eventFor = (event: StoredEvent, connection: Connection): StoredEvent => {
+    const seen = viewEvent(event, connection);
+    if (event.kind !== "call.started") return seen;
+    const yours = isYours(connection, event.payload.startedBy as string | null);
+    return { ...seen, payload: { ...seen.payload, yours } };
+  };
   const seesLan = (connection: Connection): boolean =>
     connection.deviceId === undefined || connection.lan;
   const shellKey = (connection: Connection): string =>
@@ -970,7 +996,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (result.mode === "events") {
       const { events } = result;
       connection.tasks.set(taskId, events.at(-1)?.sequence ?? frame.after ?? 0);
-      const sent = events.map((event) => viewEvent(event, connection));
+      const sent = events.map((event) => eventFor(event, connection));
       return send(connection, { t: "task.events", taskId, events: sent });
     }
     sendSnapshot(connection, taskId, result.snapshot);
@@ -980,7 +1006,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const sendSnapshot = (connection: Connection, taskId: string, snapshot: Snapshot): void => {
     const { sequence, task, ...rest } = snapshot;
     connection.tasks.set(taskId, sequence);
-    const held = viewHeld(rest, connection);
+    const held = heldFor(rest, connection);
     send(connection, { t: "task.snapshot", taskId, sequence, task: task ?? null, ...held });
     if (task === undefined) unfollowTask(connection, taskId);
   };
@@ -1302,7 +1328,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           history && answer.t === "answer" && answer.ok
             ? {
                 ...answer,
-                value: viewHeld(answer.value as { turns: Turn[]; messages: Message[] }, connection),
+                value: heldFor(answer.value as { turns: Turn[]; messages: Message[] }, connection),
               }
             : listed && answer.t === "answer" && answer.ok
               ? {
@@ -1693,9 +1719,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.tasks.set(event.taskId, event.sequence);
       const taskId = event.taskId;
       const key = `${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}`;
-      let text = texts.get(key);
+      // A call's start says whether it is each person's own.
+      let text = event.kind === "call.started" ? undefined : texts.get(key);
       if (text === undefined) {
-        text = JSON.stringify({ t: "task.events", taskId, events: [viewEvent(event, connection)] });
+        text = JSON.stringify({ t: "task.events", taskId, events: [eventFor(event, connection)] });
         texts.set(key, text);
       }
       sendText(connection, text);

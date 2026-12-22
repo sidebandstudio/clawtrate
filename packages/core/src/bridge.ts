@@ -35,7 +35,7 @@ import type { ChatLinkDelivery } from "./chat-link.ts";
 import type { LinkedThread } from "./thread-link.ts";
 import type { DesktopNotifications } from "./notifications.ts";
 import type { SpeechSource } from "./speech.ts";
-import type { VoiceSource } from "./call-speech.ts";
+import type { CallSpeechSource, VoiceSource } from "./call-speech.ts";
 import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   type AttachmentInfo,
@@ -2191,6 +2191,11 @@ export type ClawtrateBridge = {
    * the host has no on-device recognition: the composer then shows no microphone.
    */
   speech?: SpeechSource;
+  /**
+   * A call's listening on this device, apart from Dictate's: a call is offered only where both this
+   * and `voice` are here.
+   */
+  callSpeech?: CallSpeechSource;
   /** A voice for reading a call's replies aloud on this device. */
   voice?: VoiceSource;
 };

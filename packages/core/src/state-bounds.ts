@@ -1283,6 +1283,7 @@ const call = object<TaskCall>()({
   voice: NAME,
   pace: NUMBER,
   feedback: ENUM,
+  yours: FLAG,
 });
 const reaction = object<MessageReaction>()({
   emoji: id(MAX_EMOJI_CHARS),
