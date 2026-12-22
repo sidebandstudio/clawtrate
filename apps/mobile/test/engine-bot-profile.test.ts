@@ -278,6 +278,28 @@ describe("a bot's profile on the engine", () => {
     await waitFor(() => row("profile-document")?.props.children === "This file is empty.");
   });
 
+  it("#4575: a refused Save keeps the job draft and checks the new job again before replacing it", async () => {
+    const chosen = await pip();
+    const { botId, session, stamp } = chosen;
+    const view = await profile(chosen);
+    const field = () => view.root.findByProps({ testID: "bot-job-field" });
+    await waitFor(() => ids(view).includes("bot-job-change"));
+    await pressButton(view, "bot-job-change");
+    const draft = "Tends the garden and orchard.";
+    await act(async () => field().props.onChangeText(draft));
+    for (const job of ["Tends the orchard.", "Tends the greenhouse."]) {
+      await act(() => session.apply({ type: "setBotJob", botId, stamp, job }));
+      await pressButton(view, "bot-job-save");
+      await waitFor(() => tree(view).includes(job));
+      expect(tree(view)).toContain("The saved job changed.");
+      expect(field().props.value).toBe(draft);
+      expect((await session.apply({ type: "readBotJob", botId })).job).toBe(job);
+    }
+    await pressButton(view, "bot-job-save");
+    await waitFor(() => ids(view).includes("bot-job-change"));
+    expect((await session.apply({ type: "readBotJob", botId })).job).toBe(draft);
+  });
+
   it("F-005: Ask before changes starts on and saves both choices to the bot", async () => {
     const chosen = await pip();
     const view = await profile(chosen);
