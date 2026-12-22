@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { RequestAnswer } from "@clawtrate/agents";
+import type { EngineToolRefusal, RequestAnswer } from "@clawtrate/agents";
 import type { z } from "zod";
 import type { AgentWork } from "../agents/setup.ts";
 import { readBotBytes } from "../bots/index.ts";
@@ -15,6 +15,7 @@ import type {
 } from "../types.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import type { FileStore } from "./files.ts";
+import type { TurnSignIn } from "./sign-in.ts";
 
 /** What a tool may use. The bot and task are the token's; a tool never takes them from its input. */
 export interface ToolContext {
@@ -78,14 +79,27 @@ export interface ToolContext {
     found?: Set<string>;
   };
   /**
+   * What the turn's calls left of each subscription's sign-in, by its id (`sign_in_agent`): one map
+   * a turn, whichever session the turn is in.
+   */
+  signInsOf(turnId: string): Map<string, TurnSignIn>;
+  /**
    * Puts the task this call started on its work item at once, so a call that never returns still
    * names it. Only a call that came with its ticket is known by its item before it is done.
    */
   tellStarted?(taskId: string): void;
+  /**
+   * Whether the running turn has only the words of the engine's owner (`turns/owner-marks.ts`).
+   * Absent, or not known, it has not.
+   */
+  ownerOnly?(turnId: string): boolean;
 }
 
 /** What the tools use of the agents' programs: the same looks and sign-ins the app's calls run. */
-export type ToolPrograms = Pick<AgentWork, "list" | "signInOf" | "subscribe" | "callers">;
+export type ToolPrograms = Pick<
+  AgentWork,
+  "list" | "signInOf" | "subscribe" | "callers" | "signInUntilEnded"
+>;
 
 /** One turn starts at most this many tasks, with `start_task` and `message_bot` together. */
 export const MAX_TASKS_PER_TURN = 5;
@@ -332,14 +346,23 @@ export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
   /** For the agent: plain and exact about what it does and returns. */
   readonly description: string;
   readonly input: Shape;
+  /**
+   * A title for the call's card from its start, kept when the call fails too: words of
+   * Clawtrate's own that the input picks, never the input's.
+   */
+  title?(input: z.infer<z.ZodObject<Shape>>): string | undefined;
   run(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): Promise<ToolResult> | ToolResult;
   /**
    * For a tool that asks first: why a call would be refused now, so it is refused before anyone is
    * asked; undefined when it may be asked. It only reads: it commits, counts and holds nothing.
    * `run` makes the same check, by the same function or by its command's own decider, as things
-   * can change while a card is up.
+   * can change while a card is up. One that is `lasting` may be answered by running the call, so
+   * `run` must refuse it for the rest of the turn whatever changes: the tool keeps that it said so.
    */
-  refusal?(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): string | undefined;
+  refusal?(
+    input: z.infer<z.ZodObject<Shape>>,
+    context: ToolContext,
+  ): string | EngineToolRefusal | undefined;
 }
 
 /** Keeps the input's type for `run` and erases it for the list. */

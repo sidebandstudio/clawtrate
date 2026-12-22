@@ -170,6 +170,7 @@ const TOOL_WORDS = new Map<string, ToolWords>([
     "refresh_models",
     ["read the models again", "Reading the models again", "Read the models again"],
   ],
+  ["sign_in_agent", ["sign in to an agent", "Waiting for you to sign in", "Signed in to an agent"]],
 ]);
 const OTHER_TOOL: ToolWords = ["use a tool", "Using a tool", "Used a tool"];
 
@@ -234,6 +235,15 @@ export function clawtrateToolRow(
   const code = engineToolOf(call);
   if (!words || !code || !TOOL_WORDS.has(code) || OWN_ROW.has(code)) return null;
   const [action, running, done] = words;
+  // Named by the engine from the call's start, and in every state: the page waits for the person.
+  const agent = code === "sign_in_agent" ? titleText(call.engineTitle) : null;
+  if (agent !== null)
+    return {
+      action: `sign in to ${agent}`,
+      running: `Waiting for you to sign in to ${agent}`,
+      done: `Signed in to ${agent}`,
+      title: agent,
+    };
   const titled = TITLED[code];
   const title = titled ? titleText(call.engineTitle) : null;
   if (!titled || title === null) return { action, running, done, title: null };
@@ -300,6 +310,7 @@ const TOOL_NOUNS: Record<string, string> = {
   start_brief: "Your brief",
   publish_brief: "Your brief",
   propose_brief: "Your brief",
+  sign_in_agent: "An agent's sign-in",
 };
 
 /** The bold line of an opened Clawtrate tool row: its title, else what the tool acts on. */

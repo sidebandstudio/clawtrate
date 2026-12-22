@@ -61,7 +61,16 @@ const ASKING: readonly (readonly [string, Record<string, unknown>, string])[] = 
     { routine_id: "routine-1", message: "Check the tide tables." },
     "Change the message of a routine: Check the tide tables.",
   ],
+  // The agent as the call wrote it is never shown: the engine's own card names it.
+  ["sign_in_agent", { agent: "codex" }, "Open an agent's sign-in page on this computer"],
 ];
+
+/** The engine refuses a sign-in to Kiro for the rest of the turn, and nothing else. */
+const IN_TERMINAL = "Only the person can sign in to Kiro.";
+const LASTING: EngineToolCard = (tool, input) =>
+  tool === "sign_in_agent" && input.agent === "kiro"
+    ? { refused: IN_TERMINAL, lasting: true }
+    : undefined;
 
 /** A tool's bare title, as a program makes it from the name. */
 const title = (tool: string) =>
@@ -167,6 +176,9 @@ describe("a card for one of the engine's tools", () => {
     expect(engineToolPrompt("make_bot", {})).toBe("Make a bot, also asking first");
     expect(engineToolPrompt("schedule_check_in", {})).toBe("Schedule a routine");
     expect(engineToolPrompt("set_bot_model", {})).toBe("Change what it runs on: a model");
+    expect(engineToolPrompt("sign_in_agent", {})).toBe(
+      "Open an agent's sign-in page on this computer",
+    );
     expect(engineToolPrompt("tidy_folder", {})).toBe("Tidy folder, with nothing given");
     for (const tool of [...ASKING.map(([name]) => name), ...OWN_TOOLS, "tidy_folder"]) {
       for (const input of [{}, { x: 1 }, { text: "" }]) {
@@ -334,6 +346,29 @@ describe("in ask, Claude Code's permission callback", () => {
     expect(await decided(full, named("set_effort"), { effort: "high" })).toBe("allowed");
     expect(await decided(full, named("set_fast_mode"), { on: false })).toBe("allowed");
     expect(full.events).toEqual([]);
+  });
+
+  it("#4127: a call refused for the rest of the turn is refused in its words with no card, and another asks as before", async () => {
+    const stand = () => asking(SERVER, true, LASTING);
+    const agent = (name: string) => ({ agent: name });
+    const refusing = stand();
+    const toolUseID = "tool-refused";
+    const options = { signal: new AbortController().signal, toolUseID, requestId: "r" };
+    expect(
+      await refusing.asks.decide("turn-1", named("sign_in_agent"), agent("kiro"), options),
+    ).toEqual({ behavior: "deny", message: IN_TERMINAL, toolUseID });
+    expect(refusing.events).toEqual([]);
+    // The owner's alone to allow, which no other card of the engine's says.
+    expect(await decided(stand(), named("sign_in_agent"), agent("codex"))).toMatchObject({
+      kind: "approval",
+      ownerOnly: true,
+    });
+    const other = await decided(stand(), named("make_bot"), { name: "Scout" });
+    expect(other).not.toHaveProperty("ownerOnly");
+    // Another server's tool of the same name is not the engine's to answer for.
+    const notes = await decided(stand(), named("sign_in_agent", "notes"), agent("kiro"));
+    expect(notes).toMatchObject({ kind: "approval" });
+    expect(notes).not.toHaveProperty("ownerOnly");
   });
 
   it("asks with words for a tool of the engine's server on neither list", async () => {
@@ -686,6 +721,24 @@ describe("in ask, the Codex adapter", () => {
     expect(await played(ours, DECLINED, false)).toMatchObject([
       { prompt: 'Allow the clawtrate MCP server to run tool "ask_question"?' },
     ]);
+  });
+
+  it("#4127: a call refused for the rest of the turn runs with no card, for the tool to say why, and another asks as before", async () => {
+    const accepted = { action: "accept", content: {}, _meta: null };
+    const signIn = (agent: string, server?: string) =>
+      elicitation("sign_in_agent", { agent }, server);
+    const turn: Asked[] = [
+      [signIn("kiro"), accepted],
+      [signIn("codex"), DECLINED],
+      [signIn("kiro", "notes"), DECLINED],
+    ];
+    const [shown] = await playedTurns([turn], true, LASTING);
+    expect(shown).toHaveLength(2);
+    expect(shown![0]).toMatchObject({
+      prompt: "Open an agent's sign-in page on this computer",
+      ownerOnly: true,
+    });
+    expect(shown![1]).not.toHaveProperty("ownerOnly");
   });
 
   it("runs a turn's first task of its own with no request, and asks for each one after", async () => {

@@ -1338,7 +1338,8 @@ export type AgentSignInStart =
   | { result: "started" | "already"; id?: string }
   | { result: "started"; id?: string; way: "paste"; url: string; expiresAt: number }
   | { result: "started"; id?: string; way: "device"; url: string; code: string; expiresAt: number }
-  | { result: "failed"; reason: string };
+  /** `line`: the engine's sentence for why, where it gives one, shown as it is. */
+  | { result: "failed"; reason: string; line?: string };
 
 /**
  * A routine's kind of schedule, as its line names a change of it: `once`, `every` so many minutes,
@@ -1448,8 +1449,9 @@ export type EngineLine =
       undone: boolean;
     }
   /**
-   * `subscription-checked`: the task's bot signed in an agent's subscription (`signed-in`) or read
-   * its models again (`models`), and the look after found it signed in, listing `models` models.
+   * `subscription-checked`: an agent's subscription was signed in while the task's bot waited, on a
+   * page the bot opened or on one already open (`signed-in`), or the bot read its models again
+   * (`models`), and the look after found it signed in, listing `models` models.
    * `subscription` is a named one's name; null for the agent's own.
    */
   | {

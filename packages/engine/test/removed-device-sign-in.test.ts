@@ -382,6 +382,20 @@ describe("a new sign-in after a removed device's", () => {
     expect(await ask(e.me, AWAY, { agent: "claude" })).toMatchObject(STARTED);
   });
 
+  it("#4127: a bot's gets the words of a second one when that program does not exit in time", async () => {
+    const e = await engine();
+    const phone = await e.device();
+    await ask(phone.peer, AWAY, { agent: "claude" });
+    await e.remove(phone.id);
+    const next = e.work.signInUntilEnded("claude", new AbortController().signal);
+    await settle();
+    e.clock.advance(SIGN_IN_END_WAIT_MS);
+    expect(await next).toEqual({
+      line: "Claude Code is already signing in. Finish that first.",
+    });
+    expect(e.claude.starts).toBe(1);
+  });
+
   it("can be stopped while it waits", async () => {
     const e = await engine();
     const phone = await e.device();

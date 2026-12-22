@@ -2168,6 +2168,7 @@ if (process.argv[2] === "serve") {
       "list_subscriptions",
       "set_bot_model",
       "refresh_models",
+      "sign_in_agent",
     ]);
     for (const tool of TOOLS) {
       expect(Object.keys(tool.input).join(" "), tool.name).not.toMatch(/closed/i);
@@ -2175,7 +2176,7 @@ if (process.argv[2] === "serve") {
     }
   });
 
-  it("asks first only for the tools that start work elsewhere or change what a routine does later, each card in its own words", () => {
+  it("asks first only for the tools that start work elsewhere, change what a routine does later or open a sign-in, each card in its own words", () => {
     const names = TOOLS.map((tool) => tool.name);
     for (const kept of OWN_TOOLS) expect(names).toContain(kept);
     expect(names.filter((name) => !OWN_TOOLS.has(name))).toEqual([
@@ -2187,6 +2188,7 @@ if (process.argv[2] === "serve") {
       "make_bot",
       "set_effort",
       "set_bot_model",
+      "sign_in_agent",
     ]);
     // Each says before its card why its call would be refused (#4168).
     for (const tool of TOOLS) {

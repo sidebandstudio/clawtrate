@@ -2,7 +2,12 @@
 // no card, and what a card says for the rest. The engine's tool server is known by the name the
 // engine gives it at launch (`TOOL_SERVER_NAME`), never by a tool's name alone.
 
-import type { EngineToolCard, OpenSessionInput } from "./adapter.ts";
+import type {
+  EngineToolCard,
+  EngineToolRefusal,
+  OpenSessionInput,
+  RequestEvent,
+} from "./adapter.ts";
 import { cleanText } from "./text.ts";
 
 /** The name each program knows the engine's own tool server by. */
@@ -293,6 +298,9 @@ export function engineToolPrompt(
       const on = named(input.subscription);
       return `Change what ${who} runs on: ${model}${on === undefined ? "" : ` on ${on}`}`;
     }
+    case "sign_in_agent":
+      // The engine says whose (`EngineServer.card`): the input's word for it is shown to no one.
+      return "Open an agent's sign-in page on this computer";
     case "schedule_check_in": {
       const name = quoted(input.name);
       const head = name === undefined ? "Schedule a routine" : `Schedule a routine ${name}`;
@@ -335,7 +343,8 @@ export function engineCard(
 
 /**
  * Why the engine refuses a call of its tool before any card, when it would refuse the call
- * anyway: the call is refused with these words and the person is asked nothing. Undefined: ask.
+ * anyway: the call is refused with these words, or run for the tool to refuse it when the refusal
+ * lasts (`EngineToolRefusal`), and the person is asked nothing. Undefined: ask.
  * `call` is its work item, when the adapter knows it.
  */
 export function engineRefusal(
@@ -343,9 +352,9 @@ export function engineRefusal(
   tool: string,
   input: Record<string, unknown>,
   call?: Parameters<EngineToolCard>[2],
-): string | undefined {
+): EngineToolRefusal | undefined {
   const said = server.card?.(tool, input, call);
-  return typeof said === "object" ? said.refused : undefined;
+  return typeof said === "object" ? said : undefined;
 }
 
 /**
@@ -377,6 +386,7 @@ function wholeOf(tool: string, input: Record<string, unknown>): unknown {
     case "set_effort":
     case "resume_routine":
     case "change_routine_schedule":
+    case "sign_in_agent":
       return undefined;
   }
   return Object.values(input).find((value) => firstWords(value));
@@ -408,4 +418,16 @@ export function cardText(
   const last = given.charCodeAt(CARD_TEXT_MAX_CHARS - 1);
   const end = last >= 0xd800 && last <= 0xdbff ? CARD_TEXT_MAX_CHARS - 1 : CARD_TEXT_MAX_CHARS;
   return { text: given.slice(0, end), textCut: true };
+}
+
+/** The engine's tools whose card only the engine's owner may allow; anyone who may answer declines. */
+const OWNER_ONLY_CARDS: ReadonlySet<string> = new Set(["sign_in_agent"]);
+
+/** What a card for a call of the engine's tool carries beside its words; undefined for nothing. */
+export function cardDetails(
+  tool: string,
+  input: Record<string, unknown>,
+): Pick<RequestEvent, "text" | "textCut" | "ownerOnly"> | undefined {
+  const text = cardText(tool, input);
+  return OWNER_ONLY_CARDS.has(tool) ? { ...text, ownerOnly: true } : text;
 }

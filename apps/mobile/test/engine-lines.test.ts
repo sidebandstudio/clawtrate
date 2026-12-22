@@ -145,7 +145,7 @@ describe("the engine's lines on iPhone", () => {
       models: 1,
     };
     expect(whole(shownEngineLine(checked, "Ada"))).toBe(
-      "Ada added Claude Code: signed in, 1 model listed.",
+      "Claude Code is signed in. 1 model available.",
     );
     const read: Line = { ...checked, check: "models", agent: "codex", subscription: "Work" };
     expect(whole(shownEngineLine({ ...read, models: 0 }, "Ada"))).toBe(

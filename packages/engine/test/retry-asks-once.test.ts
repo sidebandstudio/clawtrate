@@ -106,6 +106,7 @@ function retried() {
         turns.set(id, kept);
         return kept;
       },
+      signInsOf: () => new Map(),
       tellStarted: (started) => told.push(started),
     };
   };

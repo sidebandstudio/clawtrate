@@ -9,12 +9,14 @@ import { ANSWERED } from "../packages/engine-client/src/session.ts";
 import { setAsking, setInstructions, setJob } from "../packages/engine/src/tools/own-settings.ts";
 import { RUN_SETTING_TOOLS } from "../packages/engine/src/tools/run-settings.ts";
 import { TOOLS } from "../packages/engine/src/tools/server.ts";
+import { signInAgent } from "../packages/engine/src/tools/sign-in.ts";
 import { SETTINGS_TOOLS as SUBSCRIPTION_TOOLS } from "../packages/engine/src/tools/subscriptions.ts";
 import { tempDir } from "./temp-dir.ts";
 
 /** The bot tools that make a change Settings makes. */
 const SETTINGS_TOOLS = [
   ...SUBSCRIPTION_TOOLS,
+  signInAgent,
   setJob,
   setInstructions,
   setAsking,
@@ -48,7 +50,7 @@ const OTHER_SCREENS = ["Messages.tsx", "TaskModel.tsx", "RailActions.tsx", "Thre
 
 // How many actions still wait for a tool. A change that gives one its tool lowers this number in
 // the same commit; an action put on the list instead of given a tool fails here.
-const NOT_YET = 58;
+const NOT_YET = 57;
 
 interface Parity {
   // A tool may do only the half a bot is allowed: `set_asking` turns Ask before changes on, and only

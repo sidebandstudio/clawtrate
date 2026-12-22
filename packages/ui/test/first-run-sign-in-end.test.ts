@@ -163,6 +163,13 @@ function mount(away: boolean, first: EngineAgent, strict = false) {
         retry: buttons.includes(away ? W.tryAgain : W.signIn),
       };
     },
+    /** The failed step's line, under its title. */
+    failedLine() {
+      const [step] = (
+        tree!.root as unknown as { findAll(test: (node: Instance) => boolean): Instance[] }
+      ).findAll((node) => node.props.title === W.signInDidnt);
+      return step?.props.line;
+    },
     async leave() {
       await act(() => tree!.unmount());
       tree = undefined;
@@ -263,6 +270,21 @@ for (const away of [true, false]) {
       await page.give(row({ lastSignIn: "finished", lastSignInId: "attempt-2", state: "ready" }));
       expect(page.seen().code).toBe(false);
       expect(page.seen().failed).toBe(false);
+    });
+
+    it("#4127: a sign-in refused while another of the agent's is open says whose, in the engine's words", async () => {
+      const page = mount(away, row());
+      pages.push(page);
+      await page.open();
+      await page.press(W.signIn);
+      const line = "Codex is already signing in for Work. Finish that first.";
+      await page.answer(0, { result: "failed", reason: "signing-in", line });
+      expect(page.seen()).toEqual({ code: false, waiting: false, failed: true, retry: true });
+      expect(page.failedLine()).toBe(line);
+      // Only while it is why: the next one's failure, with no words of the engine's, is its own.
+      await page.press(away ? W.tryAgain : W.signIn);
+      await page.answer(1, { result: "failed", reason: "could-not-start" });
+      expect(page.failedLine()).toBe(W.signInDidntLine("Codex"));
     });
 
     it("two failures alike, the second's running coalesced: the second is shown as its own", async () => {

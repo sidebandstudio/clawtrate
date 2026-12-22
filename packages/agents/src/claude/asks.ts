@@ -32,7 +32,7 @@ import { ruleRefusal, WRITE_TOOLS } from "../rule-check.ts";
 import { type Blocked, type BotRules, refusalText } from "../rules.ts";
 import { fromFolder, OWN_SETTINGS_REFUSAL, OwnSettings } from "../settings-files.ts";
 import {
-  cardText,
+  cardDetails,
   engineCard,
   engineRefusal,
   runsWithNoCard,
@@ -247,7 +247,7 @@ export class Asks {
       engineTool === undefined
         ? undefined
         : engineRefusal(this.#engine!, engineTool, input, { turnId, itemId: toolUseID });
-    if (refused !== undefined) return { behavior: "deny", message: refused, toolUseID };
+    if (refused !== undefined) return { behavior: "deny", message: refused.refused, toolUseID };
     const lasting = this.#lasting(turnId, options.suggestions ?? []);
     const always =
       !toolName.startsWith("mcp__") && lasting.length > 0 && !options.suppressAlwaysAllowRule;
@@ -273,7 +273,7 @@ export class Asks {
             "approval",
             engineCard(this.#engine!, engineTool, input, count),
             choices,
-            { itemId: toolUseID, ...cardText(engineTool, input) },
+            { itemId: toolUseID, ...cardDetails(engineTool, input) },
           );
     const answer = await this.#wait(event, false, options.signal);
     const choice = answer && "optionId" in answer ? answer.optionId : DECLINE;
@@ -444,7 +444,7 @@ function request(
   kind: "question" | "approval",
   prompt: string,
   options: readonly RequestOption[],
-  extra: Pick<RequestEvent, "action" | "itemId" | "text" | "textCut"> = {},
+  extra: Pick<RequestEvent, "action" | "itemId" | "text" | "textCut" | "ownerOnly"> = {},
 ): RequestEvent {
   return { type: "request", turnId, id, kind, prompt, options, status: "open", ...extra };
 }

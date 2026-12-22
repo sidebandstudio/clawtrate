@@ -3,7 +3,7 @@
 
 import { isAbsolute } from "node:path";
 import type { RequestAction, RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
-import { cardText, engineCard, type EngineServer } from "../engine-tools.ts";
+import { cardDetails, engineCard, type EngineServer } from "../engine-tools.ts";
 import { fromFolder, OWN_SETTINGS_REFUSAL, type OwnSettings } from "../settings-files.ts";
 import { isPathInside } from "../paths.ts";
 import { shownPath } from "../text.ts";
@@ -26,8 +26,8 @@ export interface AskPart {
   /** A typed answer is taken, not only an option. */
   readonly freeText: boolean;
   readonly action?: RequestAction;
-  /** The whole text its prompt shows only the first words of (`cardText`). */
-  readonly text?: Pick<RequestEvent, "text" | "textCut">;
+  /** What a card for one of the engine's tools carries beside its words (`cardDetails`). */
+  readonly details?: Pick<RequestEvent, "text" | "textCut" | "ownerOnly">;
 }
 
 export interface CodexAsk {
@@ -355,10 +355,10 @@ export function describeAsk(
         options,
         tool === undefined ? undefined : { kind: "tool", tool },
       );
-      const text = call === undefined ? undefined : cardText(call.tool, call.input);
+      const details = call === undefined ? undefined : cardDetails(call.tool, call.input);
       return {
         codexTurnId: p.turnId,
-        parts: [text === undefined ? part : { ...part, text }],
+        parts: [details === undefined ? part : { ...part, details }],
         reply: ([answer]) => {
           const action = chosen(answer, DECLINE);
           const content = action === "accept" && p.mode !== "url" ? {} : null;

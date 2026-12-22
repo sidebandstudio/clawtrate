@@ -1228,6 +1228,8 @@ describe("a sign-in", () => {
     expect(await call("agent.sign-in", { agent: "codex" })).toEqual({
       value: { result: "started", id: expect.any(String) },
     });
+    // One of an agent's at a time.
+    await call("agent.sign-in.stop", { agent: "claude" });
     const work = addSubscription("claude");
     expect(await call("agent.sign-in", { subscription: work.id })).toEqual({
       value: { result: "started", id: expect.any(String) },
@@ -1288,6 +1290,35 @@ describe("a sign-in", () => {
       value: { result: "already" },
     });
     expect(stand.launches).toHaveLength(1);
+  });
+
+  it("#4127: an agent has one sign-in at a time whichever subscription it is for, and the refusal says whose is open", async () => {
+    const { folder, stand, call, addSubscription } = setUpWork();
+    placeProgram(folder, "claude");
+    placeProgram(folder, "codex");
+    const started = { value: { result: "started", id: expect.any(String) } };
+    const refused = (line: string) => ({
+      value: { result: "failed", reason: "signing-in", line },
+    });
+    const work = addSubscription("claude");
+    // Held from the press, before its look is in.
+    const first = call("agent.sign-in", { subscription: work.id });
+    const named = "Claude Code is already signing in for Work. Finish that first.";
+    for (const kind of ["agent.sign-in", "agent.sign-in.away"])
+      expect(await call(kind, { agent: "claude" })).toEqual(refused(named));
+    expect(await first).toEqual(started);
+    expect(await call("agent.sign-in", { agent: "claude" })).toEqual(refused(named));
+    // Another agent's is its own.
+    expect(await call("agent.sign-in", { agent: "codex" })).toEqual(started);
+    expect(stand.launches).toHaveLength(2);
+
+    await call("agent.sign-in.stop", { subscription: work.id });
+    expect(await call("agent.sign-in", { agent: "claude" })).toEqual(started);
+    // The agent's own has no name of its own to say.
+    expect(await call("agent.sign-in", { subscription: work.id })).toEqual(
+      refused("Claude Code is already signing in. Finish that first."),
+    );
+    expect(stand.launches).toHaveLength(3);
   });
 
   it("ends not finished when stopped, when its program ends, or at ten minutes", async () => {

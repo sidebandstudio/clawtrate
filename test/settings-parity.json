@@ -10,6 +10,7 @@
     "setBotJob": "set_job",
     "setBotModel": "set_bot_model",
     "setBotPermissions": "set_asking",
+    "signInAgent": "sign_in_agent",
     "writeBotInstruction": "set_instructions"
   },
   "notYet": [
@@ -66,7 +67,6 @@
     "setNewBotsStart",
     "setTurnLimit",
     "sharingOff",
-    "signInAgent",
     "stopAgentSignIn",
     "updateEngine",
     "useBotHome",
