@@ -43,7 +43,7 @@ export async function checkDictate(page: Page) {
   await expect(mic).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+,");
   const choice = page.getByRole("switch", { name: "Dictate", exact: true });
-  await page.getByRole("button", { name: "General", exact: true }).click();
+  await page.getByRole("button", { name: "Voice", exact: true }).click();
   await choice.evaluate((button) => (button as HTMLButtonElement).click());
   await expect(choice).toHaveAttribute("aria-checked", "false");
   await choice.click();

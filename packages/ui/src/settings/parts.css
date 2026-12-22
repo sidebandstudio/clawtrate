@@ -1,0 +1,345 @@
+/* Settings' shared parts (parts.tsx). Every colour is the app's own token, so each theme, light and
+   dark, and each text size carries over. */
+
+/* The page's column: 760 wide, a wide page 848, centred in the pane. */
+.sp-page {
+  container-name: sp-page;
+  container-type: inline-size;
+}
+
+.b-view:has(.sp-page[data-width="wide"]) :is(.b-section-head, .b-section-body, .b-section-foot) {
+  max-width: calc(848px + 2 * var(--space-6));
+}
+
+/* The title row: the page's title in large type, its action at the end, 22px above the first
+   group (with the body's own 4px). */
+:is(.settings-pane, .b-settings-page) .b-section-head.sp-title-row {
+  flex-wrap: wrap;
+  gap: 12px;
+  min-height: 37px;
+  margin-bottom: 18px;
+  padding-top: clamp(34px, 4vw, 59px);
+}
+
+.b-section-head.sp-title-row > h3 {
+  font-size: var(--text-title);
+  font-weight: var(--weight-strong);
+  letter-spacing: -0.65px;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+@media (max-width: 687px) {
+  :is(.settings-pane, .b-settings-page) .b-section-head.sp-title-row {
+    gap: 9px;
+    min-height: 34px;
+    margin-bottom: 18px;
+    padding-top: 17px;
+  }
+
+  .b-section-head.sp-title-row > h3 {
+    font-size: 24px;
+  }
+}
+
+/* The title row's action, at its end; an empty slot takes no room. */
+.sp-title-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 9px;
+  margin-left: auto;
+}
+
+.sp-title-action:empty {
+  display: none;
+}
+
+.sp-title-action + .sp-title-action {
+  margin-left: 0;
+}
+
+/* Outside the frame (a page shown alone), the action stands above the page's first group. */
+.sp-page > .sp-title-action {
+  margin-bottom: 14px;
+}
+
+.sp-title-mark {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 12px;
+  vertical-align: middle;
+}
+
+/* A page inside a section: its way back, named by the section, above the title. */
+.sp-title-row[data-backline] {
+  flex-wrap: wrap;
+}
+
+.sp-title-row[data-backline] > .b-back {
+  display: inline-flex;
+  flex-basis: 100%;
+  justify-content: flex-start;
+  gap: 5px;
+  width: auto;
+  max-width: max-content;
+  height: auto;
+  min-height: 29px;
+  margin: 0 0 4px -3px;
+  padding: 0 6px 0 3px;
+  font-size: var(--text-md);
+  color: var(--text-muted);
+}
+
+.sp-title-row[data-backline] > .b-back:hover {
+  color: var(--text);
+}
+
+/* A group: a small heading, its card, at most one grey sentence under it. */
+.sp-group + .sp-group {
+  margin-top: 28px;
+}
+
+.sp-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 20px;
+  margin: 0 2px 10px;
+}
+
+.sp-group-head h4 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 550;
+  line-height: 1.3;
+  color: var(--text-muted);
+}
+
+.sp-group-foot {
+  margin: 10px 2px 0;
+  font-size: var(--text-md);
+  line-height: 1.45;
+  color: var(--text-faint);
+  text-wrap: pretty;
+}
+
+/* A card of rows. */
+.sp-card {
+  overflow: hidden;
+  min-width: 0;
+  border-radius: var(--radius-lg);
+  background: var(--bg-bubble);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 3%, transparent);
+}
+
+.sp-card + .sp-card {
+  margin-top: 14px;
+}
+
+/* The line between two rows. Stronger than a row's own `border: 0`, whatever the row is: a row,
+   an open row, a switch row, or a button. */
+.sp-card > :not(:first-child) {
+  border-top: 1px solid var(--border);
+}
+
+/* A row: its mark, its words, its value or control at the right end. */
+.sp-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+  min-height: 57px;
+  margin: 0;
+  padding: 17px 22px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-base);
+  line-height: 1.36;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+button.sp-row {
+  cursor: pointer;
+}
+
+button.sp-row:hover {
+  background: var(--bg-hover);
+}
+
+button.sp-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+  border-radius: var(--radius-sm);
+}
+
+.sp-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 21px;
+  min-height: 22px;
+  color: var(--text-muted);
+}
+
+.sp-icon .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.sp-icon[data-tile] {
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--bg-rail) 65%, var(--text) 2%);
+  color: var(--text);
+}
+
+/* An agent program's logo on its tile. */
+.sp-icon[data-logo] > :is(img, svg) {
+  width: 25px;
+  height: 25px;
+}
+
+:root[data-theme="light"] .sp-icon[data-tile] {
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-button);
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] .sp-icon[data-tile] {
+    background: var(--bg-raised);
+    box-shadow: var(--shadow-button);
+  }
+}
+
+.sp-words {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sp-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  font-weight: 520;
+  line-height: 1.33;
+  letter-spacing: -0.1px;
+}
+
+.sp-line {
+  font-size: 13.5px;
+  font-weight: var(--weight-regular);
+  line-height: 1.45;
+  color: var(--text-faint);
+  text-wrap: pretty;
+}
+
+.sp-value {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 9px;
+  max-width: 52%;
+  font-size: var(--text-md);
+  font-weight: 450;
+  line-height: 1.4;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.sp-value > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sp-chevron {
+  flex: none;
+  color: var(--text-faint);
+}
+
+/* A state that can be well or unwell: a dot and words. */
+.sp-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.sp-state > i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-line);
+}
+
+.sp-state > i[data-tone="warn"] {
+  background: var(--warn);
+}
+
+.sp-state > i[data-tone="danger"] {
+  background: var(--danger);
+}
+
+.sp-state > i[data-tone="off"] {
+  background: var(--text-faint);
+}
+
+/* A narrower column: rows tighten, then a value or control goes under the words. */
+@container sp-page (max-width: 600px) {
+  .sp-row {
+    gap: 11px;
+    padding: 15px 18px;
+  }
+
+  .sp-line,
+  .sp-group-foot {
+    font-size: var(--text-sm);
+  }
+
+  .sp-icon[data-tile] {
+    width: 38px;
+    height: 38px;
+  }
+}
+
+@container sp-page (max-width: 480px) {
+  .sp-row {
+    font-size: var(--text-md);
+  }
+
+  .sp-value {
+    max-width: 50%;
+    font-size: var(--text-sm);
+  }
+}
+
+@media (max-width: 687px) {
+  .sp-row {
+    padding-inline: 16px;
+  }
+
+  .sp-card {
+    border-radius: 16px;
+  }
+}

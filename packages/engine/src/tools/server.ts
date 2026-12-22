@@ -175,7 +175,7 @@ export interface ToolEndpointOptions {
   /** Present only while Google sign-in is configured: the tools that use a granted account. */
   google?: GoogleUse;
   record: EngineRecord;
-  /** The agents' programs, for the tools of Settings › Subscriptions; absent where none are looked at. */
+  /** The agents' programs, for the tools of Settings › Providers; absent where none are looked at. */
   programs?: ToolPrograms;
   botsRoot: string;
   /** The engine's own folder: handed-over files are stored under `files` in it. */

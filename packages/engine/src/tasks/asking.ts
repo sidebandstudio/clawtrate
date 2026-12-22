@@ -126,9 +126,9 @@ function duration(ms: number): string {
 /** The plain line for each way a subscription can't answer, naming it as a person knows it. */
 export const askLines = {
   cannotAnswer: (who: string) => `${who} can't answer a question here yet.`,
-  signedOut: (who: string) => `${who} is signed out. Sign in under Subscriptions.`,
+  signedOut: (who: string) => `${who} is signed out. Sign in to it in Settings.`,
   usedUp: (who: string) => `${who} has reached its usage limit. Try again once it resets.`,
-  noModels: (who: string) => `${who} has no models listed yet. Look again under Subscriptions.`,
+  noModels: (who: string) => `${who} has no models listed yet. Look again in Settings.`,
   notOffered: (who: string) => `${who} doesn't offer that model.`,
   late: (who: string) => `${who} didn't answer in time.`,
   lateStart: (who: string, ms: number) => `${who} didn't start a reply within ${duration(ms)}.`,

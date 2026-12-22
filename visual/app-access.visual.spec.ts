@@ -23,7 +23,7 @@ async function appAccess(page: Page, scene: string, theme: "dark" | "light", cho
     theme,
   );
   await page.keyboard.press("ControlOrMeta+,");
-  await settingsPage(page).getByRole("button", { name: "App access", exact: true }).click();
+  await settingsPage(page).getByRole("button", { name: "Connections", exact: true }).click();
   const access = page.getByTestId("app-access");
   await expect(access).toBeVisible();
   if (choose) await access.getByRole("combobox", { name: "Bot" }).selectOption({ label: "Otto" });
@@ -195,5 +195,5 @@ test("#3635: someone who isn't the owner has no accounts, so Settings offers no 
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await expect(settings.getByRole("button", { name: "Appearance", exact: true })).toBeVisible();
-  await expect(settings.getByRole("button", { name: "App access", exact: true })).toHaveCount(0);
+  await expect(settings.getByRole("button", { name: "Connections", exact: true })).toHaveCount(0);
 });

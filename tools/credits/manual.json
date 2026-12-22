@@ -597,6 +597,18 @@
       "shipsIn": ["desktop"]
     },
     {
+      "id": "lobe-icons-codex-color",
+      "name": "Codex logo in colour, from Lobe Icons",
+      "sourceUrl": "https://github.com/lobehub/lobe-icons",
+      "sourceDetail": "@lobehub/icons-static-svg 1.106.0 (icons/codex-color.svg), its shapes and colours unchanged, spacing only between path numbers",
+      "repoPath": "packages/ui/src/assets/codex-color.svg",
+      "marks": ["Codex"],
+      "license": "MIT",
+      "copyright": "Copyright (c) 2023-present LobeHub",
+      "note": "Lobe Icons publishes its icons under MIT. The mark remains its owner's, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
       "id": "lobe-icons-kiro-agent",
       "name": "Kiro logo, from Lobe Icons",
       "sourceUrl": "https://github.com/lobehub/lobe-icons",

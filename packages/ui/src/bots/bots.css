@@ -1742,35 +1742,100 @@ button.b-open > .icon {
   background: var(--bg-rail);
 }
 
+/* Settings' list: its title with the way back, search, then four headed groups. */
 .b-nav {
   display: flex;
   flex: 1;
   flex-direction: column;
   gap: 2px;
-  padding: 0 8px 12px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 12px 20px;
+  scrollbar-width: none;
+}
+
+.b-nav-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 4px 19px 0;
 }
 
 .b-nav h2 {
-  margin: 14px 12px 12px;
-  font-size: var(--text-title-sm);
-  font-weight: var(--weight-medium);
+  margin: 0;
+  font-size: 23px;
+  font-weight: var(--weight-strong);
+  letter-spacing: -0.6px;
   line-height: 1.25;
 }
 
-.b-nav-back,
+.b-nav-head > .b-nav-back {
+  width: 29px;
+  height: 29px;
+  border-radius: 9px;
+  color: var(--text-muted);
+}
+
+.b-nav-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 9px;
+  width: calc(100% - 8px);
+  height: 38px;
+  margin: 0 4px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--bg-inset);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent);
+  color: var(--text-faint);
+  font: inherit;
+  font-size: var(--text-md);
+  text-align: left;
+  cursor: pointer;
+}
+
+.b-nav-search:hover {
+  background: var(--bg-selected);
+}
+
+.b-nav-search > kbd {
+  margin-left: auto;
+  font: 500 12px var(--font-ui);
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+/* A group: its grey heading, then its pages. */
+.b-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.b-nav-group > h3 {
+  margin: 23px 12px 6px;
+  font-size: var(--text-sm);
+  font-weight: 550;
+  line-height: 1.3;
+  color: var(--text-faint);
+}
+
 .b-nav-item {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 10px;
-  height: 36px;
+  gap: 12px;
+  min-height: 38px;
   padding: 0 12px;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: 11px;
   background: transparent;
   color: var(--text-muted);
-  font-size: var(--text-md);
+  font-size: 14.5px;
   font-weight: var(--weight-medium);
+  line-height: 20px;
   text-align: left;
   cursor: pointer;
 }
@@ -1784,6 +1849,11 @@ button.b-open > .icon {
 .b-nav-item[aria-current="page"] {
   background: var(--bg-selected);
   color: var(--text);
+  font-weight: var(--weight-strong);
+}
+
+.b-nav-item[aria-current="page"] > .icon:first-child {
+  color: var(--accent);
 }
 
 .b-nav-back .icon,
@@ -1791,18 +1861,19 @@ button.b-open > .icon {
   flex: none;
 }
 
+/* The app's version, beside Updates. */
+.b-nav-version {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: var(--weight-regular);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+}
+
 /* A section's chevron shows only where the list stands alone (one pane). */
 .b-nav-item .b-nav-chevron {
   display: none;
   margin-left: auto;
-  color: var(--text-faint);
-}
-
-/* The list's foot: the app's version, quiet, at the end of the list. */
-.b-nav-foot {
-  margin: auto 12px 0;
-  padding-top: 12px;
-  font-size: var(--text-sm);
   color: var(--text-faint);
 }
 
@@ -2559,35 +2630,91 @@ button.b-open > .icon {
   }
 
   .b-nav {
-    gap: 6px;
-    padding: 0 var(--space-4) 16px;
+    gap: 0;
+    padding: 18px 16px 14px;
+  }
+
+  .b-nav-head {
+    margin: 0 0 14px -3px;
   }
 
   .b-nav h2 {
-    margin: 10px 0 10px;
+    font-size: 25px;
   }
 
-  .b-nav-back {
-    align-self: flex-start;
-    margin-left: -8px;
-    padding: 0 8px;
+  .b-nav-search {
+    width: 100%;
+    height: 41px;
+    margin: 0;
+    font-size: var(--text-base);
   }
 
-  /* The list alone is rows that open a page: a card each, with a chevron. */
+  .b-nav-search > kbd {
+    display: none;
+  }
+
+  /* The list alone: each group a card of rows that open a page, with a chevron. */
+  .b-nav-group {
+    gap: 0;
+  }
+
+  .b-nav-group > h3 {
+    margin: 0;
+    padding: 19px 13px 8px;
+  }
+
   .b-nav-item {
-    height: 52px;
-    padding: 0 16px;
+    position: relative;
+    min-height: 47px;
+    padding: 0 15px;
+    gap: 13px;
+    border-radius: 0;
     background: var(--bg-bubble);
     color: var(--text);
-    font-size: var(--text-base);
+    font-size: 16px;
+  }
+
+  .b-nav-group > h3 + .b-nav-item {
+    border-radius: 16px 16px 0 0;
+  }
+
+  .b-nav-group > .b-nav-item:last-child {
+    border-radius: 0 0 16px 16px;
+  }
+
+  .b-nav-group > h3 + .b-nav-item:last-child {
+    border-radius: 16px;
+  }
+
+  .b-nav-item + .b-nav-item::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 14px;
+    left: 46px;
+    height: 1px;
+    background: var(--border);
   }
 
   .b-nav-item[aria-current="page"] {
     background: var(--bg-bubble);
+    font-weight: var(--weight-medium);
+  }
+
+  .b-nav-item[aria-current="page"] > .icon:first-child {
+    color: var(--text-muted);
+  }
+
+  .b-nav-item > .icon:first-child {
+    color: var(--text-muted);
   }
 
   .b-nav-item .b-nav-chevron {
     display: block;
+  }
+
+  .b-nav-version + .b-nav-chevron {
+    margin-left: 0;
   }
 
   :is(.settings-pane, .b-settings-page) .b-section-head {

@@ -245,7 +245,8 @@ export function Shell({
   onUnreadCount?: ((count: number) => void) | undefined;
   /** The brand and the update button the one-pane layout shows at the top of the rail. */
   railTop?: ReactNode;
-  onOpenSettings: (section?: SettingsSection) => void;
+  /** Opens Settings at a section; from search, at the row it was found by. */
+  onOpenSettings: (section?: SettingsSection, openClaw?: boolean, row?: string | null) => void;
   /** Set while a window over the shell (Get help) covers it. */
   inert?: boolean;
   /**
@@ -1642,7 +1643,7 @@ export function Shell({
       }
       if (target.kind === "setting") {
         closePalette(false);
-        onOpenSettings(target.section);
+        onOpenSettings(target.section, false, target.row ?? null);
         return;
       }
       if (target.kind === "routine") {
@@ -2363,8 +2364,13 @@ export function Shell({
   // In one pane, which of the two Settings shows: its list (in the rail), or a section.
   const [settingsShows, setSettingsShows] = useState<"nav" | "section">("section");
   const settingsSlots = useMemo(
-    () => ({ nav: settingsNav, pane: settingsPane, onPane: setSettingsShows }),
-    [settingsNav, settingsPane],
+    () => ({
+      nav: settingsNav,
+      pane: settingsPane,
+      onPane: setSettingsShows,
+      openSearch: () => openPalette("search"),
+    }),
+    [settingsNav, settingsPane, openPalette],
   );
   // On a phone the rail disappears while reading a chat or a Settings section.
   const railHidden =
