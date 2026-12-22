@@ -1,0 +1,63 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Connections"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Google":
+  - button "Back to Connections": Connections
+  - heading "Google" [level=3]
+  - button "Manage Google"
+  - text: desk@example.com Google account
+  - button "Switch, desk@example.com": Switch
+  - group "Permissions":
+    - heading "Permissions" [level=4]
+    - tablist "Bot":
+      - tab "main" [selected]
+      - tab "Juniper"
+      - tab "Marlow"
+      - tab "Otto"
+      - tab "Pip"
+      - tab "Quartermaster of the Family Calendar and Errands"
+    - tabpanel "main":
+      - text: Read Gmail Find and read messages.
+      - switch "Read Gmail"
+      - text: Save drafts
+      - button "About Save drafts"
+      - text: Write drafts in Gmail without sending them.
+      - switch "Save drafts"
+      - text: Read calendar See events and their times.
+      - switch "Read calendar"
+      - text: Send email Not available yet. Off
+      - paragraph: Everything here starts off. Choose only what main needs.
+  - dialog "Google accounts":
+    - heading "Google accounts" [level=2]
+    - button "Close"
+    - button "desk@example.com"
+    - button "club@example.com"
+  - status
+- status

@@ -1,0 +1,49 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Connections"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Activity":
+  - button "Back to Connections": Connections
+  - heading "Activity" [level=3]
+  - combobox "Bot":
+    - option "All bots" [selected]
+    - option "main"
+    - option "Juniper"
+    - option "Marlow"
+    - option "Otto"
+    - option "Pip"
+    - option "Quartermaster of the Family Calendar and Errands"
+  - paragraph: Only you can see this. It leaves out what was read or written.
+  - group "Today":
+    - heading "Today" [level=4]
+    - list:
+      - listitem: Pip · Read Gmail desk@example.com · 5:36 PM Refused
+      - listitem: Otto · Read calendar desk@example.com · 5:29 PM Allowed
+  - status
+- status
