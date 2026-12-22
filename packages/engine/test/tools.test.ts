@@ -2037,6 +2037,12 @@ if (process.argv[2] === "serve") {
       "message_bot",
       "read_task",
       "schedule_check_in",
+      "list_routines",
+      "pause_routine",
+      "resume_routine",
+      "change_routine_schedule",
+      "change_routine_message",
+      "remove_routine",
       "make_bot",
       "start_brief",
       "publish_brief",
@@ -2057,12 +2063,15 @@ if (process.argv[2] === "serve") {
     }
   });
 
-  it("asks first only for the tools that start work elsewhere, each card in its own words", () => {
+  it("asks first only for the tools that start work elsewhere or change what a routine does later, each card in its own words", () => {
     const names = TOOLS.map((tool) => tool.name);
     for (const kept of OWN_TOOLS) expect(names).toContain(kept);
     expect(names.filter((name) => !OWN_TOOLS.has(name))).toEqual([
       "message_bot",
       "schedule_check_in",
+      "resume_routine",
+      "change_routine_schedule",
+      "change_routine_message",
       "make_bot",
       "set_bot_model",
     ]);
@@ -2888,6 +2897,104 @@ if (process.argv[2] === "serve") {
       ).error,
     ).toBe(false);
     expect(last()).toMatchObject({ name: "Quiz.html", type: "application/vnd.clawtrate.page" });
+  });
+
+  it("#3866 a revised page names the page of this task it revises, and only a page", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    const last = () => e.record.snapshot(taskId).messages.at(-1)?.file;
+    expect((await call("render_page", { title: "Budget", html: "<p>Budget</p>" })).error).toBe(
+      false,
+    );
+    const first = last()!.id;
+    writeFileSync(join(e.root, "ada", "notes.txt"), "notes");
+    expect((await call("send_file", { path: "notes.txt" })).error).toBe(false);
+    const notes = last()!.id;
+    const before = e.record.snapshot(taskId).messages.length;
+    for (const revises of ["missing", notes])
+      expect(
+        await call("render_page", { title: "Budget", html: "<p>Again</p>", revises }),
+      ).toMatchObject({ error: true });
+    expect(e.record.snapshot(taskId).messages).toHaveLength(before);
+    expect(
+      (await call("render_page", { title: "Budget", html: "<p>Revised</p>", revises: first }))
+        .error,
+    ).toBe(false);
+    expect(last()).toMatchObject({ type: "application/vnd.clawtrate.page", updates: first });
+    const second = last()!.id;
+    expect(
+      (await call("render_page", { title: "Budget", html: "<p>Again</p>", revises: second })).error,
+    ).toBe(false);
+    expect(last()?.updates).toBe(second);
+    // Another conversation's page is not one of this one's.
+    const other = await e.working();
+    const elsewhere = await e.client(other.token);
+    expect(
+      await elsewhere.call("render_page", { title: "Budget", html: "<p>x</p>", revises: first }),
+    ).toMatchObject({ error: true });
+  });
+
+  it("#3866 a message that replies to a page of this task gives the bot that page's name and id", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    const last = () => e.record.snapshot(taskId).messages.at(-1)!;
+    expect((await call("render_page", { title: "Budget", html: "<p>Budget</p>" })).error).toBe(
+      false,
+    );
+    const page = last();
+    writeFileSync(join(e.root, "ada", "notes.txt"), "notes");
+    expect((await call("send_file", { path: "notes.txt" })).error).toBe(false);
+    const notes = last();
+    const finish = async (n: number) => {
+      await vi.waitFor(() => expect(e.held).toHaveLength(1));
+      e.held.shift()!();
+      await vi.waitFor(() => expect(e.record.snapshot(taskId).turns[n]?.status).toBe("finished"));
+    };
+    await finish(0);
+    const edits = "Revise “Budget” with this edit:\n1. The heading “Budget”: Call it “Spring”";
+    e.commit("message.send", { taskId, text: edits, replyTo: page.id });
+    await vi.waitFor(() => expect(e.given).toHaveLength(2));
+    expect(e.given[1]).toBe(`> Replying to your page "Budget" (id ${page.file!.id})\n\n${edits}`);
+    // The person's message is kept as they wrote it, the page as the message it replies to.
+    expect(last()).toMatchObject({ text: edits, replyTo: { messageId: page.id } });
+    await finish(1);
+    // A reply to any other file is given as it was written.
+    e.commit("message.send", { taskId, text: "Thanks", replyTo: notes.id });
+    await vi.waitFor(() => expect(e.given).toHaveLength(3));
+    expect(e.given[2]).toBe("Thanks");
+  });
+
+  it("#3866 a command that replies to a page reaches the program as written, in a turn of its own or mid-turn", async () => {
+    const e = await engine({ canSteer: true });
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    expect((await call("render_page", { title: "Budget", html: "<p>Budget</p>" })).error).toBe(
+      false,
+    );
+    const page = e.record.snapshot(taskId).messages.at(-1)!;
+    e.commit("bot.commands.report", {
+      botId: "ada",
+      agent: "codex",
+      subscription: "codex",
+      commands: [{ name: "review", kind: "command", description: "Review the changes" }],
+    });
+    const line = `> Replying to your page "Budget" (id ${page.file!.id})\n\n`;
+    const say = (text: string) => e.commit("message.send", { taskId, text, replyTo: page.id });
+    // Into the running turn.
+    say("/review mid-turn");
+    await vi.waitFor(() => expect(e.agent.steered).toEqual(["/review mid-turn"]));
+    say("/tmp is full");
+    await vi.waitFor(() => expect(e.agent.steered[1]).toBe(`${line}/tmp is full`));
+    await vi.waitFor(() => expect(e.held).toHaveLength(1));
+    e.held.shift()!();
+    await vi.waitFor(() => expect(e.record.snapshot(taskId).turns[0]?.status).toBe("finished"));
+    // In a turn of its own.
+    say("/review it");
+    await vi.waitFor(() => expect(e.given).toHaveLength(2));
+    expect(e.given[1]).toBe("/review it");
+    expect(e.agent.started.at(-1)?.command).toBe(true);
   });
 
   it("hands over a file of its own folder only, read back whole, and gone with its task", async () => {

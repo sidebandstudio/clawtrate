@@ -25,6 +25,13 @@ describe("the engine's server", () => {
     expect(await other.next()).not.toHaveProperty("computer");
   });
 
+  it("#3866: the welcome says a bot is given the page edits are for and can name the one it revises", async () => {
+    const { port } = await serve(testRecord());
+    const peer = await connect(port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    expect(await peer.next()).toMatchObject({ t: "welcome", pageRevisions: true });
+  });
+
   it("refuses a first frame that is not hello, another protocol and a wrong secret, then closes", async () => {
     const { port } = await serve(testRecord());
     const cases: [Frame | string, string][] = [

@@ -971,6 +971,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       briefRoutines: true,
       routineGuards: true,
       proposalReceipts: true,
+      pageRevisions: true,
       ...(record.inventory && scopes.includes("read") && { skillInventory: true as const }),
       ...(options.macComputer &&
         scopes.includes("manage") && {

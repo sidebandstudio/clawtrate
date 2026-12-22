@@ -73,6 +73,7 @@ import {
 import { createPortal } from "react-dom";
 import { AccessBar } from "./AccessBar.tsx";
 import { onReadingSent, useReadingAsk } from "./work/reading-ask.ts";
+import { PageRequestContext, type PageRequest } from "./work/InteractivePage.tsx";
 import { NameLine } from "./bots/NameLine.tsx";
 import { JobLine } from "./bots/JobLine.tsx";
 import { offerScope } from "./bots/setup-offers.ts";
@@ -1225,6 +1226,8 @@ const TranscriptView = memo(function TranscriptView({
         // that introduces this message, which is not when that turn's work happened.
         const before = endingsBefore.get(item.id);
         if (before) rows.push(...before);
+        // Above its time too: the calls its turn made before an answer (`followsCall`).
+        if (item.followsCall) rows.push(<ItemFeed key={`calls-${item.id}`} itemId={item.id} />);
         // Its send again is drawn for it, where and when that went.
         if (live.resent.has(item.id)) continue;
       }
@@ -2183,6 +2186,7 @@ export function Conversation({
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const addDraft = useRef<AddDraft>(null);
   const attachFiles = useRef<AttachFiles>(null);
+  const pageRequest = useRef<PageRequest>(null);
   // A file held over the conversation, while it has a composer to take it (F-074).
   const [fileOver, setFileOver] = useState(false);
   const carriesFiles = (event: DragEvent) =>
@@ -3009,7 +3013,12 @@ export function Conversation({
           notice: addNotice,
         }}
       >
-        <ReplyCache.Provider value={replyCache}>{body}</ReplyCache.Provider>
+        <ReplyCache.Provider value={replyCache}>
+          {/* A page's edits go to the bot through this task's composer, while it has one. */}
+          <PageRequestContext.Provider value={task && bot && hasComposer ? pageRequest : null}>
+            {body}
+          </PageRequestContext.Provider>
+        </ReplyCache.Provider>
       </SentLinkActionsContext.Provider>
       {aboveComposer}
       {hasComposer ? createPortal(notes, notesHost) : notes}
@@ -3065,6 +3074,7 @@ export function Conversation({
               focusRef={fieldRef}
               addDraft={addDraft}
               attachFiles={attachFiles}
+              pageRequest={pageRequest}
               holding={held}
             />,
             composerHost,

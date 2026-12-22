@@ -579,8 +579,24 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const messages = state.messages(task.id);
     // A task can hold two files with the same name. Keep the full path out of the hand-off.
     const pathHash = typeof path === "string" ? hashPath(task.id, path) : undefined;
+    // A page names the page of this task it revises; any other name is refused.
+    const { revises } = command.payload;
+    const revised =
+      typeof revises === "string"
+        ? messages.find(
+            (each) =>
+              each.file?.id === revises &&
+              each.file.type === "application/vnd.clawtrate.page" &&
+              type === "application/vnd.clawtrate.page",
+          )?.file?.id
+        : undefined;
+    if (revises !== undefined && revised === undefined)
+      return { refused: "That page isn't one of this conversation's pages." };
     const previous =
-      linked === true && pathHash !== undefined ? state.handedAtPath(task.id, pathHash) : undefined;
+      revised ??
+      (linked === true && pathHash !== undefined
+        ? state.handedAtPath(task.id, pathHash)
+        : undefined);
     const turnId = state.runningTurn(task.id)?.id ?? null;
     const named =
       typeof command.payload.document === "string"

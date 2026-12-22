@@ -769,6 +769,34 @@ describe("F-282: Start as new task", () => {
   });
 });
 
+describe("#4175: Send while the engine is away", () => {
+  it("#4175: a writable engine connection that dropped turns Send off with why; a press sends nothing and the words stay", async () => {
+    const { client, commands, renderer } = await waitingOnEngine();
+    const drawn = { renderer, commands } as unknown as Drawn;
+    // What the engine's welcome granted a paired phone that may operate.
+    await act(async () =>
+      client.set((now) => ({
+        ...now,
+        connection: { ...now.connection, scopes: ["read", "operate"] },
+      })),
+    );
+    await type(drawn, "Also the logs");
+    expect(one(drawn, "send").props.accessibilityState).toBeUndefined();
+    await act(async () =>
+      client.set((now) => ({ ...now, connection: { ...now.connection, status: "reconnecting" } })),
+    );
+    const send = one(drawn, "send");
+    expect(send.props.accessibilityState).toEqual({ disabled: true });
+    expect(send.props.accessibilityHint).toBe("Waiting for Garden Mac. Your words stay here.");
+    // Nothing typed while it is away goes later: the field keeps its own words.
+    expect(field(drawn).props.placeholder).toBe("Ask Otto");
+    await press(send);
+    await act(() => sleep(50));
+    expect(of(drawn, "sendMessage")).toEqual([]);
+    expect(field(drawn).props.value).toBe("Also the logs");
+  });
+});
+
 describe("F-280 F-281 F-421: waiting messages' buttons", () => {
   it("Tell it now goes once per press, next to a running turn that takes a message", async () => {
     const { commands, renderer } = await waitingOnEngine({ canSteer: true });

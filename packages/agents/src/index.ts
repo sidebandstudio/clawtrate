@@ -27,6 +27,8 @@ export {
   engineToolPrompt,
   OWN_TOOLS,
   proofIn,
+  ROUTINE_DAYS,
+  runsOnDays,
   STARTED_TASK_ADDRESS,
   TOOL_SERVER_NAME,
 } from "./engine-tools.ts";
