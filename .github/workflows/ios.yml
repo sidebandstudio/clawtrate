@@ -124,6 +124,8 @@ jobs:
     runs-on: xcode-27
     strategy:
       fail-fast: false
+      # GitHub drops a job after it waits 15 minutes for a Mac.
+      max-parallel: 5
       matrix:
         job: ${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || '["engine-1", "engine-2", "engine-3", "engine-4", "engine-5", "engine-6", "engine-7", "engine-8", "engine-9", "engine-10", "engine-11", "engine-12", "engine-13", "duo"]')) }}
     # A numbered job: about 1.25 times the longest seen on GitHub's runner, 143 minutes on a loaded
