@@ -2557,6 +2557,16 @@ describe("the home's remote adapter", () => {
     expect(old.sent.at(-1)).toMatchObject({ call: "close", sid: old.sent[0]!.sid });
   });
 
+  it("#4482: a replaced link closes its session even if it refuses the pending start", async () => {
+    const old = await opened();
+    const starting = old.session.startTurn({ turnId: "first", text: "Hi", files: [] });
+    linked(old.hub);
+    old.link.receive({ kind: "answer", id: old.sent.at(-1)!.id, ok: false, reason: "Refused" });
+    await expect(starting).rejects.toThrow("Refused");
+    expect(old.seen.at(-1)).toMatchObject({ type: "session", status: "closed" });
+    expect(old.sent.at(-1)).toMatchObject({ call: "close" });
+  });
+
   it("#4482: a run already sent finishes on its own link before its session closes", async () => {
     const old = await opened();
     await old.start("first");

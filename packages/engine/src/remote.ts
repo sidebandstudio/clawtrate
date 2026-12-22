@@ -818,6 +818,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         await ask("start", given, ended, taken).catch((error: unknown) => {
           if (remote.ran === turn.turnId) return;
           endTurn();
+          if (retiring) remote.retire();
           throw error;
         });
       },
