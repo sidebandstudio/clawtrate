@@ -1,12 +1,14 @@
 // An answer that names a row or a page of the file its question quoted offers to open the file
 // there (#3880): "Open at row 4" under the answer opens the table with that row selected, or the
-// PDF at that page. Only a plain mention counts ("row 4", "page 2"), of the one file the question
-// quoted, or, when it quoted several, of the one the answer names. Anything less clear offers
-// nothing. The file is found by what the conversation holds before the question: a file handed
-// over after it never takes the answer over, and two files of one name before it can't be told
-// apart, so neither is offered.
+// PDF at that page. Only a plain mention of one place counts ("row 4", "page 2"), of the one file
+// the question quoted, or, when it quoted several, of the one the answer names. An answer that
+// names any other file, or a range or a list of places, offers nothing. The file is the one of
+// that name sent before the question: a file sent after it never takes the answer over, and two
+// files of one name before it can't be told apart, so neither is offered. Names are compared in
+// the form a quote gives them (`quoteTitle`). Opening the wrong file is the one thing this never
+// does: when in doubt, nothing is offered.
 
-import { splitQuotes, type ChatFile } from "@clawtrate/core";
+import { quoteTitle, splitQuotes, type ChatFile, type HandedFileList } from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
 import type { Handed } from "./reader-steps.ts";
 
@@ -15,19 +17,45 @@ export type CitedAt = { row: number } | { page: number };
 
 /**
  * What an answer offers: the file to open and where; the line that says the file is no longer in
- * this conversation; or nothing (null).
+ * this conversation; or nothing (null). While the conversation's older part isn't loaded, the file
+ * is chosen at the press, from the task's whole list (`check`): `handed` is the one of its name
+ * the loaded part holds before the question, if any.
  */
 export type Cited =
-  | { kind: "open"; name: string; handed: Handed; at: CitedAt }
+  | { kind: "open"; name: string; at: CitedAt; handed: Handed; check: false }
+  | { kind: "open"; name: string; at: CitedAt; handed: Handed | null; check: true }
   | { kind: "not-here"; name: string };
 
 /** A table the reader numbers as the question did: a CSV or TSV file, the heading row 1. */
 const HAS_ROWS = /\.(csv|tsv)$/i;
 const HAS_PAGES = /\.pdf$/i;
-/** "row 4", "page 2", on their own: not "row 4–6", "row 4.5" or "row 4,000". */
-const PLACE = /\b(row|page)\s+(\d{1,6})\b(?!\s*[–-]\s*\d|[.,]\d)/gi;
-/** "rows 3 and 4", "pages 2–3": more than one place. */
-const PLACES = /\b(rows|pages)\s+\d/i;
+/** "row 4", "page 2". */
+const PLACE = /\b(row|page)\s+(\d{1,6})\b/gi;
+/**
+ * More than one place, anywhere in the answer: "rows 4, 6", "row 4–6", "row 4 to 6", "row 4
+ * through 6", "row 4 until 6", "row 4 and 6", "row 4 or row 6", and "row 4.5", which is no row.
+ */
+const SEVERAL =
+  /\b(?:rows|pages)\s+\d|\b(?:row|page)\s+\d+(?:[.,]\d|\s*(?:[–—-]|to|through|thru|until|till|and|or|&|,|\/|\+)\s*(?:(?:row|page)\s+)?\d)/i;
+/** Where a file name ends in an answer: a table's or a PDF's own ending, and nothing more of it. */
+const NAME_END = /\.(?:csv|tsv|pdf)(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}])/giu;
+/** Marks that close a name written between them, each with the mark that opens it. */
+const CLOSES: Record<string, string> = {
+  '"': '"',
+  "'": "'",
+  "`": "`",
+  "*": "*",
+  _: "_",
+  "”": "“",
+  "’": "‘",
+  "]": "[",
+};
+/** What may come right before a name and still be part of it: a longer name, or a path. */
+const IN_NAME = /[\p{L}\p{N}._~\\/-]/u;
+/** A letter or a digit. */
+const IN_WORD = /[\p{L}\p{N}]/u;
+/** What ends a word of a name no one knows. */
+const NOT_IN_WORD = /[\s"'`*[\]()<>“”‘’]/;
 
 export const CITED_WORDS = {
   open: (at: CitedAt) => ("row" in at ? `Open at row ${at.row}` : `Open at page ${at.page}`),
@@ -37,26 +65,61 @@ export const CITED_WORDS = {
   gone: (name: string) => `${name} is gone.`,
   noPlace: (name: string, at: CitedAt) =>
     "row" in at ? `${name} has no row ${at.row}.` : `${name} has no page ${at.page}.`,
+  many: (name: string) => `More than one ${name} was sent here. Open the one you mean.`,
 } as const;
 
-/** Whether `text` names the file `name` as a word of its own: not inside a longer name. */
-function names(text: string, name: string): boolean {
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?<![\\w.-])${escaped}(?![\\w-]|\\.\\w)`, "i").test(text);
+/**
+ * The file `text` names where a name ends at `end`: what marks around it hold (quotation marks,
+ * code marks, bold, a link's text); else the longest of `forms` written whole there, not the end
+ * of a longer name; else the word that ends there, a name no one knows.
+ */
+function nameAt(text: string, end: number, forms: readonly string[]): string {
+  const opens = CLOSES[text[end] ?? ""];
+  if (opens !== undefined) {
+    const line = text.lastIndexOf("\n", end - 1) + 1;
+    const from = text.lastIndexOf(opens, end - 1);
+    // An opening mark starts a word: the apostrophe in "It's" opens nothing.
+    if (from >= line && !IN_WORD.test(text[from - 1] ?? " "))
+      return text.slice(from + 1, end).replace(/^[*_`]+/, "");
+  }
+  for (const form of forms) {
+    const start = end - form.length;
+    if (start >= 0 && text.slice(start, end) === form && !IN_NAME.test(text[start - 1] ?? " "))
+      return form;
+  }
+  let start = end;
+  while (start > 0 && !NOT_IN_WORD.test(text[start - 1]!)) start -= 1;
+  return text.slice(start, end);
+}
+
+/**
+ * Every file of a table or a PDF that `reply` names, in the form a quote gives a name. `known` are
+ * the names the conversation holds; a longer one of them wins over a shorter one it ends with. A
+ * link's address isn't read: its text names the file.
+ */
+export function fileMentions(reply: string, known: readonly string[]): string[] {
+  const text = reply.replace(/\]\([^)\s]*\)/g, "]");
+  // Each name as it is and on one line, whole: the form a quote gives it comes after.
+  const forms = [...new Set(known.flatMap((name) => [name, name.replace(/\s+/g, " ").trim()]))];
+  forms.sort((a, b) => b.length - a.length);
+  return [...text.matchAll(NAME_END)].map((match) =>
+    quoteTitle(nameAt(text, match.index + match[0].length, forms)),
+  );
 }
 
 /**
  * The place `reply` offers to open. `asked` is the question it answers; `before` are the files
- * handed over in the conversation before that question, in order; `whole` says the conversation
- * is held from its start, so a file not among them is no longer in it.
+ * handed over in the loaded conversation before that question, in order; `known` the names of all
+ * files handed over in it up to the answer; `whole` says the conversation is loaded from its start.
  */
 export function citedPlace(
   reply: string,
   asked: string | null,
   before: readonly Handed[],
+  known: readonly string[],
   whole: boolean,
 ): Cited | null {
-  if (asked === null || PLACES.test(reply)) return null;
+  if (asked === null || SEVERAL.test(reply)) return null;
   const found = new Set<string>();
   for (const match of reply.matchAll(PLACE))
     found.add(`${match[1]!.toLowerCase()} ${Number(match[2])}`);
@@ -64,23 +127,65 @@ export function citedPlace(
   const [kind, written] = [...found][0]!.split(" ") as ["row" | "page", string];
   const number = Number(written);
   if (number < 1) return null;
+  const at = kind === "row" ? { row: number } : { page: number };
   const quoted = [...new Set(splitQuotes(asked).quotes.map((quote) => quote.title))];
-  const fits = quoted.filter((name) => (kind === "row" ? HAS_ROWS : HAS_PAGES).test(name));
-  // The file named in the answer, when it names any: it must be one of those that fit.
-  const others = new Set([...quoted, ...before.map((each) => each.file.name)]);
-  const named = [...others].filter((name) => names(reply, name));
-  const name = fits.length === 1 && named.length === 0 ? fits[0]! : named[0];
-  if (name === undefined || named.length > 1 || !fits.includes(name)) return null;
-  // The file by what the record holds: the one of that name before the question.
-  const same = before.filter((each) => each.file.name === name);
-  if (same.length === 0) return whole ? { kind: "not-here", name } : null;
-  if (same.length > 1 || same[0]!.file.artifactId === null) return null;
-  return {
-    kind: "open",
-    name,
-    handed: same[0]!,
-    at: kind === "row" ? { row: number } : { page: number },
+  const sameName = (name: string) => before.filter((each) => quoteTitle(each.file.name) === name);
+  // A quoted name that may be of the place's kind: by its own ending, or by its files' when it
+  // was cut.
+  const fits = (name: string) => {
+    const kindOf = kind === "row" ? HAS_ROWS : HAS_PAGES;
+    return kindOf.test(name) || sameName(name).some((each) => kindOf.test(each.file.name));
   };
+  // Any file the answer names must be the one quoted: another, known or not, offers nothing.
+  const named = new Set(fileMentions(reply, [...quoted, ...known]));
+  const name = named.size === 1 ? [...named][0]! : named.size === 0 ? null : undefined;
+  const meant =
+    name === null ? quoted.filter(fits) : name !== undefined && quoted.includes(name) ? [name] : [];
+  if (meant.length !== 1 || !fits(meant[0]!)) return null;
+  const title = meant[0]!;
+  // The file by what the record holds: the one of that name before the question.
+  const same = sameName(title);
+  if (same.length > 1 || same[0]?.file.artifactId === null) return null;
+  const handed = same[0] ?? null;
+  if (whole)
+    return handed
+      ? { kind: "open", name: title, at, handed, check: false }
+      : { kind: "not-here", name: title };
+  return { kind: "open", name: title, at, handed, check: true };
+}
+
+/**
+ * What a press opens while the conversation's older part isn't loaded, from the task's list of
+ * files (`listHandedFiles`, null when it couldn't be read). The listed files the loaded part
+ * doesn't hold (`held`, by id) are older than all of it, so they came before the question: with
+ * the loaded one, exactly one file of the name opens. More than one is said; none, from a whole
+ * list, is no longer in this conversation. A list that couldn't be read, or one cut short with
+ * none in it, leaves the choice as the loaded part makes it.
+ */
+export function pressChoice(
+  cited: Extract<Cited, { check: true }>,
+  list: HandedFileList | null,
+  held: ReadonlySet<string>,
+): { open: Handed } | { many: true } | { notHere: true } | null {
+  if (list === null) return cited.handed ? { open: cited.handed } : null;
+  const older = list.files
+    .filter((each) => !held.has(each.artifactId) && quoteTitle(each.name) === cited.name)
+    .map(
+      (each): Handed => ({
+        file: {
+          artifactId: each.artifactId,
+          name: each.name,
+          mimeType: each.mimeType,
+          sizeBytes: each.sizeBytes,
+          ...(each.document && { document: each.document }),
+        },
+        sentAt: null,
+      }),
+    );
+  const all = cited.handed ? [...older, cited.handed] : older;
+  if (all.length > 1) return { many: true };
+  if (all.length === 1) return { open: all[0]! };
+  return list.total > list.files.length ? null : { notHere: true };
 }
 
 /**
