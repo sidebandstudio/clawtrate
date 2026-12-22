@@ -249,6 +249,7 @@ type TurnView = Pick<
   | "itemInput"
   | "itemStartedTask"
   | "request"
+  | "personSpokeIn"
   | "openRequests"
   | "sendingMail"
   | "unfinishedTurns"
@@ -353,6 +354,17 @@ export function turnView(db: DatabaseSync): TurnView {
       const row = db.prepare("SELECT * FROM requests WHERE turn_id = ? AND id = ?").get(turnId, id);
       return row === undefined ? undefined : toRequest(row);
     },
+    personSpokeIn: (turnId) =>
+      db
+        .prepare(
+          `SELECT 1 FROM turns WHERE id = ? AND (
+             EXISTS (SELECT 1 FROM messages WHERE messages.task_id = turns.task_id
+               AND messages.turn_id = turns.id AND messages.status = 'steered'
+               AND messages.by_client = 1 AND messages.handed_at IS NOT NULL)
+             OR EXISTS (SELECT 1 FROM requests WHERE requests.turn_id = turns.id
+               AND requests.kind = 'question' AND requests.status = 'answered'))`,
+        )
+        .get(turnId) !== undefined,
     openRequests: (taskId) =>
       db
         .prepare("SELECT * FROM requests WHERE task_id = ? AND status = 'open' ORDER BY rowid")

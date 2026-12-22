@@ -20,6 +20,7 @@ import {
   type EngineRecord,
   type StoredEvent,
 } from "../src/index.ts";
+import { parseSchedule, scheduleKind, type Schedule } from "../src/checkins/schedule.ts";
 import { MAX_TOOL_RESULT_CHARS } from "../src/tools/limits.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock, owner, serve, type Frame } from "./socket.ts";
@@ -57,16 +58,33 @@ const until = (record: EngineRecord, match: (event: StoredEvent) => boolean) =>
     });
   });
 
-/** A record with the ready bots Ada and Bo, a held scripted turn of Ada's, and its tools. */
-async function engine() {
+/**
+ * A record with the ready bots Ada and Bo, a held scripted turn of Ada's, and its tools. With
+ * `canSteer`, a message to a running turn goes to it; with `asks`, a session's first turn asks first.
+ */
+async function engine({ canSteer = false, asks = [] as ScriptStep[] } = {}) {
   const record = testRecord(recordPath(), { newId: randomUUID });
   const root = tempDir("bots-");
   const clock = manualClock();
   clock.jump(NOON);
+  /** Each turn is held in the order it started, until the test lets it go. */
+  const held: (() => void)[] = [];
+  const letGone = new Set<number>();
   const agent = new ScriptedAgent({
-    turns: Array.from({ length: 5 }, () => HOLD),
-    clock: { sleep: () => new Promise<void>(() => {}) },
+    turns: [[...asks, ...HOLD], ...Array.from({ length: 4 }, () => HOLD)],
+    capabilities: { canSteer },
+    clock: {
+      sleep: () =>
+        new Promise<void>((resolve) => {
+          if (letGone.has(held.push(resolve) - 1)) resolve();
+        }),
+    },
   });
+  /** Lets the turn started as number `turn`, from 0, finish. */
+  const letGo = (turn: number) => {
+    letGone.add(turn);
+    held[turn]?.();
+  };
   const endpoint = createToolEndpoint({ record, botsRoot: root, home: tempDir("home-"), clock });
   onTestFinished(() => endpoint.close());
   let given: ReturnType<typeof endpoint.grant>;
@@ -165,6 +183,7 @@ async function engine() {
     commit,
     call,
     callIn,
+    letGo,
     routine,
     checkIn,
     lines,
@@ -611,18 +630,33 @@ const BRIEF = {
   target: "one-task",
 };
 
+const NOT_AN_AFTER = {
+  text:
+    "after is the next that list_routines gave you, and works for a day. Leave it out to list them " +
+    "from the start.",
+  error: true,
+};
+
 /** A character with nine marks on it: one character of a name or a message, ten units long. */
 const marked = (base: string) => `${base}${"\u0301".repeat(9)}`;
 
-/** Runs `id` now, as Run now does, and gives the task its run's turn began in. */
-async function runNow(e: Awaited<ReturnType<typeof engine>>, id: string) {
+type Engine = Awaited<ReturnType<typeof engine>>;
+
+/** The task of the next turn to begin outside Ada's first task once `act` is done. */
+async function nextTask(e: Engine, act: () => unknown) {
   const began = until(
     e.record,
     (event) => event.kind === "turn.began" && event.taskId !== e.taskId,
   );
-  expect(e.commit("checkin.run", { checkInId: id }).receipt.status).toBe("accepted");
+  await act();
   return String((await began).taskId);
 }
+
+/** Runs `id` now, as Run now does, and gives the task its run's turn began in. */
+const runNow = (e: Engine, id: string) =>
+  nextTask(e, () =>
+    expect(e.commit("checkin.run", { checkInId: id }).receipt.status).toBe("accepted"),
+  );
 
 describe("a bot's changes to its routines, said clearly (#4168)", () => {
   it("#4168: Undo of a removal refused for the bot's full tenth place says to delete one, keeps its kind, and works once one is deleted", async () => {
@@ -835,23 +869,16 @@ describe("a bot's changes to its routines, said clearly (#4168)", () => {
     expect(given.length).toBeLessThan(ids.length);
     expect(given).toEqual(ids.slice(0, given.length));
     expect(page.left_out).toBe(ids.length - given.length);
-    expect(page.next).toBe(given.at(-1));
 
     // The rest, after the last one given, even once that one is removed.
-    e.commit("checkin.remove", { checkInId: page.next });
+    e.commit("checkin.remove", { checkInId: given.at(-1) });
     const rest = JSON.parse((await e.call("list_routines", { after: page.next })).text);
     expect(rest.routines.map((each: { id: string }) => each.id)).toEqual(ids.slice(given.length));
     expect(rest).toMatchObject({ left_out: 0, next: null });
 
-    // Only an id of the bot's own routines.
-    const bos = e.routine({ name: "Bo's own" }, "bo");
-    for (const after of [bos, "nowhere"]) {
-      expect(await e.call("list_routines", { after })).toEqual({
-        text:
-          "after is the id of a routine of yours that list_routines gave. Leave it out to list " +
-          "them from the start.",
-        error: true,
-      });
+    // Only what a call returned as next.
+    for (const after of [ids[0], "nowhere", `0.${Number.MAX_SAFE_INTEGER}.${ids[0]}`]) {
+      expect(await e.call("list_routines", { after })).toEqual(NOT_AN_AFTER);
     }
   });
 
@@ -932,5 +959,330 @@ describe("a bot's changes to its routines, said clearly (#4168)", () => {
     // In a turn the person started, the bot's own first run may be sooner.
     const soon = { text: "Soon.", at: "2026-12-21T12:01:00Z" };
     expect((await e.call("schedule_check_in", soon)).error).toBe(false);
+  });
+});
+
+describe("a bot's changes to its routines, with nothing missed (#4242)", () => {
+  /** What a bot reads when its check-in is too soon after `run`, which led to the turn it is in. */
+  const tooSoonAfter = (run: string) => ({
+    text:
+      `That would run it first at 2026-12-21 12:01 (UTC), less than 10 minutes after ${run} that ` +
+      "led to this turn, at 2026-12-21 12:00 (UTC). A check-in you schedule in work a routine's " +
+      "run led to runs no sooner than 10 minutes after that run.",
+    error: true,
+  });
+  const soon = { text: "Again.", at: "2026-12-21T12:01:00Z" };
+  const later = { text: "Again.", at: "2026-12-21T12:10:00Z" };
+
+  it("#4242: a check-in scheduled in a task a routine's run started keeps the ten-minute minimum, until the person writes there", async () => {
+    const e = await engine();
+    const fromRun = await e.callIn(await runNow(e, e.routine()));
+    const started = await nextTask(e, () =>
+      fromRun("start_task", { message: "Look again.", handoff: "background" }),
+    );
+    const there = await e.callIn(started);
+    expect(await there("schedule_check_in", soon)).toEqual(
+      tooSoonAfter('the run of "Morning tide"'),
+    );
+    expect((await there("schedule_check_in", later)).error).toBe(false);
+    // The person's own message in that task starts work of theirs, not the routine's.
+    e.letGo(2);
+    await nextTask(e, () => e.commit("message.send", { taskId: started, text: "Once more" }));
+    const asked = await e.callIn(started);
+    expect((await asked("schedule_check_in", soon)).error).toBe(false);
+  });
+
+  /** Sends the person's message to the turn running in `taskId`, until its agent is given it. */
+  const speak = async (e: Engine, taskId: string) => {
+    const given = until(
+      e.record,
+      (event) => event.kind === "message.handed" && event.taskId === taskId,
+    );
+    e.commit("message.send", { taskId, text: "Remind me in a minute." });
+    await given;
+  };
+
+  it("#4242: once the person writes in a turn as it runs, a time it sets may be sooner, in a routine's run and in a task the run started", async () => {
+    const e = await engine({ canSteer: true });
+    const run = await runNow(e, e.routine());
+    const fromRun = await e.callIn(run);
+    const started = await nextTask(e, () =>
+      fromRun("start_task", { message: "Look again.", handoff: "background" }),
+    );
+    const there = await e.callIn(started);
+    const refused = tooSoonAfter('the run of "Morning tide"');
+    expect(await there("schedule_check_in", soon)).toEqual(refused);
+    await speak(e, started);
+    // It joined the running turn: no other began.
+    expect(e.record.snapshot(started).turns).toHaveLength(1);
+    expect((await there("schedule_check_in", soon)).error).toBe(false);
+    // The run itself is still the routine's, until the person writes there too.
+    expect((await fromRun("schedule_check_in", soon)).error).toBe(true);
+    await speak(e, run);
+    expect((await fromRun("schedule_check_in", soon)).error).toBe(false);
+  });
+
+  it("#4242: once the person answers a turn's question, a time it sets may be sooner", async () => {
+    const question = { type: "ask", id: "q1", kind: "question", prompt: "When?" } as const;
+    const e = await engine({ asks: [question] });
+    const fromRun = await e.callIn(await runNow(e, e.routine()));
+    const started = await nextTask(e, () =>
+      fromRun("start_task", { message: "Look again.", handoff: "background" }),
+    );
+    const there = await e.callIn(started);
+    const open = () => e.record.view((state) => state.openRequests(started))[0];
+    if (open() === undefined) await until(e.record, () => open() !== undefined);
+    // Asked and not answered, it is still the routine's work.
+    expect((await there("schedule_check_in", soon)).error).toBe(true);
+    const { turnId, id: requestId } = open()!;
+    const answer = { text: "In a minute." };
+    const answered = e.commit("request.answer", { turnId, requestId, answer });
+    expect(answered.receipt.error).toBeNull();
+    expect((await there("schedule_check_in", soon)).error).toBe(false);
+  });
+
+  it("#4242: the ten minutes count from the start of the run's minute, as the bot is told it, and the run set for then is made", async () => {
+    const e = await engine();
+    // The scheduler looks every few seconds, so a run is a little late.
+    e.clock.jump(3000);
+    const other = e.routine({ name: "Evening tide" });
+    const id = e.routine();
+    const fromRun = await e.callIn(await runNow(e, id));
+    const at = (routine_id: string, time: string) => ({
+      routine_id,
+      days: ["monday"],
+      time,
+      time_zone: "Europe/Berlin",
+    });
+    for (const each of [id, other]) {
+      expect((await fromRun("change_routine_schedule", at(each, "13:09"))).error).toBe(true);
+      expect((await fromRun("change_routine_schedule", at(each, "13:10"))).error).toBe(false);
+    }
+    const early = { ...later, at: "2026-12-21T12:09:59Z" };
+    expect((await fromRun("schedule_check_in", early)).error).toBe(true);
+    expect((await fromRun("schedule_check_in", later)).error).toBe(false);
+
+    // One the bot made is held to the minimum again as it fires.
+    const own = await engine();
+    await own.call("schedule_check_in", {
+      text: "Look.",
+      every_minutes: 30,
+      new_task_each_time: true,
+    });
+    const [made] = JSON.parse((await own.call("list_routines", {})).text).routines as {
+      id: string;
+    }[];
+    own.clock.jump(3000);
+    const run = await runNow(own, made!.id);
+    const ended = until(own.record, (event) => event.kind === "turn.ended" && event.taskId === run);
+    own.letGo(1);
+    await ended;
+    const slot = NOON + 10 * 60_000;
+    expect((await own.call("change_routine_schedule", at(made!.id, "13:10"))).error).toBe(false);
+    expect(own.checkIn(made!.id)?.nextRunAt).toBe(slot);
+    own.clock.jump(slot - own.clock.now());
+    own.commit("checkin.fire", { checkInId: made!.id, slot });
+    expect(own.checkIn(made!.id)?.lastStatus).toBe("sent");
+  });
+
+  it("#4242: a check-in another bot schedules for a routine's run keeps the minimum, and so does the turn its reply starts", async () => {
+    const e = await engine();
+    const run = await runNow(e, e.routine());
+    const fromRun = await e.callIn(run);
+    const bos = await nextTask(e, () =>
+      fromRun("message_bot", { bot: "Bo", message: "Remind us both in a minute." }),
+    );
+    const bo = await e.callIn(bos);
+    // Ada's routine is not named to Bo.
+    expect(await bo("schedule_check_in", soon)).toEqual(tooSoonAfter("a routine's run"));
+    expect((await bo("schedule_check_in", later)).error).toBe(false);
+    // Bo's reply comes back to the run's task once the run is over, and starts a turn there.
+    const back = await nextTask(e, () => {
+      e.letGo(2);
+      e.letGo(1);
+    });
+    expect(back).toBe(run);
+    const answering = await e.callIn(run);
+    expect(await answering("schedule_check_in", soon)).toEqual(
+      tooSoonAfter('the run of "Morning tide"'),
+    );
+  });
+
+  it("#4242: a routine's run can't move another routine to run within ten minutes of it, so two can't move each other on and on", async () => {
+    const e = await engine();
+    const other = e.routine({ name: "Evening tide" });
+    const fromRun = await e.callIn(await runNow(e, e.routine()));
+    const at = (time: string) => ({
+      routine_id: other,
+      days: ["monday"],
+      time,
+      time_zone: "Europe/Berlin",
+    });
+    expect(await fromRun("change_routine_schedule", at("13:05"))).toEqual({
+      text:
+        'That would run "Evening tide" at 2026-12-21 13:05 (Europe/Berlin), less than 10 minutes ' +
+        `after the run of "Morning tide" that started this turn, at ${BERLIN_1300}. A routine you ` +
+        "change in a routine's run runs no sooner than 10 minutes after that run. The person can " +
+        "set a sooner time on the Routines page.",
+      error: true,
+    });
+    expect(e.checkIn(other)?.schedule).toEqual(DAILY_8);
+    expect((await fromRun("change_routine_schedule", at("13:10"))).error).toBe(false);
+    // In a turn the person started, it may be sooner.
+    expect((await e.call("change_routine_schedule", at("13:05"))).error).toBe(false);
+  });
+
+  it("#4242: pausing and resuming a person's routine is allowed in its own run, and it runs only at the times the person set", async () => {
+    const e = await engine();
+    const every = { kind: "every", ms: 60_000, anchor: NOON };
+    const id = e.routine({ schedule: every });
+    const fromRun = await e.callIn(await runNow(e, id));
+    const next = e.checkIn(id)?.nextRunAt;
+    expect(next).toBe(NOON + 60_000);
+    expect((await fromRun("pause_routine", { routine_id: id })).error).toBe(false);
+    expect((await fromRun("resume_routine", { routine_id: id })).error).toBe(false);
+    expect(e.checkIn(id)).toMatchObject({ enabled: true, schedule: every, nextRunAt: next });
+  });
+
+  it("#4242: a routine the bot scheduled, paused and resumed, still never runs within ten minutes of its last run", async () => {
+    const e = await engine();
+    await e.call("schedule_check_in", {
+      text: "Look.",
+      every_minutes: 10,
+      new_task_each_time: true,
+    });
+    const [made] = JSON.parse((await e.call("list_routines", {})).text).routines as {
+      id: string;
+    }[];
+    const id = made!.id;
+    e.clock.jump(5 * 60_000);
+    await runNow(e, id);
+    await e.call("pause_routine", { routine_id: id });
+    expect((await e.call("resume_routine", { routine_id: id })).error).toBe(false);
+    const slot = NOON + 10 * 60_000;
+    expect(e.checkIn(id)?.nextRunAt).toBe(slot);
+    e.clock.jump(5 * 60_000);
+    e.commit("checkin.fire", { checkInId: id, slot });
+    expect(e.checkIn(id)).toMatchObject({
+      lastStatus: "skipped-too-soon",
+      nextRunAt: slot + 10 * 60_000,
+    });
+  });
+
+  /** `count` routines made in one moment, each entry long, by id: the order they are listed in. */
+  const many = (e: Engine, count: number) =>
+    Array.from({ length: count }, (_, n) =>
+      e.routine({
+        name: `Gauge ${n} ${marked("g").repeat(60)}`,
+        text: marked("a").repeat(200),
+      }),
+    ).sort();
+  const part = async (e: Engine, after?: string) => {
+    const answer = await e.call("list_routines", after === undefined ? {} : { after });
+    expect(answer.error, answer.text).toBe(false);
+    const { routines, next } = JSON.parse(answer.text) as {
+      routines: { id: string }[];
+      next: string | null;
+    };
+    return { ids: routines.map((each) => each.id), next };
+  };
+  /** Every part after `next`, to the last. */
+  const restOf = async (e: Engine, next: string | null) => {
+    const parts: string[][] = [];
+    for (let after = next; after !== null;) {
+      const given = await part(e, after);
+      expect(given.ids.length).toBeGreaterThan(0);
+      parts.push(given.ids);
+      after = given.next;
+    }
+    return parts;
+  };
+
+  it("#4242: routines added, deleted and put back between two parts of a list are given in the next, and none is missed", async () => {
+    const e = await engine();
+    const ids = many(e, 90);
+    const [back] = ids;
+    e.commit("checkin.remove", { checkInId: back });
+    const first = await part(e);
+    expect(first.next).not.toBeNull();
+    const last = first.ids.at(-1)!;
+    const left = ids.filter((id) => id !== back && !first.ids.includes(id));
+
+    // In the same moment as the last one listed, some before it in the list's order.
+    const added = many(e, 20);
+    expect(added.some((id) => id < last)).toBe(true);
+    e.commit("checkin.restore", { checkInId: back });
+    e.commit("checkin.remove", { checkInId: left[0] });
+    // The last one listed goes for good.
+    e.commit("checkin.remove", { checkInId: last });
+    e.clock.jump(HOUR);
+    e.commit("checkin.purge", { checkInId: last });
+
+    const rest = (await restOf(e, first.next)).flat();
+    expect([...rest].sort()).toEqual([back!, ...left.slice(1), ...added].sort());
+  });
+
+  it("#4242: more routines put back than one part holds are each given once, over the parts after", async () => {
+    const e = await engine();
+    const ids = many(e, 180);
+    const away = ids.slice(0, 85);
+    for (const checkInId of away) e.commit("checkin.remove", { checkInId });
+    const first = await part(e);
+    expect(first.next).not.toBeNull();
+    for (const checkInId of away) e.commit("checkin.restore", { checkInId });
+    const parts = await restOf(e, first.next);
+    // The first of them stops among those put back.
+    expect(parts[0]!.every((id) => away.includes(id))).toBe(true);
+    expect(parts[0]!.length).toBeLessThan(away.length);
+    expect([...first.ids, ...parts.flat()].sort()).toEqual(ids);
+  });
+
+  it("#4242: a list left for longer than the engine can say what joined it starts again", async () => {
+    const e = await engine();
+    many(e, 90);
+    const { next } = await part(e);
+    e.routine();
+    e.record.prune(e.clock.now() + 25 * HOUR);
+    expect(await e.call("list_routines", { after: next })).toEqual(NOT_AN_AFTER);
+    expect((await part(e)).ids.length).toBeGreaterThan(0);
+  });
+
+  it("#4242: a routine on days written by name moves to another time with no change of kind, and is listed by its days", async () => {
+    const e = await engine();
+    const cron = (expression: string) => ({ kind: "cron", expression, timeZone: "Europe/Berlin" });
+    const id = e.routine({ schedule: cron("0 8 * * MON") });
+    const runs = async () =>
+      (JSON.parse((await e.call("list_routines", {})).text).routines as { runs: object }[])[0]!
+        .runs;
+    expect(await runs()).toEqual({
+      days: ["monday"],
+      time: "08:00",
+      time_zone: "Europe/Berlin",
+    });
+    await e.call("change_routine_schedule", {
+      routine_id: id,
+      days: ["monday"],
+      time: "09:15",
+      time_zone: "Europe/Berlin",
+    });
+    const [said] = e.lines();
+    expect(said?.text).toBe('Ada changed when the routine "Morning tide" runs.');
+    expect(said?.line).not.toHaveProperty("kinds");
+
+    // The other ways of writing set days that the Routines page reads.
+    for (const [days, kind] of [
+      ["mon-fri", "days"],
+      ["Sun,3", "days"],
+      ["1-5/2", "days"],
+      ["*/2", "days"],
+      ["?", "days"],
+      ["5-7", "days"],
+      ["01", "days"],
+      ["1-05", "days"],
+      ["*/02", "days"],
+      ["MON#1", "cron"],
+      ["FRI-SUN", "cron"],
+    ] as const)
+      expect(scheduleKind(parseSchedule(cron(`0 8 * * ${days}`)) as Schedule), days).toBe(kind);
   });
 });

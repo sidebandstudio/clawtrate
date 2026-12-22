@@ -19,7 +19,14 @@ import type {
   Payload,
   StateView,
 } from "../types.ts";
-import { BOT_MIN_EVERY_MS, nextRun, parseSchedule, slotToFire, type Schedule } from "./schedule.ts";
+import {
+  BOT_MIN_EVERY_MS,
+  isTooSoonAfter,
+  nextRun,
+  parseSchedule,
+  slotToFire,
+  type Schedule,
+} from "./schedule.ts";
 import {
   BRIEF_READS,
   MAX_BOT_CHECKINS,
@@ -717,7 +724,7 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     // One a bot made fires no sooner than the bot's minimum after its last fire, whatever its
     // schedule or a change of the clock says.
     const last = checkIn.madeBy === "bot" ? state.lastSentRun(checkIn.id) : undefined;
-    const tooSoon = last !== undefined && command.at - last.firedAt < BOT_MIN_EVERY_MS;
+    const tooSoon = last !== undefined && isTooSoonAfter(command.at, last.firedAt);
     const next = afterFiring(checkIn, command.at);
     return run(state, checkIn, slot, due, newId, next, tooSoon, text(command.payload, "away"));
   },

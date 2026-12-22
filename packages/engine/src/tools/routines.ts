@@ -23,8 +23,13 @@ const MAX_LISTED = 200;
  */
 export const LISTED_TEXT_UNITS = 500;
 export const NOT_AN_AFTER =
-  "after is the id of a routine of yours that list_routines gave. Leave it out to list them from " +
-  "the start.";
+  "after is the next that list_routines gave you, and works for a day. Leave it out to list them " +
+  "from the start.";
+/**
+ * Where a part of the list stopped: the place of the last routine it gave (when it was made, and
+ * its id) and the record's sequence then, so the next part finds what joined the list before it.
+ */
+const STOPPED = /^(\d{1,16})\.(\d{1,16})\.(.+)$/;
 /** A time of day on a 24-hour clock, as the Routines page writes one. */
 const TIME = /^([01]\d|2[0-3]):([0-5]\d)$/;
 export const TIME_REFUSED = "time is the time of day as HH:MM on a 24-hour clock, such as 08:30.";
@@ -151,28 +156,34 @@ export const listRoutines = defineTool({
     "Lists your routines: the messages you are sent at set times, which the person sees on the " +
     "Routines page, whoever made them, oldest first. Returns JSON: routines, each one's id, name, " +
     "whether it is on or paused, when it runs, its next run and the start of its message, as many " +
-    "whole ones as fit; left_out, how many after them did not; and next, the id of the last one " +
-    "given while any are left out, else null: call again with it as after for the rest. Changes " +
-    "nothing.",
+    "whole ones as fit; left_out, how many more did not; and next, where this part stopped while " +
+    "any are left out, else null: call again with it as after for the rest. A routine added or put " +
+    "back between two parts comes in the next one, so by the last part you were given every one " +
+    "you have, though one put back can come twice. Changes nothing.",
   input: {
     after: z
       .string()
       .min(1)
       .max(256)
       .optional()
-      .describe("The next a call returned, to list the routines after it."),
+      .describe("The next a call returned, as it was given, for the routines it left out."),
   },
   run({ after }, context) {
     const { botId } = context;
-    // Where the last call stopped, even if that routine has been removed since.
-    const from =
-      after === undefined
-        ? undefined
-        : context.record.view((state) => state.checkIn(after) ?? state.removedCheckIn(after));
-    if (after !== undefined && from?.botId !== botId) return refuse(NOT_AN_AFTER);
-    const read = context.record.readers()["checkins.list"]!;
+    const stopped = after === undefined ? null : STOPPED.exec(after);
+    if (after !== undefined && stopped === null) return refuse(NOT_AN_AFTER);
+    const from = stopped && { at: Number(stopped[1]), id: stopped[3]! };
+    const since = stopped && Number(stopped[2]);
+    const readers = context.record.readers();
+    const found = readers["checkins.joined"]!({ botId, after: from, since });
+    if ("refused" in found) return refuse(NOT_AN_AFTER);
+    const { head, joined } = found.value as {
+      head: number;
+      joined: { at: number; checkIn: ListedCheckIn }[];
+    };
+    const read = readers["checkins.list"]!;
     const listed: ListedCheckIn[] = [];
-    let cursor: unknown = from === undefined ? null : { at: from.createdAt, id: from.id };
+    let cursor: unknown = from;
     do {
       const page = read({ botId, limit: MAX_LISTED, after: cursor });
       if ("refused" in page) return refuse(page.refused);
@@ -180,12 +191,24 @@ export const listRoutines = defineTool({
       listed.push(...checkIns);
       cursor = next;
     } while (cursor !== null);
-    const entries = listed.map(entryOf);
+    // What joined the list before the place the last part stopped at comes first. A part that stops
+    // among those stays at that place, and goes on from when the last one given joined.
+    const place = (at: number, id: string, sequence: number) => `${at}.${sequence}.${id}`;
+    const entries = [
+      ...joined.map(({ at, checkIn }) => ({
+        entry: entryOf(checkIn),
+        next: place(from!.at, from!.id, at),
+      })),
+      ...listed.map((each) => ({
+        entry: entryOf(each),
+        next: place(each.createdAt, each.id, head),
+      })),
+    ];
     const result = (kept: number) =>
       JSON.stringify({
-        routines: entries.slice(0, kept),
+        routines: entries.slice(0, kept).map(({ entry }) => entry),
         left_out: entries.length - kept,
-        next: kept > 0 && kept < entries.length ? entries[kept - 1]!.id : null,
+        next: kept > 0 && kept < entries.length ? entries[kept - 1]!.next : null,
       });
     // As many whole entries as fit under the result limit, so it is never cut in the middle.
     let [fits, over] = [0, Math.min(entries.length, MAX_LISTED) + 1];
@@ -232,8 +255,9 @@ export const changeRoutineSchedule = defineTool({
     "Changes when one of your routines runs: on the days given, at one time of day, in one time " +
     "zone, as the Routines page sets it. This task shows a line saying so, and the person can " +
     "undo it. Its next run comes no sooner than " +
-    `${BOT_MIN_EVERY_MS / 60_000} minutes after its last run. Returns when it runs and its next ` +
-    "run, read back after the change, or why it was refused.",
+    `${BOT_MIN_EVERY_MS / 60_000} minutes after its last run, nor after a routine's run that led ` +
+    "to this turn. Returns when it runs and its next run, read back after the change, or why it " +
+    "was refused.",
   input: {
     routine_id: ROUTINE_ID,
     days: z
