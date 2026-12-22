@@ -128,6 +128,33 @@ describe("the Claude Code adapter, against recordings", () => {
     ]);
   });
 
+  it("#3867: names the file its Read tool reads, and no file for a search or a command that prints one", async () => {
+    const at = "/tmp/claude-adapter-test/references/trip.txt";
+    const played = play(
+      withFileTools([
+        { name: "Read", input: { file_path: at }, output: {} },
+        { name: "Grep", input: { pattern: "platform", path: at }, output: {} },
+        { name: "Bash", input: { command: `cat ${at}` }, output: {} },
+      ]),
+    );
+    const watched = await open(played);
+    await watched.session.startTurn({
+      turnId: "t1",
+      text: prompts(played.recording)[0]!,
+      files: [],
+    });
+    expect(await watched.ended("t1")).toMatchObject({ outcome: "finished" });
+    played.player.finish();
+    const done = of(watched.events, "work_item").filter(
+      (item) => item.status === "completed" && item.kind !== "thinking",
+    );
+    expect(done.map((item) => [item.title, item.reads])).toEqual([
+      ["Read", [at]],
+      ["Grep", undefined],
+      [`cat ${at}`, undefined],
+    ]);
+  });
+
   it("plays a simple turn and learns the session id", async () => {
     const played = play("simple/claude_transcript.ndjson");
     const watched = await open(played);

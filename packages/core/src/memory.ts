@@ -60,6 +60,28 @@ export interface BotReferences {
   }[];
   steps: { name: string; description: string; from: ReferenceOrigin; addedAt: number }[];
 }
+/**
+ * On the engine, a file the person gave the bot that a run read, by the name they gave it and when
+ * they gave it (#3867): one given since under that name is another file.
+ */
+export type ReferenceRead = { name: string; addedAt: number };
+/** On the engine, how a file the person gave and hasn't taken back stands now (`bot.references.check`). */
+export type ReferenceNow = ReferenceRead & { now: "here" | "gone" | "changed" | "unread" };
+/** How a file an answer read stands now: `unknown` until the engine says, or while it can't tell. */
+export type FileReadState = "here" | "removed" | "changed" | "unknown";
+/**
+ * `now` is the engine's answer for the file's name: null when the person has no file of that name
+ * given, undefined when it isn't known.
+ */
+export function fileReadState(
+  read: ReferenceRead,
+  now: ReferenceNow | null | undefined,
+): FileReadState {
+  if (now === undefined) return "unknown";
+  if (now === null || now.now === "gone") return "removed";
+  if (now.addedAt !== read.addedAt || now.now === "changed") return "changed";
+  return now.now === "here" ? "here" : "unknown";
+}
 /** On the engine: a memory file it couldn't read, and why, as a sentence. */
 export type MemoryUnread = { scope: MemoryScope; taskId?: string; file: string; reason: string };
 /** On the engine: the items of the files it read, and those it couldn't. */

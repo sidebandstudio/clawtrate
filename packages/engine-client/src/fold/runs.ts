@@ -5,6 +5,7 @@ import {
   MAX_STEP_PATHS,
   type CardCloseReason,
   type ClosedCard,
+  type ReferenceRead,
   type PendingCard,
   type Run,
   type RunState,
@@ -302,6 +303,18 @@ export function recoveryReplies(
   return at((replies.find((each) => each.ordinal === boundary.message) ?? replies.at(-1)!).id);
 }
 
+/**
+ * The files the person gave the bot that a turn's items read, as the engine recorded them: each
+ * once, in the order first read, as it was when last read. Nothing for a turn that read none.
+ */
+function filesReadOf(items: readonly WorkItem[]): Pick<Run, "filesRead"> {
+  const read = new Map<string, ReferenceRead>();
+  for (const { filesRead } of items)
+    for (const { name, addedAt } of filesRead ?? [])
+      read.set(name, { name, addedAt: Math.max(addedAt, read.get(name)?.addedAt ?? 0) });
+  return read.size === 0 ? {} : { filesRead: [...read.values()] };
+}
+
 export type ReplyInfo = {
   messageId: string;
   text: string;
@@ -404,6 +417,7 @@ export function runOf(
       ? { restarted: true as const }
       : {}),
     ...recoveryOfTurn(turn, items, requests),
+    ...filesReadOf(items),
     finishedBeforeStop: false,
     stopError: null,
     lastSeq: null,

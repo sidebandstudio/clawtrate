@@ -1100,6 +1100,65 @@ describe.each(ROWS)(
   },
 );
 
+describe.each(ROWS)(
+  "$tag, showing a call that read a file the person gave the bot",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3867: draws it exactly as the same call without the file, in a snapshot and live", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      /** The same read twice in one turn: the second with the file the engine found it read. */
+      const pair = (turnId: string, at: string) => {
+        const call = {
+          turnId,
+          kind: "tool_call",
+          status: "completed",
+          title: "Read",
+          detail: "/work/references/trip.txt",
+        };
+        e.ok("turn.item", { ...call, itemId: `${at}-plain` });
+        e.ok("turn.item", {
+          ...call,
+          itemId: `${at}-named`,
+          filesRead: [{ name: "trip.txt", addedAt: 1 }],
+        });
+      };
+      e.ok("message.send", { taskId: own, text: "When does it leave?" });
+      const first = e.turns(own)[0]!.id;
+      e.ok("turn.begin", { turnId: first, subscriptionId: "codex" });
+      pair(first, "kept");
+      e.ok("turn.end", { turnId: first, status: "finished" });
+      expect(
+        e
+          .record()
+          .snapshot(own)
+          .items.map((item) => item.filesRead ?? null),
+      ).toEqual([null, [{ name: "trip.txt", addedAt: 1 }]]);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+      await holding(older);
+      const kept = await details(older, (got) => got.calls.length >= 2);
+      expect(kept.thrown).toEqual([]);
+      expect(kept.calls).toHaveLength(2);
+      expect(kept.calls[1]).toEqual(kept.calls[0]);
+
+      // Live, as a turn reports them.
+      e.ok("message.send", { taskId: own, text: "Again" });
+      const second = e.turns(own).at(-1)!.id;
+      e.ok("turn.begin", { turnId: second, subscriptionId: "codex" });
+      pair(second, "live");
+      const live = await details(older, (got) => got.calls.length >= 4);
+      expect(live.thrown).toEqual([]);
+      expect(live.calls[3]).toEqual(live.calls[2]);
+      expect(live.calls[2]).toEqual(kept.calls[0]);
+      e.ok("turn.end", { turnId: second, status: "finished" });
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
 // The line that says a bot can't use Clawtrate's tools is a kind no released app draws: each leaves
 // it out, in a snapshot and live, and draws the rest of the conversation as before.
 describe.each(ROWS)(
