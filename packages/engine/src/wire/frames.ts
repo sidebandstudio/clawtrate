@@ -2576,7 +2576,7 @@ export interface ShellWork {
 /**
  * A move of this engine's bots to the engine this computer joined. They go one at a time in the
  * order given, and a move stops at the first that can't: `moved` counts those whose move ended,
- * having gone or `removedThere`.
+ * having gone, been removed there or been left for the original computer to finish.
  */
 export interface ShellMove {
   /** Made for each `bots.move`, which answers it. */
@@ -2584,8 +2584,9 @@ export interface ShellMove {
   /**
    * Each bot asked for, with its name as the move began. `removedThere`: it had left here, and a
    * person on the engine this computer joined removed it since, so it is in neither place.
+   * `otherJoin`: this join cannot confirm the arrival. Check on the original computer.
    */
-  bots: { id: string; name: string; removedThere?: true }[];
+  bots: { id: string; name: string; removedThere?: true; otherJoin?: string }[];
   moved: number;
   state: "moving" | "moved" | "stopped";
   /** The engine this computer joined has yet to allow the bot moving now: the move waits for it. */

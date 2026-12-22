@@ -90,8 +90,16 @@ const MAX_TASKS = 10_000;
 const MAX_ENTRIES = 20_000;
 const MAX_ROUTINES = 1000;
 
+/** Why a dropped bot isn't sent again: this computer left the engine it went to, and joined another. */
+export const MOVE_OTHER_JOIN =
+  "That bot is already on the computer it moved to, but this computer has left that one. Open Clawtrate there, choose the bot's subscription and turn its routines on.";
+export const MOVE_UNKNOWN_JOIN =
+  "This computer can't confirm where that bot went. Check the computer it moved to. If the bot is there, choose its subscription and turn its routines on.";
+
 /** A refusal in this file's own words: what the home tells the machine, and the machine its app. */
 export class MoveRefused extends Error {}
+
+export class OtherJoin extends MoveRefused {}
 
 /** How a move ends for a bot dropped here that a person at home has removed since. */
 export class RemovedThere extends MoveRefused {
@@ -160,6 +168,8 @@ export interface Leaving {
   routines: MovingRoutine[];
   /** Dropped here by an earlier try whose home never confirmed it arrived: nothing more to send. */
   dropped: boolean;
+  /** The join it was dropped for, when it was: only that one finishes it. */
+  joinKey: string | null;
   /** Its folder here; none once an earlier try moved it to where `work` runs it. */
   folder?: string;
   /** All of the bot that goes, which `drop` finds unchanged before it drops the bot. */
@@ -177,14 +187,14 @@ export interface OwnBots {
   read(botId: string): Leaving | string;
   /**
    * Ends the bot here once its home holds it, unless it changed since `read` gave `digest`: its
-   * folder goes to `to`, where `work` runs it, and it is removed with no folder to put back.
-   * Undefined once done, or the refusal; one refused puts the folder back.
+   * folder goes to `to`, where `work` runs it, and it is removed with no folder to put back, kept
+   * as left for `joinKey`. Undefined once done, or the refusal; one refused puts the folder back.
    */
-  drop(botId: string, to: string, digest: string): Promise<string | undefined>;
-  /** Keeps that nothing of the bot's move is left: its home confirmed it arrived, or removed it. */
-  finished(botId: string): void;
-  /** The bots dropped here whose home hasn't confirmed they arrived, oldest first. */
-  unconfirmed(): { id: string; name: string }[];
+  drop(botId: string, to: string, digest: string, joinKey: string): Promise<string | undefined>;
+  /** A retry whose original home is unknown ends without confirming the arrival. */
+  finished(botId: string, outcome?: "unverified"): void;
+  /** Pending arrivals, limited to those this join could finish when one is given. */
+  unconfirmed(joinKey?: string): { id: string; name: string }[];
 }
 
 /** One bot's move: its id here and there. */
@@ -413,6 +423,7 @@ export function ownBots(options: {
       tasks,
       routines,
       dropped,
+      joinKey: row.arrivalJoin,
       ...(here && { folder }),
       digest: digest.digest("hex"),
       files: () =>
@@ -453,7 +464,7 @@ export function ownBots(options: {
   return {
     read: look,
 
-    async drop(botId, to, digest) {
+    async drop(botId, to, digest, joinKey) {
       const from = join(botsRoot, botId);
       if (record.view((state) => state.bot(botId))?.status === "removed") {
         if (!existsSync(to)) return FOLDER_GONE;
@@ -476,7 +487,7 @@ export function ownBots(options: {
       const { receipt } = record.commit({
         id: `move-drop:${randomUUID()}`,
         kind: "move.dropped",
-        payload: { botId },
+        payload: { botId, joinKey },
         at: now(),
       });
       if (receipt.status !== "accepted") {
@@ -491,19 +502,24 @@ export function ownBots(options: {
       return undefined;
     },
 
-    finished(botId) {
+    finished(botId, outcome) {
       record.commit({
         id: `move-finished:${randomUUID()}`,
         kind: "move.finished",
-        payload: { botId },
+        payload: { botId, outcome },
         at: now(),
       });
     },
 
-    unconfirmed: () =>
+    unconfirmed: (joinKey) =>
       record
         .view((state) => state.bots())
-        .filter((row) => row.status === "removed" && row.arrivalUnconfirmed)
+        .filter(
+          (row) =>
+            row.status === "removed" &&
+            row.arrivalUnconfirmed &&
+            (joinKey === undefined || row.arrivalJoin === null || row.arrivalJoin === joinKey),
+        )
         .map(({ id, name }) => ({ id, name })),
   };
 }
@@ -513,27 +529,43 @@ export type Ask = (body: Payload) => Promise<unknown>;
 /**
  * The machine's side of a move, for each bot in turn: its parts to the home, each confirmed before
  * the next; its drop here; then its arrival there. `parent` is the folder `work` runs the home's
- * bots in.
+ * bots in, and `joinKey` names this computer's join of that home.
  */
 export async function moveOut(
   own: OwnBots,
   ask: Ask,
   parent: string,
+  joinKey: string,
   botIds: readonly string[],
 ): Promise<Moved[]> {
   const moved: Moved[] = [];
   for (const from of botIds) {
     const leaving = own.read(from);
     if (typeof leaving === "string") throw new MoveRefused(leaving);
+    // Only the engine it was dropped for holds what came of it: another would take it as removed.
+    if (leaving.dropped && leaving.joinKey !== null && leaving.joinKey !== joinKey)
+      throw new OtherJoin(leaving.joinKey ? MOVE_OTHER_JOIN : MOVE_UNKNOWN_JOIN);
     // A folder renames only within its disk: refused before anything goes.
     if (leaving.folder !== undefined && statSync(leaving.folder).dev !== statSync(parent).dev) {
       throw new MoveRefused(OTHER_DISK);
     }
     const key = { from, born: leaving.born };
     const { bot, tasks, dropped } = leaving;
-    const landed = await ask({ part: "bot", ...key, bot, tasks, ...(dropped && { dropped }) });
+    // Earlier builds kept no join. Ask for the landing by source without giving this home the bot's settings.
+    const unknown = dropped && leaving.joinKey === null;
+    const landed = await ask({
+      part: "bot",
+      ...key,
+      bot: unknown ? { agent: bot.agent } : bot,
+      tasks,
+      ...(dropped && { dropped }),
+    });
     // A person at home removed it after it was dropped here: it stays in neither place.
-    if (isObject(landed) && landed.removed === true) {
+    if (dropped && isObject(landed) && landed.removed === true) {
+      if (unknown) {
+        own.finished(from, "unverified");
+        throw new OtherJoin(MOVE_UNKNOWN_JOIN);
+      }
       own.finished(from);
       throw new RemovedThere(bot.name);
     }
@@ -543,20 +575,18 @@ export async function moveOut(
     }
     const arrived = isObject(landed) && landed.arrived === true;
     // One that arrived in an earlier try takes nothing more; only its drop here may be left.
-    if (!arrived) {
-      if (!dropped) {
-        for (const { name, bytes } of leaving.files()) {
-          await ask({ part: "file", ...key, name, bytes: Buffer.from(bytes).toString("base64") });
-        }
-        for (const reference of leaving.references()) {
-          await ask({ part: "reference", ...key, ...reference });
-        }
-        for (const task of leaving.tasks) {
-          let first = true;
-          for (const entries of leaving.pages(task.from)) {
-            await ask({ part: "messages", ...key, task: task.from, entries, first });
-            first = false;
-          }
+    if (!arrived && !dropped) {
+      for (const { name, bytes } of leaving.files()) {
+        await ask({ part: "file", ...key, name, bytes: Buffer.from(bytes).toString("base64") });
+      }
+      for (const reference of leaving.references()) {
+        await ask({ part: "reference", ...key, ...reference });
+      }
+      for (const task of leaving.tasks) {
+        let first = true;
+        for (const entries of leaving.pages(task.from)) {
+          await ask({ part: "messages", ...key, task: task.from, entries, first });
+          first = false;
         }
       }
       for (const routine of leaving.routines) await ask({ part: "routine", ...key, routine });
@@ -564,11 +594,11 @@ export async function moveOut(
     // Arrived after a drop that finished here, in a try whose answer never came: its folder has
     // been the bot's own there since, and nothing of it is taken out again.
     if (!(arrived && dropped)) {
-      const refused = await own.drop(from, join(parent, botId), leaving.digest);
+      const refused = await own.drop(from, join(parent, botId), leaving.digest, joinKey);
       if (refused !== undefined) throw new MoveRefused(refused);
     }
     const on = leaving.routines.filter((routine) => routine.on).map((routine) => routine.from);
-    await ask({ part: "arrived", ...key, on });
+    await ask({ part: "arrived", ...key, on, ...(dropped && { dropped }) });
     own.finished(from);
     moved.push({ from, botId });
   }
@@ -710,8 +740,14 @@ export function moveLander(options: {
         const [botId] = taken("move.bot", { source, name, label, picture, agent }).receipt.made;
         const row = await settled(record, botId!);
         if (row?.status !== "ready") break;
-        if (back(row)) return { botId: row.id, arrived: true };
+        // Arrived, and moved on here by its owner since: a dropped try is only told it arrived, so
+        // its machine can finish.
+        if (back(row) || (body.dropped === true && row.arrived)) {
+          return { botId: row.id, arrived: true };
+        }
         landing(row);
+        // The machine drops the bot only once its settings, chats and routines are all here.
+        if (body.dropped === true) return { botId: row.id };
         const { model, effort, fast, permissions, usesProfile, rules, closedTo, runsADay } = bot;
         taken("bot.update", {
           botId: row.id,
@@ -841,8 +877,9 @@ export function moveLander(options: {
         const { on } = body;
         if (!Array.isArray(on) || on.length > MAX_ROUTINES || !on.every(isKey)) break;
         onlyOnce();
-        // Again, after a try whose answer never reached the machine: nothing changes.
-        if (back(row)) return {};
+        // Again, after a try whose answer never reached the machine, or a dropped try's for a bot
+        // moved on here by its owner since: nothing changes.
+        if (back(row) || (body.dropped === true && row.arrived)) return {};
         taken("move.arrived", { botId: landing(row), machineId });
         for (const id of on) {
           const made = record.view((state) => state.checkInOfSource(`${source}:routine:${id}`));
@@ -890,16 +927,21 @@ export const MOVE_DECIDERS: Record<string, Decider> = {
     if (row?.status !== "ready" && row?.status !== "failed") return { refused: NOT_OURS };
     if (state.botTurnRunning(botId) || state.botWorkWaiting(botId)) return { refused: WORKING };
     const removed = { kind: "bot.settled", payload: { botId, status: "removed", entry: null } };
-    return { events: [removed, { kind: "bot.left", payload: { botId } }], effects: [] };
+    const joinKey = command.payload.joinKey ?? null;
+    const left = { kind: "bot.left", payload: { botId, joinKey } };
+    return { events: [removed, left], effects: [] };
   },
 
-  /**
-   * On the machine's own engine: its home confirmed the bot arrived, or that a person there removed
-   * it. Again, nothing more.
-   */
+  /** A retry can end without confirmation when the original join is unknown. */
   "move.finished"(state, command) {
     const botId = String(command.payload.botId);
-    if (state.bot(botId)?.arrivalUnconfirmed !== true) return { events: [], effects: [] };
+    const bot = state.bot(botId);
+    if (bot?.arrivalUnconfirmed !== true) return { events: [], effects: [] };
+    // No join can confirm this old drop. Keep it unconfirmed without offering a retry on restart.
+    if (command.payload.outcome === "unverified") {
+      if (bot.arrivalJoin !== null) return { events: [], effects: [] };
+      return { events: [{ kind: "bot.left", payload: { botId, joinKey: "" } }], effects: [] };
+    }
     return { events: [{ kind: "bot.move.finished", payload: { botId } }], effects: [] };
   },
 };
@@ -914,8 +956,10 @@ export const MOVE_PROJECTORS: Record<string, Projector> = {
     ).run(String(event.payload.machineId), String(event.payload.botId));
   },
   "bot.left"(db, event) {
-    db.prepare("UPDATE bots SET arrival_unconfirmed = 1 WHERE id = ?").run(
-      String(event.payload.botId),
+    const { botId, joinKey } = event.payload;
+    db.prepare("UPDATE bots SET arrival_unconfirmed = 1, arrival_join = ? WHERE id = ?").run(
+      typeof joinKey === "string" ? joinKey : null,
+      String(botId),
     );
   },
   "bot.move.finished"(db, event) {

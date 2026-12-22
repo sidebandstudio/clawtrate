@@ -1588,6 +1588,12 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX check_in_runs_by_check_in ON check_in_runs (check_in_id);
     `,
   },
+  {
+    version: 91,
+    // The join a bot dropped in a move went to: the engine's id and this computer's session there
+    // (`move.ts`). A null join predates this record, so only a matching landing can confirm it.
+    sql: "ALTER TABLE bots ADD COLUMN arrival_join TEXT;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

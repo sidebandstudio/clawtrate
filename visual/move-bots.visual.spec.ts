@@ -173,7 +173,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(sheet).toHaveCount(0);
       });
 
-      test("F-713 #4464: Move again leaves out a bot removed on the computer this one joined, and the rest go", async ({
+      test("F-713 #4464 #4495: Move again leaves out a bot removed or left on another computer, and the rest go", async ({
         page,
       }) => {
         const bots = [
@@ -204,6 +204,19 @@ for (const theme of ["dark", "light"] as const) {
         );
         await expect(rows.nth(1)).toHaveText("PipMoved");
         await picture(page, name("removed"));
+
+        const reason =
+          "That bot is already on the computer it moved to, but this computer has left that one. Open Clawtrate there, choose the bot's subscription and turn its routines on.";
+        await said(page, {
+          id: "move-1",
+          bots: [{ ...bots[1]!, otherJoin: reason }, bots[2]!],
+          moved: 2,
+          state: "moved",
+        });
+        await expect(rows.nth(0)).toHaveText("Otto" + reason);
+        await expect(rows.nth(1)).toHaveText("PipMoved");
+        await expect(sheet.getByText("1 bot is on the computer this one joined")).toBeVisible();
+        await expect(sheet.getByRole("button", { name: "Move again" })).toHaveCount(0);
       });
 
       test("F-713 #2535: the engine the bots go to lets a computer that joined it bring some", async ({

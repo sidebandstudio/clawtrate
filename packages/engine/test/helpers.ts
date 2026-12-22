@@ -7,11 +7,13 @@ import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 
+/** No bot dropped in a move kept the join it went to before migration 91. */
+export const BEFORE_ARRIVAL_JOINS = "ALTER TABLE bots DROP COLUMN arrival_join;";
 /**
  * No bot had a limit on its runs before its migration. The check-in tables keep the run statuses they
  * allow: nothing before it wrote the new one.
  */
-export const BEFORE_RUN_LIMIT = `
+export const BEFORE_RUN_LIMIT = `${BEFORE_ARRIVAL_JOINS}
   DROP INDEX messages_runs_used; ALTER TABLE messages DROP COLUMN runs_used;
   DROP INDEX turns_by_start; DROP TABLE deleted_runs;
   ALTER TABLE bots DROP COLUMN runs_a_day; ALTER TABLE check_ins DROP COLUMN asked_for;`;
@@ -70,7 +72,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_RUN_LIMIT;
+export const BEFORE_LAST_MIGRATION = BEFORE_ARRIVAL_JOINS;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

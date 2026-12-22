@@ -11,6 +11,7 @@ import {
   MOVE_NOT_LINKED,
   MoveRefused,
   NOT_OURS,
+  OtherJoin,
   RemovedThere,
   type OwnBots,
 } from "./move.ts";
@@ -18,7 +19,7 @@ import { MOVE_ALLOW_MS, MOVE_BOTS_MAX } from "./remote.ts";
 import type { DirectCall } from "./server.ts";
 import type { TurnClock } from "./turns/runner.ts";
 import type { Payload, ShellMove, ShellWork } from "./wire/frames.ts";
-import { readWork, Said, startWork, WORK_HELD, type Work } from "./work.ts";
+import { joinKey, readWork, Said, startWork, WORK_HELD, type Work } from "./work.ts";
 
 /** How often the work home is read for a join made or left meanwhile, as `work join` does. */
 const JOIN_LOOK_MS = 10_000;
@@ -62,26 +63,32 @@ export function keepWork(options: {
   const changed = (): void => {
     for (const listener of [...listeners]) listener();
   };
-  let joined = false;
-  const left = own.unconfirmed().slice(0, MOVE_BOTS_MAX);
-  let move: ShellMove | undefined =
-    left.length === 0
-      ? undefined
-      : { id: randomUUID(), bots: left, moved: 0, state: "stopped", reason: MOVE_UNCONFIRMED };
+  let joined: string | undefined;
+  let move: ShellMove | undefined;
   let running: Promise<void> | undefined;
   let cancel = (): void => {};
 
+  const restore = (): void => {
+    if (!joined) return;
+    const bots = own.unconfirmed(joined).slice(0, MOVE_BOTS_MAX);
+    move =
+      bots.length === 0
+        ? undefined
+        : { id: randomUUID(), bots, moved: 0, state: "stopped", reason: MOVE_UNCONFIRMED };
+  };
+
   const look = (): void => {
     if (stop.signal.aborted) return;
-    let kept;
+    let now: string | undefined;
     try {
-      kept = readWork(home).home;
+      const kept = readWork(home).home;
+      if (kept && !kept.leaving) now = joinKey(kept);
     } catch {
-      kept = undefined;
+      now = undefined;
     }
-    const now = kept !== undefined && kept.leaving !== true;
     if (now !== joined) {
       joined = now;
+      if (move?.state !== "moving") restore();
       changed();
     }
     cancel = clock.after(JOIN_LOOK_MS, look);
@@ -129,6 +136,7 @@ export function keepWork(options: {
   };
 
   const run = async (moving: ShellMove): Promise<void> => {
+    const startedOn = joined;
     const ended = new AbortController();
     let work: Work | undefined;
     try {
@@ -149,8 +157,11 @@ export function keepWork(options: {
           await moveOne(work, bot.id, moving);
         } catch (error) {
           // Its move ended there, and the bots after it go on.
-          if (!(error instanceof RemovedThere)) throw error;
-          bot.removedThere = true;
+          if (error instanceof RemovedThere) bot.removedThere = true;
+          else if (error instanceof OtherJoin) bot.otherJoin = error.message;
+          else throw error;
+          // The next bot waits for that engine to allow it only once it refuses it.
+          delete moving.waitsForAllow;
         }
         moving.moved += 1;
         changed();
@@ -167,11 +178,12 @@ export function keepWork(options: {
       // The link is closed before the shell says the move ended.
       await work?.done.catch(() => {});
     }
+    if (move === moving && startedOn !== joined) restore();
     changed();
   };
 
   return {
-    shell: () => ({ joined, ...(move && { move }) }),
+    shell: () => ({ joined: joined !== undefined, ...(move && { move }) }),
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

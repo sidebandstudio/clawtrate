@@ -107,10 +107,11 @@ function MoveList({ move }: { move: EngineMove }) {
             <div className="fr-grow">
               <p className="fr-name">{bot.name}</p>
               {bot.removedThere && <p className="fr-line">{W.removedThere(bot.name)}</p>}
+              {bot.otherJoin && <p className="fr-line">{bot.otherJoin}</p>}
             </div>
             <span className="fr-state">
               {ended ? (
-                bot.removedThere ? null : (
+                bot.removedThere || bot.otherJoin ? null : (
                   <>
                     <i className="fr-dot" data-tone="ok" />
                     {W.moved}
@@ -165,7 +166,7 @@ export function MoveSheet({ onClose }: { onClose: () => void }) {
   );
 
   if (shown?.state === "moved") {
-    const n = shown.bots.filter((bot) => !bot.removedThere).length;
+    const n = shown.bots.filter((bot) => !bot.removedThere && !bot.otherJoin).length;
     return (
       <Sheet title={W.title} testId="move-bots" onClose={onClose}>
         {n > 0 && (

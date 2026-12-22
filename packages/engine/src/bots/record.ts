@@ -157,6 +157,8 @@ export interface BotRow {
   arrivalUnconfirmed: boolean;
   /** Made to arrive here by a machine's move: that machine sends nothing more of it. */
   arrived: boolean;
+  /** Null for an older drop with no join kept, empty when no join can confirm that drop. */
+  arrivalJoin: string | null;
 }
 
 export interface BotView {
@@ -235,12 +237,13 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
   subscriptionChosen: row.subscription_chosen !== 0,
   arrivalUnconfirmed: row.arrival_unconfirmed === 1,
   arrived: row.arrived === 1,
+  arrivalJoin: row.arrival_join == null ? null : String(row.arrival_join),
 });
 
 /** A bot's usual columns. Reads that need its agent's list ask for it separately. */
 const BOT_COLUMNS = `id, bot_sequence, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions, can_use_mac,
   uses_profile, closed_to_json, rules_json, allowed_json, allowed_at_json, kept_always_json, tools_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
-  previous_name, rename_id, commands_rev, picture_rev, instructions_rev, works_on, subscription_chosen, arrival_unconfirmed, arrived, runs_a_day`;
+  previous_name, rename_id, commands_rev, picture_rev, instructions_rev, works_on, subscription_chosen, arrival_unconfirmed, arrived, runs_a_day, arrival_join`;
 
 /** A tool report, as `tools_json` keeps it. */
 export interface BotTools {

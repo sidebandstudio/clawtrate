@@ -2480,7 +2480,12 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       id: ID,
       bots: list(
         MOVE_BOTS_MAX,
-        object<EngineMove["bots"][number]>()({ id: ID, name: NAME, removedThere: FLAG }),
+        object<EngineMove["bots"][number]>()({
+          id: ID,
+          name: NAME,
+          removedThere: FLAG,
+          otherJoin: text(MAX_MOVE_REASON_CHARS),
+        }),
       ),
       moved: NUMBER,
       state: ENUM,
