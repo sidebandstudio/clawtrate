@@ -19,7 +19,14 @@ import { chainOf } from "./tasks/chain.ts";
 import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
-import { queueTurn, refreshTask, toRequest, TURN_PROJECTORS, turnView } from "./turns/state.ts";
+import {
+  givenLate,
+  queueTurn,
+  refreshTask,
+  toRequest,
+  TURN_PROJECTORS,
+  turnView,
+} from "./turns/state.ts";
 import { RETRY_PROJECTORS, retryView } from "./turns/retry.ts";
 import { runLimitView } from "./turns/run-limit.ts";
 import { speakerColumns, speakerFrom } from "./turns/speaker.ts";
@@ -278,11 +285,7 @@ const SQL_GIVEN = "SELECT handed_at FROM messages WHERE id = ?";
 // retry finds those the attempt before it was given by its own message's mark. An answer goes too
 // once it is in no turn at all: one an archive set aside (`setAside`), never one given in its turn.
 // So does a person's message handed from the task straight to another bot, which no turn had.
-// The one condition for what a turn is given late, and for whose words count in it (`SQL_WORDS_OF`).
-const givenLate = (late: string) => `(${late}.from_task IS NOT NULL
-               OR ${late}.handed_to_json IS NOT NULL
-               OR (${late}.answers_json IS NOT NULL AND ${late}.turn_id IS NULL))
-             AND NOT EXISTS (SELECT 1 FROM turns AS own WHERE own.message_id = ${late}.id)`;
+// `givenLate` is the one condition for this and for whose words count in the turn (`SQL_WORDS_OF`).
 const SQL_LATE_REPLIES = `SELECT late.* FROM turns
              JOIN messages AS asked ON asked.id = turns.message_id
              JOIN messages AS late ON late.task_id = turns.task_id
