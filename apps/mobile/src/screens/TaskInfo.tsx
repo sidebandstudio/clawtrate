@@ -32,6 +32,7 @@ import { ClockRow, ScreenFrame, useSidePaneIndicators } from "../components/Scre
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import { contextValue, stampTime } from "../../../../packages/ui/src/format.ts";
+import { workPlace } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import { folderOf, formatSize } from "../../../../packages/ui/src/work/files-format.ts";
 import { BotDocument, BotFiles } from "../components/BotFiles.tsx";
 import { ChevronIcon, FileIcon, FolderIcon } from "../components/icons.tsx";
@@ -765,6 +766,7 @@ export function TaskInfo({
       )
     : "";
   const context = contextValue(task?.context);
+  const place = workPlace(bot, state.workMachines, state.connection);
   const version = transcript ? finishedChanges(transcript) : 0;
   const taskKey = task?.key ?? null;
   const load = useCallback(
@@ -906,6 +908,26 @@ export function TaskInfo({
               </Pressable>
             ) : (
               <NameValueRow label="Model" labelProps={{ color: "text-muted" }} value={summary} />
+            )}
+            {place && (
+              <View
+                testID="task-computer"
+                accessible
+                accessibilityLabel={[redact(place.name), place.state, place.seen]
+                  .filter(Boolean)
+                  .join(", ")}
+              >
+                <NameValueRow
+                  label={redact(place.name)}
+                  labelProps={{ weight: "medium" }}
+                  state={{ label: place.state, tone: place.connected ? "connected" : "error" }}
+                />
+                {place.seen && (
+                  <Txt size={S["text-sm"]} color="text-muted">
+                    {place.seen}
+                  </Txt>
+                )}
+              </View>
             )}
             {!preview &&
               online &&
