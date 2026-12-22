@@ -282,8 +282,8 @@ export interface ChatSend {
      * conversation it is an ordinary post that stays.
      */
     | { as: "offer"; card: string; text: string }
-    /** Settled, here or in Clawtrate: a card goes. An offer keeps its line and loses its button. */
-    | { as: "card-gone"; card: string }
+    /** Settled, here or in Clawtrate: a card goes. An offer keeps its line, `text`, and loses its button. */
+    | { as: "card-gone"; card: string; text?: string }
     /** The working line and its Stop, or that it waits for the person in Clawtrate, or neither. */
     | { as: "status"; status: "working" | "waiting" | "done" };
 }
