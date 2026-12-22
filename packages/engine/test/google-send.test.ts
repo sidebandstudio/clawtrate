@@ -13,6 +13,7 @@ import {
   grantSet,
   mailNotYours,
 } from "../src/connections/record.ts";
+import { answerControl } from "../src/control.ts";
 import { briefOf } from "../src/devices/brief.ts";
 import {
   botEffectHandlers,
@@ -693,6 +694,45 @@ it("#4108: a Send for another version is refused, and a newer email replaces one
     { capability: "send", outcome: "denied", count: 0 },
     { capability: "send", outcome: "ok", count: 1 },
   ]);
+});
+
+it("#4124: the app joined to its Mac's background engine by that engine's socket can't send an email", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call({ to: ["ferry@example.com"], subject: "Hi", body: "Hello." });
+  const request = await opened;
+
+  // The code the app asks the control socket for, for this same computer.
+  const made = await answerControl(
+    { port: s.server.port, engineId: "engine", owner: s.server.owner },
+    '{"request":"code","host":null}',
+    new AbortController().signal,
+    manualClock(),
+  );
+  expect(made).toMatchObject({ ok: true, code: expect.any(String) });
+  const app = await connect(s.server.port);
+  app.send({
+    t: "hello",
+    protocol: ENGINE_PROTOCOL,
+    pair: { code: String(made.code), name: "Studio Mac" },
+  });
+  expect(await app.next()).toMatchObject({
+    t: "welcome",
+    scopes: ["read", "operate", "manage"],
+  });
+  expect(s.record.deviceRows().all()).toMatchObject([{ name: "Studio Mac", ownerDevice: false }]);
+  expect(
+    await s.answer(app, "request.answer", request, {
+      answer: { optionId: "send" },
+      digest: (request.payload.action as { mail: MailSend }).mail.digest,
+    }),
+  ).toMatchObject({ ok: false, reason: mailNotYours(DESK, STUDIO) });
+  expect(s.fake.sent).toEqual([]);
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("waiting");
+  await s.answer(s.me, "request.answer", request, { answer: { optionId: "decline" } });
+  await reply;
 });
 
 it("#4108: only the person who connected the account sends: a paired device, operate alone, a manager and Always allow are refused Send", async () => {

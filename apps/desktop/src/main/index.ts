@@ -137,6 +137,8 @@ import {
   engineAgents,
   engineHome,
   engineReachesHome,
+  JOINS_THIS_MAC,
+  joinsThisMac,
 } from "../engine/mode.ts";
 import { markGatewayWelcomeSeen, readGatewayBefore } from "../host/gateway-before.ts";
 import {
@@ -746,12 +748,52 @@ async function startOnEngine(): Promise<boolean> {
   }
   // Which, in the app's log: never a path or a secret.
   console.warn(`[engine agents] ${typeof agents === "string" ? agents : `only:${agents.only}`}`);
+  // Another computer's engine, paired by its setup link, or a machine's reached over SSH: each
+  // session sealed as this device's credentials are, else kept only while the app runs.
+  const box = usesSecureStorage(
+    SETUP,
+    process.platform,
+    KEYCHAIN_CHECK,
+    hasSwitch(MOCK_KEYCHAIN_SWITCH),
+  )
+    ? safeStorageBox(
+        // A packaged launch check alone writes its constant lines; every other launch is as before.
+        KEYCHAIN_CHECK ? observedForKeychainCheck(safeStorage, console.log) : safeStorage,
+        process.platform,
+      )
+    : null;
+  if (box !== null && KEYCHAIN_CHECK) console.log(KEYCHAIN_CHECK_SIGNALS.box);
+  const computers = sealedComputerStore(join(app.getPath("userData"), "other-computer"), box);
+  // An automated launch's own data folder, never a person's (`engineHome`).
+  const home = engineHome(SETUP.kind, STARTUP.userData, () => app.getPath("userData"));
+  // This computer's background engine, which `open` asks before it dials this computer's own address.
+  const background = backgroundEngineHome(SETUP.kind, STARTUP.userData, () => app.getPath("home"));
+  const open = dialSameComputer({ home: background });
+  // Looked for and joined only by a person's own launch, and by none while `JOINS_THIS_MAC` is off.
+  const here = joinsThisMac(JOINS_THIS_MAC, SETUP.kind, process.platform)
+    ? await (
+        await import("../host/this-mac.ts")
+      ).openThisMac({
+        home: background,
+        own: home,
+        notes: join(app.getPath("userData"), "this-mac"),
+        store: computers,
+        secure: async () => box !== null && (await box.available()),
+        open,
+        deviceName: deviceNameOf(hostname()),
+        version: app.getVersion(),
+      })
+    : null;
+  if (quitting) {
+    await here?.engine?.stop();
+    return false;
+  }
   const start = () => {
+    if (here?.engine) return (engineProcess = here.engine).started;
     engineProcess = startDesktopEngine({
       version: app.getVersion(),
       ...(computerHost && { computerHost }),
-      // An automated launch's own data folder, never a person's (`engineHome`).
-      home: engineHome(SETUP.kind, STARTUP.userData, () => app.getPath("userData")),
+      home,
       agents,
       // Imports from the person's home and installs and signs in there: a person's own launch alone.
       reachesHome: engineReachesHome(SETUP.kind),
@@ -782,31 +824,18 @@ async function startOnEngine(): Promise<boolean> {
     if (!quitting) app.exit(1);
     return false;
   }
-  // Another computer's engine, paired by its setup link, or a machine's reached over SSH: each
-  // session sealed as this device's credentials are, else kept only while the app runs.
-  const box = usesSecureStorage(
-    SETUP,
-    process.platform,
-    KEYCHAIN_CHECK,
-    hasSwitch(MOCK_KEYCHAIN_SWITCH),
-  )
-    ? safeStorageBox(
-        // A packaged launch check alone writes its constant lines; every other launch is as before.
-        KEYCHAIN_CHECK ? observedForKeychainCheck(safeStorage, console.log) : safeStorage,
-        process.platform,
-      )
-    : null;
-  if (box !== null && KEYCHAIN_CHECK) console.log(KEYCHAIN_CHECK_SIGNALS.box);
-  thisMac = started.client;
-  thisMacPhone = phoneWifiHost(started.client as unknown as OwnerEngine);
+  // What only the app's own engine has: its quit, its menu bar item and login item, and its owner.
+  if (!started.joined) {
+    thisMac = started.client;
+    thisMacPhone = phoneWifiHost(started.client as unknown as OwnerEngine);
+  }
   engine = await withMachines({
     computers: await withOtherComputer({
       local: started,
-      store: sealedComputerStore(join(app.getPath("userData"), "other-computer"), box),
-      open: dialSameComputer({
-        home: backgroundEngineHome(SETUP.kind, STARTUP.userData, () => app.getPath("home")),
-      }),
+      store: here?.store ?? computers,
+      open,
       deviceName: deviceNameOf(hostname()),
+      ...(here && { left: here.left }),
     }),
     // The person's own `ssh`, settings and agent; the home and account as the system has them.
     transport: machineTransport({

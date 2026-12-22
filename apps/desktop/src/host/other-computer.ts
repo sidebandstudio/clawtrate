@@ -11,6 +11,7 @@ import {
   type BridgePolicy,
   type BridgeSession,
   type ClawtrateState,
+  type ConnectionError,
   type MachineResult,
   type MachineWait,
   type OtherComputer,
@@ -86,7 +87,7 @@ export type KeptComputer = {
   replaced?: true;
 };
 
-type Computers = KeptComputer & { others?: KeptComputer[] };
+export type Computers = KeptComputer & { others?: KeptComputer[] };
 
 /** Where the kept computer lives between starts. */
 export interface ComputerStore {
@@ -116,11 +117,11 @@ const isKept = (value: unknown): value is KeptComputer => {
 };
 
 /** Its bot home's id: the id it was kept with, else its pairing's. */
-const idOf = (kept: KeptComputer) =>
+export const idOf = (kept: KeptComputer) =>
   kept.id ?? pairingId({ kind: "computer", device: kept.device.id });
 
 /** The entry once its session there ended: kept, not connected and not in use. */
-const endedOf = (kept: KeptComputer): KeptComputer => ({
+export const endedOf = (kept: KeptComputer): KeptComputer => ({
   ...kept,
   device: { id: kept.device.id, token: "" },
   current: false,
@@ -172,7 +173,7 @@ const isUsedCopies = (value: unknown): value is { usedCopies: string[] } => {
 type Listed<T> = T & { others?: T[] };
 
 /** The entries kept, the first and then the others. */
-const listOf = <T extends object>(kept: Listed<T> | null): T[] => {
+export const listOf = <T extends object>(kept: Listed<T> | null): T[] => {
   if (kept === null) return [];
   const { others = [], ...first } = kept;
   return [first as unknown as T, ...others];
@@ -485,6 +486,11 @@ export type OtherComputerOptions = {
   open: Dial;
   /** The name this device gives the other engine. */
   deviceName: string;
+  /**
+   * Told of each computer the person removed here (`here`), and of each whose engine ended this
+   * device's session there (`there`).
+   */
+  left?: (kept: KeptComputer, by: "here" | "there") => void;
   now?: () => number;
   joinWaitMs?: number;
   revokeWaitMs?: number;
@@ -622,6 +628,129 @@ export function botHome(
   };
 }
 
+/** Lets go of a session: the revoke goes once it is let in, within the wait; nothing waits on its answer. */
+export async function revokeDevice(
+  client: EngineClient,
+  deviceId: string,
+  waitMs: number,
+): Promise<void> {
+  const { status } = client.state.connection;
+  if (status !== "connected") client.retry();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const gone = new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)));
+  const connected = new Promise<void>((resolve) => {
+    const check = () => {
+      if (client.state.connection.status !== "connected") return;
+      stop();
+      resolve();
+    };
+    const stop = client.store.subscribe(check);
+    check();
+    void gone.then(stop);
+  });
+  await Promise.race([
+    connected.then(() => client.call("device.revoke", { deviceId })).catch(() => {}),
+    gone,
+  ]);
+  clearTimeout(timer);
+  client.stop();
+}
+
+/** How a pairing by a code ends: the new session with the connection that made it, still open; or not. */
+type Paired =
+  | { device: PairedDevice; engineId: string; client: EngineClient }
+  | {
+      refused: Exclude<OtherComputerAnswer, { kind: "connected" }>;
+      /** What the engine refused it with, when it did. */
+      error: ConnectionError | null;
+    };
+
+/**
+ * Pairs with a code on a connection of its own, which never dials twice. Once paired, that
+ * connection stays open, as the new session there, for the caller to let go of. `expired`: whether
+ * a code that wasn't taken was past its time.
+ */
+export function pairByCode(options: {
+  open: Dial;
+  deviceName: string;
+  joinWaitMs: number;
+  url: string;
+  code: string;
+  /** What the computer is called in the answer. */
+  name: string;
+  expired(): boolean;
+}): Promise<Paired> {
+  const { open, deviceName, joinWaitMs, url, code, name, expired } = options;
+  return new Promise((resolve) => {
+    let sent = false;
+    let paired: PairedDevice | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refusedOrDropped = (error: ConnectionError | null = null): Paired => ({
+      refused: !sent
+        ? { kind: "unreachable", name }
+        : expired()
+          ? { kind: "expired" }
+          : { kind: "used" },
+      error,
+    });
+    const limit = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => end(refusedOrDropped()), joinWaitMs);
+    };
+    const client: EngineClient = createEngineClient({
+      open: (address) => {
+        // Dialled again once paired, it says hello with the new session.
+        const { gatewayId } = client.state.connection;
+        const socket =
+          paired === null
+            ? open(address)
+            : open(address, gatewayId === null ? {} : { engineId: gatewayId });
+        const send = socket.send.bind(socket);
+        // The hello carries the code: once it went, the code may be used up.
+        socket.send = (data) => {
+          if (!sent) {
+            sent = true;
+            limit();
+          }
+          send(data);
+        };
+        return socket;
+      },
+      reconnect: false,
+      pair: { code, name: deviceName },
+      onPaired: (device) => (paired = device),
+    });
+    let done = false;
+    const end = (outcome: Paired) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      stop();
+      if (!("client" in outcome)) client.stop();
+      resolve(outcome);
+    };
+    const stop = client.store.subscribe(() => {
+      const { status, error } = client.state.connection;
+      if (status === "connected" && paired && client.state.connection.gatewayId)
+        end({ device: paired, engineId: client.state.connection.gatewayId, client });
+      else if (status === "error")
+        end(
+          error?.code === PAIR_CODE_REFUSED
+            ? refusedOrDropped(error)
+            : {
+                refused: { kind: "failed", name, ...(error ? { reason: error.message } : {}) },
+                error,
+              },
+        );
+      else if (status === "reconnecting") end(refusedOrDropped());
+    });
+    limit();
+    void client
+      .connect({ url })
+      .catch(() => end({ refused: { kind: "failed", name }, error: null }));
+  });
+}
+
 export async function withOtherComputer(
   options: OtherComputerOptions,
 ): Promise<OtherComputerRuntime> {
@@ -633,7 +762,10 @@ export async function withOtherComputer(
   const quietRetryMs = options.quietRetryMs ?? QUIET_RETRY_MS;
   const listWaitMs = options.listWaitMs ?? LIST_WAIT_MS;
   const localClient = local.client as EngineClient;
-  const localId = pairingId({ kind: "local", device: localClient.state.connection.gatewayId! });
+  const localId = pairingId({
+    kind: "local",
+    device: local.joined?.engineId ?? localClient.state.connection.gatewayId!,
+  });
   type Remote = {
     id: string;
     kept: KeptComputer;
@@ -922,6 +1054,7 @@ export async function withOtherComputer(
         remote.kept = endedOf(remote.kept);
         const { replaced } = remote.kept;
         const over = (each: KeptComputer) => ({ ...endedOf(each), ...(replaced && { replaced }) });
+        if (!replaced) options.left?.(remote.kept, "there");
         void keep((list) => list.map((each) => (isOf(remote)(each) ? over(each) : each))).catch(
           () => {},
         );
@@ -990,98 +1123,18 @@ export async function withOtherComputer(
     }
   };
 
-  /** Lets go of a session: the revoke goes once it is let in, within the wait; nothing waits on its answer. */
-  const revoke = async (client: EngineClient, deviceId: string) => {
-    const { status } = client.state.connection;
-    if (status !== "connected") client.retry();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const gone = new Promise<void>((resolve) => (timer = setTimeout(resolve, revokeWaitMs)));
-    const connected = new Promise<void>((resolve) => {
-      const check = () => {
-        if (client.state.connection.status !== "connected") return;
-        stop();
-        resolve();
-      };
-      const stop = client.store.subscribe(check);
-      check();
-      void gone.then(stop);
-    });
-    await Promise.race([
-      connected.then(() => client.call("device.revoke", { deviceId })).catch(() => {}),
-      gone,
-    ]);
-    clearTimeout(timer);
-    client.stop();
-  };
-
-  /**
-   * Pairs with a link's code on a connection of its own, which never dials twice. Once paired, that
-   * connection stays open, as the new session there, for the caller to let go of.
-   */
+  const revoke = (client: EngineClient, deviceId: string) =>
+    revokeDevice(client, deviceId, revokeWaitMs);
+  /** `pairByCode` with a link's code, one this host has seen (`see`). */
   const pair = (url: string, code: string, name: string) =>
-    new Promise<
-      | { device: PairedDevice; engineId: string; client: EngineClient }
-      | Exclude<OtherComputerAnswer, { kind: "connected" }>
-    >((resolve) => {
-      let sent = false;
-      let paired: PairedDevice | null = null;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const refusedOrDropped = (): Exclude<OtherComputerAnswer, { kind: "connected" }> =>
-        !sent
-          ? { kind: "unreachable", name }
-          : now() - (seen.get(code) ?? now()) > ENGINE_CODE_MS
-            ? { kind: "expired" }
-            : { kind: "used" };
-      const limit = () => {
-        clearTimeout(timer);
-        timer = setTimeout(() => end(refusedOrDropped()), joinWaitMs);
-      };
-      const client: EngineClient = createEngineClient({
-        open: (address) => {
-          // Dialled again once paired, it says hello with the new session.
-          const { gatewayId } = client.state.connection;
-          const socket =
-            paired === null
-              ? open(address)
-              : open(address, gatewayId === null ? {} : { engineId: gatewayId });
-          const send = socket.send.bind(socket);
-          // The hello carries the code: once it went, the code may be used up.
-          socket.send = (data) => {
-            if (!sent) {
-              sent = true;
-              limit();
-            }
-            send(data);
-          };
-          return socket;
-        },
-        reconnect: false,
-        pair: { code, name: deviceName },
-        onPaired: (device) => (paired = device),
-      });
-      let done = false;
-      const end = (outcome: Awaited<ReturnType<typeof pair>>) => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        stop();
-        if (!("client" in outcome)) client.stop();
-        resolve(outcome);
-      };
-      const stop = client.store.subscribe(() => {
-        const { status, error } = client.state.connection;
-        if (status === "connected" && paired && client.state.connection.gatewayId)
-          end({ device: paired, engineId: client.state.connection.gatewayId, client });
-        else if (status === "error")
-          end(
-            error?.code === PAIR_CODE_REFUSED
-              ? refusedOrDropped()
-              : { kind: "failed", name, ...(error ? { reason: error.message } : {}) },
-          );
-        else if (status === "reconnecting") end(refusedOrDropped());
-      });
-      limit();
-      void client.connect({ url }).catch(() => end({ kind: "failed", name }));
+    pairByCode({
+      open,
+      deviceName,
+      joinWaitMs,
+      url,
+      code,
+      name,
+      expired: () => now() - (seen.get(code) ?? now()) > ENGINE_CODE_MS,
     });
 
   /**
@@ -1143,7 +1196,7 @@ export async function withOtherComputer(
     if (homeId !== undefined && asked === null) return { kind: "gone" };
     see(link.code);
     const outcome = await pair(link.url, link.code, computerOf(link.host));
-    if (!("device" in outcome)) return outcome;
+    if ("refused" in outcome) return outcome.refused;
     seen.delete(link.code);
     const { device, engineId, client: made } = outcome;
     // A second code for the same engine at the same address replaces only that pairing, where it
@@ -1376,6 +1429,7 @@ export async function withOtherComputer(
             if (closed) remote.client.stop();
             return SAVE_FAILED;
           }
+          options.left?.(remote.kept, "here");
           // Written. Its session there may have ended meanwhile: the removal wins.
           remote.stop();
           if (remotes.get(remote.id) === remote) remotes.delete(remote.id);
@@ -1433,7 +1487,7 @@ export async function withOtherComputer(
     devicesOn: () =>
       focused && ended(focused)
         ? null
-        : { client: current(), self: focused?.kept.device.id ?? null },
+        : { client: current(), self: focused?.kept.device.id ?? local.joined?.device() ?? null },
     async phoneCode() {
       const remote = focused?.client;
       if (remote?.state.connection.status !== "connected") return { kind: "failed" };

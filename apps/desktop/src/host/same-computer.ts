@@ -29,19 +29,24 @@ export function reachesThisComputer(url: string): boolean {
 /** An engine open to apps, as its control socket says it; `start`: this start's own id. */
 type OpenEngine = { engineId: string; port: number; start: string | undefined };
 
-/**
- * The engine open to apps in `home`, or null when there is none or that can't be told now. The
- * folder must be a real one of this user's that no other user may write to, as an engine keeps it.
- */
+/** Whether `home` is a real folder of this user's that no other user may write to, as an engine keeps it. */
+export function isEngineFolder(home: string): boolean {
+  const folder = lstatSync(home, { throwIfNoEntry: false });
+  return (
+    folder?.isDirectory() === true &&
+    folder.uid === process.getuid?.() &&
+    (folder.mode & 0o022) === 0
+  );
+}
+
+/** The engine open to apps in `home`, or null when there is none or that can't be told now. */
 async function openEngineIn(
   home: string,
   platform: NodeJS.Platform,
   waitMs: number,
 ): Promise<OpenEngine | null> {
   try {
-    const folder = lstatSync(home);
-    if (!folder.isDirectory() || folder.uid !== process.getuid?.() || (folder.mode & 0o022) !== 0)
-      return null;
+    if (!isEngineFolder(home)) return null;
     const answer = await askControlWithin(home, { request: "status" }, platform, waitMs);
     if (!answer.ok) return null;
     const { engineId, port, start } = answer;

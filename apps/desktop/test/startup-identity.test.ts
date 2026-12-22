@@ -455,6 +455,80 @@ it("connects to other computers only through the check, which looks in the launc
   expect(asked.mock.calls.map(([name]) => name)).not.toContain("home");
 });
 
+describe("this Mac's background engine as the app starts", () => {
+  /** A start with the look switched on; `person`: as a person's own launch, which alone looks. */
+  async function switchedOn(packaged: boolean, person = false, joined = false) {
+    const { startHostRuntime } = await import("../src/host/runtime.ts");
+    const runtime = await (startHostRuntime as unknown as () => Promise<object>)();
+    const stop = vi.fn(async () => {});
+    const openThisMac = vi.fn(async ({ store }: { home: string; own: string; store: unknown }) => ({
+      status: () => ({ engine: { state: "open" }, joined, offer: null }),
+      engine: joined
+        ? {
+            started: Promise.resolve(
+              Object.assign(runtime, { joined: { engineId: "engine", device: () => "device" } }),
+            ),
+            stop,
+          }
+        : null,
+      store: { ...(store as object) },
+      left: () => {},
+    }));
+    vi.doMock("../src/host/this-mac.ts", () => ({ openThisMac }));
+    vi.doMock("../src/engine/mode.ts", async (importOriginal) => ({
+      ...(await importOriginal<object>()),
+      JOINS_THIS_MAC: true,
+      ...(person && { joinsThisMac: (on: boolean) => on }),
+    }));
+    onTestFinished(() => {
+      vi.doUnmock("../src/host/this-mac.ts");
+      vi.doUnmock("../src/engine/mode.ts");
+      vi.restoreAllMocks();
+    });
+    const { app } = await import("electron");
+    const asked = vi.spyOn(app, "getPath");
+    const engine = vi.spyOn(await import("../src/engine/process.ts"), "startDesktopEngine");
+    await startUp("darwin", packaged);
+    return { openThisMac, asked: () => asked.mock.calls.map(([name]) => name), engine, stop };
+  }
+
+  it.each([true, false])(
+    "#4124: a start under the test runner never looks for it, even switched on (packaged: %s)",
+    async (packaged) => {
+      const { openThisMac, asked, engine } = await switchedOn(packaged);
+      expect(openThisMac).not.toHaveBeenCalled();
+      expect(asked()).not.toContain("home");
+      expect(engine).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("#4124: the look comes before the app's own engine starts, which it then does with none to join", async () => {
+    const computers = vi.spyOn(await import("../src/host/other-computer.ts"), "withOtherComputer");
+    const { openThisMac, engine } = await switchedOn(true, true);
+    expect(openThisMac).toHaveBeenCalledOnce();
+    const [{ home, own }] = openThisMac.mock.calls[0]!;
+    // Still this run's own folder: only a person's own launch is given the real one.
+    expect(basename(home)).toBe("background-engine");
+    expect(engine).toHaveBeenCalledOnce();
+    expect(engine.mock.calls[0]![0]).toMatchObject({ home: own });
+    expect(openThisMac).toHaveBeenCalledBefore(engine);
+    // The other computers keep to its list, and tell it of each one removed.
+    const { store, left } = await openThisMac.mock.results[0]!.value;
+    expect(computers.mock.calls[0]![0].store).toBe(store);
+    expect(computers.mock.calls[0]![0].left).toBe(left);
+  });
+
+  it("#4124: with one joined the app's own engine isn't started, and quitting asks nothing of its bots", async () => {
+    recorded.tasks = { a: [{ key: "one", botId: "a", status: "running" } as Task] };
+    const { engine, stop } = await switchedOn(true, true, true);
+    expect(engine).not.toHaveBeenCalled();
+    expect(recorded.tray).toBeNull();
+    emit("before-quit", { preventDefault() {} });
+    await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
+    expect(recorded.ask).not.toHaveBeenCalled();
+  });
+});
+
 it("#3837: the update handlers are there as the page loads, and an early ask waits for the updater", async () => {
   Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
   recorded.packaged = true;
