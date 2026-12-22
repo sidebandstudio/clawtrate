@@ -1640,6 +1640,12 @@ export type BotHome = {
   kind?: "here" | "code" | "ssh";
   current: boolean;
   connected: boolean;
+  /**
+   * Its engine ended this device's session, or its removal there didn't finish. It is listed as
+   * not connected, with no bots and no retry, until it is connected again: over SSH, or by a new
+   * setup code.
+   */
+  ended?: true;
   gatewayId?: string | null;
   bots: Bot[];
   tasksByBot: Record<string, Task[]>;

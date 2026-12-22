@@ -29,4 +29,15 @@ describe("the rail's actions through the client", () => {
     ])
       expect(() => parseBridgeCommand(command(fields))).toThrow();
   });
+
+  it("#4227: the bridge keeps a settle's stop, and the cancel of a Connect again", () => {
+    const stamp = { gatewayId: "g-1", target: 1 };
+    for (const command of [
+      { type: "archiveTask", key: "agent:pip:main", stop: true, stamp },
+      { type: "archiveTask", key: "agent:pip:main", stop: false, stamp },
+      { type: "machineConnectAgain", homeId: "home-1", cancel: true },
+      { type: "machineConnectAgain", homeId: "home-1" },
+    ])
+      expect(parseBridgeCommand(command)).toEqual(command);
+  });
 });

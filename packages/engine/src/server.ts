@@ -154,7 +154,7 @@ export interface EngineServerOptions {
    * The agents' programs as last looked at, sent in the shell, which is sent again on a change; told
    * when a client follows the shell, which is when they are first looked at.
    */
-  programs?: Pick<AgentWork, "list" | "signInOf" | "subscribe" | "followed">;
+  programs?: Pick<AgentWork, "list" | "signInOf" | "subscribe" | "followed" | "endSignInsBy">;
   /** Told in the shell: the engine runs under its own service, whether or not Clawtrate is open. */
   runsOnItsOwn?: boolean;
   /**
@@ -395,6 +395,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     clock,
     ended: (ids, machines) => {
       closeDevices((id) => ids.includes(id));
+      programs?.endSignInsBy(ids);
       sessionsChanged?.();
       for (const machineId of machines) machineGone(machineId);
     },
@@ -1201,6 +1202,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           host: connection.host,
           ...(localOwner && { localOwner: true }),
           ...(deviceName && { deviceName }),
+          removed: () => deviceId !== undefined && devices.name(deviceId) === undefined,
         };
         const answer = direct(scopes, frame, connection, caller);
         if (answer instanceof Promise) return void answer.then(reply);

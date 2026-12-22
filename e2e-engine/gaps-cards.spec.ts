@@ -137,6 +137,37 @@ test.describe("approvals", () => {
     }
   });
 
+  test("#4365: words the bot says before it asks never take the card away: with thinking and commands off, an approval shows while it waits and once answered, and a started task's line stays, live and after a reload", async ({
+    page,
+  }) => {
+    await seedBot(own.url, "Lapwing");
+    await openMain(page, "Lapwing");
+    await send(page, "Say it first, then empty the barrel");
+    const approval = transcript(page).getByTestId("approval-card");
+    for (const live of [true, false]) {
+      if (!live) await openMain(page, "Lapwing");
+      await expect(approval).toHaveCount(1);
+      await expect(approval).toContainText("Empty the rain barrel?");
+      await expect(approval.getByRole("button", { name: "Allow", exact: true })).toBeVisible();
+    }
+    await approval.getByRole("button", { name: "Allow", exact: true }).click();
+
+    const reply = said(page, "The barrel is empty and noted.");
+    const started = transcript(page).getByTestId("started-task-card");
+    const top = async (locator: Locator) => (await locator.boundingBox())!.y;
+    for (const live of [true, false]) {
+      if (!live) await openMain(page, "Lapwing");
+      await expect(reply).toHaveCount(1);
+      await expect(approval).toHaveCount(1);
+      await expect(approval.locator(".tag")).toHaveText("Allowed once");
+      await expect(started).toHaveCount(1);
+      await expect(started.locator(".started-title")).toHaveText("note the barrel");
+      // In the order they came, above the answer.
+      expect(await top(approval)).toBeLessThan(await top(started));
+      expect(await top(started)).toBeLessThan(await top(reply));
+    }
+  });
+
   test("#3705: Always allow: the card asks in words, the bot then runs that exact command without asking, and Remove in Rules brings the card back", async ({
     page,
   }) => {

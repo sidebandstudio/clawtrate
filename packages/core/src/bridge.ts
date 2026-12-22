@@ -292,7 +292,8 @@ export type BridgeCommand =
    * its engine running first, which makes its Tailscale entry).
    */
   | { type: "otherComputerRead"; text: string }
-  | { type: "otherComputerConnect"; text: string; by?: string }
+  // `homeId`: the listed computer whose page the code was pasted on, connected again where it is.
+  | { type: "otherComputerConnect"; text: string; by?: string; homeId?: string }
   | { type: "otherComputerUse"; computer: "this" | "other" }
   | { type: "otherComputerForget"; homeId?: string }
   | { type: "useBotHome"; homeId: string }
@@ -323,7 +324,8 @@ export type BridgeCommand =
   // `by`: the window that pressed a setup, so another window can say one runs.
   | { type: "machineAdd"; name: string; by?: string }
   // `homeId`: the machine's own, among several; without it, the one in use.
-  | { type: "machineConnectAgain"; by?: string; homeId?: string }
+  // `cancel`: ends the one under way for it instead, such as one that waits on Tailscale's check.
+  | { type: "machineConnectAgain"; by?: string; homeId?: string; cancel?: true }
   | { type: "machineRemove"; homeId?: string }
   | { type: "machineForget"; homeId?: string }
   | { type: "machineUse"; computer: "this" | "machine"; homeId?: string }
@@ -1583,7 +1585,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   phoneRemove: PhoneRemoval;
   sharingOff: SharingOff;
   machinesFound: FoundMachine[];
-  machineAdd: void;
+  machineAdd: MachineResult;
   machineConnectAgain: MachineResult;
   machineRemove: MachineResult;
   machineForget: MachineResult;
@@ -4098,7 +4100,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "otherComputerConnect":
       if (typeof command.text !== "string" || command.text.length > MAX_OTHER_COMPUTER_LINK_CHARS)
         throw new Error("That isn't a setup code Clawtrate can use.");
-      return { type: command.type, text: command.text, ...byOf(command.by) };
+      return {
+        type: command.type,
+        text: command.text,
+        ...byOf(command.by),
+        ...(command.type === "otherComputerRead" || command.homeId === undefined
+          ? {}
+          : { homeId: shortText(command.homeId, MAX_ID_CHARS, "home") }),
+      };
     case "otherComputerUse":
       return {
         type: "otherComputerUse",
@@ -4163,6 +4172,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: command.type,
         ...byOf(command.by),
+        ...(command.cancel === true ? { cancel: true as const } : {}),
         ...(command.homeId === undefined
           ? {}
           : { homeId: shortText(command.homeId, MAX_ID_CHARS, "home") }),

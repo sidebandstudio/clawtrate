@@ -32,7 +32,16 @@ export type OtherComputerAnswer =
   /** It didn't connect for another reason: the link's computer, and the reason when there is one. */
   | { kind: "failed"; name: string; reason?: string }
   /** Kept, but it couldn't be switched to as Switch does: by the name it is listed by. */
-  | { kind: "added"; name: string };
+  | { kind: "added"; name: string }
+  /**
+   * For a code pasted on a listed computer's page: it was for another one, connected now by the
+   * name it is listed by, and the page's is as it was (`was`: that other one before: not listed,
+   * connected already, or listed and not connected); another change to the computers runs, and
+   * nothing was done; or the page's computer isn't listed any more, and nothing was done.
+   */
+  | { kind: "another"; name: string; was: "new" | "connected" | "away" }
+  | { kind: "busy" }
+  | { kind: "gone" };
 
 /**
  * "Connect a phone" there: a link to that computer, made by its engine. On a machine reached over

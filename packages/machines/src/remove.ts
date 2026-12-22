@@ -3,6 +3,7 @@
 import { boxNamed } from "./box.ts";
 import { callOptions, isWhole, noProgram, USER_PATTERN } from "./checks.ts";
 import { readLines } from "./look.ts";
+import { SSH_FAILED } from "./reach.ts";
 import {
   lastJsonObject,
   REMOVE_SCRIPT,
@@ -34,7 +35,9 @@ export async function remove(
   const uninstalled = await box.run(scriptCommand(SERVICE_UNINSTALL_SCRIPT, []), call);
   // `sh` found no program to run, so there is none whose service could be installed.
   const gone = noProgram(uninstalled);
-  const said = isWhole(uninstalled) ? lastJsonObject(uninstalled.stdout) : null;
+  if (!isWhole(uninstalled) || uninstalled.code === SSH_FAILED)
+    return { state: "remove-failed", at: "no-answer" };
+  const said = lastJsonObject(uninstalled.stdout);
   if (!gone && (said?.installed !== false || said.refused !== undefined)) {
     return { state: "remove-failed", at: "service" };
   }
@@ -48,7 +51,8 @@ export async function remove(
     if (running !== false) return { state: "remove-failed", at: "no-answer" };
   }
   const removed = await box.run(scriptCommand(REMOVE_SCRIPT, []), call);
-  if (!isWhole(removed) || removed.code === 255) return { state: "remove-failed", at: "no-answer" };
+  if (!isWhole(removed) || removed.code === SSH_FAILED)
+    return { state: "remove-failed", at: "no-answer" };
   const lines = readLines(removed.stdout);
   if (lines?.get("result") === "removed") return removedWith(lines);
   const at = lines?.get("at");

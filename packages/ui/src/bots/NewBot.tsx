@@ -238,7 +238,9 @@ export function NewBot({
   // draft as it is now, and whether a Create is being prepared or sent.
   const open = useRef(true);
   const { homeId } = draft;
-  const home = botHomes?.find((each) => each.id === homeId);
+  // A computer whose session ended takes no bot until it is connected again.
+  const homes = botHomes?.filter((each) => !each.ended);
+  const home = homes?.find((each) => each.id === homeId);
   const onHome = (now: ClawtrateState) =>
     now.botHomeId === homeId &&
     now.connection.error?.code !== "DEVICE_SESSION_ENDED" &&
@@ -1335,7 +1337,7 @@ export function NewBot({
     // An agent that listed its models offers them; one with only its default says it in words.
     const listed = provider !== null && modelsOf(accounts, provider).length > 1;
     const machines =
-      botHomes ??
+      homes ??
       (homeId !== botHomeId && botHomeId
         ? [{ id: botHomeId, name: computer, connected: connection.status === "connected" }]
         : null);

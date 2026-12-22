@@ -228,6 +228,8 @@ export interface DeviceSignIn {
   readonly ended: Promise<"completed" | "expired" | "failed">;
   /** Cancels the login while it is pending, then ends the program by its own handle. */
   stop(): Promise<void>;
+  /** Settles once the program itself has exited. */
+  readonly exited: Promise<void>;
 }
 
 export type DeviceSignInStart =

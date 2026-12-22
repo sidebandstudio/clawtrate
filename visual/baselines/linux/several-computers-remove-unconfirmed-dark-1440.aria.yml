@@ -1,0 +1,35 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Computers"
+    - button "Your iPhone"
+    - button "General"
+    - button "Appearance"
+    - button "Updates"
+    - paragraph: Clawtrate 0.1.0
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "box":
+  - button "Back to Computers"
+  - heading "box" [level=3]
+  - text: Over SSH Connected
+  - button "Switch to box": Switch
+  - button "Remove Clawtrate from box…"
+  - alertdialog "Remove Clawtrate from box?":
+    - heading "Remove Clawtrate from box?" [level=2]
+    - button "Close"
+    - alert: Couldn't confirm that box was removed.
+    - button "Try again"
+    - button "Only remove it from This Mac"
+    - button "About Only remove it from This Mac"
+  - status
+- status

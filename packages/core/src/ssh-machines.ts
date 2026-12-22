@@ -35,6 +35,8 @@ export type MachineRun = {
   results: { [call in MachineCall]?: MachineResult };
   /** An add that kept the machine, but couldn't switch to it as Switch does. */
   opened?: false;
+  /** Connect again, of a machine kept here; else an Add. */
+  again?: true;
 };
 
 /** The machine kept here. */
@@ -60,6 +62,14 @@ export type KeptMachineEntry = KeptMachineState & {
   target: string;
   /** Retry was pressed for it, and that try is under way. */
   trying?: true;
+  /**
+   * Why the latest Connect again of it failed, until the next one or until it is let in: the
+   * package's result, or `check-ended` (Tailscale's check went unanswered), `other-version` (its
+   * engine speaks another version) or `no-session` (it starts once someone signs in there).
+   */
+  failed?: MachineResult;
+  /** An earlier launch started removing Clawtrate there, and its entry stayed: only Remove is left. */
+  unfinished?: true;
   /** Its own Tailscale check, while one is shown for it (`MachineState.check`); none otherwise. */
   check?: MachineCheck;
 };

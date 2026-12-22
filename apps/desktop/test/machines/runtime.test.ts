@@ -1338,11 +1338,8 @@ describe("a machine reached over SSH", () => {
     const ask = (command: Parameters<typeof answerMachineCommand>[0]) =>
       answerMachineCommand(command, runtime, () => true, noOpen);
     expect(await ask({ type: "machinesFound" })).toEqual([]);
-    expect(await ask({ type: "machineAdd", name: "box" })).toBeUndefined();
-    expect(await ask({ type: "machineRemove" })).toEqual({
-      state: "remove-failed",
-      at: "no-answer",
-    });
+    expect(await ask({ type: "machineAdd", name: "box" })).toEqual({ state: "stopped" });
+    expect(await ask({ type: "machineRemove" })).toEqual({ state: "unconfirmed" });
     await ask({ type: "machineConnectAgain" });
     await ask({ type: "machineUse", computer: "machine" });
     expect(fake.calls.length).toBe(calls);
