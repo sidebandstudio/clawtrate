@@ -494,7 +494,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     }
     if (tool.refusal === undefined) return undefined;
     const turnId = runningTurnOf(grant.taskId);
-    const context = contextFor(grant, new AbortController().signal);
+    const context = contextFor(grant, { abort: new AbortController(), waits: false });
     try {
       return tool.refusal(given.data, turnId === undefined ? context : { ...context, turnId });
     } catch (error) {
