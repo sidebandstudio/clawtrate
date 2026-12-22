@@ -114,7 +114,7 @@ export const NOTE_CLOSE = mark("clawtrate-note").close;
 export const guardMark = guardMarks;
 
 /** A fact as one line of data: spaces for line breaks, no control or format character, no mark. */
-const data = (text: string): string =>
+export const data = (text: string): string =>
   guardMark(
     text
       .replace(/\s+/gu, " ")
