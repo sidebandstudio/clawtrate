@@ -24,7 +24,7 @@ import { addAbortSignal, type Readable, type Writable } from "node:stream";
 import type { TLSSocket } from "node:tls";
 import { parseArgs } from "node:util";
 import { WebSocket, type RawData } from "ws";
-import { checkRules, engineToolPrompt, OwnSettings } from "@clawtrate/agents";
+import { checkRules, engineToolPrompt, OwnSettings, RulesNotHeldError } from "@clawtrate/agents";
 import type {
   AgentAdapter,
   BotRules,
@@ -953,7 +953,10 @@ export function startWork(options: WorkOptions): Work {
             kind: "answer",
             id,
             ok: false,
-            reason: error instanceof Said ? error.message : otherwise,
+            reason:
+              error instanceof Said || error instanceof RulesNotHeldError
+                ? error.message
+                : otherwise,
           }),
       );
     const forward = (sid: string, request: ToolRequest): Promise<ToolAnswer> =>

@@ -1,0 +1,17 @@
+- status
+- navigation "Bots":
+  - text: Clawtrate
+  - button "Search"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - status:
+    - heading "Loading your bots" [level=2]
+    - paragraph: They're starting on this Mac.
+  - button "Routines"
+  - button "This Mac, connecting to this Mac."
+  - button "Settings"
+- status

@@ -267,6 +267,7 @@ function fitsEvent(event: Members): boolean {
         maybe(failure.requestLimit, (flag) => flag === true) &&
         maybe(failure.tooLong, (flag) => flag === true) &&
         maybe(failure.acted, (flag) => flag === true) &&
+        maybe(failure.rulesNotHeld, (flag) => flag === true) &&
         (failure.kind !== "no_answer" || isText(failure.step))
       );
     }
@@ -290,8 +291,8 @@ function fitsEvent(event: Members): boolean {
         ) && (event.commands as unknown[]).length <= MOST_COMMANDS
       );
     case "tools":
-      return (
-        Array.isArray(event.tools) && event.tools.length <= TOOLS_MAX && event.tools.every(isName)
+      return [event.tools, event.unheld ?? []].every(
+        (names) => Array.isArray(names) && names.length <= TOOLS_MAX && names.every(isName),
       );
     case "notice": {
       const { notice } = event;
@@ -455,6 +456,7 @@ interface Remote {
 }
 
 interface Link {
+  readonly machineId: string;
   readonly send: (body: Payload) => void;
   /** What its agents can do, as the machine said once linked. */
   agents: Record<string, AgentCapabilities>;
@@ -479,7 +481,7 @@ export interface MachineHubOptions {
    * The id and name now of each bot `botId` can message: a session given the engine's tools is
    * sent them for its cards, and no others.
    */
-  names(botId: string): readonly { id: string; name: string }[];
+  names(botId: string, machineId: string): readonly { id: string; name: string }[];
   /**
    * Lands a part of a move the machine sends (`move.ts`): its answer, or a `MoveRefused`.
    * `mayBring` counts each source once, even if the allowance changed between parts.
@@ -754,7 +756,9 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           // Held there by that machine's own program, as here: a bot never runs without its rules.
           ...(rules !== undefined && { rules }),
           // The cards' words come from these there; the token stays here.
-          ...(input.toolServer !== undefined && { names: options.names(asked.botId) }),
+          ...(input.toolServer !== undefined && {
+            names: options.names(asked.botId, link.machineId),
+          }),
         },
         CALL_WAIT_MS,
         // Opened there after this side stopped waiting: nothing here runs it.
@@ -856,6 +860,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
   return {
     link(machineId, send) {
       const link: Link = {
+        machineId,
         send,
         agents: {},
         signIns: undefined,

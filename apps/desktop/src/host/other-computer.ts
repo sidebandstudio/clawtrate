@@ -3,6 +3,7 @@
 
 import {
   COMPUTERS_BUSY,
+  connectionEnded,
   createStore,
   GIVE_UP_MS,
   initialState,
@@ -655,6 +656,17 @@ export function botHome(
   };
 }
 
+/** This computer's bots. This Mac's background engine having ended the session, they go with it. */
+export const homeHere = (
+  id: string,
+  name: string,
+  current: boolean,
+  state: ClawtrateState,
+): BotHome =>
+  connectionEnded(state.connection)
+    ? { ...botHome(id, name, "here", current, initialState), ended: true }
+    : botHome(id, name, "here", current, state);
+
 /**
  * Lets go of `client`'s session, the last of `deviceIds`, and of the others there: the revokes go
  * once it is let in, within the wait; nothing waits on their answers.
@@ -978,13 +990,13 @@ export async function withOtherComputer(
     for (const old of seen.keys()) if (seen.size > SEEN_CODES) seen.delete(old);
   };
   const shown = (): ClawtrateState => {
-    const state = listedShown();
     const told = background?.shown();
+    const state = listedShown(told);
     return told === undefined
       ? state
       : { ...state, connection: { ...state.connection, backgroundEngine: told } };
   };
-  const listedShown = (): ClawtrateState => {
+  const listedShown = (told: BackgroundEngine | undefined): ClawtrateState => {
     const here = localClient.state.connection.computer ?? "this computer";
     const botHomeId = focused?.id ?? localId;
     if (remotes.size === 0) return { ...localClient.state, botHomeId };
@@ -1001,7 +1013,13 @@ export async function withOtherComputer(
         : current().state;
     const beside = !local.joined && [...remotes.values()].some((remote) => isHere(remote.kept));
     const botHomes = [
-      botHome(localId, beside ? THIS_MAC_OWN : here, "here", !focused, localClient.state),
+      homeHere(localId, beside ? THIS_MAC_OWN : here, !focused, {
+        ...localClient.state,
+        connection: {
+          ...localClient.state.connection,
+          ...(told && { backgroundEngine: told }),
+        },
+      }),
     ];
     for (const remote of remotes.values()) {
       const gone = ended(remote);

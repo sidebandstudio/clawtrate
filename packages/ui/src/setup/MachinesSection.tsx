@@ -68,6 +68,7 @@ import { CommandLine } from "../ConnectScreen.tsx";
 import { requestAgentsPage } from "./agents-page.ts";
 import { PairedDevices } from "./PairedDevices.tsx";
 import { useComputerName } from "./ComputerName.tsx";
+import { BackgroundEngineCard } from "../BackgroundEngine.tsx";
 import { Code } from "./FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { AddIcon, LaptopIcon, ServerIcon } from "./machine-icons.tsx";
@@ -346,6 +347,7 @@ function MachinesList({
   };
   return (
     <div className="settings-cards mh-cards">
+      <BackgroundEngineCard />
       {removed && (
         <p className="settings-note mh-removed" role="status" data-testid="machine-removed">
           {removed.line}

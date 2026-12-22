@@ -120,6 +120,8 @@ export const SESSION_ENDED = "session-ended";
  */
 export const MAX_TASKS_PER_TURN = 5;
 
+export const OTHER_COMPUTER = "You can only message bots on the computer you work on.";
+
 /** The tools that start a task of a bot, as a started task's binding names them. */
 export type StartingTool = "message_bot" | "start_task";
 
@@ -208,7 +210,7 @@ export function askedBefore(
   turn: Turn,
   ask: { tool: StartingTool; botId: string; text: unknown; handoff?: unknown },
   found: ReadonlySet<string>,
-): Handoff | undefined {
+): Handoff | string | undefined {
   if (ask.tool === "start_task" && ask.handoff !== undefined) return undefined;
   const body = typeof ask.text === "string" ? ask.text.trim() : "";
   if (body === "") return undefined;
@@ -222,7 +224,10 @@ export function askedBefore(
     // Its own run stopped on a usage limit too. Nothing runs it again, so this turn asks again.
     if (ran.status === "failed" && ran.failureKind === "usage-limit") continue;
     const asked = state.message(ran.messageId);
-    if (asked?.text === body && asked.files.length === 0) return handoff;
+    if (asked?.text !== body || asked.files.length !== 0) continue;
+    // A retry must neither read a reply from another computer nor repeat the request.
+    if (turn.worksOn !== undefined && ran.worksOn !== turn.worksOn) return OTHER_COMPUTER;
+    return handoff;
   }
   return undefined;
 }
@@ -250,6 +255,7 @@ export function startCounted(context: ToolContext, payload: Payload, tool: Start
   const started = context.startedThisTurn(turnId);
   const { botId, taskId } = context;
   const found = foundStarted(context, turnId, payload, tool);
+  if (typeof found === "string") return refuse(found);
   if (found !== undefined) {
     (started.found ??= new Set()).add(found.taskId);
     const { taskId: at, turnId: first, replyBack: comesBack } = found;
@@ -276,7 +282,7 @@ function foundStarted(
   turnId: string,
   payload: Payload,
   tool: StartingTool,
-): Handoff | undefined {
+): Handoff | string | undefined {
   const ask = { tool, botId: String(payload.botId), text: payload.text, handoff: payload.handoff };
   const known = context.startedThisTurn(turnId).found ?? new Set<string>();
   return context.record.view((state) => {
@@ -298,7 +304,7 @@ export function startsLeft(context: ToolContext, turnId: string): string | undef
 /**
  * Why `startCounted` with `payload` would be refused now: no turn running, the turn's tasks all
  * started, or `task.start`'s own refusal. One that finds the task an earlier attempt started starts
- * none, so nothing refuses it. It only reads.
+ * none, but it still needs permission to read the answer. It only reads.
  */
 export function startRefusal(
   context: ToolContext,
@@ -309,7 +315,8 @@ export function startRefusal(
     .snapshot(context.taskId, 1)
     .turns.find((turn) => turn.status === "running")?.id;
   if (turnId === undefined) return NO_TURN;
-  if (foundStarted(context, turnId, payload, tool) !== undefined) return undefined;
+  const found = foundStarted(context, turnId, payload, tool);
+  if (found !== undefined) return typeof found === "string" ? found : undefined;
   const full = startsLeft(context, turnId);
   if (full !== undefined) return full;
   const { botId, taskId } = context;
