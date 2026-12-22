@@ -1072,6 +1072,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
     changeId: ID,
     name: NAME,
     change: ENUM,
+    noUndo: FLAG,
     undone: FLAG,
   }),
   // Its ids are the engine's own (a bot's at most 128 characters, the rest UUIDs), its days at

@@ -655,7 +655,8 @@ export type TaskLine =
   /**
    * `skill-learned`: the task's bot made (`made`) or changed (`changed`) its own skill `name`, a
    * plain folder name, in the turn `turnId`. `bot.skill.undo` naming `changeId` archives it while
-   * the skill is as that turn left it; `undone` once it has.
+   * the skill is as that turn left it; `undone` once it has. `noUndo` when Undo could not bring all
+   * of it back, as for a skill too large to read: it is always refused then.
    */
   | {
       kind: "skill-learned";
@@ -664,6 +665,7 @@ export type TaskLine =
       changeId: string;
       name: string;
       change: "made" | "changed";
+      noUndo?: true;
       undone: boolean;
     }
   /**

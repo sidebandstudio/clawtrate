@@ -155,8 +155,9 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       return { kind: line.kind, botId, renameId, from, to, undone };
     }
     case "skill-learned": {
-      const { botId, changeId, name, change, undone } = line;
-      return { kind: line.kind, botId, changeId, name, change, undone };
+      const { botId, changeId, name, change, noUndo, undone } = line;
+      const kind = line.kind;
+      return { kind, botId, changeId, name, change, ...(noUndo && { noUndo }), undone };
     }
     case "brief-proposed": {
       const { botId, proposalId, routineId, change, days, time, timeZone, phone } = line;

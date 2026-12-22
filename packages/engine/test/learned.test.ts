@@ -258,7 +258,7 @@ describe("every file of a skill a bot changes", () => {
     expect(run(() => chmodSync(join(skill, "SKILL.md"), 0o600))).toEqual([]);
   });
 
-  it("#4491: Undo puts back a folder that became a file and a file whose name changed case, and a file that became a folder gets no line", () => {
+  it("#4491: Undo puts back a folder that became a file and a file whose name changed case, and a file that became a folder is said without Undo", () => {
     const { put, skill, run, undo } = aRun();
     const was = treeOf(skill);
     const learned = run(() => {
@@ -273,7 +273,8 @@ describe("every file of a skill a bot changes", () => {
       rmSync(join(skill, "My notes.md"));
       put("skills/tide/My notes.md/one.md", "One.\n");
     });
-    expect(swapped).toEqual([]);
+    expect(swapped).toMatchObject([{ change: "changed", noUndo: true }]);
+    expect(() => undo(swapped[0], 8)).toThrow(/^that change can't be undone$/);
   });
 
   it("#4491: Undo refuses once any file of the skill changed, came or went since, and changes nothing", () => {
@@ -309,46 +310,146 @@ describe("every file of a skill a bot changes", () => {
     }
   });
 
-  it("#4491: a skill with too many files, too many bytes or folders too deep gets no line, and neither does a change too large to keep", () => {
-    const tooMuch: ((skill: string) => void)[] = [
-      (skill) => {
-        mkdirSync(join(skill, "many"));
-        for (let i = 0; i < BOT_COPY_FILES_MAX; i++) writeFileSync(join(skill, "many", `${i}`), "");
-      },
-      (skill) => writeFileSync(join(skill, "big.bin"), Buffer.alloc(SKILL_MAX_BYTES)),
-      (skill) =>
-        mkdirSync(join(skill, ...Array.from({ length: BOT_COPY_DEPTH_MAX + 1 }, () => "in")), {
-          recursive: true,
-        }),
-    ];
-    for (const fill of tooMuch) {
-      const { folder, put, skill, run } = aRun();
-      put("skills/small/SKILL.md", "Small.\n");
-      fill(skill);
-      const learned = run(() => {
-        put("skills/tide/SKILL.md", "New.\n");
-        put("skills/small/SKILL.md", "New.\n");
+  /**
+   * What a run's change is said as, and that Undo of it, which an app from before `noUndo` still
+   * offers, is refused in these words with nothing changed.
+   */
+  function saidWithoutUndo({ botsRoot, folder }: ReturnType<typeof aRun>, learned: LearnedSkill[]) {
+    const record = testRecord();
+    const taskId = taskIdOf(createTask(record));
+    for (const each of learned) {
+      record.commit({
+        id: `turn-1:learned:${each.name}`,
+        kind: "turn.skill.learned",
+        payload: { taskId, turnId: "turn-1", botId: "bot-1", ...each },
+        at: 3000,
       });
-      // Another skill of the bot's is followed all the same.
-      expect(learned.map(({ name }) => name)).toEqual(["small"]);
-      // Nor one that was within the limits before the run, or is after it, or that is new.
-      const grown = aRun();
-      expect(grown.run(() => fill(grown.skill))).toEqual([]);
-      const shrunk = run(() => {
-        rmSync(skill, { recursive: true });
-        put("skills/tide/SKILL.md", "Small now.\n");
-      });
-      expect(shrunk).toEqual([]);
-      expect(existsSync(join(folder, "archive"))).toBe(false);
     }
+    const said = record.snapshot(taskId).messages.filter((each) => each.line);
+    const undo = botCallers({ record, botsRoot })["bot.skill.undo"]!;
+    const names = () => readdirSync(folder, { recursive: true }).sort();
+    for (const { line } of said) {
+      if (line?.kind !== "skill-learned" || line.noUndo !== true) continue;
+      const before = names();
+      expect(undo({ botId: "bot-1", changeId: line.changeId })).toEqual({
+        refused: "That skill is too large to undo.",
+      });
+      expect(names()).toEqual(before);
+    }
+    // Refused, a line stays as it was.
+    expect(record.snapshot(taskId).messages.filter((each) => each.line)).toEqual(said);
+    return said.map(({ text, line }) => [
+      text,
+      line?.kind === "skill-learned" && line.noUndo === true ? "no Undo" : "Undo",
+    ]);
+  }
 
-    const { put, skill, run, undo } = aRun();
+  /** Runs on a skill `fill` makes too large, by the file it changes. */
+  function pastALimit(fill: (skill: string) => void) {
+    const at = aRun();
+    const { put, skill, run } = at;
+    put("skills/small/SKILL.md", "Small.\n");
+    // The run that takes it past the limit, one that leaves it alone, and one that changes a file.
+    expect(
+      saidWithoutUndo(
+        at,
+        run(() => fill(skill)),
+      ),
+    ).toEqual([["Updated the skill tide", "no Undo"]]);
+    expect(run(() => {})).toEqual([]);
+    const learned = run(() => {
+      put("skills/tide/scripts/read.sh", "echo new\n");
+      put("skills/small/SKILL.md", "New.\n");
+    });
+    // Another skill of the bot's keeps its Undo.
+    expect(saidWithoutUndo(at, learned)).toEqual([
+      ["Updated the skill small", "Undo"],
+      ["Updated the skill tide", "no Undo"],
+    ]);
+    // Read by another program, or given another label, it did not change.
+    const looked = run(() => {
+      readFileSync(join(skill, "SKILL.md"));
+      chmodSync(join(skill, "SKILL.md"), 0o600);
+    });
+    expect(looked).toEqual([]);
+    const made = run(() => renameSync(skill, join(at.folder, "skills/new")));
+    expect(saidWithoutUndo(at, made)).toEqual([["Learned a skill: new", "no Undo"]]);
+    // Back within the limit in a run: what it was is not known.
+    const shrunk = run(() => {
+      rmSync(join(at.folder, "skills/new"), { recursive: true });
+      put("skills/new/SKILL.md", "Small now.\n");
+    });
+    expect(saidWithoutUndo(at, shrunk)).toEqual([["Updated the skill new", "no Undo"]]);
+    expect(existsSync(join(at.folder, "archive"))).toBe(false);
+  }
+
+  it("#4491: a change to a skill of too many files is said without Undo, and one left alone is not said", () => {
+    pastALimit((skill) => {
+      mkdirSync(join(skill, "many"));
+      for (let i = 0; i < BOT_COPY_FILES_MAX; i++) writeFileSync(join(skill, "many", `${i}`), "");
+    });
+  });
+
+  it("#4491: a change to a skill whose folders go too deep is said without Undo, and one left alone is not said", () => {
+    pastALimit((skill) => {
+      const deep = Array.from({ length: BOT_COPY_DEPTH_MAX + 1 }, () => "in");
+      mkdirSync(join(skill, ...deep), { recursive: true });
+    });
+  });
+
+  it("#4491: a change to a skill of too many bytes is said without Undo, and one left alone is not said", () => {
+    pastALimit((skill) => writeFileSync(join(skill, "big.bin"), Buffer.alloc(SKILL_MAX_BYTES)));
+  });
+
+  it("#4491: a run that changed more of a skill than the record keeps is said without Undo, and a large file left alone costs no Undo", () => {
+    const at = aRun();
+    const { put, skill, run, undo } = at;
+    const half = Buffer.alloc(SKILL_CHANGE_MAX_BYTES / 2 + 1);
     writeFileSync(join(skill, "large.bin"), Buffer.alloc(SKILL_CHANGE_MAX_BYTES + 1));
-    // One left alone is no reason for no line: Undo leaves it where it is.
-    const [learned] = run(() => put("skills/tide/scripts/read.sh", "echo new\n"));
+    writeFileSync(join(skill, "one.bin"), half);
+    writeFileSync(join(skill, "two.bin"), half);
+    const [learned] = run(() => {
+      put("skills/tide/scripts/read.sh", "echo new\n");
+      put("skills/tide/one.bin", "small now");
+    });
+    expect(learned).not.toHaveProperty("noUndo");
     undo(learned);
     expect(readFileSync(join(skill, "scripts/read.sh"), "utf8")).toBe("echo old\n");
-    expect(run(() => writeFileSync(join(skill, "large.bin"), "small now"))).toEqual([]);
+    expect(readFileSync(join(skill, "one.bin")).equals(half)).toBe(true);
+
+    const one = run(() => put("skills/tide/large.bin", "small now"));
+    expect(saidWithoutUndo(at, one)).toEqual([["Updated the skill tide", "no Undo"]]);
+    const both = run(() => {
+      rmSync(join(skill, "one.bin"));
+      put("skills/tide/two.bin", "small now");
+    });
+    expect(saidWithoutUndo(at, both)).toEqual([["Updated the skill tide", "no Undo"]]);
+  });
+
+  it("#4491: a skill past what is read of all the bot's skills is not said for another one's growth", () => {
+    const { folder, put, skill, run } = aRun();
+    const fill = (name: string) => {
+      put(`skills/${name}/SKILL.md`, "Filled.\n");
+      writeFileSync(join(folder, "skills", name, "big.bin"), Buffer.alloc(SKILL_MAX_BYTES - 100));
+    };
+    writeFileSync(join(skill, "some.bin"), Buffer.alloc(1000));
+    for (const name of ["a", "b", "c", "d"]) fill(name);
+    expect(typeof readSkills(join(folder, ".."), "bot-1").get("tide")?.whole).toBe("object");
+    // `tide` was read whole before the run, and is past the room after it.
+    expect(run(() => fill("e")).map(({ name }) => name)).toEqual(["e"]);
+    expect(readSkills(join(folder, ".."), "bot-1").get("tide")?.whole).toBe("large");
+    expect(run(() => put("skills/tide/SKILL.md", "New.\n"))).toMatchObject([
+      { name: "tide", noUndo: true },
+    ]);
+  });
+
+  it("#4491: a skill with a folder whose name the engine can't write is said without Undo once it changed", () => {
+    const { put, run, undo } = aRun();
+    put("skills/tide/con/one.md", "One.\n");
+    expect(run(() => put("skills/tide/con/one.md", "Two.\n"))).toEqual([]);
+    const [learned] = run(() => put("skills/tide/SKILL.md", "New.\n"));
+    expect(learned).toMatchObject({ change: "changed", noUndo: true });
+    expect(() => undo(learned)).toThrow(/^that change can't be undone$/);
   });
 
   it("#4491: what a program leaves in a skill's folder by itself is no change, and Undo does not touch it", () => {
@@ -370,7 +471,7 @@ describe("every file of a skill a bot changes", () => {
     expect(readdirSync(join(skill, "scripts/lib/__pycache__"))).toHaveLength(1);
   });
 
-  it("#4491: a link or a file with another name elsewhere is never opened, followed or removed, and a change to one gets no line", () => {
+  it("#4491: a link or a file with another name elsewhere is never opened, followed or removed, and a change to one is said without Undo", () => {
     const { folder, put, skill, run, undo } = aRun();
     const outside = tempDir("learned-outside-");
     mkdirSync(join(outside, "inside"));
@@ -400,12 +501,13 @@ describe("every file of a skill a bot changes", () => {
       () => writeFileSync(join(outside, "secret.md"), "Another secret.\n"),
     ];
     for (const [index, change] of changes.entries()) {
-      // With a file Undo could bring back changed too: not all of it, so no line.
+      // With a file Undo could bring back changed too: not all of it, so no Undo.
       const changed = run(() => {
         change();
         put("skills/tide/.config", `port=${index + 2}\n`);
       });
-      expect(changed).toEqual([]);
+      expect(changed).toMatchObject([{ change: "changed", noUndo: true }]);
+      expect(() => undo(changed[0], 20 + index)).toThrow(/^that change can't be undone$/);
     }
 
     // A new skill with a link in it moves whole, and the link with it.
