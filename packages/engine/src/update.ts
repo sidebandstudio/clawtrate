@@ -16,6 +16,7 @@ import {
   createWriteStream,
   existsSync,
   fstatSync,
+  futimesSync,
   linkSync,
   lstatSync,
   mkdirSync,
@@ -127,6 +128,8 @@ export const UPDATE_WAITS = {
 const UP_POLL_MS = 500;
 /** How often it is asked whether turns still run, before its restart. */
 const TURNS_POLL_MS = 2_000;
+/** How many of those asks in a row may go unanswered before the wait gives up. */
+const TURNS_MISSED = 3;
 
 /** The system's own programs, `tar` and `codesign`, are looked for here alone. */
 const SYSTEM_ENV: Readonly<Record<string, string>> = { PATH: "/usr/bin:/bin" };
@@ -228,7 +231,7 @@ const LINES: Readonly<Record<UpdateRefusal, string>> = {
     "The new version changes the engine's record, and a copy of it could not be made first; nothing is changed.",
   "record-newer":
     "The version kept from before can't open the engine's record as the update left it; nothing is changed.",
-  usage: "Use: clawtrate-engine update [--back | --check] [--json]",
+  usage: "Use: clawtrate-engine update [--now | --back | --check] [--json]",
   failed:
     "The update could not be finished: a file or folder of the engine's could not be changed.",
 };
@@ -1565,7 +1568,6 @@ async function update(
   const mac = options.platform === "darwin";
   const to = release.version;
   say(`Found version ${to}; this engine runs ${from}.`);
-  const service = serviceFor(options, root, home);
   // 5 to 9 in a folder of its own inside the root, so the last move is a rename.
   const temp = mkdtempSync(join(root, ".update-"));
   let migrates: boolean;
@@ -1582,6 +1584,7 @@ async function update(
     say(`Checked ${to}: its package is the signed one, and it says it is ${to}.`);
     // A package that does not say what it reads is taken to migrate.
     migrates = schema === undefined || schema > options.schema;
+    const service = serviceFor(options, root, home);
     if (migrates && service !== undefined) {
       // Before anything stops: the engine still runs, and answers the app that asked.
       const room = roomFor(service.home, options.free ?? freeBytes);
@@ -1604,7 +1607,12 @@ async function update(
       // Removed at the next run.
     }
   }
-  if (service !== undefined && !now) await turnsEnded(service, options, waits.turns, say);
+  const service = serviceFor(options, root, home);
+  if (service !== undefined && !now) {
+    await turnsEnded(service, options, waits.turns, say);
+    // A computer asleep during the wait can leave the lock older than `LOCK_STALE_MS`.
+    renewLock(root);
+  }
   // 10 and 11.
   const { running } = await switchTo(options, root, from, to, waits, { home, migrates });
   tidy(root);
@@ -1626,9 +1634,10 @@ async function update(
 }
 
 /**
- * Waits up to `wait` while the service's engine says a turn is running or queued, so the restart
- * does not cut a bot off in the middle of its turn. An engine that does not say, as one from
- * before `turnsRunning`, or does not answer, is not waited for.
+ * Waits up to `wait` while the service's engine says a turn is running or queued that the restart
+ * would stop, so it does not cut a bot off in the middle of its turn. The wait is counted in asks,
+ * not by the clock, so a computer asleep meanwhile has not waited. An engine that does not say, as
+ * one from before `turnsRunning`, is not waited for, nor one that misses `TURNS_MISSED` in a row.
  */
 async function turnsEnded(
   service: PackagedService,
@@ -1637,18 +1646,46 @@ async function turnsEnded(
   say: Say,
 ): Promise<void> {
   const clock = options.clock ?? SYSTEM_CLOCK;
-  const until = clock.now() + wait;
+  const asks = Math.ceil(wait / TURNS_POLL_MS);
   const minutes = Math.round(wait / 60_000);
-  for (let first = true; ; first = false) {
+  let missed = 0;
+  let told = false;
+  for (let asked = 0; ; asked += 1) {
     const answer = await options.ask(service.home).catch(() => undefined);
-    if (answer?.ok !== true || answer.turnsRunning !== true) return;
-    if (clock.now() >= until) {
+    if (answer?.ok !== true) {
+      missed += 1;
+      if (missed >= TURNS_MISSED) return;
+    } else if (answer.turnsRunning !== true) {
+      return;
+    } else {
+      missed = 0;
+      if (!told) {
+        say(
+          `Bots are working, so the restart waits up to ${minutes} minutes for them to finish. To restart at once, press Ctrl-C and run clawtrate-engine update --now.`,
+        );
+        told = true;
+      }
+    }
+    if (asked >= asks) {
       say(`Bots are still working after ${minutes} minutes, so the restart stops their turns.`);
       return;
     }
-    if (first)
-      say(`Bots are working, so the restart waits up to ${minutes} minutes for them to finish.`);
     await clock.sleep(TURNS_POLL_MS);
+  }
+}
+
+/** Marks this run's lock as made now, so no other run takes it over as stale. */
+function renewLock(root: string): void {
+  let fd: number | undefined;
+  try {
+    fd = openSync(join(root, UPDATE_LOCK), constants.O_RDONLY | constants.O_NOFOLLOW);
+    if (/^\d+/.exec(readFileSync(fd, "utf8"))?.[0] !== String(process.pid)) return;
+    const at = new Date();
+    futimesSync(fd, at, at);
+  } catch {
+    // Not there, or not ours: a run that took it over holds it now.
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
 }
 

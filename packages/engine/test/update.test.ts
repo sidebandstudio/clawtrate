@@ -14,6 +14,7 @@ import {
   readlinkSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -2360,6 +2361,30 @@ describe("the restart and the bots' turns", () => {
     };
   };
 
+  /**
+   * The stand's engine on 1.0.0, answering each ask in turn as `said` says, a turn running or no
+   * answer, then that none runs; `meanwhile` is told the number of each ask before it is answered.
+   */
+  const saying = (
+    s: Stand,
+    said: readonly ("busy" | "none")[],
+    meanwhile: (asked: number) => void = () => {},
+  ) => {
+    let asked = 0;
+    const ask = working(s, () => said[asked - 1] === "busy");
+    return {
+      ask: (async (home) => {
+        if (s.engine === "1.0.0") {
+          meanwhile(asked);
+          asked += 1;
+          if (said[asked - 1] === "none") throw new NoEngineError("no answer");
+        }
+        return ask(home);
+      }) satisfies UpdateOptions["ask"],
+      asked: () => asked,
+    };
+  };
+
   it("#2888: an update waits for the bots to finish their turns before it restarts the engine", async () => {
     const s = stand();
     await installService(s);
@@ -2372,7 +2397,7 @@ describe("the restart and the bots' turns", () => {
     expect(restarts(s)).toBe(1);
     expect(s.engine).toBe("2.0.0");
     expect(s.printed()).toContain(
-      "Bots are working, so the restart waits up to 10 minutes for them to finish.\n",
+      "Bots are working, so the restart waits up to 10 minutes for them to finish. To restart at once, press Ctrl-C and run clawtrate-engine update --now.\n",
     );
     expect(s.printed()).not.toContain("still working");
   });
@@ -2400,5 +2425,43 @@ describe("the restart and the bots' turns", () => {
     expect(looked).toBe(false);
     expect(restarts(t)).toBe(1);
     expect(t.engine).toBe("2.0.0");
+  });
+
+  it("#2888: one or two missed answers do not end the wait for turns, and three in a row do", async () => {
+    const cases: [readonly ("busy" | "none")[], number][] = [
+      [["busy", "none", "none", "busy"], 5],
+      [["busy", "none", "none", "none", "busy"], 4],
+    ];
+    for (const [said, asks] of cases) {
+      const s = stand();
+      await installService(s);
+      serve(s, systemPackage("2.0.0"));
+      const engine = saying(s, said);
+      expect(await s.update([], { ask: engine.ask })).toBeUndefined();
+      expect(engine.asked()).toBe(asks);
+      expect(restarts(s)).toBe(1);
+      expect(s.engine).toBe("2.0.0");
+    }
+  });
+
+  it("#2888: a computer asleep during the wait has not waited, and the update's lock is fresh after it", async () => {
+    const s = stand();
+    await installService(s);
+    serve(s, systemPackage("2.0.0"));
+    const lock = join(s.root, UPDATE_LOCK);
+    const engine = saying(s, ["busy", "busy", "busy", "busy"], (asked) => {
+      if (asked !== 1) return;
+      // Asleep for two hours: the clock has moved on, and the lock is as old.
+      s.now += 2 * 60 * 60_000;
+      const then = new Date(Date.now() - 2 * 60 * 60_000);
+      utimesSync(lock, then, then);
+    });
+    const ages: number[] = [];
+    const critical = (on: boolean) => void (on && ages.push(Date.now() - statSync(lock).mtimeMs));
+    expect(await s.update([], { ask: engine.ask, critical })).toBeUndefined();
+    expect(engine.asked()).toBe(5);
+    expect(s.printed()).not.toContain("still working");
+    expect(ages).toHaveLength(1);
+    expect(ages[0]).toBeLessThan(60_000);
   });
 });
