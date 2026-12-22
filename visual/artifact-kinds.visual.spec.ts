@@ -27,9 +27,30 @@ const opener = (page: Page, name: string) =>
     .locator(".bot-file-open");
 const reader = (page: Page) => page.getByTestId("artifact-reader");
 
+/**
+ * Every preview in the transcript's view has read its file. A preview reads only while on screen
+ * and drops a read it leaves before the answer, and each one read changes the rows' heights.
+ */
+const previewsRead = (page: Page) =>
+  expect
+    .poll(() =>
+      page.getByTestId("transcript").evaluate((transcript) => {
+        const view = transcript.getBoundingClientRect();
+        return [...transcript.querySelectorAll('[aria-busy="true"]')].filter((preview) => {
+          const box = preview.getBoundingClientRect();
+          return box.bottom > view.top && box.top < view.bottom;
+        }).length;
+      }),
+    )
+    .toBe(0);
+
 /** Open `name` in the pane and wait for its body, with nothing hovered or focused. */
 async function show(page: Page, name: string, body: string) {
-  await opener(page, name).scrollIntoViewIfNeeded();
+  // The rows settle before the scroll and before the press, from the middle of the view: a row
+  // moved past the edge would be scrolled again by the press, and the transcript left elsewhere.
+  await previewsRead(page);
+  await opener(page, name).evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await previewsRead(page);
   await opener(page, name).click();
   await expect(reader(page)).toHaveAttribute("data-state", "content");
   await expect(reader(page)).toHaveAttribute("data-body", body);
