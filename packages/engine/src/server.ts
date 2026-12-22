@@ -5,7 +5,13 @@ import { WebSocket, WebSocketServer, type RawData } from "ws";
 import type { AgentWork } from "./agents/setup.ts";
 import { computerNames } from "./computer-names.ts";
 import type { DirectRequest } from "./bots/work.ts";
-import { createDevices, deviceCalls, type Caller } from "./devices/devices.ts";
+import {
+  createDevices,
+  deviceCalls,
+  type Caller,
+  type Redeemed,
+  type WaitForYes,
+} from "./devices/devices.ts";
 import { briefOf } from "./devices/brief.ts";
 import { answerableApproval, createPushNotifier, pushAllowed, pushKindOf } from "./devices/push.ts";
 import { LAN_HOST, type Lan } from "./lan/lan.ts";
@@ -187,6 +193,8 @@ export interface EngineServerOptions {
   push?: { url: string; log?: (line: string) => void };
   /** Runs turns on the machines bots work on, over each one's socket; without it none runs. */
   machines?: MachineHub;
+  /** When a device that joins with a code from the control socket waits for a yes (`WaitForYes`). */
+  waitForYes?: WaitForYes;
 }
 
 type Answered =
@@ -302,6 +310,8 @@ interface Connection {
   kinds: ReadonlySet<string>;
   /** A machine's session: its link to the turns it runs. */
   work?: MachineLink | undefined;
+  /** It gave a code and waits for a yes: the request's id. It is sent nothing else meanwhile. */
+  waiting?: string | undefined;
 }
 
 /** The most agent kinds a connection may name, and the longest name of one. */
@@ -412,6 +422,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       for (const machineId of machines) machineGone(machineId);
     },
     sharingChanged: () => queueShell(),
+    joinsChanged: () => queueShell(),
+    ...(options.waitForYes && { waitForYes: options.waitForYes }),
   });
   const notifier =
     push === undefined
@@ -459,12 +471,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     sendText(connection, JSON.stringify(frame));
   /** A refused socket gives its pending place back at once, and is cut if it does not close. */
   const refuse = (connection: Connection, reason: RefusedReason, machineId?: string): void => {
+    const ended =
+      machineId === undefined ? {} : { ended: { engineId: record.engineId, machineId } };
+    cut(connection, { t: "refused", reason, ...ended });
+  };
+  /** Sends `frame` last: the socket holds no place from now, and is cut if it does not close. */
+  const cut = (connection: Connection, frame: ServerFrame): void => {
     connection.refused = true;
     // Revocation ends control immediately, even when the peer takes time to close its socket.
     connection.gone.abort();
-    const ended =
-      machineId === undefined ? {} : { ended: { engineId: record.engineId, machineId } };
-    send(connection, { t: "refused", reason, ...ended });
+    send(connection, frame);
     connection.socket.close(1008);
     clock.after(CLOSE_GRACE_MS, () => connection.socket.terminate());
   };
@@ -478,6 +494,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   ): ServerFrame => {
     const { connections: accounts, bots, tasks, ...shared } = shell;
     const managing = seesMachines(connection);
+    const joins = devices.joins();
     return shellForKinds(
       {
         t: "shell" as const,
@@ -500,10 +517,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
         ...(lan === undefined ? {} : { lan: lan.shell(seesLan(connection)) }),
         ...(ownWork && { work: ownWork.shell() }),
+        ...(managing &&
+          joins.length > 0 && { joining: { letIn: letsIn(connection), requests: joins } }),
       },
       connection.kinds,
     );
   };
+  /** Whether the connection's device may say yes to a device waiting to join. */
+  const letsIn = (connection: Connection): boolean =>
+    connection.deviceId !== undefined && devices.mayLetIn(connection.deviceId);
   /** As `machines.list` reads them, which `manage` needs. */
   const seesMachines = (connection: Connection): boolean =>
     connection.scopes?.includes("manage") === true;
@@ -577,7 +599,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const seesLan = (connection: Connection): boolean =>
     connection.deviceId === undefined || connection.lan;
   const shellKey = (connection: Connection): string =>
-    `${seesAccounts(connection)}|${lan !== undefined && seesLan(connection)}|${seesMachines(connection)}|${[...connection.kinds].sort().join(",")}`;
+    `${seesAccounts(connection)}|${lan !== undefined && seesLan(connection)}|${seesMachines(connection)}|${letsIn(connection)}|${[...connection.kinds].sort().join(",")}`;
 
   // One shell frame after a commit's events, however many there were.
   let shellQueued = false;
@@ -1043,14 +1065,30 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (code === undefined) return refuse(connection, "credential");
       if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
       const { name } = asked;
-      const { id, token, scopes, codeId, createdAt } = devices.redeem(code, name);
-      sessionsChanged?.();
       if ("join" in frame) {
+        const redeemed = devices.redeem(code, name);
+        if (!("session" in redeemed)) return refuse(connection, "credential");
+        const { id, token, scopes } = redeemed.session;
+        sessionsChanged?.();
         queueShell();
         return welcome(connection, scopes, id, { machine: { id, token } });
       }
-      welcome(connection, scopes, id, { device: { id, token } });
-      return paired({ codeId, deviceId: id, name, pairedAt: createdAt });
+      const letIn = ({ id, token, scopes, codeId, createdAt }: Redeemed): void => {
+        connection.waiting = undefined;
+        sessionsChanged?.();
+        welcome(connection, scopes, id, { device: { id, token } });
+        paired({ codeId, deviceId: id, name, pairedAt: createdAt });
+      };
+      const redeemed = devices.redeem(code, name, {
+        ...(frame.here !== undefined && { here: frame.here }),
+        ...(frame.waits && { waits: true }),
+        ended: (end) => cut(connection, { t: "join.ended", end }),
+        letIn,
+      });
+      if ("refused" in redeemed) return refuse(connection, redeemed.refused);
+      if ("session" in redeemed) return letIn(redeemed.session);
+      connection.waiting = redeemed.waiting.id;
+      return send(connection, { t: "join.waiting", expiresAt: redeemed.waiting.expiresAt });
     }
     // The owner comes in only by the hosts it was given.
     const owned = connection.deviceHost
@@ -1066,6 +1104,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         : refuse(connection, "revoked", ended);
     }
     if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
+    if (session !== undefined && frame.here !== undefined) devices.setHere(session.id, frame.here);
     welcome(connection, given, session?.id);
     // Only a session with `work`, which no other scope comes with, runs turns.
     if (session !== undefined && given.includes("work")) {
@@ -1273,6 +1312,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return refuse(connection, "malformed");
     }
     const { scopes, deviceId } = connection;
+    // One that waits for a yes can do nothing meanwhile.
+    if (connection.waiting !== undefined) return;
     if (scopes === undefined) return hello(connection, frame);
     // A session that has ended, or is past its time, is served nothing more.
     if (deviceId !== undefined && !devices.use(deviceId, frame.t !== "ping"))
@@ -1412,7 +1453,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     };
     connections.add(connection);
     const cancelDeadline = clock.after(HELLO_DEADLINE_MS, () => {
-      if (connection.scopes === undefined) socket.terminate();
+      if (connection.scopes === undefined && connection.waiting === undefined) socket.terminate();
     });
     socket.on("message", (data, isBinary) => {
       connection.answered = true;
@@ -1426,6 +1467,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     socket.on("close", () => {
       cancelDeadline();
       connection.gone.abort();
+      if (connection.waiting !== undefined) devices.drop(connection.waiting);
       if (connection.scopes?.includes("work") === true) queueShell();
       connection.work?.close();
       for (const taskId of [...connection.live.keys()]) unfollowTask(connection, taskId);
@@ -1779,7 +1821,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     owner: {
       async call(kind, payload, signal) {
         if (Object.hasOwn(deviceCallTable, kind)) {
-          return deviceCallTable[kind]!(payload, { deviceId: undefined, host: local });
+          return deviceCallTable[kind]!(payload, { deviceId: undefined, host: local, door: true });
         }
         const caller = Object.hasOwn(callers, kind) ? callers[kind] : undefined;
         return caller === undefined ? { refused: "unknown call" } : caller(payload, signal);

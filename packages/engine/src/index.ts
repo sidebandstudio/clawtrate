@@ -61,11 +61,14 @@ export {
 export {
   DEVICE_SCOPES,
   DEVICE_SESSION_TTL_MS,
+  JOIN_WAIT_MS,
   LAST_SEEN_WRITE_MS,
   MAX_LIVE_CODES,
+  MAX_WAITING_JOINS,
   PAIR_CODE_TTL_MS,
   PUSH_ADDRESS_MAX_CHARS,
   UNCLAIMED_SESSION_MS,
+  type WaitForYes,
 } from "./devices/devices.ts";
 export {
   pushBody,
