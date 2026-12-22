@@ -53,6 +53,7 @@ import {
   writeDraft,
   type MarkedEdit,
   type PagePart,
+  type PartPlace,
 } from "./page-edits.ts";
 import { PageEditsBar, PageMarks, PageNote, type Box } from "./PageEdits.tsx";
 
@@ -69,15 +70,28 @@ export type PageRequest = (request: {
 }) => Promise<{ messageId: string | null } | null>;
 export const PageRequestContext = createContext<RefObject<PageRequest | null> | null>(null);
 
-/** What the frame reports while the host marks: the part under the pointer, the one pressed, and where pinned ones are. */
+/**
+ * What the frame reports while the host marks: the part under the pointer, the one pressed, where
+ * pinned ones are, and which of them the page doesn't show, each by its pin's key.
+ */
 type MarkReport =
   | { hover: Box | null }
   | { pointed: PagePart & { box: Box } }
-  | { pinned: Map<number, Box> };
+  | { pinned: Map<number, Box>; lost: Set<number> };
+/** A part to pin: the frame says where it is under `key`. */
+type Pin = { key: number; id: number } & PartPlace;
 
 const isBox = (value: unknown): value is Box =>
   Array.isArray(value) && value.length === 4 && value.every(Number.isFinite);
 const KINDS = new Set(["heading", "figure", "row", "part"]);
+const MAX_PLACE_CHARS = 4000;
+const placeIn = (at: unknown): PartPlace | null => {
+  const { start, place, name, words } = (at ?? {}) as Record<string, unknown>;
+  const ok = [start, place, name, words].every(
+    (each) => typeof each === "string" && each.length <= MAX_PLACE_CHARS,
+  );
+  return ok ? ({ start, place, name, words } as PartPlace) : null;
+};
 
 type PageRuntime = { frame: string; worker: string };
 let cachedRuntime: PageRuntime | null = null;
@@ -123,7 +137,7 @@ export function PageSurface({
   result?: string;
   start?: PageValues;
   marking?: boolean;
-  pins?: readonly number[];
+  pins?: readonly Pin[];
   onClose: () => void;
   onHeight: (height: number) => void;
   onMark?: (report: MarkReport) => void;
@@ -158,7 +172,7 @@ export function PageSurface({
   const failed = useEffectEvent(() => onFailed?.());
   const marks = useRef({ marking, pins: pins ?? [] });
   marks.current = { marking, pins: pins ?? [] };
-  const pinKey = (pins ?? []).join(",");
+  const pinKey = (pins ?? []).map((pin) => pin.key).join(",");
   // Marking and the pinned parts go to the frame as they change, and again whenever it opens.
   useEffect(() => {
     element.current?.contentWindow?.postMessage(
@@ -236,6 +250,8 @@ export function PageSurface({
         return;
       if (data.listening) {
         started = false;
+        // A new start of the page: where the last one drew its parts says nothing of this one.
+        mark({ pinned: new Map(), lost: new Set() });
         open();
         return;
       }
@@ -257,8 +273,15 @@ export function PageSurface({
       }
       if (data.pointed) {
         const { id, kind, label, box } = data.pointed;
-        if (Number.isSafeInteger(id) && KINDS.has(kind) && typeof label === "string" && isBox(box))
-          mark({ pointed: { id, kind, label, box } });
+        const at = placeIn(data.pointed.at);
+        if (
+          at &&
+          Number.isSafeInteger(id) &&
+          KINDS.has(kind) &&
+          typeof label === "string" &&
+          isBox(box)
+        )
+          mark({ pointed: { id, kind, label, at, box } });
         return;
       }
       if (Array.isArray(data.pinned)) {
@@ -266,7 +289,8 @@ export function PageSurface({
         for (const entry of data.pinned.slice(0, 50))
           if (Array.isArray(entry) && Number.isSafeInteger(entry[0]) && isBox(entry.slice(1)))
             pinned.set(entry[0], entry.slice(1) as Box);
-        mark({ pinned });
+        const lost = Array.isArray(data.lost) ? data.lost.slice(0, 50) : [];
+        mark({ pinned, lost: new Set(lost.filter(Number.isSafeInteger)) });
         return;
       }
       if (data.error) fail("This page stopped working.");
@@ -500,6 +524,7 @@ function PageSheet({
   const marking = markingOn && revises;
   const [hover, setHover] = useState<Box | null>(null);
   const [pinned, setPinned] = useState<ReadonlyMap<number, Box>>(new Map());
+  const [lost, setLost] = useState<ReadonlySet<number>>(new Set());
   const edits = version === null ? [] : editsOf(version);
   const note = version === null ? null : draftOf(version);
   // A pick puts the person in the note field, also when it changes nothing: what they type next
@@ -567,8 +592,8 @@ function PageSheet({
     if (expanded || closing) expand.current?.focus({ preventScroll: true });
   }, [expanded, host]);
   if (expanded && drawn === null) setExpanded(false);
-  // A note from another version points at nothing here: its part's id may be another part's now.
-  const boxOf = (each: MarkedEdit) => (each.on === version ? pinned.get(each.part.id) : undefined);
+  // A note from another version points at nothing here: the frame is never asked about it.
+  const boxOf = (each: MarkedEdit) => (each.on === version ? pinned.get(each.id) : undefined);
   const pins = edits.flatMap((edit, at) => {
     const box = boxOf(edit);
     return box ? [{ n: at + 1, part: edit.part, box }] : [];
@@ -679,7 +704,9 @@ function PageSheet({
                         marking={marking}
                         pins={[...edits, ...(note ? [note] : [])]
                           .filter((each) => each.on === version)
-                          .map((each) => each.part.id)}
+                          .flatMap(({ id, part }) =>
+                            part.at ? [{ key: id, id: part.id, ...part.at }] : [],
+                          )}
                         onClose={() => {
                           // While marking, Escape closes the note first, as it does in its field.
                           if (!marking) setExpanded(false);
@@ -689,13 +716,17 @@ function PageSheet({
                         onHeight={setHeight}
                         onMark={(report) => {
                           if ("hover" in report) setHover(report.hover);
-                          else if ("pinned" in report) setPinned(report.pinned);
-                          else if (version !== null) {
+                          else if ("pinned" in report) {
+                            setPinned(report.pinned);
+                            setLost(report.lost);
+                          } else if (version !== null) {
                             const { box, ...part } = report.pointed;
                             setHover(null);
-                            // Where it is until the frame says so itself, as it does for each pin.
-                            setPinned((known) => new Map(known).set(part.id, box));
                             pickPart(version, part);
+                            // Where it is until the frame says so itself, as it does for each pin.
+                            const open = draftOf(version);
+                            if (open?.part.id === part.id && open.part.at?.start === part.at?.start)
+                              setPinned((known) => new Map(known).set(open.id, box));
                             setPicks((n) => n + 1);
                           }
                         }}
@@ -743,6 +774,7 @@ function PageSheet({
                 <PageEditsBar
                   marking={marking}
                   edits={edits}
+                  lost={lost}
                   applying={run !== null}
                   status={status}
                   offered={revises}

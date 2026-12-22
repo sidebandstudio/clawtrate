@@ -149,6 +149,7 @@
     if (sheet.textContent !== styles) sheet.textContent = styles;
     visit(root, 0, false);
     nodes = next;
+    looked = false;
     rewatch();
     cancelAnimationFrame(painted);
     painted = requestAnimationFrame(measure);
@@ -223,9 +224,22 @@
   // Marking an edit (#3866): while the host marks, the person's pointer and keys never reach the
   // page. The part under the pointer, and the part they press, are told to the host by where they
   // are drawn, their kind and their words; and so is where each part the host pins is drawn now.
+  // A page that starts over, or draws a part anew, gives it another id. So a part is told with what
+  // finds it again (#3902): this start of the page, its place, its own name and its words.
   let marking = false;
   let pins = [];
   let sentPins = "";
+  const thisStart = String(Math.random());
+  // The element each pin was found at in this start, the pins with none drawn, and whether the page
+  // was looked through since it last drew. A look reads the words of many elements, so there is at
+  // most one each half second.
+  const found = new Map();
+  const missing = new Set();
+  let looked = false;
+  let lookedAt = -Infinity;
+  let looking;
+  // The page has started: a part it hasn't drawn by now isn't only still to come.
+  let settled = false;
   let hovered = null;
   const markSheet = document.createElement("style");
   document.head.append(markSheet);
@@ -240,6 +254,62 @@
   ];
   const NEAR =
     /^(p|label|button|td|th|dt|dd|blockquote|figcaption|caption|summary|legend|section|article|div|span|b|strong)$/;
+  const wordsOf = (el) =>
+    (
+      el.getAttribute("aria-label") ||
+      el.innerText ||
+      el.getAttribute("alt") ||
+      el.textContent ||
+      ""
+    )
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 200);
+  // An element's way down from the body: each step a kind of element and its number among those.
+  function placeOf(el) {
+    const steps = [];
+    for (let at = el; at && at !== body; at = at.parentElement) {
+      let n = 1;
+      for (let one = at.previousElementSibling; one; one = one.previousElementSibling)
+        if (one.localName === at.localName) n++;
+      steps.unshift(at.localName + ":" + n);
+    }
+    return steps.join(" ");
+  }
+  function elementAt(place) {
+    let at = body;
+    for (const step of place.split(" ")) {
+      const [tag, n] = step.split(":");
+      at = Array.from(at.children).filter((el) => el.localName === tag)[n - 1];
+      if (!at) return null;
+    }
+    return at;
+  }
+  /** Whether at least half of the words are the same: an amount or a state in them has changed. */
+  function near(a, b) {
+    const [one, other] = [a, b].map((words) => new Set(words.toLowerCase().match(/\S+/g)));
+    return (
+      Array.from(one).filter((word) => other.has(word)).length * 2 >= Math.max(one.size, other.size)
+    );
+  }
+  const isDrawn = (el) => el.getClientRects().length > 0;
+  // The same kind of element with the part's own name, else with its words. With neither, after the
+  // page started over, the one in its place with nearly its words. Never a part with other words:
+  // no pin is better than one on the wrong part.
+  function find(pin) {
+    const tag = pin.place.split(" ").at(-1).split(":")[0];
+    const alike = Array.from(nodes.values()).filter(
+      (el) => el !== body && el.localName === tag && isDrawn(el),
+    );
+    const named = pin.name && alike.find((el) => el.id === pin.name);
+    if (named) return named;
+    const same = pin.words ? alike.filter((el) => wordsOf(el) === pin.words) : [];
+    if (same.length === 1) return same[0];
+    const there = elementAt(pin.place);
+    if (same.length > 0) return same.includes(there) ? there : same[0];
+    const startedOver = settled && pin.start !== thisStart && !found.has(pin.key);
+    return startedOver && alike.includes(there) && near(wordsOf(there), pin.words) ? there : null;
+  }
   function partOf(target) {
     const path = [];
     for (
@@ -259,30 +329,50 @@
         break;
       }
     }
-    const words =
-      el.getAttribute("aria-label") ||
-      el.innerText ||
-      el.getAttribute("alt") ||
-      el.textContent ||
-      "";
-    return {
-      id: identity.get(el),
-      kind,
-      label: words.replace(/\s+/g, " ").trim().slice(0, 200),
-      box: boxOf(el),
-    };
+    return { id: identity.get(el), kind, label: wordsOf(el), box: boxOf(el) };
   }
   function tellPins() {
-    if (!pins.length && !sentPins) return;
-    const list = pins.flatMap((id) => {
-      const el = nodes.get(id);
-      return el ? [[id, ...boxOf(el)]] : [];
+    if ((!pins.length && !sentPins) || !nodes.size) return;
+    const now = performance.now();
+    const look = !looked && now - lookedAt >= 500;
+    let sought = false;
+    let waits = false;
+    const list = pins.flatMap((pin) => {
+      const { key } = pin;
+      let el = nodes.get(found.get(key) ?? (pin.start === thisStart ? pin.id : undefined));
+      if (!el && look) {
+        sought = true;
+        el = find(pin);
+        if (el) found.set(key, identity.get(el));
+      }
+      if (el && isDrawn(el)) {
+        missing.delete(key);
+        return [[key, ...boxOf(el)]];
+      }
+      // Not looked for since the page last drew: what was known of it stands until then.
+      if (el || look || looked) missing.add(key);
+      else waits = true;
+      return [];
     });
-    const next = JSON.stringify(list);
+    if (sought) {
+      looked = true;
+      lookedAt = now;
+    }
+    if (waits) {
+      clearTimeout(looking);
+      looking = setTimeout(tellPins, 500);
+    }
+    const lost = settled ? pins.map((pin) => pin.key).filter((key) => missing.has(key)) : [];
+    const next = JSON.stringify([list, lost]);
     if (next === sentPins) return;
     sentPins = next;
-    tell({ pinned: list });
+    tell({ pinned: list, lost });
   }
+  const lookAgain = () => {
+    looked = false;
+    lookedAt = -Infinity;
+    tellPins();
+  };
   for (const type of [
     "pointerdown",
     "pointerup",
@@ -322,7 +412,14 @@
         }
         if (type === "click") {
           const part = partOf(event.target);
-          if (part) tell({ pointed: part });
+          const el = part && nodes.get(part.id);
+          if (el)
+            tell({
+              pointed: {
+                ...part,
+                at: { start: thisStart, place: placeOf(el), name: el.id, words: part.label },
+              },
+            });
         }
       },
       { capture: true },
@@ -621,7 +718,11 @@
       // Errors have their own allowance, so a talkative page cannot crowd one out.
       if (typeof msg.log === "string" && (msg.level === "error" ? errors++ : logs++) < 20)
         tell({ log: msg.log.slice(0, 500), level: msg.level === "error" ? "error" : "log" });
-      if (msg.started) tell({ started: true });
+      if (msg.started) {
+        tell({ started: true });
+        settled = true;
+        lookAgain();
+      }
       if (msg.kept) {
         const kept = pageValuesOf(msg.kept);
         if (kept) tell({ kept });
@@ -673,8 +774,8 @@
     }
     if (typeof data.mark === "boolean") mark(data.mark);
     if (Array.isArray(data.pins)) {
-      pins = data.pins.filter(Number.isSafeInteger).slice(0, 50);
-      tellPins();
+      pins = data.pins.slice(0, 50);
+      lookAgain();
     }
     // Marking and pins alone change nothing else.
     if (!data.theme && data.source === undefined) return;

@@ -23,6 +23,19 @@ const ASK = "Show the club's seedling budget";
 const ASK_FOUR = "Show four budgets";
 const ASK_SLOWLY = "Show the budget, then check it";
 const ASK_WIDE = "Show the seed order";
+const ASK_JOBS = "Show the week's jobs";
+/** A list drawn anew at each change, so its rows are other elements each time and after a restart. */
+const JOBS_PAGE = `<main><h1>This week</h1><button id="add">Add a job</button><ul id="jobs"></ul></main><script>
+const jobs = ["Water the beds", "Mend the gate"];
+const draw = () => {
+  document.getElementById("jobs").innerHTML = jobs.map((job) => "<li>" + job + "</li>").join("");
+};
+document.getElementById("add").addEventListener("click", () => {
+  jobs.unshift("Count the seedlings");
+  draw();
+});
+draw();
+</script>`;
 /** Asked in the composer, not through Apply: the bot revises its page for its own reasons. */
 const ASK_AGAIN = "Count the seedlings too";
 const ASK_BROKEN = "Count the seedlings, badly";
@@ -100,6 +113,16 @@ function answer(text: string): ScriptStep[] | undefined {
         input: { html: WIDE_PAGE, title: "Seed order" },
       },
       { type: "say", pieces: ["Here is the order."] },
+    ];
+  if (text === ASK_JOBS)
+    return [
+      {
+        type: "tool",
+        id: "jobs",
+        tool: "render_page",
+        input: { html: JOBS_PAGE, title: "Jobs" },
+      },
+      { type: "say", pieces: ["Here are the jobs."] },
     ];
   const revision = REVISIONS[text];
   if (revision)
@@ -503,6 +526,69 @@ test("#3866 a note being written stays when its page restarts, and when it is ex
   await host.getByRole("button", { name: "Close expanded page" }).click();
   await expect(host.locator("dialog:modal")).toHaveCount(0);
   await expect(note).toHaveValue(UNSENT);
+});
+
+/** Waits until each pin sits just outside the top-left corner of the part it was marked on. */
+async function expectPinOn(page: Page, pin: Locator, part: Locator) {
+  await expect(pin).toHaveCount(1);
+  await expect
+    .poll(async () => {
+      const [at, words] = [await pin.boundingBox(), await partRect(page, part)];
+      return at && [words.x - at.x, words.y - at.y].map(Math.round);
+    })
+    .toEqual([24, 24]);
+}
+const LOST = "This part isn't on the page now.";
+
+test("#3902 a pin finds its part again when the page draws it anew and when the page starts over, and the list says when it isn't there", async ({
+  page,
+}) => {
+  await askNew(page, "Ravenglass", ASK_JOBS);
+  const { host, surface } = sheet(page);
+  const row = (name: string) => surface.locator("li").filter({ hasText: name });
+  const add = surface.getByRole("button", { name: "Add a job" });
+  await expect(row("Mend the gate")).toHaveCount(1, { timeout: 30_000 });
+  await turnOver(page, "Ravenglass");
+  await add.click();
+  await host.getByRole("button", { name: "Mark an edit" }).click();
+  await markOn(page, row("Mend the gate"), "Do this first");
+  await markOn(page, row("Count the seedlings"), "Say how many");
+  await host.getByRole("button", { name: "Done marking" }).click();
+  const mend = host.getByRole("img", { name: "Edit 1, The row “Mend the gate”" });
+  const count = host.getByRole("img", { name: "Edit 2, The row “Count the seedlings”" });
+  const items = host.getByRole("region", { name: "Pending edits · 2" }).getByRole("listitem");
+  await expectPinOn(page, mend, row("Mend the gate"));
+  await expectPinOn(page, count, row("Count the seedlings"));
+
+  // Started over, the page has two rows again, and the added one isn't there.
+  await host.getByRole("button", { name: "Restart page" }).click();
+  await expect(row("Count the seedlings")).toHaveCount(0);
+  await expectPinOn(page, mend, row("Mend the gate"));
+  await expect(count).toHaveCount(0);
+  await expect(items.nth(1)).toHaveText(`2The row “Count the seedlings”Say how many${LOST}`);
+  await expect(items.first()).toHaveText("1The row “Mend the gate”Do this first");
+
+  // Drawn again, it has its pin again, and the other row's pin moves down with its row.
+  await add.click();
+  await expectPinOn(page, count, row("Count the seedlings"));
+  await expectPinOn(page, mend, row("Mend the gate"));
+  await expect(host.getByText(LOST)).toHaveCount(0);
+});
+
+test("#3902 a pin finds a part whose amount is another once the page starts over", async ({
+  page,
+}) => {
+  await budgetOn(page, "Eskdale");
+  const { host, surface, title, left } = sheet(page);
+  const figure = surface.locator("figure").filter({ hasText: "Left to spend" });
+  await host.getByRole("button", { name: "Mark an edit" }).click();
+  await markOn(page, figure, "In euros");
+  await markOn(page, title, "Shorter, please.");
+  await host.getByRole("button", { name: "Restart page" }).click();
+  await expect(left).toHaveText(BUDGET.left.off);
+  await expectPinOn(page, host.getByRole("img", { name: /^Edit 1, The figure/ }), figure);
+  await expectPinOn(page, host.getByRole("img", { name: /^Edit 2, The heading/ }), title);
+  await expect(host.getByText(LOST)).toHaveCount(0);
 });
 
 test("#3866 a note being written is there again after another conversation", async ({ page }) => {
