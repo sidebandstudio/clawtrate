@@ -49,7 +49,9 @@ export class EngineRefusal extends Error {
 
 /** A result frame's `kind`, only one this client knows: a newer engine's other kinds are dropped. */
 const kindOf = (kind: unknown): RefusalKind | undefined =>
-  kind === "active-run" || kind === "group-unavailable" ? kind : undefined;
+  kind === "active-run" || kind === "undo-blocked" || kind === "group-unavailable"
+    ? kind
+    : undefined;
 
 /** What has become of a task a link is refused for, by the engine's own sentence for it. */
 export const linkStateOf = (reason: string): RefusedLinkState | undefined =>

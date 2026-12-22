@@ -1351,6 +1351,48 @@ describe.each(ROWS)(
       expect(state.thrown).toEqual([]);
       expect(older.errors()).not.toMatch(/TypeError|is not a function/);
     });
+
+    it("#4168: leaves out a routine line that names a change of its kind of schedule, and draws the rest as before", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const schedule = { kind: "every", ms: 30 * 60_000, anchor: 0 };
+      const routine = String(
+        e.ok("checkin.create", { botId: "ada", name: "Tides", text: "Check the tides.", schedule })
+          .receipt.made[0],
+      );
+      e.ok("message.send", { taskId, text: "Run my tides on Mondays" });
+      const { id } = e.turns(taskId).at(-1)!;
+      e.ok("turn.begin", { turnId: id, subscriptionId: "codex" });
+      const days = { kind: "cron", expression: "0 8 * * 1", timeZone: "Europe/Berlin" };
+      const changed = e.ok("checkin.bot.change", {
+        botId: "ada",
+        taskId,
+        checkInId: routine,
+        change: "schedule",
+        schedule: days,
+      });
+      e.ok("turn.end", { turnId: id, status: "finished" });
+      const sent = changed.events.find((event) => event.kind === "message.sent");
+      expect((sent?.payload as { line: unknown }).line).toMatchObject({
+        change: "schedule",
+        kinds: { from: "every", to: "days" },
+      });
+      const messages = () => e.record().snapshot(taskId).messages;
+      const rest = () =>
+        messages()
+          .filter((each) => each.line?.kind !== "routine-changed")
+          .map((each) => each.id);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const kept = await older.look((seen) => rest().every((each) => seen.history.includes(each)));
+      expect(kept.history).toEqual(rest());
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
   },
 );
 

@@ -20,8 +20,11 @@ export const undoRefusedWords = (reason: string) => `${UNDO_REFUSED} ${reason}`;
 export const canChangeBots = (connection: Pick<ConnectionState, "status" | "canAdmin">): boolean =>
   connection.status === "connected" && connection.canAdmin;
 
-/** What this view's Undo of a line came to: running (`refused` null), or refused in these words. */
-export type LineUndo = { refused: string | null };
+/**
+ * What this view's Undo of a line came to: running (`refused` null), or refused in these words;
+ * `again` when the engine said deleting what is in its way lets it work (`refusedUndoBlocked`).
+ */
+export type LineUndo = { refused: string | null; again?: boolean };
 
 type Made = Extract<EngineLine, { kind: "bot-made" }>;
 type Renamed = Extract<EngineLine, { kind: "bot-renamed" }>;
@@ -99,7 +102,8 @@ type Routine = Extract<EngineLine, { kind: "routine-changed" }>;
  * What a bot's routine line shows. `pressed` is this view's Undo of this line, or null; `now` the
  * time, as a removed routine can be put back only until the line's `until`; `canChange`
  * `canChangeBots`. Undo goes while it runs and once the record says it is undone; a refusal is said
- * after the line, and Undo goes.
+ * after the line, and Undo goes, but for one that says what to delete first (`again`): Undo stays
+ * beside it, to press once that is done.
  */
 export function routineLineShows(
   line: Routine,
@@ -111,10 +115,11 @@ export function routineLineShows(
   const undoing = !line.undone && pressed !== null && pressed.refused === null;
   const refused = line.undone ? null : (pressed?.refused ?? null);
   const kept = line.until === undefined || now < line.until;
+  const again = refused === null || pressed?.again === true;
   return {
     undoing,
     refused,
-    undo: canChange && latest && kept && !line.undone && !undoing && refused === null,
+    undo: canChange && latest && kept && !line.undone && !undoing && again,
   };
 }
 

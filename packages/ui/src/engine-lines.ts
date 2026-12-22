@@ -70,9 +70,18 @@ type RoutineLine = Extract<EngineLine, { kind: "routine-changed" }>;
 /** A routine's name as a line says it, in quotes, apart so a screen can isolate it. */
 export type RoutineLineParts = { before: string; name: string; after: string };
 
+/** A kind of schedule, as a routine's line says it runs. */
+const ROUTINE_KIND_WORDS: Record<NonNullable<RoutineLine["kinds"]>["to"], string> = {
+  once: "once",
+  every: "every so often",
+  days: "on set days each week",
+  cron: "on a custom schedule",
+};
+
 /**
  * A bot's own change to its routine, the same on every screen: what the bot did, what Undo is
- * doing, or what it did once the record says so. `bot` is the task's bot's name.
+ * doing, or what it did once the record says so. `bot` is the task's bot's name. A change of its
+ * schedule that changed its kind names both kinds.
  */
 export function routineLineParts(
   line: RoutineLine,
@@ -100,8 +109,12 @@ export function routineLineParts(
       return at(`${bot} paused the routine “`, "”.");
     case "resumed":
       return at(`${bot} resumed the routine “`, "”.");
-    case "schedule":
-      return at(`${bot} changed when the routine “`, "” runs.");
+    case "schedule": {
+      const { kinds } = line;
+      if (kinds === undefined) return at(`${bot} changed when the routine “`, "” runs.");
+      const [to, from] = [ROUTINE_KIND_WORDS[kinds.to], ROUTINE_KIND_WORDS[kinds.from]];
+      return at(`${bot} changed when the routine “`, `” runs: now ${to}, instead of ${from}.`);
+    }
     case "message":
       return at(`${bot} changed the message of the routine “`, "”.");
     case "removed":

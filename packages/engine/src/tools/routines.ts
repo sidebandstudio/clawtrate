@@ -5,16 +5,26 @@
 import { ROUTINE_DAYS, runsOnDays } from "@clawtrate/agents";
 import { z } from "zod";
 import { clockTime, lineZone } from "../checkins/commands.ts";
-import type { Schedule } from "../checkins/schedule.ts";
+import { BOT_MIN_EVERY_MS, timeOnDays, type Schedule } from "../checkins/schedule.ts";
 import type { ListedCheckIn, ShownCheckIn } from "../checkins/state.ts";
 import type { CommitResult } from "../types.ts";
 import type { RoutineChange, TaskLine } from "../wire/frames.ts";
+import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { defineTool, refuse, type ToolContext, type ToolResult } from "./tool.ts";
 
 type Day = (typeof ROUTINE_DAYS)[number];
 
 /** The most of its routines a bot is listed at once: the most a page of `checkins.list` gives. */
 const MAX_LISTED = 200;
+/**
+ * The most UTF-16 units of a routine's name, of the start of its message and of its cron expression
+ * that list_routines gives; a longer one is cut, ending in "…". Each is at most six times as long
+ * in JSON, so even a routine at its longest leaves room for several under `MAX_TOOL_RESULT_CHARS`.
+ */
+export const LISTED_TEXT_UNITS = 500;
+export const NOT_AN_AFTER =
+  "after is the id of a routine of yours that list_routines gave. Leave it out to list them from " +
+  "the start.";
 /** A time of day on a 24-hour clock, as the Routines page writes one. */
 const TIME = /^([01]\d|2[0-3]):([0-5]\d)$/;
 export const TIME_REFUSED = "time is the time of day as HH:MM on a 24-hour clock, such as 08:30.";
@@ -24,28 +34,23 @@ const ZONES: ReadonlySet<string> = new Set([...Intl.supportedValuesOf("timeZone"
 
 const ROUTINE_ID = z.string().describe("The routine's id, as list_routines gives it.");
 
-/** The days a plain `<minute> <hour> * * <days>` expression runs on, in week order; or undefined. */
-function plainDays(days: string): number[] | undefined {
-  if (days === "*") return [0, 1, 2, 3, 4, 5, 6];
-  const found = new Set<number>();
-  for (const part of days.split(",")) {
-    const range = /^([0-7])(?:-([0-7]))?$/.exec(part);
-    if (range === null) return undefined;
-    const from = Number(range[1]);
-    const to = range[2] === undefined ? from : Number(range[2]);
-    if (to < from) return undefined;
-    for (let day = from; day <= to; day++) found.add(day % 7);
+/** `text` cut to `LISTED_TEXT_UNITS`, between whole characters, with "…" when it was cut. */
+function within(text: string): string {
+  if (text.length <= LISTED_TEXT_UNITS) return text;
+  let kept = "";
+  for (const char of text) {
+    if (kept.length + char.length >= LISTED_TEXT_UNITS) break;
+    kept += char;
   }
-  return [...found].sort((a, b) => a - b);
+  return `${kept}…`;
 }
 
 /** A schedule of days and a time, as `change_routine_schedule` takes it, when it is one. */
 function daysAndTime(schedule: Schedule) {
   if (schedule.kind !== "cron") return undefined;
-  const parts = /^(\d{1,2}) (\d{1,2}) \* \* (\S+)$/.exec(schedule.expression);
-  const days = parts === null ? undefined : plainDays(parts[3]!);
-  const [minute, hour] = [Number(parts?.[1]), Number(parts?.[2])];
-  if (days === undefined || minute > 59 || hour > 23) return undefined;
+  const plain = timeOnDays(schedule.expression);
+  if (plain === undefined) return undefined;
+  const { minute, hour, days } = plain;
   const pad = (n: number) => String(n).padStart(2, "0");
   return {
     days: days.map((day) => ROUTINE_DAYS[day]!),
@@ -64,7 +69,7 @@ function runsOf(schedule: Schedule) {
     case "every":
       return { every_minutes: schedule.ms / 60_000 };
     case "cron":
-      return { cron: schedule.expression, time_zone: schedule.timeZone };
+      return { cron: within(schedule.expression), time_zone: schedule.timeZone };
   }
 }
 
@@ -125,34 +130,71 @@ function change(
 
 const said = (text: string, line: Line): ToolResult => ({ text, title: line.name });
 
+/** A routine as list_routines gives it. */
+const entryOf = (each: ListedCheckIn) => ({
+  id: each.id,
+  name: within(each.name),
+  state: each.enabled ? "on" : "paused",
+  runs: runsOf(each.schedule),
+  next_run:
+    each.enabled && each.nextRunAt !== null
+      ? clockTime(each.nextRunAt, lineZone(each.schedule))
+      : null,
+  made_by: MADE_BY[each.madeBy] ?? each.madeBy,
+  ...(each.purpose === "brief" ? { brief: true } : {}),
+  message: within(each.preview),
+});
+
 export const listRoutines = defineTool({
   name: "list_routines",
   description:
     "Lists your routines: the messages you are sent at set times, which the person sees on the " +
-    "Routines page, whoever made them. Returns each one's id, name, whether it is on or paused, " +
-    "when it runs, its next run and the start of its message. Changes nothing.",
-  input: {},
-  run(_input, context) {
-    const read = context.record.readers()["checkins.list"]!({
-      botId: context.botId,
-      limit: MAX_LISTED,
-    });
-    if ("refused" in read) return refuse(read.refused);
-    const { checkIns, next } = read.value as { checkIns: ListedCheckIn[]; next: unknown };
-    const routines = checkIns.map((each) => ({
-      id: each.id,
-      name: each.name,
-      state: each.enabled ? "on" : "paused",
-      runs: runsOf(each.schedule),
-      next_run:
-        each.enabled && each.nextRunAt !== null
-          ? clockTime(each.nextRunAt, lineZone(each.schedule))
-          : null,
-      made_by: MADE_BY[each.madeBy] ?? each.madeBy,
-      ...(each.purpose === "brief" ? { brief: true } : {}),
-      message: each.preview,
-    }));
-    return JSON.stringify({ routines, ...(next === null ? {} : { more: true }) });
+    "Routines page, whoever made them, oldest first. Returns JSON: routines, each one's id, name, " +
+    "whether it is on or paused, when it runs, its next run and the start of its message, as many " +
+    "whole ones as fit; left_out, how many after them did not; and next, the id of the last one " +
+    "given while any are left out, else null: call again with it as after for the rest. Changes " +
+    "nothing.",
+  input: {
+    after: z
+      .string()
+      .min(1)
+      .max(256)
+      .optional()
+      .describe("The next a call returned, to list the routines after it."),
+  },
+  run({ after }, context) {
+    const { botId } = context;
+    // Where the last call stopped, even if that routine has been removed since.
+    const from =
+      after === undefined
+        ? undefined
+        : context.record.view((state) => state.checkIn(after) ?? state.removedCheckIn(after));
+    if (after !== undefined && from?.botId !== botId) return refuse(NOT_AN_AFTER);
+    const read = context.record.readers()["checkins.list"]!;
+    const listed: ListedCheckIn[] = [];
+    let cursor: unknown = from === undefined ? null : { at: from.createdAt, id: from.id };
+    do {
+      const page = read({ botId, limit: MAX_LISTED, after: cursor });
+      if ("refused" in page) return refuse(page.refused);
+      const { checkIns, next } = page.value as { checkIns: ListedCheckIn[]; next: unknown };
+      listed.push(...checkIns);
+      cursor = next;
+    } while (cursor !== null);
+    const entries = listed.map(entryOf);
+    const result = (kept: number) =>
+      JSON.stringify({
+        routines: entries.slice(0, kept),
+        left_out: entries.length - kept,
+        next: kept > 0 && kept < entries.length ? entries[kept - 1]!.id : null,
+      });
+    // As many whole entries as fit under the result limit, so it is never cut in the middle.
+    let [fits, over] = [0, Math.min(entries.length, MAX_LISTED) + 1];
+    while (over - fits > 1) {
+      const kept = Math.floor((fits + over) / 2);
+      if (result(kept).length <= MAX_TOOL_RESULT_CHARS) fits = kept;
+      else over = kept;
+    }
+    return result(fits);
   },
 });
 
@@ -189,8 +231,9 @@ export const changeRoutineSchedule = defineTool({
   description:
     "Changes when one of your routines runs: on the days given, at one time of day, in one time " +
     "zone, as the Routines page sets it. This task shows a line saying so, and the person can " +
-    "undo it. Returns when it runs and its next run, read back after the change, or why it was " +
-    "refused.",
+    "undo it. Its next run comes no sooner than " +
+    `${BOT_MIN_EVERY_MS / 60_000} minutes after its last run. Returns when it runs and its next ` +
+    "run, read back after the change, or why it was refused.",
   input: {
     routine_id: ROUTINE_ID,
     days: z

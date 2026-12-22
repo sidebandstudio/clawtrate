@@ -75,7 +75,9 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
   refusedFor: row.refused_for == null ? null : String(row.refused_for),
   // Only a kind this engine knows: anything else in the column answers with no kind.
   refusedKind:
-    row.refused_kind === "active-run" || row.refused_kind === "group-unavailable"
+    row.refused_kind === "active-run" ||
+    row.refused_kind === "undo-blocked" ||
+    row.refused_kind === "group-unavailable"
       ? row.refused_kind
       : null,
 });

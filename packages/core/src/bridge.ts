@@ -2105,8 +2105,11 @@ export type BridgeServerMessage =
       error: string;
       taskId?: string;
       linkState?: RefusedLinkState;
-      /** An archive refused because its task is working (`refusedActiveRun`). */
-      kind?: "active-run";
+      /**
+       * An archive refused because its task is working (`refusedActiveRun`), or an Undo on a bot's
+       * routine line that something made since is in the way of (`refusedUndoBlocked`).
+       */
+      kind?: RefusedKind;
       /** A send that went, whose answer never came (`unansweredSend`). */
       unanswered?: true;
       /** With `unanswered`: a new task's first message, sent after its task was made (`newTaskMade`). */
@@ -2148,6 +2151,22 @@ export function refusedActiveRun(error: unknown): boolean {
 }
 
 /**
+ * An Undo on a bot's routine line refused while something made since is in the way of it: deleting
+ * that lets Undo work, so the line keeps its Undo. Said by the error's own field (an engine's
+ * refusal kind, carried across a host), never by its words.
+ */
+export function refusedUndoBlocked(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { kind?: unknown }).kind === "undo-blocked"
+  );
+}
+
+/** What a refusal is about, as a field that crosses a host with it. */
+export type RefusedKind = "active-run" | "undo-blocked";
+
+/**
  * A message the engine-client sent and never had an answer for: it is in its task, or still on its
  * way there (`OutgoingMessage.unanswered`), so the composer never gives it back to be sent twice.
  * Said by the error's own field, never by its words; a gateway's errors never carry it.
@@ -2172,13 +2191,13 @@ export function newTaskMade(error: unknown): boolean {
 
 /**
  * A refusal's task and, with it, its link state, whether it is an archive refused for a working
- * task, and whether it is an unanswered send (and of a task made), as fields to copy onto what
- * crosses a host.
+ * task or an Undo something is in the way of, and whether it is an unanswered send (and of a task
+ * made), as fields to copy onto what crosses a host.
  */
 export function refusalFields(error: unknown): {
   taskId?: string;
   linkState?: RefusedLinkState;
-  kind?: "active-run";
+  kind?: RefusedKind;
   unanswered?: true;
   taskMade?: true;
 } {
@@ -2187,9 +2206,12 @@ export function refusalFields(error: unknown): {
     : newTaskMade(error)
       ? { unanswered: true as const, taskMade: true as const }
       : { unanswered: true as const };
-  const others = refusedActiveRun(error)
-    ? { kind: "active-run" as const, ...unanswered }
-    : unanswered;
+  const kind: RefusedKind | null = refusedActiveRun(error)
+    ? "active-run"
+    : refusedUndoBlocked(error)
+      ? "undo-blocked"
+      : null;
+  const others = kind === null ? unanswered : { kind, ...unanswered };
   const taskId = refusedTaskId(error);
   if (taskId === null) return others;
   const linkState = refusedLinkState(error);
@@ -2206,7 +2228,7 @@ export type CrossedRefusal = {
     error: string;
     taskId?: string;
     linkState?: RefusedLinkState;
-    kind?: "active-run";
+    kind?: RefusedKind;
     unanswered?: true;
     taskMade?: true;
   };

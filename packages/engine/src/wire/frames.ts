@@ -585,7 +585,8 @@ export type TaskLine =
    * line, as a routine's name is): `paused`, `resumed`, its `schedule` or its `message` changed, or
    * `removed`. `checkin.line.undo` naming this line's message puts it back while `changeId` is
    * still the routine's last change; `undone` once it has. A removed one can be put back until
-   * `until`.
+   * `until`. `kinds`, only on a `schedule` change that changed its kind of schedule: the kind it
+   * had (`from`) and has now (`to`). An app from before reads `change` alone.
    */
   | {
       kind: "routine-changed";
@@ -595,6 +596,7 @@ export type TaskLine =
       change: RoutineChange;
       changeId: string;
       until?: number;
+      kinds?: { from: RoutineScheduleKind; to: RoutineScheduleKind };
       undone: boolean;
     }
   /**
@@ -769,6 +771,13 @@ export interface RunsOnLine {
 /** What a bot's own change to its routine did, as its `routine-changed` line says. */
 export const ROUTINE_CHANGES = ["paused", "resumed", "schedule", "message", "removed"] as const;
 export type RoutineChange = (typeof ROUTINE_CHANGES)[number];
+/**
+ * A routine's kind of schedule, as its line names a change of it: `once`, `every` so many minutes,
+ * `days`, one time of day on set days of the week (as the Routines page writes one), or `cron`,
+ * any other cron expression.
+ */
+export const ROUTINE_SCHEDULE_KINDS = ["once", "every", "days", "cron"] as const;
+export type RoutineScheduleKind = (typeof ROUTINE_SCHEDULE_KINDS)[number];
 
 /** The most characters of a skill's name a `skill-left` line shows; its path, twice that. */
 export const LINE_SKILL_CHARS = 100;
@@ -2397,11 +2406,13 @@ export type RefusedReason = "protocol" | "credential" | "malformed" | "revoked";
 
 /**
  * What a refusal is about, beside its sentence, for a client to act on: `active-run`, a task that
- * has a turn running or a question open, which `task.archive` without `stop` leaves alone. A
- * client reads this, never the sentence; one that knows no kind reads the sentence as before.
+ * has a turn running or a question open, which `task.archive` without `stop` leaves alone;
+ * `undo-blocked`, an Undo on a bot's routine line that something made since is in the way of, which
+ * works again once that is deleted, so the line keeps its Undo. A client reads this, never the
+ * sentence; one that knows no kind reads the sentence as before.
  */
 type ConnectionRefusal = "group-unavailable" | "account-mismatch" | "identity-unavailable";
-export type RefusalKind = "active-run" | ConnectionRefusal;
+export type RefusalKind = "active-run" | "undo-blocked" | ConnectionRefusal;
 export function isConnectionRefusal(kind: unknown): kind is ConnectionRefusal {
   return (
     kind === "group-unavailable" || kind === "account-mismatch" || kind === "identity-unavailable"

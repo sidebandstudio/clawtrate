@@ -1292,6 +1292,12 @@ export type AgentSignInStart =
   | { result: "failed"; reason: string };
 
 /**
+ * A routine's kind of schedule, as its line names a change of it: `once`, `every` so many minutes,
+ * `days`, one time of day on set days of the week, or `cron`, any other cron expression.
+ */
+export type RoutineScheduleKind = "once" | "every" | "days" | "cron";
+
+/**
  * A line the engine wrote in a task: `skill-left`, something in a place of the bot's skills left as
  * it was (`in-the-way` at a skill's name, or the `place` itself), with the path in the bot's
  * folder; `skills-left`, how many more a turn left than it named; `bot-made`, the task's bot made
@@ -1335,6 +1341,7 @@ export type EngineLine =
    * `paused` or `resumed` it, changed its `schedule` or its `message`, or `removed` it.
    * `undoRoutineChange` naming the line's message, `messageId`, puts it back while the change is
    * still the routine's last; a removed one only until `until`. `undone` once the record says so.
+   * `kinds`, on a change of its schedule that changed its kind: the kind it had and has now.
    */
   | {
       kind: "routine-changed";
@@ -1343,6 +1350,7 @@ export type EngineLine =
       name: string;
       change: "paused" | "resumed" | "schedule" | "message" | "removed";
       until?: number;
+      kinds?: { from: RoutineScheduleKind; to: RoutineScheduleKind };
       undone: boolean;
     }
   /**

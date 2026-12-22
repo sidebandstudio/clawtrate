@@ -1,7 +1,8 @@
 // A bot's own changes to its routines, in its task on the engine (#4118), against approved records,
 // dark then light, at 1440 and at phone width: Otto paused one, resumed one, changed when one runs
 // and another's message, and removed one, each line with Undo; then each undone, as the record says
-// it; and Undo refused, in the engine's words. The items are the engine client's
+// it; and Undo refused, in the engine's words, with Undo kept beside a refusal that says what to
+// delete first (#4168), beside a change of kind said in its line. The items are the engine client's
 // (packages/engine-client/src/fold/transcript.ts); Undo's answer is the fixture's.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, EngineLine } from "../packages/core/src/index.ts";
@@ -63,19 +64,22 @@ async function withLines(page: Page, shown: EngineLine[], theme: Theme = "dark")
   return found;
 }
 
-/** Undo's answer from the fixture: never, or this refusal. */
-async function undoAnswers(page: Page, refusal: string | null) {
-  await page.evaluate((refusal) => {
-    const fixture = (
-      window as unknown as { clawtrateFixture: { invoke: (c: unknown) => Promise<unknown> } }
-    ).clawtrateFixture;
-    const invoke = fixture.invoke.bind(fixture);
-    fixture.invoke = async (command: unknown) => {
-      if ((command as { type: string }).type !== "undoRoutineChange") return invoke(command);
-      if (refusal === null) return new Promise(() => {});
-      throw new Error(refusal);
-    };
-  }, refusal);
+/** Undo's answer from the fixture: never, or this refusal, with the engine's kind when given. */
+async function undoAnswers(page: Page, refusal: string | null, kind?: string) {
+  await page.evaluate(
+    ({ refusal, kind }) => {
+      const fixture = (
+        window as unknown as { clawtrateFixture: { invoke: (c: unknown) => Promise<unknown> } }
+      ).clawtrateFixture;
+      const invoke = fixture.invoke.bind(fixture);
+      fixture.invoke = async (command: unknown) => {
+        if ((command as { type: string }).type !== "undoRoutineChange") return invoke(command);
+        if (refusal === null) return new Promise(() => {});
+        throw Object.assign(new Error(refusal), kind === undefined ? {} : { kind });
+      };
+    },
+    { refusal, kind },
+  );
 }
 
 const shoot = async (page: Page, found: ReturnType<Page["getByTestId"]>, name: string) => {
@@ -133,6 +137,26 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         );
         await expect(found.getByRole("button")).toHaveCount(0);
         await shoot(page, found, `engine-routine-lines-refused-${theme}-${size.name}.png`);
+      });
+
+      test("#4168: a change of kind said in its line, and a refused Undo that says what to delete first beside its Undo", async ({
+        page,
+      }) => {
+        const [, , schedule, , removed] = lines(false);
+        const changed = { ...schedule!, kinds: { from: "once", to: "days" } } as EngineLine;
+        const found = await withLines(page, [changed, removed!], theme);
+        const refusal =
+          'The chat its briefs go to has another brief routine now, "Evening brief". Delete that ' +
+          "one, and Undo works again until 2026-12-21 14:00 (Europe/Berlin).";
+        await undoAnswers(page, refusal, "undo-blocked");
+        await found.nth(1).getByRole("button", { name: /^Undo/ }).click();
+        await expect(found.getByRole("status")).toHaveText([
+          "Otto changed when the routine “Weekly log cleanup” runs: now on set days each week, " +
+            "instead of once.",
+          `Otto removed the routine “Old snapshot sweep”. Undo didn't go through: ${refusal}`,
+        ]);
+        await expect(found.nth(1).getByRole("button")).toHaveText(["Undo"]);
+        await shoot(page, found, `engine-routine-lines-blocked-${theme}-${size.name}.png`);
       });
     });
   }
