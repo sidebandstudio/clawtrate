@@ -103,7 +103,8 @@ async function socketInFront(dir: string, port: number) {
 
 /**
  * The box: its engine in `dir`, and the transport that reaches it. Its install step waits until
- * `install.open()`. `stop` ends every forward, the owner's client and the engine. A removal goes
+ * `install.open()`. `owner` is its owner's client there. `stop` ends every forward, the owner's
+ * client and the engine. A removal goes
  * through while `box.removes` is true, lingering left on; otherwise its service won't uninstall.
  * Its engine keeps running either way: only its answers say it is gone, until the next install.
  */
@@ -241,5 +242,5 @@ export async function madeUpBox(dir: string) {
     owner.stop();
     await engine.close();
   };
-  return { transport, install: { open: () => open() }, stop, box };
+  return { transport, install: { open: () => open() }, stop, box, owner };
 }

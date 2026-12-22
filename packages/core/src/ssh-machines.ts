@@ -58,6 +58,8 @@ export type KeptMachineEntry = KeptMachineState & {
   id: string;
   /** The name `ssh` reaches it by. */
   target: string;
+  /** Its own Tailscale check, while one is shown for it (`MachineState.check`); none otherwise. */
+  check?: MachineCheck;
 };
 
 /** The machines on the connection the window draws. */
@@ -85,7 +87,13 @@ export const COMPUTERS_BUSY = "A computer is being added or removed. Try again w
  * the try, for Add and Connect again. Its page stays with the desktop host, which opens it on
  * `machineVerify`.
  */
-export type MachineCheck = { state: "waiting" | "ended"; name: string; key: number };
+export type MachineCheck = {
+  state: "waiting" | "ended";
+  name: string;
+  key: number;
+  /** The id of the machine kept here that it is for; absent while that machine is first added. */
+  id?: string;
+};
 
 /** The most machines the window is told of. */
 export const MAX_KEPT_MACHINES = 64;

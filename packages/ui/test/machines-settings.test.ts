@@ -99,6 +99,7 @@ function page(connection: ConnectionState, shown: Machine = machine(connection))
         other: shown.kind === "here" ? null : (connection.otherComputer ?? null),
         onDetails: null,
         onRemove: () => {},
+        onConnectAgain: () => {},
         onClose: () => {},
         phoneAsk: 0,
         onPhoneAsked: () => {},
@@ -394,18 +395,65 @@ describe("#3973: several computers over SSH", () => {
       ["box", "ended"],
       ["mini", "connected"],
     ]);
-    // Not in use: its page says its state, and offers nothing to set it up again. #4082: it can
-    // be removed, as the one in use can.
+    // Not in use: its page says its state. #4082: it can be removed, as the one in use can, and
+    // connected again from there.
     const ended = page(connection, rows[1]);
     expect(ended).toContain(">Over SSH<");
     expect(ended).toContain(">Not connected<");
-    for (const button of [">Connect again<", ">Retry<", ">Switch<"])
-      expect(ended).not.toContain(button);
+    expect(ended).toContain(">Connect again<");
+    for (const button of [">Retry<", ">Switch<"]) expect(ended).not.toContain(button);
     expect(ended).toContain(">Remove Clawtrate from box…<");
     const connected = page(connection, rows[2]);
     expect(connected).toContain(">Connected<");
     expect(connected).toContain(">Switch<");
     expect(connected).toContain(">Remove Clawtrate from mini…<");
+  });
+
+  it("#4082: another computer's page over SSH says its own connecting, its own check with Verify, and Retry while it is offline", () => {
+    const entry = (id: string, revoked: boolean) => ({
+      id,
+      target: id,
+      name: id,
+      current: false,
+      revoked,
+      removal: null,
+    });
+    const homes = [hereHome, sshHome("box", "box", false), sshHome("mini", "mini", false)];
+    const at = (connection: ConnectionState, name: string) =>
+      page(
+        connection,
+        machinesOf(connection, [], "darwin", homes).find((each) => each.name === name),
+      );
+    const run = { name: "box", step: "connect", status: "running" as const, results: {} };
+    const list = [entry("box", true), entry("mini", false)];
+    const connecting: ConnectionState = { ...base, machine: { kept: list[0]!, list, run } };
+    // box connects again: said on its page alone, with nothing to press meanwhile.
+    const box = at(connecting, "box");
+    expect(box).toContain(">Connecting…<");
+    expect(box).not.toContain(">Connect again<");
+    expect(at(connecting, "mini")).not.toContain(">Connecting…<");
+    // mini, offline: Retry on its own page.
+    const mini = at(connecting, "mini");
+    expect(mini).toContain(">Offline<");
+    expect(mini).toContain(">Retry<");
+    // box's own check, on its entry: said with Verify on box's page, never on mini's.
+    const check = { state: "waiting" as const, name: "box", key: 1, id: "box" };
+    const checked: ConnectionState = {
+      ...base,
+      machine: { kept: list[0]!, list: [{ ...list[0]!, check }, list[1]!], run, check },
+    };
+    expect(at(checked, "box")).toContain("Tailscale needs you to verify access to box.");
+    expect(at(checked, "box")).toContain(">Verify<");
+    expect(at(checked, "mini")).not.toContain("verify access");
+    expect(at(checked, "mini")).not.toContain(">Verify<");
+    // Removed there, and only the list's write left: Remove finishes it, never Connect again.
+    const left = [{ ...list[0]!, removal: { state: "save-failed" } }, list[1]!];
+    const removed: ConnectionState = {
+      ...base,
+      machine: { kept: left[0]!, list: left, run: null },
+    };
+    expect(at(removed, "box")).toContain(">Not connected<");
+    expect(at(removed, "box")).not.toContain(">Connect again<");
   });
 
   it("#3973: a connected computer over SSH with no way said reads plain Connected", () => {
