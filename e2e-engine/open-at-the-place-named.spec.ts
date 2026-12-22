@@ -2,14 +2,18 @@
 // row of the table its question quoted offers "Open at row N", which opens the table with that row
 // selected and in view; a page of a PDF, "Open at page N". The link belongs to the file the
 // question quoted: a file of the same name handed over later never takes it over, and two of one
-// name before the question offer none. The place is used once, for that file only, and a place
-// the file doesn't have is said plainly, the person's own place kept. The bot is the web host's
-// scripted agent, which says "See row 4." when asked to "point at row 4".
+// name before the question offer none, and an answer that names another file offers nothing. While
+// the conversation's older part isn't loaded, the press reads the task's list of files first. The
+// place is used once, for that file only, and a place the file doesn't have is said plainly, the
+// person's own place kept. The bot is the web host's scripted agent, which says "See row 4." when
+// asked to "point at row 4".
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { BridgeClientMessage, TranscriptItem } from "../packages/core/src/index.ts";
 import { handOver, HANDED_OVER, madeByBot, openTask, twoPagePdf } from "./handed.ts";
 import { settingsPage } from "./settings-page.ts";
 import { seedBot, seedTask } from "./seed.ts";
+import { openViewer, sendFrom, type Viewer } from "./viewer.ts";
 
 const HOST = process.env.CLAWTRATE_E2E_URL!;
 
@@ -231,4 +235,216 @@ test("#3880: a file over the viewer's size limit is never called gone", async ({
   await expect(reader(page)).toHaveAttribute("data-state", "too-large", { timeout: 30_000 });
   await expect(transcript(page).getByText("stall.csv is gone.")).toHaveCount(0);
   await expect(offer(page, "stall.csv", "row 4")).toBeVisible();
+});
+
+test("#3880: an answer that names another file offers nothing, a file handed over or not", async ({
+  page,
+}) => {
+  await arrange(page, "Cited Hawthorn", {
+    "report.csv": STALL,
+    "old-report.csv": STALL.replace("Cheese,Mo,7", "Oranges,Pat,6"),
+  });
+  // old-report.csv was handed over: its name holds report.csv's, and is still another file.
+  await ask(page, ["report.csv"], "row 4 of old-report.csv");
+  // notes.csv was never handed over: still another file.
+  await ask(page, ["report.csv"], "row 4 of notes.csv");
+  await expect(transcript(page).getByTestId("cited-open")).toHaveCount(0);
+  // Naming no other file, the same question offers the one it quoted.
+  await ask(page, ["report.csv"], "row 4");
+  await expect(transcript(page).getByTestId("cited-open")).toHaveCount(1);
+  await expect(offer(page, "report.csv", "row 4")).toBeVisible();
+});
+
+test("#3880: a row the table doesn't have leaves the file in Source, where the person left it", async ({
+  page,
+}) => {
+  await arrange(page, "Cited Blackthorn", { "stalls.csv": LONG });
+  await opener(page, "stalls.csv").click();
+  await expect(reader(page)).toHaveAttribute("data-body", "table", { timeout: 30_000 });
+  await tab(page, "Source").click();
+  await reader(page).getByRole("button", { name: "Back to this task's files" }).click();
+  await ask(page, ["stalls.csv"], "row 99");
+  await offer(page, "stalls.csv", "row 99").click();
+  await expect(reader(page).getByTestId("cited-no-place")).toHaveText("stalls.csv has no row 99.", {
+    timeout: 30_000,
+  });
+  await expect(tab(page, "Source")).toHaveAttribute("aria-selected", "true");
+  // The place kept is still Source.
+  await reader(page).getByRole("button", { name: "Back to this task's files" }).click();
+  await opener(page, "stalls.csv").click();
+  await expect(tab(page, "Source")).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
+});
+
+const textOf = (item: TranscriptItem | undefined) =>
+  (item?.blocks ?? []).flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("");
+
+/** `text` sent into the task `key`, and its answer, `words`, whole. */
+async function exchange(viewer: Viewer, key: string, text: string, words: string) {
+  // A message is found by its last line: a quote's lines come before it.
+  const asked = text.split("\n").at(-1)!;
+  await sendFrom(viewer, key, text);
+  await expect
+    .poll(
+      () => {
+        const items = viewer.state().transcripts[key]?.items ?? [];
+        const at = items.findLastIndex(
+          (item) => item.role === "user" && textOf(item).endsWith(asked),
+        );
+        const last = items.at(-1);
+        return at >= 0 && at < items.length - 1 && last?.role === "assistant" && textOf(last);
+      },
+      { timeout: 60_000, intervals: [100] },
+    )
+    .toBe(words);
+}
+
+const QUESTION = '> Quoting "report.csv", row 2:\n> Pears\n\nPlease point at row 3';
+
+/**
+ * A task whose history is longer than the engine's first page: `first` handed over, then 51
+ * exchanges, then `last` handed over, and a question quoting report.csv answered with its row 3.
+ * The page opens it with only its newest 100 messages loaded.
+ */
+async function longTask(
+  bot: string,
+  files: Record<string, string>,
+  first: readonly string[],
+  last: readonly string[],
+) {
+  const botId = await seedBot(HOST, bot);
+  const key = await seedTask(HOST, botId, "Stall");
+  await seedTask(HOST, botId, "Other");
+  madeByBot(botId, files);
+  const viewer = await openViewer(HOST);
+  try {
+    await viewer.call({ type: "openSession", key });
+    if (first.length)
+      await exchange(viewer, key, `Please hand over ${first.join(" ")}`, HANDED_OVER);
+    // Each waits its turn, in the order sent.
+    for (let n = 1; n <= 50; n += 1) await sendFrom(viewer, key, `Entry ${n}`);
+    await exchange(viewer, key, "Entry 51", "Hello from the scripted bot.");
+    if (last.length)
+      await exchange(viewer, key, `Please hand over ${last.join(" ")}`, HANDED_OVER);
+    await exchange(viewer, key, QUESTION, "See row 3.");
+  } finally {
+    viewer.close();
+  }
+  return key;
+}
+
+/** The page open on the long task, its older part not loaded: the first entry isn't there. */
+async function openLong(page: Page, bot: string) {
+  await openTask(page, HOST, bot, "Stall");
+  await expect(transcript(page).getByText("See row 3.")).toBeVisible({ timeout: 30_000 });
+  await expect(transcript(page).getByText("Entry 1", { exact: true })).toHaveCount(0);
+}
+
+const PEARS = "item,qty\nPears,2\nPlums,3\n";
+const focused = (locator: Locator) =>
+  locator.evaluate((element) => element === document.activeElement);
+
+test("#3880: with older messages not loaded, the one file of that name sent before opens, reached by Tab", async ({
+  page,
+}) => {
+  test.slow();
+  await longTask("Cited Elder", { "report.csv": PEARS }, ["report.csv"], []);
+  await openLong(page, "Cited Elder");
+  // The file's own card is in the part not loaded.
+  await expect(opener(page, "report.csv")).toHaveCount(0);
+  const open = offer(page, "report.csv", "row 3");
+  await expect(open).toHaveText("Open at row 3");
+  // From the message field, back along the conversation to the offer under its last answer.
+  await field(page).click();
+  for (let presses = 0; presses < 40 && !(await focused(open)); presses += 1)
+    await page.keyboard.press("Shift+Tab");
+  await expect(open).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(reader(page).getByRole("heading", { name: "report.csv" })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect.poll(() => selectedText(page), { timeout: 30_000 }).toEqual(["Plums", "3"]);
+});
+
+test("#3880: with older messages not loaded, two files of that name sent before open none, and the line says so", async ({
+  page,
+}) => {
+  test.slow();
+  await longTask(
+    "Cited Juniper",
+    { "a/report.csv": PEARS, "b/report.csv": PEARS.replace("Plums", "Figs") },
+    ["a/report.csv", "b/report.csv"],
+    [],
+  );
+  await openLong(page, "Cited Juniper");
+  await offer(page, "report.csv", "row 3").click();
+  const line = transcript(page).getByTestId("cited-many");
+  await expect(line).toHaveText(
+    "More than one report.csv was sent here. Open the one you mean.",
+    { timeout: 30_000 },
+  );
+  await expect(line).toBeFocused();
+  await expect(offer(page, "report.csv", "row 3")).toHaveCount(0);
+  await expect(reader(page)).toHaveCount(0);
+});
+
+test("#3880: with older messages not loaded and the task's list unreadable, the loaded file opens as before", async ({
+  page,
+}) => {
+  test.slow();
+  await longTask("Cited Hazel", { "report.csv": PEARS }, [], ["report.csv"]);
+  const asked: string[] = [];
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const { id, command } = JSON.parse(String(message)) as BridgeClientMessage;
+      if (command.type !== "listHandedFiles") server.send(message);
+      else {
+        asked.push(id);
+        ws.send(JSON.stringify({ type: "result", id, ok: false, error: "No list." }));
+      }
+    });
+    server.onMessage((message) => ws.send(message));
+  });
+  await openLong(page, "Cited Hazel");
+  await offer(page, "report.csv", "row 3").click();
+  await expect.poll(() => selectedText(page), { timeout: 30_000 }).toEqual(["Plums", "3"]);
+  expect(asked.length).toBeGreaterThan(0);
+});
+
+test("#3880: a chat left while the task's list is read opens nothing", async ({ page }) => {
+  test.slow();
+  const key = await longTask("Cited Sorb", { "report.csv": PEARS }, ["report.csv"], []);
+  let armed = false;
+  let answered = false;
+  /** The list's read, held back until the chat is left. */
+  const read: { id: string; send: () => void }[] = [];
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const { id, command } = JSON.parse(String(message)) as BridgeClientMessage;
+      if (armed && !read.length && command.type === "listHandedFiles" && command.key === key) {
+        read.push({ id, send: () => server.send(message) });
+        return;
+      }
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      const result = JSON.parse(String(message)) as { type: string; id?: string };
+      if (result.type === "result" && result.id === read[0]?.id) answered = true;
+      ws.send(message);
+    });
+  });
+  await openLong(page, "Cited Sorb");
+  armed = true;
+  await offer(page, "report.csv", "row 3").click();
+  await expect.poll(() => read.length).toBe(1);
+  // Another chat of the bot, while the list is on its way.
+  const tasks = page.getByRole("list", { name: "Cited Sorb's tasks" }).getByTestId("task");
+  await tasks.filter({ hasText: "Other" }).click();
+  read[0]!.send();
+  await expect.poll(() => answered, { timeout: 30_000 }).toBe(true);
+  // Back in the chat: nothing was opened, and the offer is still there.
+  await tasks.filter({ hasText: "Stall" }).click();
+  await expect(offer(page, "report.csv", "row 3")).toBeVisible({ timeout: 30_000 });
+  await expect(reader(page)).toHaveCount(0);
 });

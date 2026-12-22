@@ -4,10 +4,12 @@
 // the Library's search saying it matches file names; and a file whose content is gone. Dark, then
 // light, at 1440 and phone width. Then its rules: the same cells quoted again add a passage again;
 // each sheet of a workbook keeps its own selection, whatever its name. An answer that names a row
-// of the table its question quoted offers to open it there (#3880), and says so when the file has
-// no such row. The scene is apps/desktop/src/fixture/bot-tables.ts.
-import { test, type Page } from "@playwright/test";
+// of the table its question quoted offers to open it there (#3880), says so when the file has no
+// such row, and, with older messages not loaded, when more than one file of its name was sent. The
+// scene is apps/desktop/src/fixture/bot-tables.ts.
+import { test, type Locator, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateBridge } from "../packages/core/src/bridge.ts";
+import type { HandedFileList } from "../packages/core/src/handed-files.ts";
 import { zip } from "../packages/ui/test/docx-fixtures.ts";
 import { sheetXml, workbookFiles } from "../packages/ui/test/xlsx-fixtures.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
@@ -85,9 +87,35 @@ const serveFile = (page: Page, data: string, mimeType: string) =>
 
 const open = (page: Page, theme: "dark" | "light") =>
   openFixture(page, `scene=artifact-table&${OTTO_DISK}&panel=closed&access=write`, theme);
-/** The log, a question quoting it and an answer that names its row 5 (#3880). */
-const openCited = (page: Page, theme: "dark" | "light") =>
-  openFixture(page, `scene=artifact-cited&${OTTO_DISK}&panel=closed&access=write`, theme);
+/**
+ * The log, a question quoting it and an answer that names its row 5 (#3880); in
+ * `artifact-cited-older` the conversation's older messages aren't loaded.
+ */
+const openCited = (
+  page: Page,
+  theme: "dark" | "light",
+  scene: "artifact-cited" | "artifact-cited-older" = "artifact-cited",
+) => openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed&access=write`, theme);
+/** The task's list of files, with another trail-log.csv in the messages not loaded. */
+const listOlder = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as { clawtrateFixture: ClawtrateBridge };
+    const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+    w.clawtrateFixture.invoke = (async (command: BridgeCommand) => {
+      if (command.type !== "listHandedFiles") return invoke(command as never);
+      const list = (await invoke(command as never)) as HandedFileList;
+      const older = {
+        artifactId: "artifact_older_trail_log",
+        name: "trail-log.csv",
+        mimeType: "text/csv",
+        sizeBytes: 180,
+        seq: 1,
+      };
+      return { files: [...list.files, older], total: list.total + 1 };
+    }) as ClawtrateBridge["invoke"];
+  });
+const focused = (locator: Locator) =>
+  locator.evaluate((element) => element === document.activeElement);
 const cited = (page: Page) =>
   page.getByTestId("transcript").getByRole("button", { name: "Open trail-log.csv at row 5" });
 /** Row 5 of the log, Ridge top, whole: the table's fourth row. */
@@ -199,6 +227,23 @@ for (const theme of ["dark", "light"] as const)
         await picture(page, `ask-file-cited-no-row-${theme}-${size.name}.png`);
       });
 
+      test("#3880: with older messages not loaded, two files of the name sent open none, and the line says so", async ({
+        page,
+      }) => {
+        await openCited(page, theme, "artifact-cited-older");
+        await listOlder(page);
+        await cited(page).scrollIntoViewIfNeeded();
+        await cited(page).click();
+        const line = page.getByTestId("transcript").getByTestId("cited-many");
+        await expect(line).toHaveText(
+          "More than one trail-log.csv was sent here. Open the one you mean.",
+        );
+        await expect(line).toBeFocused();
+        await expect(reader(page)).toHaveCount(0);
+        await settle(page);
+        await picture(page, `ask-file-cited-many-${theme}-${size.name}.png`);
+      });
+
       test("#3864: a sorted table's quoted row comes back on the same file row after Source and Preview", async ({
         page,
       }) => {
@@ -278,7 +323,10 @@ test.describe("asking about a file, its rules", () => {
         return [style.animationName, style.transitionDuration];
       }),
     ).toEqual(["none", "0s"]);
-    await offer.focus();
+    // From the message field, back along the conversation to the offer under its last answer.
+    await field(page).click();
+    for (let presses = 0; presses < 40 && !(await focused(offer)); presses += 1)
+      await page.keyboard.press("Shift+Tab");
     await expect(offer).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(reader(page)).toHaveAttribute("data-body", "table");
