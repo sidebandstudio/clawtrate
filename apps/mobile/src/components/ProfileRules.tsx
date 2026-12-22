@@ -35,6 +35,7 @@ import { AccessibilityInfo } from "react-native";
 import {
   ALLOWED_LABEL,
   allowedLead,
+  allowedRemoved,
   allowedRow,
   ONLY_FILES_LABEL,
   ONLY_FILES_LINE,
@@ -134,6 +135,7 @@ export function ProfileRules({
     change({ type: "setBotRules", rules }, said);
 
   const rows = ruleRows(bot.rules, agent, name);
+  const asks = bot.permissions !== "full";
   const files = picked ?? bot.rules?.writeOnly ?? [];
   const limited = bot.rules?.writeOnly !== undefined;
   const off = disabled(!shown || busy);
@@ -225,7 +227,7 @@ export function ProfileRules({
             title={ALLOWED_LABEL}
             footer={
               <Words color="text-muted" sub>
-                {allowedLead(name)}
+                {allowedLead(name, asks)}
               </Words>
             }
             modifiers={[surface]}
@@ -256,10 +258,7 @@ export function ProfileRules({
                       systemImage="trash"
                       role="destructive"
                       onPress={() =>
-                        change(
-                          { type: "removeAllowedAction", action },
-                          `${name} asks again next time`,
-                        )
+                        change({ type: "removeAllowedAction", action }, allowedRemoved(name, asks))
                       }
                     />
                   </SwipeActions.Actions>
