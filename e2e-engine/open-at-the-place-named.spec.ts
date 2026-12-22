@@ -387,28 +387,32 @@ test("#3880: with older messages not loaded, two files of that name sent before 
   await expect(reader(page)).toHaveCount(0);
 });
 
-test("#3880: with older messages not loaded and the task's list unreadable, the loaded file opens as before", async ({
+test("#3880: with older messages not loaded and the task's list unreadable, nothing opens and the line says so, and a press with the list back opens the file", async ({
   page,
 }) => {
   test.slow();
   await longTask("Cited Hazel", { "report.csv": PEARS }, [], ["report.csv"]);
-  const asked: string[] = [];
+  let refused = true;
   await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((message) => {
       const { id, command } = JSON.parse(String(message)) as BridgeClientMessage;
-      if (command.type !== "listHandedFiles") server.send(message);
-      else {
-        asked.push(id);
-        ws.send(JSON.stringify({ type: "result", id, ok: false, error: "No list." }));
-      }
+      if (!refused || command.type !== "listHandedFiles") server.send(message);
+      else ws.send(JSON.stringify({ type: "result", id, ok: false, error: "No list." }));
     });
     server.onMessage((message) => ws.send(message));
   });
   await openLong(page, "Cited Hazel");
-  await offer(page, "report.csv", "row 3").click();
+  // The file is loaded, but an older one of its name may not be, so it isn't opened.
+  await expect(opener(page, "report.csv")).toBeVisible();
+  const open = offer(page, "report.csv", "row 3");
+  await open.click();
+  await expect(transcript(page).getByText("Couldn't load this task's files.")).toBeVisible();
+  await expect(reader(page)).toHaveCount(0);
+  refused = false;
+  await open.click();
   await expect.poll(() => selectedText(page), { timeout: 30_000 }).toEqual(["Plums", "3"]);
-  expect(asked.length).toBeGreaterThan(0);
+  await expect(transcript(page).getByText("Couldn't load this task's files.")).toHaveCount(0);
 });
 
 test("#3880: a chat left while the task's list is read opens nothing, and a list that can't be read says so", async ({

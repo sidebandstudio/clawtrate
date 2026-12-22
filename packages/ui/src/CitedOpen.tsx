@@ -3,9 +3,9 @@
 // is gone, or one no longer in this conversation, is never offered: the line says so instead.
 // While the conversation's older part isn't loaded, the press reads the task's list of files
 // first, and opens only the one file of that name sent before the question: with more than one,
-// the line says so. With no list to tell from, and no such file loaded, the button stays and the
-// line says the files couldn't be loaded. A press on a chat left, or a connection changed, before
-// the list came opens nothing.
+// the line says so. When the list can't be read, nothing opens, not even a file of that name that is
+// loaded, since an older one may not be: the button stays, and the line says the files couldn't be
+// loaded. A press on a chat left, or a connection changed, before the list came opens nothing.
 
 import { gatewayStamp, type HandedFileList } from "@clawtrate/core";
 import { useContext, useEffect, useRef, useState } from "react";

@@ -388,9 +388,13 @@ describe("a press while older messages aren't loaded", () => {
     );
   });
 
-  it("#3880: a list that can't be read, or one cut short, opens as before", () => {
-    expect(pressChoice(offer(REPORT), null, held)).toEqual({ open: REPORT });
+  it("#3880: a list that can't be read opens nothing, though a file of that name is loaded", () => {
+    // An older one of that name may be in the part not loaded.
+    expect(pressChoice(offer(REPORT), null, held)).toBeNull();
     expect(pressChoice(offer(null), null, held)).toBeNull();
+  });
+
+  it("#3880: a list cut short counts the files it shows, and says nothing is gone", () => {
     // Cut short and showing one: that one.
     expect(pressChoice(offer(null), { files: [older], total: 400 }, held)).toEqual({
       open: olderFile,

@@ -170,6 +170,7 @@ export function citedPlace(
   if (number < 1) return null;
   const at = kind === "row" ? { row: number } : { page: number };
   const quoted = [...new Set(splitQuotes(asked).quotes.map((quote) => quote.title))];
+  if (quoted.length === 0) return null;
   const sameName = (name: string) => before.filter((each) => quoteTitle(each.file.name) === name);
   // A quoted name that may be of the place's kind: by its own ending, or by its files' when it
   // was cut.
@@ -200,15 +201,15 @@ export function citedPlace(
  * files (`listHandedFiles`, null when it couldn't be read). The listed files the loaded part
  * doesn't hold (`held`, by id) are older than all of it, so they came before the question: with
  * the loaded one, exactly one file of the name opens. More than one is said; none, from a whole
- * list, is no longer in this conversation. A list that couldn't be read, or one cut short with
- * none in it, leaves the choice as the loaded part makes it.
+ * list, is no longer in this conversation. With a list that couldn't be read, nothing opens (null):
+ * the loaded one may not be the only one. One cut short counts the files it shows.
  */
 export function pressChoice(
   cited: Extract<Cited, { check: true }>,
   list: HandedFileList | null,
   held: ReadonlySet<string>,
 ): { open: Handed } | { many: true } | { notHere: true } | null {
-  if (list === null) return cited.handed ? { open: cited.handed } : null;
+  if (list === null) return null;
   const older = list.files
     .filter((each) => !held.has(each.artifactId) && quoteTitle(each.name) === cited.name)
     .map(
