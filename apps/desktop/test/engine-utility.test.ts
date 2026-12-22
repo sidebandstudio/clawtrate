@@ -120,15 +120,18 @@ async function homeWithKeptPort() {
 
 /** Such a home, and another program of the test's on its port until `free` or the test's end. */
 async function homeWithHeldPort() {
-  for (;;) {
+  for (let round = 1; ; round += 1) {
     const { where, port } = await homeWithKeptPort();
     const holder = await listenOn(port);
+    if (holder !== undefined) {
+      const free = () => new Promise<void>((resolve) => holder.close(() => resolve()));
+      onTestFinished(free);
+      return { where, port, free };
+    }
     // A test running beside this one took the port as the engine let it go, and won't free it
-    // when told: start over on another port.
-    if (holder === undefined) continue;
-    const free = () => new Promise<void>((resolve) => holder.close(() => resolve()));
-    onTestFinished(free);
-    return { where, port, free };
+    // when told: start over on another port. Five in a row is the engine keeping them.
+    if (round === 5)
+      throw new Error(`Port ${port} stayed taken after its engine closed, five in a row.`);
   }
 }
 
@@ -201,20 +204,27 @@ describe("the engine's process", () => {
   });
 
   it("listens again on the port it is given, and elsewhere when that is taken", async () => {
-    const first = serve({ home: home(), secret: secret() });
-    const { port } = await first.main.ready();
-    // Taken by the first engine: the second listens elsewhere.
-    const second = serve({ home: home(), secret: secret(), port });
-    expect((await second.main.ready()).port).not.toBe(port);
-    first.main.emit("close");
-    await first.closed;
-    second.main.emit("close");
-    await second.closed;
-    // Free again: the next one is back on it.
-    const third = serve({ home: home(), secret: secret(), port });
-    expect((await third.main.ready()).port).toBe(port);
-    third.main.emit("close");
-    await third.closed;
+    for (let round = 1; ; round += 1) {
+      const first = serve({ home: home(), secret: secret() });
+      const { port } = await first.main.ready();
+      // Taken by the first engine: the second listens elsewhere.
+      const second = serve({ home: home(), secret: secret(), port });
+      expect((await second.main.ready()).port).not.toBe(port);
+      first.main.emit("close");
+      await first.closed;
+      second.main.emit("close");
+      await second.closed;
+      // Free again: the next one is back on it.
+      const third = serve({ home: home(), secret: secret(), port });
+      const back = (await third.main.ready()).port;
+      third.main.emit("close");
+      await third.closed;
+      // Unless a test running beside this one took the port as the first engine let it go: then
+      // start over on another port. Five in a row is the engine's doing.
+      if (back !== port && round < 5) continue;
+      expect(back).toBe(port);
+      return;
+    }
   });
 
   it("says when the port it kept is taken, tries nowhere else, and ends on the main process's stop", async () => {

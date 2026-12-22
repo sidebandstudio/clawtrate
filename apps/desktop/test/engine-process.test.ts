@@ -1105,7 +1105,7 @@ function refuseRemoving(path: string): { end(): void } {
  * another program of the test's on it.
  */
 async function homeWithHeldPort() {
-  for (;;) {
+  for (let round = 1; ; round += 1) {
     const home = join(tempDir("engine-process-"), "home");
     mkdirSync(home, { recursive: true });
     const added = { httpsPort: 443, target: "http://127.0.0.1:1", confirmed: true, writtenAt: 0 };
@@ -1119,9 +1119,11 @@ async function homeWithHeldPort() {
     const { port } = kept;
     await kept.close();
     const holder = await listenOn(port);
-    // Unless a test running beside this one took the port as the engine let it go: that one won't
-    // free it when told, so start over on another port.
     if (holder !== undefined) return { home, port, holder };
+    // A test running beside this one took the port as the engine let it go, and won't free it
+    // when told: start over on another port. Five in a row is the engine keeping them.
+    if (round === 5)
+      throw new Error(`Port ${port} stayed taken after its engine closed, five in a row.`);
   }
 }
 
