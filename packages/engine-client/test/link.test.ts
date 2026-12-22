@@ -59,6 +59,13 @@ describe("an engine's link", () => {
     expect(isEngineLink("eyJ1cmwiOiJ3c3M6Ly9nYXRld2F5In0")).toBe(false);
   });
 
+  it("#4216: a long pasted link still checks the last field for a repeated pin", () => {
+    const pin = Buffer.alloc(32, 0xa7).toString("base64url");
+    const link = pairLink("garden.example.com:4410", CODE, pin) + "&extra=x".repeat(10_000);
+    expect(parseEngineLink(link)?.pin).toBe(pin);
+    expect(parseEngineLink(`${link}&p%69n=${pin}`)).toBeNull();
+  });
+
   it("carries the engine's pin for the local network, exactly as the engine writes one", () => {
     // 32 bytes as base64url without padding: what the engine's pin is.
     const pin = Buffer.alloc(32, 0xa7).toString("base64url");

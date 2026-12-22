@@ -29,7 +29,7 @@ function swift(source: string, fixture: string, argument?: string, timeout = 30_
 }
 
 describe.runIf(process.platform === "darwin")("the iPhone app's Swift", () => {
-  it("#4216: the phone accepts a renewed Wi-Fi certificate but sends nothing to a different key or redirect", async () => {
+  it("#4216: the phone checks the Wi-Fi key, refuses redirects, reads large tasks and delivers refusals before close", async () => {
     const home = tempDir("iphone-wifi-");
     const material = async () => {
       const result = await makeLanMaterial({
@@ -60,9 +60,17 @@ describe.runIf(process.platform === "darwin")("the iPhone app's Swift", () => {
       sockets.handleUpgrade(request, stream, head, (socket) => {
         socket.on("error", () => {});
         socket.on("message", (message) => {
-          received.push(message.toString());
+          const id = message.toString();
+          received.push(id);
+          if (id === "used-code" || id === "removed-phone") {
+            const reason = id === "used-code" ? "credential" : "revoked";
+            if (id === "removed-phone") socket.send(JSON.stringify({ t: "update" }));
+            socket.send(JSON.stringify({ t: "refused", reason }));
+            socket.close(1008);
+            return;
+          }
           server.setSecureContext({ ...renewed, minVersion: "TLSv1.3" });
-          socket.send("heard");
+          socket.send(id === "large-task" ? "x".repeat(8 * 1024 * 1024 + 1) : "heard");
         });
       });
     });
@@ -88,9 +96,15 @@ describe.runIf(process.platform === "darwin")("the iPhone app's Swift", () => {
         "wrong-pair failed",
         "wrong-resume failed",
         "redirect failed",
+        'used-code {"t":"refused","reason":"credential"}',
+        "used-code end",
+        'removed-phone {"t":"update"}',
+        'removed-phone {"t":"refused","reason":"revoked"}',
+        "removed-phone end",
+        "large-task 8388609",
       ]);
-      expect(received).toEqual(["pair", "resume"]);
-      expect(upgrades).toEqual(["/ws", "/ws", "/ws"]);
+      expect(received).toEqual(["pair", "resume", "used-code", "removed-phone", "large-task"]);
+      expect(upgrades).toEqual(Array(6).fill("/ws"));
     } finally {
       for (const socket of sockets.clients) socket.terminate();
       sockets.close();

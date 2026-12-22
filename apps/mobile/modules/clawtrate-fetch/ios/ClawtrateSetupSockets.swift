@@ -31,6 +31,8 @@ final class ClawtrateSetupSockets: NSObject, URLSessionWebSocketDelegate, @unche
     let publish: Publish
     var verified = false
     var opened = false
+    var receiving = false
+    var endAfterReceive: String?
 
     init(id: String, session: URLSession, task: URLSessionWebSocketTask, pin: String,
          publish: @escaping Publish) {
@@ -72,7 +74,8 @@ final class ClawtrateSetupSockets: NSObject, URLSessionWebSocketDelegate, @unche
     var request = URLRequest(url: address)
     request.httpShouldHandleCookies = false
     let task = session.webSocketTask(with: request)
-    task.maximumMessageSize = 8 * 1024 * 1024
+    // A task snapshot can include many messages in a single frame.
+    task.maximumMessageSize = 64 * 1024 * 1024
     sockets[ObjectIdentifier(task)] = Socket(
       id: id, session: session, task: task, pin: pin, publish: publish)
     task.resume()
@@ -83,7 +86,7 @@ final class ClawtrateSetupSockets: NSObject, URLSessionWebSocketDelegate, @unche
   }
 
   func send(id: String, data: String) {
-    guard let socket = socket(id), socket.opened else { return }
+    guard let socket = socket(id), socket.opened, socket.endAfterReceive == nil else { return }
     let task = socket.task
     task.send(.string(data)) { [weak self] error in
       guard let self, error != nil else { return }
@@ -156,18 +159,30 @@ final class ClawtrateSetupSockets: NSObject, URLSessionWebSocketDelegate, @unche
   }
 
   private func receive(_ task: URLSessionWebSocketTask) {
+    guard let socket = sockets[ObjectIdentifier(task)] else { return }
+    socket.receiving = true
+    // URLSession delivers completions on our serial delegate queue. Apply the frame here,
+    // before a close can overtake it. An explicit local cancel still removes the socket at once.
     task.receive { [weak self] result in
-      guard let self else { return }
-      self.queue.async {
-        guard let socket = self.sockets[ObjectIdentifier(task)], socket.opened else { return }
-        switch result {
-        case .success(.string(let data)):
-          socket.publish(socket.id, "message", data)
-          self.receive(task)
-        case .failure, .success:
-          self.end(task, "failed")
-        }
+      guard let self, let socket = self.sockets[ObjectIdentifier(task)] else { return }
+      socket.receiving = false
+      if case .success(.string(let data)) = result {
+        socket.publish(socket.id, "message", data)
+        self.receive(task)
+      } else {
+        self.end(task, socket.endAfterReceive ?? "failed")
       }
+    }
+  }
+
+  // The last update and a refusal may both be waiting when the peer closes. Drain all
+  // available messages before reporting the end.
+  private func peerEnded(_ task: URLSessionTask, _ kind: String) {
+    guard let socket = sockets[ObjectIdentifier(task)] else { return }
+    if socket.receiving {
+      socket.endAfterReceive = socket.endAfterReceive ?? kind
+    } else {
+      end(task, kind)
     }
   }
 
@@ -175,10 +190,14 @@ final class ClawtrateSetupSockets: NSObject, URLSessionWebSocketDelegate, @unche
     _ session: URLSession, webSocketTask: URLSessionWebSocketTask,
     didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?
   ) {
-    end(webSocketTask, "closed")
+    peerEnded(webSocketTask, "closed")
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-    end(task, error == nil ? "closed" : "failed")
+    peerEnded(task, error == nil ? "closed" : "failed")
+    guard let socket = sockets[ObjectIdentifier(task)], socket.receiving,
+          let kind = socket.endAfterReceive else { return }
+    // The task has finished. Bound the wait if the system never settles the pending read.
+    queue.asyncAfter(deadline: .now() + 1) { [weak self] in self?.end(task, kind) }
   }
 }
