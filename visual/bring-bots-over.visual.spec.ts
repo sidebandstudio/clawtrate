@@ -29,14 +29,7 @@ import {
   SIZES,
   type Theme,
 } from "./fixture.ts";
-import {
-  OPEN,
-  TASK,
-  onEngine,
-  openFirstRun,
-  reconnect,
-  type Fixture,
-} from "./link-chips-helpers.ts";
+import { OPEN, TASK, onEngine, reconnect, type Fixture } from "./link-chips-helpers.ts";
 
 const FIRST = "scene=first-bot&access=admin&accounts=none";
 const OC = "openclaw-0123456789abcdef";
@@ -288,7 +281,6 @@ async function firstRun(
     two?: boolean;
     why?: "folder" | "settings";
     folder?: boolean;
-    reconnecting?: boolean;
     /** The install connected to an OpenClaw gateway on this Mac. */
     gateway?: boolean;
     /** The engine's answer to the homes' read, in place of the homes above. */
@@ -297,7 +289,7 @@ async function firstRun(
     computer?: string;
   } = {},
 ) {
-  await openFirstRun(page, FIRST, theme, options.reconnecting);
+  await openFixture(page, FIRST, theme);
   await answers(page, {
     importHomes:
       options.homes ??
@@ -1130,7 +1122,7 @@ for (const theme of ["dark", "light"] as const) {
         test("a folder picked while the sources reconnect asks to choose again", async ({
           page,
         }) => {
-          const opened = await sheet(page, theme, { folder: true, reconnecting: true });
+          const opened = await sheet(page, theme, { folder: true });
           const finish = await holdFolderPicker(page);
           await opened.getByRole("button", { name: "Choose folder" }).click();
           await reconnect(page, "dropped");
@@ -1158,7 +1150,7 @@ for (const theme of ["dark", "light"] as const) {
         test("the Welcome stays while the connection comes back, and is still the first run", async ({
           page,
         }) => {
-          const shown = await firstRun(page, theme, { reconnecting: true });
+          const shown = await firstRun(page, theme);
           await reconnect(page, "dropped");
           await stays(page);
           await expect(shown.getByRole("heading", { name: "What your bots run on" })).toBeVisible();
@@ -1545,11 +1537,7 @@ test.describe("Bring your bots over, on a machine set up from the first run", ()
   test("a look that got no answer isn't nothing found: it looks again once connected", async ({
     page,
   }) => {
-    const shown = await firstRun(page, "dark", {
-      homes: "refused",
-      hermes: false,
-      reconnecting: true,
-    });
+    const shown = await firstRun(page, "dark", { homes: "refused", hermes: false });
     await expect(shown.getByTestId("bring-found")).toHaveCount(0);
     // The same engine, back after a drop, answers this time.
     await reconnect(page, "dropped");
