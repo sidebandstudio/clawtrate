@@ -641,6 +641,32 @@ export const SITE_ORIGIN = "https://clawtrate.dev";
 export const SITEMAP_FILE = "sitemap.xml";
 /** The Mac download page, a template the assembly fills from the beta it serves. */
 export const DOWNLOAD_PAGE = join("download", "mac", "index.html");
+/** The Windows download page, a template the assembly fills from the Windows beta it serves. */
+export const WINDOWS_DOWNLOAD_PAGE = join("download", "windows", "index.html");
+
+/**
+ * The Windows download page for `windows`, the installer the Windows feed names. Each part
+ * between `<!-- windows-installer -->` and `<!-- /windows-installer -->` names the installer and
+ * stays only when there is one; each part between `<!-- windows-none -->` and
+ * `<!-- /windows-none -->` says there is none and stays only when there is none. So a site with no
+ * Windows beta still deploys, with a page that says so.
+ */
+export function fillWindowsPage(html: string, windows: WindowsBeta | null): string {
+  const drop = (name: string, text: string) =>
+    text.replace(new RegExp(`[ \\t]*<!-- ${name} -->[\\s\\S]*?<!-- /${name} -->\\n?`, "g"), "");
+  const keep = (name: string, text: string) =>
+    text.replace(new RegExp(`[ \\t]*<!-- /?${name} -->\\n?`, "g"), "");
+  if (!windows) return keep("windows-none", drop("windows-installer", html));
+  return keep("windows-installer", drop("windows-none", html))
+    .replaceAll("__CLAWTRATE_WINDOWS_VERSION__", windows.tag.slice(1))
+    .replaceAll("__CLAWTRATE_WINDOWS_INSTALLER__", windows.url)
+    .replaceAll(
+      "__CLAWTRATE_WINDOWS_RELEASE_PAGE__",
+      `https://github.com/${REPOSITORY}/releases/tag/${windows.tag}`,
+    )
+    .replaceAll("__CLAWTRATE_WINDOWS_SHA256__", windows.sha256)
+    .replaceAll("__CLAWTRATE_WINDOWS_SIZE__", String(Math.round(windows.size / 1e6)));
+}
 /** The install script, whose pinned team must be the beta's. */
 export const INSTALL_SCRIPT = "install.sh";
 /** What the install script holds until the owner pins the real team. */
@@ -758,6 +784,9 @@ export async function assembleSite(
       // a title's "$&" or "$`" would be read as a pattern.
       .replaceAll("__CLAWTRATE_WHATS_NEW__", () => whatsNewHtml(betaNotes(rows), tag.slice(1)));
     writeFileSync(page, filled);
+    const windowsPage = join(work, WINDOWS_DOWNLOAD_PAGE);
+    if (existsSync(windowsPage))
+      writeFileSync(windowsPage, fillWindowsPage(readFileSync(windowsPage, "utf8"), windows));
     writeFileSync(join(work, SITEMAP_FILE), sitemapXml(work, now.toISOString().slice(0, 10)));
     for (const file of filesUnder(work)) {
       const left = TEMPLATE_TOKEN.exec(readFileSync(join(work, file), "latin1"));
