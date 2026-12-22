@@ -54,6 +54,7 @@ export const CONTROL_WAIT_MS: Readonly<Record<ControlRequest["request"], number>
   "sharing-off": CONTROL_DEADLINE_MS * 2,
   "lan-on": CONTROL_DEADLINE_MS * 2,
   "lan-off": CONTROL_DEADLINE_MS * 2,
+  "key-renew": CONTROL_DEADLINE_MS * 2,
 };
 
 /**
@@ -140,7 +141,8 @@ export async function answerControl(
       if (found === "slow") return { ok: false, reason: "slow" };
       const lan = owner.lan();
       const onLan = lan?.listening === true && (lan.addresses?.length ?? 0) > 0;
-      if (found.host === undefined && !onLan) return { ok: false, reason: "no-address" };
+      if (found.host === undefined && !onLan)
+        return { ok: false, reason: owner.noKey() ?? "no-address" };
       // The choice is passed on as made: a local network gone meanwhile refuses the code.
       payload = found.host === undefined ? { lan: true } : { host: found.host };
     }
@@ -148,10 +150,15 @@ export async function answerControl(
     if (signal.aborted) return { ok: false, reason: "gone" };
     const answered = await owner.call("device.code.create", payload, signal, byAdministrator);
     if ("refused" in answered) return { ok: false, reason: answered.refused };
-    const { code, codeId, expiresAt, host, pin } = answered.value as Record<string, unknown>;
+    const { code, codeId, expiresAt, host, pin, key } = answered.value as Record<string, unknown>;
     // The engine's own port and id with the code, so a caller knows which engine made it.
     const made = { code, codeId, expiresAt, host, port: engine.port, engineId: engine.engineId };
-    return { ok: true, ...made, ...(typeof pin === "string" && { pin }) };
+    return {
+      ok: true,
+      ...made,
+      ...(typeof pin === "string" && { pin }),
+      ...(typeof key === "string" && { key }),
+    };
   }
   if (kind === "status" && keys.length === 0) {
     const sharing = owner.sharing();
@@ -184,6 +191,11 @@ export async function answerControl(
   const lanOn = kind === "lan-on" && keys.every((key) => key === "port");
   if (lanOn || (kind === "lan-off" && keys.length === 0)) {
     const answered = await owner.call(kind === "lan-on" ? "lan.on" : "lan.off", rest, signal);
+    if ("refused" in answered) return { ok: false, reason: answered.refused };
+    return { ok: true, ...(answered.value as Record<string, unknown>) };
+  }
+  if (kind === "key-renew" && keys.length === 0) {
+    const answered = await owner.call("key.renew", {}, signal);
     if ("refused" in answered) return { ok: false, reason: answered.refused };
     return { ok: true, ...(answered.value as Record<string, unknown>) };
   }

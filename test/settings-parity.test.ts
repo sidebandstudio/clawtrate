@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { isBackgroundEngineCommand } from "../apps/desktop/src/main/background-engine-commands.ts";
 import { isMachineCommand } from "../apps/desktop/src/main/machine-commands.ts";
 import { isOtherComputerCommand } from "../apps/desktop/src/main/other-computer-commands.ts";
+import { isPhoneWifiCommand } from "../apps/desktop/src/main/phone-wifi-commands.ts";
 import type { BridgeCommand } from "../packages/core/src/bridge.ts";
 import { ANSWERED } from "../packages/engine-client/src/session.ts";
 import { rememberTool, replaceMemoryTool } from "../packages/engine/src/tools/memory.ts";
@@ -395,8 +396,11 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
       "retryBotHome",
       "useBotHome",
     ]);
+    // A new key for this computer's engine: a person there says yes to it, never a bot.
+    const keys = parity.person.filter(is(isPhoneWifiCommand));
+    expect(keys).toEqual(["engineKeyRenew"]);
     for (const action of parity.person) {
-      if (computers.includes(action)) continue;
+      if (computers.includes(action) || keys.includes(action)) continue;
       expect(action in ANSWERED || is(isBackgroundEngineCommand)(action), action).toBe(true);
     }
   });

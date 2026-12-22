@@ -2,6 +2,7 @@
 // with the bots of one other computer's engine, paired by the setup link a phone uses. The host
 // holds the paired session and answers these; a window only says what was pressed.
 
+import type { KeyMissing } from "./phone-wifi.ts";
 import type { ConnectionState } from "./types.ts";
 
 /** The other computer the host remembers, on the connection the window draws. */
@@ -152,6 +153,7 @@ export type OtherComputerAnswer =
  */
 export type OtherComputerPhoneCode =
   | { kind: "made"; link: string; expiresAtMs: number; host?: string; codeId?: string }
+  | KeyMissing
   | { kind: "failed" }
   | { kind: "refused"; state: "no-phone" | "not-installed" | "not-running" | "bad-name" }
   | { kind: "refused"; state: "phone-code-failed"; at: "status" | "pair" };

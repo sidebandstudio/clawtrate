@@ -1393,6 +1393,19 @@ describe("a machine reached over SSH", () => {
       expect(await ask(runtime)).toEqual({ kind: "refused", ...refused });
     });
 
+    it("#4551: names the engine's key in its link, and says when that key is missing", async () => {
+      const { fake, runtime } = await inUse();
+      const key = "madeupKEY".padEnd(42, "q") + "A";
+      fake.say.phone = {
+        stdout: `${JSON.stringify({ code: PHONE_CODE, host: PHONE_HOST, expiresAt: "2026-12-10T12:05:00.000Z", key })}\n`,
+      };
+      expect(await ask(runtime)).toMatchObject({
+        link: engineLink(PHONE_HOST, PHONE_CODE, undefined, key),
+      });
+      fake.say.phone = { code: 1, stdout: '{"refused":"key-gone"}\n' };
+      expect(await ask(runtime)).toEqual({ kind: "no-key", why: "gone" });
+    });
+
     it("keeps the engine running first on Try again, which makes its Tailscale entry, then asks again", async () => {
       const { fake, runtime } = await inUse();
       fake.say.phone = { code: 1, stdout: '{"refused":"tunnel"}\n' };

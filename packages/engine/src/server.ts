@@ -14,6 +14,8 @@ import {
 } from "./devices/devices.ts";
 import { briefOf } from "./devices/brief.ts";
 import { answerableApproval, createPushNotifier, pushAllowed, pushKindOf } from "./devices/push.ts";
+import { createKeyWay, KEY_PATH } from "./key-way.ts";
+import { noKeyOf, type EngineKey } from "./lan/key.ts";
 import { LAN_HOST, type Lan } from "./lan/lan.ts";
 import { readHelp, type HelpThere } from "./help.ts";
 import { FOLLOW_PAGE } from "./log.ts";
@@ -136,6 +138,8 @@ export interface EngineServerOptions {
   /** Gives every scope; at least `MIN_SECRET_CHARS` long. Never logged, never sent. */
   ownerSecret: string;
   host?: string;
+  /** The engine's own key: `/key` answers with it, and every `welcome` names it. */
+  key?: EngineKey;
   /** 0, the default, lets the system pick. */
   port?: number;
   /** The computer the engine runs on, said in every `welcome`; left out when unknown. */
@@ -241,6 +245,8 @@ export interface ServerOwner {
   tunnelHost(): Promise<string | undefined>;
   /** The engine on the local network; undefined for an engine that cannot listen there. */
   lan(): ShellLan | undefined;
+  /** Why the engine has no key for a device to check; undefined while it has one. */
+  noKey(): string | undefined;
 }
 
 export type OwnerCall =
@@ -249,7 +255,8 @@ export type OwnerCall =
   | "tunnel.on"
   | "tunnel.off"
   | "lan.on"
-  | "lan.off";
+  | "lan.off"
+  | "key.renew";
 
 /** The call by which a connection says what its app understands, before a task is sent to it. */
 const UNDERSTANDS = "connection.understands";
@@ -475,6 +482,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     () => closeDevices(() => true),
     tunnel === undefined ? undefined : () => tunnel.freshHost(),
     lan,
+    options.key,
   );
   let closing: Promise<void> | undefined;
   let lastError: unknown;
@@ -1278,6 +1286,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { computer } = options;
     // Only a device that came in over the local network is told the others.
     const lanShown = connection.lan && deviceId !== undefined ? lan?.shown() : undefined;
+    const key = options.key?.now();
     send(connection, {
       t: "welcome",
       ...(scopes.includes("owner") && { connections: true as const }),
@@ -1312,6 +1321,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...session,
       ...(computer && { computer: { host: computer.host, os: computer.os, arch: computer.arch } }),
       ...(lanShown && { lan: lanShown }),
+      ...(key && !("refused" in key) && { key: key.pin }),
     });
   };
 
@@ -1590,7 +1600,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   ): void => {
     const path = pathOf(request);
     if (path === undefined) return answerAndClose(socket, 400);
-    if (path !== "/ws") return answerAndClose(socket, 404);
+    // The local network's listener shows the engine's key itself.
+    const key = path === KEY_PATH && !door.lan ? options.key?.now() : undefined;
+    const keyed = key !== undefined && !("refused" in key);
+    if (path !== "/ws" && !keyed) return answerAndClose(socket, 404);
     if (!door.origin()) return answerAndClose(socket, 403);
     // Each way in has its own limit: a peer on the local network never fills loopback's or the
     // tunnel's.
@@ -1598,10 +1611,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       (connection) =>
         connection.scopes === undefined && !connection.refused && connection.lan === door.lan,
     );
-    if (pending.length >= MAX_PENDING_SOCKETS) return answerAndClose(socket, 503);
-    sockets.handleUpgrade(request, socket, head, (ws) =>
-      accept(ws, door.host, door.deviceHost, door.lan),
-    );
+    const unopened = door.lan ? 0 : keyWay.pending();
+    if (pending.length + unopened >= MAX_PENDING_SOCKETS) return answerAndClose(socket, 503);
+    const open = (asked: IncomingMessage, on: Duplex, first: Buffer, taken?: () => void): void =>
+      sockets.handleUpgrade(asked, on, first, (ws) => {
+        taken?.();
+        accept(ws, door.host, door.deviceHost, door.lan);
+      });
+    if (!keyed) return open(request, socket, head);
+    // Let in as what carried it was: by its host, and never by one named inside.
+    keyWay.open(request, socket, head, key, (asked, session, first, taken) => {
+      if (pathOf(asked) === "/ws") open(asked, session, first, taken);
+      else answerAndClose(session, 404);
+    });
   };
 
   const upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
@@ -1664,6 +1686,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     },
   });
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_HELLO_BYTES });
+  const keyWay = createKeyWay(clock);
   http.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
     socket.on("error", () => socket.destroy());
     try {
@@ -1858,6 +1881,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     devices.close();
     const stopped = new Promise<void>((resolve) => http.close(() => resolve()));
     http.closeAllConnections();
+    keyWay.close();
     const open = [...connections].map(({ socket }) => socket);
     const cut = clock.after(CLOSE_GRACE_MS, () => {
       for (const socket of open) socket.terminate();
@@ -1895,6 +1919,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       tunnel: () => tunnel?.shell(),
       tunnelHost: async () => tunnel?.freshHost(),
       lan: () => lan?.shell(true),
+      noKey: () => noKeyOf(options.key)?.refused,
     },
   };
 }

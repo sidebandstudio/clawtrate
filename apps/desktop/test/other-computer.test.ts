@@ -993,6 +993,8 @@ describe("bots on another computer", () => {
     expect(made.link).toMatch(
       new RegExp(`^clawtrate://pair\\?host=127\\.0\\.0\\.1%3A${other.engine.port}&code=`),
     );
+    // #4551: it names that engine's key.
+    expect(made.link).toMatch(/&key=[\w-]{43}$/);
     // A phone pairs with it there.
     const phone = await app(
       await thisMac(),

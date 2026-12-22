@@ -2743,9 +2743,10 @@ export interface ShellMove {
 
 /**
  * Why the engine is on the local network but does not listen there: its port is taken by another
- * program, its certificate is missing (`lan.on` makes it again), or listening failed.
+ * program, its key is gone (by the word from when only a certificate could be) or can't be read
+ * (`key.renew` makes a new one), or listening failed.
  */
-export type LanReason = "port-taken" | "no-certificate" | "failed";
+export type LanReason = "port-taken" | "no-certificate" | "key-unreadable" | "failed";
 
 /**
  * Why `lan.on` is refused when another program holds the local network's port: it does not move,
@@ -2831,7 +2832,8 @@ export interface DeviceSummary {
 /**
  * A code `device.code.create` made, as it answers it. `codeId` is a fresh random id, not made from
  * the code, which `device.paired` names when the code is redeemed. `host` is null for a code for
- * the engine's computer itself; `pin` is there for a code for the local network.
+ * the engine's computer itself; `pin` is there for a code for the local network. `key` is the pin of
+ * the engine's own key, for a device to check however it reaches it; an older engine gives none.
  */
 export interface DeviceCode {
   code: string;
@@ -2839,6 +2841,7 @@ export interface DeviceCode {
   expiresAt: number;
   host: string | null;
   pin?: string;
+  key?: string;
 }
 
 /**
@@ -3054,6 +3057,12 @@ export type ServerFrame =
        * names. A device dials another of them, or the address Bonjour gives, when one stops answering.
        */
       lan?: { port: number; pin: string; addresses: string[] };
+      /**
+       * The pin of the engine's own key, whatever way the device came in: one paired before links
+       * carried it may keep it now, and reach the engine by `/key` from then on. Absent from an
+       * engine that has none.
+       */
+      key?: string;
     }
   /**
    * The only frame to a device that gave a code from the control socket while it waits for a yes

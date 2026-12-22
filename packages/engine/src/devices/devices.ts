@@ -5,6 +5,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import type { DirectRequest } from "../bots/work.ts";
+import { noKeyOf, type EngineKey } from "../lan/key.ts";
 import { LAN_HOST, LAN_NO_ADDRESS, type LanShown } from "../lan/lan.ts";
 import type { Payload } from "../types.ts";
 import type { From } from "../turns/speaker.ts";
@@ -705,7 +706,9 @@ export interface DevicesLan {
  * one carries, when there is one: a `host` of null names none. With no tunnel host, a code the
  * owner makes without one is for the local network while `lan` listens there, as is one asked for
  * with `lan: true`: its answer names the first private address with the listener's port, and the
- * pin. A work code is made by the same rules for its host.
+ * pin. A work code is made by the same rules for its host. Each answer names the engine's `key`,
+ * for a device to check. With no key to show there is no code but one for this computer itself:
+ * what brings a client to its loopback, SSH among them, has told the computer already.
  */
 export function deviceCalls(
   devices: Devices,
@@ -713,14 +716,15 @@ export function deviceCalls(
   closeAll: () => void,
   ownHost?: () => Promise<string | undefined>,
   lan?: DevicesLan,
+  key?: EngineKey,
 ): Readonly<Record<string, DeviceCall>> {
   const deviceId = (payload: Payload): string | undefined =>
     typeof payload.deviceId === "string" ? payload.deviceId : undefined;
   const createCode =
     (work: boolean): DeviceCall =>
     (payload, caller) => {
-      const keys = Object.keys(payload);
-      if (keys.some((key) => key !== "host" && key !== "lan")) {
+      const names = Object.keys(payload);
+      if (names.some((name) => name !== "host" && name !== "lan")) {
         return { refused: "Only a host may be given." };
       }
       if (payload.lan !== undefined && (payload.lan !== true || payload.host !== undefined)) {
@@ -729,16 +733,21 @@ export function deviceCalls(
       // A work code goes with the engine's id, which the joining machine checks in its welcome.
       const own = work ? { engineId } : {};
       const door = caller.door === true;
-      const make = (host: string | null): Answered => ({
-        value: { ...devices.makeCode(host, work, door), host, ...own },
-      });
+      const madeFor = (host: string | null, said: Payload): Answered => {
+        const found = key?.now();
+        const missing = found !== undefined && "refused" in found;
+        if (missing && host !== null) return found;
+        const shown = found === undefined || missing ? {} : { key: found.pin };
+        return { value: { ...devices.makeCode(host, work, door), ...said, ...shown, ...own } };
+      };
+      const make = (host: string | null): Answered => madeFor(host, { host });
       /** A code for the local network, good by whichever of its addresses it is redeemed. */
       const makeLan = (shown: LanShown | undefined): Answered => {
         const first = shown?.addresses[0];
-        if (shown === undefined || first === undefined) return { refused: LAN_NO_ADDRESS };
-        const host = `${first}:${shown.port}`;
-        const made = devices.makeCode(LAN_HOST, work, door);
-        return { value: { ...made, host, pin: shown.pin, ...own } };
+        // With no key it doesn't listen, and that is why.
+        if (shown === undefined || first === undefined)
+          return noKeyOf(key) ?? { refused: LAN_NO_ADDRESS };
+        return madeFor(LAN_HOST, { host: `${first}:${shown.port}`, pin: shown.pin });
       };
       // A code for the local network, asked for on purpose: refused, never made for another host,
       // when the engine does not listen there now.
@@ -768,7 +777,8 @@ export function deviceCalls(
       // anywhere; else the local network while the engine listens there; else none.
       const lanOrNone = (): Answered => {
         const shown = lan?.shown();
-        return shown !== undefined && shown.addresses.length > 0 ? makeLan(shown) : make(null);
+        if (shown !== undefined && shown.addresses.length > 0) return makeLan(shown);
+        return noKeyOf(key) ?? make(null);
       };
       if (ownHost === undefined) return lanOrNone();
       // Sharing turned off while the tunnel's host was looked up: no code turns it on again.

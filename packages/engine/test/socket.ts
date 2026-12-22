@@ -33,6 +33,11 @@ export async function connect(
     ...(origin === undefined ? {} : { origin }),
     ...(host === undefined ? {} : { headers: { host } }),
   });
+  return peerOf(socket);
+}
+
+/** What a client does with its socket, once it is open. */
+export async function peerOf(socket: WebSocket) {
   onTestFinished(() => socket.terminate());
   const texts: string[] = [];
   const queue: Frame[] = [];
@@ -63,7 +68,7 @@ export async function connect(
   };
 }
 
-export type Peer = Awaited<ReturnType<typeof connect>>;
+export type Peer = Awaited<ReturnType<typeof peerOf>>;
 
 /** A client that said hello with the owner's secret. */
 /**
