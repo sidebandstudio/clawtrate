@@ -195,10 +195,12 @@ const SQL_START_OF = `SELECT made_json FROM receipts WHERE kind = 'task.start' A
 const SQL_PERSON_WROTE = `SELECT 1 FROM messages WHERE id = ? AND ${PERSON_WROTE}`;
 const SQL_GIVEN = "SELECT handed_at FROM messages WHERE id = ?";
 // A turn's message and the replies given with it are marked at the same time (`turn.handed`), so a
-// retry finds those the attempt before it was given by its own message's mark.
+// retry finds those the attempt before it was given by its own message's mark. An answer goes too
+// once it is in no turn at all: one an archive set aside (`setAside`), never one given in its turn.
 const SQL_LATE_REPLIES = `SELECT late.* FROM turns
              JOIN messages AS asked ON asked.id = turns.message_id
-             JOIN messages AS late ON late.task_id = turns.task_id AND late.from_task IS NOT NULL
+             JOIN messages AS late ON late.task_id = turns.task_id
+               AND (late.from_task IS NOT NULL OR (late.answers_json IS NOT NULL AND late.turn_id IS NULL))
            WHERE turns.id = ?
              AND NOT EXISTS (SELECT 1 FROM turns AS own WHERE own.message_id = late.id)
              AND CASE WHEN EXISTS (SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id)
