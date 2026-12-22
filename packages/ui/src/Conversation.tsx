@@ -180,6 +180,9 @@ import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from 
 import { SentFiles } from "./SentFiles.tsx";
 import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { ReplyFiles } from "./ReplyFiles.tsx";
+import { CitedOpen } from "./CitedOpen.tsx";
+import { citedPlace } from "./work/cited-place.ts";
+import type { Handed } from "./work/reader-steps.ts";
 import { createReplyCache, ReplyCache } from "./Markdown.tsx";
 import { ChatDocuments } from "./BotFiles.tsx";
 import { OldDrafts } from "./OldDrafts.tsx";
@@ -1181,7 +1184,23 @@ const TranscriptView = memo(function TranscriptView({
     // Each call's first row: a message folded under it starts where its call's row does, so a
     // window of drawn rows, or a section, never begins inside a call and leaves its row out.
     const callStarts = new Map<string, number>();
+    // An answer that names a row or a page of the file its question quoted offers to open it there
+    // (#3880), whatever is shown of the work: once its run has ended, under its last message.
+    const ended = new Set(
+      transcript.runs
+        .filter((run) => run.state === "completed" && run.textComplete && !run.error)
+        .map((run) => run.id),
+    );
+    const answers = new Map<string, string>();
+    for (const item of items)
+      if (item.role === "assistant" && item.runId && !item.progress)
+        answers.set(item.runId, item.id);
+    /** The person's last message so far, with the files handed over before it. */
+    let question: { text: string; before: Handed[] } | null = null;
+    const handed: Handed[] = [];
     for (const [index, item] of items.entries()) {
+      if (item.role === "user") question = { text: itemText(item), before: handed.slice() };
+      for (const file of item.files ?? []) handed.push({ file, sentAt: item.timestamp });
       const start = rows.length;
       starts.set(item.id, start);
       if (exchanges.length) addExchanges(index);
@@ -1305,6 +1324,15 @@ const TranscriptView = memo(function TranscriptView({
           )}
         </CardSlot>,
       );
+      const cited =
+        item.runId &&
+        ended.has(item.runId) &&
+        answers.get(item.runId) === item.id &&
+        !live.echoes.has(item.id) &&
+        !live.incomplete.has(item.id)
+          ? citedPlace(itemText(item), question?.text ?? null, question?.before ?? [], !hasMore)
+          : null;
+      if (cited) rows.push(<CitedOpen key={`cited-${item.id}`} taskKey={task.key} cited={cited} />);
     }
     const trailing = endingsBefore.get(null);
     if (trailing) rows.push(...trailing);

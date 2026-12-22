@@ -72,6 +72,7 @@ import { editable, ReadingBar, selectAllKey, selectPageText, stepKey } from "./R
 import { currentRow, type ReaderPlace } from "./reader-steps.ts";
 import type { Step } from "./ReaderSteps.tsx";
 import { AskCells, KeptRange } from "./cells-quote.ts";
+import { CITED_WORDS, markGone } from "./cited-place.ts";
 import { whenNotSelecting } from "./selection-hold.ts";
 import { formatSize } from "./files-format.ts";
 import type { Line } from "./highlight.ts";
@@ -236,6 +237,9 @@ function unreadableWhy(
   return {};
 }
 
+/** Requests whose named place was used: each opens there once, never again when kept open. */
+const placed = new WeakSet<ArtifactRequest>();
+
 /**
  * Read the file through the host, with the stamp of the gateway that drew its row: the host
  * refuses it once that gateway is gone, and drops an answer a reconnect or a switch crossed.
@@ -263,6 +267,8 @@ export async function readArtifact(
       case "elsewhere":
         return { status: "elsewhere", url: read.url, host: read.host };
       case "failed":
+        // Only the engine's answer that the file isn't there makes it gone (#3880).
+        if (read.gone) markGone(file);
         return { status: "failed", message: read.message, ...(read.gone ? { gone: true } : {}) };
     }
     const data = await collectBytes(bridge, read.transfer, read.bytes);
@@ -406,11 +412,19 @@ export function ArtifactReader({
       onPlayed: (seconds) => keepPlayed(zoomWhere, version, seconds),
     };
   }, [version, zoomWhere]);
-  // Where it was read last in this session, and in which view (F-634).
+  // The place an answer named (#3880), for this opening only: the table or the pages drawn first
+  // take it, and a table drawn again, or the file opened again, is where the person left it.
+  const [openAt] = useState(() => (request.at && !placed.has(request) ? request.at : null));
+  useEffect(() => {
+    if (request.at) placed.add(request);
+  }, [request]);
+  const pending = useRef(openAt);
+  const [noPage, setNoPage] = useState(false);
+  // Where it was read last in this session, and in which view (F-634); a row is in the table.
   const [view, setView] = useReadPlace<"preview" | "source">(
     artifactWhere(request),
     "preview",
-    null,
+    openAt && "row" in openAt ? "preview" : null,
     version,
     bodyRef,
   );
@@ -455,7 +469,23 @@ export function ArtifactReader({
       onZoom: setZoom,
       onScale: setScale,
       slot,
-      place: version !== null ? { where: artifactWhere(request), version } : null,
+      place:
+        version !== null
+          ? {
+              where: artifactWhere(request),
+              version,
+              start: {
+                page: () => {
+                  const at = pending.current;
+                  return at && "page" in at ? at.page : null;
+                },
+                took: () => {
+                  pending.current = null;
+                },
+                none: () => setNoPage(true),
+              },
+            }
+          : null,
       find:
         pdfOpen !== null && pdfField && pdfClose
           ? { open: pdfOpen, fieldRef: pdfField, onClose: pdfClose }
@@ -596,6 +626,7 @@ export function ArtifactReader({
   // And kept with the file's place as they change, for this content (#3864): the file opens again,
   // or in the whole window, with the same cells selected, each sheet its own. Read as a table is
   // drawn, so a table drawn again (Source, then Preview, or another sheet and back) finds them.
+  // Opened at a row an answer named (#3880), the first table drawn takes it instead.
   const keptRange = useMemo(
     () =>
       version === null
@@ -604,9 +635,35 @@ export function ArtifactReader({
             kept: (sheet: string | null) => keptCells(zoomWhere, version, sheet),
             keep: (sheet: string | null, kept: Parameters<typeof keepCells>[3]) =>
               keepCells(zoomWhere, version, sheet, kept),
+            at: (sheet: string | null) => {
+              const at = pending.current;
+              return sheet === null && at && "row" in at ? at.row : null;
+            },
+            took: () => {
+              pending.current = null;
+            },
           },
     [version, zoomWhere],
   );
+  // A row or a page the file doesn't have, said plainly; a row past the part of a table shown may
+  // be in the file, and the reader already says only part is shown.
+  const table = content?.body === "table" ? content.table : null;
+  const noRow =
+    openAt !== null &&
+    "row" in openAt &&
+    table !== null &&
+    content?.preview?.cut == null &&
+    openAt.row > table.totalRows;
+  const placeNote =
+    openAt !== null && (noRow || (noPage && "page" in openAt))
+      ? CITED_WORDS.noPlace(file.name, openAt)
+      : null;
+  const saidPlace = useRef<string | null>(null);
+  useEffect(() => {
+    if (!placeNote || saidPlace.current === placeNote) return;
+    saidPlace.current = placeNote;
+    announce(placeNote);
+  }, [placeNote, announce]);
   return (
     <AskCells.Provider value={cells}>
       <KeptRange.Provider value={keptRange}>
@@ -670,6 +727,7 @@ export function ArtifactReader({
             wide={wide}
             backLabel={backLabel}
             actionNote={actionNote}
+            placeNote={placeNote}
             headingRef={headingRef}
             bodyRef={bodyRef}
             onBack={onBack}
@@ -744,6 +802,7 @@ export function ArtifactView({
   wide,
   backLabel,
   actionNote,
+  placeNote = null,
   headingRef,
   bodyRef,
   onBack,
@@ -783,6 +842,8 @@ export function ArtifactView({
   wide: boolean;
   backLabel: string;
   actionNote: string | null;
+  /** The row or page an answer named that the file doesn't have (#3880). */
+  placeNote?: string | null;
   headingRef?: React.RefObject<HTMLHeadingElement | null>;
   bodyRef?: React.RefObject<HTMLDivElement | null>;
   onBack: () => void;
@@ -1060,6 +1121,12 @@ export function ArtifactView({
         </div>
       )}
       {tools?.bar}
+      {placeNote && (
+        // Said aloud by the reader as the file opens; here it stays in sight, over the file.
+        <p className="reader-why artifact-cut" data-testid="cited-no-place">
+          {placeNote}
+        </p>
+      )}
       <ArtifactState
         file={file}
         sentAt={sentAt}
