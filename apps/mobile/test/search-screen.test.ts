@@ -375,6 +375,7 @@ describe("opening a message result", () => {
         botId: "otto",
         key: DISK,
         messageId: "b1",
+        query: "cache",
         said: expect.stringMatching(/^Opened Disk almost full, at Otto's reply of .+/),
       },
     ]);
