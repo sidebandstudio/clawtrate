@@ -1,16 +1,27 @@
 // The gallery's themes: each one a light and a dark palette. Clawtrate is the app's own colours,
 // which the stylesheet already holds; every other theme is painted over them.
 
-import { oklch, paletteFrom, type Mode, type Palette } from "./colour.ts";
+import { oklch, paletteFrom, type Mode } from "./colour.ts";
+import type { ThemePalette } from "./theme-overrides.ts";
+import type { Alive, ThemeSettings } from "./theme-settings.ts";
 
-export type Theme = {
+export type Theme = ThemeSettings & {
   id: string;
   name: string;
-  light: Palette;
-  dark: Palette;
+  light: ThemePalette;
+  dark: ThemePalette;
   /** Made or imported on this device, not one of the gallery's own. */
   saved?: true;
+  /** Made by the theme designer here, which refines it rather than starting a new one. */
+  designed?: true;
 };
+
+const glints: Alive = { effect: "none", aura: "glints" };
+const weather = (effect: Alive["effect"]): Alive => ({ effect, aura: "none" });
+/** The same in light and dark. */
+const both = (alive: Alive) => ({ light: alive, dark: alive });
+/** In dark only: pale weather on a light sky can't be seen, so it never runs there. */
+const darkOnly = (alive: Alive) => ({ dark: alive });
 
 /** The app's own theme: nothing is painted over the stylesheet. */
 export const DEFAULT_THEME_ID = "clawtrate";
@@ -18,6 +29,8 @@ export const DEFAULT_THEME_ID = "clawtrate";
 const clawtrate: Theme = {
   id: DEFAULT_THEME_ID,
   name: "Clawtrate",
+  // Sun on the harbour's water.
+  alive: both(glints),
   light: paletteFrom("light", {
     canvas: "#ffffff",
     accent: "#0a6e5c",
@@ -34,10 +47,57 @@ const clawtrate: Theme = {
   }),
 };
 
+const sundown: Theme = {
+  id: "sundown",
+  name: "Sundown",
+  scene: "cape",
+  light: paletteFrom("light", {
+    canvas: "#fff9f4",
+    sidebar: "#f6ece6",
+    accent: "#ab4626",
+    second: "#8e62b6",
+    message: "#ffbe91",
+    text: "#2e2030",
+  }),
+  dark: paletteFrom("dark", {
+    canvas: "#15141b",
+    sidebar: "#101016",
+    accent: "#ffb589",
+    second: "#ad87de",
+    message: "#ffb589",
+    text: "#f7f3f2",
+  }),
+};
+
+const downtown: Theme = {
+  id: "downtown",
+  name: "Downtown",
+  scene: "city",
+  // Rain on the neon street.
+  alive: darkOnly(weather("rain")),
+  light: paletteFrom("light", {
+    canvas: "#faf9ef",
+    sidebar: "#efefd9",
+    accent: "#3a398a",
+    second: "#ff2796",
+    message: "#fff168",
+  }),
+  dark: paletteFrom("dark", {
+    canvas: "#100f1b",
+    sidebar: "#0a0911",
+    accent: "#fff33d",
+    second: "#09ebfc",
+    message: "#fff339",
+    text: "#f3f1fc",
+  }),
+};
+
 // Five palettes ported whole (see the credits), each role as OKLCH lightness, chroma and hue.
 const iris: Theme = {
   id: "iris",
   name: "Iris",
+  // Stars over the night peaks.
+  alive: darkOnly(weather("stars")),
   light: {
     canvas: oklch(0.976531, 0.003855, 303.226),
     sidebar: oklch(0.941387, 0.014687, 300.474),
@@ -67,6 +127,8 @@ const iris: Theme = {
 const ocean: Theme = {
   id: "ocean",
   name: "Ocean",
+  // Snow on the peaks and ice.
+  alive: darkOnly(weather("snow")),
   light: {
     canvas: oklch(0.974199, 0.002856, 241.597),
     sidebar: oklch(0.939254, 0.01193, 241.729),
@@ -96,6 +158,8 @@ const ocean: Theme = {
 const grove: Theme = {
   id: "grove",
   name: "Grove",
+  // Motes drifting through the pines.
+  alive: both(weather("pollen")),
   light: {
     canvas: oklch(0.972369, 0.005497, 157.15),
     sidebar: oklch(0.936464, 0.014601, 163.554),
@@ -125,6 +189,8 @@ const grove: Theme = {
 const ember: Theme = {
   id: "ember",
   name: "Ember",
+  // Embers over the dunes.
+  alive: both(weather("embers")),
   light: {
     canvas: oklch(0.976527, 0.002685, 60.725),
     sidebar: oklch(0.942267, 0.01151, 50.785),
@@ -154,6 +220,8 @@ const ember: Theme = {
 const blossom: Theme = {
   id: "blossom",
   name: "Blossom",
+  // Petals falling from the blossoms.
+  alive: both(weather("petals")),
   light: {
     canvas: oklch(0.982446, 0.010114, 325.653),
     sidebar: oklch(0.928886, 0.031178, 322.592),
@@ -185,24 +253,62 @@ function seeded(
   name: string,
   light: [canvas: string, accent: string, second: string],
   dark: [canvas: string, accent: string, second: string],
+  alive?: Theme["alive"],
 ): Theme {
   const of = (mode: Mode, [canvas, accent, second]: [string, string, string]) =>
     paletteFrom(mode, { canvas, accent, second });
-  return { id: name.toLowerCase(), name, light: of("light", light), dark: of("dark", dark) };
+  return {
+    id: name.toLowerCase(),
+    name,
+    light: of("light", light),
+    dark: of("dark", dark),
+    ...(alive && { alive }),
+  };
 }
 
-/** The gallery, in its order. */
+/**
+ * The gallery, in its order. Each drawn scene moves the same way wherever it is used: night skies
+ * with stars, ice with snow, petals falling, an island's water with glints. Stars, snow and rain
+ * move in dark only. Sundown and Graphite stay still.
+ */
 export const THEMES: readonly Theme[] = [
   clawtrate,
+  sundown,
   iris,
   ocean,
   grove,
   ember,
+  downtown,
   blossom,
-  seeded("Moonrise", ["#f7f6ff", "#6249c9", "#e891be"], ["#11132b", "#aeb5ff", "#b85292"]),
-  seeded("Lagoon", ["#ecf9f7", "#007273", "#79a8f6"], ["#09232b", "#63efd9", "#366ee7"]),
-  seeded("Solstice", ["#fff8ec", "#a4470b", "#f6ab40"], ["#292019", "#ffca73", "#e74c3c"]),
+  seeded(
+    "Moonrise",
+    ["#f7f6ff", "#6249c9", "#e891be"],
+    ["#11132b", "#aeb5ff", "#b85292"],
+    darkOnly(weather("stars")),
+  ),
+  seeded(
+    "Lagoon",
+    ["#ecf9f7", "#007273", "#79a8f6"],
+    ["#09232b", "#63efd9", "#366ee7"],
+    both(glints),
+  ),
+  seeded(
+    "Solstice",
+    ["#fff8ec", "#a4470b", "#f6ab40"],
+    ["#292019", "#ffca73", "#e74c3c"],
+    darkOnly(weather("snow")),
+  ),
   seeded("Graphite", ["#f7f7f6", "#4c5460", "#bcbec4"], ["#111113", "#e3e5ea", "#71747e"]),
-  seeded("Orchid", ["#fff5fe", "#8e358a", "#a898e1"], ["#271625", "#ffa4d9", "#9661de"]),
-  seeded("Afterglow", ["#fff3ef", "#be3942", "#ffb161"], ["#21182a", "#ff9878", "#a95dcd"]),
+  seeded(
+    "Orchid",
+    ["#fff5fe", "#8e358a", "#a898e1"],
+    ["#271625", "#ffa4d9", "#9661de"],
+    both(weather("petals")),
+  ),
+  seeded(
+    "Afterglow",
+    ["#fff3ef", "#be3942", "#ffb161"],
+    ["#21182a", "#ff9878", "#a95dcd"],
+    both(glints),
+  ),
 ];

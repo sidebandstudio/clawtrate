@@ -6,30 +6,40 @@
   - list:
     - listitem:
       - heading "Bots" [level=2]
+      - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
       - button "Add a bot"
     - listitem:
       - list "Bot list":
         - listitem:
+          - button "Otto's chats"
           - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
         - listitem:
+          - button "Johnny's chats" [expanded]
           - button "Johnny"
+          - button "New task with Johnny"
+          - list "Johnny's tasks":
+            - listitem:
+              - button "Main"
         - listitem:
+          - button "Juniper's chats"
           - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
         - listitem:
+          - button "Marlow's chats"
           - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
         - listitem:
+          - button "Pip's chats"
           - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
         - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
     - listitem:
       - button "Show all 6 bots": All 6 bots
-    - listitem:
-      - heading "Tasks" [level=2]
-      - button "New task"
-      - list "Johnny's tasks":
-        - listitem:
-          - button "Main"
   - status
   - button "Routines"
   - button "127.0.0.1:18789, connected. Open the gateway menu."
@@ -65,7 +75,6 @@
       - button "Add a reaction to Johnny's message"
       - button "Reply in a thread to Johnny's message"
       - button "More for Johnny's message"
-    - group: Worked 1 action
     - status
   - region "Johnny's name":
     - status: Renamed to Johnny
@@ -81,22 +90,26 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
-  - button "Bot settings" [pressed]
+  - button "Back"
+  - heading "Settings" [level=2]
   - button "Close work panel"
   - button "Change Johnny's picture"
   - heading "Johnny" [level=2]:
     - button "Johnny. Rename": Johnny
   - button "Add a label to Johnny": Add a label
-  - tablist "Work":
-    - tab "Library"
-    - tab "Instructions"
-    - tab "Details"
-    - tab "Computer"
   - region "Bot settings":
-    - heading "About" [level=3]
-    - button "Instructions How it works, 4 lines · Personality, 1 line"
+    - region "Instructions":
+      - heading "Instructions" [level=3]
+      - term: What it's for
+      - definition:
+        - 'button "What it''s for: Not set yet. Change"': Not set yet
+      - button "How it works"
+      - button "Personality"
+    - region "Memory":
+      - button "Memory"
+    - region "Routines":
+      - button "Routines"
     - heading "More" [level=3]
-    - button "Memory"
     - 'button "Usage: 0 tokens this week. Open."': Usage 0 tokens this week
     - heading "Recent changes" [level=4]
     - list:

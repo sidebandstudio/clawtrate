@@ -13,6 +13,7 @@ import {
   ENGINE_CODE_WORDS as E,
   ENGINE_CONNECT_WORDS as EC,
   footWords,
+  PRIVACY_POLICY,
   PRODUCT_NAME,
   SETUP_CODE_WORDS as C,
   SLOGAN,
@@ -195,6 +196,21 @@ function Brand() {
         {SLOGAN}
       </Txt>
     </ClockRow>
+  );
+}
+
+function PrivacyLink() {
+  return (
+    <Txt
+      testID="privacy-policy"
+      size={S["text-sm"]}
+      color="accent"
+      accessibilityRole="link"
+      style={{ textAlign: "center", textDecorationLine: "underline" }}
+      onPress={() => void Linking.openURL(PRIVACY_POLICY.url).catch(() => {})}
+    >
+      {PRIVACY_POLICY.label}
+    </Txt>
   );
 }
 
@@ -468,7 +484,10 @@ export function Welcome({
           </Txt>
         </View>
       )}
-      <Foot>{`${PRODUCT_NAME} ${APP_VERSION}`}</Foot>
+      <View style={{ gap: S["space-1"] }}>
+        <PrivacyLink />
+        <Foot>{`${PRODUCT_NAME} ${APP_VERSION}`}</Foot>
+      </View>
     </Column>
   );
 }
@@ -768,12 +787,10 @@ export function SetupCodeEntry({
         accessibilityRole="header"
         weight="strong"
         size={S["text-title"]}
-        // As large as a header grows: larger, no part of an address fits on a line.
         maxFontSizeMultiplier={HEADER_FONT_SCALE_LIMIT}
         style={!scanPage && { textAlign: "center" }}
-        {...(address && { accessibilityLabel: C.connectTo(address) })}
       >
-        {address ? C.connectTo(breakableAddress(address)) : page.name === "scan" ? C.scan : C.paste}
+        {address ? C.connectTo : page.name === "scan" ? C.scan : C.paste}
       </Txt>
       {page.name === "scan" && (
         <>
@@ -835,10 +852,18 @@ export function SetupCodeEntry({
           <Txt
             testID="setup-code-address"
             accessibilityLabel={(here ? C.addressHere : C.address)(address)}
+            color="text-muted"
             style={{ textAlign: "center" }}
           >
             {(here ? C.addressHere : C.address)(breakableAddress(address))}
           </Txt>
+          <View style={{ gap: S["space-2"] }}>
+            <Txt style={{ textAlign: "center" }}>{C.destination}</Txt>
+            <Txt testID="setup-code-sharing" style={{ textAlign: "center" }}>
+              {C.sharing}
+            </Txt>
+            <PrivacyLink />
+          </View>
           <Button
             label={C.connect}
             variant="primary"

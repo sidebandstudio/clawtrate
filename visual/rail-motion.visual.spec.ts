@@ -1,21 +1,20 @@
 // The bot list's motion: a dragged row lifts, the others make room as it passes and
-// it settles into its place on the drop; a move by key glides the same; "All N bots" eases the list
-// in as it opens and closes. Only transform and opacity ever move, nothing is left mid-way when a
-// motion is interrupted, and under reduced motion nothing moves at all. With 100 bots, opening,
-// scrolling, filtering and dragging stay quick.
-import { expect, test, type Locator, type Page } from "@playwright/test";
-import { contextFor, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+// it settles into its place on the drop. Opening the bot filter leaves the rows in place.
+// Under reduced motion nothing moves. With 100 bots, opening,
+// scrolling, filtering and dragging do no more than what is in view, and render nothing again.
+import { test, type Locator, type Page } from "@playwright/test";
+import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 
 const bot = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot").and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
 const item = (page: Page, name: string) =>
   page
-    .locator(".bot-group, .pin-grid > li")
-    .filter({ has: page.getByRole("button", { name: new RegExp(`^${name}\\b`) }) });
+    .locator(".bot-group")
+    .filter({ has: page.getByRole("button", { name: new RegExp(`^${name}(,|$)`) }) });
 const listOrder = (page: Page) =>
-  page.locator(".rail-roster > .bot-group > .bot .bot-name").allTextContents();
+  page.locator(".rail-roster > .bot-group > .bot-head > .bot .bot-name").allTextContents();
 const LIST = [
   "Otto",
   "Juniper",
@@ -51,7 +50,7 @@ async function watchMotion(page: Page): Promise<void> {
         const effect = animation.effect as KeyframeEffect | null;
         const target = effect?.target;
         if (!(target instanceof Element)) return false;
-        if (target.matches("[data-drag-item], .bot-group, .rail-tasks"))
+        if (target.matches("[data-drag-item], .bot-group"))
           return effect!.pseudoElement === null || effect!.pseudoElement === "::after";
         return effect!.pseudoElement === null && target.matches("[data-drag-item] .presence");
       });
@@ -123,7 +122,7 @@ async function allStill(page: Page): Promise<void> {
               const effect = animation.effect as KeyframeEffect | null;
               const target = effect?.target;
               if (!(target instanceof Element)) return false;
-              if (target.matches("[data-drag-item], .bot-group, .rail-tasks"))
+              if (target.matches("[data-drag-item], .bot-group"))
                 return effect!.pseudoElement === null || effect!.pseudoElement === "::after";
               return effect!.pseudoElement === null && target.matches("[data-drag-item] .presence");
             })
@@ -132,7 +131,7 @@ async function allStill(page: Page): Promise<void> {
     )
     .toBe(0);
   const standing = await page
-    .locator("[data-drag-item], .rail-tasks")
+    .locator("[data-drag-item]")
     .evaluateAll(
       (rows) =>
         rows.filter(
@@ -146,13 +145,13 @@ async function allStill(page: Page): Promise<void> {
   await expect(page.locator("[data-dragged], [data-sorting]")).toHaveCount(0);
 }
 
-/** The rows' tops, one row apart: none stuck between two places. */
+/** A group includes its unfolded tasks. Each starts just after the preceding group. */
 async function evenlyPlaced(page: Page): Promise<void> {
-  const tops = await page
+  const boxes = await page
     .locator(".rail-roster > .bot-group")
-    .evaluateAll((rows) => rows.map((row) => Math.round(row.getBoundingClientRect().top)));
-  const steps = new Set(tops.slice(1).map((top, index) => top - tops[index]!));
-  expect(steps.size).toBe(1);
+    .evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect()));
+  for (const [i, box] of boxes.entries())
+    if (i) expect(box.top - boxes[i - 1]!.bottom).toBeCloseTo(2, 0);
 }
 
 async function press(page: Page, row: Locator) {
@@ -178,10 +177,138 @@ const ONLY_TRANSFORM_AND_OPACITY = (properties: string[]) =>
     true,
   );
 
+/**
+ * Every new animation of the rail held where it starts, as it is made, until `letGo`: a glide
+ * is read where it starts, however slow the runner is. `made` lists the glides that
+ * move a row (a still hold, of no length, is not one).
+ */
+async function holdAtStart(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate;
+    const made: { id: string; bot: string | undefined }[] = [];
+    Element.prototype.animate = function (frames, options) {
+      const animation = animate.call(this, frames, options);
+      const duration = Number(animation.effect!.getComputedTiming().duration);
+      if (animation.id === "rail-row-move" && duration > 0) {
+        animation.pause();
+        animation.currentTime = 0;
+        made.push({ id: animation.id, bot: (this as HTMLElement).dataset.dragId });
+      }
+      return animation;
+    };
+    Object.assign(window, {
+      made,
+      letGo: () => {
+        Element.prototype.animate = animate;
+        for (const each of document.getAnimations()) if (each.id === "rail-row-move") each.finish();
+      },
+    });
+  });
+}
+const glidesMade = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as { made: { id: string; bot?: string }[] }).made
+      .filter((each) => each.id === "rail-row-move")
+      .map((each) => each.bot),
+  );
+const letGo = (page: Page) =>
+  page.evaluate(() => (window as unknown as { letGo: () => void }).letGo());
+/** Two frames drawn: a glide waiting on the next frame has had it. */
+const twoFrames = (page: Page) =>
+  page.evaluate(async () => {
+    for (const _ of [1, 2]) await new Promise((done) => requestAnimationFrame(done));
+  });
+
+/**
+ * The gateway's answers to a change of the bots' order held until `orderWrites(page, "answer")` or
+ * `orderWrites(page, "refuse")`: the order the gateway keeps is drawn only once it answers.
+ */
+async function holdOrderWrites(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    type Bridge = { invoke(command: { type: string }): Promise<unknown> };
+    const fixture = (window as unknown as { clawtrateFixture: Bridge }).clawtrateFixture;
+    const invoke = fixture.invoke.bind(fixture);
+    const waiting: { answer: () => void; refuse: () => void }[] = [];
+    fixture.invoke = (command) =>
+      command.type === "changeSidebar"
+        ? new Promise((resolve, reject) =>
+            waiting.push({
+              answer: () => void invoke(command).then(resolve, reject),
+              refuse: () => reject(new Error("The gateway refused the change.")),
+            }),
+          )
+        : invoke(command);
+    Object.assign(window, {
+      orderWrites: {
+        count: () => waiting.length,
+        answer: () => waiting.splice(0).forEach((each) => each.answer()),
+        refuse: () => waiting.splice(0).forEach((each) => each.refuse()),
+      },
+    });
+  });
+}
+const orderWrites = (page: Page, what: "count" | "answer" | "refuse") =>
+  page.evaluate(
+    (what) =>
+      (
+        window as unknown as {
+          orderWrites: Record<"count" | "answer" | "refuse", () => number | undefined>;
+        }
+      ).orderWrites[what](),
+    what,
+  );
+/** Where each row of the list is drawn, by name, top first: what a person sees, whatever the order. */
+const drawnPlaces = (page: Page) =>
+  page.locator(".rail-roster > .bot-group").evaluateAll((rows) =>
+    Object.fromEntries(
+      rows
+        .map((row) => ({
+          name: row.querySelector(".bot .bot-name")?.textContent ?? "",
+          top: Math.round(row.getBoundingClientRect().top),
+        }))
+        .sort((a, b) => a.top - b.top)
+        .map((each) => [each.name, each.top]),
+    ),
+  );
+
+for (const size of [WIDE, SIZES.find((each) => each.phone)!]) {
+  test.describe(`closing chats at ${size.name}`, () => {
+    test.use({ ...contextFor(size, "dark"), reducedMotion: "no-preference" });
+
+    test("#3961: the last frame keeps the next bot in place before the old tasks unmount", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}`);
+      if (size.phone) await page.getByRole("button", { name: "Back to bots" }).click();
+      const chats = item(page, "Otto").locator(".bot-chats");
+      await expect(chats.getByRole("list")).toBeVisible();
+      // Pause this close so we can read its last frame before the finish event runs.
+      await chats.evaluate((box) => {
+        const animate = box.animate.bind(box);
+        box.animate = (...args) => {
+          const motion = animate(...args);
+          motion.pause();
+          return motion;
+        };
+      });
+      await bot(page, "Pip").click();
+      const last = await chats.evaluate((box) => {
+        box.getAnimations()[0]!.finish();
+        return { mounted: !!box.firstElementChild, height: box.getBoundingClientRect().height };
+      });
+      expect(last).toEqual({ mounted: true, height: 0 });
+      await expect(chats.locator(".task-list")).toHaveCount(0);
+      await expect(page.locator(".rail-roster")).toHaveScreenshot(
+        `rail-switch-bots-dark-${size.name}.png`,
+      );
+    });
+  });
+}
+
 test.describe("the bot list's motion", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("a dragged row lifts and the others glide aside on transform alone, 240 ms on the design's curve; the drop settles every row into its place with the settle curve, under 360 ms", async ({
+  test("F-624: a dragged row lifts and the others glide aside on transform alone, 240 ms on the design's curve; the drop settles every row into its place with the settle curve, under 360 ms", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
@@ -232,7 +359,7 @@ test.describe("the bot list's motion", () => {
     expect(seen.played.some((each) => each.id === "row-lift" && each.duration === 150)).toBe(true);
   });
 
-  test("a drag interrupted leaves nothing mid-way: a drag reversed puts everything back; a second drag during the settle lands both moves; Escape and a drop outside the rail put it back", async ({
+  test("F-624: a drag interrupted leaves nothing mid-way: a drag reversed puts everything back; a second drag during the settle lands both moves; Escape and a drop outside the rail put it back", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
@@ -331,7 +458,20 @@ test.describe("the bot list's motion", () => {
     ONLY_TRANSFORM_AND_OPACITY((await seenMotion(page)).properties);
   });
 
-  test("a move by key glides the rows to their places, and keys pressed again mid-glide land every move", async ({
+  test("F-624: opening chats above a held row cancels the drag", async ({ page }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await press(page, bot(page, "Marlow"));
+    const pip = (await bot(page, "Pip").boundingBox())!;
+    await page.mouse.move(pip.x + pip.width / 2, pip.y + pip.height / 2, { steps: 8 });
+    await expect.poll(() => standingAside(page)).toBeGreaterThan(0);
+    await bot(page, "Juniper").press("ArrowRight");
+    await expect(page.locator("[data-dragged]")).toHaveCount(0);
+    await page.mouse.up();
+    await allStill(page);
+    expect(await listOrder(page)).toEqual(LIST);
+  });
+
+  test("F-624: a move by key glides the rows to their places, and keys pressed again mid-glide land every move", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
@@ -358,54 +498,135 @@ test.describe("the bot list's motion", () => {
     await expect(bot(page, "Juniper")).toBeFocused();
   });
 
-  test("All bots eases the rows in on opening and the open bot's tasks back on closing, on the design's timing; pressed again mid-way, it ends shown and still", async ({
+  test("F-624: on the gateway's order, a drop and a move by key glide once the gateway answers: the rows wait where they are drawn, and a refused move glides back", async ({
     page,
   }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}`);
-    await crowd(page, 16);
-    await watchMotion(page);
-    await page.getByRole("button", { name: "Show all 16 bots" }).click();
-    await expect(page.getByRole("searchbox", { name: "Filter bots" })).toBeVisible();
+    await openFixture(page, `scene=rail-write&${OTTO_DISK}`);
+    await holdOrderWrites(page);
+    await holdAtStart(page);
+    const before = await listOrder(page);
+    const third = before[2]!;
+    const thirdId = await item(page, third).getAttribute("data-drag-id");
+    // Dropped over the first place. The list turns to the person's own order at once, but until
+    // the gateway answers nothing glides and every row stays where it was drawn.
+    const from = await press(page, bot(page, third));
+    const top = (await bot(page, before[0]!).boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, top.y + 4, { steps: 8 });
+    await expect.poll(() => standingAside(page)).toBeGreaterThan(1);
+    await page.mouse.up();
+    const dropped = await drawnPlaces(page);
+    expect(Object.keys(dropped)[0]).toBe(third);
+    expect(await orderWrites(page, "count")).toBe(1);
+    await twoFrames(page);
+    expect(await glidesMade(page)).toEqual([]);
+    expect(await drawnPlaces(page)).toEqual(dropped);
+    // Answered: the new order is drawn, and the rows glide to their places from there.
+    await orderWrites(page, "answer");
+    await expect.poll(() => listOrder(page)).toEqual(Object.keys(dropped));
+    await expect.poll(() => glidesMade(page)).toContain(thirdId);
+    expect(await drawnPlaces(page)).toEqual(dropped);
+    await letGo(page);
     await allStill(page);
-    await page.getByRole("button", { name: "Back to tasks" }).click();
-    await expect(page.locator(".rail-tasks")).toBeVisible();
-    await allStill(page);
-    const seen = await seenMotion(page);
-    ONLY_TRANSFORM_AND_OPACITY(seen.properties);
-    const reveals = seen.played.filter((each) => each.id === "rail-reveal");
-    // The rows: 205 ms on their curve, each a little after the one before; the tasks: 240 ms.
-    expect(reveals.filter((each) => each.duration === 205).length).toBeGreaterThan(3);
-    for (const each of reveals.filter((one) => one.duration === 205))
-      expect(each.easing).toBe("cubic-bezier(0.19, 0.84, 0.22, 1)");
-    expect(new Set(reveals.map((each) => each.delay)).size).toBeGreaterThan(2);
-    expect(
-      reveals.some(
-        (each) => each.duration === 240 && each.easing === "cubic-bezier(0.18, 0.83, 0.2, 1)",
-      ),
-    ).toBe(true);
+    await evenlyPlaced(page);
 
-    // Closed again while it opens, held halfway: it ends closed, every row whole, nothing moving.
-    await page.getByRole("button", { name: "Show all 16 bots" }).click();
-    const easing = await page.evaluate(() => {
-      const reveals = document.getAnimations().filter((each) => each.id === "rail-reveal");
-      for (const reveal of reveals) {
-        reveal.pause();
-        reveal.currentTime = 100;
-      }
-      return reveals.length;
-    });
-    expect(easing).toBeGreaterThan(3);
-    await page.getByRole("button", { name: "Back to tasks" }).click();
+    // By key: no glide until the answer, then the rows glide to their new places.
+    await holdAtStart(page);
+    const dropOrder = await listOrder(page);
+    const moving = dropOrder[1]!;
+    await bot(page, moving).focus();
+    const keyed = await drawnPlaces(page);
+    await page.keyboard.press("Alt+Shift+ArrowDown");
+    await expect.poll(() => orderWrites(page, "count")).toBe(1);
+    await twoFrames(page);
+    expect(await glidesMade(page)).toEqual([]);
+    expect(await listOrder(page)).toEqual(dropOrder);
+    await orderWrites(page, "answer");
+    await expect.poll(() => listOrder(page)).not.toEqual(dropOrder);
+    expect((await listOrder(page))[2]).toBe(moving);
+    await expect.poll(async () => (await glidesMade(page)).length).toBeGreaterThan(1);
+    expect(await drawnPlaces(page)).toEqual(keyed);
+    await letGo(page);
     await allStill(page);
-    await expect(page.locator(".rail-tasks")).toBeVisible();
-    await page.getByRole("button", { name: "Show all 16 bots" }).click();
-    await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Show all 16 bots" }).click();
+    await evenlyPlaced(page);
+    await expect(bot(page, moving)).toBeFocused();
+
+    // Refused: the order stays, and the row glides back from where it was let go.
+    await holdAtStart(page);
+    const now = await listOrder(page);
+    const last = now.at(-1)!;
+    const lifted = await press(page, bot(page, last));
+    const head = (await bot(page, now[0]!).boundingBox())!;
+    await page.mouse.move(lifted.x + lifted.width / 2, head.y + 4, { steps: 8 });
+    await expect.poll(() => standingAside(page)).toBeGreaterThan(1);
+    await page.mouse.up();
+    const letOff = await drawnPlaces(page);
+    await twoFrames(page);
+    expect(await glidesMade(page)).toEqual([]);
+    expect(await drawnPlaces(page)).toEqual(letOff);
+    await orderWrites(page, "refuse");
+    await expect
+      .poll(() => glidesMade(page))
+      .toContain(await item(page, last).getAttribute("data-drag-id"));
+    expect(await listOrder(page)).toEqual(now);
+    expect(await drawnPlaces(page)).toEqual(letOff);
+    await letGo(page);
     await allStill(page);
-    await expect(page.getByRole("searchbox", { name: "Filter bots" })).toBeVisible();
+    await evenlyPlaced(page);
+    expect(await listOrder(page)).toEqual(now);
   });
 
-  test("a move by key while a row is held puts the drag back: the drop moves nothing more", async ({
+  test("F-766: opening All bots and backing out keeps every visible row in place, even at the end", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=bots-16&${OTTO_DISK}`);
+    const roster = page.locator(".rail-roster");
+    const positions = () =>
+      roster.evaluate((list) => {
+        const view = list.getBoundingClientRect();
+        return [...list.querySelectorAll<HTMLElement>("[data-bot], .task")].flatMap((row) => {
+          const { top, bottom, left } = row.getBoundingClientRect();
+          return bottom > view.top && top < view.bottom
+            ? [{ id: row.dataset.bot ?? row.dataset.key, top, left }]
+            : [];
+        });
+      });
+    await watchMotion(page);
+    for (const end of [false, true]) {
+      if (end) await roster.evaluate((list) => (list.scrollTop = list.scrollHeight));
+      const before = await positions();
+      expect(before.length).toBeGreaterThan(0);
+      await page.getByRole("button", { name: "Show all 16 bots" }).click();
+      await expect(page.getByRole("searchbox", { name: "Filter bots" })).toBeFocused();
+      expect(await positions()).toEqual(before);
+      await page.getByRole("button", { name: "Back to tasks" }).click();
+      expect(await positions()).toEqual(before);
+    }
+    expect((await seenMotion(page)).most).toBe(0);
+    await page.getByRole("button", { name: "Show all 16 bots" }).click();
+    await roster.locator("button[data-bot]").last().click();
+    await expect(roster.locator('.task[aria-current="true"]')).toBeInViewport();
+  });
+
+  test("F-624: a row lifted as All bots opens follows the pointer at once", async ({ page }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await crowd(page, 16);
+    await page.getByRole("button", { name: "Show all 16 bots" }).click();
+    const row = item(page, "Juniper");
+    const box = (await row.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 12, { steps: 4 });
+    await expect(row).toHaveAttribute("data-dragged", "");
+    await expect(row).toHaveCSS("opacity", "1");
+    await expect
+      .poll(async () => Math.round((await row.boundingBox())!.y - box.y))
+      .toBeGreaterThanOrEqual(12);
+    await page.mouse.up();
+    await allStill(page);
+    await evenlyPlaced(page);
+  });
+
+  test("F-624: a move by key while a row is held puts the drag back: the drop moves nothing more", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
@@ -430,7 +651,7 @@ test.describe("the bot list's motion", () => {
     expect(await listOrder(page)).toEqual(moved);
   });
 
-  test("a drag whose row the filter takes away before the next frame drops nothing", async ({
+  test("F-624: a drag whose row the filter takes away before the next frame drops nothing", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
@@ -458,7 +679,7 @@ test.describe("the bot list's motion", () => {
     );
   });
 
-  test.describe("under reduced motion", () => {
+  test.describe("F-624 F-766: under reduced motion", () => {
     test.use({ reducedMotion: "reduce" });
 
     test("under reduced motion nothing moves: the others stand aside at once, the drop and a key's move land at once, All bots opens and closes at once", async ({
@@ -495,16 +716,27 @@ test.describe("the bot list's motion", () => {
       await crowd(page, 16);
       await page.getByRole("button", { name: "Show all 16 bots" }).click();
       await page.getByRole("button", { name: "Back to tasks" }).click();
-      await expect(page.locator(".rail-tasks")).toBeVisible();
+      await expect(page.locator(".task-list")).toBeVisible();
       await allStill(page);
       await evenlyPlaced(page);
       const seen = await seenMotion(page);
       expect(seen.most).toBe(0);
       expect(seen.properties).toEqual([]);
     });
+  });
+
+  test.describe("F-624 F-766: with the system's motion on", () => {
+    test.use({ reducedMotion: "no-preference" });
 
     test("the app's own Reduce motion setting holds it as still", async ({ page }) => {
       await openFixture(page, `scene=main&${OTTO_DISK}&motion=reduce`);
+      // The system asks for nothing; the app's own setting is applied before anything moves.
+      expect(
+        await page.evaluate(() => ({
+          system: matchMedia("(prefers-reduced-motion: reduce)").matches,
+          app: document.documentElement.dataset.motion,
+        })),
+      ).toEqual({ system: false, app: "reduce" });
       await watchMotion(page);
       await bot(page, "Otto").focus();
       await page.keyboard.press("Alt+Shift+ArrowDown");
@@ -558,7 +790,7 @@ async function crowd(page: Page, total: number): Promise<number> {
 test.describe("a hundred bots", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("with 100 bots, opening every bot, scrolling, filtering and dragging stay quick", async ({
+  test("F-766: with 100 bots, scrolling and dragging render no row again, filtering keeps the rows it shows, and only pictures in view move", async ({
     page,
   }) => {
     // The page's own clock: frames are measured as the browser draws them.
@@ -605,13 +837,40 @@ test.describe("a hundred bots", () => {
         set.call(field, value);
         field.dispatchEvent(new Event("input", { bubbles: true }));
       };
+      // A row the filter keeps is the same row, not drawn anew, through the filter and its clearing;
+      // a row it leaves out (Otto, there before) goes.
+      const row = (id: string) => roster.querySelector(`[data-bot="${id}"]`);
+      const kept = row("crowd-1");
+      const otto = row("otto");
+      const all = roster.querySelectorAll(".bot-group").length;
       const filter = await painted(() => type("helper 0"));
+      const filtering = { kept: row("crowd-1") === kept, left: row("otto") === null };
       const clear = await painted(() => type(""));
+      // Cleared, the whole list is back: every row, the one left out included.
+      const clearing = {
+        kept: row("crowd-1") === kept,
+        back: row("otto") !== null,
+        rows: roster.querySelectorAll(".bot-group").length === all,
+      };
       const close = await painted(() =>
         document.querySelector<HTMLButtonElement>(".rail-all-back")!.click(),
       );
-      return { open, scroll, filter, clear, close };
+      const times = { open, scroll: scroll.p95, filter, clear, close };
+      return {
+        times,
+        all,
+        redrawn: scroll.redrawn,
+        filtering,
+        clearing,
+        otto: otto !== null,
+      };
     });
+    expect(measured.all).toBeGreaterThanOrEqual(100);
+    // Scrolling draws no row again; filtering, and clearing it, keep the rows they show.
+    expect(measured.redrawn).toBe(0);
+    expect(measured.otto).toBe(true);
+    expect(measured.filtering).toEqual({ kept: true, left: true });
+    expect(measured.clearing).toEqual({ kept: true, back: true, rows: true });
     // A drag down the open list, scrolling it from its foot, frame by frame.
     await page.getByRole("button", { name: "Show all 100 bots" }).click();
     const roster = page.locator(".rail-roster");
@@ -645,6 +904,32 @@ test.describe("a hundred bots", () => {
     });
     await page.mouse.move(first.x + first.width / 2, view.y + view.height - 4, { steps: 30 });
     await expect.poll(() => roster.evaluate((element) => element.scrollTop)).toBeGreaterThan(400);
+    // Far down the list: only the pictures in its view are marked to move, and no other moves.
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const pictures = [...document.querySelectorAll(".rail-roster .presence")];
+          const view = document.querySelector(".rail-roster")!.getBoundingClientRect();
+          const shown = (node: Element) => {
+            const at = node.getBoundingClientRect();
+            return at.bottom > view.top && at.top < view.bottom;
+          };
+          return {
+            marked: pictures.filter((node) => node.hasAttribute("data-onscreen")).length,
+            markedOutOfView: pictures.filter(
+              (node) => node.hasAttribute("data-onscreen") && !shown(node),
+            ).length,
+            movingOutOfView: pictures.filter(
+              (node) =>
+                !node.hasAttribute("data-onscreen") &&
+                node
+                  .getAnimations({ subtree: true })
+                  .some((each) => each instanceof CSSAnimation && each.playState === "running"),
+            ).length,
+          };
+        }),
+      )
+      .toEqual({ marked: expect.any(Number), markedOutOfView: 0, movingOutOfView: 0 });
     const drag = await page.evaluate(() => {
       const gaps = (window as unknown as { dragGaps: number[] }).dragGaps
         .slice(1)
@@ -658,25 +943,14 @@ test.describe("a hundred bots", () => {
     });
     await page.mouse.up();
     await allStill(page);
+    // Times, for a person to read: they are the runner's speed, so nothing below holds them.
     test.info().annotations.push({
       type: "measured",
-      description: JSON.stringify({ draw, ...measured, drag }),
+      description: JSON.stringify({ draw, ...measured.times, drag }),
     });
-    // What holds at any speed: scrolling draws no row again, and a drag renders nothing between
-    // its lift and its drop, however many frames it runs (the old drag rendered the rail on every
-    // change of its landing line).
-    expect(measured.scroll.redrawn).toBe(0);
-    expect(drag.frames).toBeGreaterThan(10);
+    // A drag renders nothing between its lift and its drop, however many frames it runs (the old
+    // drag rendered the rail on every change of its landing line).
     expect(drag.changes).toBe(0);
-    // And times: strict here; four times as long on CI, whose Linux runners draw in software on
-    // shared cores (a 100 ms frame has been seen there while scrolling). A frame of 200 ms, or an
-    // open of 1.6 s, still fails there.
-    const slower = process.env.CI ? 4 : 1;
-    expect(measured.open).toBeLessThan(400 * slower);
-    expect(measured.filter).toBeLessThan(300 * slower);
-    expect(measured.close).toBeLessThan(400 * slower);
-    expect(measured.scroll.p95).toBeLessThan(50 * slower);
-    expect(drag.p95).toBeLessThan(50 * slower);
     // The row was let go far down the list: the move landed there.
     const order = await page.locator(".rail-roster > .bot-group .bot-name").allTextContents();
     expect(order.indexOf("Juniper")).toBeGreaterThan(10);

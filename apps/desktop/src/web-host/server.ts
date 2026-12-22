@@ -1,39 +1,36 @@
-// The web host: serves the renderer to a browser and bridges it to a core client
-// running in this Node process. The browser never holds the device key, the
-// gateway token or the gateway socket; it only receives state and sends commands.
+// The web host: serves the renderer to a browser and bridges it to the engine's client
+// running in this Node process. The browser never holds the owner's secret or the
+// engine's socket; it only receives state and sends commands.
 
 import {
-  ACCESS_REFUSED_CLOSE_CODE,
   AttachmentTooLargeError,
   batchSnapshots,
+  BRIDGE_PATCHES_PARAM,
   type HostInfo,
   type AttachmentReservation,
   MAX_BRIDGE_FRAME_BYTES,
+  bridgeFrameLimit,
+  MAX_IMAGE_FRAME_BYTES,
   MAX_VIEWER_PENDING_COMMANDS,
   type ClawtrateState,
-  createBridgeSession,
+  diffState,
   parseBridgeCommand,
   refusalFields,
   type BridgeServerMessage,
 } from "@clawtrate/core";
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { EngineHostRuntime, HostRuntime } from "../host/runtime.ts";
-import {
-  createAttemptLimit,
-  hostNames,
-  MAX_AUTH_BODY_BYTES,
-  type PrivateAccess,
-  safeEqual,
-  SESSION_MAX_AGE_S,
-  signSession,
-  verifySession,
-} from "./access.ts";
+import type { EngineHostRuntime } from "../host/runtime.ts";
+
+function safeEqual(a: string, b: string): boolean {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
 
 /** Why this host refuses the commands of Connect a phone (F-506). */
 export const NO_PHONE_CODES_HERE = "Connecting a phone is done in the desktop app.";
@@ -101,16 +98,20 @@ export function createSnapshotGate(max = MAX_SNAPSHOTS_IN_FLIGHT): SnapshotGate 
  * held once a newer one exists. A socket that does not accept its snapshot
  * within `SNAPSHOT_DRAIN_TIMEOUT_MS` is dropped, with what it left buffered. A command result is at most
  * `MAX_RESULT_CHARS`, and a socket left with more than `MAX_UNACCEPTED_RESULTS`
- * of them unaccepted is dropped.
+ * of them unaccepted is dropped. Only a viewer that asked for them (`patches`)
+ * gets an update as a patch against the last state written to it; any other
+ * gets the whole state, as a viewer from before patches expects.
  */
 export function createViewerChannel(
   ws: ViewerSocket,
   gate: SnapshotGate = createSnapshotGate(),
   view: (state: ClawtrateState) => ClawtrateState = (state) => state,
   drainTimeoutMs = SNAPSHOT_DRAIN_TIMEOUT_MS,
+  patches = false,
 ) {
   const self = {};
   let latest: { state: ClawtrateState; hello: HostInfo | null } | null = null;
+  let lastSent: ClawtrateState | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let writtenAt = 0;
   let stopped = false;
@@ -167,13 +168,21 @@ export function createViewerChannel(
     }
     const { state, hello } = latest;
     latest = null;
+    const projected = view(state);
+    let message: BridgeServerMessage;
+    if (hello) {
+      message = { type: "hello", info: hello, state: projected };
+    } else if (patches && lastSent !== null) {
+      const patch = diffState(lastSent, projected);
+      if (patch === null) return;
+      message = { type: "patch", patch };
+    } else {
+      message = { type: "state", state: projected };
+    }
+    if (patches) lastSent = projected;
     gate.holders.add(self);
     writtenAt = Date.now();
-    write(
-      hello
-        ? { type: "hello", info: hello, state: view(state) }
-        : { type: "state", state: view(state) },
-    );
+    write(message);
     schedule();
   };
   return {
@@ -198,6 +207,7 @@ export function createViewerChannel(
       if (timer) clearTimeout(timer);
       timer = null;
       latest = null;
+      lastSent = null;
       gate.holders.delete(self);
     },
   };
@@ -264,15 +274,10 @@ export function readCookie(req: IncomingMessage, name: string): string | null {
   return null;
 }
 
-/**
- * Same-origin check for the bridge socket, so another site cannot drive the
- * host. A private host's `--public-origin` is its own too: the HTTPS proxy in
- * front of it may pass on its own `Host`.
- */
-function sameOrigin(req: IncomingMessage, publicOrigin: string | null): boolean {
+/** Same-origin check for the bridge socket, so another site cannot drive the host. */
+function sameOrigin(req: IncomingMessage): boolean {
   const origin = req.headers.origin;
   if (!origin) return true; // Non-browser clients send no Origin; they still need the token.
-  if (origin === publicOrigin) return true;
   try {
     return new URL(origin).host === req.headers.host;
   } catch {
@@ -281,21 +286,15 @@ function sameOrigin(req: IncomingMessage, publicOrigin: string | null): boolean 
 }
 
 /**
- * The origin policy for uploads, sign-in and sign-out, stricter than the
- * bridge's. A browser sends `Origin` with every POST, so one without it is
- * refused, and the origin must be exactly this plain-HTTP listener's own (same
- * scheme, host and port) or a private host's `--public-origin`. The host
- * terminates no TLS, so any other `https` origin is not its own.
+ * The origin policy for uploads, stricter than the bridge's. A browser sends
+ * `Origin` with every POST, so one without it is refused, and the origin must
+ * be exactly this plain-HTTP listener's own (same scheme, host and port). The
+ * host terminates no TLS, so any `https` origin is not its own.
  */
-export function uploadOriginAllowed(
-  req: IncomingMessage,
-  publicOrigin: string | null = null,
-): boolean {
+export function uploadOriginAllowed(req: IncomingMessage): boolean {
   const origin = req.headers.origin;
   const host = req.headers.host;
-  if (!origin) return false;
-  if (origin === publicOrigin) return true;
-  if (!host) return false;
+  if (!origin || !host) return false;
   try {
     const url = new URL(origin);
     return url.protocol === "http:" && url.host === host && url.origin === origin;
@@ -304,44 +303,13 @@ export function uploadOriginAllowed(
   }
 }
 
-const SIGN_IN_HEADERS = {
-  ...SECURITY_HEADERS,
-  "content-type": "text/html; charset=utf-8",
-  "cache-control": "no-store",
-  // The form's POST must carry its Origin; `no-referrer` would send `Origin: null`.
-  "referrer-policy": "same-origin",
-  "content-security-policy":
-    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-};
-
-function signInPage(problem: string | null): string {
-  return (
-    `<!doctype html><html lang="en"><meta charset="utf-8">` +
-    `<meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in · Clawtrate</title>` +
-    `<style>body{font:15px/1.4 system-ui,sans-serif;background:#0b0e14;color:#e6ebe9;display:grid;place-items:center;min-height:100vh;margin:0;padding:0 16px;box-sizing:border-box}` +
-    `form{width:100%;max-width:360px;display:grid;gap:12px}h1{font-size:20px;margin:0}p{margin:0;color:#a9b3b0}` +
-    `input,button{font:inherit;border-radius:8px;padding:10px 12px;border:1px solid #2a313b}` +
-    `input{background:#151a22;color:inherit}button{background:#e6ebe9;color:#0b0e14;cursor:pointer}` +
-    `.problem{color:#f2a49b}</style>` +
-    `<form method="post" action="/auth"><h1>Sign in</h1>` +
-    `<p>Enter this host's access secret. It was printed when the host first started in private mode.</p>` +
-    (problem ? `<p class="problem" role="alert">${problem}</p>` : "") +
-    `<label for="secret">Access secret</label>` +
-    `<input id="secret" name="secret" type="password" autocomplete="current-password" required autofocus>` +
-    `<button type="submit">Sign in</button></form></html>`
-  );
-}
-
 export type WebHostOptions = {
-  runtime: HostRuntime | EngineHostRuntime;
+  runtime: Pick<EngineHostRuntime, "client" | "info" | "policy" | "session">;
   staticDir: string;
   host: string;
   port: number;
-  /**
-   * The startup token, private mode's secret, or null, which disables the
-   * access check (only allowed against the development gateway).
-   */
-  accessToken: string | PrivateAccess | null;
+  /** The startup token: its link admits a browser, which then holds it in a cookie. */
+  accessToken: string;
   /** `UPLOAD_DEADLINE_MS` unless a test shortens it. */
   uploadDeadlineMs?: number;
   /** `SNAPSHOT_DRAIN_TIMEOUT_MS` unless a test shortens it. */
@@ -353,108 +321,17 @@ export function startWebHost(options: WebHostOptions) {
   const uploadDeadlineMs = options.uploadDeadlineMs ?? UPLOAD_DEADLINE_MS;
   const staticRoot = resolve(options.staticDir);
 
-  const privateAccess = typeof accessToken === "object" ? accessToken : null;
-  const publicOrigin = privateAccess?.publicOrigin ?? null;
-  const attempts = createAttemptLimit();
-  const secure = publicOrigin ? "; Secure" : "";
-  // Set once listening: a closed listener has no address, and a sign-in may still be answered then.
-  let cookieName = ACCESS_COOKIE;
-  let ownOrigins: string[] = [];
-  /**
-   * A private host answers only to its own names: a page that rebinds its own name to this
-   * address sends that name as `Host`, and the origin checks would take it as same-origin.
-   * `localhost` is resolved by the browser itself, so no page can rebind it.
-   */
-  const hostAllowed = (req: IncomingMessage): boolean =>
-    !privateAccess || ownOrigins.some((origin) => hostNames(req.headers.host, origin));
-
-  /** Until when the request's cookie admits it, in milliseconds, or null when it admits nothing. */
-  const admittedUntil = (req: IncomingMessage): number | null => {
-    if (accessToken === null) return Infinity;
-    const fromCookie = readCookie(req, cookieName);
-    if (!fromCookie) return null;
-    if (typeof accessToken !== "string") return verifySession(accessToken.secret, fromCookie);
-    return safeEqual(fromCookie, accessToken) ? Infinity : null;
+  const cookieValid = (req: IncomingMessage): boolean => {
+    const fromCookie = readCookie(req, ACCESS_COOKIE);
+    return fromCookie !== null && safeEqual(fromCookie, accessToken);
   };
-  const cookieValid = (req: IncomingMessage) => admittedUntil(req) !== null;
-
-  // A private host takes no token in the URL: its bare address is the bookmark.
   const tokenInUrl = (url: URL): boolean => {
-    if (typeof accessToken !== "string") return false;
     const fromQuery = url.searchParams.get("token");
     return fromQuery !== null && safeEqual(fromQuery, accessToken);
   };
   // The token in the URL is looked at first, so the startup link always redirects to the clean URL.
   const authorized = (req: IncomingMessage, url: URL): "ok" | "redirect" | "denied" =>
     tokenInUrl(url) ? "redirect" : cookieValid(req) ? "ok" : "denied";
-
-  const signIn = async (req: IncomingMessage, res: ServerResponse, secret: string) => {
-    const answer = (status: number, problem: string, extra: Record<string, string> = {}) => {
-      res.writeHead(status, { ...SIGN_IN_HEADERS, connection: "close", ...extra });
-      res.end(signInPage(problem));
-      req.resume();
-    };
-    if (req.method !== "POST") return answer(405, "Sign in with the form.", { allow: "POST" });
-    if (!uploadOriginAllowed(req, publicOrigin))
-      return answer(403, "Sign in from this host's own page.");
-    // Counted before the body is read, so attempts in flight count too.
-    if (!attempts.allow()) {
-      return answer(429, "Too many attempts. Wait a minute, then try again.", {
-        "retry-after": "60",
-      });
-    }
-    const declared = Number(req.headers["content-length"]);
-    if (!Number.isSafeInteger(declared) || declared > MAX_AUTH_BODY_BYTES) {
-      return answer(413, "That was not a sign-in form.");
-    }
-    const chunks: Buffer[] = [];
-    let received = 0;
-    const complete = await new Promise<boolean>((resolveRead) => {
-      req.on("data", (chunk: Buffer) => {
-        received += chunk.length;
-        if (received > declared) {
-          req.destroy();
-          resolveRead(false);
-          return;
-        }
-        chunks.push(chunk);
-      });
-      req.on("end", () => resolveRead(received === declared));
-      req.on("close", () => resolveRead(false));
-      req.on("error", () => resolveRead(false));
-    });
-    if (!complete) {
-      if (!res.headersSent && !req.destroyed) answer(400, "That was not a sign-in form.");
-      return;
-    }
-    const given = new URLSearchParams(Buffer.concat(chunks).toString("utf8")).get("secret")?.trim();
-    if (!given || !safeEqual(given, secret)) return answer(401, "That secret is not right.");
-    res.writeHead(303, {
-      ...SECURITY_HEADERS,
-      "cache-control": "no-store",
-      "set-cookie": `${cookieName}=${signSession(secret)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MAX_AGE_S}${secure}`,
-      location: "/",
-    });
-    res.end();
-  };
-
-  const signOut = (req: IncomingMessage, res: ServerResponse) => {
-    req.resume();
-    if (req.method !== "POST") {
-      res.writeHead(405, { ...SECURITY_HEADERS, allow: "POST" }).end();
-      return;
-    }
-    if (!uploadOriginAllowed(req, publicOrigin)) {
-      res.writeHead(403, SECURITY_HEADERS).end();
-      return;
-    }
-    res.writeHead(204, {
-      ...SECURITY_HEADERS,
-      "cache-control": "no-store",
-      "set-cookie": `${cookieName}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}`,
-    });
-    res.end();
-  };
 
   const serveStatic = async (res: ServerResponse, pathname: string) => {
     const relative = normalize(decodeURIComponent(pathname)).replace(/^([/\\])+/, "");
@@ -480,11 +357,6 @@ export function startWebHost(options: WebHostOptions) {
 
   const server = createServer((req, res) => {
     void (async () => {
-      if (!hostAllowed(req)) {
-        res.writeHead(421, { ...SECURITY_HEADERS, connection: "close" }).end();
-        req.resume();
-        return;
-      }
       const url = new URL(req.url ?? "/", "http://placeholder");
       if (url.pathname === "/healthz") {
         res.writeHead(200, { ...SECURITY_HEADERS, "content-type": "text/plain" }).end("ok");
@@ -492,27 +364,10 @@ export function startWebHost(options: WebHostOptions) {
       }
       if (url.pathname === ATTACHMENTS_PATH) {
         // Only the cookie admits an upload; the access link's token only establishes the cookie.
-        await receiveAttachment(
-          req,
-          res,
-          url,
-          cookieValid(req) && uploadOriginAllowed(req, publicOrigin),
-        );
-        return;
-      }
-      if (privateAccess && url.pathname === "/auth") {
-        await signIn(req, res, privateAccess.secret);
-        return;
-      }
-      if (privateAccess && url.pathname === "/logout") {
-        signOut(req, res);
+        await receiveAttachment(req, res, url, cookieValid(req) && uploadOriginAllowed(req));
         return;
       }
       const access = authorized(req, url);
-      if (access === "denied" && privateAccess) {
-        res.writeHead(401, SIGN_IN_HEADERS).end(signInPage(null));
-        return;
-      }
       if (access === "denied") {
         res.writeHead(401, { ...SECURITY_HEADERS, "content-type": "text/html; charset=utf-8" });
         res.end(
@@ -526,7 +381,7 @@ export function startWebHost(options: WebHostOptions) {
         url.searchParams.delete("token");
         res.writeHead(302, {
           ...SECURITY_HEADERS,
-          "set-cookie": `${ACCESS_COOKIE}=${encodeURIComponent(accessToken as string)}; HttpOnly; SameSite=Strict; Path=/`,
+          "set-cookie": `${ACCESS_COOKIE}=${encodeURIComponent(accessToken)}; HttpOnly; SameSite=Strict; Path=/`,
           location: `${url.pathname}${url.search}`,
         });
         res.end();
@@ -639,13 +494,10 @@ export function startWebHost(options: WebHostOptions) {
     }
   };
 
-  const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_BRIDGE_FRAME_BYTES });
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_IMAGE_FRAME_BYTES });
   const gate = createSnapshotGate();
 
-  const refuseUpgrade = (
-    socket: Duplex,
-    status: "400 Bad Request" | "401 Unauthorized" | "421 Misdirected Request",
-  ) => {
+  const refuseUpgrade = (socket: Duplex, status: "400 Bad Request" | "401 Unauthorized") => {
     socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
   };
 
@@ -653,28 +505,22 @@ export function startWebHost(options: WebHostOptions) {
     socket.on("error", () => socket.destroy());
     // Everything about an unauthenticated upgrade is untrusted input: any
     // parsing failure is answered and the socket closed, never thrown.
-    if (!hostAllowed(req)) {
-      refuseUpgrade(socket, "421 Misdirected Request");
-      return;
-    }
-    // The cookie is read once: a session that expires during the upgrade admits nothing, and
-    // only the startup token's link admits without a cookie, never expiring.
-    let until: number | null = null;
+    let admitted = false;
+    let patches = false;
     try {
       const url = new URL(req.url ?? "/", "http://placeholder");
-      // A private host takes a page without a session only to close it with 4401, so the page
-      // reloads to sign in: a browser reports a refused upgrade as 1006 and would retry for ever.
-      if (url.pathname === "/bridge" && sameOrigin(req, publicOrigin))
-        until = admittedUntil(req) ?? (tokenInUrl(url) ? Infinity : privateAccess ? 0 : null);
+      patches = url.searchParams.get(BRIDGE_PATCHES_PARAM) === "1";
+      admitted =
+        url.pathname === "/bridge" && sameOrigin(req) && (cookieValid(req) || tokenInUrl(url));
     } catch {
       refuseUpgrade(socket, "400 Bad Request");
       return;
     }
-    if (until === null) {
+    if (!admitted) {
       refuseUpgrade(socket, "401 Unauthorized");
       return;
     }
-    sockets.handleUpgrade(req, socket, head, (ws) => sockets.emit("connection", ws, until));
+    sockets.handleUpgrade(req, socket, head, (ws) => sockets.emit("connection", ws, patches));
   });
 
   /** The sockets admitted as viewers: one accepted only to be closed takes no viewer's place. */
@@ -685,12 +531,7 @@ export function startWebHost(options: WebHostOptions) {
     ws.close(code, reason);
   };
 
-  sockets.on("connection", (ws: WebSocket, until: number) => {
-    // A session that ended, or expired since it was checked, gets nothing of the host's state.
-    if (Date.now() >= until) {
-      turnAway(ws, ACCESS_REFUSED_CLOSE_CODE, "session expired");
-      return;
-    }
+  sockets.on("connection", (ws: WebSocket, patches: boolean) => {
     if (viewers >= MAX_WEB_VIEWERS) {
       turnAway(ws, 1013, "too many viewers");
       return;
@@ -700,28 +541,19 @@ export function startWebHost(options: WebHostOptions) {
     // Each tab is its own viewer: its open transcripts are released when it goes away.
     // A whole value this channel cannot carry is not given, so it is never recorded as read.
     const policy = { ...runtime.policy, maxResultChars: MAX_RESULT_CHARS - RESULT_ENVELOPE_CHARS };
-    const session =
-      "session" in runtime ? runtime.session(policy) : createBridgeSession(runtime.client, policy);
+    const session = runtime.session(policy);
     // Its snapshots carry only the tasks it has open; they go out through the host's snapshot gate.
     const channel = createViewerChannel(
       ws,
       gate,
       (state) => viewerState(state, session.openTasks(), session.computerViewer()),
       options.snapshotDrainTimeoutMs ?? SNAPSHOT_DRAIN_TIMEOUT_MS,
+      patches,
     );
     channel.sendHello(runtime.info, runtime.client.state);
-    const stop = batchSnapshots(runtime.client.store.subscribe, (state) => {
-      if (Date.now() < until) channel.sendState(state);
-    });
-    // A private session admits its socket only until the session expires.
-    let expiry: ReturnType<typeof setTimeout> | undefined;
-    const watchExpiry = () => {
-      const left = until - Date.now();
-      if (left <= 0) return ws.close(ACCESS_REFUSED_CLOSE_CODE, "session expired");
-      // setTimeout fires at once past 2^31 - 1 ms, which is shorter than a session.
-      expiry = setTimeout(watchExpiry, Math.min(left, 2 ** 31 - 1));
-    };
-    if (Number.isFinite(until)) watchExpiry();
+    const stop = batchSnapshots(runtime.client.store.subscribe, (state) =>
+      channel.sendState(state),
+    );
     let ended = false;
     /**
      * Release everything this viewer held. Each step runs even if another
@@ -731,7 +563,6 @@ export function startWebHost(options: WebHostOptions) {
     const end = () => {
       if (ended) return;
       ended = true;
-      clearTimeout(expiry);
       for (const [name, step] of [
         ["snapshots", stop],
         ["channel", () => channel.stop()],
@@ -745,11 +576,10 @@ export function startWebHost(options: WebHostOptions) {
       }
     };
     ws.on("message", (data) => {
-      // Between the deadline and the socket's close, a command is not run.
-      if (Date.now() >= until) return;
       let id = "";
+      const text = String(data);
       try {
-        const message = JSON.parse(String(data)) as {
+        const message = JSON.parse(text) as {
           type?: unknown;
           id?: unknown;
           command?: unknown;
@@ -763,6 +593,8 @@ export function startWebHost(options: WebHostOptions) {
         }
         id = message.id;
         const command = parseBridgeCommand(message.command);
+        if (Buffer.byteLength(text) > bridgeFrameLimit(command))
+          throw new Error("command too large");
         // Connect a phone (F-506) needs the desktop's own dialog: a browser neither makes a code
         // nor follows one nor removes the device it let in.
         if (
@@ -806,6 +638,10 @@ export function startWebHost(options: WebHostOptions) {
             }),
         );
       } catch (error) {
+        if (Buffer.byteLength(text) > MAX_BRIDGE_FRAME_BYTES) {
+          ws.close(1009);
+          return;
+        }
         channel.send({
           type: "result",
           id,
@@ -825,17 +661,6 @@ export function startWebHost(options: WebHostOptions) {
     ws.on("close", end);
   });
 
-  server.once("listening", () => {
-    const port = (server.address() as AddressInfo).port;
-    const own = options.host.includes(":") ? `[${options.host}]` : options.host;
-    ownOrigins = [`http://${own}:${port}`, `http://localhost:${port}`];
-    if (publicOrigin) ownOrigins.push(publicOrigin);
-    // Browsers scope a cookie by host name, not port, so two hosts on one loopback address would
-    // replace each other's. The name carries the port the browser sees: a public origin's stays
-    // the same when the port behind it changes.
-    const seen = publicOrigin ? new URL(publicOrigin).port || "443" : port;
-    if (privateAccess) cookieName = `${ACCESS_COOKIE}_${seen}`;
-  });
   /**
    * The connections nothing has been asked on yet: a browser's spares among them. This host serves
    * no TLS itself: with TLS, `connection` would give the raw socket and `req.socket` the TLS one.

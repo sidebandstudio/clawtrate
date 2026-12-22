@@ -1,7 +1,8 @@
 // A screenshot a bot hands over, read at detail size (F-117): it opens in the large view fitted
 // to the window, zooms in on its small text, and zooms in the Work pane's body too. Dark, at
 // 1440 and phone width. The scene is `artifact-picture` (apps/desktop/src/fixture/bot-files.ts),
-// its screenshot made up and drawn in the fixture (bot-screenshot.ts).
+// its screenshot made up and drawn in the fixture (bot-screenshot.ts). A picture handed over as a
+// file is a gateway's (`gateway=on`): the engine draws one in the conversation.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
@@ -10,7 +11,7 @@ const PHONE = SIZES.find((size) => size.phone)!;
 const NAME = "cache-report.png";
 
 const open = (page: Page) =>
-  openFixture(page, `scene=artifact-picture&${OTTO_DISK}&panel=closed`, "dark");
+  openFixture(page, `gateway=on&scene=artifact-picture&${OTTO_DISK}&panel=closed`, "dark");
 const reader = (page: Page) => page.getByTestId("artifact-reader");
 const body = (page: Page) => reader(page).getByRole("group", { name: NAME, exact: true });
 const viewer = (page: Page) => page.getByTestId("picture-viewer");

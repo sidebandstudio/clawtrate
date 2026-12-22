@@ -12,25 +12,38 @@ export type Theme = { scheme: "light" | "dark"; c: Palette };
 export type BubbleChoice = "accent" | "neutral";
 
 const BUBBLES_KEY = "clawtrate.bubbles";
+const RECENT_KEY = "clawtrate.homeRecent";
 
-export type BubblePreference = {
+/** How this phone shows the app, kept on the phone, never sent to the engine. */
+export type Appearance = {
   bubbles: BubbleChoice;
   chooseBubbles: (choice: BubbleChoice) => void;
+  /** Whether Home lists Recent: off until turned on. */
+  recent: boolean;
+  chooseRecent: (on: boolean) => void;
 };
 
-export function useBubbleChoice(store: ReadsStore): BubblePreference {
-  const [bubbles, setBubbles] = useState<BubbleChoice>(() => {
+export function useAppearance(store: ReadsStore): Appearance {
+  const read = <T>(get: () => T, fallback: T) => {
     try {
-      return store.get(BUBBLES_KEY) === "neutral" ? "neutral" : "accent";
+      return get();
     } catch {
-      return "accent";
+      return fallback;
     }
-  });
+  };
+  const [bubbles, setBubbles] = useState<BubbleChoice>(() =>
+    read(() => (store.get(BUBBLES_KEY) === "neutral" ? "neutral" : "accent"), "accent"),
+  );
+  const [recent, setRecent] = useState(() => read(() => store.get(RECENT_KEY) === "on", false));
   function chooseBubbles(choice: BubbleChoice) {
     store.set(BUBBLES_KEY, choice);
     setBubbles(choice);
   }
-  return { bubbles, chooseBubbles };
+  function chooseRecent(on: boolean) {
+    store.set(RECENT_KEY, on ? "on" : "off");
+    setRecent(on);
+  }
+  return { bubbles, chooseBubbles, recent, chooseRecent };
 }
 
 export function themeFor(

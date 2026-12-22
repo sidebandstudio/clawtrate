@@ -1,0 +1,271 @@
+// What waits on the person, as the shell carries it without opening a task (`asking`), and the
+// runs counted by bot, routine and source (`work.counts`), from the record alone.
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it, vi } from "vitest";
+import {
+  ASKING_CALL_MAX_CHARS,
+  ASKING_MAX_PATHS,
+  ASKING_PROMPT_MAX_CHARS,
+  type EngineRecord,
+  type ShellTask,
+  type WorkCounts,
+} from "../src/index.ts";
+import { answerForKinds, listsByKind } from "../src/kinds-view.ts";
+import { shellTasks } from "../src/tasks/state.ts";
+import { commandScope, readScope } from "../src/wire/scopes.ts";
+import { recordPath, taskIdOf, testRecord } from "./helpers.ts";
+
+let commands = 0;
+const run = (record: EngineRecord, kind: string, payload: Record<string, unknown>, at = 1000) =>
+  record.commit({ id: `cmd-${++commands}`, kind, payload, at });
+
+const newTask = (record: EngineRecord, botId = "bot-1") =>
+  taskIdOf(run(record, "task.create", { botId }));
+
+/** A message sent into the task, and its turn begun: a run, started at `at`. */
+function started(record: EngineRecord, taskId: string, at = 2000): string {
+  const turnId = String(
+    run(record, "message.send", { taskId, text: "Go" }, at).events[0]?.payload.startsTurn,
+  );
+  run(record, "turn.begin", { turnId, canSteer: false }, at);
+  return turnId;
+}
+
+const request = (
+  record: EngineRecord,
+  turnId: string,
+  requestId: string,
+  kind: "question" | "approval",
+  prompt: string,
+  action?: Record<string, unknown>,
+) =>
+  run(record, "turn.request", {
+    turnId,
+    requestId,
+    kind,
+    prompt,
+    options: [{ id: "yes", label: "Yes" }],
+    status: "open",
+    ...(action && { action }),
+  });
+
+const listed = (record: EngineRecord, taskId: string): ShellTask | undefined =>
+  record.shell().tasks.find((task) => task.id === taskId);
+
+const read = (record: EngineRecord, kind: string, payload: Record<string, unknown>) =>
+  record.readers()[kind]?.(payload);
+
+describe("asking", () => {
+  it("#3783: the task list looks up open requests without scanning past answers", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = newTask(record);
+    request(record, started(record, taskId), "ask", "question", "Which bed?");
+    const db = new DatabaseSync(path);
+    const prepare = vi.spyOn(db, "prepare");
+    try {
+      expect(shellTasks(db).find((row) => row.id === taskId)?.asking?.requestId).toBe("ask");
+      const query = prepare.mock.calls.find(([sql]) => /\brequests\b/.test(sql))?.[0];
+      expect(query).toBeDefined();
+      const plan = db.prepare(`EXPLAIN QUERY PLAN ${query}`).all();
+      const steps = plan.map((row) => row.detail).join("\n");
+      expect(steps).toMatch(/SEARCH requests USING (?:COVERING )?INDEX requests_by_task/);
+      expect(steps).not.toContain("SCAN requests");
+    } finally {
+      prepare.mockRestore();
+      db.close();
+    }
+  });
+
+  it("#3783: a waiting task's row carries the request it waits on, and on any client loses it once the request is answered", () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const turnId = started(record, taskId);
+    expect(listed(record, taskId)?.asking).toBeUndefined();
+    request(record, turnId, "q1", "question", "Which bed\n  should I   water?");
+    expect(listed(record, taskId)).toMatchObject({
+      status: "waiting",
+      waitingFor: "question",
+      asking: {
+        requestId: "q1",
+        turnId,
+        kind: "question",
+        prompt: "Which bed should I water?",
+        createdAt: expect.any(Number),
+      },
+    });
+    run(record, "request.answer", { taskId, turnId, requestId: "q1", answer: { optionId: "yes" } });
+    expect(listed(record, taskId)?.asking).toBeUndefined();
+  });
+
+  it("#3783: an approval carries what it asks to do, each part cut, and no paths when it changes many files", () => {
+    const record = testRecord();
+    const long = `npm run ${"build ".repeat(80)}`;
+    const command = newTask(record);
+    request(record, started(record, command), "a1", "approval", "Run it?", {
+      kind: "command",
+      command: long,
+      exact: true,
+    });
+    const asked = listed(record, command)?.asking;
+    expect(asked).toMatchObject({ kind: "approval", action: { kind: "command", exact: true } });
+    expect(Array.from(asked?.action?.command ?? "").length).toBeLessThanOrEqual(
+      ASKING_CALL_MAX_CHARS,
+    );
+    expect(asked?.action?.command?.endsWith("…")).toBe(true);
+
+    const few = newTask(record);
+    const paths = Array.from({ length: ASKING_MAX_PATHS }, (_, n) => `notes/${n}.md`);
+    request(record, started(record, few), "a2", "approval", "Change them?", {
+      kind: "file_change",
+      paths,
+    });
+    expect(listed(record, few)?.asking?.action).toEqual({ kind: "file_change", paths });
+
+    const many = newTask(record);
+    request(record, started(record, many), "a3", "approval", "Change them?", {
+      kind: "file_change",
+      paths: [...paths, "notes/more.md"],
+    });
+    expect(listed(record, many)?.asking?.action).toEqual({ kind: "file_change" });
+
+    const wordy = newTask(record);
+    request(record, started(record, wordy), "q2", "question", "Why? ".repeat(200));
+    expect(Array.from(listed(record, wordy)?.asking?.prompt ?? "").length).toBeLessThanOrEqual(
+      ASKING_PROMPT_MAX_CHARS,
+    );
+  });
+
+  it("#4299: an approval only the owner may allow says so in the list, and one without the mark sends nothing new", () => {
+    const record = testRecord();
+    const marked = newTask(record);
+    const card = {
+      kind: "approval",
+      prompt: "Open the page?",
+      options: [{ id: "yes", label: "Yes" }],
+      status: "open",
+    };
+    const turnId = started(record, marked);
+    run(record, "turn.request", { ...card, turnId, requestId: "a1", ownerOnly: true });
+    expect(listed(record, marked)?.asking).toEqual({
+      requestId: "a1",
+      turnId,
+      kind: "approval",
+      prompt: "Open the page?",
+      createdAt: expect.any(Number),
+      ownerOnly: true,
+      live: true,
+    });
+
+    const plain = newTask(record);
+    const plainTurn = started(record, plain);
+    run(record, "turn.request", { ...card, turnId: plainTurn, requestId: "a2" });
+    expect(Object.keys(listed(record, plain)?.asking ?? {})).toEqual([
+      "requestId",
+      "turnId",
+      "kind",
+      "prompt",
+      "createdAt",
+      "live",
+    ]);
+  });
+
+  it("#3783: an approval its turn's end closed leaves nothing asking, and a question that stays open still asks", () => {
+    const record = testRecord();
+    const approving = newTask(record);
+    const turnId = started(record, approving);
+    request(record, turnId, "a1", "approval", "Run it?");
+    expect(listed(record, approving)?.asking?.requestId).toBe("a1");
+    run(record, "turn.end", { turnId, status: "finished" });
+    expect(listed(record, approving)?.status).not.toBe("waiting");
+    expect(listed(record, approving)?.asking).toBeUndefined();
+
+    const asking = newTask(record);
+    const asked = started(record, asking);
+    request(record, asked, "q1", "question", "Which one?");
+    run(record, "turn.end", { turnId: asked, status: "finished" });
+    expect(listed(record, asking)).toMatchObject({
+      status: "waiting",
+      asking: { requestId: "q1", turnId: asked, kind: "question" },
+    });
+  });
+});
+
+describe("work.counts", () => {
+  it("#3783: counts the runs started since a time, one row for each bot, routine and source, from the record, none imported", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const db = new DatabaseSync(path);
+    try {
+      db.exec(
+        `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+         VALUES ('bot-2', 'Other', 'null', 'codex', 'full', 0, 'ready')`,
+      );
+    } finally {
+      db.close();
+    }
+    const first = newTask(record);
+    const second = newTask(record, "bot-2");
+    // One run before the time asked about, and four after it.
+    started(record, first, 500);
+    const person = started(record, first, 2000);
+    const routine = started(record, first, 2100);
+    const fromBot = started(record, second, 2200);
+    const other = started(record, second, 2300);
+    // A run brought over with an import is not one of this engine's.
+    const imported = started(record, first, 2350);
+    // A message sent but whose run never started is not a run.
+    run(record, "message.send", { taskId: second, text: "Later" }, 2400);
+    const marks = new DatabaseSync(path);
+    try {
+      const messageOf = (turnId: string) =>
+        String(marks.prepare("SELECT message_id FROM turns WHERE id = ?").get(turnId)?.message_id);
+      marks.prepare("UPDATE messages SET by_client = 1 WHERE id = ?").run(messageOf(person));
+      marks
+        .prepare("UPDATE messages SET check_in_id = 'watering' WHERE id = ?")
+        .run(messageOf(routine));
+      marks.prepare("UPDATE messages SET from_bot = 'bot-1' WHERE id = ?").run(messageOf(fromBot));
+      marks.prepare("UPDATE messages SET by_client = 0 WHERE id = ?").run(messageOf(other));
+      marks.prepare("UPDATE messages SET source = 'import' WHERE id = ?").run(messageOf(imported));
+    } finally {
+      marks.close();
+    }
+    const answer = read(record, "work.counts", { since: 1000 });
+    expect(answer).toEqual({
+      value: {
+        since: 1000,
+        rows: expect.arrayContaining([
+          { botId: "bot-1", checkInId: null, source: "person", runs: 1 },
+          { botId: "bot-1", checkInId: "watering", source: "routine", runs: 1 },
+          { botId: "bot-2", checkInId: null, source: "bot", runs: 1 },
+          { botId: "bot-2", checkInId: null, source: "other", runs: 1 },
+        ]),
+      } satisfies WorkCounts,
+    });
+    expect((answer as { value: WorkCounts }).value.rows).toHaveLength(4);
+    expect(read(record, "work.counts", { since: 0 })).toMatchObject({
+      value: { rows: expect.arrayContaining([expect.objectContaining({ runs: 2 })]) },
+    });
+  });
+
+  it("#3783: is refused without a time, is read with the read scope and lists rows by bot for an app that reads some kinds", () => {
+    const record = testRecord();
+    for (const since of [undefined, -1, Number.NaN, "1000"])
+      expect(read(record, "work.counts", since === undefined ? {} : { since })).toEqual({
+        refused: "Bad read.",
+      });
+    expect(readScope("work.counts")).toBe("read");
+    expect(commandScope("work.counts")).toBeUndefined();
+    expect(listsByKind("work.counts")).toBe(true);
+    const value = {
+      since: 0,
+      rows: [
+        { botId: "seen", checkInId: null, source: "person", runs: 2 },
+        { botId: "hidden", checkInId: null, source: "person", runs: 3 },
+      ],
+    };
+    expect(
+      answerForKinds("work.counts", value, new Set(["codex"]), () => new Set(["hidden"])),
+    ).toEqual({ since: 0, rows: [value.rows[0]] });
+  });
+});

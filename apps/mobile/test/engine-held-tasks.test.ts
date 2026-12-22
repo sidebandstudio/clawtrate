@@ -3,18 +3,21 @@
 // the time before the engine answers. Save shows the new name at once and the engine gets it; a
 // refusal brings the old name back with why, scrubbed of a credential; a rename sent while an
 // earlier one is on its way keeps its name when the earlier one is refused; an empty name, the same
-// name and Cancel send nothing; and a rename made on another device shows live. Archive and Restore
-// (F-277), and a Delete or Stop and archive answered as the engine changes the task, which acts on
+// name and Cancel send nothing; and a rename made on another device shows live. Settle and Reopen
+// (F-277), and a Delete or Stop and settle answered as the engine changes the task, which acts on
 // the task as the engine lists it then. The rest of the list's touch and hold is in
 // held-tasks.test.ts. Every name and text is invented.
 
+import "./row-gestures.ts";
 import { REGENERATE_FAILED } from "@clawtrate/core";
 import type { Task } from "@clawtrate/core";
 import { OutcomeUnknownError } from "@clawtrate/engine-client";
 import type * as TaskMenu from "../../../packages/ui/src/task-menu.ts";
 import { isActive } from "../../../packages/ui/src/task-menu.ts";
-import { createElement } from "react";
-import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { act, createElement, Fragment } from "react";
+import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
+import { waitForScreen as settle } from "./fixtures/render.ts";
+import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { connected, peer, stamp, type Peer } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
@@ -120,9 +123,16 @@ vi.mock("react-native", async () => {
   };
 });
 vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
   SafeAreaListener: "SafeAreaListener",
   SafeAreaView: "SafeAreaView",
 }));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("expo-clipboard", () => ({
   setStringAsync: async (text: string) => {
     native.copied.push(text);
@@ -146,8 +156,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 /** A credential the runtime's answer echoes back: it is never shown. */
 const CREDENTIAL = "device-token-7f3a9c2e";
 
@@ -161,6 +169,8 @@ beforeEach(() => {
   native.alerts = [];
   native.reduceMotion = false;
 });
+
+const Guide = () => null;
 
 /**
  * Otto's task "Disk space" on an engine, and its list drawn. `send` stands in for the runtime's;
@@ -195,7 +205,7 @@ async function listed(
         VerticalBarHost.Provider,
         {
           value: options.shape
-            ? { shape: options.shape, BarView: () => null, ScrollHeaderGuide: "ScrollHeaderGuide" }
+            ? { shape: options.shape, BarView: () => null, ScrollHeaderGuide: Guide }
             : null,
         },
         createElement(BotTasks, {
@@ -227,13 +237,6 @@ const one = (renderer: ReactTestRenderer, id: string) => {
   expect(found, id).toHaveLength(1);
   return found[0]!;
 };
-/** Waits, a turn of React at a time so each update is drawn, until `check` passes. */
-async function settle(check: () => boolean) {
-  for (let left = 400; !check(); left -= 1) {
-    if (left <= 0) throw new Error("condition not met in time");
-    await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
-  }
-}
 /** A press, with the event React Native hands it. */
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 const titleOf = (renderer: ReactTestRenderer, key: string) =>
@@ -244,41 +247,28 @@ const notice = (renderer: ReactTestRenderer) => textOf(one(renderer, "task-notic
 
 /** Touch and hold a row, then choose Rename in its sheet. */
 async function rename(renderer: ReactTestRenderer, key: string, label?: string) {
-  const before = native.sheets.length;
-  await act(async () => {
-    const target = one(renderer, `task-${key}`);
-    target.props.onPressIn?.({ nativeEvent: {} });
-    target.props.onLongPress?.({ nativeEvent: {} });
-  });
-  expect(native.sheets.length).toBe(before + 1);
-  const sheet = native.sheets.at(-1)!;
-  await act(async () => sheet.choose(sheet.options.options.indexOf("Rename")));
+  await (await hold(renderer, key)).choose("Rename");
   if (label === undefined) return;
   await act(async () => one(renderer, "rename-field").props.onChangeText(label));
   await press(one(renderer, "rename-save"));
 }
 /** Touch and hold a row, then choose Regenerate name in its sheet, which offers it after Rename. */
 async function regenerate(renderer: ReactTestRenderer, key: string) {
-  const before = native.sheets.length;
-  await act(async () => {
-    const target = one(renderer, `task-${key}`);
-    target.props.onPressIn?.({ nativeEvent: {} });
-    target.props.onLongPress?.({ nativeEvent: {} });
-  });
-  expect(native.sheets.length).toBe(before + 1);
-  const { options, choose } = native.sheets.at(-1)!;
-  expect(options.options.slice(0, 2)).toEqual(["Rename", "Regenerate name"]);
-  await act(async () => choose(options.options.indexOf("Regenerate name")));
+  const menu = await hold(renderer, key);
+  expect(menu.titles.slice(0, 2)).toEqual(["Rename", "Regenerate name"]);
+  await menu.choose("Regenerate name");
 }
 /** A person's message in the chat, and the bot's reply to it. */
 async function talk(chat: EngineChat) {
-  await chat.session.apply({
-    type: "sendMessage",
-    key: chat.key,
-    text: "How much space is left on the disk?",
-    mode: "auto",
-    attachmentIds: [],
-  });
+  await act(() =>
+    chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text: "How much space is left on the disk?",
+      mode: "auto",
+      attachmentIds: [],
+    }),
+  );
   await settle(() => chat.me.client.state.transcripts[chat.key]?.runs[0]?.state === "completed");
 }
 /** The engine refuses the next rename this phone sends: it names no task it has. */
@@ -383,7 +373,7 @@ describe("Rename on the engine (F-056)", () => {
       },
     });
     await rename(renderer, chat.key);
-    const guide = renderer.root.find((node) => String(node.type) === "ScrollHeaderGuide");
+    const guide = renderer.root.find((node) => node.type === Guide);
     expect(guide.props.bodyID).toBe("rename-sheet");
     await act(async () => guide.props.onClearanceChange({ nativeEvent: { height: 72 } }));
     // The header holds the clock's height, so the field below it starts at the clock's foot.
@@ -442,24 +432,21 @@ const answer = (words: string) =>
     expect(button, words).toBeDefined();
     button!.onPress?.();
   });
-/** Touch and hold a row, and the sheet it opened. */
-async function hold(renderer: ReactTestRenderer, key: string): Promise<Sheet> {
-  const before = native.sheets.length;
-  await act(async () => {
-    const target = one(renderer, `task-${key}`);
-    target.props.onPressIn?.({ nativeEvent: {} });
-    target.props.onLongPress?.({ nativeEvent: {} });
-  });
-  expect(native.sheets.length).toBe(before + 1);
-  return native.sheets.at(-1)!;
+/** Touch and hold a row, and the system's context menu it opened. */
+async function hold(renderer: ReactTestRenderer, key: string): Promise<HeldMenuShown> {
+  const menu = heldMenu(one(renderer, `task-${key}`));
+  expect(menu).toBeDefined();
+  return menu!;
 }
-/** Choose a sheet's option by its words. */
-const choose = (sheet: Sheet, words: string) =>
-  act(async () => {
-    const index = sheet.options.options.indexOf(words);
-    expect(index, words).toBeGreaterThanOrEqual(0);
-    sheet.choose(index);
-  });
+/** Choose a sheet's option, or a menu's row, by its words. */
+const choose = (shown: HeldMenuShown | Sheet, words: string) =>
+  "titles" in shown
+    ? shown.choose(words)
+    : act(async () => {
+        const index = shown.options.options.indexOf(words);
+        expect(index, words).toBeGreaterThanOrEqual(0);
+        shown.choose(index);
+      });
 it("F-553: holding a task offers Open beside and sends no edit", async () => {
   const onOpenBeside = vi.fn();
   const { chat, renderer } = await listed({ onOpenBeside });
@@ -487,34 +474,40 @@ async function working(chat: EngineChat, other?: Peer) {
 }
 
 describe("Archive and Restore on the engine (F-277)", () => {
+  it("F-277: a bot with nothing settled shows no Settled group", async () => {
+    const { chat, renderer } = await listed();
+    expect(all(renderer, `task-${chat.key}`)).toHaveLength(1);
+    expect(all(renderer, "archived-group")).toHaveLength(0);
+  });
+
   it("F-277: archives an idle task at once into the bot's Archived group, which opens on the phone, and Restore brings it back", async () => {
     const { chat, renderer } = await listed();
     const key = chat.key;
-    await choose(await hold(renderer, key), "Archive");
+    await choose(await hold(renderer, key), "Settle");
     await settle(() => all(renderer, `task-${key}`).length === 0);
     expect(native.alerts).toEqual([]);
     expect(chat.sent("task.archive")).toEqual([{ taskId: key, stop: false }]);
-    expect(native.announced).toContain("Archived Disk space.");
+    expect(native.announced).toContain("Settled “Disk space”");
     // The group, folded, then open: the task with its time.
     const toggle = one(renderer, "archived-toggle");
     expect(toggle.props).toMatchObject({
-      accessibilityLabel: "Archived",
+      accessibilityLabel: "Settled, 1 settled",
       accessibilityState: { expanded: false },
     });
     expect(toggle.props.style({ pressed: false }).minHeight).toBe(44);
     await press(toggle);
     await settle(() => all(renderer, `archived-task-${key}`).length === 1);
     const archived = one(renderer, `archived-task-${key}`);
-    expect(archived.props.accessibilityLabel).toBe("Disk space, archived");
+    expect(archived.props.accessibilityLabel).toBe("Reopen Disk space");
     expect(archived.props.accessibilityActions).toEqual([
-      { name: "restore", label: "Restore" },
+      { name: "restore", label: "Reopen" },
       { name: "delete", label: "Delete…" },
     ]);
-    // Tapped, its sheet: Restore and Delete.
+    // Held, its sheet: Reopen and Delete.
+    await act(async () => archived.props.onLongPress({ nativeEvent: {} }));
+    expect(native.sheets.at(-1)!.options.options).toEqual(["Reopen", "Delete…", "Cancel"]);
+    // Tapped, it reopens.
     await press(archived);
-    const sheet = native.sheets.at(-1)!;
-    expect(sheet.options.options).toEqual(["Restore", "Delete…", "Cancel"]);
-    await choose(sheet, "Restore");
     await settle(() => all(renderer, `task-${key}`).length === 1);
     // Named for the engine the group was read on, as Archive and Delete are.
     expect(chat.commands.filter((command) => command.type === "restoreTask")).toEqual([
@@ -522,27 +515,30 @@ describe("Archive and Restore on the engine (F-277)", () => {
     ]);
     expect(chat.sent("task.restore")).toEqual([{ taskId: key }]);
     expect(all(renderer, `archived-task-${key}`)).toHaveLength(0);
-    expect(native.announced).toContain("Restored Disk space.");
+    expect(native.announced).toContain("Reopened Disk space.");
   });
 
   it("F-277: a task with a run going asks Stop and archive or Cancel in the desktop's words; Cancel sends nothing, Stop and archive stops it as it archives", async () => {
     const pace = paced();
     const { chat, renderer } = await listed({ turns: [WORKING], pace });
-    await working(chat);
+    await act(() => working(chat));
     await settle(() => chat.task().status === "running");
     const sheet = await hold(renderer, chat.key);
-    expect(sheet.options.options).toContain("Stop and archive…");
-    expect(sheet.options.message).toBeUndefined();
-    await choose(sheet, "Stop and archive…");
+    expect(sheet.titles).toContain("Stop and settle…");
+    // Under it, the desktop's note: settling ends the run.
+    expect(sheet.menu.rows.find((row) => row.id === "task:archive")?.subtitle).toBe(
+      "Ends anything running in this task.",
+    );
+    await choose(sheet, "Stop and settle…");
     // Asked at once, as the desktop asks, before anything is asked of the engine.
     expect(chat.sent("task.archive")).toEqual([]);
     expect(native.alerts).toEqual([
       {
-        title: "Stop and archive “Disk space”?",
-        message: "Otto is still working on this task. Archiving it stops its run first.",
+        title: "Stop and settle “Disk space”?",
+        message: "Otto is still working on this task. Settling it will stop this run.",
         buttons: [
           { text: "Cancel", style: "cancel", onPress: expect.any(Function) },
-          { text: "Stop and archive", style: "default", onPress: expect.any(Function) },
+          { text: "Stop and settle", style: "default", onPress: expect.any(Function) },
         ],
         options: { userInterfaceStyle: "light" },
       },
@@ -552,8 +548,8 @@ describe("Archive and Restore on the engine (F-277)", () => {
     expect(chat.sent("task.archive")).toEqual([]);
     expect(chat.sent("turn.stop")).toEqual([]);
 
-    await choose(await hold(renderer, chat.key), "Stop and archive…");
-    await answer("Stop and archive");
+    await choose(await hold(renderer, chat.key), "Stop and settle…");
+    await answer("Stop and settle");
     await settle(() => all(renderer, `task-${chat.key}`).length === 0);
     expect(chat.sent("task.archive")).toEqual([{ taskId: chat.key, stop: true }]);
     // The archive stops the run itself: no stop of its own goes first.
@@ -568,16 +564,16 @@ describe("Archive and Restore on the engine (F-277)", () => {
     // The engine starts a run the list doesn't show yet: what it says waits.
     chat.held.hold();
     await working(chat, other);
-    await choose(await hold(renderer, chat.key), "Archive");
+    await choose(await hold(renderer, chat.key), "Settle");
     await settle(() => chat.sent("task.archive").length === 1);
     expect(chat.task().status).not.toBe("running");
     // The engine refuses: the task works. The phone asks, as for a run it shows.
     await act(() => chat.held.releaseUntil(() => native.alerts.length === 1));
-    expect(native.alerts[0]!.title).toBe("Stop and archive “Disk space”?");
+    expect(native.alerts[0]!.title).toBe("Stop and settle “Disk space”?");
     expect(all(renderer, `task-${chat.key}`)).toHaveLength(1);
     await act(() => chat.held.release());
     await settle(() => chat.task().status === "running");
-    await answer("Stop and archive");
+    await answer("Stop and settle");
     await settle(() => all(renderer, `task-${chat.key}`).length === 0);
     expect(chat.sent("task.archive")).toEqual([
       { taskId: chat.key, stop: false },
@@ -623,15 +619,10 @@ describe("Regenerate name on the engine (F-648)", () => {
     await regenerate(renderer, chat.key);
     await settle(() => chat.sent("task.name.again").length === 1);
     expect(spoken()).not.toContain("regenerate");
-    await act(async () => {
-      const target = one(renderer, `task-${chat.key}`);
-      target.props.onPressIn?.({ nativeEvent: {} });
-      target.props.onLongPress?.({ nativeEvent: {} });
-    });
-    const { options, choose } = native.sheets.at(-1)!;
-    const index = options.options.indexOf("Regenerate name");
-    expect(options.disabledButtonIndices).toEqual([index]);
-    await act(async () => choose(index));
+    const menu = await hold(renderer, chat.key);
+    expect(menu.menu.rows.find((row) => row.title === "Regenerate name")?.disabled).toBe(true);
+    // iOS sends nothing for a dimmed row; one sent all the same acts once.
+    await menu.choose("Regenerate name");
     expect(chat.sent("task.name.again")).toHaveLength(1);
     await act(() => chat.held.release());
     await settle(() => title() === "Free disk space check");
@@ -705,11 +696,11 @@ describe("Delete and Stop and archive act on the task as the engine lists it now
   it("a Stop and archive answered as the run ends sends nothing and says the task changed", async () => {
     const pace = paced();
     const { chat, renderer } = await listed({ turns: [WORKING], pace });
-    await working(chat);
+    await act(() => working(chat));
     await settle(() => chat.task().status === "running");
-    await choose(await hold(renderer, chat.key), "Stop and archive…");
+    await choose(await hold(renderer, chat.key), "Stop and settle…");
     await act(async () => {
-      const pressed = answerAsItChanges(chat, "Stop and archive", (task) => !isActive(task));
+      const pressed = answerAsItChanges(chat, "Stop and settle", (task) => !isActive(task));
       await pace.next();
       await pressed;
     });
@@ -733,10 +724,10 @@ describe("Delete and Stop and archive act on the task as the engine lists it now
   it("an unchanged working task's Stop and archive sends one archive that stops it", async () => {
     const pace = paced();
     const { chat, renderer } = await listed({ turns: [WORKING], pace });
-    await working(chat);
+    await act(() => working(chat));
     await settle(() => chat.task().status === "running");
-    await choose(await hold(renderer, chat.key), "Stop and archive…");
-    await answer("Stop and archive");
+    await choose(await hold(renderer, chat.key), "Stop and settle…");
+    await answer("Stop and settle");
     await settle(() => all(renderer, `task-${chat.key}`).length === 0);
     expect(chat.sent("task.archive")).toEqual([{ taskId: chat.key, stop: true }]);
   });
@@ -777,7 +768,7 @@ describe("Pin and Unpin on the engine (F-715)", () => {
 
     // Pin from the hold menu: moves first, shows pin icon, announces and reads ", pinned".
     const pinSheet = await hold(renderer, older);
-    expect(pinSheet.options.options).toContain("Pin");
+    expect(pinSheet.titles).toContain("Pin");
     await choose(pinSheet, "Pin");
     await settle(() => all(renderer, `task-pin-${older}`).length === 1);
     expect(chat.sent("task.pin")).toEqual([{ taskId: older, pinned: true }]);
@@ -787,7 +778,7 @@ describe("Pin and Unpin on the engine (F-715)", () => {
 
     // Unpin from the hold menu: offers Unpin, removes pin icon, restores recency order.
     const unpinSheet = await hold(renderer, older);
-    expect(unpinSheet.options.options).toContain("Unpin");
+    expect(unpinSheet.titles).toContain("Unpin");
     await choose(unpinSheet, "Unpin");
     await settle(() => all(renderer, `task-pin-${older}`).length === 0);
     expect(chat.sent("task.pin")).toEqual([
@@ -837,4 +828,51 @@ describe("Pin and Unpin on the engine (F-715)", () => {
     await settle(() => all(lost.renderer, "task-notice-text").length === 1);
     expect(notice(lost.renderer)).toMatch(/^Couldn't confirm the change\. Showing what .+ has\.$/);
   });
+});
+
+it("#3321: an open rename sheet stays open, with the words typed in it, when the bot's tasks move to another list, as folding the Duo moves them", async () => {
+  const chat = await engineChat([]);
+  let lists = ["folded"];
+  const renderer = await drawOver(
+    chat,
+    (state) =>
+      createElement(
+        Fragment,
+        null,
+        ...lists.map((key) =>
+          createElement(BotTasks, {
+            key,
+            state,
+            bot: state.bots.find((each) => each.id === chat.botId)!,
+            seen: {},
+            now: Date.now(),
+            openKey: null,
+            onBack: () => {},
+            onProfile: () => {},
+            onOpenTask: () => {},
+            onTaskGone: () => {},
+          }),
+        ),
+      ),
+    { runtime: chat.runtime() },
+  );
+  const show = (next: string[]) =>
+    act(async () => {
+      lists = next;
+      chat.me.client.store.set({ ...chat.me.client.store.get() });
+    });
+  await rename(renderer, chat.key);
+  await act(async () => one(renderer, "rename-field").props.onChangeText("Disk"));
+  // Unfolding: the folded list goes and the open pane's list starts.
+  await show(["open"]);
+  expect(one(renderer, "rename-field").props.value).toBe("Disk");
+  await act(async () => one(renderer, "rename-field").props.onChangeText("Disk check"));
+  // Folding back: the folded list starts again while the open pane's stays, out of sight.
+  await show(["open", "folded"]);
+  expect(one(renderer, "rename-field").props.value).toBe("Disk check");
+  await show(["folded"]);
+  expect(one(renderer, "rename-field").props.value).toBe("Disk check");
+  await press(one(renderer, "rename-save"));
+  await settle(() => chat.task().title === "Disk check");
+  expect(all(renderer, "rename-field")).toHaveLength(0);
 });

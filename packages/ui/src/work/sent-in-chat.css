@@ -2,3 +2,235 @@
 .file-sub[data-why] {
   white-space: normal;
 }
+
+/* A document sent in several formats: its cover, its name and time over a chip for each format,
+   and one pin at the foot. The cover is a page with two sheets behind it. */
+.file-item.file-document {
+  align-items: center;
+  gap: 16px;
+  padding: 10px 4px 10px 10px;
+}
+
+.file-item.file-document + .file-item.file-document {
+  margin-top: 2px;
+}
+
+.file-jacket {
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  width: 60px;
+  aspect-ratio: 280 / 352;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.file-jacket::before,
+.file-jacket::after {
+  content: "";
+  position: absolute;
+  inset: 2px 0 0;
+  z-index: -1;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text-faint) 70%, var(--bg-bubble));
+  transform: rotate(5deg);
+  transform-origin: 15% 90%;
+  transition: transform 190ms var(--ease-out);
+}
+
+.file-jacket::after {
+  background: color-mix(in srgb, var(--text-faint) 30%, var(--bg-bubble));
+  transform: rotate(2.5deg);
+}
+
+.file-jacket > .file-cover {
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--bg-bubble);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
+}
+
+.file-jacket .file-thumb {
+  object-position: top;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .file-document:has(.file-jacket:hover, .file-document-name:hover) .file-jacket::before {
+    transform: rotate(9deg);
+  }
+
+  .file-document:has(.file-jacket:hover, .file-document-name:hover) .file-jacket::after {
+    transform: rotate(4.5deg);
+  }
+}
+
+.file-document-body {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.file-document-head,
+.file-document-foot,
+.file-formats {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.file-document-head {
+  gap: 8px;
+}
+
+/* The name is the row's first stop and opens its first format. */
+.file-item > .file-document-body .file-document-name {
+  display: block;
+  flex: 1;
+  width: auto;
+  min-height: 26px;
+  padding: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-strong);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.file-item > .file-document-body .file-document-name:hover {
+  background: transparent;
+}
+
+.file-document-head .file-time {
+  white-space: nowrap;
+}
+
+/* The chips start under the name; the pin ends where a file row's pin does. */
+.file-document-foot {
+  justify-content: space-between;
+  margin: 0 0 -4px -7px;
+}
+
+.file-formats {
+  gap: 3px;
+}
+
+.file-format {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.file-format .icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* Word's mark, as a Word file's card in the conversation draws it, at a chip's size. */
+.file-format .bot-file-icon.file-format-mark[data-kind="word"] {
+  width: 13px;
+  height: 16px;
+  margin: 0 1px 0 3px;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px var(--border);
+  background:
+    linear-gradient(45deg, transparent 85%, var(--bg-pane) 85%),
+    repeating-linear-gradient(to bottom, #dae6fd 0 1px, transparent 1px 3px) 3px 5px / 7px 8px
+      no-repeat,
+    #f4f7ff;
+}
+
+.file-format .file-format-mark b {
+  bottom: 1px;
+  left: -3px;
+  padding: 1px 2px;
+  border-radius: 2px;
+  font-size: 8px;
+}
+
+/* A document sent before today, or among a narrowed list: a file row's tile, then its name and
+   time over its chips. */
+.file-item.file-document[data-compact] {
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 4px 7px 10px;
+}
+
+.file-document[data-compact] .file-document-icon {
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+}
+
+.file-item > .file-document-body .file-document-name:is([data-compact] *) {
+  min-height: 20px;
+  font-size: var(--text-md);
+  font-weight: var(--weight-regular);
+  line-height: 20px;
+}
+
+/* Its time in the same column as a file row's: before that row's pin, its gap and its inset. */
+.file-document[data-compact] .file-document-head {
+  padding-right: 43px;
+}
+
+[data-input="touch"] .file-document[data-compact] .file-document-head {
+  padding-right: 52px;
+}
+
+@media (pointer: coarse) {
+  .file-document[data-compact] .file-document-head {
+    padding-right: 52px;
+  }
+}
+
+.file-document[data-compact] .file-document-foot {
+  margin: 0 0 -3px -7px;
+}
+
+.file-document[data-compact] .file-format {
+  min-height: 24px;
+  font-size: var(--text-xs);
+}
+
+.file-format:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+/* The pin shows on the row's hover and focus, as every Library row's does. */
+.file-document:is(:hover, :focus-within) .file-pin {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .file-jacket::before,
+  .file-jacket::after {
+    transition: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .file-format {
+    min-height: 41px;
+  }
+
+  .file-item > .file-document-body .file-document-name {
+    min-height: 32px;
+  }
+}

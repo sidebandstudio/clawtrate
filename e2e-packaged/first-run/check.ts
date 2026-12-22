@@ -12,22 +12,17 @@ import {
   renameSync,
   writeFileSync,
 } from "node:fs";
-import type { Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { userInfo } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { INSTALL_OPENCLAW_VERSION } from "../../packages/core/src/setup.ts";
-import { ON_ENGINE } from "../../apps/desktop/src/engine/mode.ts";
 import { appEnv } from "../desktop-driver.ts";
-import { ACCOUNT_SAVE_PATIENCE_MS, RESULT_RESERVE_MS, WALK_BUDGET_MS } from "./patience.ts";
-import { SCRIPTED_REPLY, scriptedProvider, successfulScriptedRequests } from "./provider.ts";
+import { computerLinkIdle } from "./computer.ts";
+import { RESULT_RESERVE_MS, WALK_BUDGET_MS } from "./patience.ts";
 import {
   assertPublic,
-  FIRST_MESSAGE,
   publicResult,
-  type FixtureNote,
   type Outcome,
   type RawPicture,
   type RawResult,
@@ -35,20 +30,9 @@ import {
   type Wait,
   withholdResult,
 } from "./public-result.ts";
-import {
-  composerLabel,
-  conversationView,
-  gatewayRows,
-  gatewayVersionOf,
-  grantedScopes,
-  pictureDecision,
-  repliesIn,
-  replyAfterSend,
-  REQUIRED_SCOPES,
-} from "./screens.ts";
+import { pictureDecision } from "./screens.ts";
 import { observeMac } from "./system-observation.ts";
-import { ENGINE_STEPS, forbiddenKind, STEPS, type Element, type Step } from "./verdict.ts";
-import { shownWhole, thisMacPhase } from "./this-mac.ts";
+import { ENGINE_STEPS, forbiddenKind, type Element, type Step } from "./verdict.ts";
 
 // `out` is uploaded and gets only the sanitized result, the pictures of recognised screens and
 // the settings-read log. `raw` stays on the runner: the app's own output, the system
@@ -79,7 +63,6 @@ const mode =
   event === "pull_request" ? "pull-request" : event === "push" ? "push" : ("release" as const);
 
 const home = userInfo().homedir;
-const profile = join(home, ".openclaw-clawtrate");
 const SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 const appOutput = join(raw, "app-output.txt");
 const run = promisify(execFile);
@@ -121,18 +104,14 @@ class Stop extends Error {
   }
 }
 
-// The app on its own engine is walked only to its first screen; the gateway's set-up isn't taken.
-const stepResults: RawStep[] = (ON_ENGINE ? ENGINE_STEPS : STEPS).map((step) => ({
+const stepResults: RawStep[] = ENGINE_STEPS.map((step) => ({
   step,
   status: "not-reached",
   seconds: 0,
   outcome: null,
   screenshot: null,
 }));
-type PressPurpose = "person" | "inspection" | "fixture";
-const trace: RawResult["trace"] = [];
 const pictures: RawPicture[] = [];
-const pressCounts: Record<PressPurpose, number> = { person: 0, inspection: 0, fixture: 0 };
 const accessibility: { rereads: number; recovered: number; lostRead: string | null } = {
   rereads: 0,
   recovered: 0,
@@ -146,41 +125,19 @@ const journey: RawResult["journey"] = {
   changedSinceLookAt: null,
   cards: [],
 };
+// Keep the existing result fields for readers of older reports.
 const gatewayVersion = {
-  reported: null as string | null,
-  // A build from source installs its own pin. A published release may pin another version.
+  reported: null,
   expected: mode === "release" ? null : INSTALL_OPENCLAW_VERSION,
 };
-const scopes = { inspected: false, seen: [] as string[] };
-/** Moments of the account hand-off, in unrounded milliseconds since the start. */
-const moments = {
-  config: null as number | null,
-  saved: null as number | null,
-  sheetWaiting: null as number | null,
-  railReconnecting: null as number | null,
-  railConnected: null as number | null,
-  sheetAdvanced: null as number | null,
-};
-/** Tries the fixture's account save took, once it succeeded. */
-let saveTries: number | null = null;
-let installLogWatch: ReturnType<typeof setInterval> | undefined;
+const scopes = { inspected: false, seen: [] };
 let active = stepResults[0]!;
 let latest: Element[] = [];
-/** How the this-Mac job's phase sets this Mac up: through first run's offer, or the row's press. */
-const thisMacWay = process.env.FIRST_RUN_THIS_MAC_WAY === "offer" ? "offer" : "row";
-/** First run offered this Mac after the first bot was made. */
-let offered = false;
 let child: ChildProcess | undefined;
-let appData: string | undefined;
 let launchError: Error | undefined;
 let developerTools: { activeDirectory: boolean; git: string; otherGits: number } | undefined;
 let systemPromptVisible = false;
 let connectedAt: number | undefined;
-let provider: Server | undefined;
-let accountSheet: RawResult["accountSheet"] = null;
-let accountProbe: RawResult["accountProbe"] = null;
-let notFoundAdvancedCount: number | null = null;
-
 /** The last moment the walk starts anything: the rest of its budget writes the result. */
 const walkEnds = start + WALK_BUDGET_MS - RESULT_RESERVE_MS;
 const system = observeMac(raw, () => walkEnds);
@@ -188,15 +145,6 @@ const system = observeMac(raw, () => walkEnds);
 const now = () => performance.now() - start;
 const seconds = (duration: number) => Math.round(duration / 100) / 10;
 const show = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-function record(
-  entry: Omit<RawResult["trace"][number], "seconds" | "step">,
-  at = performance.now(),
-) {
-  trace.push({ ...entry, seconds: seconds(at - start), step: active.step });
-  if (entry.kind === "press" && entry.performed) pressCounts[entry.purpose as PressPurpose] += 1;
-}
-const note = (id: FixtureNote) => record({ kind: "fixture", text: id });
 
 /** Whether the app process the check started is still running. */
 function appAlive() {
@@ -209,38 +157,37 @@ function appAlive() {
   }
 }
 
-function osascript(mode: string, target: string) {
+type WindowAction = "read" | "focus" | "bounds";
+
+function osascript(mode: WindowAction) {
   return run(
     "/usr/bin/osascript",
-    [join(import.meta.dirname, "window.applescript"), String(child!.pid), mode, target],
-    // A conversation is read child by child, which takes longer than a whole-window read.
-    { timeout: mode === "conversation" ? 30_000 : 12_000 },
+    [join(import.meta.dirname, "window.applescript"), String(child!.pid), mode],
+    { timeout: 12_000 },
   ).then(({ stdout }) => stdout.trimEnd());
 }
 
-const READS = new Set(["read", "conversation", "composer-value"]);
-
-async function ax(mode: string, target = ""): Promise<string> {
+async function ax(mode: WindowAction): Promise<string> {
   if (launchError) throw new Stop("app-did-not-start", launchError.message);
   if (!child?.pid) return "";
-  if (!READS.has(mode) && !appAlive()) throw new Stop("app-stopped", "Clawtrate quit.");
+  if (mode !== "read" && !appAlive()) throw new Stop("app-stopped", "Clawtrate quit.");
   try {
-    return await osascript(mode, target);
+    return await osascript(mode);
   } catch (error) {
     if (!appAlive()) throw new Stop("app-stopped", "Clawtrate quit during a read.");
     // A read that System Events didn't answer gets one more try while the app is still
-    // running. Presses, typing and focus are never repeated.
-    if (!READS.has(mode)) throw new Stop("action-failed", `Could not ${mode}. ${show(error)}`);
+    // running. Focus and bounds are requested once.
+    if (mode !== "read") throw new Stop("action-failed", `Could not ${mode}. ${show(error)}`);
     accessibility.rereads += 1;
     await sleep(1000);
     if (!appAlive()) throw new Stop("app-stopped", "Clawtrate quit before the second read.");
     try {
-      const text = await osascript(mode, target);
+      const text = await osascript(mode);
       accessibility.recovered += 1;
       return text;
     } catch (again) {
       if (!appAlive()) throw new Stop("app-stopped", "Clawtrate quit during a read.");
-      accessibility.lostRead = mode === "read" ? "window-read" : "conversation-read";
+      accessibility.lostRead = "window-read";
       throw new Stop("lost-view-of-app", `Two reads of the window failed. ${show(again)}`);
     }
   }
@@ -256,7 +203,6 @@ const buttons = () =>
   latest.filter(({ role }) => ["AXButton", "AXLink", "AXMenuItem"].includes(role));
 const hasButton = (name: string) => buttons().some(({ text }) => text === name);
 const hasText = (pattern: RegExp) => latest.some(({ text }) => pattern.test(text));
-const nativeDialog = () => latest.some(({ role }) => role === "AXSheet" || role === "AXDialog");
 const heading = () =>
   latest.findLast(({ role, text }) => role === "AXHeading" && text && !/^\d+$/.test(text))?.text ??
   null;
@@ -272,7 +218,7 @@ function refuseForbidden(elements: Element[]) {
 
 async function sample(atStep = false) {
   try {
-    return await system.sample(active.step as Step, child?.pid, atStep);
+    return await system.sample(child?.pid, atStep ? (active.step as Step) : undefined);
   } catch (error) {
     throw new Stop("system-observation-failed", show(error));
   }
@@ -292,29 +238,6 @@ async function readWindow() {
     latest.some(({ role, text }) => role === "AXLandmarkNavigation" && text === "Bots")
   ) {
     journey.workspaceAt ??= at;
-  }
-  if (journey.replyAt === null && journey.installFinishedAt !== null) {
-    const headings = [
-      ...new Set(
-        latest
-          .filter(
-            ({ role, text }) =>
-              (role === "AXHeading" && text && !/^\d+$/.test(text)) ||
-              (role === "AXStaticText" &&
-                /^(?:Connect an account|Make your first bot)$/.test(text)) ||
-              /^(?:Waiting for your gateway to reconnect|Your gateway hasn.t reconnected|Checking this account|Checking which models your gateway can use|No tasks yet|Send a message to start)/i.test(
-                text,
-              ),
-          )
-          .map(({ text }) => text),
-      ),
-    ];
-    if (headings.length && headings.join("\n") !== journey.cards.at(-1)?.headings.join("\n")) {
-      journey.cards.push({ step: active.step, seconds: at, headings });
-    }
-  }
-  if (moments.config !== null && (firstBotForm() || composerLabel(latest))) {
-    moments.sheetAdvanced ??= now();
   }
   refuseForbidden([...systemWindows, ...latest]);
   if (!appAlive()) throw new Stop("app-stopped", "Clawtrate quit before the check finished.");
@@ -355,21 +278,6 @@ async function waitFor(wait: Wait, ready: () => boolean | Promise<boolean>, seco
   });
 }
 
-async function press(
-  name: string,
-  purpose: PressPurpose = "person",
-  how: "press" | "enter" = "press",
-) {
-  const at = performance.now();
-  let performed = false;
-  try {
-    performed = (await ax(how, name)) === "ok";
-    if (!performed) throw new Stop("action-failed", `Could not press ${name}.`);
-  } finally {
-    record({ kind: "press", text: name, purpose, performed }, at);
-  }
-}
-
 /**
  * The window and the system's own windows, read once, or null if either read failed. The system
  * sample gets one try here: a picture is never judged by a moment the sampler could not see whole.
@@ -378,7 +286,7 @@ async function readElements(): Promise<Element[] | null> {
   try {
     const [snapshot, systemWindows] = await Promise.all([
       ax("read"),
-      system.sample(active.step as Step, child?.pid, false, { retry: false }),
+      system.forPicture(child?.pid),
     ]);
     return [...systemWindows, ...parse(snapshot)];
   } catch {
@@ -400,10 +308,7 @@ async function capture(file: string): Promise<boolean> {
   let before: Element[] | null = null;
   let after: Element[] | null = null;
   let bounds: string | null = null;
-  let whole = false;
   try {
-    // Kept only when it can show nothing but the app: in front, uncovered, on the screen.
-    whole = child?.pid ? await shownWhole(child.pid) : false;
     before = await readElements();
     bounds = await windowBounds();
     // Without the window's rectangle macOS would take the whole display: still kept, privately.
@@ -418,7 +323,7 @@ async function capture(file: string): Promise<boolean> {
     pictures.push({ file, screen: null, withheld: "capture-failed" });
     return false;
   }
-  const decision = pictureDecision(before, after, bounds !== null, whole);
+  const decision = pictureDecision(before, after, bounds !== null);
   if (decision.withheld === null) renameSync(staged, join(out, file));
   pictures.push({ file, ...decision });
   return decision.withheld === null;
@@ -513,7 +418,6 @@ function launch() {
   const scratch = mkdtempSync(join(temp!, "first-run-data-"));
   const data = join(scratch, "Clawtrate App Data");
   mkdirSync(data, { mode: 0o700 });
-  appData = data;
   const env = appEnv();
   // CI and debugger switches classify an app launch as sandboxed. Drive its
   // production window via the OS, with no debugging port and no setup stand-ins.
@@ -537,121 +441,15 @@ function launch() {
 
 const firstBotWelcome = () => hasText(/^Set up your first bot$/) && hasButton("Get started");
 const accountPicker = () => hasText(/^Connect an account$/) && hasButton("Close");
-const firstBotAction = () =>
-  buttons().find(
-    ({ role, text }) =>
-      role === "AXButton" &&
-      /^(?:Create bot|(?:Make|Create|Start) (?:your )?first bot)[.…]?$/i.test(text),
-  );
-const firstBotForm = () => hasText(/^Make your first bot$/) && !!firstBotAction();
-const reconnecting = () =>
-  hasText(/^(?:Waiting for your gateway to reconnect|Reconnecting\b|Restarting OpenClaw)/i);
 
-/**
- * Waits for the rail's connection indicator to say Reconnecting and then, in a later frame,
- * Connected. The rail's words are hidden from Accessibility, so they are read from the picture.
- */
-async function waitForGatewayReturn(deadline: number) {
-  const frame = join(temp!, "first-run-connection-sample.png");
-  const reader = join(temp!, "first-run-connection-label");
-  let reportedReaderFailure = false;
-  while (performance.now() < deadline) {
-    await readWindow();
-    if (reconnecting()) moments.sheetWaiting ??= now();
-    const bounds = await windowBounds();
-    if (bounds) {
-      // The frame's moment is when its capture starts: what it shows is no later than that.
-      const frameAt = now();
-      await run("/usr/sbin/screencapture", ["-x", "-R", bounds, frame], { timeout: 10_000 });
-      const label = await run(reader, [frame], { timeout: 8000 }).then(
-        ({ stdout }) => stdout.trim(),
-        () => {
-          if (!reportedReaderFailure) note("label-reader-failed-once");
-          reportedReaderFailure = true;
-          return "";
-        },
-      );
-      if (label === "Reconnecting") moments.railReconnecting ??= frameAt;
-      if (
-        label === "Connected" &&
-        moments.railReconnecting !== null &&
-        frameAt > moments.railReconnecting
-      ) {
-        moments.railConnected = frameAt;
-        await capture("05-gateway-connected.png");
-        return;
-      }
-    }
-    await sleep(350);
-  }
-  throw new Stop("reconnect-not-observed", "Connected was not seen after Reconnecting.");
-}
-
-async function configureAccount() {
-  let fixture: Awaited<ReturnType<typeof scriptedProvider>>;
-  try {
-    fixture = await scriptedProvider(profile, appData!, note);
-    provider = fixture.server;
-    fixture.applyConfig();
-  } catch (error) {
-    throw new Stop("fixture-failed", show(error));
-  }
-  moments.config = now();
-  // The account is saved while the gateway restarts for the new config, before the app
-  // sees it connected again, so the open picker has to notice the account by itself.
-  const cancel = new AbortController();
-  const saving = fixture.saveAccount(cancel.signal).then((tries) => {
-    moments.saved = now();
-    saveTries = tries;
-  });
-  void saving.catch(() => undefined);
-  try {
-    await waitForGatewayReturn(performance.now() + ACCOUNT_SAVE_PATIENCE_MS);
-  } catch (error) {
-    // The walk stops here: the save is cancelled, and its writer has closed before it goes on.
-    cancel.abort();
-    await saving.catch(() => undefined);
-    throw error;
-  }
-  try {
-    await saving;
-  } catch (error) {
-    throw new Stop("fixture-failed", show(error));
-  }
-  if (!(moments.saved! < moments.railConnected!)) {
-    throw new Stop("account-saved-after-reconnect", "The account was saved after Connected.");
-  }
-}
-
-async function observeAccountSheet(savedAt: number): Promise<NonNullable<typeof accountSheet>> {
-  const wait = 120_000;
-  const deadline = savedAt + 2 * wait;
-  let observedReconnect = reconnecting();
-  let availableSince: number | undefined;
-  const result = (outcome: string, at: number) => ({
-    outcome,
-    observedReconnect,
-    secondsSinceAccountSaved: seconds(at - savedAt),
-    secondsAvailable: availableSince === undefined ? 0 : seconds(at - availableSince),
-  });
-  while (true) {
-    await readWindow();
-    const at = performance.now();
-    const waiting = reconnecting();
-    const sheetOpen = accountPicker();
-    const advanced = firstBotForm() || composerLabel(latest) !== null;
-    if (waiting || !(sheetOpen || advanced || firstBotWelcome())) {
-      observedReconnect ||= waiting;
-      availableSince = undefined;
-    } else {
-      availableSince ??= at;
-      if (advanced) return result("advanced-without-press", at);
-      if (!sheetOpen) return result("closed-without-press", at);
-      if (at - availableSince >= wait) return result("still-open", at);
-    }
-    if (at >= deadline) return result("gateway-unavailable", at);
-    await sleep(600);
-  }
+/** Check source builds only. A manual walk may be testing a release from before Link. */
+function checkComputerIdle() {
+  if (mode === "release") return;
+  if (!child?.pid || !computerLinkIdle(app, child.pid))
+    throw new Stop(
+      "computer-link-not-idle",
+      "Could not confirm the computer connection stayed unloaded.",
+    );
 }
 
 /** The engine's own process: a Node utility process of the app's, started by its main process. */
@@ -696,16 +494,10 @@ async function opensOnEngine(): Promise<Outcome> {
   const output = readFileSync(appOutput, "utf8");
   if (!engineProcessRuns() || /^\[engine\] /m.test(output))
     throw new Stop("engine-not-running", "The app's engine isn't running.");
+  checkComputerIdle();
   connectedAt = performance.now();
   return "opened-on-engine";
 }
-
-/** Ends the walk after its steps on the engine; nothing failed. */
-class WalkEnded extends Error {}
-
-/** The open conversation's Conversation region: its composer and its Transcript's turns. */
-const readConversation = async () =>
-  conversationView(await ax("conversation"), SCRIPTED_REPLY, FIRST_MESSAGE);
 
 try {
   await step(0, async () => {
@@ -714,213 +506,13 @@ try {
     await system.confirmAudit();
     return "clean";
   });
-  if (ON_ENGINE) {
-    await step(1, opensOnEngine);
-    throw new WalkEnded();
-  }
-  await step(1, async () => {
-    launch();
-    const notFound = () => hasText(/^Clawtrate didn't find OpenClaw here$/);
-    const chooseLocation = () => hasText(/^Where does OpenClaw run\?$/);
-    await waitFor("not-found-or-location", () => notFound() || chooseLocation(), 60);
-    await ax("focus");
-    const openedAutomatically = notFound();
-    if (!openedAutomatically) {
-      await capture("02-where-openclaw-runs.png");
-      await press("This computer");
-      await waitFor("not-found-card", notFound);
-    }
-    notFoundAdvancedCount = buttons().filter(({ text }) => text === "Advanced").length;
-    if (notFoundAdvancedCount !== 1) {
-      throw new Stop("advanced-control-count", "Expected one Advanced control.", {
-        count: notFoundAdvancedCount,
-      });
-    }
-    return openedAutomatically ? "not-found-automatic" : "not-found-after-this-computer";
-  });
-  await step(2, async () => {
-    if (!hasButton("Set up OpenClaw here")) {
-      throw new Stop("no-install-button", "No Set up OpenClaw here button.", {
-        lastHeading: heading(),
-      });
-    }
-    await press("Set up OpenClaw here");
-    const confirmation = () =>
-      buttons().find(({ role, text }) => role === "AXButton" && /^Set up OpenClaw$/i.test(text));
-    await waitFor(
-      "install-confirmation",
-      () =>
-        nativeDialog() &&
-        hasText(/^Set up OpenClaw on this computer\?$/i) &&
-        !!confirmation() &&
-        hasButton("Cancel"),
-    );
-    await capture("03-mac-install-confirmation.png");
-    installLogWatch = setInterval(() => {
-      try {
-        if (!/^\[install\] set up and answering$/m.test(readFileSync(appOutput, "utf8"))) return;
-        journey.installFinishedAt = seconds(now());
-        clearInterval(installLogWatch);
-      } catch (error) {
-        privately("install log", error);
-        clearInterval(installLogWatch);
-      }
-    }, 100);
-    await press(confirmation()!.text);
-    await waitFor("install-progress", () => hasText(/^Setting up OpenClaw/i), 45);
-    await capture("03-install-progress.png");
-    // Installed means the app has moved on: the account sheet, or the first-bot welcome.
-    await waitFor("install-end", () => accountPicker() || firstBotWelcome(), 420);
-    return "installed";
-  });
-  await step(3, async () => {
-    // Connected, and the picker opened by itself. The scopes are checked after the reply,
-    // in Gateway settings, and reported as a fact of their own.
-    await waitFor("account-picker", accountPicker, 90);
-    connectedAt = performance.now();
-    return "picker-opened-automatically";
-  });
-  await step(4, async () => {
-    if (!appData) throw new Stop("no-app-data", "The app has no data folder for this run.");
-    await waitFor("untouched-account-picker", accountPicker);
-    await capture("05-account-picker.png");
-    await configureAccount();
-    await readWindow();
-    await capture("05-after-scripted-account.png");
-    return "scripted-account-saved";
-  });
-  await step(5, async () => {
-    accountSheet = await observeAccountSheet(start + moments.saved!);
-    await capture("06-account-sheet-after-observation.png");
-    if (accountSheet.outcome === "gateway-unavailable") {
-      throw new Stop("sheet-gateway-unavailable", "The gateway wasn't available for two minutes.");
-    }
-    if (accountSheet.outcome === "still-open") {
-      throw new Stop("sheet-still-open", "Connect an account stayed open for two minutes.");
-    }
-    if (accountSheet.outcome === "closed-without-press") {
-      throw new Stop("sheet-closed-without-first-bot", "The picker closed by itself.");
-    }
-    // The hand-off is the first-bot form. A conversation that was already open doesn't count.
-    await waitFor("first-bot-form", firstBotForm, 60);
-    await capture("06-first-bot-setup.png");
-    const composerBefore = composerLabel(latest);
-    const create = firstBotAction()!.text;
-    const requestsBeforeCreate = await successfulScriptedRequests(provider!);
-    await press(create);
-    const checking = () => hasText(/^Checking this account/i);
-    const newConversation = () => {
-      const label = composerLabel(latest);
-      return !hasText(/^Make your first bot$/) && label !== null && label !== composerBefore;
-    };
-    // On the gateway's own computer with this Mac not set up, the first bot's creation offers
-    // this Mac (BotComputer.tsx, #1803) over the new conversation: a person answers it first.
-    // Known by its two buttons together, which no other screen has: a check by its heading (the
-    // bot's name between two words) never saw it on the hosted Mac.
-    const offer = () =>
-      latest.some(({ role, text }) => role === "AXButton" && text === "Set up") &&
-      latest.some(({ role, text }) => role === "AXButton" && text === "Skip");
-    await waitFor(
-      "account-check-or-conversation",
-      () => checking() || newConversation() || offer(),
-      60,
-    );
-    const checkingScreenObserved = checking();
-    if (checkingScreenObserved) await capture("06-checking-account.png");
-    if (!offer()) await waitFor("new-conversation", () => newConversation() || offer(), 60);
-    if (offer()) {
-      offered = true;
-      // The this-Mac job's "offer" way sets this Mac up through it; every other run skips it.
-      await press(thisMacWay === "offer" ? "Set up" : "Skip");
-      await waitFor("the-offer-closes", () => !offer(), 30);
-    }
-    await waitFor("new-conversation", newConversation, 60);
-    const conversation = composerLabel(latest);
-    accountProbe = {
-      checkingScreenObserved,
-      scriptedResponses: (await successfulScriptedRequests(provider!)) - requestsBeforeCreate,
-    };
-    const creates = trace.filter(
-      ({ kind, text, performed }) => kind === "press" && performed && text === create,
-    ).length;
-    if (creates !== 1) {
-      throw new Stop("create-pressed-more-than-once", "Create was pressed more than once.", {
-        count: creates,
-      });
-    }
-    if (accountProbe.scriptedResponses < 1) {
-      throw new Stop("probe-no-scripted-response", "Create bot made no scripted request.");
-    }
-
-    // A new conversation has no Transcript region until its first message; its empty first
-    // state counts as no replies. Either is read only inside the Conversation region whose
-    // composer is the one Create opened.
-    let before: Awaited<ReturnType<typeof readConversation>> | null = null;
-    for (let tries = 0; tries < 20 && before === null; tries += 1) {
-      const view = await readConversation();
-      if (view.composer === conversation && repliesIn(view) !== null) before = view;
-      else await sleep(500);
-    }
-    if (before === null) {
-      throw new Stop(
-        "transcript-not-found",
-        "The new conversation shows neither a transcript nor its empty first state.",
-      );
-    }
-    if ((await ax("compose")) !== "ok") throw new Stop("action-failed", "No composer focus.");
-    const requestsBeforeSend = await successfulScriptedRequests(provider!);
-    record({ kind: "type", text: FIRST_MESSAGE });
-    await ax("type", FIRST_MESSAGE);
-    await press("Return", "person", "enter");
-    // A reply counts only as a new reply turn after the sent message's turn, in the Transcript
-    // of the conversation Create opened, and only once the scripted provider has answered.
-    const sentFrom = before;
-    await waitFor(
-      "scripted-reply",
-      async () =>
-        replyAfterSend(sentFrom, await readConversation(), conversation!, {
-          answeredBeforeSend: requestsBeforeSend,
-          answeredNow: await successfulScriptedRequests(provider!),
-        }),
-      120,
-    );
-    journey.replyAt = seconds(now());
-    await capture("06-reply-before-scopes.png");
-
-    await press("Settings", "inspection");
-    await waitFor("gateway-settings", () => hasButton("Gateway") || hasText(/^Granted scopes$/));
-    if (!hasText(/^Granted scopes$/)) await press("Gateway", "inspection");
-    await waitFor("gateway-details", () => hasButton("Details") || hasText(/^Granted scopes$/));
-    if (!hasText(/^Granted scopes$/)) await press("Details", "inspection");
-    scopes.inspected = true;
-    const readRows = () => {
-      const rows = gatewayRows(latest);
-      scopes.seen = grantedScopes(rows);
-      gatewayVersion.reported = gatewayVersionOf(rows);
-      return REQUIRED_SCOPES.every((scope) => scopes.seen.includes(scope));
-    };
-    try {
-      await waitFor("granted-scopes", () => readRows() && gatewayVersion.reported !== null);
-    } catch (error) {
-      if (!(error instanceof Stop) || error.outcome !== "screen-did-not-appear") throw error;
-      if (!readRows()) throw new Stop("scopes-missing", "Not all six scopes are granted.");
-      throw new Stop("version-not-shown", "The Gateway row shows no OpenClaw version.");
-    }
-    await capture("06-granted-scopes.png");
-    if (gatewayVersion.expected !== null && gatewayVersion.reported !== gatewayVersion.expected) {
-      throw new Stop("version-mismatch", "The gateway runs another OpenClaw version.");
-    }
-    await press("Back to chats", "inspection");
-    await waitFor("conversation-after-inspection", () => composerLabel(latest) === conversation);
-    return "replied";
-  });
+  await step(1, opensOnEngine);
 } catch {
   // The first failing step keeps its outcome and all later steps stay not reached.
 }
 
 let verdict: string;
 try {
-  clearInterval(installLogWatch);
   let afterConnectionSeconds: number | null = null;
   if (connectedAt !== undefined && !systemPromptVisible && active.status !== "failed") {
     // System prompts can appear late: watch for a minute after connecting, with the app alive.
@@ -933,6 +525,7 @@ try {
       }
       refuseForbidden(await sample(true));
       if (!appAlive()) throw new Stop("app-stopped", "Clawtrate quit during the observation.");
+      checkComputerIdle();
       afterConnectionSeconds = Math.floor((performance.now() - connectedAt) / 1000);
     } catch (error) {
       fail(error);
@@ -944,10 +537,9 @@ try {
   if (!appAlive() && stepResults.every(({ status }) => status === "passed")) {
     fail(new Stop("app-stopped", "Clawtrate quit during the diagnostics."));
   }
-  const at = (moment: number | null) => (moment === null ? null : seconds(moment));
   const result: RawResult = {
     mode,
-    onEngine: ON_ENGINE,
+    onEngine: true,
     testedCommit: process.env.FIRST_RUN_TESTED_COMMIT ?? null,
     pullRequestHead: process.env.FIRST_RUN_PULL_REQUEST_HEAD || null,
     releaseVersion: process.env.FIRST_RUN_RELEASE_VERSION || null,
@@ -957,31 +549,19 @@ try {
     gatewayVersion,
     scopes,
     appOutput: existsSync(appOutput) ? readFileSync(appOutput, "utf8") : null,
-    accountSheet,
-    accountProbe,
-    accountTiming: {
-      configAt: at(moments.config),
-      savedAt: at(moments.saved),
-      sheetWaitingAt: at(moments.sheetWaiting),
-      railReconnectingAt: at(moments.railReconnecting),
-      railConnectedAt: at(moments.railConnected),
-      sheetAdvancedAt: at(moments.sheetAdvanced),
-      savedBeforeConnected:
-        moments.saved === null || moments.railConnected === null
-          ? null
-          : moments.saved < moments.railConnected,
-      saveTries,
-    },
+    accountSheet: null,
+    accountProbe: null,
+    accountTiming: {},
     systemObservation: system.lists(),
-    pressCounts,
+    pressCounts: { person: 0, inspection: 0, fixture: 0 },
     accessibility,
-    trace,
+    trace: [],
     diagnostics: {
       activeDeveloperDirectory: developerTools?.activeDirectory ?? false,
       gitIsAppleStub: developerTools?.git === "/usr/bin/git",
       otherGits: developerTools?.otherGits ?? 0,
       ...observed,
-      notFoundAdvancedCount,
+      notFoundAdvancedCount: null,
       afterConnectionSeconds,
       homeMode: homeInfo ? (homeInfo.mode & 0o777).toString(8) : null,
       homeOwnedByAppUser: homeInfo?.uid === process.geteuid?.(),
@@ -994,50 +574,6 @@ try {
     const checked = assertPublic(publicResult(result));
     verdict = checked.verdict;
     writeFileSync(join(out, "result.json"), JSON.stringify(checked, null, 2) + "\n");
-    // The this-Mac job's last phase, once the walk itself passed (this-mac.ts): its steps and
-    // fixed check names, in a file of their own.
-    // On the engine the app sets up no gateway, which the phase gives this Mac to: not taken.
-    if (verdict === "passed" && process.env.FIRST_RUN_THIS_MAC === "1" && !ON_ENGINE) {
-      const phase = await thisMacPhase({
-        appPid: child!.pid!,
-        appPath: app,
-        way: thisMacWay,
-        offered,
-        providerUrl: `http://127.0.0.1:${(provider!.address() as AddressInfo).port}`,
-        testWindowLog: process.env.TEST_WINDOW_LOG ?? "",
-        testWindowPid: Number(process.env.TEST_WINDOW_PID),
-        raw,
-        press: (name) => press(name, "inspection"),
-        read: async () => parse(await ax("read")),
-        focus: async () => void (await ax("focus")),
-        compose: async () => void (await ax("compose")),
-        composerValue: async () => {
-          const said = await ax("composer-value");
-          return said.startsWith("value:") ? said.slice("value:".length) : null;
-        },
-        type: async (text) => void (await ax("type", text)),
-        enter: async () => void (await ax("enter")),
-        conversation: () => ax("conversation"),
-        alive: appAlive,
-        capture: async (file) =>
-          (await capture(file))
-            ? null
-            : (pictures.findLast((picture) => picture.file === file)?.withheld ?? "capture-failed"),
-        appOutput: () => (existsSync(appOutput) ? readFileSync(appOutput, "utf8") : ""),
-        outcomeOf: (error) => (error instanceof Stop ? error.outcome : null),
-        privately,
-      }).catch((error: unknown) => {
-        privately("this-mac", error);
-        console.log("this-mac: the phase stopped on an unexpected error");
-        return { steps: [], checks: [{ check: "the this-Mac phase ran to its end", ok: false }] };
-      });
-      writeFileSync(join(out, "this-mac.json"), JSON.stringify(phase, null, 2) + "\n");
-      const passed =
-        phase.steps.length > 0 &&
-        phase.steps.every(({ status }) => status === "passed") &&
-        phase.checks.every(({ ok }) => ok);
-      if (!passed) verdict = "failed";
-    }
     writeFileSync(
       join(out, "settings-read.log"),
       checked.settingsReads.lines.map((line) => `${line}\n`).join(""),
@@ -1054,8 +590,6 @@ try {
   verdict = "failed";
   withholdResult(out, raw);
 } finally {
-  provider?.closeAllConnections();
-  provider?.close();
   if (child?.pid && child.exitCode === null && child.signalCode === null) {
     child.kill("SIGTERM");
     await sleep(1000);

@@ -5,7 +5,17 @@
 // desktop app on another machine's engine (`?other=`); every name and address is made up.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settle,
+  SIZES,
+} from "./fixture.ts";
+import { markReadingLine, readingLineSamples, watchReadingLine } from "./reading-line.ts";
 
 const KEY = "agent:otto:disk-space";
 const HOLD = "You can send when this chat finishes syncing.";
@@ -90,7 +100,7 @@ async function reopen(
           connection: {
             ...state.connection,
             status: "connecting" as const,
-            canWrite: false,
+            canOperate: false,
             engine: true,
             computer: "studio",
             otherComputer: {
@@ -244,7 +254,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         })),
       );
       await expect(strip).toContainText("Can't reach studio");
-      await expect(strip).toContainText("Check that the machine is online.");
+      await expect(strip).toContainText("Check that the computer is online.");
       await expect(strip.getByRole("button")).toHaveText(["Try again"]);
       await expect(page.getByTestId("saved-wait")).toHaveCount(0);
       await expect(conversation(page).locator(".msg").first()).toBeVisible();
@@ -316,6 +326,22 @@ test.describe("The reader's place through the restore", () => {
     expect(live.inView).toBe(true);
     expect(Math.abs(live.top - kept.top)).toBeLessThanOrEqual(2);
     await expect(page.getByText("All four are ready for review.")).not.toBeInViewport();
+  });
+
+  test("#3090: a chat of hundreds of messages read far back opens at that message, which stays as the older ones are drawn", async ({
+    page,
+  }) => {
+    await reopen(page, true, 0, 0, "&long=1000", { index: 500, offset: -20 });
+    expect((await where(page, await keptId(page, 500))).inView).toBe(true);
+    // Read in every frame as it is painted. Between two frames the browser can have laid out older
+    // messages the chat has yet to make room for: a place read there is one nobody sees.
+    await markReadingLine(page);
+    await watchReadingLine(page);
+    await expect(page.getByTestId("transcript-turn")).toHaveCount(1000, { timeout: 20_000 });
+    await settle(page);
+    const { samples } = await readingLineSamples(page);
+    expect(samples.length).toBeGreaterThan(0);
+    expect(Math.max(...samples) - Math.min(...samples)).toBeLessThanOrEqual(4);
   });
 
   test("F-104: a chat read at its end opens there, and follows what comes live", async ({

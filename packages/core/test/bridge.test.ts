@@ -1,11 +1,155 @@
-import { describe, expect, it, vi } from "vitest";
-import { createBridgeSession, MAX_OPAQUE_ID_CHARS, parseBridgeCommand } from "../src/bridge.ts";
+import { describe, expect, it } from "vitest";
+import { MAX_OPAQUE_ID_CHARS, parseBridgeCommand } from "../src/bridge.ts";
 import { MAX_MESSAGE_LINE_CHARS } from "../src/state-bounds.ts";
-import type { ClawtrateClient } from "../src/client.ts";
-import { KEY, openTask } from "./client-harness.ts";
-import { deferred, GatewayError, until } from "./fake-gateway.ts";
 
 describe("parseBridgeCommand", () => {
+  it("#3889: the bridge rejects retired gateway setup commands", () => {
+    for (const command of [
+      { type: "connectDevGateway" },
+      { type: "setupLook" },
+      { type: "setupCancel" },
+      { type: "setupConnect" },
+      { type: "setupStart" },
+      { type: "setupReset" },
+      { type: "setupInstall", action: "continue" },
+      { type: "setupInstalled" },
+      { type: "setupRemove", keepData: true },
+      { type: "setupCloseRemoval" },
+    ])
+      expect(() => parseBridgeCommand(command), command.type).toThrow("unknown command");
+  });
+
+  it("#3348: only an explicit Allow can carry the Mac installation choice", () => {
+    const command = {
+      type: "resolveApproval",
+      key: "agent:otto:notes",
+      approvalId: "turn:access",
+      decision: "allow-once",
+      expiresInDays: null,
+      shownDigest: null,
+    };
+    expect(parseBridgeCommand(command)).toEqual(command);
+    for (const decision of ["allow-once", "allow-always"]) {
+      const given = { ...command, decision, installClawtrate: true };
+      expect(parseBridgeCommand(given)).toEqual(given);
+    }
+    for (const installClawtrate of [false, 1, "true", null])
+      expect(() => parseBridgeCommand({ ...command, installClawtrate })).toThrow(
+        "invalid installation decision",
+      );
+    expect(() =>
+      parseBridgeCommand({ ...command, decision: "deny", installClawtrate: true }),
+    ).toThrow("invalid installation decision");
+  });
+
+  it("#4244: a send setting names one bot and one account, Off or Ask, and nothing else gets through", () => {
+    const stamp = { gatewayId: "engine", target: 1, hello: 2 };
+    const at = { connectionId: "desk", botId: "otto", reviewed: 7, stamp };
+    for (const mode of ["off", "ask"]) {
+      const command = { type: "setGoogleSend", ...at, mode };
+      expect(parseBridgeCommand(command)).toEqual(command);
+    }
+    const ask = { type: "setGoogleSend", ...at, mode: "ask" };
+    for (const mode of ["allow", "ASK", "", null, true, undefined, ["ask"]])
+      expect(() => parseBridgeCommand({ ...ask, mode }), String(mode)).toThrow("invalid access");
+    for (const extra of [
+      { abilities: ["send"] },
+      { abilities: ["read", "send"] },
+      { capability: "read" },
+      { botIds: ["otto", "pip"] },
+    ])
+      expect(() => parseBridgeCommand({ ...ask, ...extra })).toThrow("invalid access");
+    expect(() => parseBridgeCommand({ ...ask, botId: ["otto", "pip"] })).toThrow();
+    // Nor does the other abilities' command name sending, or Ask, alone or mixed with others.
+    const access = { type: "setGoogleAccess", ...at };
+    for (const mode of ["allow", "ask", "off"])
+      for (const abilities of [["send"], ["read", "send"]])
+        expect(() => parseBridgeCommand({ ...access, abilities, mode })).toThrow("invalid access");
+    expect(() => parseBridgeCommand({ ...access, abilities: ["draft"], mode: "ask" })).toThrow(
+      "invalid access",
+    );
+    expect(parseBridgeCommand({ ...access, abilities: ["draft"], mode: "allow" })).toMatchObject({
+      abilities: ["draft"],
+      mode: "allow",
+    });
+    // The emails a bot asked to send are read apart from its other attempts.
+    const read = { type: "readGoogleSendActivity", connectionId: "desk", since: 5, stamp };
+    expect(parseBridgeCommand(read)).toEqual(read);
+  });
+
+  it("#4026: Remove names one bot and one account, and nothing that would narrow or widen it", () => {
+    const stamp = { gatewayId: "engine", target: 1, hello: 2 };
+    const at = { connectionId: "desk", botId: "otto", reviewed: 7, stamp };
+    const remove = { type: "removeGoogleAccess", ...at };
+    expect(parseBridgeCommand(remove)).toEqual(remove);
+    for (const extra of [
+      { mode: "off" },
+      { mode: "allow" },
+      { abilities: ["read"] },
+      { abilities: [] },
+      { capability: "send" },
+      { botIds: ["otto", "pip"] },
+      { all: true },
+    ])
+      expect(() => parseBridgeCommand({ ...remove, ...extra }), JSON.stringify(extra)).toThrow(
+        "invalid access",
+      );
+    for (const wrong of [
+      { botId: ["otto", "pip"] },
+      { botId: undefined },
+      { connectionId: ["desk", "club"] },
+      { connectionId: undefined },
+      { reviewed: undefined },
+      { reviewed: -1 },
+      { stamp: undefined },
+      { stamp: { gatewayId: "engine", target: 1 } },
+    ])
+      expect(() => parseBridgeCommand({ ...remove, ...wrong }), JSON.stringify(wrong)).toThrow();
+  });
+
+  it("#3348: Mac input carries only a bounded gesture with a task, a view and a frame", () => {
+    const key = "agent:otto:disk-space";
+    const stamp = { gatewayId: "engine", target: 1, hello: 2 };
+    const remote = { key, view: "desk" };
+    const command = { type: "inputMac", stamp, remote, frameId: "picture" };
+    const click = { action: "click", x: 0.25, y: 0.75 };
+    const inputs = [
+      click,
+      { ...click, action: "drag", to_x: 0, to_y: 0.2 },
+      { ...click, action: "scroll", direction: "down", amount: 3 },
+      { action: "type", text: "A" },
+      { action: "key", keys: "cmd+s" },
+    ];
+    for (const input of inputs) {
+      expect(parseBridgeCommand({ ...command, input: { ...input, unrelated: "value" } })).toEqual({
+        ...command,
+        input,
+      });
+    }
+    for (const input of [
+      { action: "settings" },
+      { action: "screenshot" },
+      { ...click, x: Infinity },
+      { ...click, x: -0.02 },
+      { ...click, y: 1 },
+      { ...click, action: "drag" },
+      { ...click, action: "scroll", amount: -1 },
+      { action: "key", keys: "a".repeat(81) },
+      { action: "type", text: "a".repeat(33) },
+    ]) {
+      expect(() => parseBridgeCommand({ ...command, input })).toThrow();
+    }
+    for (const missing of ["frameId", "remote", "stamp"]) {
+      expect(() =>
+        parseBridgeCommand({ ...command, input: click, [missing]: undefined }),
+      ).toThrow();
+    }
+    for (const value of [
+      { type: "viewMac", stamp, ...remote, full: true },
+      { type: "controlMac", stamp, remote, take: true },
+    ])
+      expect(parseBridgeCommand(value)).toEqual(value);
+  });
   it("accepts the known commands", () => {
     expect(parseBridgeCommand({ type: "connect", url: "ws://127.0.0.1:19001" })).toEqual({
       type: "connect",
@@ -238,417 +382,6 @@ describe("parseBridgeCommand for the live conversation", () => {
       expect(() =>
         parseBridgeCommand({ type: "answerQuestion", key, questionId: "ask_1", answers }),
       ).toThrow("invalid answers");
-    }
-  });
-});
-
-describe("bridge session policy", () => {
-  const calls: unknown[] = [];
-  const client = {
-    connect: async (options: unknown) => void calls.push(options),
-    withdraw: () => {},
-  } as unknown as ClawtrateClient;
-
-  it("connects to the development gateway with the host's token, never the renderer's", async () => {
-    const session = createBridgeSession(client, {
-      devGateway: { url: "ws://127.0.0.1:19001", token: "host-only" },
-    });
-    await session.apply({ type: "connectDevGateway" });
-    expect(calls).toEqual([{ url: "ws://127.0.0.1:19001", token: "host-only" }]);
-    await expect(
-      createBridgeSession(client, {}).apply({ type: "connectDevGateway" }),
-    ).rejects.toThrow();
-  });
-
-  it("refuses commands after the viewer is gone", async () => {
-    const session = createBridgeSession(client);
-    session.dispose();
-    await expect(session.apply({ type: "retry" })).rejects.toThrow(/disconnected/);
-  });
-});
-
-describe("openSession", () => {
-  it("F-105: a view opening a task whose history failed for another view reads it again, once", async () => {
-    const { client, gateway } = await openTask();
-    const first = createBridgeSession(client);
-    const second = createBridgeSession(client);
-    try {
-      await first.apply({ type: "openSession", key: KEY });
-      // Only the first viewer holds the task now.
-      client.closeSession(KEY);
-      gateway.handlers["chat.history"] = () => {
-        throw new GatewayError({ code: "UNAVAILABLE", message: "history unavailable" });
-      };
-      await first.apply({ type: "reloadSession", key: KEY });
-      await until(() => client.state.transcripts[KEY]?.status === "error");
-
-      gateway.handlers["chat.history"] = () => ({ messages: [], hasMore: false });
-      const before = gateway.calls("chat.history").length;
-      await second.apply({ type: "openSession", key: KEY });
-      await until(() => client.state.transcripts[KEY]?.status === "ready");
-      expect(gateway.calls("chat.history")).toHaveLength(before + 1);
-      // An open of a task whose history is fine reads nothing.
-      const third = createBridgeSession(client);
-      await third.apply({ type: "openSession", key: KEY });
-      expect(gateway.calls("chat.history")).toHaveLength(before + 1);
-      third.dispose();
-    } finally {
-      first.dispose();
-      second.dispose();
-      client.stop();
-    }
-  });
-
-  it("F-105: a view opening a task whose failed history is already being read again starts no read of its own", async () => {
-    const { client, gateway } = await openTask();
-    const first = createBridgeSession(client);
-    const second = createBridgeSession(client);
-    try {
-      await first.apply({ type: "openSession", key: KEY });
-      client.closeSession(KEY);
-      gateway.handlers["chat.history"] = () => {
-        throw new GatewayError({ code: "UNAVAILABLE", message: "history unavailable" });
-      };
-      await first.apply({ type: "reloadSession", key: KEY });
-      await until(() => client.state.transcripts[KEY]?.status === "error");
-
-      // A run ending refreshes the history; that read is held while the second view opens.
-      const refresh = deferred<unknown>();
-      gateway.handlers["chat.history"] = () => refresh.promise;
-      const before = gateway.calls("chat.history").length;
-      gateway.emit("chat", { runId: "run-1", sessionKey: KEY, seq: 1, state: "final" });
-      await until(() => gateway.calls("chat.history").length === before + 1);
-
-      await second.apply({ type: "openSession", key: KEY });
-      expect(client.state.transcripts[KEY]?.status).toBe("loading");
-      // Any further read fails: it would put the conversation back in its error state.
-      gateway.handlers["chat.history"] = () => {
-        throw new GatewayError({ code: "UNAVAILABLE", message: "history unavailable" });
-      };
-      refresh.resolve({ messages: [], hasMore: false });
-      await until(() => client.state.transcripts[KEY]?.status !== "loading");
-      // A duplicate read would be queued from a listener that runs after the refresh drains, so
-      // wait on the read queue until it stays idle across a turn; a late one can't slip through.
-      await client.historyReadsSettled(KEY);
-      await client.historyReadsSettled(KEY);
-      expect(gateway.calls("chat.history")).toHaveLength(before + 1);
-      expect(client.state.transcripts[KEY]?.status).toBe("ready");
-    } finally {
-      first.dispose();
-      second.dispose();
-      client.stop();
-    }
-  });
-
-  it("F-105: a view opening a task while a failed read of it is still telling its listeners gets the task read", async () => {
-    const { client, gateway } = await openTask();
-    const first = createBridgeSession(client);
-    let opened = false;
-    const stop = client.store.subscribe(() => {
-      if (opened || client.state.transcripts[KEY]?.status !== "error") return;
-      // The failed read's own notification: the read has published but not yet ended.
-      opened = true;
-      gateway.handlers["chat.history"] = () => ({ messages: [], hasMore: false });
-      client.openSession(KEY);
-    });
-    try {
-      await first.apply({ type: "openSession", key: KEY });
-      client.closeSession(KEY);
-      gateway.handlers["chat.history"] = () => {
-        throw new GatewayError({ code: "UNAVAILABLE", message: "history unavailable" });
-      };
-      await first.apply({ type: "reloadSession", key: KEY });
-      await until(() => opened);
-      await until(() => client.state.transcripts[KEY]?.status === "ready");
-    } finally {
-      stop();
-      first.dispose();
-      client.stop();
-    }
-  });
-
-  it("F-105: a read held from before a close-and-reopen queues no read for the reopened task", async () => {
-    const { client, gateway } = await openTask();
-    // Two views hold the task; the harness opened it once, a second open makes two.
-    client.openSession(KEY);
-    try {
-      gateway.handlers["chat.history"] = () => {
-        throw new GatewayError({ code: "UNAVAILABLE", message: "history unavailable" });
-      };
-      client.reloadSession(KEY);
-      await until(() => client.state.transcripts[KEY]?.status === "error");
-
-      // A run ends and refreshes history; that read is held.
-      const refresh = deferred<unknown>();
-      gateway.handlers["chat.history"] = () => refresh.promise;
-      const before = gateway.calls("chat.history").length;
-      gateway.emit("chat", { runId: "run-1", sessionKey: KEY, seq: 1, state: "final" });
-      await until(() => gateway.calls("chat.history").length === before + 1);
-
-      // Capture the old read's promise while its entry is still in `loads`.
-      const oldRead = client.historyReadsSettled(KEY);
-
-      // A view arrives while the refresh is held: it schedules a reread for when the read ends.
-      client.openSession(KEY);
-      expect(client.state.transcripts[KEY]?.status).toBe("loading");
-
-      // Both views, and this one, close: the task is released and its incarnation forgotten.
-      client.closeSession(KEY);
-      client.closeSession(KEY);
-      client.closeSession(KEY);
-      expect(client.state.transcripts[KEY]).toBeUndefined();
-
-      // The task is opened again. Its first read is held, so a new incarnation is loading.
-      const reopen = deferred<unknown>();
-      gateway.handlers["chat.history"] = () => reopen.promise;
-      client.openSession(KEY);
-      await until(() => gateway.calls("chat.history").length >= before + 2);
-      const afterReopen = gateway.calls("chat.history").length;
-
-      // Any further read now fails and would put the reopened task back in error.
-      gateway.handlers["chat.history"] = () => {
-        throw new GatewayError({ code: "UNAVAILABLE", message: "history unavailable" });
-      };
-      // Spy after `openSession` so we catch a stale retry even when the replacement read is loading.
-      const reloadSpy = vi.spyOn(client, "reloadSession");
-      // The old refresh, from the closed task, finishes while the reopen's read is still held.
-      refresh.resolve({ messages: [], hasMore: false });
-      await oldRead;
-      expect(reloadSpy).not.toHaveBeenCalled();
-      reopen.resolve({ messages: [], hasMore: false });
-      await until(() => client.state.transcripts[KEY]?.status !== "loading");
-      await client.historyReadsSettled(KEY);
-      await client.historyReadsSettled(KEY);
-      // The reopen's read succeeded and no stale read followed it.
-      expect(client.state.transcripts[KEY]?.status).toBe("ready");
-      expect(gateway.calls("chat.history")).toHaveLength(afterReopen);
-    } finally {
-      client.stop();
-    }
-  });
-
-  it("F-105: closing and reopening a failing task inside its loading notification attaches no old refresh to the new task", async () => {
-    const { client, gateway } = await openTask({ held: ["operator.read"] });
-    const reopen = deferred<unknown>();
-    let reopened = false;
-    let stop: (() => void) | null = null;
-    try {
-      gateway.handlers["chat.history"] = () => {
-        throw new GatewayError({ code: "UNAVAILABLE", message: "history unavailable" });
-      };
-      client.reloadSession(KEY);
-      await until(() => client.state.transcripts[KEY]?.status === "error");
-
-      // A background refresh is pending on the failing task.
-      const refresh = deferred<unknown>();
-      gateway.handlers["chat.history"] = () => refresh.promise;
-      const before = gateway.calls("chat.history").length;
-      gateway.emit("chat", { runId: "run-1", sessionKey: KEY, seq: 1, state: "final" });
-      await until(() => gateway.calls("chat.history").length === before + 1);
-
-      const oldRead = client.historyReadsSettled(KEY);
-
-      // When a second open publishes loading, a synchronous store listener closes both holds
-      // and reopens the same key, giving it a new incarnation before the second open returns.
-      stop = client.store.subscribe(() => {
-        if (reopened || client.state.transcripts[KEY]?.status !== "loading") return;
-        reopened = true;
-        client.closeSession(KEY);
-        client.closeSession(KEY);
-        gateway.handlers["chat.history"] = () => reopen.promise;
-        client.openSession(KEY);
-      });
-      client.openSession(KEY);
-      expect(reopened).toBe(true);
-      await until(() => gateway.calls("chat.history").length === before + 2);
-
-      // Any extra read fails and would replace the reopened task's successful history with error.
-      gateway.handlers["chat.history"] = () => {
-        throw new GatewayError({ code: "UNAVAILABLE", message: "history unavailable" });
-      };
-      const reloadSpy = vi.spyOn(client, "reloadSession");
-      refresh.resolve({ messages: [], hasMore: false });
-      await oldRead;
-      expect(reloadSpy).not.toHaveBeenCalled();
-      reopen.resolve({ messages: [], hasMore: false });
-      await until(() => client.state.transcripts[KEY]?.status !== "loading");
-      await client.historyReadsSettled(KEY);
-      await client.historyReadsSettled(KEY);
-      expect(gateway.calls("chat.history")).toHaveLength(before + 2);
-      expect(client.state.transcripts[KEY]?.status).toBe("ready");
-    } finally {
-      stop?.();
-      client.stop();
-    }
-  });
-
-  it("F-105: a released history loop with queued work starts no read for a reopened task", async () => {
-    const { client, gateway } = await openTask();
-    try {
-      // A refresh is pending on the open task.
-      const refresh = deferred<unknown>();
-      gateway.handlers["chat.history"] = () => refresh.promise;
-      const before = gateway.calls("chat.history").length;
-      gateway.emit("session.message", { sessionKey: KEY });
-      await until(() => gateway.calls("chat.history").length === before + 1);
-
-      // Another event queues trailing work (`again`) on the pending read entry.
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      try {
-        gateway.emit("session.message", { sessionKey: KEY });
-        vi.advanceTimersByTime(150);
-      } finally {
-        vi.useRealTimers();
-      }
-
-      // Capture the abandoned queue while its entry is still installed.
-      const abandoned = client.historyReadsSettled(KEY);
-      // The last view closes the task (releasing its loads entry) and reopens it.
-      client.closeSession(KEY);
-      expect(client.state.transcripts[KEY]).toBeUndefined();
-      const reopen = deferred<unknown>();
-      gateway.handlers["chat.history"] = () => reopen.promise;
-      client.openSession(KEY);
-      await until(() => gateway.calls("chat.history").length === before + 2);
-
-      // Any stray read from the abandoned loop fails and would put the reopened task in error.
-      gateway.handlers["chat.history"] = () => {
-        throw new GatewayError({ code: "UNAVAILABLE", message: "history unavailable" });
-      };
-      reopen.resolve({ messages: [], hasMore: false });
-      await until(() => client.state.transcripts[KEY]?.status === "ready");
-      await client.historyReadsSettled(KEY);
-
-      refresh.resolve({ messages: [], hasMore: false });
-      await abandoned;
-      expect(gateway.calls("chat.history")).toHaveLength(before + 2);
-      expect(client.state.transcripts[KEY]?.status).toBe("ready");
-    } finally {
-      client.stop();
-    }
-  });
-});
-
-describe("reloadSession", () => {
-  it("F-033: a viewer retries a failed history read with one fresh request, and both viewers still hold the task", async () => {
-    const { client, gateway } = await openTask();
-    const first = createBridgeSession(client);
-    const second = createBridgeSession(client);
-    try {
-      await first.apply({ type: "openSession", key: KEY });
-      await second.apply({ type: "openSession", key: KEY });
-      // Only the two viewers hold the task now.
-      client.closeSession(KEY);
-      gateway.handlers["chat.history"] = () => {
-        throw new GatewayError({ code: "UNAVAILABLE", message: "history unavailable" });
-      };
-      await first.apply({ type: "reloadSession", key: KEY });
-      await until(() => client.state.transcripts[KEY]?.status === "error");
-
-      gateway.handlers["chat.history"] = () => ({ messages: [], hasMore: false });
-      const before = gateway.calls("chat.history").length;
-      await first.apply({ type: "reloadSession", key: KEY });
-      await until(() => client.state.transcripts[KEY]?.status === "ready");
-      expect(gateway.calls("chat.history")).toHaveLength(before + 1);
-
-      // A viewer that doesn't hold the task can't make it read.
-      const third = createBridgeSession(client);
-      await expect(third.apply({ type: "reloadSession", key: KEY })).rejects.toThrow(/isn't open/);
-      third.dispose();
-
-      await first.apply({ type: "closeSession", key: KEY });
-      expect(client.state.transcripts[KEY]).toBeDefined();
-      await second.apply({ type: "closeSession", key: KEY });
-      expect(client.state.transcripts[KEY]).toBeUndefined();
-    } finally {
-      first.dispose();
-      second.dispose();
-      client.stop();
-    }
-  });
-
-  it("F-105: a duplicate reload while a read is pending is coalesced so the first read settles the transcript", async () => {
-    const { client, gateway } = await openTask();
-    const first = createBridgeSession(client);
-    try {
-      await first.apply({ type: "openSession", key: KEY });
-      client.closeSession(KEY);
-      gateway.handlers["chat.history"] = () => {
-        throw new GatewayError({ code: "UNAVAILABLE", message: "history unavailable" });
-      };
-      await first.apply({ type: "reloadSession", key: KEY });
-      await until(() => client.state.transcripts[KEY]?.status === "error");
-
-      // The first retry starts a read; a second retry arrives in a later turn before it settles.
-      const read = deferred<unknown>();
-      gateway.handlers["chat.history"] = () => read.promise;
-      const before = gateway.calls("chat.history").length;
-      await first.apply({ type: "reloadSession", key: KEY });
-      await until(() => gateway.calls("chat.history").length === before + 1);
-      await first.apply({ type: "reloadSession", key: KEY });
-
-      // A queued second read would fail and replace the first read's success with error.
-      gateway.handlers["chat.history"] = () => {
-        throw new GatewayError({ code: "UNAVAILABLE", message: "history unavailable" });
-      };
-      read.resolve({ messages: [], hasMore: false });
-      await until(() => client.state.transcripts[KEY]?.status !== "loading");
-      await client.historyReadsSettled(KEY);
-      await client.historyReadsSettled(KEY);
-      expect(gateway.calls("chat.history")).toHaveLength(before + 1);
-      expect(client.state.transcripts[KEY]?.status).toBe("ready");
-    } finally {
-      first.dispose();
-      client.stop();
-    }
-  });
-
-  it("F-105: a retry carrying a stale error does not read again after the task recovered", async () => {
-    const { client, gateway } = await openTask();
-    const first = createBridgeSession(client);
-    try {
-      await first.apply({ type: "openSession", key: KEY });
-      client.closeSession(KEY);
-      gateway.handlers["chat.history"] = () => {
-        throw new GatewayError({ code: "UNAVAILABLE", message: "history unavailable" });
-      };
-      await first.apply({ type: "reloadSession", key: KEY });
-      await until(() => client.state.transcripts[KEY]?.status === "error");
-      const failed = client.state.transcripts[KEY]!.error!;
-
-      // First retry succeeds and brings the transcript back to ready.
-      gateway.handlers["chat.history"] = () => ({ messages: [], hasMore: false });
-      const before = gateway.calls("chat.history").length;
-      await first.apply({ type: "reloadSession", key: KEY, failed });
-      await until(() => client.state.transcripts[KEY]?.status === "ready");
-      expect(gateway.calls("chat.history")).toHaveLength(before + 1);
-
-      // Any further read fails and would overwrite the good history with an error.
-      gateway.handlers["chat.history"] = () => {
-        throw new GatewayError({ code: "UNAVAILABLE", message: "history unavailable" });
-      };
-      // A stale snapshot lets the view click Try again with the old error.
-      await first.apply({ type: "reloadSession", key: KEY, failed });
-      await client.historyReadsSettled(KEY);
-      await client.historyReadsSettled(KEY);
-      expect(gateway.calls("chat.history")).toHaveLength(before + 1);
-      expect(client.state.transcripts[KEY]?.status).toBe("ready");
-
-      // Without `failed`, a reload still reads unconditionally; if that fails with a different error,
-      // a retry carrying the earlier error is also ignored.
-      gateway.handlers["chat.history"] = () => {
-        throw new GatewayError({ code: "UNAVAILABLE", message: "gateway restarting" });
-      };
-      await first.apply({ type: "reloadSession", key: KEY });
-      await until(() => client.state.transcripts[KEY]?.error === "gateway restarting");
-      const afterSecondFailure = gateway.calls("chat.history").length;
-      await first.apply({ type: "reloadSession", key: KEY, failed });
-      await client.historyReadsSettled(KEY);
-      expect(gateway.calls("chat.history")).toHaveLength(afterSecondFailure);
-      expect(client.state.transcripts[KEY]?.error).toBe("gateway restarting");
-    } finally {
-      first.dispose();
-      client.stop();
     }
   });
 });

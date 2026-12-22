@@ -26,8 +26,6 @@ vi.mock("react-native-safe-area-context", () => ({
 }));
 vi.mock("../src/components/MessageActions.tsx", () => ({}));
 vi.mock("../src/components/icons.tsx", () => ({ CloseIcon: "CloseIcon", FileIcon: "FileIcon" }));
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const key = "agent:pip:picture";
 const stamp = { gatewayId: "gateway", target: 1, connectedAt: 20 };
 const expectedStamp = { gatewayId: stamp.gatewayId, target: stamp.target };

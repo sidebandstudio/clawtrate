@@ -4,14 +4,16 @@
 
 import {
   AttachmentStore,
+  BRIDGE_PATCHES_PARAM,
   createRemoteBridge,
   MAX_VIEWER_OPEN_TASKS,
   createStore,
   initialState,
-  type ClawtrateClient,
+  type BridgeSession,
   type ClawtrateState,
   type WebSocketLike,
 } from "@clawtrate/core";
+import { createEngineSession, type EngineClient } from "@clawtrate/engine-client";
 import { once } from "node:events";
 import { writeFileSync } from "node:fs";
 import { request } from "node:http";
@@ -20,7 +22,6 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import WebSocket from "ws";
-import type { HostRuntime } from "../src/host/runtime.ts";
 import {
   ACCESS_COOKIE,
   createViewerChannel,
@@ -31,6 +32,7 @@ import {
   createSnapshotGate,
   viewerState,
   startWebHost,
+  type WebHostOptions,
 } from "../src/web-host/server.ts";
 
 const TOKEN = "test-access-token";
@@ -40,37 +42,45 @@ afterEach(async () => {
 });
 
 async function host(
-  policy: HostRuntime["policy"] = {},
+  policy: WebHostOptions["runtime"]["policy"] = {},
   options: { snapshotDrainTimeoutMs?: number } = {},
 ) {
   const staticDir = tempDir("clawtrate-static-");
   writeFileSync(join(staticDir, "index.html"), "<!doctype html><title>Clawtrate</title>");
   const state = createStore(initialState);
   const interest = new Map<string, number>();
-  // Tasks the client refuses to open, as with every task slot taken.
+  // Tasks the host refuses to open, as with every task slot taken.
   const refusing = new Set<string>();
-  // What the next messages sent fail with, in order.
+  // What the next messages sent fail with, in order: a send is answered here, as the host sends on
+  // what its session answers.
   const failures: Error[] = [];
   const client = {
     store: state,
     get state() {
       return state.get();
     },
-    openSession: (key: string) => {
-      if (refusing.has(key)) throw new Error("At most 8 tasks can be open at once.");
-      interest.set(key, (interest.get(key) ?? 0) + 1);
+    follow: (key: string) => interest.set(key, (interest.get(key) ?? 0) + 1),
+    unfollow: (key: string) => interest.set(key, (interest.get(key) ?? 1) - 1),
+  } as unknown as EngineClient;
+  const runtime: WebHostOptions["runtime"] = {
+    client: client as unknown as WebHostOptions["runtime"]["client"],
+    session: (policy) => {
+      const session = createEngineSession(client, policy);
+      return {
+        ...session,
+        apply: ((command) => {
+          if (command.type === "openSession" && refusing.has(command.key)) {
+            return Promise.reject(new Error("At most 8 tasks can be open at once."));
+          }
+          if (command.type === "sendMessage") {
+            const failure = failures.shift();
+            return failure ? Promise.reject(failure) : Promise.resolve({ messageId: "m-1" });
+          }
+          return session.apply(command);
+        }) as BridgeSession["apply"],
+      };
     },
-    closeSession: (key: string) => interest.set(key, (interest.get(key) ?? 1) - 1),
-    sendMessage: () => {
-      const failure = failures.shift();
-      if (failure) throw failure;
-      return "m-1";
-    },
-    withdraw: () => {},
-  } as unknown as ClawtrateClient;
-  const runtime: HostRuntime = {
-    client,
-    info: { kind: "web", version: "test", devGateway: null },
+    info: { kind: "web", version: "test" },
     policy,
   };
   const started = startWebHost({
@@ -126,6 +136,72 @@ describe("browser reconnect (F-104)", () => {
       attachmentIds: [],
     });
     expect(sent).toEqual({ messageId: "m-1" });
+    sockets[1]!.close();
+  });
+});
+
+describe("what a viewer is sent after its hello, through a reconnect", () => {
+  /** A viewer's bridge whose sockets keep every frame type the host sent them, in order. */
+  const viewer = async (base: string, query: string) => {
+    const sockets: WebSocket[] = [];
+    const frames: string[][] = [];
+    const bridge = await createRemoteBridge({
+      open: () => {
+        const socket = new WebSocket(`${base.replace("http", "ws")}/bridge${query}`, {
+          headers: { cookie: `${ACCESS_COOKIE}=${TOKEN}`, origin: base },
+        });
+        const types: string[] = [];
+        socket.on("message", (data) =>
+          types.push((JSON.parse(String(data)) as { type: string }).type),
+        );
+        sockets.push(socket);
+        frames.push(types);
+        return socket as unknown as WebSocketLike;
+      },
+      attach: async () => {
+        throw new Error("unused");
+      },
+    });
+    return { bridge, sockets, frames };
+  };
+  const marked = (marker: string) => (state: ClawtrateState) => ({
+    ...state,
+    discovery: { ...state.discovery, error: marker },
+  });
+
+  it("gives a viewer that did not ask for patches, as an older release, each update whole", async () => {
+    const { base, store } = await host();
+    const { bridge, sockets, frames } = await viewer(base, "");
+    store.update(marked("before"));
+    await until(() => bridge.getState().discovery.error === "before");
+    // The host goes away and comes back as a new socket, as after a restart: still whole states.
+    sockets[0]!.terminate();
+    await until(() => sockets.length === 2 && sockets[1]!.readyState === WebSocket.OPEN);
+    await until(() => frames[1]!.includes("hello"));
+    store.update(marked("after"));
+    await until(() => bridge.getState().discovery.error === "after");
+    expect(frames.map((types) => types.filter((type) => type !== "result"))).toEqual([
+      ["hello", "state"],
+      ["hello", "state"],
+    ]);
+    sockets[1]!.close();
+  });
+
+  it("gives a viewer that asked for patches each update as a patch, after a reconnect too", async () => {
+    const { base, store } = await host();
+    const { bridge, sockets, frames } = await viewer(base, `?${BRIDGE_PATCHES_PARAM}=1`);
+    store.update(marked("before"));
+    await until(() => bridge.getState().discovery.error === "before");
+    sockets[0]!.terminate();
+    await until(() => sockets.length === 2 && sockets[1]!.readyState === WebSocket.OPEN);
+    await until(() => frames[1]!.includes("hello"));
+    store.update(marked("after"));
+    await until(() => bridge.getState().discovery.error === "after");
+    expect(bridge.getState()).toEqual(store.get());
+    expect(frames.map((types) => types.filter((type) => type !== "result"))).toEqual([
+      ["hello", "patch"],
+      ["hello", "patch"],
+    ]);
     sockets[1]!.close();
   });
 });

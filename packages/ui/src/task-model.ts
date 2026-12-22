@@ -17,7 +17,7 @@ import {
   type TaskModelTarget,
 } from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
-import { levelWord } from "./bots/words.ts";
+import { EFFORT_LABEL, levelWord } from "./bots/words.ts";
 
 /** The words when the gateway's answer, or a read after it, doesn't show the change. */
 export const UNCONFIRMED = "Couldn't confirm the change. Showing what the gateway has.";
@@ -223,13 +223,13 @@ export function modelChangeWords(
   if (patch.fastMode !== undefined) return `${fastModeStateWords(fast)}${next}`;
   // The bot's model alone, its effort kept (the engine's model menu), or both ("Use its own").
   if (patch.model === null)
-    return `Back to ${botName}'s own model${patch.thinkingLevel === null ? " and effort" : ""}${next}`;
+    return `Back to ${botName}'s own model${patch.thinkingLevel === null ? " and how hard it thinks" : ""}${next}`;
   const effortWord = effort ? levelWord(effort) : `${botName}'s own`;
   if (patch.model !== undefined) {
     const followed = patch.thinkingLevel !== undefined || effort !== previousEffort;
-    return `Model changed to ${patch.model}${followed ? `, effort to ${effortWord}` : ""}${next}`;
+    return `Model changed to ${patch.model}${followed ? `, how hard it thinks to ${effortWord}` : ""}${next}`;
   }
-  return `Effort changed to ${effortWord}${next}`;
+  return `${EFFORT_LABEL} changed to ${effortWord}${next}`;
 }
 
 /** The changes kept now (for tests). */

@@ -1,0 +1,162 @@
+/* The whole exchange between two bots, in the Work pane's place (#4326). */
+.exchange-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.exchange-page .work-top h2 {
+  margin-left: 6px;
+}
+
+.work-sections[hidden] {
+  display: none;
+}
+
+.exchange-scroll {
+  padding-top: var(--space-4);
+  overflow-anchor: none;
+}
+
+.exchange-scroll :is(ol, ul) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.exchange-scroll > ol > li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 10px;
+}
+
+.exchange-scroll > ol > li + li {
+  margin-top: var(--space-5);
+}
+
+.exchange-scroll > ol > li > .avatar {
+  width: 28px;
+  height: 28px;
+}
+
+.exchange-from {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.exchange-from b {
+  font-weight: var(--weight-medium);
+}
+
+.exchange-from time,
+.exchange-cut,
+.exchange-gone {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.exchange-words {
+  margin: 2px 0 0;
+  font-size: var(--text-md);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.exchange-cut {
+  margin: 4px 0 0;
+}
+
+.exchange-gone {
+  align-self: center;
+  margin: 0;
+}
+
+.exchange-scroll ul {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.exchange-scroll ul > li {
+  max-width: 100%;
+}
+
+.exchange-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-md);
+  text-align: left;
+  cursor: pointer;
+}
+
+[data-input="touch"] .exchange-page :is(.exchange-file, .button) {
+  min-height: 44px;
+}
+
+.exchange-file:hover {
+  background: var(--bg-hover);
+}
+
+.exchange-file .icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--text-muted);
+}
+
+.exchange-file span {
+  overflow-wrap: anywhere;
+}
+
+.exchange-file small {
+  flex: none;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.exchange-earlier {
+  display: block;
+  margin: 0 auto var(--space-5);
+}
+
+.exchange-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.exchange-failed p {
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.exchange-scroll > ol + .exchange-failed {
+  margin-top: var(--space-5);
+}
+
+.exchange-scroll > .exchange-failed + ol {
+  margin-top: var(--space-5);
+}
+
+.exchange-foot {
+  flex: none;
+  padding: 12px var(--space-5);
+  border-top: 1px solid var(--border);
+}

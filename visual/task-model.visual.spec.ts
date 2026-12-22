@@ -16,7 +16,7 @@ async function chooseEffort(page: Page, level: string): Promise<void> {
   await expect(effort).toBeEnabled();
   await effort.click();
   await page
-    .getByRole("menu", { name: "Effort" })
+    .getByRole("menu", { name: "How hard it thinks" })
     .getByRole("menuitemradio", { name: level })
     .click();
 }
@@ -28,7 +28,9 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
     test(`F-045: a task's model and effort in its Details, ${size.name}`, async ({ page }) => {
       await openFixture(page, `${DETAILS}&taskmodel=set`);
       await expect(page.getByTestId("task-model-select")).toHaveAccessibleName("Model: dev-1");
-      await expect(page.getByTestId("task-effort-select")).toHaveAccessibleName("Effort: Medium");
+      await expect(page.getByTestId("task-effort-select")).toHaveAccessibleName(
+        "How hard it thinks: Medium",
+      );
       await settle(page);
       await expect(page).toHaveScreenshot(`task-model-dark-${size.name}.png`);
     });
@@ -38,14 +40,16 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
     }) => {
       await openFixture(page, `${DETAILS}&taskmodel=set`);
       await chooseEffort(page, "High");
-      await expect(page.getByTestId("task-effort-select")).toHaveAccessibleName("Effort: High");
+      await expect(page.getByTestId("task-effort-select")).toHaveAccessibleName(
+        "How hard it thinks: High",
+      );
       // On a phone the pane covers the conversation: close it to see the line.
       if (size.phone) {
         await page.keyboard.press("Escape");
         await expect(page.getByTestId("work-panel")).toBeHidden();
       }
       const line = page.getByTestId("model-change");
-      await expect(line).toHaveText("Effort changed to High · from the next turn");
+      await expect(line).toHaveText("How hard it thinks changed to High · from the next turn");
       // The host was asked, with the hello the pane's row was read on, and recorded it.
       const sent = await page.evaluate(() =>
         (
@@ -62,12 +66,14 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
     });
 
     test(`F-045: a change waits for the running turn, ${size.name}`, async ({ page }) => {
-      await openFixture(page, `${RUNNING}&taskmodel=held`);
+      await openFixture(page, `gateway=on&${RUNNING}&taskmodel=held`);
       await chooseEffort(page, "High");
       await expect(page.getByTestId("task-model-line")).toHaveText("Held until Otto's turn ends.");
       await expect(page.getByTestId("task-model-select")).toBeDisabled();
       // What was chosen shows while it waits; the gateway still has Medium.
-      await expect(page.getByTestId("task-effort-select")).toHaveAccessibleName("Effort: High");
+      await expect(page.getByTestId("task-effort-select")).toHaveAccessibleName(
+        "How hard it thinks: High",
+      );
       await settle(page);
       // The Work pane's live region, where the control speaks on the next frame.
       await expect(page.getByTestId("work-announcer")).toBeAttached();
@@ -95,7 +101,7 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
     }) => {
       await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=details`);
       await onEngine(page);
-      // The task runs on Claude Code's default, which Claude Code lists with no effort levels.
+      // The task runs on Claude Code picks, which Claude Code lists with no effort levels.
       await page.evaluate(() => {
         const fixture = (
           window as unknown as {
@@ -106,7 +112,7 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
           }
         ).clawtrateFixture;
         const models = [
-          ["default", "Claude Code's default", []],
+          ["default", "Claude Code picks", []],
           ["sonnet", "Sonnet", ["low", "medium", "high"]],
         ].map(([id, name, levels]) => ({
           provider: "claude",
@@ -138,17 +144,17 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
       });
       const pane = page.getByTestId("work-panel");
       const select = pane.getByTestId("task-model-select");
-      await expect(select).toHaveAccessibleName("Model: Claude Code's default");
+      await expect(select).toHaveAccessibleName("Model: Claude Code picks");
       // The heading names it; the select shows the model alone, never cut.
-      await expect(select).toHaveText("Claude Code's default");
+      await expect(select).toHaveText("Claude Code picks");
       const value = select.locator("span").first();
       expect(await value.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
         true,
       );
       await expect(pane.getByTestId("task-effort-select")).toHaveCount(0);
-      await expect(pane.getByTestId("task-effort")).toHaveText("EffortOtto's own");
+      await expect(pane.getByTestId("task-effort")).toHaveText("How hard it thinksOtto's own");
       await expect(pane.getByTestId("task-effort-line")).toHaveText(
-        "No effort levels are listed for Claude Code's default.",
+        "This model doesn't let you choose how hard it thinks.",
       );
       await page.mouse.move(0, 0);
       await settle(page);
@@ -156,14 +162,16 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
     });
 
     test(`F-045: a change the gateway refused says why, ${size.name}`, async ({ page }) => {
-      await openFixture(page, `${DETAILS}&taskmodel=refused`);
+      await openFixture(page, `gateway=on&${DETAILS}&taskmodel=refused`);
       await chooseEffort(page, "High");
       await expect(page.getByTestId("task-model-line")).toHaveText(
         'Couldn\'t change the model: thinkingLevel "high" is not supported for scripted/dev-1 (use off|low|medium)',
       );
       // Nothing changed, so no line in the conversation and the select shows what the gateway has.
       await expect(page.getByTestId("model-change")).toHaveCount(0);
-      await expect(page.getByTestId("task-effort-select")).toHaveAccessibleName("Effort: Medium");
+      await expect(page.getByTestId("task-effort-select")).toHaveAccessibleName(
+        "How hard it thinks: Medium",
+      );
       await settle(page);
       await expect(page).toHaveScreenshot(`task-model-refused-dark-${size.name}.png`);
     });
@@ -193,7 +201,7 @@ test.describe("task model keyboard", () => {
   test("F-045: the pane's Tab order is its head, its tabs, then the Model group in reading order, and nothing of it takes focus by itself", async ({
     page,
   }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}&access=write&taskmodel=set`);
+    await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}&access=write&taskmodel=set`);
     await page.getByRole("button", { name: "Show work panel" }).click();
     const work = page.getByTestId("work-panel");
     await work.getByRole("tab", { name: "Details" }).click();
@@ -232,7 +240,7 @@ test.describe("task model keyboard", () => {
     const tab = at("tab");
     const info = at("About this task's model");
     const pick = at(/^Model: /);
-    const effort = at(/^Effort: /);
+    const effort = at(/^How hard it thinks: /);
     expect(tab).toBeGreaterThanOrEqual(0);
     expect(info).toBeGreaterThan(tab);
     expect(pick).toBeGreaterThan(info);

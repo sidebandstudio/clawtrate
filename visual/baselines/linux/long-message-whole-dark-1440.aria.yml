@@ -6,45 +6,52 @@
   - list:
     - listitem:
       - heading "Bots" [level=2]
+      - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
       - button "Add a bot"
     - listitem:
       - list "Bot list":
         - listitem:
+          - button "Otto's chats" [expanded]
           - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
         - listitem:
+          - button "Juniper's chats"
           - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
         - listitem:
+          - button "Marlow's chats"
           - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
         - listitem:
+          - button "Pip's chats"
           - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
         - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
     - listitem:
       - button "Show all 5 bots": All 5 bots
-    - listitem:
-      - heading "Tasks" [level=2]
-      - button "New task"
-      - list "Otto's tasks":
-        - listitem:
-          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
-        - listitem:
-          - button "Disk almost full on the media box"
-        - listitem:
-          - button "Weekly backup check, unread": Weekly backup check
-        - listitem:
-          - button "Certificate renewal warning"
-        - listitem:
-          - button "Router firmware"
-        - listitem:
-          - button "Printer offline again"
-        - listitem:
-          - button "Show all 15"
-        - listitem:
-          - button "Archived"
   - status
   - button "Routines"
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
@@ -67,7 +74,6 @@
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: 2 actions · 1 failed
     - group "You":
       - paragraph: Keep an eye on it and tell me if the disk fills up.
     - toolbar "Actions for your message":
@@ -86,7 +92,6 @@
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: 1 action
     - paragraph: Session resumed after a gateway restart.
     - text: Today 5:31 PM
     - group "You":
@@ -115,7 +120,6 @@
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: 2 actions
     - group "You":
       - paragraph: Yes, clear the transcode cache.
     - toolbar "Actions for your message":
@@ -160,8 +164,7 @@
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: 2 actions · 1 unknown
-    - 'button "Replying to Otto: Nothing alarming that I can see from here. The system log is outside my workspace…. Open the thread"': "Otto: Nothing alarming that I can see from here. The system log is outside my workspace…"
+    - 'button "Replying to Otto: Nothing alarming that I can see from here. The system log is outside my workspace… Open the thread"': "Otto: Nothing alarming that I can see from here. The system log is outside my workspace…"
     - group "You":
       - paragraph: Could you read the system log another way?
     - toolbar "Actions for your message":

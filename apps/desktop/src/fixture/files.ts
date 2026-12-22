@@ -7,10 +7,19 @@
 //                        (tools: a script, notes and a long report too, for the reader's tools)
 //                        (kinds: a `data` folder in the workspace of tables, JSON, a drawing, a page)
 //                        (save: an `out` folder in the workspace with a file no view draws, sent whole)
+//                        (covers: PDFs sent whole on this Mac's engine (`wifi=`), as it sends them:
+//                        one that draws, one that isn't a PDF, one that won't parse, one past the
+//                        engine's limit; on a gateway, none is sent)
+//                        (word-covers: covers' PDFs, and Word files sent whole on this Mac's engine:
+//                        one that draws, one named a Word file that can't be read)
 //                        (error: the first fetch fails; stale: every fetch after the first)
 //   &checkout=1          the task works in a git checkout
 //   &fileload=failed     the first opening of a file fails; Try again succeeds
 //   window.fileReadsHeld while true, every opening of a file waits (its loading state)
+//   window.fileListsHeld while true, every fetch of the task's list waits (its loading state)
+//   window.fileReadsSeen when set to a list, every path read is added to it
+//   window.ledgerChanged when true, report/ledger.pdf (files=covers) reads as a new version,
+//                        changed a minute later, in its reads and in the lists fetched after
 
 import {
   newRun,
@@ -32,6 +41,9 @@ import {
 import { OPEN_TASK } from "./data.ts";
 import { KINDS_FILES } from "./files-kinds.ts";
 import { TOOLS_NOTES, TOOLS_REPORT, TOOLS_SCRIPT } from "./files-tools.ts";
+import { layoutReportDocx } from "../../../../packages/ui/test/docx-fixtures.ts";
+
+const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
 export const FILE_STATES = [
   "loaded",
@@ -46,6 +58,8 @@ export const FILE_STATES = [
   "tools",
   "kinds",
   "save",
+  "covers",
+  "word-covers",
 ] as const;
 export type FileState = (typeof FILE_STATES)[number];
 
@@ -54,7 +68,13 @@ const MINUTE = 60_000;
 /** The bytes of `out/archive.bin` in the save scene: not text, so no view draws them. */
 const ARCHIVE = Uint8Array.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x01, 0xfe, 0xff, 0x00, 0x2a]);
 
-export type FileParams = { state: FileState | null; checkout: boolean; failFirstOpen: boolean };
+export type FileParams = {
+  state: FileState | null;
+  checkout: boolean;
+  failFirstOpen: boolean;
+  /** The app is on this Mac's engine (`?wifi=`), which sends a PDF whole; a gateway never does. */
+  engine?: boolean;
+};
 
 export function fileParams(params: URLSearchParams): FileParams {
   const state = params.get("files");
@@ -62,6 +82,7 @@ export function fileParams(params: URLSearchParams): FileParams {
     state: (FILE_STATES as readonly string[]).includes(state ?? "") ? (state as FileState) : null,
     checkout: params.get("checkout") === "1",
     failFirstOpen: params.get("fileload") === "failed",
+    engine: params.has("wifi"),
   };
 }
 
@@ -189,6 +210,17 @@ export function chartPicture(): Uint8Array {
   });
 }
 
+/** A crew's mark: a white peak on a green disc, on white, 48 pixels square. */
+export function crewMark(): Uint8Array {
+  return png(48, 48, (x, y) => {
+    const [dx, dy] = [x - 23.5, y - 23.5];
+    if (dx * dx + dy * dy > 23 * 23) return [255, 255, 255];
+    // The peak: a triangle from the disc's lower third up to its middle's top.
+    if (y >= 12 && y <= 34 && Math.abs(dx) <= (y - 12) * 0.75) return [255, 255, 255];
+    return [10, 110, 92];
+  });
+}
+
 /** Half a second of a 440 Hz tone, as 8 kHz mono 16-bit WAV. */
 export function toneRecording(): Uint8Array {
   const rate = 8000;
@@ -213,6 +245,57 @@ export function toneRecording(): Uint8Array {
   for (let i = 0; i < samples; i += 1)
     view.setInt16(44 + i * 2, Math.round(Math.sin((2 * Math.PI * 440 * i) / rate) * 8000), true);
   return out;
+}
+
+/** A one-page PDF made for this fixture: a blue band, a title and a red block on a white page. */
+export function coverPdf(): Uint8Array {
+  const content =
+    "0.13 0.35 0.65 rg 56 690 500 70 re f\nBT /F1 28 Tf 56 630 Td (Quarterly disk report) Tj ET\n0.75 0.2 0.2 rg 56 260 240 320 re f";
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+  ];
+  let pdf = "%PDF-1.7\n";
+  const offsets = objects.map((body, index) => {
+    const at = pdf.length;
+    pdf += `${index + 1} 0 obj\n${body}\nendobj\n`;
+    return at;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const at of offsets) pdf += `${String(at).padStart(10, "0")} 00000 n \n`;
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return utf8Bytes(pdf);
+}
+
+/** A PDF made for this fixture of `count` pages, each titled with `title` and its number. */
+export function pagesPdf(title: string, count: number): Uint8Array {
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    `<< /Type /Pages /Kids [${Array.from({ length: count }, (_, i) => `${4 + i * 2} 0 R`).join(" ")}] /Count ${count} >>`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  for (let page = 1; page <= count; page += 1) {
+    const content = `BT /F1 28 Tf 56 700 Td (${title}, page ${page}) Tj ET`;
+    objects.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + (page - 1) * 2} 0 R >>`,
+      `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    );
+  }
+  let pdf = "%PDF-1.7\n";
+  const offsets = objects.map((body, index) => {
+    const at = pdf.length;
+    pdf += `${index + 1} 0 obj\n${body}\nendobj\n`;
+    return at;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const at of offsets) pdf += `${String(at).padStart(10, "0")} 00000 n \n`;
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return utf8Bytes(pdf);
 }
 
 /** One second of a solid blue 64 x 36 frame, VP8 in WebM, made for this fixture with ffmpeg's colour source. */
@@ -350,9 +433,84 @@ function taskFiles(now: number, params: FileParams): FixtureFile[] {
         mimeType: "text/plain",
       },
     );
+  if (params.state === "word-covers")
+    files.push(
+      {
+        path: "report/survey.docx",
+        kind: "modified",
+        ago: 1,
+        content: layoutReportDocx(),
+        mimeType: DOCX,
+      },
+      // Named a Word file, with a zip's start, but no document: its row keeps its icon.
+      {
+        path: "report/old-minutes.docx",
+        kind: "modified",
+        ago: 1,
+        content: utf8Bytes("PK\u0003\u0004 these minutes were never saved whole"),
+        mimeType: DOCX,
+      },
+    );
+  if (params.state === "covers" || params.state === "word-covers")
+    files.push(
+      // Not a PDF, though named one: its row keeps its icon.
+      {
+        path: "report/scan.pdf",
+        kind: "modified",
+        ago: 1,
+        content: Uint8Array.from({ length: 2048 }, (_, i) => (i * 13) & 255),
+        mimeType: "application/pdf",
+      },
+      {
+        path: "report/quarterly.pdf",
+        kind: "modified",
+        ago: 2,
+        content: coverPdf(),
+        mimeType: "application/pdf",
+      },
+      // A PDF's start, then bytes no PDF reader can read.
+      {
+        path: "report/draft.pdf",
+        kind: "read",
+        ago: 2,
+        content: utf8Bytes(`%PDF-1.7\n${"no objects here\n".repeat(64)}`),
+        mimeType: "application/pdf",
+      },
+      // PDFs of several pages, to read at a page and a zoom.
+      {
+        path: "report/ledger.pdf",
+        kind: "read",
+        ago: 2,
+        content: pagesPdf("Ledger", 6),
+        mimeType: "application/pdf",
+      },
+      {
+        path: "report/minutes.pdf",
+        kind: "read",
+        ago: 2,
+        content: pagesPdf("Minutes", 4),
+        mimeType: "application/pdf",
+      },
+      // Past the rows' cap: never read for a cover. Past the engine's limit too: it sends none of it.
+      {
+        path: "report/archive.pdf",
+        kind: "read",
+        ago: 3,
+        size: 6_291_456,
+        mimeType: "application/pdf",
+        limit: { code: "text-too-large", size: 6_291_456, limit: 5_242_880 },
+      },
+    );
   void now;
   return files;
 }
+
+/** The ledger's new version, when a check asked for it (`window.ledgerChanged`), is a minute newer. */
+const ledgerChanged = (path: string) =>
+  path === "report/ledger.pdf" &&
+  (globalThis as { ledgerChanged?: boolean }).ledgerChanged === true;
+const changedAt = (file: FixtureFile, now: number) =>
+  now - file.ago * MINUTE + (ledgerChanged(file.path) ? MINUTE : 0);
 
 function toTaskFile(file: FixtureFile, now: number): TaskFile {
   const bytes = file.content ?? (file.text !== undefined ? utf8Bytes(file.text) : null);
@@ -363,7 +521,7 @@ function toTaskFile(file: FixtureFile, now: number): TaskFile {
     kind: file.kind,
     missing: file.missing === true,
     size: file.size ?? bytes?.length ?? null,
-    updatedAt: now - file.ago * MINUTE,
+    updatedAt: changedAt(file, now),
   };
 }
 
@@ -529,7 +687,8 @@ export function withFileRuns(
     ...transcripts,
     [OPEN_TASK]: {
       ...disk,
-      runs,
+      // A scene's own turns keep their runs: the engine keeps a turn's work in its run.
+      runs: [...disk.runs, ...runs],
       live: active ? { runId: active.id, text: "" } : disk.live,
     },
   };
@@ -635,10 +794,32 @@ export function fileAnswers(now: number, params: FileParams) {
       name: file.path.split("/").pop()!,
       path,
       size: toTaskFile(file, now).size,
-      updatedAt: now - file.ago * MINUTE,
+      updatedAt: changedAt(file, now),
       mimeType: file.mimeType ?? null,
     };
+    // A gateway's readers send no PDF or Word file at all.
+    const whole = file.mimeType === "application/pdf" || file.mimeType === DOCX;
+    if (whole && !params.engine)
+      return {
+        status: "cannot-show",
+        facts,
+        limit: { code: "not-text-or-media", mimeType: file.mimeType ?? null },
+      };
     if (file.limit) return { status: "cannot-show", facts, limit: file.limit };
+    // A PDF or Word file, as the engine sends one: no view of the reader's draws it, so its whole
+    // bytes. `window.ledgerChanged`: a check sets it to have the ledger read as a new version.
+    if (whole && file.content) {
+      const content = ledgerChanged(path) ? pagesPdf("Ledger, revised", 6) : file.content;
+      return {
+        status: "cannot-show",
+        facts,
+        limit: { code: "not-text-or-media", mimeType: null },
+        file: {
+          bytes: content.length,
+          transfer: { id: null, chunks: 1, data: toBase64(content) },
+        },
+      };
+    }
     // In the writing scene, the note is read again once its edit lands, and has changed.
     if (params.state === "writing" && path === "notes/disk-2026-11-16.md") noteReads += 1;
     const written =
@@ -690,6 +871,8 @@ export function fileAnswers(now: number, params: FileParams) {
       case "listTaskFiles": {
         lists += 1;
         if (params.state === "loading") return forever;
+        const held = globalThis as { fileListsHeld?: boolean };
+        while (held.fileListsHeld === true) await new Promise((wait) => setTimeout(wait, 20));
         // The first fetch fails; Try again succeeds.
         if (params.state === "error" && lists === 1)
           throw new Error("The gateway did not answer in time.");
@@ -699,8 +882,11 @@ export function fileAnswers(now: number, params: FileParams) {
       }
       case "readTaskFile":
       case "readWorkspaceFile": {
-        // A picture's row reads it for its small picture: only a file opened counts as an opening.
-        if (!/\.(png|jpe?g|gif|webp|avif|bmp)$/i.test(command.path)) opens += 1;
+        // A picture's or a PDF's row reads it for its small picture: only a file opened counts as
+        // an opening.
+        if (!/\.(png|jpe?g|gif|webp|avif|bmp|pdf)$/i.test(command.path)) opens += 1;
+        // `window.fileReadsSeen`: when a check sets it, every path read is added to it.
+        (globalThis as { fileReadsSeen?: string[] }).fileReadsSeen?.push(command.path);
         // `window.fileReadsHeld`: a check holds every read of a file until it lets them go.
         const held = globalThis as { fileReadsHeld?: boolean };
         while (held.fileReadsHeld === true) await new Promise((wait) => setTimeout(wait, 20));

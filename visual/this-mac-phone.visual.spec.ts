@@ -27,7 +27,7 @@ async function computer(page: Page, wifi: string, theme: Theme) {
   const settings = settingsPage(page);
   await expect(settings.first()).toBeVisible();
   await settings
-    .getByRole("button", { name: /^Machines/ })
+    .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
   await settings.locator('[data-machine="here"] .mh-open').click();
@@ -51,6 +51,23 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     const name = (scene: string) => `this-mac-phone-${scene}-${theme}-${size.name}.png`;
     test.describe(`A phone on the same Wi-Fi, ${theme}, at ${size.name}`, () => {
       test.use(contextFor(size, theme));
+
+      test("#3737: Your iPhone opens the code sheet in one step, over this Mac's page in Computers", async ({
+        page,
+      }) => {
+        await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&wifi=on`, theme);
+        await page.keyboard.press("ControlOrMeta+,");
+        const settings = settingsPage(page);
+        await settings.getByRole("button", { name: "Your iPhone", exact: true }).click();
+        const shown = page.getByTestId("this-mac-phone-sheet");
+        await expect(shown.getByRole("heading", { name: "Connect a phone" })).toBeVisible();
+        await expect(shown.getByTestId("phone-leads")).toHaveText(LEADS);
+        await picture(page, name("your-iphone"));
+        await page.keyboard.press("Escape");
+        await expect(shown).toBeHidden();
+        await expect(settings.getByTestId("machine-page")).toBeVisible();
+        await expect(settings.getByRole("heading", { name: /This Mac/ })).toBeVisible();
+      });
 
       test("panel 4: the same Wi-Fi, its line, Turn on and its i", async ({ page }) => {
         const shown = await sheet(page, "off", theme);
@@ -105,6 +122,22 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(shown.getByText("If that wasn't your phone, remove it.")).toBeVisible();
         await expect(shown.getByRole("button", { name: "Done" })).toBeVisible();
         await picture(page, name("joined"));
+      });
+
+      test("#4446: only Remove's question shows while it is open; Cancel brings the sheet back, on Remove", async ({
+        page,
+      }) => {
+        const shown = await sheet(page, "joined", theme);
+        await shown.getByRole("button", { name: "Turn on" }).click();
+        await expect(shown.getByText("iPhone is connected")).toBeVisible();
+        await shown.getByRole("button", { name: "Remove" }).click();
+        const ask = page.getByTestId("phone-remove");
+        await expect(ask.getByRole("button", { name: "Cancel" })).toBeFocused();
+        await expect(shown).toBeHidden();
+        await ask.getByRole("button", { name: "Cancel" }).click();
+        await expect(ask).toHaveCount(0);
+        await expect(shown.getByText("iPhone is connected")).toBeVisible();
+        await expect(shown.getByRole("button", { name: "Remove" })).toBeFocused();
       });
 
       test("panel 2's Remove asks first, then removes", async ({ page }) => {

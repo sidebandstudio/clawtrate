@@ -63,8 +63,8 @@ export const NO_FAST_MODE = "This model doesn't offer fast mode.";
  */
 export function noFastModeWords(model: string, where?: string): string {
   return where
-    ? `${model} doesn't offer fast mode. ${where}, choose a model that offers fast mode.`
-    : `${model} doesn't offer fast mode. To use fast mode, choose a model that offers it.`;
+    ? `${model}: no fast mode. ${where}, choose a model that offers fast mode.`
+    : `${model}: no fast mode. To use fast mode, choose a model that offers it.`;
 }
 
 export function fastModeFailure(reason: string): string {
@@ -147,11 +147,4 @@ export function botFastWords(own: FastMode | null, gatewayDefault: FastMode | nu
       ? `On by the gateway's default${fastModeName(gatewayDefault) ? ` (${fastModeName(gatewayDefault)})` : ""}.`
       : null;
   return first ? `${first} ${FAST_MODE_COST}` : FAST_MODE_COST;
-}
-
-/** A `models.list` row's `supportsFastMode`: false where fast mode is confirmed to do nothing. */
-export function modelFastOf(raw: unknown): { supportsFast?: boolean } {
-  const row =
-    typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : undefined;
-  return typeof row?.supportsFastMode === "boolean" ? { supportsFast: row.supportsFastMode } : {};
 }

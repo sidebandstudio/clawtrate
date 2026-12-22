@@ -6,19 +6,21 @@
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Accounts"
-    - button "Usage"
-    - button "Gateway"
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Computers"
+    - button "Your iPhone"
     - button "General"
     - button "Appearance"
     - button "Updates"
+    - button "Advanced"
     - paragraph: Clawtrate 0.1.0
   - status
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Credits and licenses":
-  - button "Back to Updates"
+  - button "Back to Advanced"
   - heading "Credits and licenses" [level=3]
   - paragraph: Clawtrate is MIT licensed and built on open-source software, specifications, typefaces, and icon sets.
   - region "Core upstream projects":
@@ -57,16 +59,6 @@
           - /url: https://github.com/remarkjs/react-markdown
         - text: MIT
         - paragraph: Titus Wormer, Espen Hovlandsdal, and the unified collective build the Markdown and GitHub Flavored Markdown parsers used for transcripts, file previews, and formatted copy.
-      - listitem:
-        - link "Noble cryptography":
-          - /url: https://github.com/paulmillr/noble-curves
-        - text: MIT
-        - paragraph: Paul Miller builds @noble/ciphers, @noble/curves, and @noble/hashes used for end-to-end relay encryption and device signing.
-      - listitem:
-        - link "Noise Protocol Framework and Cacophony":
-          - /url: https://noiseprotocol.org/
-        - text: Public domain / Unlicense
-        - paragraph: Trevor Perrin authored the Noise Protocol Framework specification (revision 34) implemented by the relay channel, and the Cacophony project provides the test vectors that verify it.
   - region "Fonts and third-party logos":
     - heading "Fonts and third-party logos" [level=4]
     - list:
@@ -151,9 +143,7 @@
     - group: "@jridgewell/gen-mapping and 2 other MIT packages MIT"
     - group: "@jridgewell/resolve-uri 3.1.3 MIT"
     - group: "@modelcontextprotocol/sdk 1.32.2 MIT"
-    - group: "@noble/ciphers 2.4.0 MIT"
-    - group: "@noble/curves and 1 other MIT package MIT"
-    - group: "@openclaw/gateway-client and 1 other MIT package MIT"
+    - group: "@openclaw/gateway-protocol 2026.10.6 MIT"
     - group: "@types/debug and 7 other MIT packages MIT"
     - group: accepts and 1 other MIT package MIT
     - group: ajv 8.20.0 MIT
@@ -217,7 +207,7 @@
     - group: inherits 2.0.4 ISC
     - group: inline-style-parser 0.2.9 MIT
     - group: ip-address 10.7.7 MIT
-    - group: ipaddr.js and 1 other MIT package MIT
+    - group: ipaddr.js 1.9.1 MIT
     - group: is-promise 4.0.0 MIT
     - group: isexe and 3 other ISC packages ISC
     - group: jose 6.3.0 MIT
@@ -275,4 +265,5 @@
     - group: ws 8.23.0 MIT
     - group: zod 4.6.7 MIT
     - group: zod-to-json-schema 3.25.2 ISC
+  - status
 - status

@@ -1,11 +1,12 @@
-// The files a person sent, under their message and on its side (F-557), as the
-// desktop shows them (`packages/ui/src/SentFiles.tsx`). A picture is read once it
+// The files a person sent, on their message's side (F-557), as the desktop shows them
+// (`packages/ui/src/SentFiles.tsx`): with words, pictures come before them and named files
+// after them, each in the order sent; without words, the order sent. A picture is read once it
 // is on screen: a quiet placeholder keeps its place while it loads, and a tap opens
 // it larger. A line shows only when it can't be shown, with Try again when the read
 // failed. Any other file is its name and size.
 
 import type { SentAttachment } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Image, Modal, Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
 import { NameValueRow } from "./NameValueRow.tsx";
@@ -183,31 +184,35 @@ function SentPicture({
   index,
   file,
   onScreen,
+  shown,
+  update,
 }: {
   taskKey: string;
   messageKey: string | null;
   index: number;
   file: SentAttachment;
   onScreen: boolean;
+  shown: SentPictureShown;
+  update: (index: number, shown: SentPictureShown) => void;
 }) {
   const { send, client } = useRuntime();
   const machine = useMachine();
   const { c } = useTheme();
-  const [shown, setShown] = useState<SentPictureShown>(
-    messageKey ? { status: "loading" } : { status: "cannot-load" },
-  );
+  const setShown = useCallback((next: SentPictureShown) => update(index, next), [index, update]);
   // Why it didn't load goes to the app's log, by its fixed reason: the line on screen says only
   // that it didn't.
   useEffect(() => {
     if (shown.status === "failed") console.error(pictureLogLine(shown));
   }, [shown]);
-  const [attempt, setAttempt] = useState(0);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const [open, setOpen] = useState(false);
   // Where this chat was drawn: a picture read back goes only to that gateway.
   const drawnOn = useRef<ShownStamp | null>(null);
+  // Only a picture still loading is read: one moved beside the words after its read keeps
+  // that result, and Try again sets it loading again.
+  const loading = shown.status === "loading";
   useEffect(() => {
-    if (!messageKey || !onScreen) return;
+    if (!messageKey || !onScreen || !loading) return;
     let current = true;
     drawnOn.current ??= shownStamp(client.store.get().connection);
     const source = { getState: client.store.get, subscribe: client.store.subscribe };
@@ -219,7 +224,7 @@ function SentPicture({
     return () => {
       current = false;
     };
-  }, [send, client, taskKey, messageKey, index, onScreen, attempt]);
+  }, [send, client, taskKey, messageKey, index, onScreen, loading, setShown]);
 
   const alt = sentPictureAlt(file);
   // In a message that can be held: its actions for VoiceOver, and the hold over its own press.
@@ -272,49 +277,73 @@ function SentPicture({
       file={file}
       line={sentPictureLine(shown.status, machine)}
       testID="sent-picture"
-      onRetry={
-        shown.status === "failed"
-          ? () => {
-              setShown({ status: "loading" });
-              setAttempt((n) => n + 1);
-            }
-          : undefined
-      }
+      onRetry={shown.status === "failed" ? () => setShown({ status: "loading" }) : undefined}
     />
   );
 }
 
-/**
- * Every file of your message, in its order, on the message's side. `messageKey` names the
- * message; `onScreen` says the message has come on screen, so its pictures are read.
- */
-export function SentFiles({
-  taskKey,
-  messageKey,
-  files,
-  onScreen,
-}: {
+type SentFilesProps = {
   taskKey: string;
+  /** Names the message; null when there is none to read its pictures by. */
   messageKey: string | null;
   files: readonly SentAttachment[];
+  /** Says the message has come on screen, so its pictures are read. */
   onScreen: boolean;
-}) {
+  /** The person's words, when the message has them. */
+  children?: ReactNode;
+};
+
+export function SentFiles(props: SentFilesProps) {
+  if (props.files.length === 0) return props.children;
+  return <Attachments key={props.messageKey} {...props} />;
+}
+
+/** Each picture's state is kept here, by its index among all the files, to know its side of the words. */
+function Attachments({ taskKey, messageKey, files, onScreen, children }: SentFilesProps) {
+  const [pictures, setPictures] = useState<Record<number, SentPictureShown>>({});
+  const update = useCallback((index: number, shown: SentPictureShown) => {
+    setPictures((before) => ({ ...before, [index]: shown }));
+  }, []);
+  const above: ReactNode[] = [];
+  const below: ReactNode[] = [];
+  files.forEach((file, index) => {
+    if (!drawsAsPicture(file)) {
+      below.push(<FileLine key={index} file={file} line={null} testID="sent-file" />);
+      return;
+    }
+    const shown =
+      pictures[index] ?? (messageKey ? { status: "loading" } : { status: "cannot-load" });
+    // A placeholder and its Try again keep the picture's place; one that is only a named file
+    // goes with the other files under the words.
+    const group =
+      children &&
+      (shown.status === "loading" || shown.status === "shown" || shown.status === "failed")
+        ? above
+        : below;
+    group.push(
+      <SentPicture
+        key={index}
+        taskKey={taskKey}
+        messageKey={messageKey}
+        index={index}
+        file={file}
+        onScreen={onScreen}
+        shown={shown}
+        update={update}
+      />,
+    );
+  });
+  const column = (group: ReactNode[]) =>
+    group.length > 0 && (
+      <View testID="sent-files" style={{ alignSelf: "stretch", alignItems: "flex-end", gap: 6 }}>
+        {group}
+      </View>
+    );
   return (
-    <View testID="sent-files" style={{ alignSelf: "stretch", alignItems: "flex-end", gap: 6 }}>
-      {files.map((file, index) =>
-        drawsAsPicture(file) ? (
-          <SentPicture
-            key={index}
-            taskKey={taskKey}
-            messageKey={messageKey}
-            index={index}
-            file={file}
-            onScreen={onScreen}
-          />
-        ) : (
-          <FileLine key={index} file={file} line={null} testID="sent-file" />
-        ),
-      )}
-    </View>
+    <>
+      {column(above)}
+      {children}
+      {column(below)}
+    </>
   );
 }

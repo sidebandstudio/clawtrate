@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./help": "./src/commands/help.ts",
+    "./fold": "./src/fold/entry.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json"
@@ -16,7 +18,7 @@
   "devDependencies": {
     "@clawtrate/agents": "workspace:*",
     "@clawtrate/ui": "workspace:*",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@types/ws": "8.18.2",

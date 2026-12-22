@@ -1,4 +1,4 @@
-// On the engine, Settings › Providers, dark, at 1440 and at phone width: each subscription's row
+// On the engine, Settings › Subscriptions, dark, at 1440 and at phone width: each subscription's row
 // says its own state. A named one says its own sign-in, as a look of its own folder found it:
 // signed out, or not checked yet, never its agent's. A used-up one says so until its reset, or for
 // now when its agent gave no time, and the mark ends on its own clock with nothing written. The
@@ -100,7 +100,7 @@ async function providers(page: Page, rows: Record<string, RowChange>) {
   }, rows);
 }
 
-/** Settings › Providers, with the rows as `rows` changes them; `before` runs as Settings opens. */
+/** Settings › Subscriptions, with the rows as `rows` changes them; `before` runs as Settings opens. */
 async function openProviders(
   page: Page,
   rows: Record<string, RowChange>,
@@ -112,10 +112,10 @@ async function openProviders(
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await settings
-    .getByRole("button", { name: /^Providers/ })
+    .getByRole("button", { name: /^Subscriptions/ })
     .first()
     .click();
-  await expect(settings.locator("#b-section-title")).toHaveText("Providers");
+  await expect(settings.locator("#b-section-title")).toHaveText("Subscriptions");
   return settings;
 }
 
@@ -167,7 +167,7 @@ const row = (page: Page, id: string) => page.locator(`[data-account="${id}"]`);
 const line = (page: Page, id: string) => row(page, id).locator(".b-choice-sub");
 
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
-  test.describe(`Providers rows ${size.name}`, () => {
+  test.describe(`Subscriptions rows ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
     test.beforeEach(async ({ page }) => {
       await page.clock.install({ time: NOW });
@@ -187,8 +187,10 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(line(page, "codex:side").locator("[data-tone]")).toHaveCount(0);
       await expect(row(page, "codex:side")).toHaveAttribute("data-sign-in", "unchecked");
       // Their agents' own rows are as their agents say.
-      await expect(line(page, "claude:claude")).toHaveText("1 bot · New bots start here");
-      await expect(line(page, "codex:codex")).toHaveText("1 bot");
+      await expect(line(page, "claude:claude")).toHaveText(
+        "Claude Code · 1 bot · New bots start here",
+      );
+      await expect(line(page, "codex:codex")).toHaveText("Codex · 1 bot");
       // Signing a named one in is not offered here.
       await expect(settings.locator("[data-bs=sign-in]")).toHaveCount(0);
       await picture(page, `providers-rows-sign-in-dark-${size.name}.png`);
@@ -205,7 +207,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(row(page, "claude:work")).toHaveAttribute("data-sign-in", "unreachable");
       await expect(row(page, "claude:work")).toHaveAttribute(
         "aria-label",
-        /^Claude Code\s·\sWork, Clawtrate can’t reach this sign-in\. Open\.$/,
+        /^Your Claude plan\s·\sWork, Clawtrate can’t reach this sign-in\. Open\.$/,
       );
       await expect(line(page, "codex:side")).toHaveText("Sign-in status unknown");
       await expect(row(page, "codex:side")).toHaveAttribute("data-sign-in", "unknown");
@@ -225,7 +227,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         "claude:work": { ownSignIn: undefined, status: "missing" },
       });
       const work = settings.locator("li", { has: row(page, "claude:work") });
-      await expect(line(page, "claude:work")).toHaveText("Team · 1 bot");
+      await expect(line(page, "claude:work")).toHaveText("Claude Code · Team · 1 bot");
       await expect(row(page, "claude:work")).not.toHaveAttribute("data-sign-in", /.*/);
       await expect(work.locator("[data-tone]")).toHaveCount(0);
       await expect(work.getByRole("button")).toHaveCount(1);
@@ -250,7 +252,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await keepCommands(page);
         await connection(page, "away");
       });
-      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
+      await expect(settings.locator("#b-section-title")).toHaveText("Subscriptions");
       expect(await namedLooks(page)).toBe(0);
       await connection(page, "welcomed");
       await expect.poll(() => namedLooks(page)).toBe(1);
@@ -281,7 +283,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       expect(await namedLooks(page)).toBe(1);
     });
 
-    test("only Providers asks for the added subscriptions' own looks, once as it opens", async ({
+    test("only Subscriptions asks for the added subscriptions' own looks, once as it opens", async ({
       page,
     }) => {
       const settings = await openProviders(page, {}, () => keepCommands(page));
@@ -290,16 +292,16 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect
         .poll(async () => (await refreshes()).filter((each) => "named" in each))
         .toEqual([{ type: "refreshAccounts", named: true }]);
-      // Providers' own look is the one: Settings asks for no other as it opens on the engine.
+      // Subscriptions' own look is the one: Settings asks for no other as it opens on the engine.
       expect((await refreshes()).filter((each) => !("named" in each))).toEqual([]);
       // Another section and back, where the sections sit side by side: once more.
       if (size.phone) return;
       await settings
-        .getByRole("button", { name: /^Usage/ })
+        .getByRole("button", { name: /^Your plan/ })
         .first()
         .click();
       await settings
-        .getByRole("button", { name: /^Providers/ })
+        .getByRole("button", { name: /^Subscriptions/ })
         .first()
         .click();
       await expect
@@ -319,9 +321,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(row(page, "claude:claude")).toHaveAttribute("data-used-up", "until");
       await expect(line(page, "codex:side")).toHaveText("Used up for now");
       await expect(row(page, "codex:side")).toHaveAttribute("data-used-up", "for-now");
-      await expect(line(page, "claude:work")).toHaveText("Team · 1 bot");
+      await expect(line(page, "claude:work")).toHaveText("Claude Code · Team · 1 bot");
       await expect(row(page, "claude:work")).not.toHaveAttribute("data-used-up", /.*/);
-      await expect(line(page, "codex:codex")).toHaveText("1 bot");
+      await expect(line(page, "codex:codex")).toHaveText("Codex · 1 bot");
       await picture(page, `providers-rows-used-up-dark-${size.name}.png`);
     });
 
@@ -338,7 +340,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(line(page, "claude:claude")).toHaveText("Used up until 6:40 PM");
       // At it: the row says what it said before.
       await page.clock.runFor(10_000);
-      await expect(line(page, "claude:claude")).toHaveText("1 bot · New bots start here");
+      await expect(line(page, "claude:claude")).toHaveText(
+        "Claude Code · 1 bot · New bots start here",
+      );
       await expect(row(page, "claude:claude")).not.toHaveAttribute("data-used-up", /.*/);
       expect(await commands(page)).toEqual([]);
     });

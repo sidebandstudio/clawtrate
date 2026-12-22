@@ -58,10 +58,14 @@ const profile = () => {
 type Profile = ReturnType<typeof profile>;
 
 /**
- * Sockets that hold what the engine says after its welcome: its bot list until `bots`, and a
- * task's history until `history`, each in its order.
+ * Sockets that hold what the engine says: its welcome until `welcome`, its bot list until `bots`,
+ * and a task's history until `history`, each in its order.
  */
-function staggered(gates: { bots?: Promise<void>; history?: Promise<void> }) {
+function staggered(gates: {
+  welcome?: Promise<void>;
+  bots?: Promise<void>;
+  history?: Promise<void>;
+}) {
   return (inner: EngineSocket): EngineSocket => {
     const outer: EngineSocket = {
       get readyState() {
@@ -82,7 +86,8 @@ function staggered(gates: { bots?: Promise<void>; history?: Promise<void> }) {
     inner.onmessage = ((event: { data: unknown }) => {
       const kind = (JSON.parse(String(event.data)) as { t?: string }).t ?? "";
       const pass = () => outer.onmessage?.(event as never);
-      if (kind === "shell" && gates.bots) bots = bots.then(() => gates.bots).then(pass);
+      if (kind === "welcome" && gates.welcome) void gates.welcome.then(pass);
+      else if (kind === "shell" && gates.bots) bots = bots.then(() => gates.bots).then(pass);
       else if (kind.startsWith("task.") && gates.history)
         history = history.then(() => gates.history).then(pass);
       else pass();
@@ -100,6 +105,7 @@ async function host(
   sealed: SecretBox | null = kept.box,
   views: SavedViews = savedViews(kept.views, sealed, { writeMs: 5 }),
   computerStore: ComputerStore = sealedComputerStore(kept.computer, sealed),
+  joinWaitMs?: number,
 ) {
   const computers = await withOtherComputer({
     local,
@@ -116,6 +122,7 @@ async function host(
     deviceName: "Studio Mac",
     revokeWaitMs: 2_000,
     open: (socketPath, url) => hold(throughSocket(socketPath, url)),
+    ...(joinWaitMs === undefined ? {} : { joinWaitMs }),
   });
   hosts.push(runtime);
   return runtime;
@@ -235,6 +242,7 @@ async function computerWith(name: string) {
   await seedBox(owner, name);
   return {
     owner,
+    engine,
     link: async () => {
       const { code } = (await owner.call("device.code.create", {})) as { code: string };
       return engineLink(`127.0.0.1:${engine.port}`, code);
@@ -412,6 +420,219 @@ describe("the app started again on a machine it was using", () => {
     console.log(
       `relaunch over a setup code: first usable chat ${codeUsable} ms; live answer ${ms(started)} ms`,
     );
+  });
+
+  it("#3721: an offline background home reopens with only its sealed sidebar and no live actions", async () => {
+    const local = await thisMac();
+    const kept = profile();
+    const other = await computerWith("Alder");
+    const first = await host(local, kept, nowhere);
+    await first.connect(await other.link());
+    const key = await chatIn(first, "Alder");
+    const remote = first.client.state.botHomeId!;
+    await first.use("this");
+    await first.close();
+    other.owner.stop();
+    await other.engine.close();
+    const again = await host(local, kept, nowhere);
+    const home = await until(again.client.store, (state) =>
+      state.botHomes?.find((home) => home.id === remote && home.bots.length > 0),
+    );
+    expect(home).toMatchObject({ current: false, connected: false, bots: [{ name: "Alder" }] });
+    expect(
+      Object.values(home.tasksByBot)
+        .flat()
+        .find((task) => task.key === key),
+    ).toMatchObject({
+      sessionId: null,
+      preview: null,
+      status: "idle",
+      unread: false,
+    });
+    expect(again.client.state.transcripts).toEqual({});
+    expect(again.useBotHome(remote)).toBe(false);
+    await again.forget(remote);
+    expect(again.client.state.botHomes).toBeUndefined();
+  });
+
+  it("#4401: a computer added again whose bots aren't read in time is said to be added, still loading, and then connected with nothing pressed", async () => {
+    const local = await thisMac();
+    const kept = profile();
+    const other = await computerWith("Alder");
+    const first = await host(local, kept, nowhere);
+    await first.connect(await other.link());
+    await until(first.client.store, (state) => state.bots.length > 0);
+    const homeId = first.client.state.botHomeId!;
+    await first.use("this");
+    await first.close();
+
+    const bots = Promise.withResolvers<void>();
+    const again = await host(
+      local,
+      kept,
+      nowhere,
+      staggered({ bots: bots.promise }),
+      undefined,
+      undefined,
+      undefined,
+      0,
+    );
+    const home = () => again.client.state.botHomes?.find((each) => each.id === homeId);
+    await until(again.client.store, () => home()?.bots.length);
+    expect(await again.connect(await other.link())).toEqual({
+      kind: "added",
+      name: "alder",
+      homeId,
+    });
+    await until(again.client.store, () => home()?.connecting);
+    expect(home()).toMatchObject({ connected: false, connecting: true });
+    bots.resolve();
+    await until(again.client.store, () => home()?.connected);
+    expect(home()).not.toHaveProperty("connecting");
+  });
+
+  describe("setting up a computer that's already listed, still shown as it was last read", () => {
+    const runEnded = (runtime: Host) =>
+      until(runtime.client.store, (state) => {
+        const run = state.connection.machine?.run;
+        return run !== null && run !== undefined && run.status !== "running" && run;
+      });
+
+    /**
+     * A machine over SSH kept by an earlier launch, not in use, then a launch that can't reach it
+     * and shows its saved bots. `reachable` lets SSH through; its bot list waits for `bots`.
+     */
+    async function listedMachine(joinWaitMs?: number) {
+      const local = await thisMac();
+      const box = await engineBox();
+      await seedBox(box.owner);
+      const fake = boxTransport(box);
+      const kept = profile();
+      const first = await host(local, kept, fake.transport);
+      first.add("box");
+      expect((await runEnded(first)).status).toBe("done");
+      await until(first.client.store, (state) => state.bots.length > 0);
+      const id = first.client.state.botHomeId!;
+      await first.use("this");
+      await first.close();
+
+      fake.say.down = true;
+      const bots = Promise.withResolvers<void>();
+      const again = await host(
+        local,
+        kept,
+        fake.transport,
+        staggered({ bots: bots.promise }),
+        undefined,
+        undefined,
+        undefined,
+        joinWaitMs,
+      );
+      await until(again.client.store, (state) =>
+        state.botHomes?.some((home) => home.id === id && home.bots.length > 0),
+      );
+      fake.say.down = false;
+      again.add("box");
+      // Let in there, with its bots not read yet.
+      await until(
+        again.client.store,
+        () => again.homeClients().get(id)?.state.connection.status === "connected",
+      );
+      // And what it keeps of that is written: only the switch is left.
+      await again.written();
+      await new Promise((done) => setTimeout(done, 0));
+      return { again, id, bots };
+    }
+
+    it("#4082: over SSH, the setup ends opened, with that computer in use", async () => {
+      const { again, id, bots } = await listedMachine();
+      bots.resolve();
+      const run = await runEnded(again);
+      expect({ status: run.status, opened: run.opened }).toEqual({
+        status: "done",
+        opened: undefined,
+      });
+      expect(again.client.state.botHomeId).toBe(id);
+    });
+
+    it("#4082: over SSH, a computer whose bots are never read is still said not to have opened", async () => {
+      const { again, id } = await listedMachine(1_500);
+      expect(await runEnded(again)).toMatchObject({ status: "done", opened: false });
+      expect(again.client.state.botHomeId).not.toBe(id);
+    });
+
+    it("#4082: a quit doesn't wait for that computer's bots", async () => {
+      const { again } = await listedMachine(600_000);
+      await again.close();
+      expect(again.closed).toBe(true);
+    });
+
+    it("#4082: a fresh setup code for the computer in use answers at once, before its new connection is let in", async () => {
+      const local = await thisMac();
+      const studio = await computerWith("Alder");
+      const ssh = boxTransport(await engineBox()).transport;
+      const welcome = Promise.withResolvers<void>();
+      const held = staggered({ welcome: welcome.promise });
+      let sockets = 0;
+      let heldFrom = Infinity;
+      const runtime = await host(local, profile(), ssh, (socket) =>
+        ++sockets >= heldFrom ? held(socket) : socket,
+      );
+      expect(await runtime.connect(await studio.link())).toEqual({ kind: "connected" });
+      await until(runtime.client.store, (state) => state.bots.some((bot) => bot.name === "Alder"));
+      const before = runtime.client.state.botHomeId!;
+
+      // The code is redeemed on the next connection. The one after it, the entry's own, hears nothing.
+      heldFrom = sockets + 2;
+      const late = new Promise((done) => setTimeout(() => done("still waiting"), 3_000));
+      expect(await Promise.race([runtime.connect(await studio.link()), late])).toEqual({
+        kind: "connected",
+      });
+      expect([...runtime.pairings().keys()]).toEqual([before]);
+      expect(runtime.client.state.botHomeId).toBe(before);
+      expect(runtime.homeClients().get(before)?.state.connection.status).not.toBe("connected");
+      welcome.resolve();
+      await until(runtime.client.store, (state) => state.bots.some((bot) => bot.name === "Alder"));
+    });
+
+    it("#4082: with a setup code, the setup ends opened, with that computer in use", async () => {
+      const local = await thisMac();
+      const box = await engineBox();
+      await seedBox(box.owner);
+      const fake = boxTransport(box);
+      const kept = profile();
+      const studio = await computerWith("Alder");
+      const first = await host(local, kept, fake.transport);
+      expect(await first.connect(await studio.link())).toEqual({ kind: "connected" });
+      await until(first.client.store, (state) => state.bots.some((bot) => bot.name === "Alder"));
+      const before = first.client.state.botHomeId!;
+      // Another computer is in use when the app quits.
+      first.add("box");
+      expect((await runEnded(first)).status).toBe("done");
+      await first.close();
+
+      const bots = Promise.withResolvers<void>();
+      const again = await host(local, kept, fake.transport, staggered({ bots: bots.promise }));
+      await until(again.client.store, (state) =>
+        state.botHomes?.some((home) => home.id === before && home.bots.length > 0),
+      );
+      expect(again.client.state.botHomeId).not.toBe(before);
+      const session = again.pairings().get(before);
+      const adding = again.connect(await studio.link());
+      // Let in there on its new session, with its bots not read yet: it opens once they are.
+      await until(
+        again.client.store,
+        () =>
+          again.pairings().get(before) !== session &&
+          again.homeClients().get(before)?.state.connection.status === "connected",
+      );
+      expect(again.client.state.botHomeId).not.toBe(before);
+      bots.resolve();
+      expect(await adding).toEqual({ kind: "connected" });
+      expect([...again.pairings().keys()]).toEqual([before]);
+      expect(again.client.state.botHomeId).toBe(before);
+      await until(again.client.store, (state) => state.bots.some((bot) => bot.name === "Alder"));
+    });
   });
 
   it("F-104 with many large kept chats, reads only the one it opens", async () => {
@@ -596,6 +817,40 @@ describe("the app started again on a machine it was using", () => {
     await expect.poll(() => fake.calls.includes("close")).toBe(true);
     slow.resolve();
     await closed;
+  });
+
+  it("#3461: a preview reads a remote chat without saving it until a window opens it", async () => {
+    const local = await thisMac();
+    const box = await engineBox();
+    await seedBox(box.owner);
+    const fake = boxTransport(box);
+    const kept = profile();
+    const first = await host(local, kept, fake.transport);
+    first.add("box");
+    await until(first.client.store, (state) => state.connection.machine?.run?.status === "done");
+    const other = await chatIn(first);
+    const key = await chatIn(first);
+    await first.close();
+    const folder = join(kept.views, pairingId({ kind: "machine", device: await deviceOf(kept) }));
+    const chats = () => readdirSync(folder).filter((name) => name !== "sidebar");
+    // Start again with only the sidebar. Both chats will have to come over the wire.
+    for (const name of chats()) rmSync(join(folder, name));
+    const views = savedViews(kept.views, kept.box);
+    const again = await host(local, kept, fake.transport, undefined, kept.box, views);
+    const window = again.session({});
+    await window.apply({ type: "openSession", key });
+    await until(again.client.store, (state) => state.transcripts[key]?.status === "ready");
+    await views.flush();
+    const before = chats();
+    expect(before).toHaveLength(1);
+    await window.apply({ type: "openSession", key: other, preview: true });
+    await until(again.client.store, (state) => state.transcripts[other]?.status === "ready");
+    expect(words(again.client.state, other)).toEqual([QUESTION, "Hi"]);
+    await views.flush();
+    expect(chats()).toEqual(before);
+    await window.apply({ type: "openSession", key: other });
+    await views.flush();
+    expect(chats()).toHaveLength(2);
   });
 
   it("F-287 keeps a result Search previews from taking the held chat's place, and keeps one accepted", async () => {

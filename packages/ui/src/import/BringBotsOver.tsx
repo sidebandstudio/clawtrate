@@ -13,18 +13,15 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { Avatar, Creature } from "../Avatar.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
-import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AGENT_FACTS, FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
-import { requestBringOver } from "./door.ts";
+import { FolderNote } from "./BringParts.tsx";
+export { BringNotice, BringOverRow, FolderNote, type StartNotices } from "./BringParts.tsx";
 import {
   addedChats,
   botStates,
-  connectedEngine,
   listedCreature,
-  foundByProduct,
-  noticeOf,
   readyAgents,
   runEnded,
   runsOn,
@@ -35,10 +32,9 @@ import {
   type Found,
   type FoundHome,
   shownHome,
-  useFound,
   type ChosenNote,
 } from "./run.ts";
-import { BRING_WORDS as W, countsWords, foundWords, homeName, leftGroups } from "./words.ts";
+import { BRING_WORDS as W, countsWords, homeName, leftGroups } from "./words.ts";
 import "../setup/first-run.css";
 import "./bring.css";
 
@@ -344,30 +340,6 @@ function SourceRow({
         {home.bots === null ? W.tryAgain : W.bringOver}
       </button>
     </li>
-  );
-}
-
-/** Under Choose folder: why the folder brought no bots, set apart as its answer. */
-export function FolderNote({ note, typed = false }: { note: ChosenNote | null; typed?: boolean }) {
-  if (note === null || (typed && note === "interrupted")) return null;
-  return (
-    <p className="fr-line bring-folder-note" data-testid="bring-folder-note">
-      {note === "refused"
-        ? typed
-          ? W.folderRefusedTyped
-          : W.folderRefused
-        : note === "link"
-          ? typed
-            ? W.folderLinkTyped
-            : W.folderLink
-          : note === "missing"
-            ? W.folderMissing
-            : note === "failed"
-              ? W.folderFailed
-              : note === "interrupted"
-                ? W.folderInterrupted
-                : W.folderEmpty}
-    </p>
   );
 }
 
@@ -994,153 +966,5 @@ export function BringBotsOver({
         {body}
       </div>
     </Dialog>
-  );
-}
-
-/** The notice when a run ended with its sheet closed: Show opens what came, Try again goes on. */
-export function BringNotice({
-  run,
-  onShow,
-  onRetry,
-  onClose,
-  startUnsureOn = null,
-  onCloseStartUnsure = () => {},
-  where = "this computer",
-  onCheckAgain = () => {},
-  onDismiss = onClose,
-}: {
-  run: BringRun | null;
-  onShow: () => void;
-  onRetry: () => void;
-  onClose: () => void;
-  /** Where the bringing over runs, for a run whose end couldn't be read. */
-  where?: string;
-  onCheckAgain?: () => void;
-  /** Close on a run whose end couldn't be read: the notice goes, the run and its id stay. */
-  onDismiss?: () => void;
-  /** Where a start went whose outcome is unknown, on that machine only: its notice, until closed. */
-  startUnsureOn?: string | null;
-  onCloseStartUnsure?: () => void;
-}) {
-  const unsure = startUnsureOn !== null && (
-    <div className="bring-notice" role="status" data-testid="bring-notice">
-      <p>{W.startUnsure(startUnsureOn)}</p>
-      <button
-        type="button"
-        className="icon-button"
-        aria-label={W.close}
-        title={W.close}
-        onClick={onCloseStartUnsure}
-      >
-        <CloseIcon />
-      </button>
-    </div>
-  );
-  const front = runNotice({ run, onShow, onRetry, onClose, where, onCheckAgain, onDismiss });
-  if (front === null && !unsure) return null;
-  // A start left unconfirmed is never hidden by a later run: that run's notice goes above it.
-  return (
-    <div className="bring-notices">
-      {front}
-      {unsure}
-    </div>
-  );
-}
-
-function runNotice({
-  run,
-  onShow,
-  onRetry,
-  onClose,
-  where,
-  onCheckAgain,
-  onDismiss,
-}: {
-  run: BringRun | null;
-  onShow: () => void;
-  onRetry: () => void;
-  onClose: () => void;
-  where: string;
-  onCheckAgain: () => void;
-  onDismiss: () => void;
-}) {
-  // A run whose end couldn't be read: said, with Check again, until it is known or put away.
-  if (run?.unsettled !== undefined) {
-    if (run.noticeHidden === true) return null;
-    return (
-      <div className="bring-notice" role="status" data-testid="bring-notice">
-        <p>{W.checkFailed(where)}</p>
-        <button type="button" className="button" data-size="sm" onClick={onCheckAgain}>
-          {W.checkAgain}
-        </button>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label={W.close}
-          title={W.close}
-          onClick={onDismiss}
-        >
-          <CloseIcon />
-        </button>
-      </div>
-    );
-  }
-  const notice = noticeOf(run);
-  if (notice === null) return null;
-  return (
-    <div className="bring-notice" role="status" data-testid="bring-notice">
-      <p>{notice.text}</p>
-      <button
-        type="button"
-        className="button"
-        data-size="sm"
-        onClick={notice.partway ? onRetry : onShow}
-      >
-        {notice.partway ? W.tryAgain : W.show}
-      </button>
-      <button
-        type="button"
-        className="icon-button"
-        aria-label={W.close}
-        title={W.close}
-        onClick={onClose}
-      >
-        <CloseIcon />
-      </button>
-    </div>
-  );
-}
-
-/**
- * Settings' door, on the page of the machine the bots live on: what is found there, and the
- * sheet. Shown to a person who can manage it; it closes Settings for the sheet.
- */
-export function BringOverRow({ name, onClose }: { name: string; onClose: () => void }) {
-  const bridge = useBridge();
-  const { connection } = useClawtrateState();
-  const { found } = useFound(bridge, connection.canAdmin, connectedEngine(connection));
-  if (!connection.canAdmin) return null;
-  const byProduct = foundByProduct(found);
-  return (
-    <div>
-      <button
-        type="button"
-        className="b-open settings-card-row"
-        data-page="bring-bots-over"
-        onClick={() => {
-          if (requestBringOver()) onClose();
-        }}
-      >
-        <span className="settings-card-text">
-          <span className="settings-card-title">{W.title}</span>
-          {found.status === "ready" && (
-            <small>{byProduct.length > 0 ? foundWords(byProduct) : W.noneYet(name)}</small>
-          )}
-        </span>
-        <span className="settings-card-open" aria-hidden="true">
-          <ChevronIcon />
-        </span>
-      </button>
-    </div>
   );
 }

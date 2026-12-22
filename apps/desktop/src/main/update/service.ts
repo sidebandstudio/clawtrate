@@ -44,12 +44,16 @@ export interface UpdateServiceOptions {
   };
   changed: (snapshot: DesktopUpdateSnapshot) => void;
   installer?: UpdateInstaller;
+  /** The keys a Windows build checks its feed's signature with (windows-feed.ts). */
+  signedFeedKeys?: readonly string[];
   quitAfterLaunch?: () => void;
   loopbackHttpForTests?: LoopbackHttpForTests;
 }
 
 /** How often the app checks by itself, after the check at launch. */
 export const QUIET_CHECK_EVERY_MS = 60 * 60 * 1000;
+/** How often, while a downloaded update waits, a Mac looks whether it is idle enough to install it. */
+export const IDLE_CHECK_EVERY_MS = 60 * 1000;
 
 function idleCapability(installer?: UpdateInstaller): DesktopUpdateSnapshot["install"] {
   const reason = installer ? (installer.unavailable ?? "no-verified-download") : "build-not-signed";
@@ -92,6 +96,11 @@ export class DesktopUpdateService {
   private quietChecks: ReturnType<typeof setInterval> | null = null;
   /** The quiet check's feed read while it runs: one read at a time, whoever asked. */
   private quietRead: Promise<unknown> | null = null;
+  private idleChecks: ReturnType<typeof setInterval> | null = null;
+  /** The look at an idle Mac while it runs, and the install it may begin. */
+  private idleLook: Promise<void> | null = null;
+  /** The version this run began installing by itself: it never begins that one again. */
+  private idleTried: string | null = null;
   /** The attempt handed off in this run, and when the app was asked to quit for it. */
   private handoff: { time: string; quitAskedAt: number | null } | null = null;
   private readonly shutdownSignal = new AbortController();
@@ -121,6 +130,7 @@ export class DesktopUpdateService {
     let preferenceIssue: DesktopUpdateSnapshot["preferenceIssue"] = null;
     let lastAttempt: DesktopUpdateSnapshot["lastAttempt"] = null;
     let backgroundDownload = false;
+    let idleInstall = true;
     try {
       const stored = await options.store.readPreferences?.();
       if (stored?.invalid.size)
@@ -132,6 +142,9 @@ export class DesktopUpdateService {
       backgroundDownload = stored
         ? stored.prefs.backgroundDownload === true
         : (await options.store.get("backgroundDownload").catch(() => null)) === "true";
+      idleInstall = stored
+        ? stored.prefs.idleInstall !== false
+        : (await options.store.get("idleInstall").catch(() => null)) !== "false";
       if (stored) lastCheck = stored.prefs.lastCheck ?? null;
       else {
         // A bad last check must not hide the attempt read below.
@@ -181,6 +194,7 @@ export class DesktopUpdateService {
       install: idleCapability(options.installer),
       lastAttempt,
       ...(backgroundDownload && { backgroundDownload: true }),
+      ...(options.platform === "darwin" && { idleInstall }),
       ...buildFacts(options),
     });
   }
@@ -384,10 +398,16 @@ export class DesktopUpdateService {
     });
   }
 
+  /** An update was handed to the system in this run: it goes in as the app quits, or after. */
+  get handedOff(): boolean {
+    return this.handoff !== null;
+  }
+
   shutdown(): void {
     if (this.closed) return;
     this.closed = true;
     if (this.quietChecks) clearInterval(this.quietChecks);
+    if (this.idleChecks) clearInterval(this.idleChecks);
     this.pendingInstall = null;
     this.shutdownSignal.abort();
     this.retireFile();
@@ -470,6 +490,7 @@ export class DesktopUpdateService {
       downloadDir: join(this.options.downloadDir, offerId),
       platform: this.options.platform,
       arch: this.options.arch,
+      ...(this.options.signedFeedKeys && { signedFeedKeys: this.options.signedFeedKeys }),
       ...(this.options.loopbackHttpForTests && {
         loopbackHttpForTests: this.options.loopbackHttpForTests,
       }),
@@ -636,6 +657,65 @@ export class DesktopUpdateService {
     const { state } = this.snapshot;
     if (on && state.kind === "offered") void this.download(state.offerId, true);
     return this.reply("accepted");
+  }
+
+  /** Whether a downloaded update installs by itself while the Mac is idle; a Mac's alone. */
+  async setIdleInstall(on: unknown): Promise<DesktopUpdateReply> {
+    if (this.closed || typeof on !== "boolean" || this.snapshot.idleInstall === undefined)
+      return this.reply("invalid");
+    try {
+      await this.write("idleInstall", String(on));
+    } catch {
+      return this.reply("invalid");
+    }
+    if (this.closed) return this.reply("superseded");
+    this.snapshot = { ...this.snapshot, idleInstall: on };
+    this.republish();
+    return this.reply("accepted");
+  }
+
+  /**
+   * Main only, on a Mac: once a minute, `installIfIdle`, until the service shuts down. `idle` reads
+   * whether the Mac is idle enough (`idle-install.ts`); `working` answers the quit's question
+   * without a dialog, "keep" while a bot works or its run waits for an answer.
+   */
+  installWhenIdle(idle: () => Promise<boolean>, working: () => "keep" | undefined): void {
+    if (this.closed || this.idleChecks) return;
+    this.idleChecks = setInterval(
+      () => void this.installIfIdle(idle, working),
+      IDLE_CHECK_EVERY_MS,
+    );
+    this.idleChecks.unref?.();
+  }
+
+  /**
+   * Restart to Update with no press and no dialog, while the person's switch and background
+   * downloads are on, a downloaded update waits and `idle` holds: `idle` is read again just before
+   * the update goes to macOS. A version that began once, in this run or an earlier one, is left for
+   * Restart to Update.
+   */
+  async installIfIdle(
+    idle: () => Promise<boolean>,
+    working: () => "keep" | undefined,
+  ): Promise<void> {
+    const { state, install, idleInstall, backgroundDownload, lastAttempt } = this.get();
+    if (this.closed || this.idleLook || this.restarting || this.switching || this.work) return;
+    if (!idleInstall || !backgroundDownload || state.kind !== "verified") return;
+    if (install.kind !== "restart-available" || install.offerId !== state.offerId) return;
+    if (this.idleTried === state.version || lastAttempt?.target === state.version) return;
+    // A look that fails holds the update, as a condition would; the next minute looks again.
+    const holds = () => idle().catch(() => false);
+    const look = (async () => {
+      if (!(await holds()) || this.snapshot.state !== state) return;
+      this.idleTried = state.version;
+      await this.restart(state.offerId, working, holds);
+      // Held just before the handoff: nothing began, and a later minute may try again.
+      if (this.snapshot.state.kind === "verified") this.idleTried = null;
+    })();
+    this.idleLook = look;
+    await look.finally(() => {
+      this.idleLook = null;
+    });
   }
 
   async check(expectedTrack: unknown, expectedRevision: unknown): Promise<DesktopUpdateReply> {
@@ -811,9 +891,11 @@ export class DesktopUpdateService {
     return this.reply(this.engine === engine ? "accepted" : "superseded");
   }
 
+  /** `ready`: read again just before the update goes to macOS; false leaves it as it was. */
   async restart(
     id: unknown,
     confirmQuit?: () => "keep" | "stop" | "cancel" | undefined,
+    ready?: () => Promise<boolean>,
   ): Promise<DesktopUpdateReply> {
     const { state, selectedTrack, install, runningVersion } = this.get();
     const engine = this.engine;
@@ -836,7 +918,10 @@ export class DesktopUpdateService {
     const version = state.version;
     const fail = (
       reason:
-        UpdateInstallRefusal | "attempt-not-saved" | "installer-failed" | "mac-updater-refused",
+        | UpdateInstallRefusal
+        | "attempt-not-saved"
+        | "installer-failed"
+        | "mac-updater-refused",
     ) => {
       this.retireFile();
       this.publish({ kind: "handoff-failed", version, reason, ...this.failureFor(reason) });
@@ -850,6 +935,13 @@ export class DesktopUpdateService {
     if (this.closed) return this.reply("superseded");
     if (refused) return fail(refused);
     if (!this.fileWatch?.current()) return fail("artifact-changed");
+    if (ready && !(await ready())) {
+      if (this.closed) return this.reply("superseded");
+      this.pendingInstall = install;
+      this.publish(state);
+      return this.reply("accepted");
+    }
+    if (this.closed) return this.reply("superseded");
     const time = new Date().toISOString();
     const attempt = { target: version, track: selectedTrack, from: runningVersion, time };
     try {
@@ -905,6 +997,8 @@ export class DesktopUpdateService {
       return this.reply("accepted");
     }
     if (reason) return failBeforeHandoff(reason);
+    // The installer is running: the quit it waits for is this handoff's (quitting, will-quit).
+    this.handoff = { time, quitAskedAt: this.options.quitAfterLaunch ? Date.now() : null };
     this.options.quitAfterLaunch?.();
     return this.reply("accepted");
   }

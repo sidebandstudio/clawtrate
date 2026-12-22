@@ -9,6 +9,7 @@
 // build given another says so in `--version`.
 // `CLAWTRATE_ENGINE_PUSH_URL` names the sender that notifies a closed device; without it, the built
 // engine sends no notification unless the same setting is in its environment when it runs.
+import { computerDefines, requireOrdinaryBuild, type ComputerTrial } from "./computer-build.ts";
 import { dirname, join } from "node:path";
 import { build } from "vite";
 import { pageDefines } from "../pages/build.ts";
@@ -31,7 +32,19 @@ export async function buildEngine(
   team?: string,
   feed?: string,
   push?: string,
+  proof?: ComputerTrial,
 ): Promise<string> {
+  if (proof) {
+    if (
+      proof.kind !== "engine-darwin" ||
+      version !== proof.version ||
+      !team ||
+      team !== proof.team ||
+      feed !== proof.origin + "/engine/feed.json" ||
+      push !== undefined
+    )
+      throw new Error("This engine does not match the private Mac trial.");
+  } else requireOrdinaryBuild(process.env);
   if (version !== undefined && !VERSION_PATTERN.test(version)) {
     throw new Error(`CLAWTRATE_ENGINE_VERSION is not a version: ${JSON.stringify(version)}.`);
   }
@@ -52,6 +65,7 @@ export async function buildEngine(
     logLevel: "warn",
     define: {
       ...(await pageDefines()),
+      ...computerDefines(proof),
       __CLAWTRATE_ENGINE_VERSION__: JSON.stringify(version ?? "unversioned"),
       __CLAWTRATE_ENGINE_TEAM_ID__: JSON.stringify(team ?? ""),
       __CLAWTRATE_ENGINE_FEED__: JSON.stringify(feed ?? ""),
@@ -74,6 +88,7 @@ export async function buildEngine(
 }
 
 if (import.meta.main) {
+  requireOrdinaryBuild(process.env);
   const version = process.env.CLAWTRATE_ENGINE_VERSION?.trim() || undefined;
   const team = process.env.CLAWTRATE_ENGINE_TEAM_ID?.trim() || undefined;
   const feed = process.env.CLAWTRATE_ENGINE_FEED_URL?.trim() || undefined;

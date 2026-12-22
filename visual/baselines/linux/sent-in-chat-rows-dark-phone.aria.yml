@@ -28,14 +28,16 @@
     - status: The gateway didn't hand this file over, so it can't be saved.
     - toolbar "Actions for Otto's message":
       - button "More for Otto's message"
-    - group: 1 action
     - group "You":
       - paragraph: And the route as a spreadsheet?
     - toolbar "Actions for your message":
       - button "More for your message"
-    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
-    - button "Save route.csv": Save
-    - status
+    - group "Otto":
+      - toolbar "Actions for Otto's message":
+        - button "More for Otto's message"
+      - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+      - button "Save route.csv": Save
+      - status
     - group "You":
       - paragraph: Send the loop as a table, the plan, the map and the recordings.
     - toolbar "Actions for your message":
@@ -78,8 +80,6 @@
     - status
     - toolbar "Actions for Otto's message":
       - button "More for Otto's message"
-    - group: Worked 1 action
-    - group: Worked 3 actions
     - status
   - region "Access":
     - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
@@ -94,79 +94,102 @@
   - paragraph: home server operations
   - tablist "Work":
     - tab "Library" [selected]
-    - tab "Instructions"
     - tab "Details"
     - tab "Computer"
   - tabpanel "Library":
     - text: Checked 5:36 PM
     - button "Refresh the file list"
-    - searchbox "Search library"
+    - searchbox "Search file names and folders"
     - button "Filter and sort"
     - heading "Today" [level=3]
     - list "Today":
       - listitem:
         - button "loop-stops.csv, sent 5:22 PM, CSV · 219 B": loop-stops.csv 5:22 PM CSV · 219 B
+        - button "Pin loop-stops.csv"
       - listitem:
         - button "plan.json, sent 5:22 PM, JSON · 315 B": plan.json 5:22 PM JSON · 315 B
+        - button "Pin plan.json"
       - listitem:
         - button "draft-plan.json, sent 5:22 PM, JSON · 82 B": draft-plan.json 5:22 PM JSON · 82 B
+        - button "Pin draft-plan.json"
       - listitem:
         - button "nested.json, sent 5:22 PM, JSON · 148 B": nested.json 5:22 PM JSON · 148 B
+        - button "Pin nested.json"
       - listitem:
         - button "loop-map.svg, sent 5:22 PM, Picture · 910 B": loop-map.svg 5:22 PM Picture · 910 B
+        - button "Pin loop-map.svg"
       - listitem:
         - button "trail-tone.wav, sent 5:22 PM, Recording · 12 KB": trail-tone.wav 5:22 PM Recording · 12 KB
+        - button "Pin trail-tone.wav"
       - listitem:
         - button "ridge-clip.webm, sent 5:22 PM, Video · 2.1 KB": ridge-clip.webm 5:22 PM Video · 2.1 KB
+        - button "Pin ridge-clip.webm"
       - listitem:
         - button "readings.csv, sent 5:22 PM, CSV · 96 KB": readings.csv 5:22 PM CSV · 96 KB
+        - button "Pin readings.csv"
       - listitem:
         - button "route.csv, sent 5:21 PM, CSV · 1.2 KB": route.csv 5:21 PM CSV · 1.2 KB
+        - button "Pin route.csv"
       - listitem:
         - button "reviews-draft.pdf, sent 5:20 PM, PDF · 861 B": reviews-d raft.pdf 5:20 PM PDF · 861 B
+        - button "Pin reviews-draft.pdf"
       - listitem:
         - button "reviews.txt, sent 5:20 PM, Text · 55 B": reviews.txt 5:20 PM Text · 55 B
+        - button "Pin reviews.txt"
       - listitem:
         - 'button "trail-photos.zip, sent 5:20 PM, Too large to save here: Clawtrate saves files up to 5 MB."':
           - text: trail-photos.zip 5:20 PM
           - emphasis: "Too large to save here: Clawtrate saves files up to 5 MB."
+        - button "Pin trail-photos.zip"
       - listitem:
         - button "voice-note.wav, sent 5:20 PM, Recording · 178 KB": voice-note.wav 5:20 PM Recording · 178 KB
+        - button "Pin voice-note.wav"
       - listitem:
         - button "gps-track.bin, sent 5:20 PM, The gateway didn't hand this file over, so it can't be saved.":
           - text: gps-track.bin 5:20 PM
           - emphasis: The gateway didn't hand this file over, so it can't be saved.
+        - button "Pin gps-track.bin"
     - heading "Changed in this task" [level=3]
     - list "Changed in this task":
       - listitem:
         - button "usage.png, in charts, 169 KB, changed 5:37 PM": usage.png 5:37 PM charts · 169 KB
+        - button "Pin usage.png"
       - listitem:
         - button "disk-2026-11-16.md, in notes, 293 B, changed 5:36 PM, changed last run":
           - text: disk-2026- 11-16.md 5:36 PM notes · 293 B
           - strong: · Changed last run
+        - button "Pin disk-2026-11-16.md"
       - listitem:
         - button "media-box.md, in notes, 34 B, changed Yesterday": media-box.md Yesterday notes · 34 B
+        - button "Pin media-box.md"
     - heading "Read" [level=3]
     - list "Read":
       - listitem:
         - button "transcode.log, in logs, 3.4 MB, changed 5:29 PM": transcode.log 5:29 PM logs · 3.4 MB
+        - button "Pin transcode.log"
       - listitem:
         - button "cache-walkthrough.mp4, in notes, 14 MB, changed 5:10 PM": cache-walkthr ough.mp4 5:10 PM notes · 14 MB
+        - button "Pin cache-walkthrough.mp4"
       - listitem:
         - button "voice-memo.wav, in notes, 7.9 KB, changed 5:00 PM": voice-memo.wav 5:00 PM notes · 7.9 KB
+        - button "Pin voice-memo.wav"
       - listitem:
         - button "rack-clip.webm, in notes, 736 B, changed 4:55 PM": rack-clip.webm 4:55 PM notes · 736 B
+        - button "Pin rack-clip.webm"
       - listitem:
         - button "scan.heic, in charts, 2 KB, changed 4:50 PM": scan.heic 4:50 PM charts · 2 KB
+        - button "Pin scan.heic"
       - listitem:
         - button "receipts.pdf, in notes, 47 KB, changed Sat": receipts.pdf Sat notes · 47 KB
+        - button "Pin receipts.pdf"
       - listitem:
         - button "AGENTS.md, 189 B, changed Fri": AGENTS.md Fri 189 B
+        - button "Pin AGENTS.md"
       - listitem:
         - button "inventory.md, 235 B, changed Nov 9": inventory.md Nov 9 235 B
-    - heading "Workspace" [level=3]
+        - button "Pin inventory.md"
     - list:
       - listitem:
-        - button "Otto's workspace, all files, by folder": Otto's workspace All files, by folder
+        - button "Otto's workspace, all files, by folder": Workspace
   - status
 - status

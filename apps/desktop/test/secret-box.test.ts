@@ -125,18 +125,13 @@ describe("the Keychain through safeStorage", () => {
     );
   });
 
-  it("full access has no switch: it follows from the Keychain box, on a host that allows writes", () => {
+  it("full access has no switch, and nothing shipped names it", () => {
     const shipped = [
       ...sources(join(ROOT, "apps/desktop/src")),
       ...sources(join(ROOT, "packages/ui/src")),
       ...sources(join(ROOT, "packages/core/src")),
     ];
-    // No option turns it on or off (docs/decisions.md, 2026-11-25): only the client's own
-    // state for the current connection, set in one place.
-    const allowed = [
-      "packages/core/src/client.ts PropertyDeclaration private fullAccess = false;",
-      "packages/core/src/client.ts assignment this.fullAccess = routed && secure",
-    ];
+    // No option turns it on or off (docs/decisions.md, 2026-11-25), and nothing shipped names it.
     const found: string[] = [];
     const named = (name: ts.Node | undefined) =>
       name !== undefined &&
@@ -190,65 +185,11 @@ describe("the Keychain through safeStorage", () => {
       };
       visit(source);
     }
-    // The state's declaration and one assignment; reads of that state decide scopes, and set
-    // nothing.
-    const reads = found.filter((line) => line.endsWith("read this.fullAccess"));
-    expect(found.filter((line) => !line.endsWith("read this.fullAccess")).sort()).toEqual(
-      allowed.sort(),
-    );
-    expect(reads.every((line) => line.startsWith("packages/core/src/client.ts "))).toBe(true);
-    // Read as LF, whatever line endings the checkout wrote.
-    const client = readFileSync(join(ROOT, "packages/core/src/client.ts"), "utf8").replaceAll(
-      "\r\n",
-      "\n",
-    );
-    expect(client).toContain("const full = !this.options.readOnly;");
-    // A protected address, or this computer's gateway when every socket of the connection is
-    // proved, for a plain connect's token; a first pairing there needs the person's consent
-    // (setup-effortless.md §3).
-    expect(client).toContain(
-      "const proved = !this.setupIntent && !this.setupCode && this.socketsProved(settings.url);",
-    );
-    expect(client).toContain(
-      "const routed = full && (protectedGatewayUrl(settings.url) || proved);",
-    );
-    // Every socket is the setup's own factory, with its last proof, retries on it included, or
-    // the route the gateway was saved with; the gate reads exactly that, and nothing looser.
-    expect(client).toContain(
-      [
-        "      proved && this.setupCheck?.createSocket",
-        "        ? {",
-        "            createSocket: this.setupCheck.createSocket,",
-        "            prove: this.setupCheck.prove,",
-        "            refusal: this.setupCheck.refusal,",
-        "          }",
-        "        : undefined;",
-      ].join("\n"),
-    );
-    expect(client).toContain(
-      "? { createSocket: check.createSocket, prove: check.prove, refusal: check.refusal }",
-    );
-    expect(client).toContain(
-      "const create = own?.createSocket ?? (fromRoute ? fromRoute.createSocket : undefined);",
-    );
-    expect(client).toContain(
-      [
-        "  private socketsProved(url: string): boolean {",
-        "    const check = this.setupCheck?.url === url ? this.setupCheck : null;",
-        "    // The setup's own factory, when it has one, makes every socket: its last proof decides.",
-        "    if (check?.createSocket) return !!check.prove;",
-        "    return this.savedRoute?.url === url && !!this.savedRoute.sockets;",
-        "  }",
-      ].join("\n"),
-    );
-    expect(client).toContain("return consent?.() === true;");
+    expect(found).toEqual([]);
     // The main process makes the Keychain box only in the branch that uses it.
     const main = readFileSync(join(ROOT, "apps/desktop/src/main/index.ts"), "utf8");
     expect(main).toMatch(
       /hasSwitch\(MOCK_KEYCHAIN_SWITCH\),\s*\)\s*\?\s*safeStorageBox\(\s*(\/\/[^\n]*\s*)?KEYCHAIN_CHECK \? observedForKeychainCheck\(safeStorage, console\.log\) : safeStorage,\s*process\.platform,\s*\)\s*:\s*null;/,
     );
-    // The runtime says so to the interface only with a box, and never on a read-only host.
-    const runtime = readFileSync(join(ROOT, "apps/desktop/src/host/runtime.ts"), "utf8");
-    expect(runtime).toContain("const full = !!options.secretBox && !options.readOnly;");
   });
 });

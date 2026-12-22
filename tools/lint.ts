@@ -1,18 +1,57 @@
-// Runs ESLint (multi-core, cached) and Prettier (cached) in parallel so `pnpm lint` uses
-// available cores instead of running the two checks end to end.
+// Runs oxlint, oxfmt, and the machines transport guardrail in parallel (~1s cold, no cache needed).
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 const ROOT = join(import.meta.dirname, "..");
-const CACHE = join(ROOT, ".cache");
-mkdirSync(CACHE, { recursive: true });
 
-function run(label: string, script: string, args: string[]): Promise<number> {
+const TRANSPORT_METHODS = new Set(["run", "resolve", "known", "forward"]);
+
+/**
+ * In `packages/machines/src/`, every call to the transport's `run`, `resolve`, `known`, or
+ * `forward` outside `box.ts` must go through `boxNamed`, which returns `box`.
+ */
+export function checkMachinesBoxGuard(dir = join(ROOT, "packages/machines/src")): string[] {
+  const failures: string[] = [];
+  const walk = (folder: string) => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const full = join(folder, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (!entry.name.endsWith(".ts") || entry.name === "box.ts") continue;
+      const text = readFileSync(full, "utf8");
+      const source = ts.createSourceFile(full, text, ts.ScriptTarget.Latest, true);
+      const visit = (node: ts.Node) => {
+        if (
+          ts.isPropertyAccessExpression(node) &&
+          TRANSPORT_METHODS.has(node.name.text) &&
+          !(ts.isIdentifier(node.expression) && node.expression.text === "box")
+        ) {
+          const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
+          failures.push(
+            `${full}:${line + 1}:${character + 1} call the transport through boxNamed, which checks the name first`,
+          );
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+    }
+  };
+  walk(dir);
+  return failures;
+}
+
+function runBin(label: string, bin: string, args: string[]): Promise<number> {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [join(ROOT, script), ...args], {
+    const ext = process.platform === "win32" ? ".cmd" : "";
+    const child = spawn(join(ROOT, "node_modules/.bin", `${bin}${ext}`), args, {
       cwd: ROOT,
       stdio: ["ignore", "pipe", "pipe"],
+      shell: process.platform === "win32",
     });
     const chunks: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -28,22 +67,16 @@ function run(label: string, script: string, args: string[]): Promise<number> {
   });
 }
 
-const [eslintCode, prettierCode] = await Promise.all([
-  run("eslint", "node_modules/eslint/bin/eslint.js", [
-    "--concurrency",
-    "auto",
-    "--cache",
-    "--cache-location",
-    join(CACHE, "eslint"),
-    ".",
-  ]),
-  run("prettier", "node_modules/prettier/bin/prettier.cjs", [
-    "--check",
-    "--cache",
-    "--cache-location",
-    join(CACHE, "prettier"),
-    ".",
-  ]),
-]);
-
-if (eslintCode !== 0 || prettierCode !== 0) process.exit(1);
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  // Started first, so the guard's own walk overlaps them.
+  const running = Promise.all([
+    runBin("oxlint", "oxlint", ["."]),
+    runBin("oxfmt", "oxfmt", ["--check", "."]),
+  ]);
+  const guardFailures = checkMachinesBoxGuard();
+  if (guardFailures.length > 0) {
+    process.stderr.write(`\n[machines-guard] failed:\n${guardFailures.join("\n")}\n`);
+  }
+  const codes = await running;
+  if (guardFailures.length > 0 || codes.some((code) => code !== 0)) process.exit(1);
+}

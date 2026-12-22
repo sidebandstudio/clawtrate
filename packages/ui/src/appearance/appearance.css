@@ -86,135 +86,278 @@
   container: ap / inline-size;
 }
 
+/* Appearance's column is a little wider than other sections', and its mode switch stands apart
+   from the theme designer below it. */
+:is(.settings-pane, .b-settings-page) .b-view:has(.ap-page) .b-section-head,
+:is(.settings-pane, .b-settings-page) .b-view:has(.ap-page) .b-section-body {
+  max-width: calc(830px + 2 * var(--space-6));
+}
+
+.b-view:has(.ap-page) .b-section-head {
+  padding-bottom: 19px;
+}
+
+.b-view:has(.ap-page) .b-section-body {
+  padding-top: 2px;
+}
+
+/* The page's own section titles: Themes, Your messages. */
+.ap-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-medium);
+  letter-spacing: -0.017em;
+  line-height: 1.4;
+  color: var(--text);
+}
+
 .ap-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 14px;
   padding: 0;
+  margin: 0;
   list-style: none;
 }
-
-@container ap (max-width: 540px) {
-  .ap-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-  }
-}
-
-/* A theme: its two circles, light and dark, over its name. The whole card chooses it. */
 .ap-card {
-  --orb: 52px;
-  position: relative;
-  display: grid;
-  grid-template-rows: minmax(90px, 1fr) 40px;
-  min-height: 132px;
-  border-radius: var(--radius-md);
-  background: var(--bg-bubble);
-  box-shadow: inset 0 0 0 1px var(--border);
-}
-
-.ap-card:hover,
-.ap-card:focus-within {
-  box-shadow: inset 0 0 0 1px var(--border-strong);
-}
-
-.ap-card[data-active] {
-  box-shadow: inset 0 0 0 1.5px var(--accent-line);
-}
-
-@container ap (max-width: 540px) {
-  .ap-card {
-    --orb: 44px;
-    grid-template-rows: minmax(76px, 1fr) 36px;
-    min-height: 112px;
-  }
-}
-
-.ap-choose {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: flex-end;
-  padding: 0 14px 13px;
-  border: 0;
-  border-radius: inherit;
-  background: transparent;
-  font: inherit;
-  font-size: var(--text-md);
-  font-weight: var(--weight-medium);
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-}
-
-.ap-choose span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ap-choose:focus-visible {
-  outline: 2px solid var(--accent-line);
-  outline-offset: 2px;
-}
-
-.ap-orbs {
-  grid-row: 1;
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: clamp(16px, 7cqw, 30px);
-  padding-top: 8px;
-  /* The card's button is under the circles; only the circles themselves take a press. */
+  min-width: 0;
+  border-radius: 14px;
+  border: 1px solid transparent;
+}
+.ap-card[data-active] {
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+  border-color: color-mix(in srgb, var(--accent) 58%, var(--bg));
+}
+.ap-card:not([data-active]):is(:hover, :focus-within) {
+  background: var(--bg-hover);
+}
+.ap-choose,
+.ap-more {
+  position: relative;
+  display: grid;
+  align-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.ap-choose {
+  flex: 1;
+  min-width: 0;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 14px;
+  text-align: left;
+  border-radius: 13px;
+  min-height: 76px;
+  padding: 9px 6px 9px 10px;
+}
+.ap-choose:focus-visible,
+.ap-more:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 1px;
+}
+.ap-postcard,
+.ap-inks {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  display: block;
+}
+.ap-postcard {
+  width: clamp(70px, 11.1cqi, 99px);
+  aspect-ratio: 1.67;
+  border-radius: 9px;
+}
+.ap-print {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
   pointer-events: none;
 }
-
-.ap-orb {
-  position: relative;
-  flex: none;
-  width: var(--orb);
-  height: var(--orb);
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  cursor: pointer;
-  pointer-events: auto;
-  transition: transform var(--dur-base) var(--ease-out);
-}
-
-.ap-orb:hover {
-  transform: scale(1.06);
-}
-
-.ap-orb:active {
-  transform: scale(0.97);
-}
-
-.ap-orb:focus-visible {
-  outline: 2px solid var(--accent-line);
-  outline-offset: 7px;
-}
-
-/* The ring around the circle in use. */
-.ap-orb::after {
+.ap-postcard::after,
+.ap-inks::after {
   content: "";
   position: absolute;
-  inset: -5px;
-  border-radius: 50%;
-  box-shadow: 0 0 0 2px var(--accent-line);
-  opacity: 0;
-  transform: scale(0.92);
-  transition:
-    opacity var(--dur-base) var(--ease-out),
-    transform var(--dur-base) var(--ease-out);
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px #ffffff1f;
 }
-
-.ap-orb[aria-pressed="true"]::after {
-  opacity: 1;
-  transform: none;
+.ap-caption {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  line-height: 1.3;
+}
+.ap-label {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  font-size: 15px;
+  font-weight: 475;
+}
+.ap-tick,
+.ap-saved,
+.ap-pair {
+  display: inline-flex;
+  flex: none;
+  color: var(--text-muted);
+}
+.ap-tick {
+  color: var(--accent);
+}
+.ap-tick .icon {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2.25;
+}
+.ap-saved .icon {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+.ap-pair {
+  position: absolute;
+  bottom: 12px;
+  left: 14px;
+  padding: 2px;
+  border-radius: 50%;
+  background: var(--bg);
+  color: var(--text);
+}
+.ap-pair .icon {
+  width: 13px;
+  height: 13px;
+}
+.ap-inks {
+  display: flex;
+  width: 57px;
+  height: 20px;
+  border-radius: 5px;
+}
+.ap-inks i {
+  flex: 1;
+}
+.ap-inks::after {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 16%, transparent);
+}
+.ap-more {
+  place-items: center;
+  flex: none;
+  width: 38px;
+  min-height: 38px;
+  margin-right: 6px;
+  padding: 0;
+  border-radius: 10px;
+  color: var(--text-muted);
+}
+.ap-more .icon {
+  width: 18px;
+  height: 18px;
+}
+.ap-more:is(:hover, [aria-expanded="true"]) {
+  color: var(--text);
+  background: var(--bg-selected);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ap-tick {
+    animation: ap-mark-in 0.16s ease-out;
+  }
+  @keyframes ap-mark-in {
+    from {
+      transform: scale(0.8);
+      opacity: 0.4;
+    }
+    to {
+      transform: none;
+      opacity: 1;
+    }
+  }
+}
+@container ap (width < 730px) {
+  .ap-grid {
+    gap: 4px 8px;
+  }
+  .ap-postcard {
+    width: 74px;
+  }
+  .ap-choose {
+    gap: 10px;
+    padding: 8px 0 8px 8px;
+    min-height: 65px;
+  }
+  .ap-more {
+    width: 33px;
+    margin-right: 4px;
+  }
+  .ap-inks {
+    width: 42px;
+    height: 17px;
+  }
+  .ap-caption {
+    gap: 4px;
+  }
+  .ap-label {
+    font-size: 14px;
+  }
+}
+@container ap (width < 608px) {
+  .ap-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+  }
+  .ap-choose {
+    padding: 8px 3px 8px 9px;
+    gap: 13px;
+  }
+  .ap-inks {
+    width: 59px;
+    height: 20px;
+  }
+  .ap-postcard {
+    width: 81px;
+  }
+  .ap-more {
+    width: 40px;
+    height: 43px;
+  }
+  .ap-label {
+    font-size: 15px;
+  }
+}
+@container ap (width < 405px) {
+  .ap-choose {
+    padding-left: 7px;
+    gap: 10px;
+  }
+  .ap-postcard {
+    width: 72px;
+  }
+  .ap-inks {
+    width: 44px;
+    height: 17px;
+  }
+}
+@container ap (width < 333px) {
+  .ap-inks {
+    width: 36px;
+    height: 15px;
+  }
+}
+@container ap (width < 305px) {
+  .ap-inks {
+    display: none;
+  }
 }
 
 .ap-pearl {
@@ -253,60 +396,58 @@
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
 }
 
-/* Which appearance a circle is, shown on the one in use and on hover. */
-.ap-sign {
-  position: absolute;
-  z-index: 1;
-  right: -6px;
-  bottom: -5px;
-  display: grid;
-  place-items: center;
-  width: 21px;
-  height: 21px;
-  border-radius: 50%;
-  background: var(--bg-raised);
-  box-shadow: inset 0 0 0 1px var(--border-strong);
-  color: var(--text);
-  opacity: 0;
-  transform: scale(0.7);
-  transition:
-    opacity var(--dur-base) var(--ease-out),
-    transform var(--dur-base) var(--ease-out);
-}
-
-.ap-sign .icon {
-  width: 12px;
-  height: 12px;
-}
-
-.ap-orb[aria-pressed="true"] .ap-sign,
-.ap-orb:hover .ap-sign,
-.ap-orb:focus-visible .ap-sign {
-  opacity: 1;
-  transform: none;
-}
-
+/* Your messages: a row of its own under a line. */
 .ap-messages {
-  margin-top: var(--space-6);
-}
-
-.ap-messages > .b-row {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  row-gap: 8px;
+  gap: 14px;
+  margin-top: 29px;
+  padding-top: 22px;
+  border-top: 1px solid var(--border);
 }
 
-/* The gallery's heading: Themes, the saved filter once there is a saved theme, and Add theme. */
+@container ap (max-width: 465px) {
+  .ap-messages {
+    gap: 10px;
+    margin-top: 21px;
+    padding-top: 17px;
+  }
+
+  .ap-messages .ap-title {
+    font-size: 15px;
+  }
+
+  .ap-messages .ap-segments button {
+    padding: 0 8px;
+  }
+}
+
+/* Themes, the optional saved count, and the two gallery actions. */
 .ap-heading {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 18px 2px 10px;
+  min-height: 30px;
+  margin: 26px 1px 13px;
 }
 
-.ap-heading .b-group {
-  margin: 0;
+.ap-heading .ap-title {
   margin-right: auto;
+}
+
+@container ap (max-width: 465px) {
+  .ap-heading {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    margin-block: 22px 11px;
+  }
+
+  .ap-filter {
+    justify-self: end;
+    white-space: nowrap;
+  }
 }
 
 .ap-filter {
@@ -336,52 +477,42 @@
   height: 15px;
 }
 
+/* Add theme: outlined, quieter than the page's primary actions. */
 .ap-add {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-
-/* A card's own controls sit over the button that chooses it. */
-.ap-more {
-  position: absolute;
-  right: 7px;
-  bottom: 7px;
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 30px;
-  padding: 0;
+  min-height: 32px;
+  padding: 0 11px 0 9px;
   border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-faint);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 11%, transparent);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+  white-space: nowrap;
   cursor: pointer;
 }
 
-.ap-more:hover,
-.ap-more[aria-expanded="true"] {
+.ap-add:hover {
   background: var(--bg-selected);
-  color: var(--text);
 }
 
-.ap-more:focus-visible {
+.ap-add:focus-visible {
   outline: 2px solid var(--accent-line);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 
-.ap-saved {
-  position: absolute;
-  top: 11px;
-  right: 12px;
-  color: var(--text-faint);
-  pointer-events: none;
-}
+@media (prefers-reduced-motion: no-preference) {
+  .ap-add {
+    transition: transform var(--dur-quick) var(--ease-out);
+  }
 
-.ap-saved .icon {
-  width: 14px;
-  height: 14px;
-  fill: currentColor;
+  .ap-add:active {
+    transform: scale(0.96);
+  }
 }
 
 .ap-menu {
@@ -389,10 +520,15 @@
 }
 
 /* The last thing done, at the foot of the page, with Undo where it applies. */
-.ap-notice {
+.ap-notices {
   position: sticky;
   z-index: 5;
   bottom: 12px;
+  pointer-events: none;
+}
+
+.ap-notice {
+  pointer-events: auto;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -419,6 +555,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A save can name both the original and its copy. Keep the end of the line visible. */
+.ap-notice > span:last-child,
+.ap-notice[data-refused] > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .ap-notice .icon {
@@ -621,6 +764,52 @@
   background: var(--button-fill-hover);
 }
 
+/* A file carried over the chooser: it takes the drop. */
+.ap-file[data-over] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+
+/* What the dialog says about the files' sides, a line each. */
+.ap-lines {
+  display: grid;
+  gap: 4px;
+}
+
+.ap-lines p {
+  margin: 0;
+}
+
+/* Two files waiting for their sides: each named, with its side beside it. */
+.ap-files {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ap-files li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-inset);
+}
+
+.ap-files li > span {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.ap-files li > span > * {
+  overflow-wrap: anywhere;
+}
+
 .ap-file:focus-within {
   outline: 2px solid var(--accent-line);
   outline-offset: 2px;
@@ -643,11 +832,23 @@
   padding: 12px;
   border: 0;
   border-radius: 10px;
-  background: var(--bg-inset);
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
   color: var(--text);
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   resize: vertical;
+}
+
+/* Light: the box is plain white, whatever the light theme's ground (#3360). */
+:root[data-theme="light"] .ap-import textarea {
+  background: #ffffff;
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] .ap-import textarea {
+    background: #ffffff;
+  }
 }
 
 .ap-import textarea::placeholder {
@@ -673,8 +874,20 @@
   border-top: 1px solid var(--border);
 }
 
-@container ap (max-width: 540px) {
+/* Save theme, Import and apply: in the accent, as the app's other primary actions in a form. */
+.ap-dialog-foot .button[data-variant="primary"]:enabled {
+  background: var(--accent);
+  color: var(--accent-on);
+}
+
+.ap-dialog-foot .button[data-variant="primary"]:enabled:hover {
+  background: var(--accent-strong);
+}
+
+@container ap (max-width: 465px) {
   .ap-add {
-    padding: 0 10px;
+    grid-row: 2;
+    justify-self: start;
+    min-height: 37px;
   }
 }

@@ -15,6 +15,7 @@ export type DesktopUpdateFailure =
   | "redirect-refused"
   | "too-large"
   | "malformed-feed"
+  | "feed-signature-refused"
   | "wrong-track"
   | "size-mismatch"
   | "artifact-changed"
@@ -120,7 +121,10 @@ export type DesktopUpdateState =
       version: string;
       /** `mac-updater-refused`: the macOS updater stopped before it requested the archive. */
       reason:
-        UpdateInstallRefusal | "attempt-not-saved" | "installer-failed" | "mac-updater-refused";
+        | UpdateInstallRefusal
+        | "attempt-not-saved"
+        | "installer-failed"
+        | "mac-updater-refused";
       /** Set with `inspection-failed` when the installer recorded why. */
       failure?: UpdateInspectionFailure;
     }
@@ -191,6 +195,11 @@ export interface DesktopUpdateSnapshot {
   listsRevision?: number;
   /** Set when the person chose to have updates downloaded in the background. */
   backgroundDownload?: true;
+  /**
+   * Whether a downloaded update installs by itself while the Mac is idle: on unless the person
+   * turned it off. Absent where the host can't (every system but the Mac).
+   */
+  idleInstall?: boolean;
   whatsNew?: {
     /** Builds newer than the running one, up to the one offered, newest first. */
     readonly coming: ReadonlyArray<{ readonly version: string; readonly items: readonly string[] }>;
@@ -218,6 +227,8 @@ export interface DesktopUpdates {
   download(offerId: string): Promise<DesktopUpdateReply>;
   /** Whether a newer build the app finds by itself is downloaded without asking. */
   setBackgroundDownload(on: boolean): Promise<DesktopUpdateReply>;
+  /** Whether a downloaded update installs by itself while the Mac is idle. */
+  setIdleInstall(on: boolean): Promise<DesktopUpdateReply>;
   /** Accepted means preparation began. Only lastAttempt observes the running version after relaunch. */
   restart(offerId: string): Promise<DesktopUpdateReply>;
 }

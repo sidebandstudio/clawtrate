@@ -6,38 +6,38 @@
   - list:
     - listitem:
       - heading "Bots" [level=2]
+      - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
     - listitem:
       - list "Bot list":
         - listitem:
+          - button "Otto's chats" [expanded]
           - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+            - listitem:
+              - button "Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+            - listitem:
+              - button "Show 11 more"
         - listitem:
+          - button "Juniper's chats"
           - button "Juniper, 3 tasks, unread, research": Juniper research
         - listitem:
+          - button "Marlow's chats"
           - button "Marlow, editing": Marlow editing
         - listitem:
+          - button "Pip's chats"
           - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
         - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
     - listitem:
       - button "Show all 5 bots": All 5 bots
-    - listitem:
-      - heading "Tasks" [level=2]
-      - list "Otto's tasks":
-        - listitem:
-          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
-        - listitem:
-          - button "Disk almost full on the media box"
-        - listitem:
-          - button "Weekly backup check, unread": Weekly backup check
-        - listitem:
-          - button "Certificate renewal warning"
-        - listitem:
-          - button "Router firmware"
-        - listitem:
-          - button "Printer offline again"
-        - listitem:
-          - button "Show all 15"
   - status
   - button "Routines"
   - button "127.0.0.1:18789, connected. Open the gateway menu."
@@ -71,14 +71,16 @@
     - status: The gateway didn't hand this file over, so it can't be saved.
     - toolbar "Actions for Otto's message":
       - button "More for Otto's message"
-    - group: 1 action
     - group "You":
       - paragraph: And the route as a spreadsheet?
     - toolbar "Actions for your message":
       - button "More for your message"
-    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
-    - button "Save route.csv": Save
-    - status
+    - group "Otto":
+      - toolbar "Actions for Otto's message":
+        - button "More for Otto's message"
+      - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+      - button "Save route.csv": Save
+      - status
     - group "You":
       - paragraph: Send the loop as a table, the plan, the map and the recordings.
     - toolbar "Actions for your message":
@@ -91,7 +93,9 @@
     - button "plan.json, JSON, 315 B. Open in the Work pane.": plan.json JSON · 315 B
     - button "Save plan.json": Save
     - status
-    - text: Loading plan.json…
+    - text: "{\"route\":\"Ridge loop\",\"km\":12.4,\"start\":\"07:30\",\"legs\":[{\"from\":\"Lake car park\",\"to\":\"Fern gully\",\"km\":3.1,\"climb_m\":120},{\"from\":\"Fern gully\",\"to\":\"Ridge top\",\"km\":2.9,\"climb_m\":410},{\"from\":\"Ridge top\",\"to\":\"Old mill\",\"km\":3.2,\"climb_m\":90}],\"bring\":[\"water\",\"map\",\"rain shell\"],\"dog_friendly\":true,\"permit\":null}"
+    - button "Copy the text of plan.json": Copy
+    - button "Open plan.json in the Work pane": Open in the pane
     - button "draft-plan.json, JSON, 82 B. Open in the Work pane.": draft-plan.json JSON · 82 B
     - button "Save draft-plan.json": Save
     - status
@@ -121,8 +125,6 @@
     - status
     - toolbar "Actions for Otto's message":
       - button "More for Otto's message"
-    - group: Worked 1 action
-    - group: Worked 3 actions
     - status
   - region "Access":
     - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
@@ -137,79 +139,102 @@
   - paragraph: home server operations
   - tablist "Work":
     - tab "Library" [selected]
-    - tab "Instructions"
     - tab "Details"
     - tab "Computer"
   - tabpanel "Library":
     - text: Checked 5:36 PM
     - button "Refresh the file list"
-    - searchbox "Search library"
+    - searchbox "Search file names and folders"
     - button "Filter and sort"
     - heading "Today" [level=3]
     - list "Today":
       - listitem:
         - button "loop-stops.csv, sent 5:22 PM, CSV · 219 B": loop-stops.csv 5:22 PM CSV · 219 B
+        - button "Pin loop-stops.csv"
       - listitem:
         - button "plan.json, sent 5:22 PM, JSON · 315 B": plan.json 5:22 PM JSON · 315 B
+        - button "Pin plan.json"
       - listitem:
         - button "draft-plan.json, sent 5:22 PM, JSON · 82 B": draft-plan.json 5:22 PM JSON · 82 B
+        - button "Pin draft-plan.json"
       - listitem:
         - button "nested.json, sent 5:22 PM, JSON · 148 B": nested.json 5:22 PM JSON · 148 B
+        - button "Pin nested.json"
       - listitem:
         - button "loop-map.svg, sent 5:22 PM, Picture · 910 B": loop-map.svg 5:22 PM Picture · 910 B
+        - button "Pin loop-map.svg"
       - listitem:
         - button "trail-tone.wav, sent 5:22 PM, Recording · 12 KB": trail-tone.wav 5:22 PM Recording · 12 KB
+        - button "Pin trail-tone.wav"
       - listitem:
         - button "ridge-clip.webm, sent 5:22 PM, Video · 2.1 KB": ridge-clip.webm 5:22 PM Video · 2.1 KB
+        - button "Pin ridge-clip.webm"
       - listitem:
         - button "readings.csv, sent 5:22 PM, CSV · 96 KB": readings.csv 5:22 PM CSV · 96 KB
+        - button "Pin readings.csv"
       - listitem:
         - button "route.csv, sent 5:21 PM, CSV · 1.2 KB": route.csv 5:21 PM CSV · 1.2 KB
+        - button "Pin route.csv"
       - listitem:
         - button "reviews-draft.pdf, sent 5:20 PM, PDF · 861 B": reviews-d raft.pdf 5:20 PM PDF · 861 B
+        - button "Pin reviews-draft.pdf"
       - listitem:
         - button "reviews.txt, sent 5:20 PM, Text · 55 B": reviews.txt 5:20 PM Text · 55 B
+        - button "Pin reviews.txt"
       - listitem:
         - 'button "trail-photos.zip, sent 5:20 PM, Too large to save here: Clawtrate saves files up to 5 MB."':
           - text: trail-photos.zip 5:20 PM
           - emphasis: "Too large to save here: Clawtrate saves files up to 5 MB."
+        - button "Pin trail-photos.zip"
       - listitem:
         - button "voice-note.wav, sent 5:20 PM, Recording · 178 KB": voice-note.wav 5:20 PM Recording · 178 KB
+        - button "Pin voice-note.wav"
       - listitem:
         - button "gps-track.bin, sent 5:20 PM, The gateway didn't hand this file over, so it can't be saved.":
           - text: gps-track.bin 5:20 PM
           - emphasis: The gateway didn't hand this file over, so it can't be saved.
+        - button "Pin gps-track.bin"
     - heading "Changed in this task" [level=3]
     - list "Changed in this task":
       - listitem:
         - button "usage.png, in charts, 169 KB, changed 5:37 PM": usage.png 5:37 PM charts · 169 KB
+        - button "Pin usage.png"
       - listitem:
         - button "disk-2026-11-16.md, in notes, 293 B, changed 5:36 PM, changed last run":
           - text: disk-2026- 11-16.md 5:36 PM notes · 293 B
           - strong: · Changed last run
+        - button "Pin disk-2026-11-16.md"
       - listitem:
         - button "media-box.md, in notes, 34 B, changed Yesterday": media-box.md Yesterday notes · 34 B
+        - button "Pin media-box.md"
     - heading "Read" [level=3]
     - list "Read":
       - listitem:
         - button "transcode.log, in logs, 3.4 MB, changed 5:29 PM": transcode.log 5:29 PM logs · 3.4 MB
+        - button "Pin transcode.log"
       - listitem:
         - button "cache-walkthrough.mp4, in notes, 14 MB, changed 5:10 PM": cache-walkthr ough.mp4 5:10 PM notes · 14 MB
+        - button "Pin cache-walkthrough.mp4"
       - listitem:
         - button "voice-memo.wav, in notes, 7.9 KB, changed 5:00 PM": voice-memo.wav 5:00 PM notes · 7.9 KB
+        - button "Pin voice-memo.wav"
       - listitem:
         - button "rack-clip.webm, in notes, 736 B, changed 4:55 PM": rack-clip.webm 4:55 PM notes · 736 B
+        - button "Pin rack-clip.webm"
       - listitem:
         - button "scan.heic, in charts, 2 KB, changed 4:50 PM": scan.heic 4:50 PM charts · 2 KB
+        - button "Pin scan.heic"
       - listitem:
         - button "receipts.pdf, in notes, 47 KB, changed Sat": receipts.pdf Sat notes · 47 KB
+        - button "Pin receipts.pdf"
       - listitem:
         - button "AGENTS.md, 189 B, changed Fri": AGENTS.md Fri 189 B
+        - button "Pin AGENTS.md"
       - listitem:
         - button "inventory.md, 235 B, changed Nov 9": inventory.md Nov 9 235 B
-    - heading "Workspace" [level=3]
+        - button "Pin inventory.md"
     - list:
       - listitem:
-        - button "Otto's workspace, all files, by folder": Otto's workspace All files, by folder
+        - button "Otto's workspace, all files, by folder": Workspace
   - status
 - status

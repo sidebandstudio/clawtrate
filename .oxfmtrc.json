@@ -1,0 +1,22 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 100,
+  "sortPackageJson": false,
+  "ignorePatterns": [
+    "pnpm-lock.yaml",
+    "node_modules",
+    ".cache",
+    "dist",
+    "out",
+    "playwright-report",
+    "test-results",
+    ".run",
+    "assets/brand/generated.json",
+    "site/creatures.js",
+    "apps/mobile/ios",
+    "apps/mobile/build",
+    "apps/mobile/.expo",
+    "visual/baselines/**/*.aria.yml",
+    "packages/agents/src/codex/protocol"
+  ]
+}

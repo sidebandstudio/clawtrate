@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { IN_APP_UPDATE } from "../update-calls.ts";
 import type { Scope } from "./protocol.ts";
 
 /**
@@ -33,8 +34,12 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.duplicate": "manage",
   "bot.rename": "manage",
   "bot.rename.undo": "manage",
+  "bot.runs-on.undo": "manage",
+  "bot.run-setting.undo": "manage",
   "bot.make.undo": "manage",
   "bot.update": "manage",
+  // Where a bot works, and on what there: as `bot.update` changes what it runs on.
+  "bot.relocate": "manage",
   "bot.picture": "manage",
   "bot.remove": "manage",
   "bot.restore": "manage",
@@ -45,6 +50,8 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "subscription.add": "manage",
   "subscription.rename": "manage",
   "subscription.remove": "manage",
+  // A bot's add, which its tool alone makes (`subscription.add.bot`), undone from its line.
+  "subscription.add.undo": "manage",
   "subscription.default.set": "manage",
   // It lets a program run on a folder again: the owner's own press, never a paired device's.
   "subscription.home.confirm": "owner",
@@ -53,7 +60,17 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.enable": "manage",
   "checkin.disable": "manage",
   "checkin.remove": "manage",
+  "checkin.restore": "manage",
+  "checkin.line.undo": "manage",
   "checkin.run": "operate",
+  // A call is the task's messages, said instead of typed: what sends a message starts and ends one.
+  "call.start": "operate",
+  "call.settle": "operate",
+  "call.end": "operate",
+  "call.heard": "operate",
+  "call.feedback": "operate",
+  "grant.set": "owner",
+  "grant.remove": "owner",
   "settings.set": "manage",
   // Settles an import.start whose answer never came, by its own id: see `import.started`.
   "import.settle": "manage",
@@ -63,12 +80,25 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
 export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.files": "read",
   "bot.file": "read",
+  // A bot's memory items in every scope, the person's profile among them, with who saved each.
+  "bot.memory": "read",
+  // One item a bot replaced in a turn: what it was, what it is, and what it reads now.
+  "bot.memory.change": "read",
+  // What a bot has of what a person gave it, and the text of one file it was given (#3857).
+  "bot.references": "read",
+  "bot.reference": "read",
+  // How the files an answer read stand now, for those named alone (#3867).
+  "bot.references.check": "read",
+  // What a bot gets when its next turn starts in a task: its memory and instructions among it.
+  "task.context": "read",
   "bot.picture": "read",
   "tasks.archived": "read",
   "messages.search": "read",
   "task.history": "read",
   // What the task's bot handed over with send_file, newest first: names, types and sizes.
   "task.handed": "read",
+  // Every message between the task's bot and one other that the task's own requests started.
+  "task.exchange": "read",
   // One step of a turn, with its detail as kept: what a snapshot carries of a newer one.
   "task.item": "read",
   // They read another product's folder on this computer.
@@ -80,8 +110,15 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "task.file": "read",
   "checkins.list": "read",
   "checkin.get": "read",
+  "checkin.created": "manage",
+  "checkin.removed": "read",
   "checkin.runs": "read",
   "checkins.runs": "read",
+  // How many runs started since a time, by bot, routine and source: counts, never a share.
+  "work.counts": "read",
+  // Why a bot may not answer, from the record and the last look at each program: Get help.
+  "help.check": "read",
+  "connection.log": "owner",
   "devices.list": "manage",
   "machines.list": "manage",
   // The list of what a task's agent made, changed or removed: names and what happened to each.
@@ -93,11 +130,21 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.workspace.search": "operate",
   // What the bot's agent offers to run by name: names and the program's words for them.
   "bot.commands": "read",
+  "skills.inventory": "read",
   // A skill of the bot's own folder: its instruction file.
   "bot.skill": "read",
   // What became of a removed subscription's folder, and where it is on the engine's computer.
   "subscription.removal": "manage",
 };
+
+// A paired manager gets only the listed Mac operations, only on a host that offers them.
+const MAC_CALLS = {
+  "computer.set": "owner",
+  "computer.settings": "owner",
+  "computer.view": "owner",
+  "computer.control": "owner",
+  "computer.input": "owner",
+} as const;
 
 /**
  * The scope each call kind needs: a request answered at once that changes something outside the
@@ -106,11 +153,38 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
 export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // What this connection's app understands, said before a task is sent to it: it gives nothing.
   "connection.understands": "read",
-  "computer.set": "owner",
-  "computer.settings": "owner",
-  "computer.view": "owner",
-  "computer.control": "owner",
+  // That a task this connection follows is only held, not read: a reply there is left unread.
+  "task.unseen": "read",
+  "connection.connect": "owner",
+  "connection.reconnect": "owner",
+  "connection.scope.add": "owner",
+  "connection.scope.remove": "owner",
+  "connection.finish": "owner",
+  "connection.cancel": "owner",
+  "connection.disconnect.ask": "owner",
+  "connection.disconnect": "owner",
+  "connection.forget": "owner",
+  "connection.refresh": "owner",
+  ...MAC_CALLS,
   "bot.file.write": "manage",
+  // One memory item changed or removed, saved as the person's.
+  "bot.memory.item": "manage",
+  // An item a bot forgot, put back from its archive as the bot saved it.
+  "bot.memory.restore": "manage",
+  // An item a bot replaced, put back as it was while it still reads what the bot replaced it with.
+  "bot.memory.revert": "manage",
+  // One memory item added, saved as the person's.
+  "bot.memory.add": "manage",
+  // A file of the person's given to a bot to use, or taken out of its files again (#3857).
+  "bot.reference.add": "manage",
+  "bot.reference.remove": "manage",
+  // A skill of the bot's own made, or archived, from its settings.
+  "bot.skill.add": "manage",
+  "bot.skill.remove": "manage",
+  // A skill a bot made or changed in a turn, archived, or put back as it was; or one removed, put back.
+  "bot.skill.undo": "manage",
+  // A change a bot made to its own job, instructions or Ask before changes, put back as it was.
+  "bot.setting.undo": "manage",
   "task.name.again": "operate",
   // One question asked of a subscription's agent outside any bot or task, its stop, and which
   // subscriptions can answer one: what lets a person send a message.
@@ -138,10 +212,15 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "device.code.create": "manage",
   "device.revoke": "manage",
   "device.rename": "manage",
+  "device.owner.set": "owner",
   // A work code lets a machine run bots: made only on a connection with `manage`, never by the
   // control socket, which any program of this user on this computer can open.
   "machine.code.create": "manage",
   "machine.remove": "manage",
+  // Lets a linked machine bring its own engine's bots here for a while: a person's consent here.
+  "machine.move.allow": "manage",
+  // Moves this engine's bots to the engine this computer joined, and drops them here.
+  "bots.move": "manage",
   // A device's own push address, set or cleared by that device's socket alone.
   "device.push.set": "read",
   "device.push.clear": "read",
@@ -155,6 +234,14 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // alone, as for the tunnel, never a paired device away from it.
   "lan.on": "owner",
   "lan.off": "owner",
+  // The engine's own update from its signed feed, which names nothing else: a paired app, a phone
+  // among them, may ask for it, as it may install an agent's program. Only the update itself runs
+  // anything, and it stops the bots' running turns only when asked to (`now`). Only while the
+  // switch is on: a kind with no scope gets the answer of one never heard of, whoever asks.
+  ...(IN_APP_UPDATE && {
+    "engine.update.check": "manage",
+    "engine.update": "manage",
+  }),
 };
 
 /** What following a stream needs. */
@@ -170,7 +257,15 @@ export function readScope(kind: string): Scope | undefined {
   return Object.hasOwn(READ_SCOPES, kind) ? READ_SCOPES[kind] : undefined;
 }
 
-export function callScope(kind: string): Scope | undefined {
+export function callScope(
+  kind: string,
+  macComputer: boolean | "access" = false,
+  virtualScreen = false,
+): Scope | undefined {
+  if (virtualScreen && kind === "computer.view") return "manage";
+  if (macComputer === "access" && (kind === "computer.set" || kind === "computer.settings"))
+    return "manage";
+  if (macComputer === true && Object.hasOwn(MAC_CALLS, kind)) return "manage";
   return Object.hasOwn(CALL_SCOPES, kind) ? CALL_SCOPES[kind] : undefined;
 }
 

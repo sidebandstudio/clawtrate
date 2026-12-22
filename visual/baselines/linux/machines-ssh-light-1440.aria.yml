@@ -6,23 +6,28 @@
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Providers"
-    - button "Usage"
-    - button "Machines"
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Computers"
+    - button "Your iPhone"
     - button "General"
     - button "Appearance"
     - button "Updates"
+    - button "Advanced"
     - paragraph: Clawtrate 0.1.0
   - status
   - button "homelab, running."
   - button "Settings"
 - separator "Sidebar width"
-- region "Machines":
-  - heading "Machines" [level=3]
+- region "Computers":
+  - heading "Computers" [level=3]
   - button "homelabYour bots Over SSH"
   - text: Connected This Mac Bots here work while this Mac is on.
   - button "Switch"
-  - button "Add a machine Over SSH, or with a setup code"
+  - button "Add a computer To run your bots, or over SSH"
   - button "Phones and other apps Connect a phone to homelab"
+  - link "Get the iPhone app on TestFlight":
+    - /url: https://testflight.apple.com/join/eHGeScRV
+  - button "Show QR code"
   - status
 - status

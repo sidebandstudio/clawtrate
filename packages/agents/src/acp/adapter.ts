@@ -45,6 +45,7 @@ export interface AcpAdapterOptions {
 
 export class AcpAdapter implements AgentAdapter {
   readonly kind: string;
+  readonly reportsFirstOutput: boolean;
   readonly #options: AcpAdapterOptions;
   /** The last start of the program under way: a session opening, or a look's run. */
   #starting: Promise<void> = Promise.resolve();
@@ -56,6 +57,7 @@ export class AcpAdapter implements AgentAdapter {
 
   constructor(options: AcpAdapterOptions) {
     this.kind = options.agent.kind;
+    this.reportsFirstOutput = options.agent.ask !== undefined;
     this.#options = options;
     if (options.agent.ask !== undefined) this.askOnce = (input) => this.#askOnce(input);
   }
@@ -87,6 +89,9 @@ export class AcpAdapter implements AgentAdapter {
     const { agent } = this.#options;
     // Taken once, before anything is awaited: a change to the caller's object later changes nothing.
     const input: OpenSessionInput = { ...given, env: { ...given.env } };
+    // No hook here answers a call before it runs, so no rule is held: never run without them.
+    if (input.rules !== undefined)
+      throw new Error(`A bot's rules are not enforced on ${agent.name}.`);
     if (
       input.permissionMode !== undefined &&
       !(agent.permissionModes ?? []).includes(input.permissionMode)
@@ -130,7 +135,11 @@ export class AcpAdapter implements AgentAdapter {
     host: LaunchHost,
     heldTo: string | null | undefined,
     agent: AcpAgent = this.#options.agent,
+    signal?: AbortSignal,
+    onStart?: () => void,
   ): Promise<AcpSession> {
+    if (signal?.aborted) throw new Error(`${agent.name} was stopped`);
+    input.beforeActing?.();
     let process: CodexProcess;
     try {
       process = (this.#options.start ?? spawnStdio)(launch);
@@ -145,12 +154,20 @@ export class AcpAdapter implements AgentAdapter {
     // A retired process is replaced by the same program, started the same way, after the same
     // look for a setup of its own that could undo the binding.
     const restart = () => {
+      input.beforeActing?.();
       this.#override(input, host);
       return start(launch);
     };
     const session = new AcpSession(agent, process, input, this.#options.clock, restart, heldTo);
-    await session.open(this.#options.version);
-    return session;
+    const stop = () => void session.close();
+    signal?.addEventListener("abort", stop, { once: true });
+    try {
+      onStart?.();
+      await session.open(this.#options.version);
+      return session;
+    } finally {
+      signal?.removeEventListener("abort", stop);
+    }
   }
 
   /**
@@ -194,7 +211,9 @@ export class AcpAdapter implements AgentAdapter {
       const held = binding === undefined ? undefined : input.model;
       let opened: AcpSession;
       try {
-        opened = await this.#oneAtATime(() => this.#open(launch, session, host, held, asked));
+        opened = await this.#oneAtATime(() =>
+          this.#open(launch, session, host, held, asked, signal, input.onProgramStart),
+        );
       } catch (error) {
         if (error instanceof AcpRpcError && error.code === ACP_ERRORS.authRequired)
           return { failure: { kind: "not_signed_in" } };
@@ -203,13 +222,19 @@ export class AcpAdapter implements AgentAdapter {
       }
       let answered: AskOnceAnswer;
       try {
-        answered = await answerOf(opened, agent.name, signal, {
-          turnId: "question",
-          text: askPrompt(input.prompt, input.schema),
-          files: [],
-          // A program held to the model by its environment runs on it; any other is set to it.
-          ...(held === undefined ? { choice: { model: input.model, fast: false } } : {}),
-        });
+        answered = await answerOf(
+          opened,
+          agent.name,
+          signal,
+          {
+            turnId: "question",
+            text: askPrompt(input.prompt, input.schema),
+            files: [],
+            // A program held to the model by its environment runs on it; any other is set to it.
+            ...(held === undefined ? { choice: { model: input.model, fast: false } } : {}),
+          },
+          input.onFirstOutput,
+        );
       } catch (error) {
         // A tool call, a request, the deadline or a stop: the program ends at once, asked nothing more.
         await opened.close();
@@ -436,7 +461,7 @@ export class AcpAdapter implements AgentAdapter {
     if (agent.bind === undefined) return {};
     this.#override(input, host);
     if (input.model === undefined) return {};
-    const binding = agent.bind(input.model, input.permissionMode);
+    const binding = agent.bind(input.model, input.permissionMode, input.engineAsks?.tools);
     if (binding === undefined) {
       // The id as text shows it, and without a secret the caller gave.
       const secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
@@ -451,6 +476,8 @@ export class AcpAdapter implements AgentAdapter {
 /** A turn's failure as a question's: its kind alone, never the words the program gave. */
 function failureOf(failure: TurnFailure): AskOnceAnswer | undefined {
   switch (failure.kind) {
+    case "process_ended":
+      return { failure: { kind: "incomplete" } };
     case "usage_limit":
       return {
         failure: {
@@ -463,6 +490,8 @@ function failureOf(failure: TurnFailure): AskOnceAnswer | undefined {
       return { failure: { kind: "not_signed_in" } };
     case "model_refused":
       return { failure: { kind: "model_refused" } };
+    case "other":
+      return failure.requestLimit ? { failure: { kind: "program_limit" } } : undefined;
     default:
       return undefined;
   }
@@ -477,21 +506,23 @@ function answerOf(
   name: string,
   signal: AbortSignal,
   turn: Parameters<AcpSession["startTurn"]>[0],
+  first?: () => void,
 ): Promise<AskOnceAnswer> {
   let unsubscribe = (): void => {};
   let stop = (): void => {};
   return new Promise<AskOnceAnswer>((resolve, reject) => {
-    const said = new Map<string, string>();
+    let answer = "";
+    let separate = false;
+    let tooLong = false;
     const fail = (why: string) => reject(new Error(`${name} ${why}`));
     stop = () => fail("was stopped");
     signal.addEventListener("abort", stop, { once: true });
     unsubscribe = session.subscribe((event) => {
-      if (event.type === "message" && event.turnId === turn.turnId) said.set(event.id, event.text);
-      else if (event.type === "work_item" && event.kind !== "thinking")
-        fail("began to use a tool, so its answer is not used");
+      if (event.type === "work_item") fail("began to use a tool, so its answer is not used");
       else if (event.type === "request") fail("asked for something, so its answer is not used");
       else if (event.type === "turn_ended" && event.turnId === turn.turnId) {
-        if (event.outcome === "finished") resolve({ answer: [...said.values()].join("\n\n") });
+        if (event.outcome === "finished")
+          resolve(tooLong ? { failure: { kind: "answer_too_long" } } : { answer });
         else if (event.outcome === "failed") {
           const failed = failureOf(event.failure);
           if (failed === undefined) fail("gave no answer");
@@ -500,7 +531,21 @@ function answerOf(
       } else if (event.type === "session" && event.status === "closed") fail("ended");
     });
     if (signal.aborted) return stop();
-    session.startTurn(turn).catch(() => fail("could not be asked"));
+    session
+      .startTurn(turn, (kind, piece) => {
+        if (signal.aborted || tooLong) return;
+        first?.();
+        first = undefined;
+        if (kind === "thinking") {
+          separate = answer !== "";
+          return;
+        }
+        if (separate) answer += "\n\n";
+        separate = false;
+        if (answer.length + piece.length > 64 * 1024) tooLong = true;
+        else answer += piece;
+      })
+      .catch(() => fail("could not be asked"));
   }).finally(() => {
     unsubscribe();
     signal.removeEventListener("abort", stop);

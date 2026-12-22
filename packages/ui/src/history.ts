@@ -72,17 +72,25 @@ export function historyKeyStep(event: Keys, mac: boolean, textHeld: boolean): -1
   return event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
 }
 
+/** Whether `element` is a field a person types text in. */
+export function takesText(element: Element | null): element is HTMLElement {
+  if (element === null) return false;
+  if (element instanceof HTMLInputElement)
+    return !["button", "checkbox", "radio", "range", "submit", "reset", "color", "file"].includes(
+      element.type,
+    );
+  return (
+    element instanceof HTMLTextAreaElement ||
+    (element instanceof HTMLElement && element.isContentEditable)
+  );
+}
+
 /** Whether focus is in a text field that holds text. */
 export function holdsText(element: Element | null): boolean {
-  if (!element) return false;
-  if (element instanceof HTMLTextAreaElement) return element.value !== "";
-  if (element instanceof HTMLInputElement)
-    return (
-      !["button", "checkbox", "radio", "range", "submit", "reset", "color", "file"].includes(
-        element.type,
-      ) && element.value !== ""
-    );
-  return element instanceof HTMLElement && element.isContentEditable && element.textContent !== "";
+  if (!takesText(element)) return false;
+  return element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement
+    ? element.value !== ""
+    : element.textContent !== "";
 }
 
 /**

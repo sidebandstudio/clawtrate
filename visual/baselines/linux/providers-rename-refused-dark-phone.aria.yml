@@ -1,7 +1,7 @@
 - status
-- region "Claude Code · Garden":
-  - button "Back to Providers"
-  - heading "Claude Code · Garden" [level=3]
+- region "Your Claude plan · Garden":
+  - button "Back to Subscriptions"
+  - heading "Your Claude plan · Garden" [level=3]
   - term: Name
   - definition:
     - textbox "Name": Attic
@@ -14,7 +14,7 @@
     - switch "New bots start here"
   - term: Bots on it
   - definition: Marlow
-  - text: Marlow moves to Claude Code · Max.
+  - text: Marlow moves to Your Claude plan · Max.
   - button "Remove…"
   - status: It was renamed to Garden in the meantime.
 - status

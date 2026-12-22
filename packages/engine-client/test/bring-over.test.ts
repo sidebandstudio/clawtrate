@@ -10,7 +10,7 @@ import { listedCreature, listedPictures } from "../../ui/src/import/run.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { makeHome, message, writeChat, writeEvents } from "../../import/test/make-home.ts";
 import { IMPORT_COMMANDS, IMPORT_MOVED, IMPORT_STILL_RUNNING } from "../src/commands/imports.ts";
-import { RETRY_FIRST_MS } from "../src/index.ts";
+import { createStartRecovery, RETRY_FIRST_MS } from "../src/index.ts";
 import type { Viewer } from "../src/session.ts";
 import { engine, peer, stamp, until } from "./engine.ts";
 
@@ -625,18 +625,18 @@ describe("a bringing over's writes, on the connection they were asked on", () =>
     },
   );
 
-  it("is the same import when the transport sends a cut-off start again under its id", async () => {
+  it("F-782: sends a cut-off start once, never again under its id, and finds the import it made by a read", async () => {
     const made = makeHome();
     const { address } = await engine([], {
       importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
     });
-    const me = await peer(address);
+    const me = await peer(address, { recovery: createStartRecovery() });
     const [home] = await me.apply({ type: "importHomes" });
     const bots = (await me.apply({ type: "importPreview", home: home!.id })).bots.map(
       (bot) => bot.source,
     );
-    // Cut right after the start goes: the engine may have taken it, the answer is lost.
-    me.cut.after = (frame) => frame.kind === "import.start";
+    // The engine takes it; its answer is held, and the socket cut: the answer is lost.
+    me.hold.when = (frame) => frame.t === "result" && String(frame.id).startsWith("import-start:");
     const starting = me.apply({
       type: "importStart",
       home: home!.id,
@@ -644,23 +644,39 @@ describe("a bringing over's writes, on the connection they were asked on", () =>
       agent: "codex",
       stamp: stampOf(me.client.state),
     });
+    await vi.waitFor(() => expect(me.hold.frames).toHaveLength(1));
+    me.hold.when = null;
+    me.sockets.at(-1)!.socket.terminate();
     await until(me.client, (state) => state.connection.status === "reconnecting");
     me.clock.advance(2 * RETRY_FIRST_MS);
-    const { importId } = await starting;
-    // Sent twice under one id; the engine's record gives back its one receipt: one import.
-    const ids = me.sockets
+    await until(me.client, (state) => state.connection.status === "connected");
+    const started = await starting;
+    // One frame: it never goes again, under its id or any other.
+    const frames = me.sockets
       .flatMap(({ sent }) => sent)
-      .filter((frame) => frame.kind === "import.start")
-      .map((frame) => frame.id);
-    expect(ids).toHaveLength(2);
-    expect(ids[1]).toBe(ids[0]);
-    expect(importId).not.toBeNull();
+      .filter((frame) => frame.kind === "import.start");
+    expect(frames).toHaveLength(1);
+    expect(started).toMatchObject({ importId: null, unconfirmed: true });
+    const { connection } = me.client.state;
+    const found = await me.apply({
+      type: "importStarted",
+      ref: (started as { ref: string }).ref,
+      stamp: {
+        gatewayId: connection.gatewayId,
+        target: connection.target,
+        hello: connection.hello,
+        clientId: connection.clientId!,
+      },
+    });
+    if (found.state !== "started") throw new Error(`read as ${found.state}`);
     await until(me.client, (state) => state.engineImport === undefined && state.bots.length === 2);
-    expect((await me.apply({ type: "importResult", importId: importId! })).status).toBe("done");
+    expect((await me.apply({ type: "importResult", importId: found.importId })).status).toBe(
+      "done",
+    );
     expect(me.client.state.bots).toHaveLength(2);
   });
 
-  it("sends a cut-off start to no other engine at the same address, and says it is unconfirmed", async () => {
+  it("F-782: sends a cut-off start to no other engine at the same address, and says it is unconfirmed", async () => {
     const made = makeHome();
     const importFrom = { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } };
     const old = await engine([], { importFrom });
@@ -678,10 +694,14 @@ describe("a bringing over's writes, on the connection they were asked on", () =>
       stamp: stampOf(me.client.state),
     });
     await until(me.client, (state) => state.connection.status === "reconnecting");
+    const replacement = await engine([], { importFrom });
     await old.close();
-    await engine([], { port: old.port, importFrom });
+    me.routeTo(replacement);
     me.clock.advance(2 * RETRY_FIRST_MS);
-    expect(await starting).toEqual({ importId: null, unconfirmed: true });
+    expect(await starting).toMatchObject({ importId: null, unconfirmed: true });
+    await until(me.client, (state) => state.connection.status === "connected");
+    expect(me.sockets.at(-1)!.requested).toBe(old.address);
+    expect(me.client.state.connection.gatewayId).toBe(replacement.engineId);
     expect(me.sockets.at(-1)!.sent.some((frame) => frame.kind === "import.start")).toBe(false);
   });
 

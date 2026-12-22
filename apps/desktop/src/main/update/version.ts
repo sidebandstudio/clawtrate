@@ -4,7 +4,8 @@ const VERSION =
   /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})(?:-beta\.([1-9]\d{7})\.(0|[1-9]\d{0,11}))?$/;
 
 export type Version =
-  readonly [number, number, number] | readonly [number, number, number, number, number];
+  | readonly [number, number, number]
+  | readonly [number, number, number, number, number];
 
 export function parseVersion(text: unknown): Version | null {
   if (typeof text !== "string" || text.length > 50) return null;

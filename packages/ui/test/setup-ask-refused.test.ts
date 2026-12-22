@@ -45,7 +45,7 @@ const REFUSAL = "That task does not exist.";
 const STAMP = { gatewayId: "engine-a", target: 2 };
 const bot = { id: "pip", name: "Pip", role: "", status: "idle" } as unknown as Bot;
 const task = { key: KEY, botId: "pip", title: "", isMain: true, updatedAt: 1 } as unknown as Task;
-const info: HostInfo = { kind: "desktop", version: "0.1.0", devGateway: null };
+const info: HostInfo = { kind: "desktop", version: "0.1.0" };
 const transcript = {
   ...emptyActivity,
   linkedRuns: {},
@@ -69,7 +69,7 @@ function render(engine: boolean, refused: string | undefined): string {
   const connection: ConnectionState = {
     ...initialState.connection,
     status: "connected",
-    canWrite: true,
+    canOperate: true,
     ...(engine ? { engine: true } : {}),
   };
   const state = { ...initialState, connection, bots: [bot], tasksByBot: { pip: [task] } };
@@ -107,11 +107,10 @@ function render(engine: boolean, refused: string | undefined): string {
           refreshNote: false,
           interactive: true,
           connection,
-          info,
           online: true,
           current: true,
           granted: false,
-          setupAsk: { state: "unasked", ask: () => {}, refused },
+          setupAsk: { state: "unasked", ask: () => {}, drop: () => {}, refused },
         }),
       }),
     );

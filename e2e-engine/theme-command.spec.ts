@@ -4,6 +4,7 @@
 // wins over the agent's own command of that name; a Copilot bot shows no refusal; Stop, the time
 // limit and a refused answer keep the words; bare `/theme` opens Appearance; and on an engine from
 // before the question call, `/theme x` is sent as a message, as it always was.
+import { fullDesign } from "../packages/ui/test/studio-design.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { command } from "./seed.ts";
 import { settingsPage } from "./settings-page.ts";
@@ -29,7 +30,12 @@ const SIX = {
   text: "#f2ede1",
   secondary: "#7d93c7",
 };
-const MIDNIGHT = { name: "Midnight Gold", light: { ...SIX, background: "#f7f3ea" }, dark: SIX };
+const MIDNIGHT = {
+  ...fullDesign,
+  name: "Midnight Gold",
+  light: { ...SIX, background: "#f7f3ea" },
+  dark: SIX,
+};
 
 const field = (page: Page) => page.getByTestId("composer-input");
 const ground = (page: Page) =>
@@ -81,7 +87,7 @@ async function type(page: Page, words: string, count: number) {
   return engine.asked[count - 1]!;
 }
 
-test("/theme and words save a theme and put it in use, and the task gains nothing", async ({
+test("F-776: /theme and words save a theme and put it in use, and the task gains nothing", async ({
   page,
 }) => {
   engine = await startThemeEngine();
@@ -89,16 +95,22 @@ test("/theme and words save a theme and put it in use, and the task gains nothin
   const before = await ground(page);
   const asked = await type(page, "/theme midnight blue with soft gold accents", 1);
   expect(asked.input.prompt).toBe("midnight blue with soft gold accents");
+  await expect(userRows(page)).toHaveText("/theme midnight blue with soft gold accents");
   // Waiting: the words held in the box, Stop offered, focus kept.
   await expect(field(page)).toHaveAttribute("readonly", "");
   await expect(field(page)).toHaveValue("/theme midnight blue with soft gold accents");
   await expect(page.getByRole("button", { name: "Stop creating theme" })).toBeVisible();
   await expect(field(page)).toBeFocused();
   asked.answer(JSON.stringify(MIDNIGHT));
-  await expect(page.getByTestId("theme-saved")).toContainText("Saved Midnight Gold");
+  await expect(page.getByTestId("theme-saved")).toContainText(
+    "Created and saved Midnight Gold. Find it in Settings → Appearance.",
+  );
   await expect(field(page)).toHaveValue("");
   await expect.poll(() => ground(page)).not.toBe(before);
 
+  await expect(
+    page.getByTestId("theme-exchange").getByRole("group", { name: "Studio" }),
+  ).toContainText("Created and saved Midnight Gold. Find it in Settings → Appearance.");
   // Nothing reached the bot: no turn, and no message or run in the task, as the engine holds it.
   expect(engine.turns).toEqual([]);
   expect(await heldBy(botId)).toEqual({ items: 0, runs: 0 });
@@ -107,25 +119,139 @@ test("/theme and words save a theme and put it in use, and the task gains nothin
   await expect(userRows(page)).toHaveCount(0);
   expect(await heldBy(botId)).toEqual({ items: 0, runs: 0 });
 
-  // The theme is saved: in use after the reload, and Undo takes it away.
+  // The local exchange ends with the window. The saved theme stays in use.
   const designed = await ground(page);
   expect(designed).not.toBe(before);
 });
 
-test("Undo on the notice puts back the theme that was in use", async ({ page }) => {
+test("exact theme commands answer locally and a longer description still asks Studio", async ({
+  page,
+}) => {
+  engine = await startThemeEngine();
+  const id = await chat(page, "codex");
+  const ask = await type(page, "/theme midnight blue", 1);
+  ask.answer(JSON.stringify(MIDNIGHT));
+  await expect(page.getByTestId("theme-saved")).toBeVisible();
+  const exchanges = page.getByTestId("theme-exchange");
+  async function local(words: string, answer: string | RegExp) {
+    const text = "/theme " + words;
+    const next = exchanges.nth(await exchanges.count());
+    await field(page).fill(text);
+    await field(page).press("Enter");
+    await expect(next.getByRole("group", { name: "You" })).toHaveText(text);
+    await expect(next.getByRole("group", { name: "Studio" })).toContainText(answer);
+    await expect(field(page)).toHaveValue("");
+  }
+  await local("list", /Midnight Gold/);
+  await local("light", "Midnight Gold is in light mode.");
+  await expect(page.getByTestId("theme-saved")).toHaveCount(1);
+  await expect(exchanges.nth(1).getByRole("button")).toHaveCount(0);
+  const light = exchanges.nth(2).getByRole("button", { name: "Undo light mode" });
+  await expect(light).toBeVisible();
+  await local("undo", "Undid the appearance change. Midnight Gold is active.");
+  await expect(page.getByTestId("theme-saved")).toHaveCount(1);
+  await expect(light).toHaveCount(0);
+  await exchanges.last().getByRole("button", { name: "Undo going back to Midnight Gold" }).click();
+  await expect(light).toBeVisible();
+  await local("system", "Following your system appearance.");
+  await expect(exchanges.last().getByRole("button")).toHaveAccessibleName(
+    "Undo following the system",
+  );
+  await local("dark", "Midnight Gold is in dark mode.");
+  await expect(exchanges.last().getByRole("button", { name: "Undo dark mode" })).toBeVisible();
+  await local("reset", "Restored Clawtrate. Your saved themes are still here.");
+  await expect(exchanges.last().getByRole("button", { name: "Undo reset" })).toBeVisible();
+  await local("midnight gold", "Midnight Gold is active.");
+  await expect(
+    exchanges.last().getByRole("button", { name: "Undo switching to Midnight Gold" }),
+  ).toBeVisible();
+  await local("what is my current theme?", /Midnight Gold uses #101828/);
+  await expect(exchanges.last().getByRole("button")).toHaveCount(0);
+  expect(engine.asked).toHaveLength(1);
+  expect(engine.turns).toEqual([]);
+  expect(await heldBy(id)).toEqual({ items: 0, runs: 0 });
+  const next = await type(page, "/theme Midnight Gold but darker", 2);
+  expect(next.input.prompt).toBe("Midnight Gold but darker");
+  next.answer(JSON.stringify({ ...MIDNIGHT, name: "Night Sky" }));
+  await expect(page.getByTestId("theme-saved").last()).toContainText(
+    "Created and saved Night Sky.",
+  );
+});
+
+test("a bot reply stays between two Studio exchanges across a fresh engine snapshot", async ({
+  page,
+}) => {
+  const held = Promise.withResolvers<void>();
+  engine = await startThemeEngine({ beforeBotReply: held.promise });
+  const botId = await chat(page, "codex");
+  const { key } = await command<{ key: string }>(engine.url, () => ({
+    type: "newMainTask",
+    botId,
+  }));
+  const transcript = page.getByTestId("transcript");
+  const rows = transcript.getByTestId("transcript-turn");
+  for (const text of ["Hello", "/theme list", "/theme light"]) {
+    await field(page).fill(text);
+    await field(page).press("Enter");
+    await expect(field(page)).toHaveValue("");
+    if (text === "Hello") await expect.poll(() => engine.turns).toEqual(["Hello"]);
+    if (text === "/theme list") {
+      await expect(page.getByTestId("theme-exchange")).toContainText("Clawtrate");
+      held.resolve();
+      await expect(transcript.getByText(BOT_SAYS)).toBeVisible();
+    }
+  }
+  const order = [
+    /Hello/,
+    /\/theme list/,
+    /Clawtrate/,
+    new RegExp(BOT_SAYS),
+    /\/theme light/,
+    /in light mode/,
+  ];
+  await expect(rows).toHaveText(order);
+  expect(engine.hasTask(key)).toBe(true);
+  engine.reloadTask(key);
+  expect(engine.hasTask(key)).toBe(false);
+  await expect.poll(() => engine.hasTask(key)).toBe(true);
+  await expect(rows).toHaveText(order);
+  await transcript.getByRole("button", { name: "Undo light mode" }).click();
+  expect(engine.turns).toEqual(["Hello"]);
+  expect(await heldBy(botId)).toEqual({ items: 2, runs: 1 });
+});
+
+test("a local exchange keeps its place between ordinary messages", async ({ page }) => {
+  engine = await startThemeEngine();
+  await chat(page, "codex");
+  for (const text of ["First message", "/theme list", "Last message"]) {
+    await field(page).fill(text);
+    await field(page).press("Enter");
+    await expect(field(page)).toHaveValue("");
+    await expect(userRows(page).last()).toHaveText(text);
+    if (text === "First message")
+      await expect(page.getByTestId("transcript").getByText(BOT_SAYS)).toBeVisible();
+  }
+  await expect(userRows(page)).toHaveText(["First message", "/theme list", "Last message"]);
+  await expect.poll(() => engine.turns).toEqual(["First message", "Last message"]);
+  expect(engine.asked).toHaveLength(0);
+});
+
+test("F-776: Undo on the Studio reply puts back the theme that was in use", async ({ page }) => {
   engine = await startThemeEngine();
   await chat(page, "codex");
   const before = await ground(page);
   const asked = await type(page, "/theme midnight blue", 1);
   asked.answer(JSON.stringify(MIDNIGHT));
   const notice = page.getByTestId("theme-saved");
-  await expect(notice).toContainText("Saved Midnight Gold");
-  await notice.getByRole("button", { name: "Undo: saved Midnight Gold" }).click();
+  await expect(notice).toContainText(
+    "Created and saved Midnight Gold. Find it in Settings → Appearance.",
+  );
+  await notice.getByRole("button", { name: "Undo creating Midnight Gold" }).click();
   await expect.poll(() => ground(page)).toBe(before);
   await expect(notice).toHaveCount(0);
 });
 
-test("the app's /theme wins over the agent's own command of that name", async ({ page }) => {
+test("F-776: the app's /theme wins over the agent's own command of that name", async ({ page }) => {
   engine = await startThemeEngine();
   await chat(page, "codex");
   // A turn tells the agent's own commands, `theme` among them.
@@ -146,35 +272,37 @@ test("the app's /theme wins over the agent's own command of that name", async ({
   await field(page).press("Enter");
   await expect.poll(() => engine.asked.length).toBe(1);
   engine.asked[0]!.answer(JSON.stringify(MIDNIGHT));
-  await expect(page.getByTestId("theme-saved")).toContainText("Saved Midnight Gold");
+  await expect(page.getByTestId("theme-saved")).toContainText(
+    "Created and saved Midnight Gold. Find it in Settings → Appearance.",
+  );
   // Only the first message reached the bot.
   expect(engine.turns).toEqual(["hello"]);
 });
 
-test("on a Copilot bot, /theme shows no refusal and saves the theme", async ({ page }) => {
+test("F-776: on a Copilot bot, /theme shows no refusal and saves the theme", async ({ page }) => {
   engine = await startThemeEngine({ copilot: true });
   const botId = await chat(page, "copilot", "Ivy");
   const asked = await type(page, "/theme midnight blue", 1);
   asked.answer(JSON.stringify(MIDNIGHT));
-  await expect(page.getByTestId("theme-saved")).toContainText("Saved Midnight Gold");
+  await expect(page.getByTestId("theme-saved")).toContainText(
+    "Created and saved Midnight Gold. Find it in Settings → Appearance.",
+  );
   await expect(page.getByText("Copilot bots don't take slash commands")).toHaveCount(0);
   expect(engine.turns).toEqual([]);
   expect(await heldBy(botId)).toEqual({ items: 0, runs: 0 });
 });
 
-test("Stop, the time limit and a refused answer each keep the words in the box", async ({
+test("F-787 F-776: Stop, the time limit and a refused answer each keep the words in the box", async ({
   page,
 }) => {
   engine = await startThemeEngine();
   await chat(page, "codex");
-  // The clock is the page's own only once the chat is open: opening it under a held clock can
-  // leave the app waiting on a timer that never fires. The question's limit is set after this.
-  await page.clock.install();
   const words = "/theme midnight blue";
 
   const stopped = await type(page, words, 1);
   await page.getByRole("button", { name: "Stop creating theme" }).click();
   await expect.poll(() => stopped.stopped()).toBe(true);
+  await expect(page.getByText("Theme creation stopped.", { exact: true })).toBeVisible();
   await expect(field(page)).toHaveValue(words);
   await expect(field(page)).not.toHaveAttribute("readonly", "");
 
@@ -185,33 +313,40 @@ test("Stop, the time limit and a refused answer each keep the words in the box",
   await expect(field(page)).toHaveValue(words);
 
   const late = await type(page, words, 3);
-  await page.clock.fastForward(90_000);
+  late.input.onFirstOutput!();
+  engine.advance(3_600_000);
   await expect.poll(() => late.stopped()).toBe(true);
-  await expect(page.getByRole("alert").filter({ hasText: "That took too long." })).toBeVisible();
+  await expect(
+    page
+      .getByRole("alert")
+      .filter({ hasText: "Studio stopped after one hour. Your prompt and theme are unchanged." }),
+  ).toBeVisible();
   await expect(field(page)).toHaveValue(words);
 
   const refused = await type(page, words, 4);
   refused.answer("Neon would look great.");
   await expect(
-    page.getByRole("alert").filter({ hasText: "No theme came back. Try again." }),
+    page
+      .getByRole("alert")
+      .filter({ hasText: "The theme data was missing or malformed. Your theme is unchanged." }),
   ).toBeVisible();
   await expect(field(page)).toHaveValue(words);
   expect(engine.turns).toEqual([]);
 });
 
-test("bare /theme opens Settings › Appearance and clears the box", async ({ page }) => {
+test("F-776: bare /theme opens Settings › Appearance and clears the box", async ({ page }) => {
   engine = await startThemeEngine();
   await chat(page, "codex");
   await field(page).fill("/theme");
   await field(page).press("Enter");
   const settings = settingsPage(page);
   await expect(settings.locator("#b-section-title")).toHaveText("Appearance");
-  await expect(page.getByRole("region", { name: "Theme designer" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Studio", exact: true })).toBeVisible();
   expect(engine.asked).toEqual([]);
   expect(engine.turns).toEqual([]);
 });
 
-test("on an engine from before the question call, /theme x is sent as a message", async ({
+test("F-776: on an engine from before the question call, /theme x is sent as a message", async ({
   page,
 }) => {
   engine = await startThemeEngine();

@@ -1,7 +1,8 @@
 // What the rail does to tasks and to its arrangement (visual-language.md,
 // section 7; parity F-054 to F-060, F-277, F-278, F-424, F-014, F-016, F-022):
-// new, rename in place, pin, mark unread or read, archive into the bot's
-// Archived group, restore, delete, and the dialogs that confirm or name.
+// new, rename in place, pin, mark unread or read, settle into the bot's
+// Settled group (the engine's archive), reopen (its restore), delete, and the
+// dialogs that confirm or name.
 // Every action is the engine's (`task-actions.ts`), asked only when the person
 // chooses it; on a read-only connection the rail offers none of them.
 
@@ -20,8 +21,10 @@ import { createPortal } from "react-dom";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import type { ShownStamp } from "./stamp.ts";
 import { rowTime } from "./format.ts";
-import { ChevronIcon } from "./icons.tsx";
-import { ARCHIVED_WORDS, couldnt, NOTICE_MS } from "./task-menu.ts";
+import { CheckIcon, ChevronIcon, CloseIcon, RestoreIcon } from "./icons.tsx";
+import { couldnt, RAIL_NOTICE_MS, SETTLED_WORDS } from "./task-menu.ts";
+import { useUndoOffer } from "./undo-shortcut.ts";
+import { useWindowInFront } from "./window-front.ts";
 
 export { isActive, neighbour } from "./task-menu.ts";
 
@@ -101,6 +104,8 @@ export function RailDialog({
   };
 
   const onKey = (event: KeyboardEvent<HTMLElement>) => {
+    // Enter or Escape that ends a text composition belongs to the input method.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -271,17 +276,18 @@ export function RenameField({
         autoComplete="off"
         onChange={(event) => setValue(event.target.value)}
         onKeyDown={(event) => {
+          // The rail's arrow keys belong to the rows, not the field.
+          event.stopPropagation();
+          // Enter or Escape that ends a text composition belongs to the input method.
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Enter") {
             event.preventDefault();
             void commit();
           } else if (event.key === "Escape") {
             event.preventDefault();
-            event.stopPropagation();
             settled.current = true;
             onDone(false);
           }
-          // The rail's arrow keys belong to the rows, not the field.
-          event.stopPropagation();
         }}
         onBlur={() => {
           if (!error) void commit();
@@ -296,12 +302,12 @@ export function RenameField({
   );
 }
 
-// The Archived group ---------------------------------------------------------------
+// The Settled group ----------------------------------------------------------------
 
 /**
- * A bot's archived tasks (F-277), read from the gateway when the group opens
- * and again when the bot's task list changes; nothing of them is kept. Each
- * row opens its menu: Restore and Delete, when the connection writes.
+ * A bot's settled tasks (F-277: its archived ones), read from the engine when the group opens
+ * and again when the bot's task list changes; nothing of them is kept. A row reopens its task
+ * when pressed; its menu, from a right-click or the keyboard, has Reopen and Delete.
  */
 export function ArchivedGroup({
   bot,
@@ -310,6 +316,7 @@ export function ArchivedGroup({
   open,
   onToggle,
   onMenu,
+  onReopen,
   shown: drawnOn,
   now,
 }: {
@@ -320,6 +327,8 @@ export function ArchivedGroup({
   gone: ReadonlyMap<string, number | null>;
   open: boolean;
   onToggle: () => void;
+  /** A row reopens its task. */
+  onReopen: (task: ArchivedTask) => void;
   /** A row's menu gets the stamp of the read the row came from (`ShownStamp`). */
   onMenu: (
     task: ArchivedTask,
@@ -385,29 +394,53 @@ export function ArchivedGroup({
     );
   };
 
+  // Opened, the group comes into view with its rows whole, at once (no scroll motion), once per
+  // opening.
+  const groupRef = useRef<HTMLLIElement>(null);
+  const revealed = useRef(false);
+  useLayoutEffect(() => {
+    if (!open) {
+      revealed.current = false;
+      return;
+    }
+    if (revealed.current || list === null) return;
+    revealed.current = true;
+    groupRef.current?.scrollIntoView({ block: "nearest" });
+  }, [open, list]);
+
+  // How many the bot has settled: the engine's count, and while the group is open, its rows.
+  const listed = open && shown !== null;
+  const count = listed ? shown.tasks.length : (bot.archivedTasks ?? 0);
+
   return (
-    <li className="archived-group" data-testid="archived-group">
+    <li className="archived-group" data-testid="archived-group" ref={groupRef}>
       <button
         type="button"
         className="task task-more archived-toggle"
         aria-expanded={open}
+        aria-description={count > 0 ? SETTLED_WORDS.count(count) : undefined}
         onClick={onToggle}
       >
         <ChevronIcon />
-        <span className="task-title">{ARCHIVED_WORDS.group}</span>
+        <span className="task-title">{SETTLED_WORDS.group}</span>
+        {count > 0 && (
+          <span className="settled-count" aria-hidden="true">
+            {listed && shown.more ? `${count}+` : count}
+          </span>
+        )}
       </button>
       {open && (
-        <ul className="task-list archived-list" aria-label={ARCHIVED_WORDS.list(bot.name)}>
+        <ul className="task-list archived-list" aria-label={SETTLED_WORDS.list(bot.name)}>
           {error ? (
             <li className="archived-note" role="alert">
-              {ARCHIVED_WORDS.failed(error)}
+              {SETTLED_WORDS.failed(error)}
             </li>
           ) : shown === null ? (
             <li className="archived-note" aria-busy="true">
-              {ARCHIVED_WORDS.loading}
+              {SETTLED_WORDS.loading}
             </li>
           ) : shown.tasks.length === 0 ? (
-            <li className="archived-note">{ARCHIVED_WORDS.none}</li>
+            <li className="archived-note">{SETTLED_WORDS.none}</li>
           ) : (
             shown.tasks.map((task) => (
               <li key={task.key}>
@@ -416,28 +449,23 @@ export function ArchivedGroup({
                   className="task archived-task"
                   data-testid="archived-task"
                   data-key={task.key}
-                  aria-haspopup="menu"
-                  aria-label={ARCHIVED_WORDS.row(task.title)}
+                  aria-label={SETTLED_WORDS.row(task.title)}
                   aria-description={
                     task.archivedAt === null
                       ? undefined
-                      : ARCHIVED_WORDS.at(rowTime(task.archivedAt, now))
+                      : SETTLED_WORDS.at(rowTime(task.archivedAt, now))
                   }
-                  onClick={menuAt(task)}
+                  onClick={() => onReopen(task)}
                   onContextMenu={menuAt(task)}
                 >
+                  <CheckIcon className="settled-mark" />
                   <span className="task-title">{task.title}</span>
-                  {task.archivedAt !== null && (
-                    <time className="task-time" aria-hidden="true">
-                      {rowTime(task.archivedAt, now)}
-                    </time>
-                  )}
-                  <span className="task-mark" aria-hidden="true" />
+                  <RestoreIcon className="settled-reopen" />
                 </button>
               </li>
             ))
           )}
-          {shown?.more && <li className="archived-note">{ARCHIVED_WORDS.more}</li>}
+          {shown?.more && <li className="archived-note">{SETTLED_WORDS.more}</li>}
         </ul>
       )}
     </li>
@@ -447,20 +475,158 @@ export function ArchivedGroup({
 // The actions ----------------------------------------------------------------------
 
 /** The rail's notice for one action: a refusal, or what an action did beyond its name, with a way back. */
+/**
+ * A notice's button. `undo`: it puts back what was just done, and Cmd/Ctrl+Z runs it (#3355).
+ * `disabled`: shown but not usable, and Cmd/Ctrl+Z doesn't run it.
+ */
+type NoticeAction = { label: string; onSelect: () => void; undo?: boolean; disabled?: boolean };
+
 export type RailNotice = {
   text: string;
   tone: "danger" | "info";
-  action?: { label: string; onSelect: () => void };
+  action?: NoticeAction;
+  second?: NoticeAction;
+  /** The engine it is about: shown only while the window is on it. None: on any. */
+  on?: string;
+  /** Whether it is still so: it goes once it isn't. None: always. */
+  still?: () => boolean;
 };
+
+/** What can take the keyboard, for the control that follows a notice. */
+const FOCUSABLE =
+  "a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex='-1'])";
+
+/** The first control after an element, in the page's order, that is drawn and not covered. */
+function controlAfter(element: HTMLElement): HTMLElement | null {
+  for (const each of document.querySelectorAll<HTMLElement>(FOCUSABLE))
+    if (
+      !element.contains(each) &&
+      element.compareDocumentPosition(each) & Node.DOCUMENT_POSITION_FOLLOWING &&
+      each.getClientRects().length > 0 &&
+      !each.closest("[inert]")
+    )
+      return each;
+  return null;
+}
+
+export function RailNoticeLine({
+  notice,
+  dismiss,
+  studio = false,
+  onHold,
+}: {
+  notice: RailNotice;
+  dismiss(): void;
+  studio?: boolean;
+  /** Told whether the pointer is over the notice or the keyboard is in it, which holds its time. */
+  onHold?: (held: boolean) => void;
+}) {
+  // Held while the pointer is over it or the keyboard is in it, told as it happens.
+  const by = useRef({ pointer: false, keyboard: false });
+  const [held, setHeld] = useState(false);
+  const holdBy = (part: "pointer" | "keyboard", on: boolean) => {
+    by.current[part] = on;
+    const now = by.current.pointer || by.current.keyboard;
+    setHeld(now);
+    onHold?.(now);
+  };
+  // Gone while held (Dismiss pressed under the pointer): nothing holds the next notice.
+  useEffect(() => () => onHold?.(false), [onHold]);
+  const line = useRef<HTMLDivElement>(null);
+  // A press that takes the notice away with the keyboard in it gives the keyboard to the control
+  // after it (Routines, in the rail), unless the press put it somewhere itself.
+  const leave = (press: () => void) => {
+    const at = line.current;
+    const next = at?.contains(document.activeElement) ? controlAfter(at) : null;
+    press();
+    if (next)
+      requestAnimationFrame(() => {
+        const now = document.activeElement;
+        if ((now === null || now === document.body) && next.isConnected) next.focus();
+      });
+  };
+  // Its Undo, which Cmd/Ctrl+Z runs while the notice is shown, as a press of it does (#3355).
+  const undo = [notice.action, notice.second].find((action) => action?.undo && !action.disabled);
+  useUndoOffer(
+    undo
+      ? () =>
+          leave(() => {
+            undo.onSelect();
+            dismiss();
+          })
+      : null,
+    undo?.onSelect,
+    line,
+  );
+  return (
+    <div
+      ref={line}
+      className="rail-notice"
+      role={notice.tone === "danger" ? "alert" : "status"}
+      data-tone={notice.tone === "info" ? "info" : undefined}
+      data-studio={studio || undefined}
+      data-held={held || undefined}
+      data-testid="rail-notice"
+      onPointerEnter={() => holdBy("pointer", true)}
+      onPointerLeave={() => holdBy("pointer", false)}
+      onFocus={() => holdBy("keyboard", true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+          holdBy("keyboard", false);
+      }}
+    >
+      <span>{notice.text}</span>
+      {[notice.action, notice.second].map(
+        (action) =>
+          action && (
+            <button
+              key={action.label}
+              type="button"
+              className="button"
+              data-size="sm"
+              disabled={action.disabled}
+              onClick={() =>
+                leave(() => {
+                  action.onSelect();
+                  dismiss();
+                })
+              }
+            >
+              {action.label}
+            </button>
+          ),
+      )}
+      <button
+        type="button"
+        className="icon-button"
+        data-variant="quiet"
+        aria-label="Dismiss notice"
+        onClick={() => leave(dismiss)}
+      >
+        <CloseIcon />
+      </button>
+    </div>
+  );
+}
 
 /** Run one action and report how it went: a refusal is announced and shown in the rail's notice. */
 export function useActionRunner(announce: (text: string) => void) {
   const [notice, setNotice] = useState<RailNotice | null>(null);
-  useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(() => setNotice(null), NOTICE_MS);
-    return () => clearTimeout(timer);
+  // Hovered or focused, the notice stays; let go, its whole time starts again.
+  const [held, hold] = useState(false);
+  // Undo can show a confirmation in the same slot. Only close the notice
+  // the person acted on, even when its timer fires after it was replaced.
+  const dismiss = useCallback(() => {
+    setNotice((current) => (current === notice ? null : current));
   }, [notice]);
+  // It waits while its window isn't in front, and starts its whole time again on return.
+  const front = useWindowInFront();
+  useEffect(() => {
+    if (!notice || held || !front) return;
+    const ms = notice.action || notice.second ? RAIL_NOTICE_MS.action : RAIL_NOTICE_MS.alone;
+    const timer = setTimeout(dismiss, ms);
+    return () => clearTimeout(timer);
+  }, [notice, dismiss, held, front]);
   const run = useCallback(
     async <T,>(what: string, action: () => Promise<T>): Promise<T | undefined> => {
       try {
@@ -482,5 +648,7 @@ export function useActionRunner(announce: (text: string) => void) {
     },
     [announce],
   );
-  return { notice, dismiss: () => setNotice(null), run, tell };
+  /** Show a notice that is its own announcement: an ordinary one is a status, said once. */
+  const show = useCallback((next: RailNotice) => setNotice(next), []);
+  return { notice, dismiss, run, tell, show, hold };
 }

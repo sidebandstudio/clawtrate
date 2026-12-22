@@ -56,3 +56,36 @@ describe("F-721: the desktop's approval card on the engine", () => {
     expect(view.summary).toMatchObject({ lead: "rm -rf ~/Downloads/old-receipts", code: null });
   });
 });
+
+describe("#4168: an engine tool's card opens on its whole text", () => {
+  const plugin = (detail: string, detailCut?: true) => {
+    const asked = card("Message Bo: Water the beds…");
+    return { ...asked, plugin: { ...asked.plugin!, detail, ...(detailCut && { detailCut }) } };
+  };
+
+  it("#4168: shows the text exactly as it will be sent, with no note when nothing is hidden", () => {
+    const whole = "Water the beds.\n\tThen the pots, 👩‍🌾 and all.";
+    const view = approvalView(plugin(whole), [], ada, "this Mac");
+    expect(view.exact).toEqual({ label: "Detail", text: whole });
+    expect(view.rows.map((row) => row.label)).not.toContain("Hidden");
+    expect(view.rows.map((row) => row.label)).not.toContain("Cut");
+  });
+
+  it("#4168: writes each character that would not show as its code, and says so", () => {
+    const view = approvalView(plugin("Pay \u202Eevil\u202C now\u200B."), [], ada, "this Mac");
+    expect(view.exact).toEqual({ label: "Detail", text: "Pay [U+202E]evil[U+202C] now[U+200B]." });
+    expect(view.rows).toContainEqual({
+      label: "Hidden",
+      value:
+        "This has characters that don't show, or that change the order of the text. Each is written here as its code, such as [U+202E]. They're sent as they are.",
+    });
+  });
+
+  it("#4168: says when the engine kept only the first part of the text", () => {
+    const view = approvalView(plugin("x".repeat(20_000), true), [], ada, "this Mac");
+    expect(view.rows).toContainEqual({
+      label: "Cut",
+      value: "Only its first 20,000 characters are shown.",
+    });
+  });
+});

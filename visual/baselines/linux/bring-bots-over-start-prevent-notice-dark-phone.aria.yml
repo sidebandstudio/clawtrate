@@ -1,0 +1,11 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- status:
+  - paragraph: We couldn't confirm whether the import started on this Mac. It may still be running.
+  - button "Prevent a late start"
+  - button "Close"
+- status

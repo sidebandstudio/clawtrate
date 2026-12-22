@@ -1,12 +1,24 @@
-- region "Theme designer":
-  - heading "Theme designer" [level=4]
-  - button "New"
+- region "Studio":
+  - status: Current theme
+  - strong: Clawtrate
+  - button "Play animation"
+  - heading "Studio" [level=4]
+  - group "Theme action":
+    - button "Refine"
+    - button "New" [pressed]
   - log "Theme conversation":
     - alert: No theme came back. Try again.
   - textbox "Describe a theme":
-    - /placeholder: Describe a theme, like “midnight blue with soft gold accents”
+    - /placeholder: Describe a color palette…
     - text: make it neon
+  - button "Attach image": Add reference
   - 'button "Choose theme model: Claude Code, Sonnet"': Claude Code Sonnet
-  - text: Uses your plan, like any message.
-  - button "Surprise me"
+  - text: Quality High
+  - button "Faster, set quality to Low": Faster
+  - slider "Quality": "2"
+  - button "More detail, set quality to Max": More detail
+  - button "Surprise me" [disabled]
   - button "Apply and save theme"
+  - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.
+  - switch "Extended theme"
+  - text: Colors only

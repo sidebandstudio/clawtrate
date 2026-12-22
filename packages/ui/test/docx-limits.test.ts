@@ -159,10 +159,15 @@ describe("a Word document's numbers are checked before use", () => {
       { kind: "heading", level: 9, content: [{ kind: "text", text: "Deep", marks: {} }] },
       { kind: "heading", level: 0, content: [{ kind: "text", text: "Zero", marks: {} }] },
     ] as unknown as Block[];
+    const sections = [{ width: 612, height: 792, top: 72, right: 72, bottom: 72, left: 72 }];
     const html = renderToStaticMarkup(
-      createElement(DocxView, { doc: { blocks, notes: [], pictures: [], left: [], cut: false } }),
+      createElement(DocxView, {
+        doc: { blocks, notes: [], pictures: [], left: [], cut: false, sections },
+      }),
     );
-    expect(html).toBe('<div class="md docx"><h6>Deep</h6><h6>Zero</h6></div>');
+    expect(html).toMatch(
+      /^<div class="md docx"><div class="docx-pages" style="[^"]*"><div class="docx-sheet" role="group" aria-label="Page 1 of 1" style="[^"]*"><h6>Deep<\/h6><h6>Zero<\/h6><\/div><\/div><\/div>$/,
+    );
   });
 });
 

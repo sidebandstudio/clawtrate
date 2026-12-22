@@ -5,6 +5,7 @@ import type {
 } from "@clawtrate/core";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { accessSync, constants } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { release } from "node:os";
 import { createServer } from "node:http";
@@ -43,6 +44,21 @@ export function errorCode(error: unknown): string {
 export function systemVersion(): string {
   const version = (process as { getSystemVersion?: () => string }).getSystemVersion?.();
   return version ? "macOS " + version : process.platform + " " + release();
+}
+
+/**
+ * Whether installing over `app`, the running bundle, asks for an administrator's password: macOS's
+ * updater (Squirrel.Mac's ShipIt) asks for one when this user can't write the bundle or the folder
+ * it is in, such as an app another user put in /Applications.
+ */
+export function asksForPassword(app: string): boolean {
+  try {
+    accessSync(app, constants.W_OK);
+    accessSync(dirname(app), constants.W_OK);
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 /** The steps the helper names when one fails (packaging/mac/inspect-archive.m). */

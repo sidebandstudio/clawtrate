@@ -23,6 +23,8 @@
         - text: ", then choose"
         - code: Add a library
         - text: if it asks twice.
+    - link "example.org":
+      - /url: https://example.org/library/help
     - status
   - button "Attach files"
   - textbox "Message Juniper"
@@ -37,7 +39,6 @@
   - paragraph: research
   - tablist "Work":
     - tab "Library"
-    - tab "Instructions"
     - tab "Details"
     - tab "Computer" [selected]
   - tabpanel "Computer":

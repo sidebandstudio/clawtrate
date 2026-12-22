@@ -60,7 +60,8 @@
         - option "Once"
       - text: Time New York
       - textbox "Time": 08:00
-      - paragraph: "Runs weekdays at 8:00 AM, New York time. Next: Tue Nov 17, 8:00 AM, then Wed Nov 18, Thu Nov 19."
+      - slider "Time of day": "480"
+      - paragraph: Next run · Tue Nov 17 at 8:00 AM
       - text: Time zone
       - combobox "Time zone":
         - option "Auto-detect (New York)"

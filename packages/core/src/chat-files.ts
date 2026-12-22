@@ -7,7 +7,6 @@
 
 import type { FileTransferStart } from "./files.ts";
 import { MAX_SAVE_BYTES } from "./files.ts";
-import { readIssued, type ChatPictureContext } from "./pictures.ts";
 
 /** The largest file saved: the most the host saves for a viewer (`MAX_SAVE_BYTES`, 5 MB). */
 export const MAX_CHAT_FILE_BYTES = MAX_SAVE_BYTES;
@@ -30,7 +29,8 @@ export type ChatFileRead =
    * (never passed on); `host` is its host name.
    */
   | { status: "elsewhere"; url: string | null; host: string; message: string }
-  | { status: "failed"; message: string };
+  /** `gone`: the file's content is no longer kept anywhere, so trying again finds nothing. */
+  | { status: "failed"; message: string; gone?: true };
 
 /**
  * The most of a page a bot handed over that is drawn in a frame (256 KiB), in the conversation or
@@ -61,43 +61,6 @@ export const MAX_PAGE_CLEAN_WORK = 524_288;
  */
 export const MAX_HIGHLIGHT_NESTING = 32;
 
-/** What a Save says when the gateway lists a file without its content. */
-export const NO_CONTENT = "The gateway lists this file, but not its content.";
-
 /** Whether a file of this size, as the gateway gave it, is over what Clawtrate saves. */
 export const isTooLargeToSave = (sizeBytes: number | null): boolean =>
   sizeBytes !== null && sizeBytes > MAX_CHAT_FILE_BYTES;
-
-/** One file of the task, by the id its message gave, read whole or not at all. */
-export async function readChatFile(
-  ctx: ChatPictureContext,
-  key: string,
-  artifactId: string,
-): Promise<ChatFileRead> {
-  const read = await readIssued(ctx, key, artifactId, {
-    noun: "file",
-    maxBytes: MAX_CHAT_FILE_BYTES,
-    tooLarge: "",
-    accepts: () => true,
-    refused: "",
-  });
-  if (!read.ok) {
-    if (read.tooLarge) return { status: "too-large", limit: MAX_CHAT_FILE_BYTES };
-    if (read.not?.kind === "unsupported") return { status: "unsupported", message: NO_CONTENT };
-    if (read.not?.kind === "elsewhere")
-      return {
-        status: "elsewhere",
-        url: read.not.url,
-        host: read.not.host,
-        message: `This file is at ${read.not.host}, outside the gateway.`,
-      };
-    return { status: "failed", message: read.message };
-  }
-  let transfer: FileTransferStart;
-  try {
-    transfer = ctx.transfers.start(ctx.owner, read.bytes, ctx.maxChars);
-  } catch (error) {
-    return { status: "failed", message: error instanceof Error ? error.message : String(error) };
-  }
-  return { status: "content", mimeType: read.mimeType, bytes: read.bytes.length, transfer };
-}

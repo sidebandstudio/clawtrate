@@ -573,14 +573,14 @@ describe("#686: a not-run line sits only under the message its run is known to h
 
   it.each([true, false])(
     "F-480: a missing account links to provider sign-in when this connection can manage accounts (%s)",
-    (canAdmin) => {
+    (canManage) => {
       const { transcript, run } = reloaded([userRow("run-a", "Hi", 1), failedRow("run-a", 2)]);
       const html = renderToStaticMarkup(
         createElement(BridgeProvider, {
           bridge: {
             getState: () => ({
               ...initialState,
-              connection: { ...initialState.connection, status: "connected", canAdmin },
+              connection: { ...initialState.connection, status: "connected", canManage },
             }),
           } as unknown as ClawtrateBridge,
           children: createElement(RunEndingCard, {
@@ -591,7 +591,7 @@ describe("#686: a not-run line sits only under the message its run is known to h
           }),
         }),
       );
-      expect(html.includes("Connect an account")).toBe(canAdmin);
+      expect(html.includes("Connect an account")).toBe(canManage);
     },
   );
 
@@ -602,7 +602,7 @@ describe("#686: a not-run line sits only under the message its run is known to h
         bridge: {
           getState: () => ({
             ...initialState,
-            connection: { ...initialState.connection, status: "connected", canAdmin: true },
+            connection: { ...initialState.connection, status: "connected", canManage: true },
           }),
         } as unknown as ClawtrateBridge,
         children: createElement(RunEndingCard, {
@@ -1068,7 +1068,7 @@ describe("a passing fault of the gateway's own is never blamed on the model", ()
     );
   const retry = notRunRetryKey(KEY, "run-1");
 
-  it("says the gateway had a passing fault, with Try again, Details and Copy request ID, and no model", () => {
+  it("says the gateway had a passing fault, with Try again and Details, Copy request ID behind Details, and no model", () => {
     expect(words(failed(UNAVAILABLE))).toBe(
       "The gateway couldn't run this message | The gateway had a passing fault, so this message didn't run.",
     );
@@ -1077,8 +1077,9 @@ describe("a passing fault of the gateway's own is never blamed on the model", ()
       "The gateway had a passing fault, so this message didn&#x27;t run. Try again.",
     );
     expect(html).toContain(">Try again</button>");
-    expect(html).toContain(">Copy request ID</button>");
-    expect(html).toContain(">Details</button>");
+    expect(html).toContain('aria-expanded="false">Details<svg');
+    // #3774: closed, Details holds the request id and its copy.
+    expect(html).not.toContain(">Copy request ID</button>");
     expect(html).not.toContain("odel");
   });
 
@@ -1124,7 +1125,7 @@ describe("a passing fault of the gateway's own is never blamed on the model", ()
       "The gateway couldn't run this message | The gateway isn't allowed to inspect its own Codex processes, so this message didn't run.",
     );
     const html = card(transcriptOf(PERMISSION));
-    expect(html).toContain(">Details</button>");
+    expect(html).toContain('aria-expanded="false">Details<svg');
     expect(html).not.toContain("passing fault");
     expect(html).not.toContain("odel");
   });

@@ -84,7 +84,16 @@ vi.mock("expo-clipboard", () => ({
     return true;
   },
 }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
@@ -104,8 +113,6 @@ vi.mock("../src/host/index.ts", () => ({
     throw new Error("the unit tests start no iOS host");
   },
 }));
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /** Two credentials a call carries, one with a quote JSON escapes: never shown, nor copied. */
 const SECRET = "device-token-7f3a9c2e";
@@ -353,7 +360,7 @@ function opened(
       {
         ...ENGINE,
         ...(options.readOnly
-          ? { scopes: ["operator.read"], canWrite: false, canAnswer: false, canApprove: false }
+          ? { scopes: ["operator.read"], canOperate: false, canAnswer: false, canApprove: false }
           : {}),
       },
     ),
@@ -627,7 +634,7 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
       (node) => typeof node.type === "string" && node.children.join("") === " cat notes/space.md",
     );
     expect(styleOf(object[0]!).fontFamily).toBe(FONTS.mono);
-    expect(sentence.findAll((node) => (node.type as string) === "Svg")).toHaveLength(1);
+    expect(sentence.findAll((node) => (node.type as string) === "SymbolView")).toHaveLength(1);
     // A command that returned, with no time recorded, has nothing at its right: no "Call made".
     expect(all(drawn, "action-state", ran)).toHaveLength(0);
     const fold = card(drawn, "Web search");
@@ -670,6 +677,8 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     await press(ran);
     expect(isOpen(ran)).toBe(false);
     expect(all(drawn, "action-body")).toHaveLength(0);
+    await press(ran);
+    expect(textOf(one(drawn, "action-result"))).toBe(shown);
   });
 
   it("F-293: an open command card shows its command once, whole, and no sentence over the output that answers it (#2428)", async () => {
@@ -699,16 +708,15 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     let works: readonly Work[] = HISTORY;
     const { client, again, task } = opened({ works: () => works });
     const drawn = await draw(client, { task });
-    // A reader at the end follows it: more content is followed.
+    // A reader at the end follows it: the list keeps them there as more comes.
     await scrolled(drawn, 300, 1000);
-    await grows(drawn, 1100);
-    expect(scroll.scrollToEnd).toHaveBeenCalled();
-    await scrolled(drawn, 400, 1100);
+    expect(one(drawn, "transcript").props.maintainScrollAtEnd).toBe(true);
     scroll.scrollToEnd.mockClear();
     scroll.scrollTo.mockClear();
     await press(card(drawn, "Ran du"));
     await grows(drawn, 1500);
     // Nothing scrolled: the line is where it was, and what opened grows below it.
+    expect(one(drawn, "transcript").props.maintainScrollAtEnd).toBe(false);
     expect(scroll.scrollToEnd).not.toHaveBeenCalled();
     expect(scroll.scrollTo).not.toHaveBeenCalled();
     // Jump to latest says there is more below.
@@ -719,6 +727,7 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     await settle(() => all(drawn, "action-line").length === 4);
     await grows(drawn, 1600);
     expect(isOpen(card(drawn, "Ran du"))).toBe(true);
+    expect(one(drawn, "transcript").props.maintainScrollAtEnd).toBe(false);
     expect(scroll.scrollToEnd).not.toHaveBeenCalled();
     expect(scroll.scrollTo).not.toHaveBeenCalled();
   });
@@ -1052,6 +1061,7 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     const drawn = await draw(client, both);
     const line = () => one(drawn, "thought-line");
     await press(line());
+    await press(one(drawn, "thought-raw-toggle"));
     await scrolled(drawn, 1500, 2400);
     await scrolled(drawn, 0, 2400);
     expect(textOf(one(drawn, "thought-text"))).toBe(text);
@@ -1061,6 +1071,7 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     expect(shownWords(drawn)).not.toContain(text);
     await drawn.update(both);
     expect(isOpen(line())).toBe(true);
+    expect(isOpen(one(drawn, "thought-raw-toggle"))).toBe(true);
     // A reconnect serves the task again.
     await act(async () => client.reconnect());
     expect(textOf(one(drawn, "thought-text"))).toBe(text);
@@ -1313,64 +1324,22 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     expect(textOf(block).replaceAll("\n", "")).toBe(wide.replaceAll("\n", ""));
   });
 
-  it("F-293: a card that grows above the reader's place, as late Raw or streaming output does, keeps that place, and so does one that closes there, whichever row reports first; one below it moves nothing", async () => {
+  it("F-293: a card that grows or closes above the reader's place keeps that place: the list holds the row in view, and the chat scrolls nothing of its own", async () => {
     const { client, task } = opened();
     const drawn = await draw(client, { task });
-    const wrapperOf = (line: ReactTestInstance) => {
-      let node = shell(line).parent;
-      while (
-        node &&
-        !((node.type as string) === "View" && typeof node.props.onLayout === "function")
-      )
-        node = node.parent;
-      return node!;
-    };
-    const first = wrapperOf(card(drawn, "Ran cat"));
-    const rows = (first.parent!.children as ReactTestInstance[]).filter(
-      (child) => child.props.testID !== "transcript-start",
-    );
-    const at = (row: ReactTestInstance) => rows.indexOf(row);
-    const place = at(wrapperOf(card(drawn, "Ran du")));
-    expect(at(first)).toBeLessThan(place);
-    // Each row 96 points tall, 100 apart, starting 60 points down; `up`, the last row first.
-    const layOut = (grown: number, from: number, up = false) =>
-      act(async () => {
-        (up ? [...rows].reverse() : rows).forEach((row) => {
-          const i = rows.indexOf(row);
-          if (i < from) return;
-          const height = i === from ? 96 + grown : 96;
-          row.props.onLayout({
-            nativeEvent: {
-              layout: { x: 0, y: 60 + i * 100 + (i > from ? grown : 0), width: 358, height },
-            },
-          });
-        });
-      });
-    await layOut(0, 0);
-    // The reader reads the command's card, 10 points into it, far from the end.
-    await scrolled(drawn, 60 + place * 100 + 10, 60 + rows.length * 100 + 2_000);
+    const transcript = () => one(drawn, "transcript");
+    expect(transcript().props.maintainVisibleContentPosition).toBe(true);
+    await scrolled(drawn, 400, 3_000);
     scroll.scrollTo.mockClear();
-    // The first card, above, grows by 200: the reader goes back to where they were.
-    await layOut(200, at(first));
-    expect(scroll.scrollTo).toHaveBeenLastCalledWith({
-      y: 60 + place * 100 + 200 + 10,
-      animated: false,
-    });
-    await act(async () => sleep(5));
-    // A card below the place grows: nothing moves.
-    scroll.scrollTo.mockClear();
-    await layOut(200, place + 1);
+    scroll.scrollToEnd.mockClear();
+    const read = card(drawn, "Ran cat");
+    await press(read);
+    await grows(drawn, 3_400);
+    await press(read);
+    await grows(drawn, 3_000);
+    expect(transcript().props.maintainVisibleContentPosition).toBe(true);
     expect(scroll.scrollTo).not.toHaveBeenCalled();
-    // The first card opens to 1,096 points, then closes: the rows under it report where they moved
-    // before it does, and the reader still goes back to where they were.
-    await layOut(1000, at(first));
-    await act(async () => sleep(5));
-    scroll.scrollTo.mockClear();
-    await layOut(0, at(first), true);
-    expect(scroll.scrollTo).toHaveBeenLastCalledWith({
-      y: 60 + place * 100 + 10,
-      animated: false,
-    });
+    expect(scroll.scrollToEnd).not.toHaveBeenCalled();
     client.stop();
   });
 

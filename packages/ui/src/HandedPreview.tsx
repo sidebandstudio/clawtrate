@@ -9,11 +9,18 @@ import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { collectBytes } from "./work/content.ts";
-import { ARTIFACT_WORDS, languageOf, previewOf, typeWords } from "./work/artifact.ts";
+import {
+  ARTIFACT_WORDS,
+  isPreviewedPicture,
+  languageOf,
+  previewOf,
+  typeWords,
+} from "./work/artifact.ts";
 import { formatSize } from "./work/files-format.ts";
 import { CodeBlock } from "./work/CodeBlock.tsx";
 import { WorkLinksContext } from "./work/links.tsx";
-import { PageFrame, useLiveFrame, useOnScreen, usePreparedPage } from "./work/PageFrame.tsx";
+import { PageFrame, useOnScreen, usePreparedPage } from "./work/PageFrame.tsx";
+import { useLiveFrame } from "./work/live-frame.ts";
 
 const LIMIT = formatSize(MAX_DRAWN_PAGE_BYTES);
 
@@ -34,7 +41,8 @@ export type HandedRead =
   /** Over what is drawn: its size when known; null when only the host's refusal says so. */
   | { status: "too-large"; bytes: number | null }
   | { status: "not-text" }
-  | { status: "failed"; message: string }
+  /** `gone`: the file's content is no longer kept, so reading it again finds nothing. */
+  | { status: "failed"; message: string; gone?: true }
   /** The row's gateway isn't the one connected: nothing of it is read or drawn, as for a row with no file. */
   | { status: "unreadable" };
 
@@ -44,7 +52,9 @@ export function handedNote(name: string, read: HandedRead, kind: "page" | "code"
     case "too-large":
       return `${name} is ${read.bytes === null ? `over ${LIMIT}` : formatSize(read.bytes)}. Clawtrate ${kind === "page" ? "draws pages" : "shows code"} here up to ${LIMIT}.`;
     case "not-text":
-      return "There's no preview for this kind of file.";
+      return isPreviewedPicture(name, null)
+        ? ARTIFACT_WORDS.pictureNotDrawn
+        : ARTIFACT_WORDS.noPreview;
     case "failed":
       return `Couldn't open ${name}. ${read.message}`;
     default:
@@ -66,7 +76,12 @@ async function readText(
   const stamp = await screenStamp(bridge, shown);
   const read = await bridge.invoke({ type: "readChatFile", key: taskKey, artifactId, stamp });
   if (read.status === "too-large") return { status: "too-large", bytes: null };
-  if (read.status !== "content") return { status: "failed", message: read.message };
+  if (read.status !== "content")
+    return {
+      status: "failed",
+      message: read.message,
+      ...(read.status === "failed" && read.gone && { gone: true as const }),
+    };
   if (read.bytes > MAX_DRAWN_PAGE_BYTES) {
     if (read.transfer.id) void bridge.send({ type: "releaseFile", id: read.transfer.id });
     return { status: "too-large", bytes: read.bytes };
@@ -167,22 +182,25 @@ export function useHandedText(
   const from = previewFrom(row, connection).status;
   const on = from === "read" ? connectionOf(connection) : null;
   const tooLarge = file.sizeBytes !== null && file.sizeBytes > MAX_DRAWN_PAGE_BYTES;
-  const [held, setHeld] = useState<{ on: string; read: HandedRead } | null>(null);
+  const [held, setHeld] = useState<{ on: string; id: string; read: HandedRead } | null>(null);
   const [attempt, setAttempt] = useState(0);
-  // The connection and attempt whose read has finished: a block back on screen isn't read again.
+  // What was read before Try again is no answer to it.
+  const asked = on === null ? null : `${on}\n${attempt}`;
+  // The connection, attempt and file whose read has finished: a block back on screen isn't read
+  // again, and another file in its place (a page's revision) is.
   const settled = useRef<string | null>(null);
   const artifactId = file.artifactId;
   useEffect(() => {
-    if (tooLarge || !artifactId || !onScreen || on === null) return;
-    const key = `${on}\n${attempt}`;
+    if (tooLarge || !artifactId || !onScreen || asked === null) return;
+    const key = `${asked}\n${artifactId}`;
     if (settled.current === key) return;
     let current = true;
     const settle = (next: HandedRead) => {
       if (!current) return;
       settled.current = key;
-      setHeld({ on, read: next });
+      setHeld({ on: asked, id: artifactId, read: next });
     };
-    setHeld({ on, read: { status: "loading" } });
+    setHeld({ on: asked, id: artifactId, read: { status: "loading" } });
     readHanded(bridge, taskKey, artifactId, row).then(settle, (error: unknown) =>
       settle({
         status: "failed",
@@ -193,13 +211,13 @@ export function useHandedText(
     return () => {
       current = false;
     };
-  }, [bridge, taskKey, artifactId, tooLarge, onScreen, attempt, on, row]);
+  }, [bridge, taskKey, artifactId, tooLarge, onScreen, asked, row]);
   const read: HandedRead =
     from === "elsewhere"
       ? { status: "unreadable" }
       : tooLarge
         ? { status: "too-large", bytes: file.sizeBytes! }
-        : held !== null && held.on === on
+        : held !== null && held.on === asked && held.id === artifactId
           ? held.read
           : { status: "waiting" };
   return [read, () => setAttempt((n) => n + 1), shownStamp(connection)];
@@ -260,24 +278,18 @@ function OpenInPane({
   );
 }
 
-/** An id for a block, for "Show in chat" to come back to. */
-const useBlockId = (prefix: string) => `${prefix}-${useId().replace(/[^\w-]/g, "")}`;
-
 /** A page a bot handed over, drawn under its row in a frame of a fixed height. */
 export function HandedPage({
   onRun,
   taskKey,
   file,
-  sentAt,
 }: {
   taskKey: string;
   file: ChatFile;
-  sentAt: number | null;
   onRun?: () => void;
 }) {
   const [onScreen, watch] = useOnScreen<HTMLDivElement>();
-  const [read, retry, shown] = useHandedText(taskKey, file, onScreen);
-  const blockId = useBlockId("handed-page");
+  const [read, retry] = useHandedText(taskKey, file, onScreen);
   const live = useLiveFrame(onScreen && read.status === "shown");
   // Made ready only while it is alive; whatever goes wrong in that ends here, as a line.
   const prepared = usePreparedPage(read.status === "shown" && live ? read.text : null);
@@ -290,8 +302,7 @@ export function HandedPage({
     return (
       <div
         ref={watch}
-        id={blockId}
-        className="handed"
+        className="handed handed-page"
         data-testid="handed-page"
         data-state="unreadable"
         hidden
@@ -300,7 +311,6 @@ export function HandedPage({
   return (
     <div
       ref={watch}
-      id={blockId}
       className="handed handed-page"
       data-testid="handed-page"
       data-state={
@@ -331,17 +341,16 @@ export function HandedPage({
       ) : (
         <HandedNote name={file.name} read={read} kind="page" onRetry={retry} />
       )}
-      <p className="handed-foot">
-        {onRun &&
-          read.status === "shown" &&
-          prepared?.status === "ready" &&
-          /<script\b[^>]*>\s*[^<\s]/i.test(read.text) && (
+      {onRun &&
+        read.status === "shown" &&
+        prepared?.status === "ready" &&
+        /<script\b[^>]*>\s*[^<\s]/i.test(read.text) && (
+          <p className="handed-foot">
             <button type="button" className="button" data-size="sm" onClick={onRun}>
               Run in chat
             </button>
-          )}
-        <OpenInPane taskKey={taskKey} file={file} sentAt={sentAt} shown={shown} blockId={blockId} />
-      </p>
+          </p>
+        )}
     </div>
   );
 }
@@ -358,7 +367,7 @@ export function HandedCode({
 }) {
   const [onScreen, watch] = useOnScreen<HTMLDivElement>();
   const [read, retry, shown] = useHandedText(taskKey, file, onScreen);
-  const blockId = useBlockId("handed-code");
+  const blockId = `handed-code-${useId().replace(/[^\w-]/g, "")}`;
   const language = languageOf(file.name, file.mimeType);
   // Cut to what is drawn before any line is built; Copy and Save give the whole file.
   const preview = useMemo(() => (read.status === "shown" ? previewOf(read.text) : null), [read]);

@@ -1,7 +1,0 @@
-- status
-- region "Gateway":
-  - button "Back to settings"
-  - heading "Gateway" [level=3]
-  - status: Requests from devices asking for access appear here. No device is asking right now.
-  - status
-- status

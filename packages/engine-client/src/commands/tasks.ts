@@ -1,7 +1,7 @@
 // The connection, tasks and chat: each command as the engine's own.
-import { unansweredSend, type QuestionAnswer } from "@clawtrate/core";
+import { type ReplyQuote, unansweredSend, type QuestionAnswer } from "@clawtrate/core";
 import type { AgentRequest } from "@clawtrate/engine/wire";
-import { arrivedSend, type EngineClient } from "../client.ts";
+import { arrivedSend, type EngineClient, type Outgoing } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { NOT_CONNECTED } from "../requests.ts";
 import { ANSWER, cardId, drawnAs, optionFor } from "../fold/cards.ts";
@@ -41,15 +41,24 @@ function send(
   text: string,
   linkKeys?: readonly string[],
   replyTo?: string,
+  quotes?: ReplyQuote[],
+  sendId?: string,
 ): Promise<string> {
   const reply = replyTo === undefined ? {} : { replyTo };
-  const shown = { text, attachments: [], files: [], ...(replyTo && { replyToId: replyTo }) };
-  return client.sending(taskId, shown, async (outgoing) => {
+  const shown = {
+    text,
+    attachments: [],
+    files: [],
+    ...(quotes?.length && { quotes }),
+    ...(replyTo && { replyToId: replyTo }),
+  };
+  const go = async (outgoing: Outgoing) => {
     const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
-    const payload = { taskId, text, ...links, ...reply };
+    const payload = { taskId, text, ...links, ...reply, ...(quotes?.length && { quotes }) };
     const { made } = await client.command("message.send", payload, outgoing);
     return made[0]!;
-  });
+  };
+  return client.sending(taskId, shown, go, sendId);
 }
 
 /** How many set-up asks with an id each client remembers, as a gateway keeps them. */
@@ -86,7 +95,7 @@ export const TASK_COMMANDS = {
   },
 
   async openSession(command, viewer) {
-    viewer.open(command.key);
+    viewer.open(command.key, command.preview === true, command.spare === true);
   },
   async closeSession(command, viewer) {
     viewer.close(command.key);
@@ -137,10 +146,28 @@ export const TASK_COMMANDS = {
     const key = viewer.mine(command.key);
     const { attachmentIds: ids, linkKeys, replyToId } = command;
     if (ids.length === 0) {
-      return { messageId: await send(viewer.client, key, command.text, linkKeys, replyToId) };
+      return {
+        messageId: await send(
+          viewer.client,
+          key,
+          command.text,
+          linkKeys,
+          replyToId,
+          command.quotes,
+          command.sendId,
+        ),
+      };
     }
     return {
-      messageId: await sendWithFiles(viewer, key, command.text, ids, linkKeys, replyToId),
+      messageId: await sendWithFiles(
+        viewer,
+        key,
+        command.text,
+        ids,
+        linkKeys,
+        replyToId,
+        command.quotes,
+      ),
     };
   },
   // New bot's ask to set up, and the one a job's offer makes: a message in the bot's main task,
@@ -181,7 +208,10 @@ export const TASK_COMMANDS = {
     const key = mine(command.key);
     const message = client.record(key)?.messages.find((each) => each.id === command.messageId);
     if (message === undefined) throw new Error(NOT_WAITING);
-    await client.command("queued.take-back", { messageId: message.id });
+    await client.command("queued.take-back", {
+      messageId: message.id,
+      ...(command.replyQuotes && { replyQuotes: true }),
+    });
     for (const file of message.files) {
       taken.set(file.id, { fileName: file.name, mimeType: file.type, sizeBytes: file.size });
     }
@@ -240,15 +270,38 @@ export const TASK_COMMANDS = {
     const request = requestOf(client, mine(command.key), command.approvalId, "approval");
     const optionId = optionFor(request, command.decision);
     if (optionId === undefined) throw new Error(NO_SUCH_DECISION);
+    // An email goes only as it was shown: Send names it by the digest the card showed.
+    if (request.action?.mail !== undefined) {
+      const send = command.decision === "allow-once";
+      if (send && typeof command.shownDigest !== "string") throw new Error(NO_SUCH_DECISION);
+      await client.command("request.answer", {
+        turnId: request.turnId,
+        requestId: request.id,
+        answer: { optionId },
+        ...(send && { digest: command.shownDigest }),
+      });
+      return;
+    }
     const permission = request.action?.computer;
+    const install = permission === "consent" && request.action?.installClawtrate === true;
+    if (install && request.action?.reinstallFor !== undefined && command.decision === "deny") {
+      if (command.installClawtrate !== undefined) throw new Error(NO_SUCH_DECISION);
+      await client.command("request.skip", { turnId: request.turnId, requestId: request.id });
+      return;
+    }
+    if (install !== (command.installClawtrate === true) || (install && command.decision === "deny"))
+      throw new Error(NO_SUCH_DECISION);
     if (permission === "accessibility" || permission === "recording") {
       await client.call("computer.settings", { turnId: request.turnId, requestId: request.id });
       return;
     }
+    // The engine's "Always allow": the option that allows once, kept for the bot as it answers.
+    const always = command.decision === "allow-always" && !permission;
     await client.command("request.answer", {
       turnId: request.turnId,
       requestId: request.id,
-      answer: { optionId },
+      answer: { optionId, ...(always && { always }) },
+      ...(install && { installClawtrate: true }),
     });
   },
 } satisfies Handlers;

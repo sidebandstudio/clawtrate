@@ -24,7 +24,7 @@ for (const size of [...SHOWN, { name: "200%", width: 720, height: 450 }]) {
     }) => {
       await openFixture(page, `scene=main&${OTTO_DISK}&pins=otto`);
       await showList(page);
-      for (const selector of [".bot", ".pin", ".task"]) {
+      for (const selector of [".rail-roster > .bot-group .bot", ".pinned-bots .bot", ".task"]) {
         const row = page.getByTestId("bot-list").locator(selector).first();
         await expect(row).toHaveAttribute("aria-haspopup", "menu");
         await row.focus();

@@ -119,6 +119,7 @@ import {
   signInBilling,
   PICTURE_REFUSED,
 } from "@clawtrate/core";
+import { withEngineTier } from "./engine-connection.ts";
 
 export type AccountParams = {
   access: "read" | "write" | "admin" | null;
@@ -188,7 +189,14 @@ export type AccountParams = {
    * this gateway has no bots plugin.
    */
   picturesave:
-    "hold" | "refused" | "unconfirmed" | "release" | "changed" | "nobot" | "config" | null;
+    | "hold"
+    | "refused"
+    | "unconfirmed"
+    | "release"
+    | "changed"
+    | "nobot"
+    | "config"
+    | null;
   /**
    * How a name or label typed where a bot is shown is answered (bots.md section 25): never, when
    * the page answers it (`heldSaves.get(text)(refused)`, so held saves land in the order a test
@@ -203,7 +211,14 @@ export type AccountParams = {
    * `releaseInstructionsCheck()`.
    */
   instructions:
-    "changed" | "unknown" | "unknownlanded" | "refused" | "hold" | "long" | "empty" | null;
+    | "changed"
+    | "unknown"
+    | "unknownlanded"
+    | "refused"
+    | "hold"
+    | "long"
+    | "empty"
+    | null;
   /** New bot's Finish answered, or refused, when the page calls `releaseFinish()`. */
   finish: "release" | "release-failed" | null;
   /** How "View more" and the picker load. */
@@ -1391,6 +1406,18 @@ function withLock(state: AccountsState, params: AccountParams, now: number): Acc
 /** The connection with the access the address names. */
 export function withAccess(state: ClawtrateState, params: AccountParams): ClawtrateState {
   if (!params.access) return state;
+  // On the engine, the owner may do everything a gateway's admin may; a device paired to write
+  // may not manage, and one paired to read may do neither.
+  if (state.connection.engine)
+    return params.access === "admin"
+      ? state
+      : {
+          ...state,
+          connection: withEngineTier(
+            state.connection,
+            params.access === "write" ? "operate" : "read",
+          ),
+        };
   const scopes =
     params.access === "admin"
       ? [...ADMIN_SCOPES]
@@ -1402,11 +1429,11 @@ export function withAccess(state: ClawtrateState, params: AccountParams): Clawtr
     connection: {
       ...state.connection,
       scopes,
-      requestedScopes: scopes,
-      canWrite: params.access !== "read",
+      gatewayRequestedScopes: scopes,
+      canOperate: params.access !== "read",
       canAnswer: params.access !== "read",
       canApprove: params.access !== "read",
-      canAdmin: params.access === "admin",
+      canManage: params.access === "admin",
     },
   };
 }

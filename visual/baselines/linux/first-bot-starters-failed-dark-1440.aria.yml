@@ -6,20 +6,22 @@
   - list:
     - listitem:
       - heading "Bots" [level=2]
+      - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
       - button "Add a bot"
     - listitem:
       - list "Bot list":
         - listitem:
+          - button "Juniper's chats" [expanded]
           - button "Juniper"
+          - button "New task with Juniper"
+          - list "Juniper's tasks":
+            - listitem:
+              - button "Main"
         - listitem:
+          - button "Keeper's chats"
           - button "Keeper"
-    - listitem:
-      - heading "Tasks" [level=2]
-      - button "New task"
-      - list "Juniper's tasks":
-        - listitem:
-          - button "Main"
+          - button "New task with Keeper"
   - status
   - button "Routines"
   - button "This Mac, running."
@@ -53,7 +55,7 @@
           - text: Couldn’t add Sol. The engine didn't confirm it.
           - button "Try again to add Sol": Try again
       - listitem:
-        - text: Keeper Ask it about its machine’s disks, logs and backups
+        - text: Keeper Ask it about its computer’s disks, logs and backups
         - status: Added
   - contentinfo:
     - button "Open Juniper"

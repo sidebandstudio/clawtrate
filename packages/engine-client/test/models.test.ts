@@ -49,7 +49,7 @@ describe("models on the engine", () => {
       {
         provider: "codex",
         id: "default",
-        name: "Codex's default",
+        name: "Codex picks",
         available: true,
         levels: ["low", "high"],
         defaultLevel: "high",
@@ -86,7 +86,7 @@ describe("models on the engine", () => {
     expect(codexModels(me.client.state)[0]).toEqual({
       provider: "codex",
       id: "default",
-      name: "Codex's default",
+      name: "Codex picks",
       available: true,
       levels: [],
       defaultLevel: null,
@@ -102,7 +102,7 @@ describe("models on the engine", () => {
       {
         provider: "codex",
         id: "default",
-        name: "Codex's default",
+        name: "Codex picks",
         available: true,
         levels: [],
         defaultLevel: null,
@@ -126,7 +126,7 @@ describe("models on the engine", () => {
     expect(me.client.state.tasksByBot[botId]?.find((each) => each.key === main.key)).toBe(main);
   });
 
-  it("changes a task's model from its next turn, and the bot's own puts back null", async () => {
+  it("F-044: changes a task's model from its next turn, whose run records it, and the bot's own puts back null", async () => {
     const { address, agent } = await engine(
       [[{ type: "say", pieces: ["One"] }], [{ type: "say", pieces: ["Two"] }]],
       listing(LISTED),
@@ -158,6 +158,8 @@ describe("models on the engine", () => {
     await me.apply({ type: "sendMessage", key, text: "Again", mode: "auto", attachmentIds: [] });
     await until(me.client, (state) => replied(state.transcripts[key], "Two"));
     expect(agent.started.map((turn) => turn.choice?.model)).toEqual([undefined, "gpt-b"]);
+    // The run on the agent's default names none; the next one, the model it was given.
+    expect(me.client.state.transcripts[key]?.runs.map((run) => run.model)).toEqual([null, "gpt-b"]);
 
     // The bot runs on its agent's default: choosing that is the bot's own again.
     await me.apply({
@@ -329,6 +331,23 @@ describe("models on the engine", () => {
       });
       return made.botId;
     };
+
+    it("F-775: gives the designer only the named lists a subscription has supplied", async () => {
+      const { address } = await engine([], {
+        look,
+        agent: { askOnce: async () => ({ answer: "Amber" }) },
+      });
+      const me = await peer(address);
+      await until(me.client, (state) => codexModels(state).length === 3);
+      const own = await subscription(me, "Work", ownHome, true);
+      const bare = await subscription(me, "Home", bareHome, false);
+      const { subscriptions, ownModels } = await me.apply({ type: "listAskableSubscriptions" });
+      const idOf = (account: string) =>
+        me.client.state.accounts.accounts.find((each) => each.id === account)!.subscription!;
+      expect(subscriptions).toEqual(expect.arrayContaining(["codex", idOf(own), idOf(bare)]));
+      expect(Object.keys(ownModels!)).toEqual([idOf(own)]);
+      expect(ownModels![idOf(own)]).toMatchObject([{ id: "default" }, { id: "gpt-c", levels: [] }]);
+    });
 
     it("gives a bot's fast check and its task's models from its own list, else its agent's", async () => {
       const { address } = await engine([[{ type: "say", pieces: ["One"] }]], { look });

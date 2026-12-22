@@ -1,5 +1,5 @@
 // A trail report in a bot's reply. The file is the Word scene's actual report.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import { newRun } from "../packages/core/src/runs.ts";
 import type { TranscriptItem } from "../packages/core/src/index.ts";
 import { contextFor, expect, NOW, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
@@ -112,6 +112,17 @@ async function reply(page: Page, text: string, attach = false, theme: "light" | 
   await settle(page);
 }
 
+// A drawing with only a viewBox and its title at the top edge: a wide one, and a square one
+// with a line of words before it, as tall as its frame allows.
+const ridge = (width: number) =>
+  `<svg viewBox="0 0 ${width} 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The ridge trail">
+<rect width="${width}" height="300" fill="#142733"/>
+<text x="${width / 2}" y="44" text-anchor="middle" font-size="32" fill="#f4fbff">North ridge</text>
+<path fill="#375d61" d="M0 220 240 150 495 230 690 170 900 190V300H0Z"/>
+</svg>`;
+const drawing = fence("svg preview", ridge(900));
+const captioned = fence("svg preview", "From the car park\n" + ridge(300));
+
 const missing =
   "## Take the ridge trail\n\nThe bridges are closed for repairs. The ridge takes **20 minutes** longer. I saved the report with the trail crew’s notes.\n\n[Open the Word draft](sandbox:/out/trail-report.docx)";
 
@@ -119,6 +130,21 @@ const workspaceLinks = [
   "## Router and deploy paths",
   "Check [the router config](src/router/config.ts#L42), the [retry window](src/router/config.ts#L42-L50), [deploy notes](./docs/deploy.md), and [the old draft](file:///other/trail-report.docx).",
   "Already named: [`src/router/config.ts:42`](src/router/config.ts#L42) and [See ./docs/deploy.md](./docs/deploy.md).",
+].join("\n\n");
+
+const wide = [
+  "## Release checklist",
+  [
+    "|Package|Channel|Version|Bundle|Architecture|Signed|Notarized|Checksum|Released|Downloads|",
+    "|---|---|---|---|---|---|---|---|---|---|",
+    "|desktop|beta|v0.2.0_beta.1|Clawtrate.dmg|universal|yes|yes|sha256:4f9c2e81|2026/12/18|12,480|",
+    "|engine|stable|v0.1.9|engine.tgz|arm64,x86_64|yes|n/a|sha256:a01b77d3|2026/12/11|8,215|",
+  ].join("\n"),
+  fence(
+    "ts",
+    'const release = await publish({ channel: "beta", version: "v0.2.0-beta.1", bundle: "Clawtrate.dmg", notes: "Waiting on the final build" });',
+  ),
+  "|Step|Done|\n|---|---|\n|Build|yes|",
 ].join("\n\n");
 
 for (const size of SIZES.filter((size) => size.phone || size.name === "1440")) {
@@ -129,6 +155,75 @@ for (const size of SIZES.filter((size) => size.phone || size.name === "1440")) {
       const frame = page.getByTestId("page-frame");
       await expect(frame.contentFrame().getByText("North ridge", { exact: true })).toBeVisible();
       await expect(page).toHaveScreenshot(`rich-reply-dark-${size.name}.png`);
+    });
+    test("F-065: a drawing with only a viewBox fits its frame, title included", async ({
+      page,
+    }) => {
+      await reply(page, drawing + "\n\n" + captioned);
+      const frames = page.getByTestId("page-frame");
+      await expect(frames).toHaveCount(2);
+      for (const frame of await frames.all()) {
+        const svg = frame.contentFrame().locator("svg");
+        await expect(svg).toBeVisible();
+        const fits = await svg.evaluate((svg) => {
+          const box = svg.getBoundingClientRect();
+          const view = svg.ownerDocument.documentElement;
+          return (
+            box.top >= 0 &&
+            box.left >= 0 &&
+            box.bottom <= view.clientHeight &&
+            box.right <= view.clientWidth
+          );
+        });
+        expect(fits).toBe(true);
+      }
+      await expect(page).toHaveScreenshot(`rich-drawing-dark-${size.name}.png`);
+    });
+    test("F-065: in dark mode a drawing shorter than its frame sits on its card, white only behind its own box, and words beside it read light", async ({
+      page,
+    }) => {
+      await reply(page, drawing);
+      const frame = page.getByTestId("page-frame");
+      const svg = frame.contentFrame().locator("svg");
+      await expect(svg).toBeVisible();
+      const [drawn, framed] = await Promise.all([svg.boundingBox(), frame.boundingBox()]);
+      expect(drawn!.height).toBeLessThan(framed!.height - 20);
+      const behind = await Promise.all(
+        [frame, frame.contentFrame().locator("html"), frame.contentFrame().locator("body")].map(
+          (box) => box.evaluate((box) => getComputedStyle(box).backgroundColor),
+        ),
+      );
+      expect(behind).not.toContain("rgb(255, 255, 255)");
+      await expect(svg).toHaveCSS("background-image", /rgb\(255, 255, 255\)/);
+      await expect(frame.contentFrame().locator("body")).not.toHaveCSS("color", "rgb(0, 0, 0)");
+    });
+    test("F-065: in dark mode a drawing with no fill or background of its own stays black on white", async ({
+      page,
+    }) => {
+      await reply(
+        page,
+        fence(
+          "svg preview",
+          '<svg viewBox="0 0 300 100" xmlns="http://www.w3.org/2000/svg"><text x="20" y="60">North ridge</text></svg>',
+        ),
+      );
+      const svg = page.getByTestId("page-frame").contentFrame().locator("svg");
+      await expect(svg.locator("text")).toHaveCSS("fill", "rgb(0, 0, 0)");
+      await expect(svg).toHaveCSS("background-image", /rgb\(255, 255, 255\)/);
+    });
+    test("F-065: a drawing's own background wins over the white behind its box", async ({
+      page,
+    }) => {
+      await reply(
+        page,
+        fence(
+          "svg preview",
+          '<svg viewBox="0 0 300 100" xmlns="http://www.w3.org/2000/svg"><style>svg{background:#142733}</style><text x="20" y="60" fill="#fff">North ridge</text></svg>',
+        ),
+      );
+      const svg = page.getByTestId("page-frame").contentFrame().locator("svg");
+      await expect(svg).toHaveCSS("background-color", "rgb(20, 39, 51)");
+      await expect(svg).toHaveCSS("background-image", "none");
     });
     test("F-115: a path the engine didn't hand keeps its label and shows its path in code, with no card and nothing to press", async ({
       page,
@@ -186,6 +281,61 @@ for (const size of SIZES.filter((size) => size.phone || size.name === "1440")) {
       ]);
       await expect(page).toHaveScreenshot(`rich-workspace-links-dark-${size.name}.png`);
     });
+    test("#3091: a wide table and a long code line fade at each edge they continue past", async ({
+      page,
+    }) => {
+      await reply(page, wide);
+      const answer = page.locator('[data-item="answer"]');
+      const [table, narrow] = [
+        answer.locator(".table-wrap").first(),
+        answer.locator(".table-wrap").last(),
+      ];
+      const code = answer.getByTestId("reply-code").locator("pre");
+      const fades = (box: Locator) =>
+        box.evaluate((el) => {
+          const style = getComputedStyle(el);
+          return [style.getPropertyValue("--fade-start"), style.getPropertyValue("--fade-end")];
+        });
+      const scroll = (box: Locator, to: "middle" | "end") =>
+        box.evaluate((el, to) => {
+          const most = el.scrollWidth - el.clientWidth;
+          el.scrollLeft = to === "end" ? most : most / 2;
+        }, to);
+      await table.scrollIntoViewIfNeeded();
+      expect(await narrow.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(false);
+      expect(await fades(narrow)).toEqual(["0px", "0px"]);
+      for (const box of [table, code]) {
+        expect(await box.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+        expect(await fades(box)).toEqual(["0px", "32px"]);
+        expect(await box.evaluate((el) => getComputedStyle(el).maskImage)).toContain("gradient");
+      }
+      await expect(page).toHaveScreenshot(`rich-wide-dark-${size.name}.png`);
+      for (const box of [table, code]) {
+        await scroll(box, "middle");
+        await expect.poll(() => fades(box)).toEqual(["32px", "32px"]);
+        await scroll(box, "end");
+        await expect.poll(() => fades(box)).toEqual(["32px", "0px"]);
+      }
+      // It follows the scroll, not time, so it stays under reduced motion.
+      await page.evaluate(() => document.documentElement.setAttribute("data-motion", "reduce"));
+      await scroll(table, "middle");
+      await expect.poll(() => fades(table)).toEqual(["32px", "32px"]);
+      // Both scrollers are reached by keyboard, and the fade gives way to the focus ring, which a
+      // mask would cut off.
+      const copy = answer.getByRole("button", { name: "Copy the code" });
+      await copy.focus();
+      for (const [key, box] of [
+        ["Shift+Tab", table],
+        ["Tab", copy],
+        ["Tab", code],
+      ] as const) {
+        await page.keyboard.press(key);
+        await expect(box).toBeFocused();
+        if (box === copy) continue;
+        expect(await box.evaluate((el) => getComputedStyle(el).maskImage)).toBe("none");
+        await expect(box).toHaveCSS("outline-style", "solid");
+      }
+    });
   });
 }
 
@@ -232,6 +382,25 @@ test.describe("A narrow touch screen", () => {
 
 test.describe("Using rich replies", () => {
   test.use({ ...contextFor(SIZES[0]!), permissions: ["clipboard-read", "clipboard-write"] });
+
+  test("#3965: Copy includes hidden code and Show all colours the rest of the reply", async ({
+    page,
+  }) => {
+    const lines = Array.from({ length: 120 }, (_, i) => `const sample${i} = ${i};`);
+    const source = lines.join("\n");
+    await reply(page, fence("typescript", source));
+    const block = page.getByTestId("reply-code");
+    const keywords = block.locator(".hljs-keyword");
+    await expect(keywords).toHaveCount(15);
+    expect(await block.locator("code").textContent()).toBe(lines.slice(0, 15).join("\n"));
+    await block.getByRole("button", { name: "Copy the code" }).click();
+    await expect(page.getByTestId("announcer")).toHaveText("Copied");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(source);
+    await block.getByRole("button", { name: "Show all 120 lines" }).click();
+    await expect(block.locator("pre")).toBeFocused();
+    await expect(keywords).toHaveCount(120);
+    expect(await block.locator("code").textContent()).toBe(source);
+  });
 
   test("F-065: a visual keeps its controls when expanded, and Source and Copy give the original HTML", async ({
     page,

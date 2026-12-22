@@ -62,7 +62,7 @@ describe("F-044 F-045: phone model words and confirmed changes", () => {
     );
     expect(taskModelSummary({ effort: "private-model" }, "Otto", scrub)).toBe("Otto's own · •••");
     expect(modelChangeWords({ thinkingLevel: "private-model" }, "Otto", scrub)).toBe(
-      "Effort changed to •••",
+      "How hard it thinks changed to •••",
     );
     expect(chosenModelPatch(dev2, "medium")).toEqual({
       model: "scripted/dev-2",
@@ -89,9 +89,11 @@ describe("F-044 F-045: phone model words and confirmed changes", () => {
     expect(changesHere([change], target, { ...stamp, gatewayId: "other" })).toEqual([]);
     expect(changesHere([change], target, { ...stamp, target: 2 })).toEqual([]);
     expect(modelChangeWords(change.patch, "Otto")).toBe("Model changed to scripted/dev-2");
-    expect(modelChangeWords({ thinkingLevel: "high" }, "Otto")).toBe("Effort changed to High");
+    expect(modelChangeWords({ thinkingLevel: "high" }, "Otto")).toBe(
+      "How hard it thinks changed to High",
+    );
     expect(modelChangeWords({ model: null, thinkingLevel: null }, "Otto")).toBe(
-      "Using Otto's own model and effort.",
+      "Using Otto's own model and how hard it thinks.",
     );
     expect(requestedTaskEffort([change], 9, "high")).toBe("low");
     expect(requestedTaskEffort([change], 11, "low")).toBe("high");

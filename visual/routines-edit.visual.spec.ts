@@ -117,11 +117,13 @@ const SCENES: Scene[] = [
     ready: async (page, phone) => {
       await newRoutine(page, phone);
       await fill(page);
-      await expect(editor(page).getByTestId("preview")).toContainText("Fridays");
+      await expect(editor(page).getByTestId("preview")).toHaveText(
+        "Next run · Fri Nov 20 at 8:00 AM",
+      );
     },
   },
   {
-    // A cron expression typed under More on Once: its zone is shown, and named in the preview.
+    // A cron expression typed under More on Once: its zone is shown, and its next run below.
     name: "editor-typed",
     ready: async (page, phone) => {
       await newRoutine(page, phone);
@@ -129,7 +131,9 @@ const SCENES: Scene[] = [
       await editor(page).getByLabel("Repeats").selectOption({ label: "Once" });
       await editor(page).getByText("More", { exact: true }).click();
       await editor(page).getByLabel("Cron expression").fill("0 8 15 * *");
-      await expect(editor(page).getByTestId("preview")).toContainText("New York time");
+      await expect(editor(page).getByTestId("preview")).toHaveText(
+        "Next run · Tue Dec 15 at 8:00 AM",
+      );
       await editor(page).getByLabel("Time zone").scrollIntoViewIfNeeded();
     },
   },
@@ -212,6 +216,8 @@ const SCENES: Scene[] = [
       await expect(view(page).getByRole("region", { name: "Paused" })).toContainText(
         "Morning digest",
       );
+      // Said in the view's notice, with Undo.
+      await expect(view(page).getByTestId("rail-notice")).toContainText("Paused “Morning digest”");
     },
   },
 ];

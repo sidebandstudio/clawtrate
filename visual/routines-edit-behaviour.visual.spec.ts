@@ -9,7 +9,7 @@ import { contextFor, moveTarget, NOW, openFixture, sentStamp, SIZES } from "./fi
 import { onEngine } from "./routines-helpers.ts";
 
 const ADMIN = "scene=main&routines=on&access=admin";
-const READ = "scene=main&routines=on";
+const READ = "scene=main&routines=on&access=read";
 const size = (name: string) => SIZES.find((each) => each.name === name)!;
 const view = (page: Page) => page.getByTestId("routines-view");
 const editor = (page: Page) => page.getByTestId("routine-editor");
@@ -147,7 +147,7 @@ const created = (page: Page) =>
   );
 
 async function setAdmin(page: Page, admin: boolean) {
-  await setConnection(page, { canAdmin: admin });
+  await setConnection(page, { canManage: admin });
 }
 
 test.describe("1440", () => {
@@ -169,7 +169,7 @@ test.describe("1440", () => {
     await expect(view(page).locator('button[data-variant="primary"]')).toHaveCount(1);
     const templates = view(page).getByTestId("routine-templates");
     await expect(templates.getByRole("heading")).toHaveText("Create your first routine");
-    await expect(templates.getByRole("button")).toHaveCount(3);
+    await expect(templates.getByRole("button")).toHaveCount(2);
   });
 
   test("F-191: the bot filter's arrow sits inside it", async ({ page }) => {
@@ -213,8 +213,29 @@ test.describe("1440", () => {
     await editor(page).getByRole("button", { name: "Use schedule picker" }).click();
     await expect(editor(page).getByLabel("Repeats")).toBeFocused();
     await expect(editor(page).getByLabel("Repeats")).toHaveValue("once");
-    await expect(editor(page).getByTestId("preview")).toContainText("Runs once");
+    await expect(editor(page).getByTestId("preview")).toHaveText(
+      "Next run · Tue Nov 17 at 8:00 AM",
+    );
     await expect(editor(page).getByLabel("Cron expression")).toHaveValue("");
+  });
+
+  test("F-759: New routine starts on the bot that is open, with All bots shown", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN, "light");
+    await onEngine(page);
+    const bot = (name: string) =>
+      page.getByTestId("bot").and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
+    for (const name of ["Marlow", "Pip"]) {
+      await bot(name).click();
+      await page.getByRole("button", { name: "Routines", exact: true }).click();
+      await expect(view(page)).toBeVisible();
+      await view(page).getByTestId("new-routine").click();
+      await expect(editor(page).getByLabel("Bot").locator("option:checked")).toHaveText(name);
+      await editor(page).getByRole("button", { name: "Cancel" }).click();
+      await expect(editor(page)).toHaveCount(0);
+      await page.getByRole("button", { name: "Back to conversation" }).click();
+    }
   });
 
   test("F-196: the editor names the place and explains auto-detect in one sentence", async ({
@@ -235,8 +256,9 @@ test.describe("1440", () => {
     await open(page);
     await fillNew(page);
     await repeats(page, "Once");
+    // On this device's own clock: no other time beside it.
     await expect(editor(page).getByTestId("preview")).toHaveText(
-      "Runs once, Nov 17, 2026 at 8:00 AM, New York time.",
+      "Next run · Tue Nov 17 at 8:00 AM",
     );
     // What was typed is never dropped without asking.
     await editor(page).getByRole("button", { name: "Cancel" }).click();
@@ -257,18 +279,27 @@ test.describe("1440", () => {
     expect((await view(page).innerText()).match(/New York/g)).toHaveLength(1);
   });
 
-  test("F-189 F-354: a new routine is made in the form, and its page says it waits for its first time", async ({
+  test("F-189 F-354: a new routine takes the time set on the slider and waits for its first run", async ({
     page,
   }) => {
     await open(page);
     await fillNew(page);
+    const slider = editor(page).getByRole("slider", { name: "Time of day" });
+    const time = editor(page).getByLabel("Time", { exact: true });
+    await slider.click();
+    await expect(time).toHaveValue("12:00");
+    await time.fill("08:17");
+    await expect(slider).toHaveAttribute("aria-valuetext", "8:17 AM");
+    await slider.press("ArrowLeft");
+    await expect(time).toHaveValue("08:15");
     // From Weekdays, Choose days starts on the five; Monday and Friday stay.
     await repeats(page, "Choose days");
     for (const day of ["Tuesday", "Wednesday", "Thursday"])
       await editor(page).getByRole("button", { name: day }).click();
-    await expect(editor(page).getByTestId("preview")).toContainText(
-      // Pip has one routine in London and one in New York: a tie starts in this device's zone.
-      "Runs on Mondays and Fridays at 8:00 AM, New York time. Next: Fri Nov 20, 8:00 AM, then Mon Nov 23, Fri Nov 27.",
+    // Pip has one routine in London and one in New York: a tie starts in this device's zone, so
+    // no other time is shown beside it.
+    await expect(editor(page).getByTestId("preview")).toHaveText(
+      "Next run · Fri Nov 20 at 8:15 AM",
     );
     await save(page).click();
     await expect(editor(page)).toHaveCount(0);
@@ -580,7 +611,9 @@ test.describe("1440", () => {
     await fillNew(page);
     const zone = editor(page).getByLabel("Time zone");
     await expect(zone).toHaveValue("Europe/London");
-    await expect(editor(page).getByTestId("preview")).toContainText("London time");
+    await expect(editor(page).getByTestId("preview")).toHaveText(
+      "Next run · Tue Nov 17 at 8:00 AM (3:00 AM your time)",
+    );
     // While the zone is untouched it follows the bot: Marlow's New York, Juniper's none.
     const bot = editor(page).getByLabel("Bot");
     await bot.selectOption({ label: "Marlow" });
@@ -592,7 +625,9 @@ test.describe("1440", () => {
     // Once is read in this device's zone, and Every has none: neither shows one.
     await repeats(page, "Once");
     await expect(zone).toHaveCount(0);
-    await expect(editor(page).getByTestId("preview")).toContainText("New York time");
+    await expect(editor(page).getByTestId("preview")).toHaveText(
+      "Next run · Tue Nov 17 at 8:00 AM",
+    );
     await repeats(page, "Every few hours or minutes");
     await expect(zone).toHaveCount(0);
     await repeats(page, "Weekdays");
@@ -626,7 +661,7 @@ test.describe("1440", () => {
   });
 
   for (const kind of ["Once", "Every few hours or minutes"]) {
-    test(`F-196: a cron expression typed on ${kind} shows its zone, names it in the preview, and saves a changed one; cleared, the kind is back`, async ({
+    test(`F-196: a cron expression typed on ${kind} shows its zone, its next run with the time here, and saves a changed one; cleared, the kind is back`, async ({
       page,
     }) => {
       await open(page);
@@ -645,8 +680,7 @@ test.describe("1440", () => {
       };
       await type("0 8 15 * *");
       await expect(zone).toHaveValue("Europe/London");
-      await expect(preview).toContainText('reads "0 8 15 * *", London time');
-      await expect(preview).toContainText("8:00 AM (3:00 AM your time)");
+      await expect(preview).toHaveText("Next run · Tue Dec 15 at 8:00 AM (3:00 AM your time)");
       // Cleared, or left as spaces: the kind it was, with no zone of its own.
       for (const blank of ["", "   "]) {
         await type(blank);
@@ -655,11 +689,11 @@ test.describe("1440", () => {
           kind === "Once" ? "once" : "every",
         );
       }
-      if (kind === "Once") await expect(preview).toContainText("New York time");
-      else await expect(preview).not.toContainText(" time.");
+      await expect(preview).toContainText("Next run · ");
+      await expect(preview).not.toContainText("your time");
       await type("0 8 15 * *");
       await zone.selectOption("Europe/Paris");
-      await expect(preview).toContainText('reads "0 8 15 * *", Paris time');
+      await expect(preview).toHaveText("Next run · Tue Dec 15 at 8:00 AM (2:00 AM your time)");
       await save(page).click();
       await expect(editor(page)).toHaveCount(0);
       expect(await created(page)).toMatchObject({
@@ -714,7 +748,7 @@ test.describe("1440", () => {
     await expect(facts.getByText("London", { exact: true })).toBeVisible();
     const next = await view(page).getByTestId("routine-next").textContent();
     await view(page).getByRole("button", { name: "Edit", exact: true }).click();
-    await expect(editor(page).getByTestId("preview")).toContainText("London time");
+    await expect(editor(page).getByTestId("preview")).toContainText("(12:00 PM your time)");
     await editor(page).getByLabel("Name").fill("Plan the week ahead");
     await save(page).click();
     await expect(editor(page)).toHaveCount(0);
@@ -809,7 +843,7 @@ test.describe("1440", () => {
     await expect(view(page).getByRole("region", { name: "Paused" })).toContainText(
       "Morning digest",
     );
-    await expect(page.getByTestId("b-announcer")).toHaveText("Paused Morning digest");
+    await expect(page.getByTestId("b-announcer")).toHaveText("Paused “Morning digest”");
     await row(page, "Morning digest").locator(".r-row-main").click();
     await page
       .getByTestId("routine-editor")

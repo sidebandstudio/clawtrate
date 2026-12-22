@@ -1,0 +1,13 @@
+#!/bin/sh
+# React Native moves each archive into place only after curl succeeds.
+# Retry just those downloads. Its probes and checksum reads write to stdout.
+if [ "$#" = 5 ] && [ "$1" = -A ] && [ "$4" = -Lo ]; then
+  case "$2:$5" in
+    react-native-*:*/*.download)
+      set -- --fail --remove-on-error --retry 2 --retry-all-errors \
+        --connect-timeout 15 --speed-limit 4096 --speed-time 30 --max-time 240 \
+        --retry-max-time 120 "$@"
+      ;;
+  esac
+fi
+exec /usr/bin/curl "$@"

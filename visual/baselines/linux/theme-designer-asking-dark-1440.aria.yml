@@ -1,9 +1,22 @@
-- region "Theme designer":
-  - heading "Theme designer" [level=4]
+- region "Studio":
+  - status: Designing colors
+  - timer: 0:00
+  - strong: New theme
+  - heading "Studio" [level=4]
+  - group "Theme action":
+    - button "Refine" [disabled]
+    - button "New" [disabled] [pressed]
   - textbox "Describe a theme":
-    - /placeholder: Describe a theme, like “midnight blue with soft gold accents”
+    - /placeholder: Describe a color palette…
     - text: make it neon
+  - button "Attach image" [disabled]: Add reference
   - 'button "Choose theme model: Claude Code, Sonnet" [disabled]': Claude Code Sonnet
-  - text: Designing…
+  - text: Quality High
+  - button "Faster, set quality to Low" [disabled]: Faster
+  - slider "Quality" [disabled]: "2"
+  - button "More detail, set quality to Max" [disabled]: More detail
   - button "Surprise me" [disabled]
   - button "Stop creating theme"
+  - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.
+  - switch "Extended theme"
+  - text: Colors only

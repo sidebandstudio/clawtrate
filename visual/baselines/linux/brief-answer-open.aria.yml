@@ -1,0 +1,17 @@
+- region "Needs you":
+  - heading "Needs you 2" [level=3]
+  - paragraph: Otto asks whether to keep two copies of last night's backup or one.
+  - button "Answer" [expanded]
+  - button "1 source"
+  - 'region "Otto asks: Keep two copies of last night''s backup, or one?"':
+    - heading "Keep two copies of last night's backup, or one?" [level=2]
+    - radiogroup "Keep two copies of last night's backup, or one?":
+      - listitem:
+        - radio "Two copies"
+      - listitem:
+        - radio "One copy"
+    - textbox "Type your own answer"
+    - button "Send this answer" [disabled]
+  - paragraph: The DNS blocklist update failed twice and still shows failed.
+  - button "Open task"
+  - button "1 source"

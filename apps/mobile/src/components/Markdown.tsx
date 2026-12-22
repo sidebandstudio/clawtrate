@@ -8,23 +8,35 @@
 
 import * as Clipboard from "expo-clipboard";
 import {
+  type ComponentRef,
   createContext,
   Fragment,
   useContext,
   useEffect,
   useMemo,
-  useState,
+  useRef,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
 import {
   ActionSheetIOS,
-  Animated,
   Linking,
+  Pressable,
+  type ViewStyle,
   ScrollView,
+  Text,
   useWindowDimensions,
   View,
 } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from "react-native-reanimated";
 import {
   besideShown,
   carriesCredential,
@@ -32,20 +44,81 @@ import {
   inlineText,
   LINK_WORDS,
   parseMarkdown,
+  spokenText,
   type Block,
   type Inline,
 } from "../markdown.ts";
 import { FileLinksContext } from "../file-links.ts";
+import { useHeldPress, useHeldText } from "../screens/ReplyThread.tsx";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
-import { HeldContent, useHeldText } from "./MessageActions.tsx";
 import { useInFront, useReduceMotion } from "./motion.ts";
 import { ThreadLine } from "./ThreadLink.tsx";
 import { Txt } from "./ui.tsx";
 
 /**
- * Leave the app for a link, at once: where it goes is beside its text, and opening a page
- * changes nothing of the person's. Never to an address that carries a credential learned since
+ * The content of a sideways scroller in a bot's bubble that can be held (a table, a code block):
+ * it takes the hold itself. React Native's iOS scroll view doesn't scroll while a view above it
+ * holds the touch (`_shouldDisableScrollInteraction`), so the touch is held below the scroller: a
+ * sideways drag scrolls it and cancels the hold, and a hold there opens the menu. Elsewhere it is
+ * a plain view.
+ */
+export function HeldContent({ style, children }: { style?: ViewStyle; children: ReactNode }) {
+  const press = useHeldPress();
+  return press ? (
+    <Pressable accessible={false} {...press} style={style}>
+      {children}
+    </Pressable>
+  ) : (
+    <View style={style}>{children}</View>
+  );
+}
+
+/**
+ * A table or code block's sideways scroller. iOS hides the scroll indicator at rest, so the first
+ * time the content is wider than its box the indicator flashes, as the system does when a scroll
+ * view appears; without it a wide table looks cut off at the bubble's edge (#3091).
+ */
+function SidewaysScroll({
+  style,
+  testID,
+  children,
+}: {
+  style?: ViewStyle;
+  testID?: string;
+  children: ReactNode;
+}) {
+  const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
+  const size = useRef({ box: 0, content: 0, flashed: false });
+  const flashIfWider = () => {
+    const { box, content, flashed } = size.current;
+    if (flashed || box === 0 || content <= box) return;
+    size.current.flashed = true;
+    scroller.current?.flashScrollIndicators();
+  };
+  return (
+    <ScrollView
+      ref={scroller}
+      horizontal
+      testID={testID}
+      style={style}
+      onLayout={(event) => {
+        size.current.box = event.nativeEvent.layout.width;
+        flashIfWider();
+      }}
+      onContentSizeChange={(width) => {
+        size.current.content = width;
+        flashIfWider();
+      }}
+    >
+      {children}
+    </ScrollView>
+  );
+}
+
+/**
+ * Leave the app for a link, at once: a link to this iPhone, the person's network or a look-alike
+ * says so beside its text, and opening a page changes nothing of the person's. Never to an address that carries a credential learned since
  * the link was drawn.
  */
 function openLink(url: string, redact: (text: string) => string) {
@@ -96,6 +169,9 @@ function FileLink({ url, nodes }: { url: string; nodes: Inline[] }) {
 
 const noSubscribe = () => () => {};
 
+/** The passage a sent quote jumped to: the accent line at 34 %, as on the desktop. */
+const quoted = (c: { "accent-line": string }) => `${c["accent-line"]}57`;
+
 function Inlines({ nodes }: { nodes: Inline[] }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
@@ -111,7 +187,14 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
       {nodes.map((node, index) => {
         switch (node.t) {
           case "text":
-            return <Fragment key={index}>{node.text}</Fragment>;
+            return node.mark ? (
+              // A bare Text keeps the weight and slant of the inline it sits in.
+              <Text key={index} style={{ backgroundColor: quoted(c) }}>
+                {node.text}
+              </Text>
+            ) : (
+              <Fragment key={index}>{node.text}</Fragment>
+            );
           case "break":
             return <Fragment key={index}>{"\n"}</Fragment>;
           case "thread":
@@ -145,7 +228,10 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
               <Txt
                 key={index}
                 size={TOUCH.bodyText * 0.88}
-                style={{ fontFamily: FONTS.mono, backgroundColor: c["bg-code"] }}
+                style={{
+                  fontFamily: FONTS.mono,
+                  backgroundColor: node.mark ? quoted(c) : c["bg-code"],
+                }}
               >
                 {node.text}
               </Txt>
@@ -199,35 +285,31 @@ function StreamingCaret({ onScreen }: { onScreen: boolean }) {
   const { fontScale } = useWindowDimensions();
   const front = useInFront(onScreen);
   const reduce = useReduceMotion(front);
-  const [opacity] = useState(() => new Animated.Value(1));
+  const opacity = useSharedValue(1);
   useEffect(() => {
     if (reduce || !front) return;
-    const fade = (toValue: number) =>
-      Animated.timing(opacity, {
-        toValue,
-        duration: 600,
-        useNativeDriver: true,
-        isInteraction: false,
-      });
-    const loop = Animated.loop(Animated.sequence([fade(0.35), fade(1)]));
-    loop.start();
+    const fade = { duration: 600, easing: Easing.inOut(Easing.ease) };
+    opacity.set(withRepeat(withSequence(withTiming(0.35, fade), withTiming(1, fade)), -1));
     return () => {
-      loop.stop();
-      opacity.setValue(1);
+      cancelAnimation(opacity);
+      opacity.set(1);
     };
   }, [front, reduce, opacity]);
+  const faded = useAnimatedStyle(() => ({ opacity: opacity.get() }));
   return (
     <Animated.View
       testID="streaming-caret"
       accessible={false}
-      style={{
-        width: 2,
-        height: TOUCH.bodyText * fontScale,
-        marginLeft: 2,
-        borderRadius: 1,
-        backgroundColor: c["accent-line"],
-        opacity,
-      }}
+      style={[
+        {
+          width: 2,
+          height: TOUCH.bodyText * fontScale,
+          marginLeft: 2,
+          borderRadius: 1,
+          backgroundColor: c["accent-line"],
+        },
+        faded,
+      ]}
     />
   );
 }
@@ -237,6 +319,11 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
   const held = useHeldText();
   const preview = useContext(FilePreview);
   const { redact } = useRuntime();
+  // The text's label names each link's host, which the screen doesn't show (`spokenText`).
+  const spoken = (nodes: Inline[]) => {
+    const label = preview ? null : spokenText(nodes, redact);
+    return label === null ? {} : { accessibilityLabel: label };
+  };
   return (
     <View style={{ gap: S["space-2"] }}>
       {blocks.map((block, index) => {
@@ -256,6 +343,7 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
                   <Txt
                     size={TOUCH.bodyText}
                     {...(block.t === "h" ? { weight: "strong", accessibilityRole: "header" } : {})}
+                    {...spoken(nodes)}
                     {...held}
                     {...(tail ? busy : {})}
                   >
@@ -282,9 +370,8 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
             );
           case "code":
             return (
-              <ScrollView
+              <SidewaysScroll
                 key={index}
-                horizontal
                 style={{ flexGrow: 0, backgroundColor: c.bg, borderRadius: S["radius-sm"] }}
               >
                 <HeldContent style={{ padding: S["space-3"] }}>
@@ -299,7 +386,7 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
                     {tail}
                   </Txt>
                 </HeldContent>
-              </ScrollView>
+              </SidewaysScroll>
             );
           case "quote":
             return (
@@ -321,7 +408,7 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
             return (
               // A horizontal scroller keeps the base style's flexGrow, which lets it grow
               // down the bubble; it is as tall as its rows.
-              <ScrollView key={index} horizontal testID="md-table" style={{ flexGrow: 0 }}>
+              <SidewaysScroll key={index} testID="md-table" style={{ flexGrow: 0 }}>
                 <HeldContent>
                   {[block.header, ...block.rows].map((row, r) => (
                     <View
@@ -349,6 +436,7 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
                               <Txt
                                 size={S["text-base"]}
                                 weight={r === 0 ? "medium" : "regular"}
+                                {...spoken(nodes)}
                                 {...held}
                               >
                                 <Inlines nodes={nodes} />
@@ -360,7 +448,7 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
                     </View>
                   ))}
                 </HeldContent>
-              </ScrollView>
+              </SidewaysScroll>
             );
           }
         }
@@ -379,13 +467,20 @@ export function Markdown({
   filePreview = false,
   streaming = false,
   onScreen = false,
+  mark = null,
 }: {
   text: string;
   filePreview?: boolean;
   streaming?: boolean;
   onScreen?: boolean;
+  /** Where in `text` a sent quote's passage is, highlighted (`passageRange`). */
+  mark?: { start: number; end: number } | null;
 }) {
-  const blocks = useMemo(() => parseMarkdown(text), [text]);
+  const blocks = useMemo(
+    () => parseMarkdown(text, mark),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- by its place, not its object
+    [text, mark?.start, mark?.end],
+  );
   return (
     <FilePreview.Provider value={filePreview}>
       <Blocks blocks={blocks} caret={streaming && <StreamingCaret onScreen={onScreen} />} />

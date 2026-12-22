@@ -211,7 +211,7 @@ export function botCopyCommands(params: BotCopyParams) {
     }
     if (command.type === "duplicateBot") {
       const state = get();
-      if (!state.connection.canAdmin)
+      if (!state.connection.canManage)
         return Promise.resolve({
           kind: "not-sent",
           message: "Duplicating a bot needs admin access.",
@@ -304,7 +304,7 @@ export function botCopyCommands(params: BotCopyParams) {
       });
     if (command.type === "importBot") {
       const state = get();
-      if (!state.connection.canAdmin)
+      if (!state.connection.canManage)
         return Promise.resolve({ kind: "not-sent", message: "Adding a bot needs admin access." });
       const from = source(state, "pip");
       const id = idOf(command.name);

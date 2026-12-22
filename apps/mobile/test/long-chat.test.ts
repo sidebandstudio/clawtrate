@@ -15,8 +15,11 @@ import {
   type TranscriptBlock,
   type TranscriptItem,
 } from "@clawtrate/core";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connected, plainClient } from "./fixtures/plain-state.ts";
 import { run, said, stepText, toolStep, transcript } from "./fixtures/run-model.ts";
@@ -97,7 +100,16 @@ vi.mock("expo-clipboard", () => ({
     return true;
   },
 }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
@@ -176,15 +188,10 @@ vi.mock("../src/components/MessagedCard.tsx", async (load) => {
   };
 });
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 /** Which of `refs` still point to something once nothing else holds what they point to. */
 async function kept(refs: WeakRef<object>[]): Promise<number> {
-  // Node's own, read as the test runs: React Native's types are this file's (tsconfig.render.json).
-  const v8 = await vi.importActual<{ setFlagsFromString: (flags: string) => void }>("node:v8");
-  const vm = await vi.importActual<{ runInNewContext: (code: string) => unknown }>("node:vm");
-  v8.setFlagsFromString("--expose-gc");
-  const gc = vm.runInNewContext("gc") as () => void;
+  setFlagsFromString("--expose-gc");
+  const gc = runInNewContext("gc") as () => void;
   for (let tries = 0; tries < 10 && refs.some((ref) => ref.deref() !== undefined); tries += 1) {
     // A WeakRef holds its target until the job that read it ends.
     await new Promise<void>((done) => setTimeout(() => done(), 0));
@@ -504,7 +511,7 @@ describe("a bot conversation's bounds on iPhone", () => {
         bot: LONG_BOT,
         state: (state) => ({
           ...state,
-          connection: { ...state.connection, engine: true, scopes: ["read"], canWrite: false },
+          connection: { ...state.connection, engine: true, scopes: ["read"], canOperate: false },
         }),
       },
       true,
@@ -528,14 +535,20 @@ describe("a bot conversation's bounds on iPhone", () => {
 
 /** A press, with the event React Native hands it. */
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
+/** The context menu the last hold opened: a message's (#3417), not a card's sheet. */
+let held: HeldMenuShown | undefined;
 /** Touch and hold, the conversation still under the finger. */
-const hold = (node: ReactTestInstance) =>
-  act(async () => {
-    node.props.onPressIn({ nativeEvent: {} });
-    node.props.onLongPress({ nativeEvent: {} });
-  });
-/** Choose in the last sheet by the words on its button. */
+async function hold(node: ReactTestInstance) {
+  held = typeof node.props.onLongPress === "function" ? undefined : heldMenu(node);
+  if (!held)
+    await act(async () => {
+      node.props.onPressIn({ nativeEvent: {} });
+      node.props.onLongPress({ nativeEvent: {} });
+    });
+}
+/** Choose in the last menu, or sheet, by its words. */
 async function choose(label: string) {
+  if (held) return held.choose(label);
   const last = native.sheets.at(-1)!;
   const index = last.options.options.indexOf(label);
   expect(index, label).toBeGreaterThanOrEqual(0);
@@ -947,6 +960,7 @@ describe("#55: a long chat while a reply streams", () => {
     // Its address held open in its sheet, and the link as the reader last saw it.
     await act(async () => link!.props.onLongPress({ nativeEvent: {} }));
     expect(native.sheets).toHaveLength(1);
+    held = undefined;
 
     // The device learns it: the bot's words don't carry it as written, so they don't change.
     secrets.learn("connection", JSON.stringify({ token: TOKEN }));
@@ -966,7 +980,7 @@ describe("#55: a long chat while a reply streams", () => {
     client.stop();
   });
 
-  it("a sheet opened on a kept message acts on it as it is when chosen: its time corrected, a reaction taken and a credential learned since", async () => {
+  it("#3417: a menu opened on a kept message acts on it as it is when chosen: a reaction taken and a credential learned since", async () => {
     const { fix, shape } = shaping();
     fix.reactions = {};
     const { client, renderer, secrets, stream, redraw } = await opened(HISTORY, { state: shape });
@@ -976,24 +990,23 @@ describe("#55: a long chat while a reply streams", () => {
     const theirs = () =>
       all(renderer, "turn-bot").find((node) => textOf(node).startsWith("The library"))!;
     await hold(theirs());
-    const before = native.sheets.at(-1)!.options.title;
-    await choose("Cancel");
+    const before = held!.menu.title;
 
-    // History corrects when it was written; the message itself is drawn as it was.
+    // History corrects when it was written; the message itself, and the menu's title with it,
+    // are drawn as they were until the row is drawn again.
     fix.at.set("a2", AT + 3_600_000);
     native.drew = [];
     await redraw({ state: shape });
     expect(native.drew).not.toContain("message a2");
     await hold(theirs());
-    expect(native.sheets.at(-1)!.options.title).not.toBe(before);
-    await choose("Cancel");
+    expect(held!.menu.title).toBe(before);
 
     // React, and the gateway takes your 👍 from elsewhere while its choices are open.
     await hold(yours());
     await choose("React");
     fix.reactions = { u1: [{ emoji: "👍", count: 1, mine: true }] };
     await redraw({ state: shape });
-    await choose(native.sheets.at(-1)!.options.options.find((label) => label.startsWith("👍"))!);
+    await choose(held!.all.find((label) => label.startsWith("👍"))!);
     expect(native.sent).toContainEqual(
       expect.objectContaining({ type: "setReaction", messageId: "u1", emoji: "👍", remove: true }),
     );

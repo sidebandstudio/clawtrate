@@ -8,7 +8,7 @@ import { agentCommands, isCommandName, type AgentCommand } from "@clawtrate/agen
 import type { Decider, Payload, Projector, Reader, StateView } from "../types.ts";
 
 /** What the list was reported under: the bot's agent and subscription. */
-const underOf = (agent: string, subscription: string): string =>
+export const underOf = (agent: string, subscription: string): string =>
   JSON.stringify([agent, subscription]);
 
 /**
@@ -34,6 +34,21 @@ export const BOT_COMMANDS_DECIDERS: Record<string, Decider> = {
     if (payload === undefined) return { events: [], effects: [] };
     return { events: [{ kind: "bot.commands.seen", payload }], effects: [] };
   },
+  /**
+   * The engine's, once a person removed one of the bot's own skills from its settings: neither
+   * program loads it now, so the kept list drops it until a session reports again.
+   */
+  "bot.skill.removed"(state, command) {
+    const { botId, name } = command.payload;
+    if (typeof botId !== "string" || typeof name !== "string" || state.bot(botId) === undefined) {
+      return { events: [], effects: [] };
+    }
+    const touched = state.madeDepth(botId) > 0 ? [{ kind: "bot.touched", payload: { botId } }] : [];
+    return {
+      events: [{ kind: "bot.skill.archived", payload: { botId, name } }, ...touched],
+      effects: [],
+    };
+  },
 };
 
 export const BOT_COMMANDS_PROJECTORS: Record<string, Projector> = {
@@ -44,6 +59,17 @@ export const BOT_COMMANDS_PROJECTORS: Record<string, Projector> = {
       `UPDATE bots SET commands_rev = commands_rev + (COALESCE(commands_json, '[]') IS NOT ?),
          commands_json = ?, commands_at = ?, commands_under = ? WHERE id = ?`,
     ).run(stored, stored, event.occurredAt, String(event.payload.under), id);
+  },
+  "bot.skill.archived"(db, event) {
+    const id = String(event.payload.botId);
+    const row = db.prepare("SELECT commands_json FROM bots WHERE id = ?").get(id);
+    if (row?.commands_json == null) return;
+    const kept = JSON.parse(String(row.commands_json)) as AgentCommand[];
+    const left = kept.filter((each) => each.kind !== "skill" || each.name !== event.payload.name);
+    if (left.length === kept.length) return;
+    db.prepare(
+      "UPDATE bots SET commands_rev = commands_rev + 1, commands_json = ? WHERE id = ?",
+    ).run(JSON.stringify(left), id);
   },
 };
 
@@ -82,7 +108,11 @@ export const BOT_COMMANDS_READERS: Record<string, Reader> = {
  * Whether `text` runs one of the listed entries: it starts with a "/" and a listed name, followed
  * by nothing or a space. Such a message goes to the agent as the person wrote it.
  */
-export function runsCommand(text: string, commands: readonly AgentCommand[]): boolean {
+export function runsCommand(state: StateView, botId: string, text: string): boolean {
   const name = /^\/(\S+)(?:\s|$)/u.exec(text)?.[1];
-  return isCommandName(name) && commands.some((entry) => entry.name === name);
+  if (!isCommandName(name)) return false;
+  const commands = state.keptCommands(botId)?.commands;
+  return (
+    !!commands && (JSON.parse(commands) as AgentCommand[]).some((entry) => entry.name === name)
+  );
 }

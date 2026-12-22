@@ -6,6 +6,7 @@ import {
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import type { SetupAsk } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { botListStamp } from "../../../packages/ui/src/stamp.ts";
 import type { Runtime } from "./runtime.ts";
@@ -111,6 +112,8 @@ export function createSetupAsks(
           const sending: Pending = { ...ask, key, sessionId, state: "sending" };
           pending.set(task.botId, sending);
           changed();
+          const pressed = ask.firstMessage || ask.state === "unasked";
+          if (pressed) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
           let messageId = id;
           let unanswered = false;
           try {
@@ -129,6 +132,10 @@ export function createSetupAsks(
             // A refusal leaves the same ask available for a press. One that went and whose answer
             // was lost is in the chat or on its way there, as the composer's: never offered again.
             unanswered = unansweredSend(error);
+            if (pressed && !unanswered && pending.get(task.botId) === sending)
+              void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
+                () => {},
+              );
           } finally {
             if (pending.get(task.botId) === sending) {
               // Only a queued message belongs to the conversation where it was sent.

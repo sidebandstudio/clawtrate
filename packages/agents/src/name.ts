@@ -16,6 +16,8 @@ export interface ProgramCall {
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
   readonly stdin: string;
+  /** For a streamed question, pass chunks on instead of collecting stdout. */
+  readonly onStdout?: (chunk: string) => void;
   /** The arguments are already quoted for `cmd.exe`. */
   readonly windowsVerbatimArguments?: true;
 }
@@ -24,6 +26,8 @@ export interface ProgramCall {
 export interface ProgramResult {
   readonly code: number | null;
   readonly stdout: string;
+  /** Only when the reader discarded output, never just because it filled the buffer. */
+  readonly stdoutCut?: true;
   readonly stderr?: string;
 }
 
@@ -64,14 +68,20 @@ export const programStarter =
       stdio: ["pipe", "pipe", "pipe"],
       ...(call.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
+    let stopped = false;
     let stdout = "";
+    let stdoutCut = false;
     let stderr = "";
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
+      if (stopped) return;
+      if (call.onStdout) return call.onStdout(chunk);
       if (stdout.length < MAX_OUTPUT_CHARS) stdout += chunk;
+      else stdoutCut = true;
     });
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => {
+      if (stopped) return;
       if (stderr.length < MAX_OUTPUT_CHARS) stderr += chunk;
     });
     // A write after the program ended fails here instead of throwing.
@@ -79,11 +89,16 @@ export const programStarter =
     child.stdin.end(call.stdin);
     const ended = new Promise<ProgramResult>((resolve, reject) => {
       child.on("error", reject);
-      child.on("close", (code) => resolve({ code, stdout, stderr }));
+      child.on("close", (code) =>
+        resolve({ code, stdout, stderr, ...(stdoutCut ? { stdoutCut: true } : {}) }),
+      );
     });
     return {
       ended,
-      stop: () => stopThenKill(child),
+      stop() {
+        stopped = true;
+        stopThenKill(child);
+      },
     };
   };
 
@@ -196,6 +211,7 @@ export async function runProgram(
   call: ProgramCall,
   program: string,
   signal: AbortSignal,
+  onStart?: () => void,
 ): Promise<ProgramResult> {
   if (signal.aborted) throw new Cut();
   let started: StartedProgram;
@@ -211,6 +227,8 @@ export async function runProgram(
     signal.addEventListener("abort", stop, { once: true });
   });
   try {
+    onStart?.();
+    if (signal.aborted) stop();
     const ended = await Promise.race([started.ended.catch(() => "failed" as const), cut]);
     if (ended === "cut") throw new Cut();
     if (ended === "failed") throw new Error(`${program} could not be started`);

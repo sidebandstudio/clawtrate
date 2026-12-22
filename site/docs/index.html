@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Clawtrate Docs · Codex, Claude Code, Bots &amp; Routines on Mac</title>
+    <title>Clawtrate Docs · Providers, bots and routines on Mac</title>
     <meta
       name="description"
-      content="Set up Codex and Claude Code, import bots from OpenClaw or Hermes and give them work on your Mac."
+      content="Set up Claude Code, Codex, OpenCode or Kiro. Bring over bots from OpenClaw or Hermes and give them work on your Mac."
     />
     <link rel="canonical" href="https://clawtrate.dev/docs/" />
     <meta name="color-scheme" content="dark light" />
@@ -15,13 +15,10 @@
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Clawtrate" />
     <meta property="og:url" content="https://clawtrate.dev/docs/" />
-    <meta
-      property="og:title"
-      content="Clawtrate Docs · Codex, Claude Code, Bots &amp; Routines on Mac"
-    />
+    <meta property="og:title" content="Clawtrate Docs · Providers, bots and routines on Mac" />
     <meta
       property="og:description"
-      content="Set up Codex and Claude Code, import bots from OpenClaw or Hermes and give them work on your Mac."
+      content="Set up Claude Code, Codex, OpenCode or Kiro. Bring over bots from OpenClaw or Hermes and give them work on your Mac."
     />
     <meta property="og:image" content="https://clawtrate.dev/social.png" />
     <meta property="og:image:type" content="image/png" />
@@ -29,21 +26,18 @@
     <meta property="og:image:height" content="630" />
     <meta
       property="og:image:alt"
-      content="The Clawtrate logo and name, the words Your OpenClaw agents, orchestrated, and a row of Claws along the bottom."
+      content="Clawtrate. Your agents, orchestrated. Three Claws at a laptop."
     />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta
-      name="twitter:title"
-      content="Clawtrate Docs · Codex, Claude Code, Bots &amp; Routines on Mac"
-    />
+    <meta name="twitter:title" content="Clawtrate Docs · Providers, bots and routines on Mac" />
     <meta
       name="twitter:description"
-      content="Set up Codex and Claude Code, import bots from OpenClaw or Hermes and give them work on your Mac."
+      content="Set up Claude Code, Codex, OpenCode or Kiro. Bring over bots from OpenClaw or Hermes and give them work on your Mac."
     />
     <meta name="twitter:image" content="https://clawtrate.dev/social.png" />
     <meta
       name="twitter:image:alt"
-      content="The Clawtrate logo and name, the words Your OpenClaw agents, orchestrated, and a row of Claws along the bottom."
+      content="Clawtrate. Your agents, orchestrated. Three Claws at a laptop."
     />
     <script type="application/ld+json">
       {
@@ -51,7 +45,7 @@
         "@type": "TechArticle",
         "headline": "Clawtrate Documentation",
         "url": "https://clawtrate.dev/docs/",
-        "description": "Set up Codex and Claude Code, import bots from OpenClaw or Hermes and give them work on your Mac.",
+        "description": "Set up Claude Code, Codex, OpenCode or Kiro. Bring over bots from OpenClaw or Hermes and give them work on your Mac.",
         "publisher": {
           "@type": "Organization",
           "name": "Clawtrate",
@@ -66,15 +60,11 @@
     </script>
     <link rel="icon" href="../favicon.png" sizes="32x32" />
     <link rel="apple-touch-icon" href="../apple-touch-icon.png" />
-    <link
-      rel="preload"
-      href="../fonts/figtree-latin-wght-normal.woff2"
-      as="font"
-      type="font/woff2"
-      crossorigin
-    />
+
+    <link rel="stylesheet" href="../public.css" />
     <link rel="stylesheet" href="../style.css" />
     <link rel="stylesheet" href="docs.css" />
+    <link rel="stylesheet" href="guide.css" />
     <script>
       // Dark unless this visitor chose light on the site.
       try {
@@ -94,43 +84,131 @@
     </svg>
     <a class="skip" href="#main">Skip to the content</a>
 
-    <header class="bar">
-      <div class="bar-inner">
-        <a class="brand" href="../" aria-label="Clawtrate, home">
-          <img src="../logo.webp" width="32" height="32" alt="" />
-          <span>Clawtrate</span>
-        </a>
-        <nav aria-label="Site">
-          <a href="../">Overview</a>
-          <a href="../#cloud">Cloud</a>
-          <a href="../#enterprise">Enterprise</a>
-          <a href="../#pricing">Pricing</a>
-          <a href="../use-cases/">Use cases</a>
-          <a href="./" aria-current="page">Docs</a>
-          <a href="https://github.com/sidebandstudio/clawtrate">GitHub</a>
+    <header class="mast">
+      <div class="wrap mastin">
+        <a class="lockup" href="../" aria-label="Clawtrate home"
+          ><img
+            class="symbol"
+            src="../logo.webp"
+            alt=""
+            width="36"
+            height="36"
+            fetchpriority="high"
+          /><span>Clawtrate</span></a
+        >
+        <nav id="links" aria-label="Main">
+          <a href="../integrations/">Integrations</a><a href="../use-cases/">Use cases</a
+          ><a href="../pricing/">Pricing</a><a href="../docs/" aria-current="page">Docs</a
+          ><a class="mobile-get" href="../download/mac/">Download for Mac</a>
+          <a class="mobile-get" href="https://testflight.apple.com/join/eHGeScRV"
+            >iPhone on TestFlight</a
+          >
         </nav>
-        <div class="bar-end">
-          <button class="theme bar-find" type="button" aria-label="Search" data-find-open>
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <circle cx="7" cy="7" r="4.5" />
-              <path d="m10.4 10.4 3.1 3.1" />
-            </svg>
-          </button>
-          <button class="theme" type="button" aria-label="Switch to light" data-theme-toggle>
-            <svg class="i-sun" viewBox="0 0 16 16" aria-hidden="true">
-              <circle cx="8" cy="8" r="2.75" />
+        <div class="nav-actions">
+          <a class="gitlink" href="https://github.com/sidebandstudio/clawtrate"
+            ><svg class="ico i-github" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
               <path
-                d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M3.6 12.4l1.05-1.05M11.35 4.65l1.05-1.05"
-              />
-            </svg>
-            <svg class="i-moon" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M13.25 9.6A5.5 5.5 0 0 1 6.4 2.75a5.5 5.5 0 1 0 6.85 6.85Z" />
+                d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
+              /></svg
+            ><span class="git-label">GitHub</span
+            ><span class="star-figure"
+              ><svg class="ico i-star" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+                <g
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  fill="none"
+                >
+                  <path
+                    d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z"
+                  />
+                </g></svg
+              ><span data-gh-count>39</span></span
+            ><span class="screenreader"> stars on GitHub</span></a
+          ><button class="circle search-doc" aria-label="Search docs" data-find-open>
+            <svg class="ico i-search" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <path d="m21 21-4.34-4.34" />
+                <circle cx="11" cy="11" r="8" />
+              </g>
             </svg>
           </button>
-          <a class="btn btn-small" href="../download/mac/">Download</a>
+          <button type="button" class="circle theme-switch" aria-label="Switch to light" data-mode>
+            <svg class="ico i-sun" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2" />
+                <path d="M12 20v2" />
+                <path d="m4.93 4.93 1.41 1.41" />
+                <path d="m17.66 17.66 1.41 1.41" />
+                <path d="M2 12h2" />
+                <path d="M20 12h2" />
+                <path d="m6.34 17.66-1.41 1.41" />
+                <path d="m19.07 4.93-1.41 1.41" />
+              </g></svg
+            ><svg class="ico i-moon" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <path
+                  d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"
+                />
+              </g>
+            </svg>
+          </button>
+          <a href="../download/mac/" class="pill navget">Download</a>
+          <button
+            type="button"
+            class="circle navtoggle"
+            aria-expanded="false"
+            aria-controls="links"
+            aria-label="Menu"
+            data-nav
+          >
+            <svg class="ico i-menu" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <path d="M4 5h16" />
+                <path d="M4 12h16" />
+                <path d="M4 19h16" />
+              </g></svg
+            ><svg class="ico i-x" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </g>
+            </svg>
+          </button>
         </div>
       </div>
-      <!-- On a narrow window: the place being read, and the button that opens the chapters. -->
       <div class="here">
         <button
           class="here-open"
@@ -160,16 +238,18 @@
         <ol class="rail-list">
           <li class="rail-bot" data-chapter="local-engine">
             <a class="rail-row" href="#local-engine"
-              ><img src="../logo.webp" width="36" height="36" alt="" />Mac beta</a
+              ><img src="../logo.webp" width="36" height="36" alt="" />Get started</a
             >
             <div class="rail-fold">
               <ol class="rail-tasks">
                 <li><a href="#start-local">Start on a Mac</a></li>
                 <li><a href="#make-a-bot">Make your first bot</a></li>
+                <li><a href="#import-bot-file">Import a bot file</a></li>
                 <li><a href="#import-bots">Import from OpenClaw or Hermes</a></li>
                 <li><a href="#agent-tools">Agent tools and T3 Code</a></li>
                 <li><a href="#daily-work">Tasks, files and routines</a></li>
                 <li><a href="#other-machines">Use another machine</a></li>
+                <li><a href="#iphone-beta">Connect an iPhone</a></li>
                 <li><a href="#update-mac">Update Clawtrate</a></li>
               </ol>
             </div>
@@ -919,7 +999,7 @@
               <ol class="rail-tasks">
                 <li><a href="#the-main-window">The main window</a></li>
                 <li><a href="#start-and-manage-tasks">Start and manage tasks</a></li>
-                <li><a href="#send-steer-queue-and-stop">Send, steer, queue and stop</a></li>
+                <li><a href="#send-steer-queue-and-stop">Send during a reply, and stop</a></li>
                 <li><a href="#action-cards-and-activity">Action cards and activity</a></li>
                 <li><a href="#approvals-and-questions">Approvals and questions</a></li>
                 <li><a href="#bot-to-bot-and-t3-code-cards">Bot-to-bot and T3 Code cards</a></li>
@@ -2002,15 +2082,98 @@
         <header class="lead">
           <h1>Clawtrate docs</h1>
           <p class="lead-say">
-            Run your first bot, move existing work over and connect your tools.
+            Set up your Mac, give a bot its first job or bring your existing bots over.
           </p>
+          <nav class="quick" aria-label="Popular guides">
+            <a href="#start-local"
+              ><svg class="ico i-laptop" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+                <g
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  fill="none"
+                >
+                  <path
+                    d="M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2z"
+                  />
+                  <path d="M20.054 15.987H3.946" />
+                </g></svg
+              >Mac setup</a
+            ><a href="#import-bots"
+              ><svg
+                class="ico i-folder-input"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                fill="currentColor"
+              >
+                <g
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  fill="none"
+                >
+                  <path d="M2 13h8" />
+                  <path
+                    d="M2 9V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-1"
+                  />
+                  <path d="m7 16 3-3-3-3" />
+                </g></svg
+              >Import bots</a
+            ><a href="#daily-work"
+              ><svg
+                class="ico i-calendar-days"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                fill="currentColor"
+              >
+                <g
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  fill="none"
+                >
+                  <path d="M8 2v3" />
+                  <path d="M16 2v3" />
+                  <rect x="3" y="3" width="18" height="18" rx="2" />
+                  <path d="M3 9h18" />
+                  <path d="M8 13h.01" />
+                  <path d="M12 13h.01" />
+                  <path d="M16 13h.01" />
+                  <path d="M8 17h.01" />
+                  <path d="M12 17h.01" />
+                  <path d="M16 17h.01" />
+                </g></svg
+              >Routines</a
+            ><a href="#other-machines"
+              ><svg
+                class="ico i-terminal"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                fill="currentColor"
+              >
+                <g
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  fill="none"
+                >
+                  <path d="M12 19h8" />
+                  <path d="m4 17 6-6-6-6" />
+                </g></svg
+              >SSH</a
+            >
+          </nav>
         </header>
         <article id="local-engine" class="chapter" aria-labelledby="local-engine-title">
           <header class="chapter-head">
-            <h2 id="local-engine-title">Mac beta</h2>
+            <h2 id="local-engine-title">Get started</h2>
             <p class="chapter-say">
-              Clawtrate now runs its own engine on your computer. Choose Codex or Claude Code. You
-              don’t need an OpenClaw gateway.
+              Your bots run on a computer you choose. Start with Claude Code, Codex, OpenCode or
+              Kiro.
             </p>
           </header>
           <section class="sec" id="start-local" aria-labelledby="start-local-title">
@@ -2025,10 +2188,21 @@
               Clawtrate into Applications.
             </p>
             <p>
-              Open Clawtrate. Under <b>What your bots run on</b>, look for Codex or Claude Code. If
-              the program you want is missing, choose <b>Set up</b>. Sign in with that program when
-              prompted. Once it says <b>Ready</b>, you can use it for a bot.
+              Open Clawtrate. Under <b>What your bots run on</b>, choose the program you want to
+              use.
             </p>
+            <ul>
+              <li>
+                <b>Claude Code or Codex.</b> Choose <b>Set up</b> if the program is missing. Follow
+                the sign-in steps in Clawtrate.
+              </li>
+              <li>
+                <b>OpenCode or Kiro.</b> Run the install and sign-in commands shown in Clawtrate in
+                Terminal on that computer. For OpenCode, connect the provider you want to use.
+                Return to Clawtrate and choose <b>Check again</b>.
+              </li>
+            </ul>
+            <p>Once a program says <b>Ready</b>, you can use it for a bot.</p>
             <figure class="engine-shot">
               <img
                 class="screen-dark"
@@ -2049,7 +2223,7 @@
             <p>
               The agent program uses its own settings and sign-in. The engine keeps your bots, tasks
               and messages on the computer running it. The agent still sends requests to its
-              provider.
+              provider. <a href="../privacy/">See where your work goes</a>.
             </p>
           </section>
           <section class="sec" id="make-a-bot" aria-labelledby="make-a-bot-title">
@@ -2062,14 +2236,57 @@
               >
             </h3>
             <p>
-              Choose <b>Make a new bot</b>. Name it, choose an account and create the bot. For
-              example, give a bot the job of reading release notes. Send it the notes and ask which
-              changes matter to your team.
+              Choose <b>Make a new bot</b> and give it a name. Open the <b>Write my own</b> menu
+              beside <b>What is it for?</b> Choose a job to try. Pick <b>Inbox triage</b>,
+              <b>Meeting prep</b>, <b>Research</b> or <b>Daily brief</b>.
             </p>
             <p>
-              Press <kbd>⌘</kbd> <kbd>N</kbd> for another bot. Give this one a different job and
-              choose the same account or another one. To work together, ask the first bot to message
-              the second with a specific task.
+              Edit the suggested job to fit your work. Switch between jobs to compare them.
+              Clawtrate keeps your edits to each one while you choose. Select <b>Write my own</b>
+              to return to your own words. You can leave the job blank for your first bot.
+            </p>
+            <p>
+              Choose a subscription. You can also type a <b>First request</b> for the bot to start
+              on, or choose <b>Fill in an example</b> and edit it. <b>Create and ask</b> makes the
+              bot and sends that request once. <b>Create bot</b> makes the bot and opens its chat
+              with anything you typed waiting in the message box, unsent. The bot gets only the job
+              you selected. Choosing a job doesn’t connect your email or calendar, and doesn’t
+              schedule a routine.
+            </p>
+            <p>
+              Try a <a href="../#jobs">sample prompt</a>. For <b>Meeting prep</b>, paste a meeting
+              invitation and your notes into the chat and ask for a 15-minute agenda.
+            </p>
+            <p>
+              Press <kbd>⌘</kbd> <kbd>N</kbd> for another bot. This time a job is required. You can
+              keep the suggested name or type your own. Choose <b>Next</b>, pick a subscription and
+              choose <b>Create</b>, or type a <b>First request</b> and choose
+              <b>Create and ask</b> to send it to the new bot once. To have the bots work together,
+              ask the first bot to message the second with a specific task.
+            </p>
+          </section>
+          <section class="sec" id="import-bot-file" aria-labelledby="import-bot-file-title">
+            <h3 id="import-bot-file-title">
+              Import a bot file<a
+                class="mark"
+                href="#import-bot-file"
+                aria-label="Link to Import a bot file"
+                >#</a
+              >
+            </h3>
+            <p>
+              Start with a <code>.clawtrate-bot.json</code> file. You can
+              <a href="../#jobs">download a starter bot</a> or use a file someone shared with you.
+            </p>
+            <p>
+              Open the machine menu at the bottom of the sidebar. Choose
+              <b>Import a bot file…</b> and select the file. Review the name, job and any
+              instructions. Click <b>Add Bot</b>
+              to create the bot. It uses your default subscription for new bots.
+            </p>
+            <p>
+              Each starter file contains only a name and a job. To try it, copy the sample prompt
+              next to its download button and send it to the bot.
             </p>
           </section>
           <section class="sec" id="import-bots" aria-labelledby="import-bots-title">
@@ -2120,8 +2337,8 @@
               >
             </h3>
             <p>
-              Your bot can use the tools you’ve connected to Codex or Claude Code. To hand work to
-              T3 Code, configure its MCP server in the agent program and make sure the agent can see
+              Your bot can use the tools you’ve connected to its agent program. To hand work to T3
+              Code, configure its MCP server in the agent program and make sure the agent can see
               the thread tools. Start a new task and ask the bot to report which T3 Code tools are
               available.
             </p>
@@ -2146,6 +2363,61 @@
               refer to another task, drag it into the message or pick it with <b>@</b>.
             </p>
             <p>
+              While a bot replies, the mode word in the message box says what
+              <span class="keys"><kbd>↵</kbd></span> does. Click that word to see the send menu.
+            </p>
+            <div class="table">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Mode</th>
+                    <th scope="col">What happens</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><b>Now</b></td>
+                    <td>
+                      <b>Tell it now</b> gives your message to the reply in progress. Your message
+                      reads <b>Telling it now…</b> until the agent has it. In this mode,
+                      <span class="keys"><kbd>⌥</kbd><kbd>↵</kbd></span> works like
+                      <span class="keys"><kbd>↵</kbd></span
+                      >.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><b>After</b></td>
+                    <td>
+                      When the agent can't take a message mid-reply,
+                      <span class="keys"><kbd>↵</kbd></span> and
+                      <span class="keys"><kbd>⌥</kbd><kbd>↵</kbd></span> both mean
+                      <b>Send when it's done</b>. Your message waits above the message box as
+                      <b>Sends when it's done</b>, with <b>Edit</b>, <b>Tell it now</b> and
+                      <b>Cancel</b>. You can't edit a message that replies to another message.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><b>Wait</b></td>
+                    <td>
+                      Your message waits behind the question. Answer it on the card. You can edit or
+                      cancel a waiting message. If you stop the run, the waiting message is still
+                      sent.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><b>Answer</b></td>
+                    <td>
+                      Your words answer the open question. To send a separate message instead, click
+                      <b>Answer</b> and choose <b>Send when it's done</b>, if it's offered. Press
+                      <span class="keys"><kbd>↵</kbd></span
+                      >. Only that message waits for the next turn. The question stays open, and the
+                      button goes back to <b>Send answer</b>.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p>
               For a recurring task, open <b>Routines</b>, choose <b>New routine</b>, pick a bot and
               set the instruction and schedule. The computer running it needs to be available. Open
               a past run to read its result.
@@ -2161,10 +2433,44 @@
               >
             </h3>
             <p>
-              Add a machine you can reach over SSH. Check the computer and account in the setup
-              screen, then follow the steps to start the engine there. Set up Codex or Claude Code
-              on that machine. A bot there uses that machine’s programs, files and sign-in.
+              Open <b>Settings</b> → <b>Computers</b> → <b>Add a computer</b>. Enter the name you
+              use with ssh, or choose <b>Have a setup code?</b> if that computer made one. Check the
+              computer and account in the setup screen, then follow the steps to start the engine
+              there. Set up the agent program on that machine. A bot there uses that machine’s
+              programs, files and sign-in.
             </p>
+            <p>
+              Every computer you add stays connected. The sidebar lists the bots from all of them,
+              and each bot’s row names its computer. A computer that is offline stays in the list
+              with <b>Retry</b>. When you make a bot with more than one computer, choose where it
+              lives under <b>Machine</b> on the <b>Runs on</b> step.
+            </p>
+          </section>
+          <section class="sec" id="iphone-beta" aria-labelledby="iphone-beta-title">
+            <h3 id="iphone-beta-title">
+              Connect an iPhone<a
+                class="mark"
+                href="#iphone-beta"
+                aria-label="Link to Connect an iPhone"
+                >#</a
+              >
+            </h3>
+            <ol>
+              <li>
+                On your iPhone, open
+                <a href="https://testflight.apple.com/join/eHGeScRV">Clawtrate on TestFlight</a>.
+                Install Apple’s TestFlight app if asked, then accept the invitation and tap
+                <b>Install</b>.
+              </li>
+              <li>
+                On your Mac, open <b>Settings</b> → <b>Computers</b> →
+                <b>Phones and other apps</b> and choose <b>Make a code</b>.
+              </li>
+              <li>
+                In Clawtrate on your iPhone, tap <b>Scan a setup code</b> and point the camera at
+                the setup code on your Mac.
+              </li>
+            </ol>
           </section>
           <section class="sec" id="update-mac" aria-labelledby="update-mac-title">
             <h3 id="update-mac-title">
@@ -2643,12 +2949,14 @@
               <b>Set up OpenClaw here</b> needs macOS 13.5 or later. On macOS 13.0 to 13.4, install
               OpenClaw separately or connect to another computer.
             </p>
-            <div class="note note-soon">
-              <p>
-                This beta publishes Mac builds only. Windows builds are not published yet, and the
-                iPhone app is still in development.
-              </p>
-            </div>
+            <p>For the current iPhone beta, see <a href="#iphone-beta">Connect an iPhone</a>.</p>
+            <!-- windows-installer -->
+            <p>
+              Get the early Windows beta for 64-bit Windows 10 and 11 on
+              <a href="../download/windows/">the Windows download page</a>. It isn't signed yet. The
+              page explains the warning Windows may show when you open the installer.
+            </p>
+            <!-- /windows-installer -->
           </section>
           <section
             class="sec"
@@ -3211,12 +3519,9 @@
               phone code because a phone cannot reach it. In that case, Clawtrate shows a Tailscale
               Serve command for the gateway's computer first, with <b>Copy command</b>.
             </p>
-            <div class="note note-soon">
-              <p>
-                The Mac beta can create phone setup codes, while the iPhone app is still in
-                development.
-              </p>
-            </div>
+            <p>
+              For the current Mac and iPhone apps, see <a href="#iphone-beta">Connect an iPhone</a>.
+            </p>
           </section>
           <section
             class="sec"
@@ -4513,10 +4818,10 @@
             aria-labelledby="send-steer-queue-and-stop-title"
           >
             <h3 id="send-steer-queue-and-stop-title">
-              Send, steer, queue and stop<a
+              Send during a reply, and stop<a
                 class="mark"
                 href="#send-steer-queue-and-stop"
-                aria-label="Link to Send, steer, queue and stop"
+                aria-label="Link to Send during a reply, and stop"
                 >#</a
               >
             </h3>
@@ -4557,8 +4862,12 @@
             </p>
             <h4 id="send-steer-queue-and-stop-guide-a-live-run">Guide a live run</h4>
             <p>
-              Steering asks the gateway to fold your new message into a run that is already in
-              progress instead of waiting for it to finish.
+              While a bot replies, the mode word in the message box says what
+              <span class="keys"><kbd>↵</kbd></span> does. <b>Now</b> gives your message to the
+              reply in progress. <b>After</b> sends it when the reply is done. <b>Wait</b> keeps it
+              until you answer the bot's question. Clawtrate offers Now when the bot's agent can
+              take a message mid-reply. Otherwise <span class="keys"><kbd>↵</kbd></span> sends
+              after.
             </p>
             <div class="table">
               <table>
@@ -4570,23 +4879,28 @@
                 </thead>
                 <tbody>
                   <tr>
-                    <td><b>Steer</b></td>
+                    <td><b>Tell it now</b></td>
                     <td>
-                      Default while working. Sends <b>Request a steer</b> to fold your message into
-                      the run.
+                      The default while it works, when the bot's agent can take a message mid-reply.
+                      Your message reads <b>Telling it now…</b> until the agent has it.
                     </td>
                   </tr>
                   <tr>
-                    <td><b>Queue after this turn</b></td>
+                    <td><b>Send when it's done</b></td>
                     <td>
-                      From the send menu or <span class="keys"><kbd>⌥</kbd><kbd>↵</kbd></span
-                      >. Use <b>Send now</b>, <b>Edit</b> or <b>Cancel</b> on the strip above the
-                      composer.
+                      What <span class="keys"><kbd>↵</kbd></span> does when the agent can't take a
+                      message mid-reply. You can also choose it in the send menu or press
+                      <span class="keys"><kbd>⌥</kbd><kbd>↵</kbd></span
+                      >. The message waits above the message box as <b>Sends when it's done</b>,
+                      with <b>Tell it now</b> and <b>Cancel</b>.
                     </td>
                   </tr>
                   <tr>
-                    <td><b>Hold until you answer</b></td>
-                    <td>Holds new messages while an approval or question card waits.</td>
+                    <td><b>Wait for my answer</b></td>
+                    <td>
+                      While a question is open, new messages wait as <b>Held until you answer</b>,
+                      with <b>Edit</b> and <b>Cancel</b>.
+                    </td>
                   </tr>
                   <tr>
                     <td>Stop the run</td>
@@ -4645,35 +4959,7 @@
               actions", plus model, effort and quiet-run time when reported. Click it to expand
               plain-words action cards showing each target, outcome and folded calls.
             </p>
-            <figure class="fig">
-              <div class="fig-stage">
-                <img
-                  class="shot shot-dark"
-                  src="shots/actions-actions-mixed-dark.webp"
-                  width="688"
-                  height="420"
-                  alt="Conversation showing plain-words action cards for memory search, image generation and commands, with one failed command and Waiting for approval, above a Worked summary line."
-                  loading="lazy"
-                  decoding="async"
-                /><img
-                  class="shot shot-light"
-                  src="shots/actions-actions-mixed-light.webp"
-                  width="688"
-                  height="420"
-                  alt="Conversation showing plain-words action cards for memory search, image generation and commands, with one failed command and Waiting for approval, above a Worked summary line."
-                  loading="lazy"
-                  decoding="async"
-                /><button class="fig-open" type="button" aria-label="View larger picture">
-                  <svg viewBox="0 0 16 16" aria-hidden="true">
-                    <path d="M9.5 2.75h3.75V6.5M13.25 2.75 9 7M6.5 13.25H2.75V9.5M2.75 13.25 7 9" />
-                  </svg>
-                </button>
-              </div>
-              <figcaption>
-                Plain-words action cards showing memory search, image generation and commands above
-                a run's summary line.
-              </figcaption>
-            </figure>
+
             <p>
               Open <b>Settings</b> → <b>General</b> to show more detail. Turn on
               <b>Show commands</b> to put action cards inline with their raw calls. Turn on
@@ -4698,35 +4984,7 @@
               Approvals and questions stay in chat until you answer them. Press
               <span class="keys"><kbd>⌘</kbd><kbd>J</kbd></span> to jump to the next waiting item.
             </p>
-            <figure class="fig">
-              <div class="fig-stage">
-                <img
-                  class="shot shot-dark"
-                  src="shots/card-approval-pending-dark.webp"
-                  width="640"
-                  height="263"
-                  alt="Approval card titled Otto wants to run a command with a Needs approval badge, an mv command on media-box, a warning, Show full request, Allow once, Always allow and Deny."
-                  loading="lazy"
-                  decoding="async"
-                /><img
-                  class="shot shot-light"
-                  src="shots/card-approval-pending-light.webp"
-                  width="640"
-                  height="263"
-                  alt="Approval card titled Otto wants to run a command with a Needs approval badge, an mv command on media-box, a warning, Show full request, Allow once, Always allow and Deny."
-                  loading="lazy"
-                  decoding="async"
-                /><button class="fig-open" type="button" aria-label="View larger picture">
-                  <svg viewBox="0 0 16 16" aria-hidden="true">
-                    <path d="M9.5 2.75h3.75V6.5M13.25 2.75 9 7M6.5 13.25H2.75V9.5M2.75 13.25 7 9" />
-                  </svg>
-                </button>
-              </div>
-              <figcaption>
-                An approval card showing the command, the machine it runs on, and buttons to allow,
-                save a rule or deny.
-              </figcaption>
-            </figure>
+
             <ul>
               <li>
                 Review the command and machine on an approval card. Choose <b>Allow</b> or
@@ -4765,35 +5023,7 @@
               A bot-to-bot card shows the request, reply and status. Use its footer links to open
               the other bot's task or choose <b>Show full exchange</b>.
             </p>
-            <figure class="fig">
-              <div class="fig-stage">
-                <img
-                  class="shot shot-dark"
-                  src="shots/card-messaged-replied-dark.webp"
-                  width="640"
-                  height="275"
-                  alt="Messaged Marlow card marked Replied showing Otto's request and Marlow's two-line reply, with Open in Marlow, Show full exchange and Raw links below."
-                  loading="lazy"
-                  decoding="async"
-                /><img
-                  class="shot shot-light"
-                  src="shots/card-messaged-replied-light.webp"
-                  width="640"
-                  height="275"
-                  alt="Messaged Marlow card marked Replied showing Otto's request and Marlow's two-line reply, with Open in Marlow, Show full exchange and Raw links below."
-                  loading="lazy"
-                  decoding="async"
-                /><button class="fig-open" type="button" aria-label="View larger picture">
-                  <svg viewBox="0 0 16 16" aria-hidden="true">
-                    <path d="M9.5 2.75h3.75V6.5M13.25 2.75 9 7M6.5 13.25H2.75V9.5M2.75 13.25 7 9" />
-                  </svg>
-                </button>
-              </div>
-              <figcaption>
-                A Messaged card showing Otto's request, Marlow's reply and links to open Marlow's
-                task or the full exchange.
-              </figcaption>
-            </figure>
+
             <h4 id="bot-to-bot-and-t3-code-cards-t3-code-cards-and-settings">
               T3 Code cards and settings
             </h4>
@@ -6179,7 +6409,7 @@
                     <td>
                       <span class="keys"><kbd>↵</kbd></span>
                     </td>
-                    <td>Send, steer or hold, as the mode word says</td>
+                    <td>Send now, after or wait, as the mode word says</td>
                   </tr>
                   <tr>
                     <td>
@@ -6191,7 +6421,7 @@
                     <td>
                       <span class="keys"><kbd>⌥</kbd><kbd>↵</kbd></span>
                     </td>
-                    <td>Queue after this turn</td>
+                    <td>Send when it's done</td>
                   </tr>
                   <tr>
                     <td>
@@ -6712,12 +6942,17 @@
                 >#</a
               >
             </h3>
-            <p>Open <b>Settings</b> → <b>General</b> for two preferences saved on this Mac:</p>
+            <p>Open <b>Settings</b> → <b>General</b> for preferences saved on this Mac:</p>
             <ul>
               <li>
                 <b>Turn time limit</b> accepts 1 to 1,440 whole minutes, with a default of 50
                 minutes. At the chosen time, Clawtrate asks the gateway to stop a turn started by
                 this device.
+              </li>
+              <li>
+                <b>Notifications on this Mac</b> turns system alerts on or off on this Mac without
+                affecting other devices or in-app unread marks. It starts on; turning it off pauses
+                per-bot switches, per-task choices and quiet hours while keeping their saved values.
               </li>
               <li>
                 <b>Quiet hours</b> mutes desktop alerts on this Mac's clock. It starts off, with
@@ -7484,7 +7719,10 @@
             >
           </nav>
           <nav aria-label="Project">
-            <a href="https://github.com/sidebandstudio/clawtrate">Source</a>
+            <a href="../download/mac/">Download for Mac</a>
+            <a href="#iphone-beta">Connect an iPhone</a>
+            <a href="../integrations/">Integrations</a
+            ><a href="https://github.com/sidebandstudio/clawtrate">Source</a>
             <a href="https://github.com/sidebandstudio/clawtrate/releases">Releases</a>
             <a href="https://github.com/sidebandstudio/clawtrate/blob/main/CREDITS.md">Credits</a>
             <a href="https://github.com/sidebandstudio/clawtrate/blob/main/THIRD_PARTY_NOTICES.md"
@@ -7492,6 +7730,7 @@
             >
             <a href="https://github.com/sidebandstudio/clawtrate/blob/main/LICENSE">MIT license</a>
             <a href="../fonts/OFL.txt">Font license</a>
+            <a href="../privacy/">Privacy</a>
             <a href="https://github.com/sidebandstudio/clawtrate/blob/main/SECURITY.md">Security</a>
           </nav>
           <p>Independent of OpenClaw, OpenAI and Anthropic. No analytics on this site.</p>
@@ -7547,7 +7786,7 @@
       </button>
     </dialog>
 
-    <script src="../theme.js" defer></script>
+    <script src="../public.js"></script>
     <script src="../creatures.js" defer></script>
     <script src="../claw-draw.js" defer></script>
     <script src="../claws.js" defer></script>

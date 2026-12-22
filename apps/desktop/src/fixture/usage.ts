@@ -9,6 +9,8 @@
 //   &usage=retargeted                                         the routine now runs in a shared task
 //   &usage=ages                                               Pip's figure is an hour older; the routine's budget is in Tokyo
 //   &usage=routinesfail                                       the first read of the routines fails
+//   &usage=firstweek|countsonly                               on the engine, what used the plans is
+//                                                             kept for two days, or not at all
 //   &budget=none|warn|reached|daily|invalid                   Otto's budget
 //   &budget=elsewhere                                         Otto's budget was saved in another time zone
 //   &budget=recountfailed                                     Otto's budget's recount failed; its earlier count is kept
@@ -29,6 +31,7 @@ import {
   type UsageReport,
   type UsageSources,
   type UsageState,
+  type WorkCounts,
 } from "@clawtrate/core";
 
 export type UsageParams = {
@@ -45,6 +48,8 @@ export type UsageParams = {
     | "retargeted"
     | "ages"
     | "routinesfail"
+    | "firstweek"
+    | "countsonly"
     | null;
   budget: "none" | "warn" | "reached" | "daily" | "invalid" | "elsewhere" | "recountfailed" | null;
   plimit: "near" | "reached" | "words" | null;
@@ -71,6 +76,8 @@ export function usageParams(params: URLSearchParams): UsageParams {
       "retargeted",
       "ages",
       "routinesfail",
+      "firstweek",
+      "countsonly",
     ]),
     budget: pick("budget", [
       "none",
@@ -339,6 +346,45 @@ function report(
   };
 }
 
+/** A few runs by the sample bots, all on the one plan: Marlow's program reported nothing. */
+function workCounts(since: number, params: UsageParams, now: number): WorkCounts {
+  const row = (
+    botId: string,
+    taskTitle: string,
+    source: WorkCounts["rows"][number]["source"],
+    [counted, partly, unreported]: [number, number, number],
+    read: number,
+  ): WorkCounts["rows"][number] => ({
+    botId,
+    routineId: source === "routine" ? "weekly-cleanup" : null,
+    source,
+    runs: counted + unreported,
+    ...(params.usage !== "countsonly" && {
+      use: {
+        taskKey: `use:${taskTitle}`,
+        taskTitle,
+        account: "codex:codex",
+        counted,
+        partly,
+        unreported,
+        ...(counted > 0 && { tokens: { read, reread: 9 * read, written: read / 10 } }),
+      },
+    }),
+  });
+  return {
+    since,
+    ...(params.usage === "firstweek" && { countedFrom: now - 2 * 86_400_000 }),
+    rows: [
+      row("pip", "Draft the spring newsletter", "person", [9, 0, 0], 430_000),
+      row("pip", "Reading list", "person", [3, 0, 1], 190_000),
+      row("otto", "Weekly cleanup", "routine", [3, 1, 0], 262_000),
+      row("otto", "Why is the backup slow?", "person", [6, 0, 0], 112_000),
+      row("otto", "Rename the photo folders", "person", [1, 0, 0], 6000),
+      row("marlow", "Compare the two leases", "bot", [0, 0, 2], 0),
+    ],
+  };
+}
+
 /**
  * The usage commands, answered on the fixture's state. Returns undefined for
  * a command that is not one of them.
@@ -375,6 +421,9 @@ export function usageCommand(
       );
     case "refreshUsage":
       return Promise.resolve();
+    // On the engine, what used the plans in the last week.
+    case "readWorkCounts":
+      return Promise.resolve(workCounts(command.since, params, now));
     case "listRoutines":
       routineReads += 1;
       if (params.usage === "routinesfail" && routineReads === 1)

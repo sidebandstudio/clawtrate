@@ -1,14 +1,6 @@
 /* The Routines view (docs/design/automation.md sections 3 to 7), with only existing tokens:
    the three tabs, the schedule by day, the templates, the calendar's days, History, a routine's
-   page and the editor. Notes and selects come from bots.css. */
-.rail-top .icon-button[aria-current="page"] {
-  background: var(--bg-selected);
-}
-
-.rail-top .icon-button {
-  position: relative;
-}
-
+   page and the editor. Notes, switches and selects come from bots.css. */
 .r-view {
   overflow: auto;
 }
@@ -66,6 +58,26 @@
 
 .r-view[data-r="calendar"] .r-body {
   max-width: none;
+}
+
+/* A pause, a resume or a delete said with Undo (RoutinesView.tsx), first in the body's column. It
+   stays in view at the top of the scroll area while the list scrolls, on an opaque band from that
+   top edge to the same gap under it as at rest, so no row shows above, beside or under it. */
+.r-notice-band {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 8px 0;
+  background: var(--bg-pane);
+}
+
+.r-notice-band > .rail-notice {
+  margin: 0;
+}
+
+/* On a routine's page its header stays at the top too: the band stays under it. */
+.r-view:has(.r-titles) .r-notice-band {
+  top: var(--header-height);
 }
 
 /* View switch */
@@ -437,47 +449,6 @@
 
 /* Changing routines (sections 9 to 11): admin only. */
 
-/* The switch of bots.md's prototype: off is an outlined track, on the neutral
-   inverse fill. Never the accent. */
-.b-switch {
-  position: relative;
-  flex: none;
-  width: 40px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  box-shadow: inset 0 0 0 1.5px var(--text-faint);
-  cursor: pointer;
-}
-
-.b-switch::after {
-  content: "";
-  position: absolute;
-  top: 4px;
-  left: 4px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--text-faint);
-  transition: transform var(--dur-quick) var(--ease-out);
-}
-
-.b-switch[aria-checked="true"] {
-  background: var(--bg-inverse);
-  box-shadow: none;
-}
-
-.b-switch[aria-checked="true"]::after {
-  background: var(--text-inverse);
-  transform: translateX(16px);
-}
-
-.b-switch[aria-busy="true"] {
-  cursor: progress;
-}
-
 .r-row-note {
   margin: 0;
   padding: 0 14px 12px 38px;
@@ -530,10 +501,14 @@
   z-index: 30;
 }
 
-/* The editor: 560 px wide, a sheet on the phone as every dialog is. */
+/* A sheet on the phone, a dialog in one or two columns elsewhere. */
 @media (min-width: 688px) {
   .b-dialog:has(> .r-dialog) {
     width: min(560px, calc(100vw - 32px));
+  }
+
+  .b-dialog:has(.r-fields) {
+    max-height: calc(100dvh - 48px);
   }
 }
 
@@ -543,10 +518,15 @@
   gap: var(--space-4);
 }
 
-.r-fields {
+.r-fields,
+.r-timing {
   display: grid;
-  gap: var(--space-4);
+  gap: var(--space-3);
   min-width: 0;
+  align-content: start;
+}
+
+.r-fields {
   margin: 0;
   padding: 0;
   border: 0;
@@ -571,6 +551,56 @@
   padding: 10px 12px;
   resize: vertical;
   line-height: 1.45;
+}
+
+@media (min-width: 960px) {
+  .b-dialog:has(.r-fields) {
+    width: min(1040px, calc(100vw - 48px));
+  }
+
+  .r-fields,
+  .r-timing {
+    gap: var(--space-4) var(--space-8);
+  }
+
+  .r-fields {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+
+  .r-timing {
+    grid-area: 1 / 2 / 3;
+    position: relative;
+  }
+
+  .r-timing::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 calc(-1 * var(--space-4));
+    width: 1px;
+    background: var(--border);
+  }
+
+  .r-fields > .r-field {
+    grid-template-rows: auto 1fr;
+  }
+
+  .r-fields textarea.input {
+    max-height: none;
+  }
+
+  .r-dialog .r-editor-foot {
+    border-top: 1px solid var(--border);
+    padding-top: var(--space-4);
+  }
+}
+
+.r-timing {
+  container-type: inline-size;
+}
+
+.r-timing .r-more {
+  margin-top: 0;
 }
 
 .r-field .r-hint {
@@ -938,6 +968,24 @@
   flex: none;
   align-items: center;
   gap: 9px;
+}
+
+/* Back and a row's "…" are plain marks: a fill shows only under the pointer. */
+.r-view .r-back,
+.r-view .r-more {
+  background: transparent;
+  box-shadow: none;
+}
+
+.r-view .r-back {
+  color: var(--text-muted);
+}
+
+.r-view .r-back:hover,
+.r-view .r-more:hover,
+.r-view .r-more[aria-expanded="true"] {
+  background: var(--bg-hover);
+  color: var(--text);
 }
 
 .r-schedule .b-switch {
@@ -1356,6 +1404,105 @@
   grid-template-columns: minmax(0, 1fr) minmax(132px, 38%);
 }
 
+.r-time-scale {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--bg-rail);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.r-time-scale svg {
+  display: block;
+  width: 100%;
+}
+
+.r-ticks,
+.r-hours {
+  margin-inline: 14px;
+  align-items: center;
+}
+
+.r-ticks {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  height: 26px;
+}
+
+.r-ticks i {
+  width: 1px;
+  height: 5px;
+  background: var(--text-faint);
+  opacity: 0.5;
+}
+
+.r-ticks i:nth-child(4n + 1) {
+  height: 10px;
+  opacity: 1;
+}
+
+.r-ticks span {
+  position: absolute;
+  transform: translateX(-50%);
+  width: 3px;
+  height: 20px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.r-hours {
+  display: grid;
+  grid-template-columns: 1fr 2fr 2fr 2fr 1fr;
+  padding-bottom: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.r-hours span:first-child {
+  text-align: left;
+}
+
+.r-hours span:last-child {
+  text-align: right;
+}
+
+.r-time-scale input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  appearance: none;
+  cursor: ew-resize;
+  touch-action: pan-y;
+}
+
+.r-time-scale input:disabled {
+  cursor: default;
+}
+
+.r-time-scale:has(input:focus-visible) {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+
+/* Half the thumb width is the inset of the ruler at either end. */
+.r-time-scale input::-webkit-slider-thumb {
+  appearance: none;
+  width: 28px;
+}
+
+.r-time-scale input::-moz-range-thumb {
+  width: 28px;
+  border: 0;
+}
+
 .r-label-zone {
   margin-left: 3px;
   font-size: 12px;
@@ -1765,6 +1912,18 @@
   }
 }
 
+@container (max-width: 440px) {
+  /* Every few hours or minutes: Repeats takes the row, so its choice reads whole, and the number
+     and its unit sit side by side under it. */
+  .r-pair:has(.r-unit) {
+    grid-template-columns: 1fr;
+  }
+
+  .r-inline:has(.r-unit) {
+    flex-wrap: nowrap;
+  }
+}
+
 @media (max-width: 576px) {
   .r-pair.r-ident {
     grid-template-columns: minmax(0, 1fr) minmax(110px, 40%);
@@ -1776,7 +1935,8 @@
 }
 
 @media (max-width: 374px) {
-  .r-pair.r-ident {
+  .r-pair.r-ident,
+  .r-timing .r-pair {
     grid-template-columns: 1fr;
   }
 }

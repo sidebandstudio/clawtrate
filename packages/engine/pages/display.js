@@ -19,6 +19,26 @@
     ),
   );
   const tell = (data) => parent.postMessage({ clawtratePage: true, ...data }, "*");
+  // The check of a page's values (#3918): at most 1,000 keys and 32 KiB of UTF-8, keys and values
+  // together, each entry exactly a key and a value of text. Anything else is null. It is written the
+  // same in worker.js, display.js and packages/ui/src/work/page-values.ts, and
+  // packages/ui/test/page-values.test.ts holds the three to one table of cases.
+  // The worker holds no more than it allows, so what it sends passes; anything that doesn't is
+  // passed on as nothing, never as an empty set.
+  const pageValuesOf = (pairs) => {
+    if (!Array.isArray(pairs) || pairs.length > 1000) return null;
+    const encoder = new TextEncoder();
+    let bytes = 0;
+    const values = [];
+    for (const pair of pairs) {
+      if (!Array.isArray(pair) || pair.length !== 2) return null;
+      if (typeof pair[0] !== "string" || typeof pair[1] !== "string") return null;
+      bytes += encoder.encode(pair[0]).length + encoder.encode(pair[1]).length;
+      if (bytes > 32 * 1024) return null;
+      values.push([pair[0], pair[1]]);
+    }
+    return values;
+  };
   const body = document.body;
   const sheet = document.createElement("style");
   document.head.append(sheet);
@@ -129,6 +149,7 @@
     if (sheet.textContent !== styles) sheet.textContent = styles;
     visit(root, 0, false);
     nodes = next;
+    looked = false;
     rewatch();
     cancelAnimationFrame(painted);
     painted = requestAnimationFrame(measure);
@@ -192,12 +213,254 @@
       moving = setTimeout(() => requestAnimationFrame(measure), 100);
     }
     wasMoving = animating;
+    tellPins();
   };
   new ResizeObserver(measure).observe(body);
   window.addEventListener("resize", () => {
     worker?.postMessage({ width: innerWidth, height: innerHeight });
     measure();
   });
+
+  // Marking an edit (#3866): while the host marks, the person's pointer and keys never reach the
+  // page. The part under the pointer, and the part they press, are told to the host by where they
+  // are drawn, their kind and their words; and so is where each part the host pins is drawn now.
+  // A page that starts over, or draws a part anew, gives it another id. So a part is told with what
+  // finds it again (#3902): this start of the page, its place, its own name, its words and how
+  // many parts have them.
+  let marking = false;
+  let pins = [];
+  let sentPins = "";
+  const thisStart = String(Math.random());
+  // The element each pin was found at in this start, the pins with none drawn, and whether the page
+  // was looked through since it last drew. A look reads the words of many elements, so there is at
+  // most one each half second.
+  const found = new Map();
+  const missing = new Set();
+  let looked = false;
+  let lookedAt = -Infinity;
+  let looking;
+  // The page has started: a part it hasn't drawn by now isn't only still to come.
+  let settled = false;
+  let hovered = null;
+  const markSheet = document.createElement("style");
+  document.head.append(markSheet);
+  const boxOf = (el) => {
+    const at = el.getBoundingClientRect();
+    return [at.x, at.y, at.width, at.height].map((n) => Math.round(n * 10) / 10);
+  };
+  const PARTS = [
+    [/^h[1-6]$/, "heading"],
+    [/^(figure|img|svg|canvas|picture)$/, "figure"],
+    [/^(tr|li)$/, "row"],
+  ];
+  const NEAR =
+    /^(p|label|button|td|th|dt|dd|blockquote|figcaption|caption|summary|legend|section|article|div|span|b|strong)$/;
+  const wordsOf = (el) =>
+    (
+      el.getAttribute("aria-label") ||
+      el.innerText ||
+      el.getAttribute("alt") ||
+      el.textContent ||
+      ""
+    )
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 200);
+  // An element's way down from the body: each step a kind of element and its number among those.
+  function placeOf(el) {
+    const steps = [];
+    for (let at = el; at && at !== body; at = at.parentElement) {
+      let n = 1;
+      for (let one = at.previousElementSibling; one; one = one.previousElementSibling)
+        if (one.localName === at.localName) n++;
+      steps.unshift(at.localName + ":" + n);
+    }
+    return steps.join(" ");
+  }
+  function elementAt(place) {
+    let at = body;
+    for (const step of place.split(" ")) {
+      const [tag, n] = step.split(":");
+      at = Array.from(at.children).filter((el) => el.localName === tag)[n - 1];
+      if (!at) return null;
+    }
+    return at;
+  }
+  /** Whether every number is the same and at least half of the other words: a state has changed. */
+  function near(a, b) {
+    const [one, other] = [a, b].map(
+      (words) => new Set(words.toLowerCase().match(/(?<!\S)[^\s\d]+(?!\S)/g)),
+    );
+    const [here, there] = [a, b].map((words) => String(words.match(/\d+/g)));
+    return (
+      here === there &&
+      Array.from(one).filter((word) => other.has(word)).length * 2 >= Math.max(one.size, other.size)
+    );
+  }
+  const isDrawn = (el) => el.getClientRects().length > 0;
+  // Cut, as an element's own name can be any length.
+  const nameOf = (el) => el.id.slice(0, 200);
+  const alikeTo = (tag) =>
+    Array.from(nodes.values()).filter((el) => el !== body && el.localName === tag && isDrawn(el));
+  // The part a pin was put on, or null: no pin is better than one on the wrong part. Among those of
+  // its kind, it is the only one with its own name, unless its words are others now and another
+  // part has them; a row's name can be its number in the list. Else it is the one with its words,
+  // when as many have them as when it was picked, and in its place when those are several. When none
+  // has them and the page started over, it is the one in its place whose words are near.
+  // `words` gives an element's words.
+  function find(pin, words) {
+    const alike = alikeTo(pin.place.split(" ").at(-1).split(":")[0]);
+    const same = pin.words ? alike.filter((el) => words(el) === pin.words) : [];
+    const named = pin.name ? alike.filter((el) => nameOf(el) === pin.name) : [];
+    if (named.length === 1 && (same.length === 0 || same.includes(named[0]))) return named[0];
+    const there = elementAt(pin.place);
+    if (same.length > 0) {
+      if (same.length !== pin.same) return null;
+      return same.length === 1 ? same[0] : same.includes(there) ? there : null;
+    }
+    const startedOver = settled && pin.start !== thisStart && !found.has(pin.key);
+    return startedOver && alike.includes(there) && near(words(there), pin.words) ? there : null;
+  }
+  function partOf(target) {
+    const path = [];
+    for (
+      let at = target instanceof Element ? target : null;
+      at && at !== body;
+      at = at.parentElement
+    )
+      if (identity.has(at)) path.push(at);
+    if (path.length === 0) return null;
+    let kind = "part";
+    let el = path.find((node) => NEAR.test(node.localName)) ?? path[0];
+    for (const [match, named] of PARTS) {
+      const found = path.find((node) => match.test(node.localName));
+      if (found) {
+        kind = named;
+        el = found;
+        break;
+      }
+    }
+    return { id: identity.get(el), kind, label: wordsOf(el), box: boxOf(el) };
+  }
+  function tellPins() {
+    if ((!pins.length && !sentPins) || !nodes.size) return;
+    const now = performance.now();
+    const look = !looked && now - lookedAt >= 500;
+    let sought = false;
+    // Each element's words are read once in a look, however many pins it looks for.
+    const read = new Map();
+    const words = (el) => {
+      if (!read.has(el)) read.set(el, wordsOf(el));
+      return read.get(el);
+    };
+    let waits = false;
+    const list = pins.flatMap((pin) => {
+      const { key } = pin;
+      let el = nodes.get(found.get(key) ?? (pin.start === thisStart ? pin.id : undefined));
+      if (!el && look) {
+        sought = true;
+        el = find(pin, words);
+        if (el) found.set(key, identity.get(el));
+      }
+      if (el && isDrawn(el)) {
+        missing.delete(key);
+        return [[key, ...boxOf(el)]];
+      }
+      // Not looked for since the page last drew: what was known of it stands until then.
+      if (el || look || looked) missing.add(key);
+      else waits = true;
+      return [];
+    });
+    if (sought) {
+      looked = true;
+      lookedAt = now;
+    }
+    if (waits) {
+      clearTimeout(looking);
+      looking = setTimeout(tellPins, 500);
+    }
+    const lost = settled ? pins.map((pin) => pin.key).filter((key) => missing.has(key)) : [];
+    const next = JSON.stringify([list, lost]);
+    if (next === sentPins) return;
+    sentPins = next;
+    tell({ pinned: list, lost });
+  }
+  const lookAgain = () => {
+    looked = false;
+    lookedAt = -Infinity;
+    tellPins();
+  };
+  for (const type of [
+    "pointerdown",
+    "pointerup",
+    "mousedown",
+    "mouseup",
+    "click",
+    "dblclick",
+    "keydown",
+    "keyup",
+    "pointermove",
+    "mousemove",
+    "mouseover",
+    "mouseout",
+    "wheel",
+    "submit",
+  ])
+    document.addEventListener(
+      type,
+      (event) => {
+        if (!marking) return;
+        event.stopImmediatePropagation();
+        // The conversation still scrolls under a wheel.
+        if (type === "wheel") return;
+        if (!event.isTrusted) return;
+        if (type === "keydown" && event.key === "Escape") {
+          tell({ escape: true });
+          return;
+        }
+        if (type !== "keydown" || event.key !== "Tab") event.preventDefault();
+        if (type === "pointermove" || type === "mouseover") {
+          const part = partOf(event.target);
+          const box = part ? JSON.stringify(part.box) : null;
+          if (box !== hovered) {
+            hovered = box;
+            tell({ hover: part ? part.box : null });
+          }
+        }
+        if (type === "click") {
+          const part = partOf(event.target);
+          const el = part && nodes.get(part.id);
+          if (el)
+            tell({
+              pointed: {
+                ...part,
+                at: {
+                  start: thisStart,
+                  place: placeOf(el),
+                  name: nameOf(el),
+                  words: part.label,
+                  same: alikeTo(el.localName).filter((one) => wordsOf(one) === part.label).length,
+                },
+              },
+            });
+        }
+      },
+      { capture: true },
+    );
+  // The pointer leaving the page takes its outline away.
+  document.addEventListener("pointerout", (event) => {
+    if (!marking || event.relatedTarget !== null || hovered === null) return;
+    hovered = null;
+    tell({ hover: null });
+  });
+  function mark(on) {
+    // Pins sent again while marking change nothing here: the outline the host shows stays known.
+    if (on === marking) return;
+    marking = on;
+    hovered = null;
+    markSheet.textContent = on ? "*{cursor:crosshair!important}" : "";
+    if (!on) tell({ hover: null });
+  }
   document.addEventListener("submit", (event) => event.preventDefault());
   for (const type of [
     "click",
@@ -432,6 +695,7 @@
       height: innerHeight,
       dark: data.dark,
       reduced: matchMedia("(prefers-reduced-motion: reduce)").matches,
+      kept: pageValuesOf(data.kept) ?? [],
     };
     if (
       template.content.querySelector('script[src],script[type="module"],link[rel="stylesheet"]')
@@ -477,7 +741,15 @@
       // Errors have their own allowance, so a talkative page cannot crowd one out.
       if (typeof msg.log === "string" && (msg.level === "error" ? errors++ : logs++) < 20)
         tell({ log: msg.log.slice(0, 500), level: msg.level === "error" ? "error" : "log" });
-      if (msg.started) tell({ started: true });
+      if (msg.started) {
+        tell({ started: true });
+        settled = true;
+        lookAgain();
+      }
+      if (msg.kept) {
+        const kept = pageValuesOf(msg.kept);
+        if (kept) tell({ kept });
+      }
       if (msg.focus) nodes.get(msg.focus)?.focus({ preventScroll: true });
       if (msg.blur) nodes.get(msg.blur)?.blur();
       if (Array.isArray(msg.scrollTo)) {
@@ -523,6 +795,13 @@
       stop();
       return;
     }
+    if (typeof data.mark === "boolean") mark(data.mark);
+    if (Array.isArray(data.pins)) {
+      pins = data.pins.slice(0, 50);
+      lookAgain();
+    }
+    // Marking and pins alone change nothing else.
+    if (!data.theme && data.source === undefined) return;
     for (const [key, value] of Object.entries(data.theme || {}))
       if (/^--[a-z-]+$/.test(key)) document.documentElement.style.setProperty(key, value);
     document.documentElement.style.colorScheme = data.dark ? "dark" : "light";

@@ -1,11 +1,19 @@
 // The signed half of `pnpm engine:package`: the Developer ID signature and notarization of each
-// macOS `lib/node`, and the Ed25519 signature over feed.json. It signs through release-beta.ts's
+// macOS program, and the Ed25519 signature over feed.json. It signs through release-beta.ts's
 // keychain, search list and lock, the same path a desktop beta takes; nothing here prints a secret
 // or writes one to disk.
-import { createPrivateKey, createPublicKey, sign, verify, type KeyObject } from "node:crypto";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  sign,
+  verify,
+  type KeyObject,
+} from "node:crypto";
+import { lstatSync, readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { UPDATE_KEYS } from "../../../packages/engine/src/update-keys.ts";
+import { LINK_FILE, LINK_IDENTIFIER, NODE_IDENTIFIER } from "./computer-link.ts";
 import { TEAM_ID } from "./beta-files.ts";
 import type { EngineSession } from "./engine-package.ts";
 import type { EngineTarget } from "./engine-pins.ts";
@@ -69,8 +77,8 @@ export function signFeed(
   return `${signature.toString("base64")}\n`;
 }
 
-/** Each signed `lib/node`'s identifier. */
-export const NODE_IDENTIFIER = "dev.clawtrate.engine.node";
+export { NODE_IDENTIFIER };
+export const CONNECTIONS_IDENTIFIER = "dev.clawtrate.engine.connections";
 /** The entitlements V8 needs under the hardened runtime. */
 export const NODE_ENTITLEMENTS = join(import.meta.dirname, "mac/engine-node.entitlements.plist");
 const ENTITLEMENT_KEYS = [
@@ -82,50 +90,84 @@ const DITTO = "/usr/bin/ditto";
 /** Apple's notary service can take a while; past an hour the run gives up. */
 const NOTARY_TIMEOUT = 60 * 60 * 1000;
 
-/** Checks one signed `lib/node`: signature, runtime, entitlements, identifier, Developer ID and team. */
-export function verifyNode(runner: Run, file: string, teamId: string): void {
-  const tool = (args: string[], check: string) => {
-    const result = runner(CODESIGN, args);
-    if (result.status !== 0) stop(`${file}: ${check} failed.`);
-    return result.stderr + result.stdout;
+/** All programs need the same team and runtime. Only Node needs entitlements. */
+function verifyProgram(runner: Run, file: string, teamId: string, identifier: string): void {
+  const tool = (args: string[]) => {
+    const result = runner(CODESIGN, [...args, file]);
+    if (result.status !== 0) stop(`${file}: codesign ${args[0]} failed.`);
+    return args.includes("--entitlements") ? result.stdout : result.stderr + result.stdout;
   };
-  tool(["--verify", "--strict", "--verbose=2", file], "codesign --verify --strict");
-  const shown = tool(["--display", "--verbose=2", file], "codesign --display");
+  tool(["--verify", "--strict", "--all-architectures", "--verbose=2"]);
+  const shown = tool(["--display", "--verbose=2"]);
   const signature = readSignature(shown);
-  if (signature.identifier !== NODE_IDENTIFIER)
-    stop(`${file} is not signed as ${NODE_IDENTIFIER}.`);
+  if (signature.identifier !== identifier) stop(`${file} is not signed as ${identifier}.`);
   if (!signature.authority?.startsWith("Developer ID Application:"))
     stop(`${file} is not signed with a Developer ID Application certificate.`);
   if (!TEAM_ID.test(signature.teamId ?? "") || signature.teamId !== teamId)
     stop(`${file} is not signed by team ${teamId}.`);
   if (!/flags=0x[0-9a-f]+\([^)]*\bruntime\b/.test(shown))
     stop(`${file} is not signed with the hardened runtime.`);
-  const entitlements = tool(
-    ["--display", "--entitlements", "-", "--xml", file],
-    "codesign --display --entitlements",
-  );
+  const entitlements = tool(["--display", "--entitlements", "-", "--xml"]);
+  if (identifier !== NODE_IDENTIFIER) {
+    const emptyPlist =
+      /^(?:<\?xml[^>]*>\s*)?(?:<!DOCTYPE[^>]*>\s*)?<plist(?:\s[^>]*)?>\s*<dict\s*(?:\/>|>\s*<\/dict>)\s*<\/plist>$/;
+    if (entitlements.trim() && !emptyPlist.test(entitlements.trim()))
+      stop(`${file} must have no entitlements.`);
+    return;
+  }
   for (const key of ENTITLEMENT_KEYS)
     if (!entitlements.includes(`<key>${key}</key>`)) stop(`${file} lacks the ${key} entitlement.`);
 }
 
-/** The macOS `lib/node` files a run signs, by target. */
-export type MacNodes = ReadonlyArray<{ target: EngineTarget; file: string }>;
+/** Pin the output of each build step. A later step can never silently substitute a file. */
+export type MacProgram = {
+  target: EngineTarget;
+  name: "node" | typeof LINK_FILE | "connections.node";
+  file: string;
+  digest: string;
+};
 
-/**
- * Signs each of `nodes` with the Developer ID of `signing`, a release keychain that must be on
- * the search list while this runs, after checking that keychain's team is `team`. After each
- * outside step a queued signal gets to run (`stopping.checkpoint`).
- */
-export async function codesignNodes(
+function bytes(file: string) {
+  const info = lstatSync(file, { throwIfNoEntry: false });
+  if (!info?.isFile() || !info.size || (process.platform !== "win32" && !(info.mode & 0o100)))
+    stop(`Expected an executable at ${file}.`);
+  return readFileSync(file);
+}
+
+const digest = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
+
+export function macProgram(
+  target: EngineTarget,
+  name: MacProgram["name"],
+  file: string,
+): MacProgram {
+  return { target, name, file, digest: digest(bytes(file)) };
+}
+
+export function checkedBytes(program: MacProgram, file = program.file) {
+  const data = bytes(file);
+  if (digest(data) !== program.digest) stop(`${program.name} changed during packaging.`);
+  return data;
+}
+
+const identifiers: Record<MacProgram["name"], string> = {
+  node: NODE_IDENTIFIER,
+  [LINK_FILE]: LINK_IDENTIFIER,
+  "connections.node": CONNECTIONS_IDENTIFIER,
+};
+
+/** The shared release session and a standalone run sign exactly the same binaries. */
+export async function codesignPrograms(
   runner: Run,
   signing: Signing,
-  nodes: MacNodes,
+  programs: readonly MacProgram[],
   team: string,
   stopping: Stopping,
 ): Promise<void> {
   if (signing.teamId !== team)
     stop(`The Developer ID is team ${signing.teamId}, not the pinned team ${team}.`);
-  for (const { target, file } of nodes) {
+  for (const program of programs) {
+    checkedBytes(program);
     const signed = runner(CODESIGN, [
       "--force",
       "--sign",
@@ -133,44 +175,40 @@ export async function codesignNodes(
       "--keychain",
       signing.keychain,
       "--identifier",
-      NODE_IDENTIFIER,
+      identifiers[program.name],
       "--options",
       "runtime",
       "--timestamp",
-      "--entitlements",
-      NODE_ENTITLEMENTS,
-      file,
+      ...(program.name === "node" ? ["--entitlements", NODE_ENTITLEMENTS] : []),
+      program.file,
     ]);
+    if (signed.status !== 0) stop(`codesign could not sign the ${program.target} ${program.name}.`);
+    program.digest = digest(bytes(program.file));
     await stopping.checkpoint();
-    if (signed.status !== 0) stop(`codesign could not sign the ${target} Node.js.`);
   }
 }
 
-/**
- * Notarizes the signed `nodes` together in one zip, made in `folder` (a private folder of the
- * run's), through the notary profile in `signing`'s keychain, then verifies each is signed by
- * `team`. A bare binary has nowhere to staple a ticket: Gatekeeper finds it online.
- */
-export async function notarizeNodes(
+/** A bare program has nowhere to staple a ticket. Gatekeeper finds it online. */
+export async function notarizePrograms(
   runner: Run,
   signing: Signing,
   folder: string,
-  nodes: MacNodes,
+  programs: readonly MacProgram[],
   team: string,
   stopping: Stopping,
   submit?: EngineSession["submit"],
 ): Promise<void> {
-  // One zip, one folder a target, so Apple sees both binaries in one submission.
   const notarize = join(folder, "notarize");
-  for (const { target, file } of nodes) {
-    mkdirSync(join(notarize, target), { recursive: true });
-    copyFileSync(file, join(notarize, target, "node"));
-    chmodSync(join(notarize, target, "node"), 0o755);
+  mkdirSync(notarize, { mode: 0o700 });
+  for (const program of programs) {
+    const dir = join(notarize, program.target);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, program.name), checkedBytes(program), { mode: 0o755, flag: "wx" });
   }
-  const zip = join(folder, "engine-node.zip");
+  const zip = join(folder, "engine-mac.zip");
   const zipped = runner(DITTO, ["-c", "-k", "--keepParent", notarize, zip]);
   await stopping.checkpoint();
-  if (zipped.status !== 0) stop("Could not zip the signed Node.js for notarization.");
+  if (zipped.status !== 0) stop("Could not zip the signed Mac programs for notarization.");
   const args = [
     "notarytool",
     "submit",
@@ -195,27 +233,28 @@ export async function notarizeNodes(
   }
   if (submitted.status !== 0 || status !== "Accepted")
     stop(
-      `Apple's notary service did not accept the engine's Node.js (${typeof status === "string" ? status : "no answer"}).`,
+      `Apple's notary service did not accept the engine's Mac programs (${typeof status === "string" ? status : "no answer"}).`,
     );
-  for (const { file } of nodes) {
-    verifyNode(runner, file, team);
+  for (const program of programs) {
+    checkedBytes(program, join(notarize, program.target, program.name));
+    verifyProgram(runner, program.file, team, identifiers[program.name]);
+    checkedBytes(program);
     await stopping.checkpoint();
+    console.log(`${program.target}: ${program.name} signed by team ${team} and notarized.`);
   }
-  for (const { target } of nodes)
-    console.log(`${target}: Node.js signed by team ${team} and notarized.`);
 }
 
 /**
- * `codesignNodes` and `notarizeNodes` for a run that holds neither the lock nor a keychain:
+ * `codesignPrograms` and `notarizePrograms` for a run that holds neither the lock nor a keychain:
  * under this user's release lock, with a release keychain made from `secrets`, which is on the
  * search list only while codesign runs. Every way out, a signal included, puts the list back
  * first.
  */
-export async function signMacNodes(
+export async function signMacPrograms(
   runner: Run,
   secrets: Secrets,
   state: string,
-  nodes: MacNodes,
+  programs: readonly MacProgram[],
   team: string,
   stopping: Stopping,
 ): Promise<void> {
@@ -257,10 +296,10 @@ export async function signMacNodes(
         stop(`The Developer ID is team ${signing.teamId}, not the pinned team ${team}.`);
       searchListForBuild(runner, signing.keychain, temp, (put) => (restore = put));
       await stopping.checkpoint();
-      await codesignNodes(runner, signing, nodes, team, stopping);
+      await codesignPrograms(runner, signing, programs, team, stopping);
       restore!();
       await stopping.checkpoint();
-      await notarizeNodes(runner, signing, temp, nodes, team, stopping);
+      await notarizePrograms(runner, signing, temp, programs, team, stopping);
     } finally {
       finish();
     }

@@ -1,7 +1,7 @@
 // Pages and code a bot handed over (#1370, slice 2): a page drawn in its frame under its
 // message, code highlighted with Copy and "Show all", a fenced block in a reply highlighted,
 // each state a page or code can be in, and the page open in the Work pane with Source beside
-// it. Dark, at 1440 and phone width. The scenes are in the gateway's own shapes
+// it. Dark, at 1440 and phone width. The scenes are the engine's record
 // (apps/desktop/src/fixture/bot-pages.ts); the fence itself is visual/page-fence.visual.spec.ts.
 import { test, type Page } from "@playwright/test";
 import { ARTIFACT_WORDS } from "../packages/ui/src/work/artifact.ts";
@@ -24,6 +24,8 @@ const open = (page: Page, scene = "bot-pages") =>
   openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed`, "dark");
 /** The scene's ridge-loop page: its first page, under its first answer's row. */
 const ridgeLoop = (page: Page) => page.getByTestId("handed-page").first();
+const ridgeRow = (page: Page) =>
+  page.getByRole("button", { name: /^ridge-loop\.html, HTML, .* Open in the Work pane\.$/ });
 const note = (page: Page, state: string) =>
   page.getByTestId("handed-note").and(page.locator(`[data-state="${state}"]`));
 const reader = (page: Page) => page.getByTestId("artifact-reader");
@@ -47,7 +49,7 @@ for (const size of [WIDE, PHONE]) {
   test.describe(`bot pages ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
-    test("a page drawn under its message, and code with its colours, match their baseline", async ({
+    test("F-115 a page lines up with its file row and opens only from Preview", async ({
       page,
     }) => {
       await open(page);
@@ -58,6 +60,14 @@ for (const size of [WIDE, PHONE]) {
       ).toHaveText("Ridge loop");
       await ridgeLoop(page).evaluate((element) => element.scrollIntoView({ block: "center" }));
       await still(page);
+      await expect(ridgeRow(page).getByText("Preview")).toBeVisible();
+      const row = page.getByTestId("bot-file").first();
+      const edges = (element: Element) => {
+        const { left, right } = element.getBoundingClientRect();
+        return { left, right };
+      };
+      expect.soft(await row.evaluate(edges)).toEqual(await ridgeLoop(page).evaluate(edges));
+      await expect(ridgeLoop(page).getByText("Open in the pane")).toHaveCount(0);
       await expect(page).toHaveScreenshot(`bot-pages-page-dark-${size.name}.png`);
       const code = page.getByTestId("handed-code");
       await code.evaluate((element) => element.scrollIntoView({ block: "center" }));
@@ -66,11 +76,16 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`bot-pages-code-dark-${size.name}.png`);
     });
 
-    test("too large, couldn't load and no preview match their baseline", async ({ page }) => {
+    test("F-115 pages that cannot be drawn do not offer Preview", async ({ page }) => {
       await open(page);
       await note(page, "not-text").scrollIntoViewIfNeeded();
       await expect(note(page, "failed")).toBeVisible();
       await expect(note(page, "too-large")).toBeVisible();
+      for (const name of ["map-tiles.html", "trail-atlas.html", "ridge-photos.html"]) {
+        const row = page.getByTestId("bot-file").filter({ hasText: name });
+        await expect(row.getByText("Preview")).toBeHidden();
+        await expect(row.getByRole("button", { name: `Save ${name}` })).toBeVisible();
+      }
       await note(page, "too-large").evaluate((element) =>
         element.scrollIntoView({ block: "center" }),
       );
@@ -106,9 +121,7 @@ for (const size of [WIDE, PHONE]) {
     test("the page in the pane, and its Source, match their baselines", async ({ page }) => {
       await open(page);
       await ridgeLoop(page).scrollIntoViewIfNeeded();
-      await ridgeLoop(page)
-        .getByRole("button", { name: "Open ridge-loop.html in the Work pane" })
-        .click();
+      await ridgeRow(page).press("Enter");
       await expect(reader(page)).toHaveAttribute("data-body", "html");
       const frame = reader(page).getByTitle("Page: ridge-loop.html");
       await expect(frame).toHaveAttribute("sandbox", "");
@@ -121,6 +134,8 @@ for (const size of [WIDE, PHONE]) {
       await expect(reader(page).locator(".code-view[data-highlighted]")).toBeVisible();
       await still(page);
       await expect(page).toHaveScreenshot(`bot-pages-pane-source-dark-${size.name}.png`);
+      await reader(page).getByRole("button", { name: "Show in chat" }).click();
+      await expect(ridgeRow(page)).toBeFocused();
     });
   });
 }
@@ -217,9 +232,7 @@ test.describe("bot pages behaviour", () => {
   test("in the pane, the page's i says once that its scripts are not run", async ({ page }) => {
     await open(page);
     await ridgeLoop(page).scrollIntoViewIfNeeded();
-    await ridgeLoop(page)
-      .getByRole("button", { name: "Open ridge-loop.html in the Work pane" })
-      .click();
+    await ridgeRow(page).getByText("Preview").click();
     await expect(reader(page).getByRole("tab", { name: "Preview" })).toHaveAttribute(
       "aria-selected",
       "true",

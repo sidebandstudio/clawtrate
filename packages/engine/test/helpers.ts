@@ -1,12 +1,112 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
+import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 
-/** Permissions weren't kept before migration 49. Each earlier record builds on this one. */
+/** No bot was kept as arrived from a machine's move before migration 88. */
+export const BEFORE_ARRIVED = "ALTER TABLE bots DROP COLUMN arrived;";
+/** No bot was kept as dropped in a move its home hadn't confirmed before migration 87. */
+export const BEFORE_MOVE_ARRIVALS = `${BEFORE_ARRIVED} ALTER TABLE bots DROP COLUMN arrival_unconfirmed;`;
+/** No item said which of the files a person gave the bot it read before migration 86. */
+export const BEFORE_FILES_READ = `${BEFORE_MOVE_ARRIVALS} ALTER TABLE items DROP COLUMN files_read_json;`;
+/** Before migration 85, no message or routine kept who it was from. */
+export const BEFORE_SPEAKERS = `${BEFORE_FILES_READ} ALTER TABLE messages DROP COLUMN person_id; ALTER TABLE messages DROP COLUMN allowed;
+  ALTER TABLE check_ins DROP COLUMN person_id; ALTER TABLE check_ins DROP COLUMN allowed;`;
+/** No file given to a bot said that it came with an import before migration 84. */
+export const BEFORE_IMPORTED_FILES = `${BEFORE_SPEAKERS} ALTER TABLE bot_references DROP COLUMN imported;`;
+/** Nothing of what a run used was kept before migration 83. */
+export const BEFORE_USAGE = `${BEFORE_IMPORTED_FILES}
+  DROP TABLE turn_usage; DROP TABLE conversation_usage; DELETE FROM meta WHERE key = 'usage_counted_from';`;
+/** No request named the work item it is for before migration 82. */
+export const BEFORE_REQUEST_ITEMS = `${BEFORE_USAGE} ALTER TABLE requests DROP COLUMN item_id;`;
+/** Before a disconnect could wait for Google, no account carried a pending removal. */
+export const BEFORE_PENDING_REMOVAL = `${BEFORE_REQUEST_ITEMS} ALTER TABLE connections DROP COLUMN revoke_pending;`;
+/** Before personal devices, the record did not say which pairings belonged to the owner. */
+export const BEFORE_OWNER_DEVICES = `${BEFORE_PENDING_REMOVAL} ALTER TABLE devices DROP COLUMN owner_device;`;
+/** No routine kept what a bot's own change to it replaced before migration 78. */
+export const BEFORE_ROUTINE_UNDO = `${BEFORE_OWNER_DEVICES} ALTER TABLE check_ins DROP COLUMN undo_json;`;
+/** No change a bot made to its own settings from its chat was kept before migration 77. */
+export const BEFORE_SETTING_CHANGES = `${BEFORE_ROUTINE_UNDO} DROP TABLE setting_changes; ALTER TABLE bots DROP COLUMN instructions_rev;`;
+/** No record said which files in a bot's references/ a person gave before migration 76. */
+export const BEFORE_BOT_REFERENCES = `${BEFORE_SETTING_CHANGES} DROP TABLE bot_references;`;
+/** No task or routine kept the chain of starts above it before migration 75. */
+export const BEFORE_TASK_CHAINS = `${BEFORE_BOT_REFERENCES} ALTER TABLE tasks DROP COLUMN chain_json; ALTER TABLE check_ins DROP COLUMN chain_json;`;
+/** No task kept when a person marked it unread before migration 74. */
+export const BEFORE_MARKED_UNREAD = `${BEFORE_TASK_CHAINS} ALTER TABLE tasks DROP COLUMN marked_unread_at;`;
+/** A make kept no line to say once its bot settles before migration 73. */
+export const BEFORE_MADE_LINES = `${BEFORE_MARKED_UNREAD} ALTER TABLE bot_makes DROP COLUMN line_json;`;
+/** No grant kept the sequence that set it before migration 72. Migration 71 needs no undo. */
+export const BEFORE_GRANT_SINCE = `${BEFORE_MADE_LINES} ALTER TABLE connection_grants DROP COLUMN since;`;
+/** Earlier messages keep only the text of a missed run, before migration 70. */
+export const BEFORE_MISSED_RUNS = `${BEFORE_GRANT_SINCE} ALTER TABLE messages DROP COLUMN missed_run_json;`;
+/** No account kept its Google subject or lost scopes before migration 69. */
+export const BEFORE_SUBJECT_KEYS = `${BEFORE_MISSED_RUNS} DROP INDEX connections_by_subject; ALTER TABLE connections DROP COLUMN subject_key; ALTER TABLE connections DROP COLUMN scope_loss_json;`;
+/** Bots kept no actions allowed for good before migration 68. */
+export const BEFORE_BOT_ALLOWED = `${BEFORE_SUBJECT_KEYS} ALTER TABLE bots DROP COLUMN allowed_json;`;
+/** No message was marked a progress note before migration 67. */
+export const BEFORE_PROGRESS = `${BEFORE_BOT_ALLOWED} ALTER TABLE messages DROP COLUMN progress;`;
+/** No account metadata, grants or access history before migration 66. */
+export const BEFORE_CONNECTIONS = `${BEFORE_PROGRESS} DROP TABLE connection_log; DROP TABLE connection_grants; DROP TABLE connections;
+   ALTER TABLE bots DROP COLUMN grant_since;
+   ALTER TABLE bots DROP COLUMN bot_sequence;
+   ALTER TABLE receipts DROP COLUMN connection_hash;`;
+/** Bots kept no tools their agent reported before migration 65. */
+export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COLUMN tools_json;`;
+/** No skill a bot learned in a turn was kept before migration 64. */
+export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
+/** A record with only the latest migration undone. */
+export const BEFORE_LAST_MIGRATION = BEFORE_ARRIVED;
+/** Before migration 63, every hand-off belonged to a routine and used its time zone. */
+export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
+  DROP INDEX brief_handoffs_by_task;
+  ALTER TABLE brief_handoffs RENAME TO brief_handoffs_63;
+  CREATE TABLE brief_handoffs (
+    turn_id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    check_in_id TEXT NOT NULL,
+    sources_json TEXT NOT NULL,
+    read_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  INSERT INTO brief_handoffs SELECT turn_id, task_id, check_in_id, sources_json, read_json,
+    created_at FROM brief_handoffs_63;
+  DROP TABLE brief_handoffs_63;
+  CREATE INDEX brief_handoffs_by_task ON brief_handoffs (task_id);`;
+/** A call of an engine tool kept no `existed` before migration 62. */
+export const BEFORE_EXISTED = `${BEFORE_HANDOFFS_WITHOUT_ROUTINE} ALTER TABLE items DROP COLUMN engine_existed;`;
+/** Bots had no rules before migration 61. */
+export const BEFORE_BOT_RULES = `${BEFORE_EXISTED} ALTER TABLE bots DROP COLUMN rules_json;`;
+/** Bots had no profile switch, nor memory items a source, before the memory's migration (60). */
+export const BEFORE_MEMORY_SOURCES = `${BEFORE_BOT_RULES} ALTER TABLE bots DROP COLUMN uses_profile; DROP TABLE memory_items; DROP TABLE memory_files;`;
+/** Messages kept no brief, nor runs what they were handed, before the brief's migration (59). */
+export const BEFORE_PUBLISHED_BRIEFS = `${BEFORE_MEMORY_SOURCES} ALTER TABLE messages DROP COLUMN brief_json; DROP TABLE brief_handoffs;`;
+/** What a person heard of a reply spoken on a call wasn't kept before migration 58. */
+export const BEFORE_HEARD = `${BEFORE_PUBLISHED_BRIEFS} ALTER TABLE messages DROP COLUMN heard_up_to;`;
+/** Routines had no purpose, reads or delivery before migration 57. Each earlier record builds on this one. */
+export const BEFORE_BRIEFS = `${BEFORE_HEARD} ALTER TABLE check_ins DROP COLUMN purpose; ALTER TABLE check_ins DROP COLUMN reads_json; ALTER TABLE check_ins DROP COLUMN deliver_json;`;
+/** Calls weren't kept before migration 56. */
+export const BEFORE_CALLS = `${BEFORE_BRIEFS} DROP TABLE calls; ALTER TABLE messages DROP COLUMN call_id;`;
+/** What a restart did to a turn wasn't kept before migration 55. */
+export const BEFORE_RECOVERY = `${BEFORE_CALLS} ALTER TABLE turns DROP COLUMN recovery_json; ALTER TABLE requests DROP COLUMN closed_by_restart;`;
+/** Deleted routines weren't kept for Undo, nor routines' changes marked, before migration 54. */
+export const BEFORE_REMOVED_ROUTINES = `${BEFORE_RECOVERY} ALTER TABLE check_ins DROP COLUMN removed_at; ALTER TABLE check_ins DROP COLUMN change_id;`;
+/** Turns' attempts weren't kept before migration 53. */
+export const BEFORE_TURN_ATTEMPTS = `${BEFORE_REMOVED_ROUTINES} DROP TABLE turn_attempts;`;
+/** Engine calls weren't marked on items before migration 52. */
+export const BEFORE_ENGINE_CALLS = `${BEFORE_TURN_ATTEMPTS} ALTER TABLE items DROP COLUMN engine_tool; ALTER TABLE items DROP COLUMN engine_title;`;
+/** Quotes weren't kept on messages before migration 51. */
+export const BEFORE_QUOTES = `${BEFORE_ENGINE_CALLS} ALTER TABLE messages DROP COLUMN quotes_json;`;
+/** Refusals' kinds weren't kept before migration 50. Each earlier record builds on this one. */
+export const BEFORE_REFUSAL_KINDS =
+  BEFORE_QUOTES + " ALTER TABLE receipts DROP COLUMN refused_kind;";
+/** Permissions weren't kept before migration 49. */
 export const BEFORE_COMPUTER =
-  "ALTER TABLE bots DROP COLUMN can_use_mac; ALTER TABLE tasks DROP COLUMN can_use_mac;";
+  BEFORE_REFUSAL_KINDS +
+  " ALTER TABLE bots DROP COLUMN can_use_mac; ALTER TABLE tasks DROP COLUMN can_use_mac;";
 export const BEFORE_ANSWERS = BEFORE_COMPUTER + " ALTER TABLE messages DROP COLUMN answers_json;";
 
 /**
@@ -186,11 +286,138 @@ export const BEFORE_SUBSCRIPTIONS = `
 /** A path for a new record in a folder this test owns. */
 export const recordPath = (): string => join(tempDir("engine-"), "record.sqlite");
 
+// Run the real migrations once per test file. Keep only the bytes of a
+// private, closed database. Opening each copy gives it a new engine id.
+let emptySchema: Buffer | undefined;
+function migratedSchema(): Buffer {
+  if (emptySchema) return emptySchema;
+  const path = recordPath();
+  const db = openDatabase(path);
+  try {
+    db.prepare("DELETE FROM meta WHERE key = ?").run(ENGINE_ID);
+  } finally {
+    db.close();
+  }
+  emptySchema = readFileSync(path);
+  return emptySchema;
+}
+
+/**
+ * The record `raw` holds, made again as an engine whose last migration is `version` keeps it: its
+ * schema built by the real migrations up to `version` on an empty record, then every row it holds
+ * put back with the columns that schema has. Never made by undoing a newer schema, so a migration
+ * added after `version` can't break it. Nothing a newer engine wrote is lost unseen: it throws
+ * when a column or a table that schema doesn't have holds any value, so a check that imitates an
+ * older engine sets every value that engine wrote itself. A column at its own default holds none:
+ * nothing wrote it. `raw` is the closed record, opened alone.
+ */
+export function recordAt(raw: DatabaseSync, version: number): void {
+  const target = new DatabaseSync(":memory:");
+  try {
+    migrateTo(target, version);
+    const at = (db: DatabaseSync, table: string) =>
+      db.prepare(`PRAGMA table_info("${table}")`).all() as {
+        name: string;
+        dflt_value: string | null;
+      }[];
+    const kept = new Set(
+      (
+        target
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+          )
+          .all() as { name: string }[]
+      ).map(({ name }) => name),
+    );
+    for (const { name: table } of raw
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+      .all() as { name: string }[]) {
+      if (!kept.has(table)) {
+        if (raw.prepare(`SELECT 1 FROM "${table}" LIMIT 1`).get() !== undefined)
+          throw new Error(`${table} has rows a record at schema ${version} can't keep.`);
+        continue;
+      }
+      const has = new Set(at(target, table).map(({ name }) => name));
+      for (const { name: column, dflt_value: unset } of at(raw, table).filter(
+        ({ name }) => !has.has(name),
+      ))
+        if (
+          raw
+            .prepare(
+              `SELECT 1 FROM "${table}" WHERE "${column}" IS NOT NULL
+                AND "${column}" IS NOT ${unset ?? "NULL"} LIMIT 1`,
+            )
+            .get()
+        )
+          throw new Error(
+            `${table}.${column} holds a value a record at schema ${version} can't keep.`,
+          );
+    }
+  } finally {
+    target.close();
+  }
+  const names = (where: string) =>
+    (
+      raw
+        .prepare(
+          `SELECT name FROM ${where}.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`,
+        )
+        .all() as { name: string }[]
+    ).map(({ name }) => name);
+  const columns = (where: string, table: string) =>
+    (raw.prepare(`PRAGMA ${where}.table_info("${table}")`).all() as { name: string }[]).map(
+      ({ name }) => name,
+    );
+  raw.exec("PRAGMA foreign_keys = OFF; ATTACH ':memory:' AS kept");
+  const tables = names("main");
+  for (const table of tables)
+    raw.exec(`CREATE TABLE kept."${table}" AS SELECT * FROM main."${table}"`);
+  const sequences = raw.prepare("SELECT name, seq FROM main.sqlite_sequence").all() as {
+    name: string;
+    seq: number;
+  }[];
+  // Everything the newer schema made goes: triggers, views and indexes, then the tables.
+  for (const { type, name } of raw
+    .prepare(
+      "SELECT type, name FROM main.sqlite_master WHERE name NOT LIKE 'sqlite_%' AND type != 'table'",
+    )
+    .all() as { type: string; name: string }[])
+    raw.exec(`DROP ${type.toUpperCase()} IF EXISTS main."${name}"`);
+  for (const table of tables) raw.exec(`DROP TABLE main."${table}"`);
+  migrateTo(raw, version);
+  for (const table of names("main")) {
+    if (table === "meta" || !tables.includes(table)) continue;
+    const kept = new Set(columns("kept", table));
+    const both = columns("main", table).filter((name) => kept.has(name));
+    const list = both.map((name) => `"${name}"`).join(", ");
+    raw.exec(`INSERT INTO main."${table}" (${list}) SELECT ${list} FROM kept."${table}"`);
+  }
+  // The record's own facts, as it kept them, at this schema: when it began counting what runs use
+  // only where that schema counts it.
+  raw.exec(`INSERT OR REPLACE INTO main.meta (key, value) SELECT key, value FROM kept.meta
+    WHERE key != 'schema_version' AND (key != 'usage_counted_from'
+      OR EXISTS (SELECT 1 FROM main.meta WHERE key = 'usage_counted_from'))`);
+  raw
+    .prepare("UPDATE main.meta SET value = ? WHERE key = 'opened_for_schema'")
+    .run(String(version));
+  raw.exec("DELETE FROM main.sqlite_sequence");
+  for (const { name, seq } of sequences)
+    raw.prepare("INSERT INTO main.sqlite_sequence (name, seq) VALUES (?, ?)").run(name, seq);
+  raw.exec("DETACH kept; PRAGMA foreign_keys = ON");
+}
+
+/** Open this test's record without adding a bot. Only a new file gets the empty schema. */
+export function openTestRecord(path: string, options: RecordOptions = {}): EngineRecord {
+  if (!existsSync(path)) writeFileSync(path, migratedSchema(), { flag: "wx", mode: 0o600 });
+  const record = openRecord(path, options);
+  onTestFinished(() => record.close());
+  return record;
+}
+
 /** A record with counting ids and a ready bot `bot-1` (put in without an event), closed when the test ends. */
 export function testRecord(path = recordPath(), options: RecordOptions = {}): EngineRecord {
   let next = 0;
-  const record = openRecord(path, { newId: () => `id-${++next}`, ...options });
-  onTestFinished(() => record.close());
+  const record = openTestRecord(path, { newId: () => `id-${++next}`, ...options });
   const db = new DatabaseSync(path);
   try {
     db.exec(
@@ -201,6 +428,32 @@ export function testRecord(path = recordPath(), options: RecordOptions = {}): En
     db.close();
   }
   return record;
+}
+
+export function testConnection(record: EngineRecord, botId?: string) {
+  const account = {
+    provider: "google",
+    address: "notes@example.com",
+    state: "connected",
+    scopes: ["gmail.readonly"],
+    connectedAt: 500,
+  };
+  const payload = { ...account, connectedBy: new ConnectionPerson() };
+  const [connectionId] = record.commit({ id: "add", kind: "connection.record", payload, at: 500 })
+    .receipt.made;
+  if (!connectionId) throw new Error("Missing account");
+  if (botId) {
+    const grant = {
+      botId,
+      connectionId,
+      capability: "read",
+      mode: "allow",
+      reviewed: record.shell().sequence,
+    };
+    const { receipt } = record.commit({ id: "enable", kind: "grant.set", payload: grant, at: 501 });
+    if (receipt.status !== "accepted") throw new Error("Missing grant");
+  }
+  return { account, connectionId };
 }
 
 export const createTask = (record: EngineRecord, id = "create-1", at = 1000) =>

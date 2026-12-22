@@ -6,32 +6,41 @@
   - list:
     - listitem:
       - heading "Bots" [level=2]
+      - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
       - button "Add a bot"
     - listitem:
       - list "Bot list":
         - listitem:
+          - button "Otto's chats"
           - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
         - listitem:
+          - button "Juniper's chats" [expanded]
           - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+          - list "Juniper's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Heat pump vs. gas furnace"
+              - button "Settle Heat pump vs. gas furnace"
+            - listitem:
+              - button "Library e-book apps compared, unread": Library e-book apps compared
+              - button "Settle Library e-book apps compared"
+            - listitem:
+              - button "Caffeine cutoff time"
+              - button "Settle Caffeine cutoff time"
+            - listitem:
+              - button "Settled"
         - listitem:
+          - button "Marlow's chats"
           - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
         - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
-    - listitem:
-      - heading "Tasks" [level=2]
-      - button "New task"
-      - list "Juniper's tasks":
-        - listitem:
-          - button "Heat pump vs. gas furnace"
-        - listitem:
-          - button "Library e-book apps compared, unread": Library e-book apps compared
-        - listitem:
-          - button "Caffeine cutoff time"
-        - listitem:
-          - button "Main"
-        - listitem:
-          - button "Archived"
+          - button "New task with Quartermaster of the Family Calendar and Errands"
   - status
   - button "Routines"
   - button "127.0.0.1:18789, connected. Open the gateway menu."
@@ -49,32 +58,35 @@
   - status
 - button "Close work panel"
 - dialog "Work":
-  - button "Bot settings" [pressed]
+  - button "Back"
+  - heading "Settings" [level=2]
   - button "Close work panel"
   - button "Change Juniper's picture"
   - heading "Juniper" [level=2]:
     - button "Juniper. Rename": Juniper
   - button "Change Juniper's label, research": research
-  - tablist "Work":
-    - tab "Library"
-    - tab "Instructions"
-    - tab "Details"
-    - tab "Computer"
   - region "Bot settings":
-    - heading "About" [level=3]
-    - button "Instructions How it works, 4 lines · Personality, 1 line"
-    - term: What it's for
-    - definition:
-      - 'button "What it''s for: Helps me find things out and keeps the other bots on track.. Change"': Helps me find things out and keeps the other bots on track.
-    - heading "Model" [level=3]
-    - button "Runs on. Open.": Runs on
-    - 'button "Model: gpt-5.5"': gpt-5.5
-    - 'button "Effort: Medium"': Effort Medium
-    - heading "Permissions" [level=3]
-    - text: Ask before changes Juniper asks you before it changes anything or runs a command that changes something.
-    - switch "Ask before changes"
+    - region "Instructions":
+      - heading "Instructions" [level=3]
+      - term: What it's for
+      - definition:
+        - 'button "What it''s for: Helps me find things out and keeps the other bots on track. Change"': Helps me find things out and keeps the other bots on track.
+      - button "How it works"
+      - button "Personality"
+    - region "Memory":
+      - button "Memory"
+    - region "Permissions":
+      - heading "Permissions" [level=3]
+      - text: Ask before changes Juniper asks you before it changes anything or runs a command that changes something.
+      - switch "Ask before changes"
+    - region "Model":
+      - heading "Model" [level=3]
+      - button "Runs on. Open.": Runs on
+      - 'button "Model: gpt-5.5"': gpt-5.5
+      - 'button "How hard it thinks: Medium"': How hard it thinks Medium
+    - region "Routines":
+      - button "Routines"
     - heading "More" [level=3]
-    - button "Memory"
     - 'button "Usage: 2.24M tokens this week. Open."': Usage 2.24M tokens this week
     - heading "Manage" [level=3]
     - button "Duplicate…"

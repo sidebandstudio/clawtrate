@@ -282,7 +282,7 @@ test.describe("the Work pane's edge when the window changes mid-drag, desktop", 
   async function pressDivider(page: Page) {
     await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`);
     await railOnEngine(page);
-    expect(await paneWidth(page)).toBe(360);
+    expect(await paneWidth(page)).toBe(392);
     const native = await nativeWindow(page);
     const frames = await holdFrames(page);
     const box = (await divider(page).boundingBox())!;
@@ -292,48 +292,48 @@ test.describe("the Work pane's edge when the window changes mid-drag, desktop", 
     return { native, frames, x, y };
   }
 
-  test("#1464: simulated hidden page with the drag's last frame not drawn: back where it began, the pane is at 360 and its separator says 360, in number and in words", async ({
+  test("#1464: simulated hidden page with the drag's last frame not drawn: back where it began, the pane is at 392 and its separator says 392, in number and in words", async ({
     page,
   }) => {
     const { native, frames, x, y } = await pressDivider(page);
     await native.move(x - 60, y, true);
     await frames.run();
-    expect(await paneWidth(page)).toBe(420);
-    await expect(divider(page)).toHaveAttribute("aria-valuenow", "420");
+    expect(await paneWidth(page)).toBe(452);
+    await expect(divider(page)).toHaveAttribute("aria-valuenow", "452");
     await native.move(x, y, true);
     expect(await frames.waiting()).toBeGreaterThan(0);
-    await expect(divider(page)).toHaveAttribute("aria-valuenow", "420");
+    await expect(divider(page)).toHaveAttribute("aria-valuenow", "452");
     await visibility(page, true);
-    expect(await paneWidth(page)).toBe(360);
-    await expect(divider(page)).toHaveAttribute("aria-valuenow", "360");
-    await expect(divider(page)).toHaveAttribute("aria-valuetext", "360 pixels");
+    expect(await paneWidth(page)).toBe(392);
+    await expect(divider(page)).toHaveAttribute("aria-valuenow", "392");
+    await expect(divider(page)).toHaveAttribute("aria-valuetext", "392 pixels");
     expect(await live(page, "--panel-width-live")).toBe("");
     expect(await keptPane(page)).toBeNull();
     await expect(shell(page)).not.toHaveAttribute("data-resizing");
     expect(await divider(page).evaluate((element) => element.hasPointerCapture(1))).toBe(false);
     await visibility(page, false);
     await frames.run();
-    await expect(divider(page)).toHaveAttribute("aria-valuenow", "360");
+    await expect(divider(page)).toHaveAttribute("aria-valuenow", "392");
     await expect(divider(page)).toBeFocused();
   });
 
-  test("#1464: native blur with the drag's last frame not drawn, at a new width: the pane keeps 440 and its separator says 440, in number and in words", async ({
+  test("#1464: native blur with the drag's last frame not drawn, at a new width: the pane keeps 472 and its separator says 472, in number and in words", async ({
     page,
   }) => {
     const { native, frames, x, y } = await pressDivider(page);
     await native.move(x - 60, y, true);
     await frames.run();
-    await expect(divider(page)).toHaveAttribute("aria-valuenow", "420");
+    await expect(divider(page)).toHaveAttribute("aria-valuenow", "452");
     await native.move(x - 80, y, true);
     expect(await frames.waiting()).toBeGreaterThan(0);
     await native.away();
-    expect(await paneWidth(page)).toBe(440);
-    await expect(divider(page)).toHaveAttribute("aria-valuenow", "440");
-    await expect(divider(page)).toHaveAttribute("aria-valuetext", "440 pixels");
+    expect(await paneWidth(page)).toBe(472);
+    await expect(divider(page)).toHaveAttribute("aria-valuenow", "472");
+    await expect(divider(page)).toHaveAttribute("aria-valuetext", "472 pixels");
     expect(await live(page, "--panel-width-live")).toBe("");
-    expect(await keptPane(page)).toBe("440");
+    expect(await keptPane(page)).toBe("472");
     await frames.run();
-    await expect(divider(page)).toHaveAttribute("aria-valuenow", "440");
+    await expect(divider(page)).toHaveAttribute("aria-valuenow", "472");
     await native.back();
     await expect(divider(page)).toBeFocused();
   });

@@ -26,10 +26,15 @@ import {
   arriveAtCard,
   botOnScreen,
   clockText,
+  DEVICE_NOTIFY_LINE,
+  DEVICE_NOTIFY_NOTE,
   listenTaskSaves,
   NOT_KEPT,
   noticeOpening,
+  notificationsDeviceAnnouncement,
+  notificationsDeviceLabel,
   notificationsNote,
+  notificationsOffLine,
   parseClockText,
   pendingTaskChoice,
   QUIET_HOURS_NOTE,
@@ -46,6 +51,7 @@ import {
 import { shownConversation } from "../src/selection.ts";
 
 const ON: NotificationsSnapshot = {
+  enabled: true,
   off: [],
   system: "on",
   platform: "darwin",
@@ -98,6 +104,33 @@ describe("a bot's Notifications row", () => {
     );
     // The switch stays as the person set it.
     expect(html).toContain('aria-checked="true"');
+  });
+
+  it("F-788 while notifications are off on this Mac, the bot switch keeps its value, is disabled and says why", () => {
+    const htmlOn = row({ ...ON, enabled: false, system: "off" });
+    expect(htmlOn).toContain('data-inactive="true"');
+    expect(htmlOn).toContain('aria-checked="true"');
+    expect(htmlOn).toContain("disabled");
+    expect(htmlOn).toContain("Notifications are off on this Mac.");
+    expect(htmlOn).not.toContain("system-notify-off");
+    expect(notificationsNote({ enabled: false, system: "off", platform: "darwin" })).toBe(
+      "Kept on this device.",
+    );
+    const htmlOff = row({ ...ON, enabled: false, off: ["otto"] });
+    expect(htmlOff).toContain('aria-checked="false"');
+    expect(htmlOff).toContain("disabled");
+    expect(notificationsDeviceLabel("darwin")).toBe("Notifications on this Mac");
+    expect(notificationsDeviceLabel("win32")).toBe("Notifications on this PC");
+    expect(notificationsDeviceLabel("other")).toBe("Notifications on this device");
+    expect(notificationsOffLine("darwin")).toBe("Notifications are off on this Mac.");
+    expect(notificationsOffLine("win32")).toBe("Notifications are off on this PC.");
+    expect(notificationsOffLine("other")).toBe("Notifications are off on this device.");
+    expect(notificationsDeviceAnnouncement("darwin", false)).toBe("Notifications off on this Mac");
+    expect(notificationsDeviceAnnouncement("darwin", true)).toBe("Notifications on for this Mac");
+    expect(DEVICE_NOTIFY_LINE).toBe("System alerts for every bot and task.");
+    expect(DEVICE_NOTIFY_NOTE).toBe(
+      "Turns off system notifications here without changing your bots, tasks or quiet hours. Unread marks stay. Kept on this device.",
+    );
   });
 
   it("F-202 a switch the host couldn't keep says so", () => {
@@ -187,9 +220,14 @@ describe("what a chosen notification opens", () => {
 
   it("F-207 its card is brought into view once, and only in its own task", () => {
     arriveAtCard("agent:otto:disk");
-    expect(takeCardArrival("agent:pip:other")).toBe(false);
-    expect(takeCardArrival("agent:otto:disk")).toBe(true);
-    expect(takeCardArrival("agent:otto:disk")).toBe(false);
+    expect(takeCardArrival("agent:pip:other")).toBeNull();
+    expect(takeCardArrival("agent:otto:disk")).toEqual({ taskKey: "agent:otto:disk" });
+    expect(takeCardArrival("agent:otto:disk")).toBeNull();
+    arriveAtCard("agent:otto:disk", "turn-1:call-2");
+    expect(takeCardArrival("agent:otto:disk")).toEqual({
+      taskKey: "agent:otto:disk",
+      requestId: "turn-1:call-2",
+    });
   });
 });
 

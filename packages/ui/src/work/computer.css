@@ -13,6 +13,8 @@
   --bg-hover: rgba(255, 255, 255, 0.06);
   --bg-selected: rgba(255, 255, 255, 0.1);
   --bg-inverse: #f3f3f2;
+  --primary-hover: initial;
+  --button-disabled-label: initial;
   --border: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.16);
   --button-fill: color-mix(in srgb, var(--bg-bubble) 84%, var(--text));

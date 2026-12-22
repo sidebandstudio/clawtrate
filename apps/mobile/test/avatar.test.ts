@@ -94,18 +94,17 @@ describe("the native avatar scene", () => {
     });
   });
 
-  it("uses the still rotation with Reduce Motion and places rotation and scale about the origin", () => {
+  it("holds the pose rotation with Reduce Motion and places rotation and scale about the origin", () => {
     const arm: AvatarShape = {
       kind: "group",
       children: [],
       origin: [10, 20],
-      rotate: 12,
-      still: -54,
-      motion: "wave",
+      rotate: -37,
+      motion: "knock",
       transform: "translate(4 5)",
     };
     expect(avatarElement(arm, options)?.props.transform).toBe(
-      "translate(10 20) rotate(-54) translate(-10 -20) translate(4 5)",
+      "translate(10 20) rotate(-37) translate(-10 -20) translate(4 5)",
     );
     expect(
       avatarElement(
@@ -114,8 +113,11 @@ describe("the native avatar scene", () => {
         { translate: [1, 2], rotate: 30, scale: 1.5 },
       )?.props.transform,
     ).toBe(
-      "translate(1 2) translate(10 20) rotate(30) scale(1.5) translate(-10 -20) translate(4 5)",
+      "translate(1 2) translate(10 20) rotate(30) scale(1.5 1.5) translate(-10 -20) translate(4 5)",
     );
+    expect(
+      avatarElement(arm, { ...options, moving: true }, { scale: [1.1, 0.84] })?.props.transform,
+    ).toBe("translate(10 20) rotate(-37) scale(1.1 0.84) translate(-10 -20) translate(4 5)");
   });
 
   it("converts a snapping claw's normalized dashes and keeps a fixed-width lure ring", () => {
@@ -136,7 +138,9 @@ describe("the native avatar scene", () => {
   it("samples each shared motion through its loop, including delayed blinks and staggered claws", () => {
     for (const [name, motion] of Object.entries(AVATAR_MOTIONS)) {
       const key = name as AvatarMotionName;
-      expect(avatarFrame(key, motion.duration, 0, linear)).toEqual(motion.frames[0]);
+      // A loop starts again; a motion that plays once stays as it ended.
+      const { at: _at, ...values } = motion.once ? motion.frames.at(-1)! : motion.frames[0]!;
+      expect(avatarFrame(key, motion.duration, 0, linear)).toEqual(values);
       const times = motion.frames
         .slice(1)
         .map((frame, i) => ((motion.frames[i]!.at + frame.at) / 2) * motion.duration);
@@ -152,8 +156,17 @@ describe("the native avatar scene", () => {
       }
     }
     expect(avatarFrame("blink", 800, 801, linear)).toBeUndefined();
-    expect(avatarFrame("blink", 10, 0, linear)).toBe(avatarFrame("blink", 500, 0, linear));
-    expect(avatarFrame("snap", 0, -300, linear)).toMatchObject({ dash: [97, 3], dashOffset: 9.5 });
+    expect(avatarFrame("blink", 10, 0, linear)).toEqual(avatarFrame("blink", 500, 0, linear));
+    // The right arm a beat ahead: up on the keys at 9% of the loop.
+    expect(
+      avatarFrame("patter-right", 0, -0.09 * AVATAR_MOTIONS["patter-right"].duration, linear),
+    ).toEqual({ rotate: 42 });
+    // A value a keyframe leaves out runs on from the keyframes either side that give it, as in CSS.
+    const setDown = avatarFrame("set-down", 0.25 * AVATAR_MOTIONS["set-down"].duration, 0, linear)!;
+    expect(setDown.opacity).toBe(1);
+    expect(setDown.translate![1]).toBeCloseTo(2 - (2.6 * 0.25) / 0.59);
+    // A question waits unseen through its delay, then pops up.
+    expect(avatarFrame("hello", 50, 110, linear)).toEqual({ opacity: 0, scale: 0.25 });
     expect(avatarFrame("bob", 150, 0, (x) => x * x)?.translate).toEqual([0, -0.35]);
   });
 
@@ -166,12 +179,17 @@ describe("the native avatar scene", () => {
     expect(avatarHold("blink", 0.98 * duration, 0)).toBeCloseTo(0.02 * duration);
     // The next loop starts held again.
     expect(avatarHold("blink", duration + 100, 0)).toBeCloseTo(0.91 * duration - 100);
-    // A hop rests after landing; a bob and a snapping claw never rest.
-    expect(avatarHold("hop", 0.5 * AVATAR_MOTIONS.hop.duration, 0)).toBeCloseTo(
-      0.5 * AVATAR_MOTIONS.hop.duration,
-    );
+    // A hop moves until it settles, then holds for good; a bob and typing never rest.
+    expect(avatarHold("hop", 0.5 * AVATAR_MOTIONS.hop.duration, 0)).toBe(0);
+    expect(avatarHold("hop", AVATAR_MOTIONS.hop.duration, 0)).toBe(Infinity);
     expect(avatarHold("bob", 100, 0)).toBe(0);
-    expect(avatarHold("snap", 0, -300)).toBe(0);
+    expect(avatarHold("typing", 100, -300)).toBe(0);
+    // A laptop set down moves until it lands, then holds for good, so nothing wakes for it again.
+    const { duration: setDown } = AVATAR_MOTIONS["set-down"];
+    expect(avatarHold("set-down", 0.5 * setDown, 0)).toBe(0);
+    expect(avatarHold("set-down", setDown, 0)).toBe(Infinity);
+    const { at: _at, ...landed } = AVATAR_MOTIONS["set-down"].frames.at(-1)!;
+    expect(avatarFrame("set-down", 3 * setDown, 0, linear)).toEqual(landed);
   });
 });
 
@@ -181,9 +199,10 @@ describe("the phone's creature motions", () => {
     ["clawling", "thinking", "sway", undefined],
     ["shellfolk", "thinking", "tilt", undefined],
     ["lantern", "thinking", "lure-sway", undefined],
-    ["clawling", "working", "bob", undefined],
-    ["shellfolk", "working", "crawl", undefined],
-    ["clawling", "waiting", "lean", "blink"],
+    ["clawling", "working", "typing", undefined],
+    ["shellfolk", "working", "typing", undefined],
+    ["lantern", "working", "typing", undefined],
+    ["clawling", "waiting", "ask", "blink"],
     ["clawling", "blocked", undefined, undefined],
     ["clawling", "done", "hop", undefined],
   ] as const)(
@@ -207,10 +226,10 @@ describe("the phone's creature motions", () => {
     expect(replyMotion(true, null, false)).toBeUndefined();
   });
 
-  it("uses the existing hop's timing, including its resting pose", () => {
+  it("uses the shared hop's timing, stretching across and down apart, and its resting pose", () => {
     const track = motionTrack("hop", (time) => time);
-    expect(track.find(({ at }) => at === 0.1)?.y).toBe(-2.8);
-    expect(track.find(({ at }) => at === 0.24)?.y).toBe(0);
-    expect(track.at(-1)).toEqual({ at: 1, x: 0, y: 0, rotate: 0, scale: 1 });
+    expect(track.find(({ at }) => at === 0.15)).toMatchObject({ y: 0, sx: 1.1, sy: 0.84 });
+    expect(track.find(({ at }) => at === 0.34)).toMatchObject({ y: -4.3, sx: 0.95, sy: 1.07 });
+    expect(track.at(-1)).toEqual({ at: 1, x: 0, y: 0, rotate: 0, sx: 1, sy: 1 });
   });
 });

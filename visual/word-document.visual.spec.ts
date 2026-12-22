@@ -137,7 +137,7 @@ test.describe("word document behaviour", () => {
   test("F-650: a Word document reopens at the block that was at the top", async ({ page }) => {
     await open(page);
     await show(page, "trail-report.docx", "docx");
-    const blocks = ".reader-preview > .md > *";
+    const blocks = ".reader-preview .docx-sheet > *";
     const topBlock = () =>
       page.evaluate((marks) => {
         const edge = document.querySelector(".work-sections")!.getBoundingClientRect().top;

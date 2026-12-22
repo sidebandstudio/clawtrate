@@ -1,6 +1,12 @@
 # The push sender
 
-The push sender takes the engine's notifications to Apple's push service (APNs). It lives in [`packages/push-sender`](../../packages/push-sender). The design is [push.md](../design/push.md), section 2.3. It is not deployed anywhere yet, and no APNs signing key is held.
+The push sender takes the engine's notifications to Apple's push service (APNs). It lives in [`packages/push-sender`](../../packages/push-sender). It runs at `https://push.clawtrate.dev`, which every released engine is built with (`PUSH_SENDER_URL` in `apps/desktop/packaging/release-beta.ts`) and every TestFlight build registers with (`EXPO_PUBLIC_CLAWTRATE_PUSH_URL`). Its APNs signing key is limited to `dev.clawtrate.mobile` and never enters the repository.
+
+## Payload limits
+
+The engine and the sender each cap the HTTP request body at 4,096 bytes. Deploy the sender at `push.clawtrate.dev` before rolling out engines that send longer briefs. The old sender rejects a sealed brief over 1,024 characters.
+
+A brief holds up to 1,500 graphemes and 1,625 UTF-8 bytes. Web Push adds 103 bytes (21 for the header, 65 for the public key, one delimiter and a 16-byte tag). The 1,728 bytes encode to 2,304 base64url characters (`MAX_BRIEF_CHARS`). The largest APNs envelope takes 1,746 bytes with the longest fixed alert, `disconnected`'s, `mutable-content` and three 256-character ids that each need JSON escaping. The total is 4,050 bytes, 46 below APNs' 4,096-byte limit. An approval's `turnId` and `requestId` add its answer category and the two ids. When those would take the envelope over 4,096 bytes, the sender leaves all three out and keeps the brief, so the notification only opens the task.
 
 ## Run it against the stand-in
 
@@ -20,7 +26,7 @@ curl -i -X POST http://127.0.0.1:8787/ \
   -d '{"address":"'"$ADDRESS"'","kind":"question","engineId":"e1","botId":"b1","taskId":"t1","botName":"Pip"}'
 ```
 
-The second call answers `200`, and the stand-in prints the alert "Pip: Has a question for you." with the four custom keys. An address the sender doesn't know answers `410`.
+The second call answers `200`, and the stand-in prints the alert "Clawtrate: Has a question for you." with the four custom keys. An address the sender doesn't know answers `410`.
 
 The engine takes only an `https://` address from `CLAWTRATE_ENGINE_PUSH_URL`, so it can't be pointed at this plain-HTTP sender by hand. The end-to-end test does it with TLS on loopback and a certificate it makes for the run (below).
 
@@ -37,7 +43,7 @@ The engine takes only an `https://` address from `CLAWTRATE_ENGINE_PUSH_URL`, so
 | `CLAWTRATE_PUSH_PORT`          | Optional. The port on `127.0.0.1`, 8787 by default.                   |
 | `CLAWTRATE_PUSH_APNS_ORIGIN`   | Optional. A stand-in APNs for both environments, in place of Apple's. |
 
-It listens on loopback only, in plain HTTP. A TLS proxy goes in front of it. Where it runs is not decided yet.
+It listens on loopback only, in plain HTTP. A TLS proxy on the same machine goes in front of it and must set `X-Forwarded-For`: the sender counts each phone's registrations by that header's last entry, since every request reaches it from the proxy.
 
 ## Tests
 

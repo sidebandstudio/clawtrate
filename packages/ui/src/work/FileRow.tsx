@@ -12,6 +12,7 @@ import {
   FolderIcon,
   MediaIcon,
   PictureIcon,
+  PinIcon,
 } from "../icons.tsx";
 import { formatSize, nameParts } from "./files-format.ts";
 
@@ -40,6 +41,28 @@ export function FileName({ name }: { name: string }) {
   );
 }
 
+/** A Library row's pin: where the file's key is, whether it is pinned, and the press. */
+export type RowPin = { key: string; pinned: boolean; onPin: () => void };
+
+/** "Pin NAME" or "Unpin NAME", pressed while pinned; beside a Library row, never inside it. */
+export function PinButton({ name, pin }: { name: string; pin: RowPin }) {
+  const label = `${pin.pinned ? "Unpin" : "Pin"} ${name}`;
+  return (
+    <button
+      type="button"
+      className="icon-button file-pin"
+      data-variant="quiet"
+      data-pin={pin.key}
+      aria-label={label}
+      title={label}
+      aria-pressed={pin.pinned}
+      onClick={pin.onPin}
+    >
+      <PinIcon />
+    </button>
+  );
+}
+
 const MARK_WORDS: Record<FileMark, string> = {
   writing: "Writing…",
   "this-run": "Changed this run",
@@ -59,7 +82,10 @@ export function FileRow({
   now,
   onOpen,
   thumb,
+  pin,
 }: {
+  /** The Library's pin for the row; none in the workspace's folders. */
+  pin?: RowPin | undefined;
   /** A picture of the file in place of its kind's icon (`TaskFileThumb`), given its icon to fall back on. */
   thumb?: ((icon: ReactNode) => ReactNode) | undefined;
   rowKey: string;
@@ -93,7 +119,7 @@ export function FileRow({
         .filter(Boolean)
         .join(", ");
   return (
-    <li>
+    <li className={pin ? "file-item" : undefined}>
       <button
         type="button"
         className="file-row"
@@ -125,6 +151,7 @@ export function FileRow({
         </span>
         {isFolder && <ChevronIcon className="chevron" />}
       </button>
+      {pin && <PinButton name={name} pin={pin} />}
     </li>
   );
 }

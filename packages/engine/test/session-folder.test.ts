@@ -396,7 +396,7 @@ describe("a named subscription's folder replaced at the same path", () => {
       await e.turn(taskId);
       expect(e.saved(taskId)).toMatchObject({ id: "session-1", home: e.identity(work.id) });
       // Another permission opens the session anew: the open one is closed first, and that waits.
-      e.ok("bot.update", { botId, permissions: "ask" });
+      e.ok("bot.update", { botId, permissions: "full" });
       const release = e.stand.holdClose();
       e.ok("message.send", { taskId, text: "Hello" });
       const running = e.drain();
@@ -419,7 +419,7 @@ describe("a named subscription's folder replaced at the same path", () => {
     const work = e.subscription("Work");
     const { botId, taskId } = await e.task("Ada", work.id);
     await e.turn(taskId);
-    e.ok("bot.update", { botId, permissions: "ask" });
+    e.ok("bot.update", { botId, permissions: "full" });
     const release = e.stand.holdClose();
     e.ok("message.send", { taskId, text: "Hello" });
     const running = e.drain();
@@ -442,7 +442,7 @@ describe("a named subscription's folder replaced at the same path", () => {
     const work = e.subscription("Work");
     const { botId, taskId } = await e.task("Ada", work.id);
     await e.turn(taskId);
-    e.ok("bot.update", { botId, permissions: "ask" });
+    e.ok("bot.update", { botId, permissions: "full" });
     const release = e.stand.holdClose();
     e.ok("message.send", { taskId, text: "Hello" });
     const running = e.drain();
@@ -674,7 +674,7 @@ for (const as of ["kept", "coarse", "absent"] as const)
       if (boundary === "close") {
         await e.turn(taskId);
         // Another permission opens the session anew: the open one is closed first.
-        e.ok("bot.update", { botId, permissions: "ask" });
+        e.ok("bot.update", { botId, permissions: "full" });
       }
       e.stand.limit();
       const release = boundary === "open" ? e.stand.hold(work.home) : e.stand.holdClose();

@@ -6,8 +6,30 @@
 // answers are folded as the engine's client gives them (packages/engine-client/src/commands/):
 // a copy is made whole or not sent, a bot is made whole, and Refresh says what it found. The
 // subscriptions and models are made up.
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import type { ClawtrateBridge, ClawtrateState } from "../packages/core/src/index.ts";
+
+type Frames = { releaseFrames: () => void };
+/** Animation frames asked for from now wait until `releaseFrames`: a slow frame, made certain. */
+export const holdFrames = (page: Page) =>
+  page.evaluate(() => {
+    const real = window.requestAnimationFrame.bind(window);
+    const held: FrameRequestCallback[] = [];
+    window.requestAnimationFrame = (callback) => (held.push(callback), 0);
+    (window as unknown as Frames).releaseFrames = () => {
+      window.requestAnimationFrame = real;
+      for (const callback of held.splice(0)) real(callback);
+    };
+  });
+/** Runs the held callbacks and waits until they have run. */
+export const releaseFrames = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        (window as unknown as Frames).releaseFrames();
+        requestAnimationFrame(() => done());
+      }),
+  );
 
 /** `listed`: the models Codex lists after its default, with efforts; else its default alone. */
 export async function onEngine(page: Page, { listed = false }: { listed?: boolean } = {}) {
@@ -48,11 +70,11 @@ export async function onEngine(page: Page, { listed = false }: { listed?: boolea
     });
     const efforts = ["low", "medium", "high"];
     const MODELS = [
-      model("codex", "default", "Codex's default", listed ? efforts : []),
+      model("codex", "default", "Codex picks", listed ? efforts : []),
       ...(listed
         ? [model("codex", "gpt-a", "GPT A", efforts), model("codex", "gpt-b", "GPT B")]
         : []),
-      model("claude", "default", "Claude Code's default"),
+      model("claude", "default", "Claude Code picks"),
     ];
     const UNREAD = {
       status: "unread",
@@ -186,4 +208,26 @@ export async function onEngine(page: Page, { listed = false }: { listed?: boolea
       return answer;
     }) as ClawtrateBridge["invoke"];
   }, listed);
+}
+
+/**
+ * One of the open bot's instruction files, from its Settings' first section (#3599): How it works
+ * (AGENTS.md) or Personality (SOUL.md), by the gear or on a pane already on Settings. Returns the
+ * Settings region the editor is drawn in.
+ */
+export async function openInstructions(
+  page: Page,
+  row: "How it works" | "Personality" = "How it works",
+) {
+  const pane = page.getByTestId("work-panel");
+  const settings = pane.getByRole("region", { name: "Bot settings" });
+  const gear = pane.getByRole("button", { name: /^Bot settings/ });
+  const back = settings.getByRole("button", { name: "Back to settings" });
+  const rows = settings.getByRole("button", { name: /^How it works/ });
+  await expect(gear.or(back).or(rows)).toBeVisible();
+  if (await gear.isVisible()) await gear.click();
+  if (await back.isVisible()) await back.click();
+  await settings.getByRole("button", { name: new RegExp(`^${row}`) }).click();
+  await expect(settings.getByRole("heading", { name: row, exact: true })).toBeVisible();
+  return settings;
 }

@@ -5,7 +5,7 @@
 // read, and once it let this Mac go. The host is the desktop app on its engine (`?other=`, the fixture's
 // `other-computer.ts`); every address and code is made up.
 import { test, type Page } from "@playwright/test";
-import type { ClawtrateState } from "../packages/core/src/index.ts";
+import type { BotHome, ClawtrateState } from "../packages/core/src/index.ts";
 import {
   contextFor,
   expect,
@@ -74,16 +74,17 @@ async function computer(page: Page) {
   const settings = settingsPage(page);
   await expect(settings.first()).toBeVisible();
   await settings
-    .getByRole("button", { name: /^Machines/ })
+    .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
   return settings;
 }
 
-/** Add a machine ›, then Have a setup code?: the sheet that pastes one. */
+/** Add a machine › Set up over SSH, then Have a setup code?: the sheet that pastes one. */
 async function pasteSheet(page: Page) {
   const settings = await computer(page);
-  await settings.getByRole("button", { name: /^Add a machine/ }).click();
+  await settings.getByRole("button", { name: /^Add a computer/ }).click();
+  await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
   await page
     .getByTestId("add-machine")
     .getByRole("button", { name: /^Have a setup code/ })
@@ -100,7 +101,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await pasteSheet(page);
       const sheet = page.getByTestId("other-computer");
       await expect(
-        sheet.getByRole("heading", { name: "Connect to another machine" }),
+        sheet.getByRole("heading", { name: "Connect to another computer" }),
       ).toBeVisible();
       await sheet.getByRole("textbox", { name: "Setup code" }).fill(LINK);
       await expect(
@@ -109,12 +110,61 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `other-computer-sheet-dark-${size.name}.png`);
     });
 
+    test("#4446: only the setup code's sheet shows while it is open; closing it brings Add a computer back as it was", async ({
+      page,
+    }) => {
+      await open(page);
+      const settings = await computer(page);
+      await settings.getByRole("button", { name: /^Add a computer/ }).click();
+      await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
+      const add = page.getByTestId("add-machine");
+      await add.getByRole("textbox").fill("homelab");
+      const way = add.getByRole("button", { name: /^Have a setup code/ });
+      const place = await add.boundingBox();
+      const code = page.getByTestId("other-computer");
+      const closes = [
+        () => page.keyboard.press("Escape"),
+        () => code.getByRole("button", { name: "Close" }).click(),
+      ];
+      for (const close of closes) {
+        await way.click();
+        await expect(code.getByRole("textbox", { name: "Setup code" })).toBeFocused();
+        await expect(add).toBeHidden();
+        await expect(page.getByRole("dialog", { name: "Add a computer" })).toHaveCount(0);
+        // One scrim, not two: the window behind is as dim as it was.
+        expect(
+          await add.evaluate((sheet) => getComputedStyle(sheet, "::backdrop").visibility),
+        ).toBe("hidden");
+        await close();
+        await expect(code).toHaveCount(0);
+        await expect(add).toBeVisible();
+        await expect(add.getByRole("textbox")).toHaveValue("homelab");
+        await expect(way).toBeFocused();
+        expect(await add.boundingBox()).toEqual(place);
+      }
+    });
+
+    test("#4364: a pasted code for a newer Clawtrate says to update", async ({ page }) => {
+      await open(page);
+      await pasteSheet(page);
+      const sheet = page.getByTestId("other-computer");
+      const field = sheet.getByRole("textbox", { name: "Setup code" });
+      await field.fill("clawtrate://enroll?v=9");
+      await expect(sheet.getByRole("alert")).toHaveText(
+        "This code needs a newer Clawtrate. Update Clawtrate, then try again.",
+      );
+      // Today's code in its place is read as ever.
+      await field.fill(LINK);
+      await expect(sheet.getByRole("alert")).toHaveCount(0);
+      await expect(sheet.getByTestId("other-leads")).toBeVisible();
+    });
+
     test("3: Where do I get one? unfolds to the two places", async ({ page }) => {
       await open(page);
       await pasteSheet(page);
       const sheet = page.getByTestId("other-computer");
       await sheet.getByRole("button", { name: "Where do I get one?" }).click();
-      await expect(sheet.getByText("Clawtrate is open on that machine")).toBeVisible();
+      await expect(sheet.getByText("Clawtrate is open on that computer")).toBeVisible();
       await expect(sheet.getByText("It runs there with no window")).toBeVisible();
       await picture(page, `other-computer-where-dark-${size.name}.png`);
     });
@@ -132,7 +182,119 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       // goes back to Add a machine, where it came from.
       await expect(page.getByTestId("add-machine")).toHaveCount(0);
       await expect(settings.locator('[data-machine="code"]')).toContainText("studioYour bots");
-      await expect(settings.getByRole("button", { name: /^Add a machine/ })).toBeFocused();
+      await expect(settings.getByRole("button", { name: /^Add a computer/ })).toBeFocused();
+    });
+
+    test("#4401: added, with its bots still on their way: the sheet says so and never that it failed, offers Retry once it is offline, and closes once they are here", async ({
+      page,
+    }) => {
+      await open(page);
+      /** `studio` listed beside this Mac, as the host says it goes on. */
+      const studio = (now: Partial<BotHome>) =>
+        page.evaluate((now) => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            botHomeId: "home-here",
+            botHomes: [
+              {
+                id: "home-here",
+                name: "This Mac",
+                kind: "here",
+                current: true,
+                connected: true,
+                gatewayId: state.connection.gatewayId,
+                bots: state.bots,
+                tasksByBot: state.tasksByBot,
+              },
+              {
+                id: "home-studio",
+                name: "studio",
+                kind: "code",
+                current: false,
+                connected: false,
+                bots: [],
+                tasksByBot: {},
+                ...now,
+              },
+            ],
+          }));
+        }, now);
+      await studio({ connecting: true });
+      await pasteSheet(page);
+      await page.evaluate(() => {
+        const host = window as unknown as {
+          pressed: { type: string }[];
+          clawtrateFixture: {
+            invoke(command: { type: string }): Promise<unknown>;
+            send(command: { type: string }): unknown;
+          };
+        };
+        const { invoke, send } = host.clawtrateFixture;
+        host.pressed = [];
+        host.clawtrateFixture.invoke = (command) => {
+          if (command.type !== "otherComputerConnect") return invoke(command);
+          host.pressed.push({ type: command.type });
+          return Promise.resolve({ kind: "added", name: "studio", homeId: "home-studio" });
+        };
+        host.clawtrateFixture.send = (command) => {
+          if (command.type !== "retryBotHome") return send(command);
+          host.pressed.push(command);
+        };
+      });
+      const pressed = () =>
+        page.evaluate(() => (window as unknown as { pressed: unknown[] }).pressed);
+      const sheet = page.getByTestId("other-computer");
+      const code = sheet.getByRole("textbox", { name: "Setup code" });
+      const connect = sheet.getByRole("button", { name: "Connect", exact: true });
+      const retry = sheet.getByRole("button", { name: "Retry studio" });
+      await code.fill(LINK);
+      await connect.click();
+      await expect(sheet.getByRole("status")).toHaveText(
+        "studio was added. Its bots are still loading.",
+      );
+      await expect(sheet.getByRole("alert")).toHaveCount(0);
+      await expect(retry).toHaveCount(0);
+      // Its code is used up: Connect waits for another.
+      await expect(connect).toHaveAttribute("aria-disabled", "true");
+      await code.press("Enter");
+      expect(await pressed()).toEqual([{ type: "otherComputerConnect" }]);
+      await picture(page, `other-computer-added-dark-${size.name}.png`);
+
+      await studio({});
+      await expect(sheet.getByRole("status")).toHaveText("studio was added, but it's offline now.");
+      await expect(sheet.getByRole("alert")).toHaveCount(0);
+      await picture(page, `other-computer-added-offline-dark-${size.name}.png`);
+      await retry.click();
+      expect(await pressed()).toEqual([
+        { type: "otherComputerConnect" },
+        { type: "retryBotHome", homeId: "home-studio" },
+      ]);
+
+      // That computer ended the session: the way on is a new code, pasted here.
+      await studio({ ended: true });
+      await expect(sheet.getByRole("status")).toHaveText(
+        "studio was added, but it's no longer connected. To use it again, paste a new setup code.",
+      );
+      await expect(retry).toHaveCount(0);
+      await picture(page, `other-computer-added-ended-dark-${size.name}.png`);
+      await sheet.getByRole("button", { name: "Paste a setup code" }).click();
+      await expect(code).toHaveValue("");
+      await expect(code).toBeFocused();
+      await expect(sheet.getByRole("status")).toBeEmpty();
+
+      // Its bots are here: the sheet closes, and Add a computer under it, as after any code.
+      await studio({ connecting: true });
+      await code.fill(LINK);
+      await connect.click();
+      await expect(sheet.getByRole("status")).toHaveText(
+        "studio was added. Its bots are still loading.",
+      );
+      await studio({ connected: true });
+      await expect(sheet).toHaveCount(0);
+      await expect(page.getByTestId("add-machine")).toHaveCount(0);
     });
 
     test("4: its page, connected, with a phone's code there", async ({ page }) => {
@@ -200,7 +362,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       const screen = page.getByTestId("other-screen");
       await expect(screen.getByRole("status")).toHaveText(
-        "Can't reach studio.Check that the machine is online.",
+        "Can't reach studio.Check that the computer is online.",
       );
       await expect(screen.getByRole("heading")).toHaveText("Can't reach studio.");
       // One thing to do, which takes no focus; no way back to an empty Mac here.
@@ -231,6 +393,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         page,
         {
           status: "reconnecting",
+          // Over SSH the host is the name `ssh` takes, and the words say that one.
+          otherComputer: { name: "studio", host: "studio", current: true, here: "this Mac" },
           wait: { ...wait(2_000, 1), gaveUp: { why: "host-unknown", runOnce: "ssh studio" } },
         },
         false,
@@ -264,9 +428,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Remove it and add it again with a new setup code.",
         "Not connected",
       );
-      await expect(screen.getByRole("button")).toHaveText(["Open machine settings"]);
+      await expect(screen.getByRole("button")).toHaveText(["Open computer settings"]);
       await picture(page, `other-computer-stopped-dark-${size.name}.png`);
-      await screen.getByRole("button", { name: "Open machine settings" }).click();
+      await screen.getByRole("button", { name: "Open computer settings" }).click();
       const settings = settingsPage(page);
       await expect(settings.getByTestId("machine-page")).toBeVisible();
       await expect(
@@ -340,7 +504,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await sheet.getByRole("button", { name: "Connect" }).click();
       await expect(
         sheet.getByText(
-          "This code couldn't be used. It may have been used already. Make a new one on that machine.",
+          "This code couldn't be used. It may have been used already. Make a new one on that computer.",
         ),
       ).toBeVisible();
       await picture(page, `other-computer-used-dark-${size.name}.png`);

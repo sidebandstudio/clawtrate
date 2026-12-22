@@ -27,16 +27,28 @@ export interface CheckInScheduler {
 export const fireCommandId = (checkInId: string, slot: number): string =>
   `${REPORT_ID_PREFIX}checkin:${checkInId}:${slot}`;
 
+/** The id a purge is committed under, so it is decided once; its prefix is one no client may use. */
+export const purgeCommandId = (checkInId: string): string =>
+  `${REPORT_ID_PREFIX}checkin-purge:${checkInId}`;
+
 interface Due {
   id: string;
+  botId: string;
   nextRunAt: number;
 }
 
 export function createCheckInScheduler(options: {
   record: EngineRecord;
   clock: SchedulerClock;
+  /**
+   * Looks at the bot's folder again before its routine fires, so a folder put back since it was
+   * found missing runs the routine instead of failing it, and a one-time one is not used up.
+   */
+  recheckBot?: (botId: string) => void;
+  /** The name of the machine the bot works on when that isn't connected now, else undefined. */
+  away?: (botId: string) => string | undefined;
 }): CheckInScheduler {
-  const { record, clock } = options;
+  const { record, clock, recheckBot, away } = options;
   let cancel: (() => void) | undefined;
   let lastError: unknown;
 
@@ -45,13 +57,15 @@ export function createCheckInScheduler(options: {
     const answer = record.readers()["checkins.due"]?.({ now });
     const due = answer !== undefined && "value" in answer ? (answer.value as Due[]) : [];
     let sent = 0;
-    for (const { id, nextRunAt: slot } of due) {
+    for (const { id, botId, nextRunAt: slot } of due) {
       try {
+        recheckBot?.(botId);
         const payload = { checkInId: id, slot };
+        const machine = away?.(botId);
         const fired = record.commit({
           id: fireCommandId(id, slot),
           kind: "checkin.fire",
-          payload,
+          payload: machine === undefined ? payload : { ...payload, away: machine },
           at: now,
         });
         if (!fired.committed) {
@@ -63,6 +77,22 @@ export function createCheckInScheduler(options: {
         }
         const ran = fired.events.find((event) => event.kind === "checkin.ran");
         if ((ran?.payload.run as { status?: string } | undefined)?.status === "sent") sent += 1;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    // Routines the person deleted more than an hour ago go for good, with their runs.
+    const purgeable = record.readers()["checkins.purgeable"]?.({ now });
+    for (const id of purgeable !== undefined && "value" in purgeable
+      ? (purgeable.value as string[])
+      : []) {
+      try {
+        record.commit({
+          id: purgeCommandId(id),
+          kind: "checkin.purge",
+          payload: { checkInId: id },
+          at: now,
+        });
       } catch (error) {
         lastError = error;
       }

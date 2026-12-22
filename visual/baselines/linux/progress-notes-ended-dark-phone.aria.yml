@@ -1,0 +1,17 @@
+- region "Transcript":
+  - heading "Disk almost full on the media box" [level=1]
+  - paragraph: "Context: 18,432 of 128,000 tokens"
+  - text: Today 5:38 PM
+  - group "You":
+    - paragraph: Was this machine a good buy?
+  - toolbar "Actions for your message":
+    - button "Add a reaction to your message"
+    - button "Reply in a thread to your message"
+    - button "More for your message"
+  - group "Otto":
+    - paragraph: It was a good buy for how you use it. A smaller machine would save money, but not enough to cover the two services it runs all day.
+  - toolbar "Actions for Otto's message":
+    - button "Add a reaction to Otto's message"
+    - button "Reply in a thread to Otto's message"
+    - button "More for Otto's message"
+  - status

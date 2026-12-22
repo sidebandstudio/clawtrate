@@ -1,6 +1,12 @@
 // A machine reached over SSH, over a made-up transport in front of a real engine in this process,
 // next to this Mac's engine as the app runs it.
-import { GIVE_UP_MS, initialState, type ClawtrateState, type MachineRun } from "@clawtrate/core";
+import {
+  botMainConversation,
+  GIVE_UP_MS,
+  initialState,
+  type ClawtrateState,
+  type MachineRun,
+} from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,8 +29,12 @@ import { pairedDevicesHost } from "../../src/host/paired-devices.ts";
 import { answerOtherComputerCommand } from "../../src/main/other-computer-commands.ts";
 import {
   createEngineClient,
+  createEngineSession,
+  createStartRecovery,
+  RESTART_WAIT_MS,
   engineLink,
   parseEngineLink,
+  START_ELSEWHERE,
   type PairedDevice,
 } from "@clawtrate/engine-client";
 import {
@@ -89,6 +99,7 @@ async function app(
   store: MachineStore,
   retryFirstMs = 60_000,
   open?: (socketPath: string, url: string) => EngineSocket,
+  restartRetryMs?: number,
 ) {
   const computers = await withOtherComputer({
     local,
@@ -106,6 +117,7 @@ async function app(
     retryFirstMs,
     quietRetryMs: QUIET_MS,
     ...(open ? { open } : {}),
+    ...(restartRetryMs === undefined ? {} : { restartRetryMs }),
   });
   onTestFinished(() => runtime.close());
   return runtime;
@@ -321,7 +333,12 @@ describe("a machine reached over SSH", () => {
     expect(fake.codes).toHaveLength(2);
     const sealed = readFileSync(path);
     const opened = await fakeBox().decrypt(sealed);
-    expect(Object.keys(JSON.parse(opened) as object).sort()).toEqual(["current", "device", "name"]);
+    expect(Object.keys(JSON.parse(opened) as object).sort()).toEqual([
+      "current",
+      "device",
+      "id",
+      "name",
+    ]);
     for (const code of fake.codes) {
       for (const text of [...states, JSON.stringify(runtime.client.state), opened, ...said])
         expect(text).not.toContain(code);
@@ -409,6 +426,33 @@ describe("a machine reached over SSH", () => {
     expect(forwardsOf(fake)).toBe(2);
     expect(await box.devices()).toHaveLength(1);
     await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
+  });
+
+  it("#4268: after the forward drops, a reply in a task a window only previews is still left unread, and one in the chat it shows is read", async () => {
+    const { fake, runtime } = await inUse({}, 20);
+    // Connected comes first, the machine's bots after it.
+    await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
+    const window = runtime.session({});
+    onTestFinished(() => window.dispose());
+    const ada = runtime.client.state.bots[0]!.id;
+    const chat = botMainConversation(ada, runtime.client.state.tasksByBot[ada] ?? []).key;
+    const { key: task } = await window.apply({ type: "newTask", botId: ada, label: "Seed order" });
+    await window.apply({ type: "closeSession", key: task });
+    await window.apply({ type: "openSession", key: chat });
+    // Search's preview of the other task, left open.
+    await window.apply({ type: "openSession", key: task, preview: true });
+
+    await fake.drop();
+    await until(runtime.client.store, (state) => state.connection.status === "reconnecting");
+    await onMachine(runtime);
+    for (const key of [chat, task])
+      await window.apply({ type: "sendMessage", key, text: "Hi", mode: "auto", attachmentIds: [] });
+    const done = await until(runtime.client.store, (state) => {
+      const tasks = state.tasksByBot[ada] ?? [];
+      const each = [chat, task].map((key) => tasks.find((row) => row.key === key));
+      return each.every((row) => row?.status === "done") && each;
+    });
+    expect(done.map((row) => row?.unread)).toEqual([false, true]);
   });
 
   it("reconnects at once on Try now, not waiting for its next try", async () => {
@@ -689,7 +733,7 @@ describe("a machine reached over SSH", () => {
     }
   });
 
-  it("F-150: keeps the machine's bots and their read through a reconnect until the new read, and not after a switch", async () => {
+  it("F-150 #3721: keeps the machine's bots through reconnect and focus changes", async () => {
     const { local, fake, path, runtime } = await inUse({}, 20);
     await runtime.close();
     let list = Promise.resolve();
@@ -727,14 +771,47 @@ describe("a machine reached over SSH", () => {
     );
     expect(reread).toMatchObject({ gatewayId: read.gatewayId, target: read.target });
     expect(botNames(again.client.state)).toEqual(["Ada"]);
-    // To this Mac and back: nothing of the machine's last read is shown before its own.
+    // Returning uses the same live connection and its latest read.
     await again.useMachine("this");
     expect(botNames(again.client.state)).toEqual(["Mia"]);
     list = new Promise(() => {});
     await again.useMachine("machine");
     const back = await onMachine(again);
-    expect(back.bots).toEqual([]);
-    expect(back.discovery.botsRead ?? null).toBeNull();
+    expect(botNames(back)).toEqual(["Ada"]);
+    expect(back.discovery.botsRead).toBe(reread);
+  });
+
+  it("F-782: keeps a window's starts whose answer never came on its outer record, through each switch: read only on their own engine", async () => {
+    const { runtime } = await inUse({});
+    const recovery = createStartRecovery();
+    const window = runtime.session({}, recovery);
+    onTestFinished(() => window.dispose());
+    const stamp = () => {
+      const { gatewayId, target, hello, clientId } = runtime.client.state.connection;
+      return { gatewayId, target, hello, clientId: clientId! };
+    };
+    const startOn = () => {
+      const { gatewayId, target } = runtime.client.state.connection;
+      return recovery.install(
+        recovery.attempt(gatewayId!, target),
+        `import-start:${"1".repeat(32)}`,
+      )!;
+    };
+    const read = (ref: string) => window.apply({ type: "importStarted", ref, stamp: stamp() });
+    // One kept on the machine: read there.
+    const onBox = startOn();
+    expect(await read(onBox)).toEqual({ state: "no-receipt" });
+    // To this Mac, through the inner sessions made again: not read there, and one kept there is.
+    await runtime.useMachine("this");
+    await until(runtime.client.store, (state) => state.connection.status === "connected");
+    await expect(read(onBox)).rejects.toThrow(START_ELSEWHERE);
+    const onMac = startOn();
+    expect(await read(onMac)).toEqual({ state: "no-receipt" });
+    // And back: the machine's is read again, on its new connection.
+    await runtime.useMachine("machine");
+    await onMachine(runtime);
+    expect(await read(onBox)).toEqual({ state: "no-receipt" });
+    await expect(read(onMac)).rejects.toThrow(START_ELSEWHERE);
   });
 
   it("F-150: counts failed tries and says when the next is due; Try now runs one, and no second meanwhile", async () => {
@@ -812,7 +889,7 @@ describe("a machine reached over SSH", () => {
     fake.say.hold = next.promise;
     await runtime.useMachine("machine");
     expect(runtime.client.state.connection).toMatchObject({
-      status: "connecting",
+      status: "reconnecting",
       wait: { since: first.since + 300_000, failed: 0 },
     });
     next.resolve();
@@ -1102,12 +1179,26 @@ describe("a machine reached over SSH", () => {
     await until(runtime.client.store, (state) => botNames(state).join() === "Mia");
   });
 
-  it("keeps a machine a removal failed on, not connected; Try again removes over SSH with no pairing", async () => {
-    const { fake, runtime } = await inUse();
+  it("#3721: a failed SSH removal keeps the same empty home for Try again without retaining a token", async () => {
+    const { fake, runtime, path } = await inUse();
+    const id = runtime.client.state.botHomeId!;
+    const missing: boolean[] = [];
+    const stop = runtime.client.store.subscribe((state) =>
+      missing.push(!state.botHomes?.some((home) => home.id === id)),
+    );
     const { say } = fake;
     say.remove = { result: "remove-failed", at: "program" };
     const failed = { state: "remove-failed", at: "program" };
     expect(await runtime.remove()).toEqual(failed);
+    stop();
+    expect(missing).not.toContain(true);
+    expect(runtime.client.state.botHomes?.find((home) => home.id === id)).toMatchObject({
+      connected: false,
+      current: false,
+      bots: [],
+      tasksByBot: {},
+    });
+    expect((await sealedMachineStore(path, fakeBox()).load())?.device.token).toBe("");
     expect(keptOf(runtime)).toEqual({
       name: "box",
       current: false,
@@ -1131,6 +1222,10 @@ describe("a machine reached over SSH", () => {
     const { say } = fake;
     await runtime.useMachine("this");
     say.down = true;
+    await fake.drop();
+    await until(runtime.client.store, (state) =>
+      state.botHomes?.some((home) => home.kind === "ssh" && !home.connected),
+    );
     const unreached = { state: "remove-failed", at: "reach" };
     expect(await runtime.remove()).toEqual(unreached);
     expect(keptOf(runtime)).toEqual({
@@ -1169,7 +1264,56 @@ describe("a machine reached over SSH", () => {
     expect(keptOf(runtime)).toBeNull();
   });
 
-  it("closes the forward on a switch to this Mac, and on quit; then refuses every machine command", async () => {
+  it("#3721: local, SSH and code homes sharing a name keep distinct labels across rapid switches", async () => {
+    const { runtime } = await inUse();
+    runtime.local.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, computer: "box" },
+    }));
+    const remote = await engineBox();
+    await seedBox(remote.owner);
+    const { code } = (await remote.owner.call("device.code.create", {})) as { code: string };
+    expect(await runtime.connect(engineLink("127.0.0.1:" + remote.engine.port, code))).toEqual({
+      kind: "connected",
+    });
+    const homes = await until(
+      runtime.client.store,
+      (state) =>
+        state.botHomes?.length === 3 &&
+        state.botHomes.every((home) => home.connected && home.bots.length) &&
+        state.botHomes,
+    );
+    const names = homes.map((home) => home.name);
+    expect(new Set(names).size).toBe(3);
+    for (const home of homes) {
+      expect(home.name).toMatch(/^box · [A-F0-9]{4,}$/);
+      expect(runtime.useBotHome(home.id)).toBe(true);
+      expect(runtime.client.state.connection.gatewayId).toBe(home.gatewayId);
+      expect(runtime.client.state.botHomes?.map((each) => each.name)).toEqual(names);
+    }
+  });
+
+  it("#3721: a background SSH reconnect leaves the local chat focused and keeps its own home", async () => {
+    const { fake, runtime } = await inUse();
+    const ssh = runtime.client.state.botHomeId!;
+    const local = runtime.client.state.botHomes!.find((home) => home.kind === "here")!;
+    expect(runtime.useBotHome(local.id)).toBe(true);
+    fake.say.down = true;
+    await fake.drop();
+    const ready = (state: ClawtrateState) =>
+      state.botHomes?.find((home) => home.id === ssh)?.connected;
+    await until(runtime.client.store, (state) => ready(state) === false);
+    expect(runtime.useBotHome(ssh)).toBe(false);
+    expect(runtime.client.state.botHomeId).toBe(local.id);
+    fake.say.down = false;
+    await runtime.retryBotHome(ssh);
+    await until(runtime.client.store, ready);
+    expect(runtime.client.state.botHomeId).toBe(local.id);
+    expect(runtime.useBotHome(ssh)).toBe(true);
+    expect(runtime.client.state.connection.computer).toBe("box");
+  });
+
+  it("#3721: keeps the forward on a switch and closes it on quit, then refuses machine commands", async () => {
     const { fake, runtime } = await inUse();
     await answerMachineCommand(
       { type: "machineUse", computer: "this" },
@@ -1177,7 +1321,7 @@ describe("a machine reached over SSH", () => {
       () => true,
       noOpen,
     );
-    expect(fake.calls.at(-1)).toBe("close");
+    expect(fake.calls).not.toContain("close");
     expect(botNames(runtime.client.state)).toEqual(["Mia"]);
     expect(keptOf(runtime)).toMatchObject({ name: "box", current: false });
 
@@ -1188,7 +1332,7 @@ describe("a machine reached over SSH", () => {
       noOpen,
     );
     await onMachine(runtime);
-    expect(forwardsOf(fake)).toBe(2);
+    expect(forwardsOf(fake)).toBe(1);
     await runtime.close();
     expect(fake.calls.at(-1)).toBe("close");
 
@@ -1196,11 +1340,8 @@ describe("a machine reached over SSH", () => {
     const ask = (command: Parameters<typeof answerMachineCommand>[0]) =>
       answerMachineCommand(command, runtime, () => true, noOpen);
     expect(await ask({ type: "machinesFound" })).toEqual([]);
-    expect(await ask({ type: "machineAdd", name: "box" })).toBeUndefined();
-    expect(await ask({ type: "machineRemove" })).toEqual({
-      state: "remove-failed",
-      at: "no-answer",
-    });
+    expect(await ask({ type: "machineAdd", name: "box" })).toEqual({ state: "stopped" });
+    expect(await ask({ type: "machineRemove" })).toEqual({ state: "unconfirmed" });
     await ask({ type: "machineConnectAgain" });
     await ask({ type: "machineUse", computer: "machine" });
     expect(fake.calls.length).toBe(calls);
@@ -1386,7 +1527,7 @@ describe("a machine reached over SSH", () => {
       expect(forwardsOf(fake)).toBe(forwards + 1);
     });
 
-    it("#2225: stops a waiting Connect again when the machine is forgotten meanwhile, and pairs nothing", async () => {
+    it("#3973: a Forget pressed while Connect again waits for a phone's code answers busy, and Connect again goes on", async () => {
       const { box, fake, runtime } = await inUse();
       const held = Promise.withResolvers<void>();
       fake.say.phone = held.promise;
@@ -1394,15 +1535,12 @@ describe("a machine reached over SSH", () => {
       await asking(fake);
       const forwards = forwardsOf(fake);
       runtime.connectAgain();
-      const forgot = runtime.forgetHere();
+      expect(await runtime.forgetHere()).toEqual({ state: "busy" });
       held.resolve();
       await asked;
-      await forgot;
-      expect(runOf(runtime.client.state)?.status ?? "stopped").toBe("stopped");
-      await pause(50);
-      expect(keptOf(runtime)).toBeNull();
-      expect(forwardsOf(fake)).toBe(forwards);
-      expect(fake.codes).toHaveLength(1);
+      expect((await ended(runtime)).status).toBe("done");
+      expect(keptOf(runtime)).toMatchObject({ name: "box", current: true });
+      expect(forwardsOf(fake)).toBe(forwards + 1);
       expect(await box.devices()).toHaveLength(1);
     });
 
@@ -1484,5 +1622,240 @@ describe("a machine reached over SSH", () => {
     expect(connection.computer).toBe("box");
     await until(again.client.store, (state) => botNames(state).join() === "Ada");
     expect(await box.devices()).toHaveLength(1);
+  });
+});
+
+describe("#3744 #3772: the machine's engine restarting with the forward up", () => {
+  /**
+   * In use on a box with Ada, whose update program restarts its engine on the same home and port,
+   * back once `back` resolves, with the forward up all along. Each dial of the machine is counted,
+   * and when it went (`at`); one made while `away.held` goes nowhere, as one to an engine that
+   * isn't back yet. `retryFirstMs` is the first of the usual waits, `restartRetryMs` the wait
+   * between dials while it restarts.
+   */
+  async function updating({ retryFirstMs = 20, restartRetryMs = 20 } = {}) {
+    const local = await thisMac();
+    const back = Promise.withResolvers<void>();
+    const box = await engineBox({
+      update: () => {
+        void box.restart(back.promise);
+        return new Promise(() => {});
+      },
+    });
+    await seedBox(box.owner);
+    const fake = boxTransport(box, {});
+    const away = { held: false, dials: 0, at: [] as number[] };
+    const nowhere = join(tempDir("gone-"), "e.sock");
+    const store = sealedMachineStore(join(tempDir("kept-"), "machine"), fakeBox());
+    const dial = (socketPath: string, url: string) => {
+      away.dials += 1;
+      away.at.push(performance.now());
+      return throughSocket(away.held ? nowhere : socketPath, url);
+    };
+    const runtime = await app(local, fake.transport, store, retryFirstMs, dial, restartRetryMs);
+    runtime.add("box");
+    expect((await ended(runtime)).status).toBe("done");
+    await onMachine(runtime);
+    await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
+    const session = runtime.session({});
+    onTestFinished(() => session.dispose());
+    const owner = createEngineSession(box.owner);
+    onTestFinished(() => owner.dispose());
+    return { box, fake, runtime, session, owner, away, back };
+  }
+  /** Waits for `count` more dials of the machine. */
+  const dials = async (away: { dials: number }, count: number) => {
+    const from = away.dials;
+    while (away.dials < from + count) await pause(10);
+  };
+  const said = (state: ClawtrateState, key: string) =>
+    state.transcripts[key]?.items.map((item) => [item.role, item.blocks[0]]);
+
+  it("dials again through the forward it holds until the engine is back, then the chat, the bots and the open task are current with no press", async () => {
+    const { box, fake, runtime, session, owner, away, back } = await updating();
+    const ada = runtime.client.state.bots[0]!.id;
+    const chat = botMainConversation(ada, runtime.client.state.tasksByBot[ada] ?? []).key;
+    const { key: task } = await session.apply({ type: "newTask", botId: ada, label: "Seed order" });
+    await session.apply({ type: "openSession", key: chat });
+    await session.apply({ type: "openSession", key: task });
+
+    await session.apply({ type: "updateEngine", now: true });
+    await until(runtime.client.store, (state) => state.engineUpdate?.phase === "restarting");
+    // Away: each dial fails, and another follows by itself, through the same forward.
+    away.held = true;
+    await dials(away, 3);
+    expect(runtime.client.state.connection.status).not.toBe("connected");
+    back.resolve();
+
+    // Back, and another app changes the bots, the chat and the task before this one is in.
+    await until(box.owner.store, (state) => state.connection.status === "connected");
+    await owner.apply({
+      type: "createBot",
+      name: "Grace",
+      avatar: null,
+      account: null,
+      provider: "codex",
+      model: "",
+      effort: null,
+      job: "Keeps the seed list.",
+      stamp: stampOf(box.owner.state),
+    });
+    for (const key of [chat, task]) {
+      await owner.apply({ type: "openSession", key });
+      await owner.apply({ type: "sendMessage", key, text: "Hi", mode: "auto", attachmentIds: [] });
+      await until(
+        box.owner.store,
+        (state) => state.transcripts[key]?.runs[0]?.state === "completed",
+      );
+    }
+
+    // The next dial is let in, with nothing pressed and no new SSH connection, and catches up.
+    away.held = false;
+    await onMachine(runtime);
+    await until(
+      runtime.client.store,
+      (state) =>
+        botNames(state).join() === "Ada,Grace" &&
+        [chat, task].every(
+          (key) =>
+            state.transcripts[key]?.behind === undefined &&
+            state.transcripts[key]?.runs[0]?.state === "completed",
+        ),
+    );
+    expect(forwardsOf(fake)).toBe(1);
+    expect(said(runtime.client.state, chat)).toEqual(said(box.owner.state, chat));
+    expect(said(runtime.client.state, task)).toEqual(said(box.owner.state, task));
+    expect(said(runtime.client.state, task)).toHaveLength(2);
+    expect(runtime.client.state.engineUpdate?.phase).toBe("rolled-back");
+  });
+
+  it("keeps dialling the machine after a switch to this Mac's bot while a dial waits, and its home comes back with this Mac in focus", async () => {
+    const { fake, runtime, session, away, back } = await updating({ restartRetryMs: 1_000 });
+    const ssh = runtime.client.state.botHomeId!;
+    const local = runtime.client.state.botHomes!.find((home) => home.kind === "here")!;
+    away.held = true;
+    await session.apply({ type: "updateEngine", now: true });
+    await until(runtime.client.store, (state) => state.engineUpdate?.phase === "restarting");
+    // A dial waits a second: this Mac's bot is chosen meanwhile.
+    expect(runtime.useBotHome(local.id)).toBe(true);
+    away.held = false;
+    back.resolve();
+    // The machine's home is back by itself, through the same forward, and this Mac stays in focus.
+    await until(
+      runtime.client.store,
+      (state) => state.botHomes?.find((home) => home.id === ssh)?.connected,
+    );
+    expect(runtime.client.state.botHomeId).toBe(local.id);
+    expect(forwardsOf(fake)).toBe(1);
+  });
+
+  it("dials at the restart's pace no more once its wait ends, though a dial was already waiting", async () => {
+    // The usual waits begin at a minute here: none of them is due in this test's time.
+    const { runtime, session, away } = await updating({
+      retryFirstMs: 60_000,
+      restartRetryMs: 500,
+    });
+    away.held = true;
+    // The client's restart wait, held here to end it at once; every other wait as it is.
+    const real = globalThis.setTimeout;
+    let endWait: (() => void) | null = null;
+    const held = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      run: () => void,
+      ms?: number,
+    ) => {
+      if (ms !== RESTART_WAIT_MS) return real(run, ms);
+      endWait = run;
+      return real(() => {}, ms).unref();
+    }) as never);
+    onTestFinished(() => held.mockRestore());
+    await session.apply({ type: "updateEngine", now: true });
+    await until(runtime.client.store, (state) => state.engineUpdate?.phase === "restarting");
+    held.mockRestore();
+    expect(endWait).not.toBeNull();
+    // A dial waits half a second; the restart's wait ends first.
+    const from = away.dials;
+    endWait!();
+    expect(runtime.client.state.engineUpdate).toMatchObject({
+      phase: "failed",
+      reason: "not-running",
+    });
+    // Three times the dial's wait: it never came, and the usual waits take over from the first.
+    await pause(1_500);
+    expect(away.dials).toBe(from);
+  });
+
+  it("dials again through the forward it holds on the usual waits after an ordinary restart, and is back with no press", async () => {
+    const { box, fake, runtime, away } = await updating();
+    const from = away.dials;
+    const back = Promise.withResolvers<void>();
+    const dropped = Date.now();
+    const restarted = box.restart(back.promise);
+    await until(runtime.client.store, (state) => state.connection.status === "reconnecting");
+    // The wait begins at the drop.
+    expect(runtime.client.state.connection.wait?.since).toBeGreaterThanOrEqual(dropped);
+    await dials(away, 4);
+    expect(runtime.client.state.engineUpdate).toBeUndefined();
+    // Each wait at least doubles the one before, from the first: a slower runner only lengthens them.
+    const gaps = away.at
+      .slice(from, from + 4)
+      .map((at, i, all) => (i === 0 ? 0 : at - all[i - 1]!));
+    for (const [i, gap] of gaps.entries())
+      if (i > 0) expect(gap).toBeGreaterThanOrEqual(20 * 2 ** i - 2);
+    back.resolve();
+    await restarted;
+    // In at a later dial, through the same forward: no new SSH connection, nothing pressed.
+    await onMachine(runtime);
+    await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
+    expect(forwardsOf(fake)).toBe(1);
+  });
+
+  it("reconnects at once on Retry now after an ordinary restart, not waiting for the next dial", async () => {
+    // The usual waits begin at a minute here: only the press brings it back in this test's time.
+    const { box, fake, runtime, session, away } = await updating({ retryFirstMs: 60_000 });
+    await box.restart();
+    await until(runtime.client.store, (state) => state.connection.status === "reconnecting");
+    // Try now connects over SSH again, and the box's answers come from its engine through its
+    // owner's client: once that is back, as the box's own programs are once its engine is.
+    await until(box.owner.store, (state) => state.connection.status === "connected");
+    const from = away.dials;
+    await session.apply({ type: "retry" });
+    await onMachine(runtime);
+    expect(away.dials).toBeGreaterThan(from);
+    expect(forwardsOf(fake)).toBe(2);
+  });
+
+  it("reconnects over a new SSH connection when the forward itself drops, as before", async () => {
+    const { fake, runtime } = await updating();
+    await fake.drop();
+    await until(runtime.client.store, (state) => state.connection.status === "reconnecting");
+    await onMachine(runtime);
+    expect(forwardsOf(fake)).toBe(2);
+    expect(fake.calls).toContain("close");
+  });
+
+  it("dials again after its engine goes while the machine of a new SSH connection is being saved, with no press", async () => {
+    const gated = gatedStore();
+    const { box, fake, runtime } = await onBoxWith(gated.store, {});
+    // The forward drops, and the SSH try that follows waits on saving the machine.
+    const saved = Promise.withResolvers<void>();
+    gated.gate = saved.promise;
+    gated.saving = Promise.withResolvers<void>();
+    await fake.drop();
+    await gated.saving.promise;
+    // Its new client is in; then its engine goes and is back, while the save still waits.
+    await onMachine(runtime);
+    const back = Promise.withResolvers<void>();
+    const restarted = box.restart(back.promise);
+    await until(runtime.client.store, (state) => state.connection.status === "reconnecting");
+    // Ten times the first of the usual waits: the dial due meanwhile met the try under way.
+    await pause(200);
+    back.resolve();
+    await restarted;
+    gated.gate = null;
+    saved.resolve();
+    // Once the try is done, the client still waiting is dialled through the same forward.
+    await onMachine(runtime);
+    await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
+    expect(forwardsOf(fake)).toBe(2);
   });
 });

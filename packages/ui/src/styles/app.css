@@ -48,7 +48,14 @@ textarea {
   outline-offset: 2px;
 }
 
-::selection {
+/* Desktop inherits selection and highlight styles from the container. Bare
+   rules make every span in a document pay for every highlight, even with
+   Find closed. Restart at surfaces with their own palette. Keep the
+   descendant rules for browsers without inheritance. */
+:root::selection,
+.docx-sheet::selection,
+.computer-dark::selection,
+:where([data-host="web"]) ::selection {
   background: var(--accent-soft);
 }
 
@@ -229,7 +236,7 @@ textarea {
 }
 
 .button[data-variant="primary"]:hover {
-  background: color-mix(in srgb, var(--bg-inverse) 86%, var(--bg));
+  background: var(--primary-hover, color-mix(in srgb, var(--bg-inverse) 86%, var(--bg)));
 }
 
 .button[data-variant="quiet"] {
@@ -264,7 +271,7 @@ textarea {
 .button[aria-disabled="true"]:hover {
   background: color-mix(in srgb, var(--bg-bubble) 90%, var(--text));
   box-shadow: none;
-  color: var(--text-muted);
+  color: var(--button-disabled-label, var(--text-muted));
   cursor: default;
 }
 
@@ -323,6 +330,24 @@ textarea {
 
 /* Shell -------------------------------------------------------------------- */
 
+/* Only the grid, its handle and the Work pane need the changing widths. Inheriting
+   them through a long chat would restyle every message on every move. With no
+   initial value the live widths fall back to the saved ones on release. */
+@property --rail {
+  syntax: "*";
+  inherits: false;
+}
+
+@property --rail-live {
+  syntax: "*";
+  inherits: false;
+}
+
+@property --panel-width-live {
+  syntax: "*";
+  inherits: false;
+}
+
 /* Two columns: the rail and the main pane. The task list column is gone. */
 .shell {
   --rail: var(--rail-width);
@@ -337,6 +362,7 @@ textarea {
 /* The main pane holds the conversation and the Work pane, and is the
    container their layout responds to. */
 .main-pane {
+  --panel-width-live: inherit;
   position: relative;
   display: flex;
   min-width: 0;
@@ -464,6 +490,14 @@ textarea {
   -webkit-app-region: drag;
 }
 
+.rail-top .icon-button {
+  position: relative;
+}
+
+.rail-top .icon-button[aria-current="page"] {
+  background: var(--bg-selected);
+}
+
 .bot-list {
   display: flex;
   flex: 1 1 0;
@@ -584,8 +618,7 @@ textarea {
   text-overflow: ellipsis;
 }
 
-/* The time of the task's latest activity, then one slot for its mark. The time
-   never wraps or shrinks; the title gives way first. */
+/* The title gives way before the time. */
 .task-time {
   flex: none;
   font-size: var(--text-xs);
@@ -595,12 +628,13 @@ textarea {
   color: var(--text-faint);
 }
 
+/* As tall as what it holds: a time taller than a set height would hang below the title's line. */
 .task-mark {
   display: grid;
   flex: none;
   place-items: center;
   width: 12px;
-  height: 12px;
+  min-height: 12px;
 }
 
 .task-more .task-mark,
@@ -626,7 +660,6 @@ textarea {
   }
 }
 
-/* The last rows of a task list: show all, show fewer, new task. */
 .task-more {
   color: var(--text-faint);
 }
@@ -837,8 +870,8 @@ textarea {
   position: fixed;
   z-index: 30;
   width: 232px;
-  /* A list longer than a short window scrolls inside it rather than past its foot. */
-  max-height: calc(100vh - 16px);
+  /* A long list scrolls between the two margins, below the Windows title row. */
+  max-height: calc(100vh - var(--titlebar-height, 0px) - 16px);
   overflow-y: auto;
 }
 
@@ -907,15 +940,14 @@ textarea {
 
 /* new: who you are talking to, and about what. A small floating identifier,
    never a toolbar: the bot's name, a middle dot, the task, as wide as its words up
-   to 480px. The bot's name never shrinks; the title is cut with an ellipsis at
-   480px, or sooner when the pane is narrow. */
+   to 480px. The task title gives way before the bot's name. */
 .title-pill {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   min-width: 0;
   max-width: 480px;
-  height: 36px;
+  height: var(--title-pill-height);
   padding: 0 14px 0 7px;
   border: 0;
   border-radius: var(--radius-pill);
@@ -934,6 +966,37 @@ textarea {
 .title-pill-name {
   flex: none;
   font-weight: var(--weight-medium);
+}
+
+/* In the chat, give the task what the name leaves. Even the name alone can
+   be too wide for the space between the header buttons. */
+.conversation-header .title-pill-name {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.title-pill-home {
+  display: grid;
+  min-width: 0;
+  text-align: start;
+  line-height: 1.1;
+}
+
+.title-pill-machine {
+  max-width: 22ch;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.conversation-header .title-pill-task {
+  flex: 1 1 0;
 }
 
 .title-pill-task {
@@ -960,38 +1023,52 @@ textarea {
 }
 
 /* One protected band at the top holds both floating controls: the title pill
-   and, under it, the status strip. Text scrolling up fades out before it
-   reaches the pill, and when the strip is showing it fades out before it
-   reaches the strip. The transcript itself never reflows. */
+   and, under it, the status strip. Text scrolling up is gone through the
+   pill's lower edge, so nothing reads beside or behind it and its shadow falls
+   on no message, and fades in under it; when the strip is showing it fades out
+   before it reaches the strip. The fade is a mask on the messages themselves,
+   so it works over any background, a scene included. The transcript itself
+   never reflows. */
 .transcript {
-  --clear: calc(var(--header-height) + 6px);
+  /* The pill sits in the middle of the header: its lower edge, and a little room. Text fades in
+     over the 32px under it, eased, so it reads as a fade even on a bright bubble; a message
+     brought into view lands where it is whole. */
+  --under-pill: calc((var(--header-height) + var(--title-pill-height)) / 2 + 2px);
+  --clear: calc(var(--under-pill) + 32px);
   position: relative;
   flex: 1;
   overflow-y: auto;
   /* The reader's place is held in code (useHoldPlace), so the browser's own
      scroll anchoring would correct the same reflow twice. */
   overflow-anchor: none;
-  /* A message brought into view lands below the header, not under it. */
+  /* A message brought into view lands below the band, where it is whole. */
   scroll-padding-top: var(--clear);
   scroll-padding-bottom: var(--space-8);
   -webkit-mask-image: linear-gradient(
     to bottom,
-    transparent calc(var(--clear) - 34px),
+    transparent var(--under-pill),
+    rgb(0 0 0 / 15%) calc(var(--under-pill) + 12px),
+    rgb(0 0 0 / 55%) calc(var(--under-pill) + 22px),
     #000 var(--clear)
   );
-  mask-image: linear-gradient(to bottom, transparent calc(var(--clear) - 34px), #000 var(--clear));
+  mask-image: linear-gradient(
+    to bottom,
+    transparent var(--under-pill),
+    rgb(0 0 0 / 15%) calc(var(--under-pill) + 12px),
+    rgb(0 0 0 / 55%) calc(var(--under-pill) + 22px),
+    #000 var(--clear)
+  );
 }
 
 /* The floor under a followed end (TranscriptView's pinAt): the scrollable
    area reaches at least the pinned scroll position plus the view's own height,
    which tracks the view as the composer or shelf resizes it. */
-.transcript::after {
+.transcript-floor {
   position: absolute;
   top: 0;
   width: 1px;
-  height: calc(var(--follow-floor, 0px) + 100%);
+  height: 100%;
   pointer-events: none;
-  content: "";
 }
 
 /* While the strip shows, text stays fully hidden through the strip's bottom
@@ -1031,17 +1108,54 @@ textarea {
 
 /* One transcript item: its bubbles and its folded work, in order. The shell's
    .turn, now only a wrapper. */
-.turn + .turn {
+.theme-exchange:not(:first-child),
+.theme-exchange + .turn {
   margin-top: var(--space-4);
-}
-
-.turn[data-role="assistant"] + .turn[data-role="assistant"],
-.turn[data-role="user"] + .turn[data-role="user"] {
-  margin-top: 4px;
 }
 
 .turn > :first-child {
   margin-top: 0;
+}
+
+/* Let the browser skip distant messages without taking them away from
+   Find, keyboard navigation or selection. It remembers each measured
+   height. The action bar can extend beyond the text on either side. */
+.history-section {
+  contain: layout style paint;
+  overflow-clip-margin: 160px;
+}
+
+/* Keep the start laid out. New history and a change to the first message
+   need to shift the reading line by their real height, even far above it. */
+.history-section + .history-section:not([data-jump]) {
+  content-visibility: auto;
+}
+
+/* Keep the same gap between messages across a section boundary. */
+.turn + .turn,
+.history-section:has(> .turn:last-child) + .history-section > .turn:first-child,
+.history-section:has(> .turn:last-child) + .turn {
+  margin-top: var(--chat-gap, var(--space-4));
+}
+
+.turn[data-role="assistant"] + .turn[data-role="assistant"],
+.turn[data-role="user"] + .turn[data-role="user"],
+.history-section:has(> .turn[data-role="assistant"]:last-child)
+  + .history-section
+  > .turn[data-role="assistant"]:first-child,
+.history-section:has(> .turn[data-role="assistant"]:last-child) + .turn[data-role="assistant"],
+.history-section:has(> .turn[data-role="user"]:last-child)
+  + .history-section
+  > .turn[data-role="user"]:first-child,
+.history-section:has(> .turn[data-role="user"]:last-child) + .turn[data-role="user"] {
+  margin-top: var(--chat-continuation-gap, 4px);
+}
+
+.history-section:has(> .card:last-child)
+  + .history-section
+  > .turn[data-role="assistant"]:first-child,
+.history-section:has(> .card:last-child) + .turn[data-role="assistant"] {
+  margin-top: 8px;
 }
 
 /* new: time is a centred stamp between blocks, never beside a message. */
@@ -1052,8 +1166,15 @@ textarea {
   color: var(--text-faint);
 }
 
-.task-line + .stamp {
+.task-line + .stamp,
+.task-line + .history-section > .stamp:first-child {
   margin-top: 0;
+}
+
+/* The section keeps the preceding label's 4px margin from collapsing. */
+.task-context + .history-section > .stamp:first-child,
+.started-by + .history-section > .stamp:first-child {
+  margin-top: 2px;
 }
 
 /* A time is never drawn with nothing under it (#1670): over a bot's item that draws nothing (each
@@ -1097,7 +1218,12 @@ textarea {
   color: var(--bubble-user-text);
 }
 
-.msg[data-role="user"] .bubble ::selection {
+.theme-exchange .msg[data-role="user"] .bubble {
+  white-space: pre-wrap;
+}
+
+.msg[data-role="user"] .bubble::selection,
+:where([data-host="web"]) .msg[data-role="user"] .bubble ::selection {
   background: color-mix(in srgb, var(--bubble-user-text) 28%, transparent);
 }
 
@@ -1128,8 +1254,10 @@ textarea {
 }
 
 /* The shell's .jump-latest: a pill centred over the foot of the transcript,
-   shown when new output lands while the reader is elsewhere. */
-.jump-latest {
+   shown when new output lands while the reader is elsewhere. The way back from
+   a search result is the same pill, over its top. */
+.jump-latest,
+.way-back {
   position: absolute;
   bottom: 10px;
   left: 50%;
@@ -1148,7 +1276,8 @@ textarea {
   transform: translateX(-50%);
 }
 
-.jump-latest .icon {
+.jump-latest .icon,
+.way-back .icon {
   width: 13px;
   height: 13px;
   color: var(--text-muted);
@@ -1191,6 +1320,28 @@ textarea {
 .md ul,
 .md ol {
   padding-left: 1.3em;
+}
+
+/* GFM task lists (remark-gfm): drop the bullet and hang the checkbox beside the first line. */
+.md ul.contains-task-list {
+  list-style: none;
+  padding-left: 0;
+}
+
+.md li.task-list-item {
+  position: relative;
+  padding-left: 1.5em;
+}
+
+.md li.task-list-item > input[type="checkbox"],
+.md li.task-list-item > p:first-child > input[type="checkbox"] {
+  position: absolute;
+  top: calc((1lh - 0.95em) / 2);
+  left: 0;
+  width: 0.95em;
+  height: 0.95em;
+  margin: 0;
+  accent-color: var(--accent);
 }
 
 .md li + li {
@@ -1828,13 +1979,17 @@ button.thread-link:hover {
   margin: 0;
 }
 
-/* Your own bubble keeps its links and code readable on the accent. */
+/* Your own bubble keeps its links, code and list numbers readable on the accent. */
 .msg[data-role="user"] .md a {
   color: inherit;
 }
 
 .msg[data-role="user"] .md code {
   background: color-mix(in srgb, var(--bubble-user-text) 16%, transparent);
+}
+
+.msg[data-role="user"] .md li::marker {
+  color: inherit;
 }
 
 /* "Choose a task" belongs to the one-pane layout. */
@@ -1849,8 +2004,9 @@ button.thread-link:hover {
 /* Work pane -------------------------------------------------------------- */
 
 /* A drawer over the right edge until the main pane is wide enough to dock it
-   and still leave the conversation 600px. */
+   and still leave the conversation 568px. */
 .work-panel {
+  --panel-width-live: inherit;
   position: absolute;
   top: 0;
   right: 0;
@@ -1899,7 +2055,7 @@ button.thread-link:hover {
        included (#1370). */
     width: min(
       var(--panel-width-live, var(--panel-width)),
-      max(360px, calc(100% - var(--conversation-min)))
+      max(392px, calc(100% - var(--conversation-min)))
     );
     border-left: 1px solid var(--border); /* the one hairline in the window */
     border-radius: 0;
@@ -1911,6 +2067,7 @@ button.thread-link:hover {
   }
 }
 
+/* Close and the bot's settings beside it: plain icons, no fill. */
 .work-close {
   position: absolute;
   top: 14px;
@@ -1918,17 +2075,46 @@ button.thread-link:hover {
   z-index: 1;
 }
 
-/* The bot's settings, beside Close. */
 .work-gear {
   position: absolute;
   top: 14px;
-  right: 52px;
+  right: 48px;
   z-index: 1;
 }
 
-.work-gear[aria-pressed="true"] {
-  background: var(--bg-selected);
-  color: var(--text);
+:is(.work-close, .work-gear, .work-back) .icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* The bot's settings as a page: Back, its title and Close in one bar over the bot. */
+.work-top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  min-height: 58px;
+  padding: 10px 12px 10px 14px;
+  border-bottom: 1px solid var(--border);
+  box-sizing: border-box;
+}
+
+.work-top h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0 4px;
+  font-size: var(--text-base);
+  font-weight: var(--weight-strong);
+  outline: none;
+  overflow-wrap: anywhere;
+}
+
+.work-top .work-close {
+  position: static;
+}
+
+.work-chrome[data-page="settings"] .work-hero {
+  padding-right: var(--space-5);
 }
 
 /* new: who this is, in one row: the picture, then the name over its label, left of the gear and
@@ -2290,12 +2476,6 @@ button.thread-link:hover {
   margin-bottom: var(--space-2);
 }
 
-.field-hint {
-  margin: 10px 0 0;
-  font-size: var(--text-sm);
-  color: var(--text-faint);
-}
-
 .actions {
   display: grid;
   gap: var(--space-2);
@@ -2316,8 +2496,7 @@ button.thread-link:hover {
   display: none;
 }
 
-.form-error strong,
-.form-error-line {
+.form-error strong {
   display: block;
 }
 
@@ -2430,24 +2609,6 @@ button.thread-link:hover {
   overflow-wrap: anywhere;
 }
 
-.b-disclosure.connect-ids {
-  display: grid;
-  justify-items: center;
-  margin: 0;
-}
-
-.b-disclosure.connect-ids > summary {
-  min-height: 24px;
-  padding: 0 8px 0 4px;
-  font-size: var(--text-xs);
-  color: var(--text-faint);
-}
-
-.b-disclosure.connect-ids > summary .icon {
-  width: 11px;
-  height: 11px;
-}
-
 /* new: the bots, lined up along the foot of the page, after the form. */
 .ensemble {
   display: flex;
@@ -2484,18 +2645,6 @@ button.thread-link:hover {
   color: var(--text-muted);
 }
 
-.field-hint code {
-  font-family: var(--font-mono);
-  font-size: 0.92em;
-}
-
-.form-error-code {
-  display: block;
-  margin-top: 2px;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-}
-
 /* Motion ---------------------------------------------------------------- */
 
 @keyframes pulse {
@@ -2513,6 +2662,49 @@ button.thread-link:hover {
 @keyframes orbit {
   to {
     --orbit: 360deg;
+  }
+}
+
+/* A theme or mode switch: for a moment (the root's .ts-switching, set by the appearance store) the
+   surfaces fade to their new colours. Otherwise colours change at once, hover included. */
+@media (prefers-reduced-motion: no-preference) {
+  :root.ts-switching
+    :is(
+      .app,
+      .titlebar,
+      .shell,
+      .rail,
+      .main-pane,
+      .conversation,
+      .settings-pane,
+      .work-panel,
+      .settings-card,
+      .ap-card,
+      .ap-choose,
+      .card,
+      .bubble,
+      .composer-box,
+      .tabs,
+      .tab,
+      .task,
+      .bot,
+      .pin,
+      .b-nav-item
+    ) {
+    transition:
+      background-color 0.16s ease,
+      color 0.16s ease,
+      border-color 0.16s ease;
+  }
+
+  /* A settling row keeps its own fade and step aside. */
+  :root.ts-switching .task-list .task {
+    transition:
+      opacity var(--dur-quick) var(--ease-out),
+      transform var(--dur-quick) var(--ease-out),
+      background-color 0.16s ease,
+      color 0.16s ease,
+      border-color 0.16s ease;
   }
 }
 
@@ -2622,6 +2814,7 @@ button.thread-link:hover {
   --avatar-row: 44px;
   --avatar-bot: 52px;
   --header-height: 60px;
+  --title-pill-height: 40px;
 }
 
 [data-input="touch"] .icon-button {
@@ -2645,7 +2838,6 @@ button.thread-link:hover {
 }
 
 [data-input="touch"] .title-pill {
-  height: 40px;
   font-size: var(--text-base);
 }
 
@@ -2765,7 +2957,8 @@ button.thread-link:hover {
     linear-gradient(#000 0 0);
 }
 
-.presence[data-state="working"]::before {
+/* A creature at work sits at its laptop (avatar.ts); only a bot's own picture keeps the ring. */
+.presence[data-kind="image"][data-state="working"]::before {
   opacity: 1;
   animation: orbit var(--loop-work) linear infinite;
 }
@@ -2784,8 +2977,8 @@ button.thread-link:hover {
   bottom: -3px;
   display: grid;
   place-items: center;
-  width: 16px;
-  height: 16px;
+  width: min(16px, 44%);
+  height: min(16px, 44%);
   border-radius: 50%;
   background: var(--bg-inverse);
   color: var(--text-inverse);
@@ -2840,11 +3033,7 @@ button.thread-link:hover {
   color: var(--text-muted);
 }
 
-/* Pinned bots: a grid of large avatars at the top of the list. */
-.pin-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 2px;
+.pinned-bots {
   margin: 0 0 6px;
   padding: 0;
   list-style: none;
@@ -2874,22 +3063,6 @@ button.thread-link:hover {
 
 .pin .presence {
   --size: var(--avatar-pin);
-}
-
-.pin-name {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  max-width: 100%;
-  font-size: var(--text-sm);
-}
-
-.pin-name > span:first-child {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 /* Hidden bots: a small grey word at the foot of the list that folds them away. */
@@ -2937,10 +3110,6 @@ button.thread-link:hover {
 }
 
 /* Your order (F-624): the row in hand lifts and follows the pointer, and the others make room. */
-.pin-grid > li {
-  position: relative;
-}
-
 .bot-list[data-sorting] [data-drag-item] {
   pointer-events: none;
 }
@@ -2955,12 +3124,13 @@ button.thread-link:hover {
 
 /* The row in hand, raised over the others: its shadow comes up as it lifts, its picture tilts. */
 [data-drag-item][data-dragged] {
+  background: var(--bg-rail);
   z-index: 2;
   isolation: isolate;
   border-radius: var(--radius-lg);
 }
 
-[data-drag-item][data-dragged] > :is(.bot, .pin) {
+[data-drag-item][data-dragged] > .bot-head {
   background: color-mix(in srgb, var(--bg-raised) 94%, var(--accent));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent);
 }
@@ -3119,20 +3289,63 @@ button.thread-link:hover {
   overflow-wrap: anywhere;
 }
 
-/* A wide table extends into the empty space beside the bot's message, up to
-   the transcript column; the bubble's text keeps its usual measure. Wider
-   still, the table scrolls inside itself. */
-.msg[data-role="assistant"] .bubble:has(.table-wrap) {
-  max-width: 100%;
-}
-
-.bubble:has(.table-wrap) .md > :not(.table-wrap) {
-  max-width: calc(640px - 28px);
-}
-
+/* A table wider than its column scrolls inside itself. */
 .table-wrap {
   max-width: 100%;
   overflow-x: auto;
+}
+
+/* A table or a code line wider than its box fades at each edge it continues past, since the system
+   hides scrollbars at rest (#3091). The fade follows the scroll position, not time, so it is not
+   motion and outranks the reduced-motion rule that stops every animation. With no overflow the
+   timeline is inactive and nothing fades. A mask would cut off the focus ring, so the fade gives
+   way to it. */
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes edge-fade {
+  from {
+    --fade-start: 0px;
+    --fade-end: 32px;
+  }
+  5% {
+    --fade-start: 32px;
+  }
+  95% {
+    --fade-end: 32px;
+  }
+  to {
+    --fade-start: 32px;
+    --fade-end: 0px;
+  }
+}
+
+:is(.table-wrap, .md .reply-code:not([data-wraps]) > pre):not(:focus-visible) {
+  animation: edge-fade linear both !important;
+  animation-timeline: scroll(self inline) !important;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    transparent
+  );
 }
 
 .md .table-wrap {
@@ -3227,46 +3440,44 @@ button.thread-link:hover {
 }
 
 /* Matches darken or lighten the text's own surface, so they read on every
-   bubble, yours included; the current one more strongly. */
-::highlight(clawtrate-find) {
+   bubble, yours included; the current one more strongly. The words searched for
+   in the message a result opened are marked the same way. */
+.transcript::highlight(clawtrate-find),
+.transcript::highlight(clawtrate-found),
+:where([data-host="web"]) .transcript ::highlight(clawtrate-find),
+:where([data-host="web"]) .transcript ::highlight(clawtrate-found) {
   background-color: color-mix(in srgb, currentColor 16%, transparent);
 }
 
-::highlight(clawtrate-find-current) {
+.transcript::highlight(clawtrate-find-current),
+:where([data-host="web"]) .transcript ::highlight(clawtrate-find-current) {
   background-color: color-mix(in srgb, currentColor 32%, transparent);
 }
 
-/* Setting up a gateway: connecting, pairing this device, loading its bots. */
-.setup-steps {
-  display: grid;
-  gap: 2px;
-  width: fit-content;
-  max-width: 100%;
-  margin: 4px auto 0;
-  padding: 0;
-  list-style: none;
-  text-align: left;
+/* Your own bubble names its text's colour: a mark's `currentColor` can be painted as the chat's,
+   which hardly shows there. A held message has the chat's colours. A little weaker than in the
+   chat, so the bubble's text keeps 4.5:1 on it; the current one swaps the bubble's two colours,
+   since no stronger mark keeps that. */
+.msg[data-role="user"]:not([data-pending="held"]) .bubble::highlight(clawtrate-find),
+.msg[data-role="user"]:not([data-pending="held"]) .bubble::highlight(clawtrate-found),
+:where([data-host="web"])
+  .msg[data-role="user"]:not([data-pending="held"])
+  .bubble
+  ::highlight(clawtrate-find),
+:where([data-host="web"])
+  .msg[data-role="user"]:not([data-pending="held"])
+  .bubble
+  ::highlight(clawtrate-found) {
+  background-color: color-mix(in srgb, var(--bubble-user-text) 14%, transparent);
 }
 
-.setup-steps li {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 28px;
-  font-size: var(--text-md);
-  color: var(--text-muted);
-}
-
-.setup-steps li[data-state="current"] {
-  color: var(--text);
-}
-
-.setup-steps li[data-state="pending"] {
-  color: var(--text-faint);
-}
-
-.setup-steps .status-dot {
-  margin: 0 2px;
+.msg[data-role="user"]:not([data-pending="held"]) .bubble::highlight(clawtrate-find-current),
+:where([data-host="web"])
+  .msg[data-role="user"]:not([data-pending="held"])
+  .bubble
+  ::highlight(clawtrate-find-current) {
+  background-color: var(--bubble-user-text);
+  color: var(--bubble-user);
 }
 
 .form-error .button {
@@ -3351,7 +3562,7 @@ button.thread-link:hover {
 }
 
 /* A section's rows: cards with room between them. */
-.settings-rows > * + * {
+.settings-rows > :where(:not(:first-child)) {
   margin-top: var(--space-4);
 }
 
@@ -3723,7 +3934,7 @@ button.settings-card-open:hover {
    the waiting preview, the rail's notice and its dialogs.
    --------------------------------------------------------------------------- */
 
-/* A pinned task's small pin before its title. */
+/* A pinned task's small pin after its title. */
 .task-pin {
   flex: none;
   width: 12px;
@@ -3890,6 +4101,24 @@ button.settings-card-open:hover {
   color: var(--danger);
 }
 
+/* A notice comes in with a small rise; it stays still under reduced motion. */
+.rail-notice {
+  animation: rail-notice-in var(--dur-quick) var(--ease-out) both;
+}
+
+@keyframes rail-notice-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail-notice {
+    animation: none;
+  }
+}
+
 .rail-notice > span {
   flex: 1;
   min-width: 0;
@@ -3989,12 +4218,13 @@ button.settings-card-open:hover {
   color: var(--text-muted);
 }
 
-[data-input="touch"] .bot-group > .row-more {
-  top: 12px;
+[data-input="touch"] .bot-head > .row-more {
+  /* Centred on the row, as a task row's is. */
+  top: calc(50% - var(--tap-min) / 2);
   right: 2px;
 }
 
-[data-input="touch"] .bot-group > .bot {
+[data-input="touch"] .bot-head > .bot {
   padding-right: calc(var(--tap-min) + 4px);
 }
 
@@ -4004,15 +4234,6 @@ button.settings-card-open:hover {
 
 [data-input="touch"] .task-list > li > .task:not(.task-more) {
   padding-right: var(--tap-min);
-}
-
-[data-input="touch"] .pin-grid > li {
-  position: relative;
-}
-
-[data-input="touch"] .pin-grid > li > .row-more {
-  top: 2px;
-  right: 2px;
 }
 
 /* Touch menus show no keyboard shortcuts. */
@@ -4029,35 +4250,6 @@ button.settings-card-open:hover {
 
 .rail-notice .button[data-size="sm"] {
   flex: none;
-}
-
-/* Plain ws:// to another computer, said above Connect before any token goes. */
-.form-warning {
-  margin: var(--space-3) 0 0;
-  padding-left: 10px;
-  border-left: 2px solid var(--warn);
-  font-size: var(--text-sm);
-  text-align: left;
-  color: var(--text-muted);
-}
-
-/* What Clawtrate asks for at a plain ws:// address, as one grey line with its "i": on the address
-   form, under the read-only bar and in Settings (#1880). */
-.asks-read {
-  margin: var(--space-2) 0 0;
-  font-size: var(--text-sm);
-  text-align: left;
-  color: var(--text-muted);
-}
-
-.asks-read > p,
-.asks-read .info-tip-card p {
-  margin: 0;
-}
-
-/* Above the paragraphs' own zero margin, at every depth of the card. */
-.asks-read .info-tip-card :is(p, .command, .tailscale-way):not(:first-child) {
-  margin-top: var(--space-2);
 }
 
 .info-tip-card .command {
@@ -4104,112 +4296,6 @@ button.settings-card-open:hover {
   margin-top: 4px;
 }
 
-/* The one-time offer of full control (FullControl.tsx): wide enough for the consent line. */
-.b-dialog[data-kind="confirm"]:has(.full-offer) {
-  width: min(480px, calc(100vw - 32px));
-}
-
-.full-offer .consent {
-  margin: 0 0 var(--space-5);
-}
-
-.full-offer .consent-line,
-.full-offer .consent-points {
-  margin-bottom: 0;
-  font-size: var(--text-sm);
-}
-
-.full-offer .command {
-  margin-bottom: var(--space-5);
-}
-
-/* A waiting device (DeviceApproval.tsx): what it reports, what it would be allowed, the pick. */
-.b-dialog[data-kind="confirm"]:has(.device-ask) {
-  width: min(480px, calc(100vw - 32px));
-}
-
-.device-ask {
-  max-height: calc(100dvh - 48px);
-  overflow-y: auto;
-}
-
-/* Focus starts on the title so no decision has it; the title is not a control, so no ring. */
-.device-ask h2[tabindex="-1"]:focus {
-  outline: none;
-}
-
-.device-facts {
-  display: grid;
-  gap: 6px;
-  margin: 0 0 var(--space-4);
-  font-size: var(--text-sm);
-}
-
-.device-facts div {
-  display: grid;
-  grid-template-columns: 9.5em minmax(0, 1fr);
-  gap: var(--space-3);
-}
-
-.device-facts dt {
-  color: var(--text-muted);
-}
-
-.device-facts dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.b-confirm .device-allowed-title {
-  margin: 0 0 4px;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-}
-
-.device-allowed {
-  margin: 0 0 var(--space-5);
-  padding-left: 1.2em;
-  font-size: var(--text-sm);
-}
-
-/* A device already paired: what it holds beside what it asks to add, stacked when narrow. */
-.device-more {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11em, 1fr));
-  gap: 0 var(--space-4);
-}
-
-.device-pick {
-  margin: 0 0 var(--space-5);
-  padding: 0;
-  border: 0;
-}
-
-.device-pick legend {
-  margin-bottom: var(--space-3);
-  padding: 0;
-  font-size: var(--text-md);
-  font-weight: var(--weight-medium);
-}
-
-.device-refusals,
-.device-codes {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2);
-}
-
-.device-refusals {
-  margin-bottom: var(--space-3);
-}
-
-.device-refusals .button {
-  height: auto;
-  min-height: var(--tap-min);
-  padding-inline: var(--space-2);
-  white-space: normal;
-}
-
 .button.device-code {
   min-height: var(--tap-min);
   font-family: var(--font-mono);
@@ -4220,10 +4306,6 @@ button.settings-card-open:hover {
 /* The code whose decision is under way stays marked while the others wait with it. */
 .button.device-code[aria-pressed="true"] {
   box-shadow: inset 0 0 0 1px var(--accent);
-  color: var(--text);
-}
-
-.b-confirm .device-outcome {
   color: var(--text);
 }
 
@@ -4250,58 +4332,6 @@ button.settings-card-open:hover {
     color: var(--text);
     box-shadow: inset 0 0 0 1px var(--border-strong);
   }
-}
-
-/* Where focus returns when a sheet's own row was decided and left the list: not a control. */
-.device-requests-place:focus {
-  outline: none;
-}
-
-/* The devices asking: one card, a row a device (rule 12). */
-.device-requests ul {
-  margin: 0 0 var(--space-3);
-  padding: 0 14px;
-  border-radius: var(--radius-lg);
-  background: var(--bg-bubble);
-  list-style: none;
-}
-
-.device-requests li + li {
-  border-top: 1px solid var(--border);
-}
-
-.device-requests .button {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-3);
-  width: 100%;
-  min-height: 48px;
-  padding-inline: 0;
-  border-radius: 0;
-  text-align: start;
-}
-
-.device-request-seen {
-  color: var(--text-muted);
-}
-
-/* The waiting device's own code, under the lede of its pairing screen. */
-.pair-code {
-  margin: 0 0 var(--space-5);
-  text-align: center;
-}
-
-.pair-code-value {
-  margin: 0 0 var(--space-2);
-  font-family: var(--font-mono);
-  font-size: var(--text-title-sm);
-  letter-spacing: 0.08em;
-}
-
-.pair-code-note {
-  margin: 0;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
 }
 
 .settings-full {
@@ -4342,6 +4372,12 @@ button.settings-card-open:hover {
 
 .md .reply-code[data-plain] > pre {
   padding-right: 44px;
+  overflow-wrap: normal;
+}
+
+/* The plain chat leaves room for the 40px Copy target and its 5px inset. */
+:root[data-input="touch"]:not([data-look-font]) .md .reply-code[data-plain] > pre {
+  padding-right: 45px;
 }
 
 .reply-code-head {
@@ -4379,7 +4415,7 @@ button.settings-card-open:hover {
 /* The pane's code colours (`work/files.css`), on a reply's block. */
 .md .reply-code .hljs-comment,
 .md .reply-code .hljs-quote {
-  color: var(--text-faint);
+  color: var(--code-comment, var(--text-faint));
   font-style: italic;
 }
 
@@ -4388,7 +4424,7 @@ button.settings-card-open:hover {
 .md .reply-code .hljs-built_in,
 .md .reply-code .hljs-meta,
 .md .reply-code .hljs-section {
-  color: var(--accent);
+  color: var(--code-keyword, var(--accent));
 }
 
 .md .reply-code .hljs-string,
@@ -4396,14 +4432,14 @@ button.settings-card-open:hover {
 .md .reply-code .hljs-symbol,
 .md .reply-code .hljs-template-variable,
 .md .reply-code .hljs-addition {
-  color: var(--warn);
+  color: var(--code-string, var(--warn));
 }
 
 .md .reply-code .hljs-number,
 .md .reply-code .hljs-literal,
 .md .reply-code .hljs-deletion,
 .md .reply-code .hljs-variable {
-  color: var(--danger);
+  color: var(--code-literal, var(--danger));
 }
 
 .md .reply-code .hljs-title,
@@ -4412,7 +4448,7 @@ button.settings-card-open:hover {
 .md .reply-code .hljs-attribute,
 .md .reply-code .hljs-type,
 .md .reply-code .hljs-property {
-  color: var(--text);
+  color: var(--code-name, var(--text));
   font-weight: var(--weight-medium);
 }
 
@@ -4486,6 +4522,8 @@ button.settings-card-open:hover {
 }
 
 .rail-edge {
+  --rail: inherit;
+  --rail-live: inherit;
   position: absolute;
   z-index: 3;
   top: 0;
@@ -4562,34 +4600,32 @@ button.settings-card-open:hover {
   background: var(--accent-line);
 }
 
-/* While an edge is dragged: no text is selected, the cursor stays, the conversation and the Work
-   pane take no pointer events, and an overlay over the window keeps a framed page from taking the
-   pointer (the edge holds it anyway). */
+/* The edge captures the press and prevents selection. Keep the cursor and the
+   shield over framed pages on this overlay alone. Setting pointer-events,
+   cursor or user-select on the shell restyles every message on press and release. */
 .shell[data-resizing]::after {
   content: "";
   position: fixed;
   inset: 0;
   z-index: 40;
   cursor: col-resize;
-}
-
-.shell[data-resizing] {
-  cursor: col-resize;
   -webkit-user-select: none;
   user-select: none;
 }
 
-.shell[data-resizing] > .main-pane {
-  pointer-events: none;
+.rail {
+  --rail-row: 40px;
+  --rail-task-row: 32px;
+  --bot-toggle: 22px;
+  --bot-avatar: 32px;
 }
 
-/* The rail's structure: the bots on top, a few rows that scroll, "All N bots" under them, then the
-   open bot's tasks in a block of their own, and Routines at the foot. */
-.rail {
-  --rail-row: 46px;
-  --rail-task-row: 39px;
-  /* Bot rows shown before the list scrolls: fewer on a short window. */
-  --rail-peek: 5;
+[data-sidebar-pictures="small"] .rail {
+  --bot-avatar: 28px;
+}
+
+[data-sidebar-pictures="large"] .rail {
+  --bot-avatar: 40px;
 }
 
 .rail-find-row {
@@ -4660,6 +4696,17 @@ button.settings-card-open:hover {
   -webkit-app-region: no-drag;
 }
 
+/* Light: the filter is a white field. */
+:root[data-theme="light"] .rail-filter {
+  background: var(--bg-raised);
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] .rail-filter {
+    background: var(--bg-raised);
+  }
+}
+
 .rail-filter:focus-within {
   box-shadow: inset 0 0 0 1px var(--accent-line);
 }
@@ -4697,7 +4744,6 @@ button.settings-card-open:hover {
   transform: scaleX(-1);
 }
 
-/* The heads of the two lists: "Bots" with sort and add, "Tasks" with New task. */
 .rail-head {
   display: flex;
   flex: none;
@@ -4731,8 +4777,6 @@ button.settings-card-open:hover {
 
 .rail-all-back,
 .rail-all-bots,
-.rail-locate,
-.rail-new-task,
 .rail-routines > button {
   display: flex;
   align-items: center;
@@ -4742,34 +4786,17 @@ button.settings-card-open:hover {
   cursor: pointer;
 }
 
-.rail-all-back {
-  gap: 5px;
-  min-height: 34px;
-  margin-left: -12px;
-  padding: 0 8px;
-  border-radius: var(--radius-sm);
-  font-size: var(--text-md);
-  font-weight: var(--weight-medium);
-  color: var(--text);
-}
-
-.rail-all-back .icon {
-  width: 17px;
-  height: 17px;
-}
-
-/* The bots' own list: a few rows, then it scrolls; all of the rail while every bot is shown. */
 .rail-roster-view {
   display: flex;
-  flex: 0 1 auto;
+  flex: 1 1 0;
   flex-direction: column;
   min-height: 0;
 }
 
 .rail-roster {
   position: relative;
+  flex: 1 1 auto;
   min-height: 0;
-  max-height: calc((var(--rail-row) + 2px) * var(--rail-peek) - 2px);
   margin: 0;
   padding: 0;
   overflow-x: hidden;
@@ -4784,20 +4811,93 @@ button.settings-card-open:hover {
   display: none;
 }
 
-.rail:is([data-all], [data-width="pictures"]) .rail-roster-view {
-  flex: 1 1 0;
+.bot-head {
+  position: relative;
+  display: flex;
+  align-items: center;
 }
 
-.rail:is([data-all], [data-width="pictures"]) .rail-roster {
-  flex: 1 1 auto;
-  max-height: none;
+.bot-head[data-open]:has(.bot-toggle) {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg-rail);
 }
 
-.rail-roster > .bot-group:last-child {
-  margin-bottom: 0;
+.rail-roster:has(.bot-head[data-open] .bot-toggle) {
+  scroll-padding-top: max(var(--rail-row), var(--bot-avatar) + 4px);
 }
 
-/* A bot's row: its picture, its name, and its role at the right. */
+@media (hover: hover) {
+  .bot-head:not(:hover, :focus-within, [data-open], [data-menu-open]) .rail-new-task {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduce"]) .bot-head .rail-new-task {
+    transition: opacity 160ms ease-out;
+  }
+
+  :root:not([data-motion="reduce"]) .bot-toggle .icon {
+    transition: transform 160ms ease-out;
+  }
+}
+
+.bot-head > .bot {
+  min-width: 0;
+  flex: 1;
+}
+
+/* Size the row's two boxes directly. Changing an inherited variable here
+   would restyle every part of every avatar each time the rail folds. */
+.rail:not([data-width="pictures"]) .bot {
+  grid-template-columns: var(--bot-avatar) minmax(0, 1fr);
+}
+
+.rail:not([data-width="pictures"]) .bot > .presence {
+  width: var(--bot-avatar);
+  height: var(--bot-avatar);
+}
+
+.rail .bot > .presence,
+.rail .bot > .presence > .avatar {
+  display: block;
+}
+
+/* The picture's box stays measurable for the fold. Only the visible
+   pictures and their travelling copies need to draw while dragging. */
+.shell[data-resizing] > .rail .rail-roster .presence:not([data-onscreen]) > .avatar {
+  content-visibility: hidden;
+}
+
+.bot-head:has(.bot-toggle) .bot {
+  padding: 2px 4px;
+  gap: 8px;
+}
+
+.bot-head:has(.bot-toggle) .bot[aria-current="true"]:not(:hover) {
+  background: none;
+}
+
+.bot-head .bot-toggle {
+  width: var(--bot-toggle);
+}
+
+.bot-toggle .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.bot-toggle[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
+
+.bot-head .rail-new-task {
+  width: 28px;
+  height: 28px;
+}
+
 .rail .bot {
   --avatar-row: 36px;
   gap: 10px;
@@ -4808,6 +4908,44 @@ button.settings-card-open:hover {
 
 .rail .bot .bot-line {
   max-width: 100%;
+}
+
+.rail .bot:has(.bot-machine) {
+  row-gap: 0;
+}
+
+.rail .bot:has(.bot-machine) > .presence {
+  grid-row: 1 / 3;
+}
+
+.bot-machine {
+  display: flex;
+  gap: 0.3em;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.bot-machine bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rail-offline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.rail-offline .button {
+  flex: none;
 }
 
 .rail .bot[aria-current="true"] .bot-name {
@@ -4826,6 +4964,7 @@ button.settings-card-open:hover {
   color: var(--text-faint);
 }
 
+.rail-all-back,
 .rail-all-bots {
   gap: 12px;
   width: 100%;
@@ -4838,6 +4977,7 @@ button.settings-card-open:hover {
   color: var(--text-muted);
 }
 
+.rail-all-back > .icon,
 .rail-all-bots > .icon:first-child {
   width: 16px;
   height: 16px;
@@ -4855,132 +4995,303 @@ button.settings-card-open:hover {
   flex: none;
 }
 
-/* The open bot's tasks: a block of their own under the bots, scrolling under a heading that stays. */
-.rail-tasks {
-  flex: 1 1 0;
-  min-height: calc(var(--rail-task-row) * 2.4 + 48px);
-  margin-top: 12px;
-  padding-bottom: 12px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scroll-padding-top: 58px;
-  scrollbar-width: thin;
+.bot-chats {
+  overflow: clip;
 }
 
-.rail-tasks-head {
-  position: sticky;
-  z-index: 3;
-  top: 0;
-  min-height: 52px;
-  margin: 0;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-  background: var(--bg-rail);
+/* The closing animation ends before React removes the rows. Keep them
+   collapsed in that gap so the next task stays under the pointer. */
+.bot-chats[inert] {
+  height: 0;
 }
 
-.rail-new-task {
-  gap: 7px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-raised);
-  box-shadow: var(--shadow-button);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
-  color: var(--text);
+.bot-chats > .task-list {
+  position: relative;
+  display: flow-root;
+  margin: 0 0 0 calc(var(--bot-toggle) + 4px + var(--bot-avatar) / 2);
+  padding: 0 0 0 8px;
+  border-left: 1px solid var(--border);
 }
 
-.rail-new-task .icon {
-  width: 16px;
-  height: 16px;
+.task-list :is(.task, .task-settle):focus-visible {
+  outline-offset: -2px;
 }
 
-.rail-new-task:hover {
-  background-color: var(--bg-selected);
+.task-list .task[aria-current="true"] {
+  position: relative;
+  isolation: isolate;
+  background: none;
+  font-weight: var(--weight-strong);
 }
 
-.rail-locate {
-  gap: 7px;
-  min-width: 0;
-  min-height: 32px;
-  margin-left: -6px;
-  padding: 0 6px;
-  border-radius: var(--radius-sm);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  color: var(--text);
+.task-list .task[aria-current="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--bg-selected);
 }
 
-.rail-locate .avatar {
-  width: 23px;
-  height: 23px;
-  flex: none;
+.task-list .task-time {
+  justify-self: end;
 }
 
-.rail-locate span {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+.task-list .task-mark {
+  width: auto;
+  min-width: 18px;
 }
 
-.rail-tasks .task-list {
-  padding: 0;
-}
-
-.rail-tasks .task-list > li {
+.bot-chats > .task-list > li {
   position: relative;
   margin: 1px 0;
 }
 
-.rail-tasks .task {
-  gap: 11px;
+.task-list .task {
+  gap: 7px;
   min-height: var(--rail-task-row);
-  padding: 0 12px;
+  padding: 0 10px;
 }
 
-.rail-tasks .task-pin {
+.task-list .task-pin {
   width: 16px;
   height: 16px;
   flex: none;
   color: var(--text-faint);
 }
 
-.rail-tasks .task[aria-current="true"] .task-pin {
+.task-list .task-main .task-pin {
   color: var(--accent);
 }
 
-.rail-tasks .task-more {
+.task-list .task-more {
   font-size: var(--text-sm);
 }
 
-.rail-tasks .archived-group {
+.task-list .archived-group {
   margin-top: 6px;
 }
 
-/* A new open bot's tasks come in: opacity and a small rise, still under reduced motion. */
-.rail-tasks > .task-list {
-  animation: rail-tasks-in var(--dur-quick) var(--ease-out) both;
+.task-settle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -42px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
 }
 
-@keyframes rail-tasks-in {
+@media (hover: hover) {
+  .task-list > li:not(:hover, :focus-within) > .task-settle {
+    opacity: 0;
+  }
+}
+
+.task-settle > span {
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border: 1.4px solid color-mix(in srgb, var(--text-muted) 72%, transparent);
+  border-radius: 50%;
+  color: transparent;
+  transition: transform var(--dur-quick) var(--ease-out);
+}
+
+.task-settle[data-current] > span {
+  border-color: var(--accent-line);
+}
+
+.task-settle .icon {
+  width: 11px;
+  height: 11px;
+  stroke-width: 2.3;
+  opacity: 0;
+  transform: scale(0.7);
+  transition:
+    opacity var(--dur-quick) var(--ease-out),
+    transform var(--dur-quick) var(--ease-out);
+}
+
+.task-settle:is(:focus-visible, [data-pending]) > span {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.task-settle:is(:focus-visible, [data-pending]) .icon {
+  opacity: 1;
+  transform: none;
+}
+
+.task-settle:is(:active, [data-pending]) > span {
+  background: var(--accent-line);
+  color: var(--bg-pane);
+  transform: scale(0.94);
+}
+
+/* A settled row leaves: it fades and steps aside while the settle is on its way. */
+.task-list .task {
+  transition:
+    opacity var(--dur-quick) var(--ease-out),
+    transform var(--dur-quick) var(--ease-out);
+}
+
+.task-list .task[data-settling] {
+  opacity: 0.45;
+  transform: translateX(-6px);
+}
+
+@media (hover: hover) {
+  .task-settle:hover > span {
+    border-color: var(--accent-line);
+    color: var(--accent);
+    transform: scale(1.12);
+  }
+
+  .task-settle:hover .icon {
+    opacity: 1;
+    transform: none;
+  }
+
+  .task-settle:is(:active, [data-pending]):hover > span {
+    color: var(--bg-pane);
+    transform: scale(0.95);
+  }
+
+  .bot-group .task-list > li:has(> .task-settle:hover) > .task:not([aria-current="true"]) {
+    background: var(--bg-hover);
+    color: var(--text);
+  }
+
+  /* The circle's name, after a moment's hover. */
+  .task-settle:not([data-pending], [data-busy]):hover::after {
+    content: attr(data-tip);
+    position: absolute;
+    bottom: calc(100% - 6px);
+    left: 28px;
+    padding: 1px 8px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-inverse);
+    color: var(--text-inverse);
+    font-size: var(--text-xs);
+    line-height: 20px;
+    white-space: nowrap;
+    pointer-events: none;
+    animation: settle-tip-in var(--dur-quick) var(--ease-out) 0.34s both;
+  }
+}
+
+@keyframes settle-tip-in {
   from {
-    opacity: 0.55;
+    opacity: 0;
     transform: translateY(2px);
   }
 }
 
+/* A task with something running, queued or waiting: the circle stays faint and still, and a press
+   only says why it settles nothing. */
+.task-settle[data-busy] {
+  cursor: default;
+}
+
+.task-settle[data-busy] > span,
+.task-settle[data-busy]:is(:hover, :focus-visible, :active) > span {
+  border-color: color-mix(in srgb, var(--text-faint) 60%, transparent);
+  background: none;
+  color: transparent;
+  opacity: 0.6;
+  transform: none;
+}
+
+.task-settle[data-busy] .icon,
+.task-settle[data-busy]:is(:hover, :focus-visible) .icon {
+  opacity: 0;
+}
+
+[data-input="touch"] .task-settle {
+  left: -58px;
+  width: var(--tap-min);
+}
+
+[data-input="touch"] .task-settle > span {
+  width: 18px;
+  height: 18px;
+}
+
+/* The Settled group: its count beside its name, and each row a check, the title and Reopen. */
+.settled-count {
+  min-width: 18px;
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--bg-selected);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.task-list .archived-task {
+  gap: 9px;
+  padding-left: 20px;
+  font-size: var(--text-sm);
+}
+
+.archived-task .settled-mark,
+.archived-task .settled-reopen {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+
+.archived-task .settled-mark {
+  color: var(--text-faint);
+}
+
+.archived-task .settled-reopen {
+  color: var(--text-muted);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .rail-tasks > .task-list {
+  .task-list .task,
+  .task-settle > span,
+  .task-settle .icon {
+    transition: none;
+  }
+
+  .task-list .task[data-settling] {
+    transform: none;
+  }
+
+  .task-settle > span,
+  .task-settle:hover > span {
+    transform: none;
+  }
+
+  .task-settle:not([data-pending], [data-busy]):hover::after {
     animation: none;
   }
 }
 
 /* While Routines covers the conversation, the open bot's task is no longer on screen. */
-.rail:has(.rail-routines [aria-current="page"]) .rail-tasks .task[aria-current="true"]:not(:hover) {
+.rail:has(.rail-routines [aria-current="page"]) .task-list .task[aria-current="true"]:not(:hover) {
   background: none;
   color: var(--text-muted);
+}
+
+.rail:has(.rail-routines [aria-current="page"])
+  .task-list
+  .task[aria-current="true"]:not(:hover)::before {
+  background: none;
 }
 
 .rail-routines {
@@ -5018,14 +5329,13 @@ button.settings-card-open:hover {
 @media (hover: hover) {
   .rail-all-back:hover,
   .rail-all-bots:hover,
-  .rail-locate:hover,
   .rail-routines > button:hover {
     background-color: var(--bg-hover);
     color: var(--text);
   }
 
   /* A row's menu at its right while it is hovered, in place of its role or time. */
-  .rail:not([data-width="pictures"]) :is(.bot-group, .task-list > li) > .row-more {
+  .rail:not([data-width="pictures"]) :is(.bot-head, .task-list > li) > .row-more {
     position: absolute;
     top: 50%;
     right: 4px;
@@ -5038,22 +5348,52 @@ button.settings-card-open:hover {
     transform: translateY(-50%);
   }
 
-  .rail:not([data-width="pictures"]) :is(.bot-group, .task-list > li):hover > .row-more {
+  .rail:not([data-width="pictures"]) .bot-head:has(.rail-new-task) > .row-more {
+    right: 28px;
+  }
+
+  /* Shown while the row itself is hovered, focused by key, or has its menu open; never while
+     the row is being renamed. */
+  .rail:not([data-width="pictures"])
+    .bot-head:not(:has(> .bot-renaming)):is(:hover, :has(> .bot:focus-visible), [data-menu-open])
+    > .row-more,
+  .rail:not([data-width="pictures"])
+    .task-list
+    > li:not(:has(> .task-rename)):is(:hover, :has(> .task:focus-visible), [data-menu-open])
+    > .row-more {
     display: grid;
   }
 
-  .rail:not([data-width="pictures"]) :is(.bot-group, .task-list > li) > .row-more:hover {
+  .rail:not([data-width="pictures"]) :is(.bot-head, .task-list > li) > .row-more:hover {
     background-color: var(--bg-selected);
     color: var(--text);
   }
 
-  .rail:not([data-width="pictures"]) .bot-group:has(> .row-more):hover .bot-label,
-  .rail:not([data-width="pictures"]) .task-list > li:has(> .row-more):hover .task-time {
+  .rail:not([data-width="pictures"])
+    .bot-head:has(> .row-more):is(:hover, :has(> .bot:focus-visible), [data-menu-open])
+    > .bot:not(.bot-renaming) {
+    padding-right: 32px;
+  }
+
+  /* While the "…" shows, it takes the place of the row's role, time and mark: never drawn over a
+     dot. The row's name still says unread or working. */
+  .rail:not([data-width="pictures"])
+    .bot-head:has(> .row-more):not(:has(> .bot-renaming)):is(
+      :hover,
+      :has(> .bot:focus-visible),
+      [data-menu-open]
+    )
+    :is(.bot-label, .bot-line > .unread-dot),
+  .rail:not([data-width="pictures"])
+    .task-list
+    > li:has(> .row-more):is(:hover, :has(> .task:focus-visible), [data-menu-open])
+    :is(.task-time, .task-mark, .task-pin) {
     visibility: hidden;
   }
 }
 
 [data-input="touch"] .rail {
+  --bot-toggle: var(--tap-min);
   --rail-row: 52px;
   --rail-task-row: 46px;
 }
@@ -5070,39 +5410,20 @@ button.settings-card-open:hover {
   min-height: var(--tap-min);
 }
 
-[data-input="touch"] .rail-new-task {
-  padding: 0 14px;
+[data-input="touch"] .bot-head .rail-new-task {
+  width: var(--tap-min);
+}
+
+[data-input="touch"] .bot-head:has(.rail-new-task) > .row-more {
+  right: var(--tap-min);
+}
+
+[data-input="touch"] .bot-head:has(.bot-toggle) > .bot {
+  padding-right: var(--tap-min);
 }
 
 [data-input="touch"] .rail-filter input {
   font-size: 16px;
-}
-
-@media (max-height: 860px) {
-  .rail {
-    --rail-peek: 4;
-  }
-
-  .rail-tasks {
-    margin-top: 8px;
-  }
-}
-
-@media (max-height: 740px) {
-  .rail {
-    --rail-peek: 3;
-  }
-
-  .rail-tasks-head {
-    min-height: 45px;
-    padding-top: 5px;
-  }
-}
-
-@media (max-height: 620px) {
-  .rail {
-    --rail-peek: 2;
-  }
 }
 
 /* A very short window: the whole rail scrolls instead of each list. */
@@ -5112,13 +5433,9 @@ button.settings-card-open:hover {
     overscroll-behavior: contain;
   }
 
-  .rail:not([data-width="pictures"]) :is(.bot-list, .rail-tasks, .rail-roster-view) {
+  .rail:not([data-width="pictures"]) :is(.bot-list, .rail-roster-view) {
     flex: none;
     overflow: visible;
-  }
-
-  .rail-tasks-head {
-    position: relative;
   }
 }
 
@@ -5163,7 +5480,7 @@ button.settings-card-open:hover {
     font-size: 16px;
   }
 
-  .rail-tasks .task {
+  .task-list .task {
     font-size: 15px;
   }
 }
@@ -5197,9 +5514,10 @@ button.settings-card-open:hover {
   padding: 6px 8px;
 }
 
+/* Folded, a hairline sets the machine and Settings apart from the rest, as open. */
 .rail[data-width="pictures"] .rail-footer {
   margin: 0 8px;
-  border-top: 0;
+  padding-top: 8px;
 }
 
 /* A label whose bot's name is cut is taken out of view (useNamesFirst, rail-width.ts). */
@@ -5226,7 +5544,8 @@ button.settings-card-open:hover {
 
 .rail[data-width="pictures"] .rail-footer {
   flex-direction: column;
-  padding: 0 0 12px;
+  gap: 4px;
+  padding-bottom: 12px;
 }
 
 .rail[data-width="pictures"] .bot,
@@ -5244,7 +5563,6 @@ button.settings-card-open:hover {
 }
 
 .rail[data-width="pictures"] .bot-line,
-.rail[data-width="pictures"] .pin-name,
 .rail[data-width="pictures"] .row-more,
 .rail[data-width="pictures"] .gateway-pill-text {
   display: none;
@@ -5255,10 +5573,6 @@ button.settings-card-open:hover {
   top: 4px;
   left: 4px;
   box-shadow: 0 0 0 2px var(--bg-rail);
-}
-
-.rail[data-width="pictures"] .pin-grid {
-  grid-template-columns: minmax(0, 1fr);
 }
 
 /* A section's name stays for screen readers and becomes a hairline between its pictures. */
@@ -5280,11 +5594,29 @@ button.settings-card-open:hover {
   font-size: var(--text-xs);
 }
 
+/* The machine: its picture, with its state's dot at the top right. */
 .rail[data-width="pictures"] .gateway-pill {
+  position: relative;
+  display: grid;
   flex: none;
-  justify-content: center;
-  width: 40px;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  min-height: 0;
   padding: 0;
+}
+
+.rail[data-width="pictures"] .gateway-pill > .icon {
+  width: 18px;
+  height: 18px;
+  color: var(--text-muted);
+}
+
+.rail[data-width="pictures"] .gateway-pill > .status-dot {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  box-shadow: 0 0 0 2px var(--bg-rail);
 }
 
 /* Words that don't fit 72 px stay for screen readers; the conversation says them too. */
@@ -5452,4 +5784,44 @@ button.settings-card-open:hover {
 .help-fix {
   grid-column: 2;
   margin-top: var(--space-2);
+}
+
+/* Studio can offer both Open and Undo. Give a long theme name its own line. */
+.rail-notice[data-studio] {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  align-items: center;
+  padding: 10px 12px;
+}
+
+.rail-notice[data-studio] > span {
+  grid-column: 1 / -1;
+  padding-top: 0;
+  overflow-wrap: anywhere;
+}
+
+.rail-notice[data-studio] > .icon-button {
+  grid-column: 3;
+  justify-self: end;
+}
+
+/* Only the transcript gives up space for a notice. The field stays under the person's thumb. */
+.conversation > .rail-notice[data-studio] {
+  flex: none;
+}
+
+/* A phone showing Settings or Routines has no composer. Use the top of that pane. */
+.shell[data-notice-slot] {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+/* The first row collapses to zero when Studio has nothing to show. */
+.shell[data-notice-slot] > .main-pane {
+  grid-row: 2;
+}
+
+.shell > .rail-notice[data-studio] {
+  grid-column: 1;
+  grid-row: 1;
+  margin-top: var(--space-3);
 }

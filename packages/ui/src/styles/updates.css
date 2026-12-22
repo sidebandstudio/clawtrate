@@ -1,6 +1,6 @@
 /* Settings › Updates as cards (the Settings pattern): each row says what it is on the left and has
    one control on the right; this build's notes and details open in place, as rows. */
-.updates-card > * + * {
+.updates-card > :where(:not(:first-child)) {
   border-top: 1px solid var(--border);
 }
 .updates-section label {
@@ -108,7 +108,8 @@
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
-.background-download > .b-switch {
+.background-download > .b-switch,
+.idle-install > .b-switch {
   flex: none;
 }
 /* Credits and licenses, the card's last row, named like the rows above it. */
@@ -149,4 +150,39 @@
 
 .engine-update code {
   font-family: var(--font-mono);
+}
+
+.engine-update .settings-card-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.engine-update .settings-actions {
+  margin-top: var(--space-2);
+}
+
+.engine-scene {
+  width: min(100%, 424px, 84dvh);
+  aspect-ratio: 730 / 348;
+  justify-self: center;
+  margin-block-end: var(--space-3);
+  pointer-events: none;
+  user-select: none;
+}
+
+.engine-scene > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.engine-update[data-scene] .settings-card-title {
+  font-size: var(--text-md);
+}
+
+.engine-update[data-scene] .settings-card-title .icon {
+  vertical-align: -0.12em;
+  margin-inline-end: var(--space-1);
+  color: var(--accent-line);
 }

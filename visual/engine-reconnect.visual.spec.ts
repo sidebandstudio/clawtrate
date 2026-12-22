@@ -121,7 +121,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       await away(page, { status: "reconnecting", wait: gaveUp });
       await expect(strip(page)).toContainText("Can't reach homelab");
-      await expect(strip(page)).toContainText("Check that the machine is online.");
+      await expect(strip(page)).toContainText("Check that the computer is online.");
       await expect(strip(page)).not.toHaveAttribute("data-scene");
       await expect(page.getByTestId("transcript-turn")).not.toHaveCount(0);
       // The rail's foot, where it shows beside the chat.
@@ -174,7 +174,7 @@ test.describe("This Mac's own engine away", () => {
     page,
   }) => {
     await page.clock.install({ time: NOW });
-    await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`);
+    await openFixture(page, `scene=main&access=read&${OTTO_DISK}&panel=closed`);
     await thisMac(page, { status: "reconnecting", retryAt: null });
     await waiting(page, "Connecting to this Mac…");
     await page.clock.runFor(14_000);
@@ -199,7 +199,7 @@ test.describe("This Mac's own engine away", () => {
         page,
       }) => {
         await page.clock.install({ time: NOW });
-        await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`);
+        await openFixture(page, `scene=main&access=read&${OTTO_DISK}&panel=closed`);
         await thisMac(page, { status: "reconnecting", retryAt: null });
         await page.clock.runFor(GIVE_UP_MS - 1_000);
         await waiting(page, "Still connecting to this Mac…");
@@ -219,8 +219,17 @@ test.describe("This Mac's own engine away", () => {
         await expect(page.getByTestId("transcript-turn")).not.toHaveCount(0);
         await picture(page, `engine-reconnect-this-mac-stopped-dark-${size.name}.png`);
         // The existing restart, at once: a new wait from the press, and then the engine is back.
+        // The fixture's answer held, to look at the new wait before it ends.
+        await page.evaluate(() =>
+          (window as unknown as { clawtrateFixture: { hold(): void } }).clawtrateFixture.hold(),
+        );
         await strip(page).getByRole("button", { name: "Restart engine" }).click();
         await waiting(page, "Connecting to this Mac…");
+        await page.evaluate(() =>
+          (
+            window as unknown as { clawtrateFixture: { release(): void } }
+          ).clawtrateFixture.release(),
+        );
         await page.clock.runFor(1_000);
         await expect(page.locator(".app")).not.toHaveAttribute("data-connection", "lost");
         await expect(page.locator('[data-testid="status-strip"][data-scene]')).toHaveCount(0);

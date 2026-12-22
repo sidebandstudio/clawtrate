@@ -244,7 +244,9 @@ describe("the six chosen colours", () => {
           : [];
     for (const color of AVATAR_ALL_COLOR_NAMES) {
       const { root } = avatarScene(clawling(color), "idle", avatarVariation("atlas"));
-      const edge = root.children[0]!;
+      // The first thing the body draws, inside its fit (`avatarScene`).
+      const [body] = root.children as [AvatarShape & { kind: "group" }];
+      const edge = (body.children[0] as AvatarShape & { kind: "group" }).children[0]!;
       if (color === "black" || color === "white") {
         expect(edge.part, color).toBe("edge");
         const under: string[] = [];

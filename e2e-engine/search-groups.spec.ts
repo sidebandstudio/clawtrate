@@ -44,7 +44,7 @@ test("F-033: a search on the engine finishes with message and file results and n
   await page.goto(host.url);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Sorrel\b/ })
+    .getByRole("button", { name: /^Sorrel(,|$)/ })
     .click();
   // The bot's own screen shows only once its transcript has loaded.
   await expect(
@@ -53,9 +53,7 @@ test("F-033: a search on the engine finishes with message and file results and n
       .getByRole("heading", { level: 2, name: /^(Send a message to start|Nothing here yet)$/ }),
   ).toBeVisible();
   // A task of its own, named by its first message, whose words the engine then finds.
-  // New task is the open bot's, at the head of its tasks.
-  await expect(page.getByTestId("new-task-row")).toHaveAttribute("title", /^New task for Sorrel /);
-  await page.getByTestId("new-task-row").click();
+  await page.getByRole("button", { name: "New task with Sorrel", exact: true }).click();
   await expect(
     page
       .getByRole("list", { name: "Sorrel's tasks" })

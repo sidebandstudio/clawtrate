@@ -7,35 +7,43 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:20 PM
-    - group "You":
-      - paragraph: the calendar from this morning
     - figure:
       - 'button "Your picture: calendar.png"':
         - 'img "Your picture: calendar.png"'
       - button "More"
       - status
+    - group "You":
+      - paragraph: the calendar from this morning
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "You":
       - paragraph: the flyer from last month
-    - paragraph: flyer.png 1 KB The gateway no longer keeps this picture.
+    - paragraph: flyer.png 1 KB This Mac no longer keeps this picture.
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
-    - group "You":
-      - paragraph: my boarding pass
     - paragraph:
       - text: pass.png 1 KB The picture didn't load.
       - button "Try again"
+    - group "You":
+      - paragraph: my boarding pass
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
+    - figure: "Loading Your picture: map.png"
     - group "You":
       - paragraph: and the map
-    - figure: "Loading Your picture: map.png"
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - status

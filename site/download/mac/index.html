@@ -1,288 +1,547 @@
 <!doctype html>
-<!--
-  A template. The Site workflow fills it from the same published beta whose
-  latest-mac.json it writes to updates/channel/beta/, replacing each token:
-    __CLAWTRATE_BETA_VERSION__   that beta's version
-    __CLAWTRATE_ARM64_ZIP__      latest-mac.json's arm64 url
-    __CLAWTRATE_X64_ZIP__        latest-mac.json's x86_64 url
-    __CLAWTRATE_RELEASE_PAGE__   https://github.com/sidebandstudio/clawtrate/releases/tag/<tag>
-  One more token sits below the setup band, where the newest betas' "What's new"
-  lists go; it is replaced by nothing when no beta's release page has a list.
-  It deploys nothing while a token is left. docs/decisions.md, "The website".
--->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Download Clawtrate for Mac · Free Codex and Claude Code App</title>
+    <title>Download Clawtrate for Mac · Apple silicon and Intel</title>
     <meta
       name="description"
-      content="Download the free, open-source Clawtrate Mac app to run Codex and Claude Code side by side. Signed and notarized beta for Apple silicon and Intel Macs."
+      content="Download the signed Mac beta for macOS 13 or later. Choose an Apple silicon or Intel build, or install with Homebrew."
     />
     <link rel="canonical" href="https://clawtrate.dev/download/mac/" />
     <meta name="color-scheme" content="dark light" />
-    <meta name="theme-color" content="#101112" />
-    <!-- The link preview, the home page's card. -->
+    <meta name="theme-color" content="#000000" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Clawtrate" />
     <meta property="og:url" content="https://clawtrate.dev/download/mac/" />
-    <meta
-      property="og:title"
-      content="Download Clawtrate for Mac · Free Codex and Claude Code App"
-    />
+    <meta property="og:title" content="Download Clawtrate for Mac · Apple silicon and Intel" />
     <meta
       property="og:description"
-      content="Download the free, open-source Clawtrate Mac app to run Codex and Claude Code side by side. Signed and notarized beta for Apple silicon and Intel Macs."
+      content="Download the signed Mac beta for macOS 13 or later. Choose an Apple silicon or Intel build, or install with Homebrew."
     />
-    <meta property="og:image" content="https://clawtrate.dev/social.png" />
+    <meta property="og:image" content="https://clawtrate.dev/media/social-mac.png" />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta
       property="og:image:alt"
-      content="The Clawtrate logo and name, the words Your OpenClaw agents, orchestrated, and a row of Claws along the bottom."
+      content="Clawtrate for Mac. Apple silicon and Intel. A Claw in a flight case."
     />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta
-      name="twitter:title"
-      content="Download Clawtrate for Mac · Free Codex and Claude Code App"
-    />
+    <meta name="twitter:title" content="Download Clawtrate for Mac · Apple silicon and Intel" />
     <meta
       name="twitter:description"
-      content="Download the free, open-source Clawtrate Mac app to run Codex and Claude Code side by side. Signed and notarized beta for Apple silicon and Intel Macs."
+      content="Download the signed Mac beta for macOS 13 or later. Choose an Apple silicon or Intel build, or install with Homebrew."
     />
-    <meta name="twitter:image" content="https://clawtrate.dev/social.png" />
+    <meta name="twitter:image" content="https://clawtrate.dev/media/social-mac.png" />
     <meta
       name="twitter:image:alt"
-      content="The Clawtrate logo and name, the words Your OpenClaw agents, orchestrated, and a row of Claws along the bottom."
+      content="Clawtrate for Mac. Apple silicon and Intel. A Claw in a flight case."
     />
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
-        "name": "Clawtrate",
-        "applicationCategory": "DeveloperApplication",
-        "operatingSystem": "macOS 13 or later",
-        "processorRequirements": "Apple silicon, Intel",
-        "softwareVersion": "__CLAWTRATE_BETA_VERSION__",
         "url": "https://clawtrate.dev/download/mac/",
-        "downloadUrl": "https://clawtrate.dev/download/mac/",
+        "name": "Clawtrate",
+        "description": "Download the signed Mac beta for macOS 13 or later. Choose an Apple silicon or Intel build, or install with Homebrew.",
+        "isPartOf": {
+          "@type": "WebSite",
+          "name": "Clawtrate",
+          "url": "https://clawtrate.dev/"
+        },
+        "operatingSystem": "macOS 13 or later",
+        "softwareVersion": "__CLAWTRATE_BETA_VERSION__",
         "releaseNotes": "__CLAWTRATE_RELEASE_PAGE__",
-        "image": "https://clawtrate.dev/social.png",
-        "license": "https://github.com/sidebandstudio/clawtrate/blob/main/LICENSE",
-        "isAccessibleForFree": true,
+        "applicationCategory": "ProductivityApplication",
         "offers": {
           "@type": "Offer",
           "price": "0",
           "priceCurrency": "USD"
-        },
-        "publisher": {
-          "@type": "Organization",
-          "name": "Clawtrate",
-          "url": "https://clawtrate.dev/"
-        },
-        "description": "Free, open-source Mac app to run Codex and Claude Code side by side."
+        }
       }
     </script>
-    <link rel="icon" href="../../favicon.png" sizes="32x32" />
+    <link rel="icon" href="../../favicon.png" />
     <link rel="apple-touch-icon" href="../../apple-touch-icon.png" />
-    <link
-      rel="preload"
-      href="../../fonts/figtree-latin-wght-normal.woff2"
-      as="font"
-      type="font/woff2"
-      crossorigin
-    />
-    <link rel="stylesheet" href="../../style.css" />
-    <link rel="stylesheet" href="download.css" />
+
+    <link rel="stylesheet" href="../../public.css" />
     <script>
-      // Dark unless this visitor chose light on the site.
       try {
         if (localStorage.getItem("theme") === "light")
           document.documentElement.dataset.theme = "light";
-      } catch (e) {}
+      } catch {}
       document.documentElement.classList.add("js");
     </script>
   </head>
-  <body>
-    <a class="skip" href="#main">Skip to the content</a>
-
-    <header class="bar">
-      <div class="bar-inner">
-        <a class="brand" href="../../" aria-label="Clawtrate, home">
-          <img src="../../logo.webp" width="32" height="32" alt="" />
-          <span>Clawtrate</span>
-        </a>
-        <nav aria-label="Sections">
-          <a href="../../">Overview</a>
-          <a href="../../#cloud">Cloud</a>
-          <a href="../../#enterprise">Enterprise</a>
-          <a href="../../#pricing">Pricing</a>
-          <a href="../../use-cases/">Use cases</a>
-          <a href="../../docs/">Docs</a>
+  <body class="campaign download">
+    <a class="jumper" href="#main">Skip to content</a>
+    <header class="mast">
+      <div class="wrap mastin">
+        <a class="lockup" href="../../" aria-label="Clawtrate home"
+          ><img
+            class="symbol"
+            src="../../logo.webp"
+            alt=""
+            width="36"
+            height="36"
+            fetchpriority="high"
+          /><span>Clawtrate</span></a
+        >
+        <nav id="links" aria-label="Main">
+          <a href="../../integrations/">Integrations</a><a href="../../use-cases/">Use cases</a
+          ><a href="../../pricing/">Pricing</a><a href="../../docs/">Docs</a
+          ><a class="mobile-get" href="../../download/mac/">Download for Mac</a>
+          <a class="mobile-get" href="https://testflight.apple.com/join/eHGeScRV"
+            >iPhone on TestFlight</a
+          >
         </nav>
-        <div class="bar-end">
-          <button class="theme" type="button" aria-label="Switch to light" data-theme-toggle>
-            <svg class="i-sun" viewBox="0 0 16 16" aria-hidden="true">
-              <circle cx="8" cy="8" r="2.75" />
+        <div class="nav-actions">
+          <a class="gitlink" href="https://github.com/sidebandstudio/clawtrate"
+            ><svg class="ico i-github" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
               <path
-                d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M3.6 12.4l1.05-1.05M11.35 4.65l1.05-1.05"
-              />
+                d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
+              /></svg
+            ><span class="git-label">GitHub</span
+            ><span class="star-figure"
+              ><svg class="ico i-star" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+                <g
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  fill="none"
+                >
+                  <path
+                    d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z"
+                  />
+                </g></svg
+              ><span data-gh-count>39</span></span
+            ><span class="screenreader"> stars on GitHub</span></a
+          >
+          <button type="button" class="circle theme-switch" aria-label="Switch to light" data-mode>
+            <svg class="ico i-sun" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2" />
+                <path d="M12 20v2" />
+                <path d="m4.93 4.93 1.41 1.41" />
+                <path d="m17.66 17.66 1.41 1.41" />
+                <path d="M2 12h2" />
+                <path d="M20 12h2" />
+                <path d="m6.34 17.66-1.41 1.41" />
+                <path d="m19.07 4.93-1.41 1.41" />
+              </g></svg
+            ><svg class="ico i-moon" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <path
+                  d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"
+                />
+              </g>
             </svg>
-            <svg class="i-moon" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M13.25 9.6A5.5 5.5 0 0 1 6.4 2.75a5.5 5.5 0 1 0 6.85 6.85Z" />
+          </button>
+          <a href="../../download/mac/" class="pill navget">Download</a>
+          <button
+            type="button"
+            class="circle navtoggle"
+            aria-expanded="false"
+            aria-controls="links"
+            aria-label="Menu"
+            data-nav
+          >
+            <svg class="ico i-menu" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <path d="M4 5h16" />
+                <path d="M4 12h16" />
+                <path d="M4 19h16" />
+              </g></svg
+            ><svg class="ico i-x" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </g>
             </svg>
           </button>
         </div>
       </div>
     </header>
-
-    <main id="main" class="dl">
-      <section class="dl-hero" aria-labelledby="dl-title">
-        <div class="dl-wrap">
-          <div class="dl-intro">
-            <a class="version" href="__CLAWTRATE_RELEASE_PAGE__"
-              >Mac beta __CLAWTRATE_BETA_VERSION__</a
-            >
-            <h1 id="dl-title">Clawtrate<br />for Mac</h1>
-            <p>
-              Run Codex and Claude Code side by side.<br />Free and open source for macOS 13 or
-              later.
+    <main id="main">
+      <section class="get-mac">
+        <div class="wrap two">
+          <div>
+            <h1>Clawtrate<br />for Mac</h1>
+            <p class="standfirst">
+              Free and open source for macOS 13 or later. Signed with a Developer ID and notarized
+              by Apple.
             </p>
-            <div class="dl-get" data-get>
-              <a class="btn dl-btn" href="__CLAWTRATE_ARM64_ZIP__" data-arch="arm">
-                <svg viewBox="0 0 16 16" aria-hidden="true">
-                  <path d="M8 2.75v7.5M4.75 7 8 10.25 11.25 7M3 13.25h10" />
-                </svg>
-                <span><span class="read">Download for </span>Apple silicon</span>
-              </a>
-              <a class="btn dl-btn" href="__CLAWTRATE_X64_ZIP__" data-arch="x86">
-                <svg viewBox="0 0 16 16" aria-hidden="true">
-                  <path d="M8 2.75v7.5M4.75 7 8 10.25 11.25 7M3 13.25h10" />
-                </svg>
-                <span><span class="read">Download for </span>Intel</span>
-              </a>
+            <div class="builds" data-get>
+              <a class="pill build" href="__CLAWTRATE_ARM64_ZIP__" data-arch="arm"
+                ><svg
+                  class="ico i-download"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  fill="currentColor"
+                >
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <path d="M12 15V3" />
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <path d="m7 10 5 5 5-5" />
+                  </g></svg
+                >Apple silicon</a
+              >
+              <a class="pill build" href="__CLAWTRATE_X64_ZIP__" data-arch="x86"
+                ><svg
+                  class="ico i-download"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  fill="currentColor"
+                >
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <path d="M12 15V3" />
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <path d="m7 10 5 5 5-5" />
+                  </g></svg
+                >Intel</a
+              >
             </div>
             <p
-              class="dl-chip"
               data-chip
-              data-arm="We recommend the Apple silicon build for this Mac."
-              data-x86="We recommend the Intel build for this Mac."
+              data-arm="We recommend Apple silicon for this Mac."
+              data-x86="We recommend Intel for this Mac."
             >
-              Check the Apple menu under <strong>About This Mac</strong>. Choose Apple silicon for
-              any M-series chip.
+              In the Apple menu, open <b>About This Mac</b>. For any M-series chip, choose Apple
+              silicon.
             </p>
-
-            <details class="dl-terminal">
-              <summary>Install from Terminal</summary>
-              <div class="cmd dl-cmd">
-                <p class="cmd-label" id="cmd-dl-label">Choose a command</p>
-                <div class="cmd-switch" data-cmd>
-                  <div class="cmd-tabs" data-cmd-tabs>
-                    <button type="button" id="cmd-dl-tab-brew" data-tool="brew">Homebrew</button>
-                    <button type="button" id="cmd-dl-tab-curl" data-tool="curl">curl</button>
-                  </div>
-                  <div class="cmd-box" id="cmd-dl-brew" data-tool="brew">
-                    <span class="cmd-tool">Homebrew</span>
-                    <pre
-                      tabindex="0"
-                      aria-label="Homebrew command"
-                    ><code>brew install --cask sidebandstudio/tap/clawtrate</code></pre>
-                    <button class="copy" type="button" data-copy>Copy</button>
-                  </div>
-                  <div class="cmd-box" id="cmd-dl-curl" data-tool="curl">
-                    <span class="cmd-tool">curl</span>
-                    <pre
-                      tabindex="0"
-                      aria-label="curl command"
-                    ><code>curl -fsSL https://clawtrate.dev/install.sh | sh</code></pre>
-                    <button class="copy" type="button" data-copy>Copy</button>
-                  </div>
-                </div>
-              </div>
-            </details>
+            <div class="mac-refs">
+              <a href="__CLAWTRATE_RELEASE_PAGE__"
+                >Mac beta __CLAWTRATE_BETA_VERSION__
+                <svg
+                  class="ico i-arrow-up-right"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  fill="currentColor"
+                >
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <path d="M7 7h10v10" />
+                    <path d="M7 17 17 7" />
+                  </g></svg></a
+              ><a href="#terminal"
+                ><svg
+                  class="ico i-terminal"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  fill="currentColor"
+                >
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <path d="M12 19h8" />
+                    <path d="m4 17 6-6-6-6" />
+                  </g></svg
+                >Install in Terminal</a
+              ><a href="https://testflight.apple.com/join/eHGeScRV"
+                ><svg
+                  class="ico i-smartphone"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <rect x="6" y="2" width="12" height="20" rx="2" />
+                  <path d="M12 18h.01" /></svg
+                >iPhone on TestFlight</a
+              >
+            </div>
           </div>
           <img
-            class="case"
+            class="case-art"
             src="../../media/flight-case.webp"
-            width="1280"
-            height="1280"
-            alt="A mint Claw waves from a studio equipment case."
+            alt="A mint Claw and its headphones arrive in a flight case."
+            width="1254"
+            height="1254"
             fetchpriority="high"
           />
         </div>
       </section>
-      <section class="dl-next" aria-labelledby="next-title">
-        <div>
-          <h2 id="next-title">Your first task</h2>
-          <ol class="steps">
-            <li>
-              <h3>Open the download</h3>
-              Unzip the file and drag Clawtrate to Applications. The app is signed and notarized by
-              Apple.
-            </li>
-            <li>
-              <h3>Pick your agent</h3>
-              Open Clawtrate and set up Codex or Claude Code. Sign in with your existing account.
-            </li>
-            <li>
-              <h3>Give your bot a job</h3>
-              Create a bot or
-              <a href="../../docs/#import-bots">import one from OpenClaw or Hermes</a>. Try asking
-              it to summarize the last five commits in a project.
-            </li>
-          </ol>
-          <a class="guide" href="../../docs/#start-local">Read the setup guide</a>
+      <section class="terminal-band" id="terminal">
+        <div class="wrap two">
+          <div>
+            <h2>Install in Terminal</h2>
+            <p>Choose a command and run it on your Mac.</p>
+          </div>
+          <div class="switch install" data-switch="install">
+            <div class="options" aria-label="Install from Terminal" data-options>
+              <button
+                type="button"
+                id="install-brew-tab"
+                data-key="brew"
+                aria-controls="install-brew"
+              >
+                Homebrew</button
+              ><button
+                type="button"
+                id="install-curl-tab"
+                data-key="curl"
+                aria-controls="install-curl"
+              >
+                curl
+              </button>
+            </div>
+            <div class="outcomes">
+              <div
+                class="choice brew"
+                data-panel="brew"
+                id="install-brew"
+                aria-labelledby="install-brew-tab"
+              >
+                <div class="snippet">
+                  <code>brew install --cask sidebandstudio/tap/clawtrate</code
+                  ><button data-copy type="button" aria-label="Copy command">
+                    <svg
+                      class="ico i-copy"
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                      fill="currentColor"
+                    >
+                      <g
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        fill="none"
+                      >
+                        <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+                        <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+                      </g></svg
+                    ><span aria-live="polite">Copy</span>
+                  </button>
+                </div>
+              </div>
+              <div
+                class="choice curl"
+                data-panel="curl"
+                id="install-curl"
+                aria-labelledby="install-curl-tab"
+              >
+                <div class="snippet">
+                  <code>curl -fsSL https://clawtrate.dev/install.sh | sh</code
+                  ><button data-copy type="button" aria-label="Copy command">
+                    <svg
+                      class="ico i-copy"
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                      fill="currentColor"
+                    >
+                      <g
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        fill="none"
+                      >
+                        <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+                        <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+                      </g></svg
+                    ><span aria-live="polite">Copy</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
-        <figure class="engine-shot">
-          <img
-            class="screen-dark"
-            src="../../shots/engine-launch-dark.webp"
-            width="656"
-            height="570"
-            alt="Claude Code is ready on this Mac. Codex offers Set up. Below, Clawtrate offers to copy six bots found in OpenClaw and Hermes."
-            loading="lazy"
-          /><img
-            class="screen-light"
-            src="../../shots/engine-launch-light.webp"
-            width="656"
-            height="570"
-            alt="Claude Code is ready on this Mac. Codex offers Set up. Below, Clawtrate offers to copy six bots found in OpenClaw and Hermes."
-            loading="lazy"
-          />
-        </figure>
       </section>
-      <div class="dl-news">__CLAWTRATE_WHATS_NEW__</div>
-      <div class="dl-later">
-        <p>Windows and iPhone builds are in development.</p>
-        <a href="https://github.com/sidebandstudio/clawtrate/releases">All releases</a>
-      </div>
+      <section class="start-mac">
+        <div class="wrap two">
+          <div>
+            <h2 data-enter>Your first task</h2>
+            <ol>
+              <li>
+                <b>Open Clawtrate.</b> If you downloaded the zip, open it and drag the app into
+                Applications.
+              </li>
+              <li>
+                <b>Choose a provider.</b> Sign in to
+                <a href="../../integrations/#platforms"
+                  >Claude Code, Codex, OpenCode, Kiro or GitHub Copilot</a
+                >
+                on the computer your bots will use. For
+                <a href="../../integrations/#provider-gemini">Gemini</a>, connect Google in
+                OpenCode.
+              </li>
+              <li>
+                <b>Give your bot a job.</b> Start with a new bot or
+                <a href="../../docs/#import-bots">import one</a>. Try asking it to find the balance
+                due on a quote you attach.
+              </li>
+            </ol>
+            <a class="textlink" href="../../docs/#start-local"
+              >Read the setup guide
+              <svg
+                class="ico i-arrow-right"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                fill="currentColor"
+              >
+                <g
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  fill="none"
+                >
+                  <path d="M5 12h14" />
+                  <path d="m12 5 7 7-7 7" />
+                </g></svg
+            ></a>
+          </div>
+          <div class="engine-screens">
+            <img
+              class="dark-shot"
+              src="../../shots/engine-launch-dark.webp"
+              alt="The Mac checks for Claude Code, Codex and existing bots."
+              width="656"
+              height="570"
+              loading="lazy"
+              decoding="async"
+            /><img
+              class="light-shot"
+              src="../../shots/engine-launch-light.webp"
+              alt="The Mac checks for Claude Code, Codex and existing bots."
+              width="656"
+              height="570"
+              loading="lazy"
+              decoding="async"
+            />
+          </div>
+        </div>
+      </section>
+      <section id="notes" class="release-band">
+        <div class="wrap">
+          <div class="dl-news">__CLAWTRATE_WHATS_NEW__</div>
+          <a class="textlink" href="https://github.com/sidebandstudio/clawtrate/releases"
+            >All releases
+            <svg
+              class="ico i-arrow-up-right"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+              fill="currentColor"
+            >
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <path d="M7 7h10v10" />
+                <path d="M7 17 17 7" />
+              </g></svg
+          ></a>
+        </div>
+      </section>
     </main>
-
-    <footer class="foot">
-      <p>Clawtrate — Your OpenClaw agents, orchestrated.</p>
-      <nav aria-label="Project">
-        <a href="../../use-cases/">Use cases</a>
-        <a href="../../docs/">Docs</a>
-        <a href="https://github.com/sidebandstudio/clawtrate">Source</a>
-        <a href="https://github.com/sidebandstudio/clawtrate/releases">Releases</a>
-        <a href="https://github.com/sidebandstudio/clawtrate/blob/main/CREDITS.md">Credits</a>
-        <a href="https://github.com/sidebandstudio/clawtrate/blob/main/THIRD_PARTY_NOTICES.md"
-          >Notices</a
-        >
-        <a href="https://github.com/sidebandstudio/clawtrate/blob/main/LICENSE">MIT license</a>
-        <a href="../../fonts/OFL.txt">Font license</a>
-        <a href="https://github.com/sidebandstudio/clawtrate/blob/main/SECURITY.md">Security</a>
-      </nav>
-      <p>Independent of OpenClaw, OpenAI and Anthropic. No analytics on this site.</p>
+    <footer class="bottom">
+      <div class="wrap">
+        <div class="low">
+          <div>
+            <a class="lockup" href="../../" aria-label="Clawtrate home"
+              ><img
+                class="symbol"
+                src="../../logo.webp"
+                alt=""
+                width="36"
+                height="36"
+                fetchpriority="high"
+              /><span>Clawtrate</span></a
+            >
+            <p>Your agents, orchestrated.</p>
+          </div>
+          <nav aria-label="Get Clawtrate">
+            <strong>Clawtrate</strong><a href="../../download/mac/">Download for Mac</a
+            ><a href="https://testflight.apple.com/join/eHGeScRV">iPhone on TestFlight</a
+            ><a href="../../download/mac/#terminal">Install in Terminal</a
+            ><a href="../../integrations/">Integrations</a><a href="../../use-cases/">Use cases</a
+            ><a href="../../pricing/">Pricing</a>
+          </nav>
+          <nav aria-label="Learn">
+            <strong>Resources</strong><a href="../../docs/">Documentation</a
+            ><a href="../../docs/#import-bots">Import bots</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/releases">Release notes</a
+            ><a href="../../#engine">Providers</a><a href="../../#jobs">Starter bots</a
+            ><a href="../../#claws">Bots at work</a><a href="../../#faq">FAQ</a>
+          </nav>
+          <nav aria-label="Community">
+            <strong>Project</strong><a href="https://github.com/sidebandstudio/clawtrate">GitHub</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/CONTRIBUTING.md"
+              >Contribute</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/issues">Issues</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/SECURITY.md"
+              >Security</a
+            >
+          </nav>
+        </div>
+        <div class="colophon">
+          <p>Independent of OpenClaw, OpenAI and Anthropic.</p>
+          <nav aria-label="Legal">
+            <a href="../../privacy/">Privacy</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/LICENSE">MIT license</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/CREDITS.md">Credits</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/THIRD_PARTY_NOTICES.md"
+              >Notices</a
+            ><a href="../../fonts/OFL.txt">Font license</a><a href="../../icons.txt">Icons</a>
+          </nav>
+        </div>
+      </div>
     </footer>
-    <script src="../../theme.js" defer></script>
-
-    <script
-      src="../../main.js"
-      defer
-      onerror="document.documentElement.classList.remove('js')"
-    ></script>
-    <script src="download.js" defer></script>
+    <script src="../../public.js"></script>
+    <script src="../../download/mac/download.js"></script>
   </body>
 </html>

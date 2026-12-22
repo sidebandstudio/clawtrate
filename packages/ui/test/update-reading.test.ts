@@ -1,5 +1,6 @@
 import {
   initialState,
+  type ClawtrateBridge,
   type ConnectionState,
   noDesktopUpdates,
   type DesktopUpdateSnapshot,
@@ -9,6 +10,7 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { it, expect, vi } from "vitest";
+import { BridgeProvider } from "../src/bridge.tsx";
 import { EngineUpdate } from "../src/Updates.tsx";
 import { engineBehind, UpdateReading } from "../src/update-reading.ts";
 
@@ -346,7 +348,7 @@ const paired: ConnectionState = {
 
 it("F-748: only an older release of a connected engine needs an update", () => {
   const app = { ...base, runningVersion: "0.2.10" };
-  const host = { kind: "desktop", version: "0.2.10", devGateway: null } as const;
+  const host = { kind: "desktop", version: "0.2.10" } as const;
   expect(engineBehind(paired, app, host)).toEqual({
     computer: "Devbox",
     version: "0.2.9",
@@ -379,26 +381,34 @@ it("F-748: only an older release of a connected engine needs an update", () => {
   expect(engineBehind(gateway, app, host)).toBeNull();
 });
 
-it("F-748: an owner sees the command for a service on this Mac, but not the bundled engine", () => {
+it("F-748: an owner sees the update for a service on this Mac, but not the bundled engine", () => {
   const owner = { ...paired, computer: "this Mac", scopes: [...paired.scopes, "owner"] };
   const row = (connection: ConnectionState) => {
     const engine = engineBehind(connection, base, {
       kind: "desktop",
       version: "1.0.0",
-      devGateway: null,
     });
+    // The engine answered the check: Update engine is offered only then.
+    const engineUpdate = { phase: "available", current: "0.2.9", newest: "1.0.0" } as const;
+    const bridge = {
+      getState: () => ({ ...initialState, connection, engineUpdate }),
+      subscribe: () => () => {},
+    } as unknown as ClawtrateBridge;
     return renderToStaticMarkup(
-      createElement(EngineUpdate, { engine: engine ?? undefined }),
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(EngineUpdate, { engine: engine ?? undefined }),
+      }),
     ).replace(/<[^>]*>/g, "");
   };
-  expect(row(paired)).toContain("Run clawtrate-engine update on Devbox.");
-  expect(row(owner)).toContain("Run clawtrate-engine update on this Mac.");
+  expect(row(paired)).toContain("Updating restarts the engine on Devbox for about a minute.");
+  expect(row(owner)).toContain("Updating restarts the engine on this Mac for about a minute.");
   expect(row({ ...owner, bundledEngine: true })).toBe("");
   expect(row({ ...paired, bundledEngine: true })).toBe("");
 });
 
 it("F-748: the web host supplies its version when there is no desktop updater", async () => {
-  const host = { kind: "web", version: "1.0.0", devGateway: null } as const;
+  const host = { kind: "web", version: "1.0.0" } as const;
   const snapshot = await noDesktopUpdates.get();
   expect(engineBehind(paired, snapshot, host)?.app).toBe("1.0.0");
   expect(engineBehind({ ...paired, bundledEngine: true }, snapshot, host)).toBeNull();

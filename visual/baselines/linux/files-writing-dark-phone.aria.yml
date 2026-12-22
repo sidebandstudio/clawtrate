@@ -11,7 +11,6 @@
       - paragraph: The media box has been slow all evening. Can you check whether something is wrong?
     - group "Otto":
       - paragraph: Nothing alarming that I can see from here. The system log is outside my workspace, so I could not read it. The inventory says the media box has a 500 GB disk, and the last note about it is from March.
-    - group: 2 actions · 1 failed
     - group "You":
       - paragraph: Keep an eye on it and tell me if the disk fills up.
     - group "Otto":
@@ -69,30 +68,28 @@
         - text: I will remove it in a week unless you say otherwise. The size check (
         - code: du
         - text: ) did not report back, so the figures above come from the disk's own counters.
-    - group: Worked 1 action
-    - group: Worked 5 actions 1 unknown
     - 'group "Otto, working: Editing files."': Editing files · 2 actions
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Stop Otto"
+  - button "Tell it now" [disabled]
   - status
 - button "Close work panel"
 - dialog "Work":
   - button "Bot settings"
   - button "Close work panel"
-  - heading "Otto" [level=2]
-  - button "About changing Otto's name"
-  - paragraph: home server operations
+  - button "Change Otto's picture"
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
     - tab "Library" [selected]
-    - tab "Instructions"
     - tab "Details"
-    - tab "Computer"
   - tabpanel "Library":
     - text: Checked 5:36 PM
     - button "Refresh the file list"
-    - searchbox "Search library"
+    - searchbox "Search file names and folders"
     - button "Filter and sort"
     - heading "Changed in this task" [level=3]
     - list "Changed in this task":
@@ -102,33 +99,43 @@
           - strong: · Writing…
       - listitem:
         - button "usage.png, in charts, 169 KB, changed 5:37 PM": usage.png 5:37 PM charts · 169 KB
+        - button "Pin usage.png"
       - listitem:
         - button "disk-2026-11-16.md, Otto is writing it":
           - text: disk-2026- 11-16.md 5:36 PM notes · 293 B
           - strong: · Writing…
+        - button "Pin disk-2026-11-16.md"
       - listitem:
         - button "media-box.md, in notes, 34 B, changed Yesterday": media-box.md Yesterday notes · 34 B
+        - button "Pin media-box.md"
     - heading "Read" [level=3]
     - list "Read":
       - listitem:
         - button "transcode.log, in logs, 3.4 MB, changed 5:29 PM": transcode.log 5:29 PM logs · 3.4 MB
+        - button "Pin transcode.log"
       - listitem:
         - button "cache-walkthrough.mp4, in notes, 14 MB, changed 5:10 PM": cache-walkthr ough.mp4 5:10 PM notes · 14 MB
+        - button "Pin cache-walkthrough.mp4"
       - listitem:
         - button "voice-memo.wav, in notes, 7.9 KB, changed 5:00 PM": voice-memo.wav 5:00 PM notes · 7.9 KB
+        - button "Pin voice-memo.wav"
       - listitem:
         - button "rack-clip.webm, in notes, 736 B, changed 4:55 PM": rack-clip.webm 4:55 PM notes · 736 B
+        - button "Pin rack-clip.webm"
       - listitem:
         - button "scan.heic, in charts, 2 KB, changed 4:50 PM": scan.heic 4:50 PM charts · 2 KB
+        - button "Pin scan.heic"
       - listitem:
         - button "receipts.pdf, in notes, 47 KB, changed Sat": receipts.pdf Sat notes · 47 KB
+        - button "Pin receipts.pdf"
       - listitem:
         - button "AGENTS.md, 189 B, changed Fri": AGENTS.md Fri 189 B
+        - button "Pin AGENTS.md"
       - listitem:
         - button "inventory.md, 235 B, changed Nov 9": inventory.md Nov 9 235 B
-    - heading "Workspace" [level=3]
+        - button "Pin inventory.md"
     - list:
       - listitem:
-        - button "Otto's workspace, all files, by folder": Otto's workspace All files, by folder
+        - button "Otto's workspace, all files, by folder": Workspace
   - status
 - status

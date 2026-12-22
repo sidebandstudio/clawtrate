@@ -12,6 +12,7 @@ import {
   type WaitStage,
 } from "./OtherComputer.tsx";
 import { detailText } from "./strip-detail.ts";
+import { ENGINE_RESTARTING } from "./engine-update.ts";
 
 export { DETAIL_SHOWN_CHARS, detailText } from "./strip-detail.ts";
 export { liveFlags, taskInSync, type SyncPhase } from "./live-flags.ts";
@@ -154,16 +155,19 @@ export function stripFor(
           countdown: false,
         };
       // On the engine, one calm wait through every try: its bot at work, no countdown, and
-      // Retry now as before.
-      if (connection.engine && stage !== null && stage !== "unreached" && stage !== "stopped")
+      // Retry now as before. The restart of its own update is said as such, with nothing to
+      // press: the client tries again every second until the engine is back.
+      if (connection.engine && stage !== null && stage !== "unreached" && stage !== "stopped") {
+        const restarting = state.engineUpdate?.phase === "restarting";
         return {
           tone: "busy",
-          text: waitLine(stage, machineName(connection)),
+          text: restarting ? ENGINE_RESTARTING : waitLine(stage, machineName(connection)),
           more: null,
-          action: "retry",
+          action: restarting ? null : "retry",
           countdown: false,
           scene: true,
         };
+      }
       return {
         tone: "warn",
         text: "Reconnecting",
@@ -173,6 +177,9 @@ export function stripFor(
       };
     }
     case "error":
+      // Another computer that ended its session: the window's card says so, and no retry can work.
+      if (connection.otherComputer?.current && connection.error?.code === "DEVICE_SESSION_ENDED")
+        return null;
       if (connection.wait?.stopped && connection.otherComputer?.current) {
         const name = connection.otherComputer.name;
         return {

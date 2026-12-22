@@ -1,15 +1,18 @@
-// A bot's instructions in its settings (F-040; #1474): an AGENTS.md whose Clawtrate guide section
-// isn't laid out as Clawtrate writes it, but is still its intact one at the top: Windows line
-// breaks, a marker line the person wrote further down, or a file that ends on its end marker. The
-// field holds only the person's text, and Save sends the section's own bytes as read, then the
-// text. Each file is put in the fixture with its own save, so the page reads it as any other.
+// A bot's instructions in its Settings' How it works (F-040; #1474): an AGENTS.md whose
+// Clawtrate guide section isn't laid out as Clawtrate writes it, but is still its intact one at the
+// top: Windows line breaks, a marker line the person wrote further down, or a file that ends on its
+// end marker. The field holds only the person's text, and Save sends the section's own bytes as
+// read, then the text. Each file is put in the fixture with its own save, before the page is first
+// shown, so the page reads it as any other.
 import { test, type Page } from "@playwright/test";
 import { GUIDES_SECTION } from "../packages/core/src/guides.ts";
 import { PUBLISHED_SECTIONS } from "../packages/core/test/guides-published.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { openInstructions } from "./bots-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
-const ADMIN = `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=admin`;
+// The pane opens on Details: the instructions are read only once How it works is shown.
+const ADMIN = `scene=main&${OTTO_DISK}&panel=open&tab=details&access=admin`;
 const RULES = "# How you work\n\nKeep answers short.\nAsk before you delete anything.\n";
 const crlf = (text: string) => text.replaceAll("\n", "\r\n");
 
@@ -75,18 +78,17 @@ const writes = (page: Page) =>
       .filter((each) => each.type === "writeBotInstruction")
       .map((each) => ({ ...each })),
   );
-const agentsField = (page: Page) => page.getByRole("textbox", { name: "How it works" });
+const agentsField = (page: Page) => page.getByRole("textbox", { name: "Edit AGENTS.md" });
 const saveButton = (page: Page) => page.getByRole("button", { name: "Save", exact: true });
-const saved = (page: Page) =>
-  expect(page.getByTestId("instructions-AGENTS.md").getByRole("status")).toHaveText(
-    /^How it works: saved, read back at \d{1,2}:\d{2} (AM|PM)$/,
-  );
-/** Put the file in, open the page from the Instructions row, and wait for the field. */
+const status = (page: Page) => page.getByTestId("instructions-AGENTS.md").getByRole("status");
+const saved = (page: Page) => expect(status(page)).toHaveText("Saved");
+const lostAnswer = (page: Page) =>
+  page.getByTestId("instructions-AGENTS.md").getByText("Clawtrate couldn't read AGENTS.md back");
+/** Put the file in, then show How it works, which reads it. */
 const openWith = async (page: Page, content: string, query = ADMIN) => {
   await openFixture(page, query, "dark");
   await putAgents(page, content);
-  await page.locator("[data-bs='instructions']").click();
-  await expect(page.getByTestId("instructions-page")).toBeVisible();
+  await openInstructions(page);
 };
 
 test.describe("bot instructions behaviour: Clawtrate's section as the file has it", () => {
@@ -150,7 +152,7 @@ test.describe("bot instructions behaviour: Clawtrate's section as the file has i
     await agentsField(page).fill("Keep answers short.\n");
     await saveButton(page).click();
     const file = page.getByTestId("instructions-AGENTS.md");
-    await expect(file.getByText("How it works: couldn't check")).toBeVisible();
+    await expect(lostAnswer(page)).toBeVisible();
     await file.getByRole("button", { name: "Check again" }).click();
     await release(page);
     await saved(page);
@@ -172,18 +174,21 @@ test.describe("bot instructions behaviour: Clawtrate's section as the file has i
     await agentsField(page).fill(typed);
     await saveButton(page).click();
     const file = page.getByTestId("instructions-AGENTS.md");
-    await expect(file.getByText("How it works: couldn't check")).toBeVisible();
+    await expect(lostAnswer(page)).toBeVisible();
     // Then the file grows past the edit bound, starting with exactly what was sent.
     await landOn(page, `${guide}${typed}${"Keep each answer short.\n".repeat(3_000)}`);
     await file.getByRole("button", { name: "Check again" }).click();
     await release(page);
     await expect(page.getByTestId("instructions-changed-AGENTS.md")).toBeVisible();
-    await expect(file.getByText(/How it works: saved/)).toHaveCount(0);
+    await expect(status(page)).toHaveCount(0);
+    await expect(agentsField(page)).toHaveCount(0);
     // The text typed is kept, and is back in the field once the file can be edited again.
-    await page.getByRole("button", { name: "Back to settings" }).click();
-    await expect(page.locator("[data-bs='instructions']")).toContainText("Not saved");
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "Bot settings, unsaved instructions" }),
+    ).toBeVisible();
     await landOn(page, `${guide}${RULES}`);
-    await page.locator("[data-bs='instructions']").click();
+    await openInstructions(page);
     await release(page);
     await expect(agentsField(page)).toHaveValue(typed);
   });

@@ -2,25 +2,26 @@
 // (`engineClient` in src/engine.ts, as the app makes it) on a real engine in this process whose
 // agent lists its models and reports its skills: no Usage row, what the bot is for under its
 // heading, the model by its name with no Effort it doesn't report, the bot's own skill with its
-// text, and the agent's with one line. The profile over a gateway is in bot-profile.test.ts. Out
-// of tsconfig.node.json and tsconfig.render.json, as engine.test.ts is: the profile brings React
-// Native's globals, which the engine's Node sources don't type-check under. Every name and text is
-// invented.
+// text, and the agent's with one line. The profile over a gateway is in bot-profile.test.ts.
 
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AttachmentStore, type Bot, type BridgeCommand } from "@clawtrate/core";
+import { AttachmentStore, createStore, type Bot, type BridgeCommand } from "@clawtrate/core";
 import { createElement, Fragment, useState, useSyncExternalStore } from "react";
-import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { mount, waitForScreen as waitFor } from "./fixtures/render.ts";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { engine, SECRET, until } from "../../../packages/engine-client/test/engine.ts";
 import { DeleteBotSheet } from "../src/components/DeleteBotSheet.tsx";
 import { engineClient } from "../src/engine.ts";
+import type { Permission } from "../src/host/push.ts";
+import type { PushChoices } from "../src/push.ts";
 import { createProfileReader } from "../src/profile-read.ts";
 import { BotProfile } from "../src/screens/BotProfile.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
+import { modifierOf } from "./expo-ui-modifiers.ts";
 
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
 vi.mock("react-native", async () => ({
@@ -52,8 +53,6 @@ vi.mock("../src/components/icons.tsx", () => ({ ChevronIcon: "ChevronIcon", EyeI
 vi.mock("../src/screens/Usage.tsx", () => ({ Usage: "Usage" }));
 const runtime = vi.hoisted(() => vi.fn());
 vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const JOB = "Looks after the garden.";
 /** The agent's models: the bot's runs with no effort to choose. */
@@ -151,7 +150,7 @@ async function pip(options: { skills?: boolean } = {}) {
   /** The engine reads the phone asked for, of `kind`. */
   const reads = (kind: string) =>
     frames.filter((frame) => frame.t === "read" && frame.kind === kind).map((f) => f.payload);
-  return { client, engine: engineOf, botId, stamp, sent, reads };
+  return { client, session, engine: engineOf, botId, stamp, sent, reads };
 }
 
 /**
@@ -176,7 +175,6 @@ async function profile(chosen: Awaited<ReturnType<typeof pip>>) {
           left: 0,
           reader: createProfileReader(),
           visible: true,
-          preview: null,
           onBack: vi.fn(),
           onRoutines: vi.fn(),
           onUsage: vi.fn(),
@@ -192,16 +190,19 @@ async function profile(chosen: Awaited<ReturnType<typeof pip>>) {
         }),
     );
   }
-  let view!: ReactTestRenderer;
-  await act(async () => {
-    view = create(
-      createElement(ThemeContext.Provider, { value: themeFor("dark") }, createElement(Live)),
-    );
-  });
-  onTestFinished(async () => {
-    await act(async () => view.unmount());
-  });
-  return view;
+  return mount(
+    createElement(ThemeContext.Provider, { value: themeFor("dark") }, createElement(Live)),
+  );
+}
+
+function pressButton(view: ReactTestRenderer, testID: string) {
+  const button = view.root.find(
+    (node) =>
+      typeof node.type === "string" &&
+      ["Pressable", "Button"].includes(node.type) &&
+      node.props.testID === testID,
+  );
+  return act(async () => button.props.onPress({ nativeEvent: {} }));
 }
 
 const ids = (view: ReactTestRenderer) =>
@@ -210,34 +211,115 @@ const ids = (view: ReactTestRenderer) =>
     .map((node) => node.props.testID as string);
 const tree = (view: ReactTestRenderer) =>
   JSON.stringify(view.toJSON(), (key, value: unknown) =>
-    key === "refreshControl" ? undefined : value,
+    // A system menu's label is an element of its own, which holds its renderer.
+    key === "refreshControl" || (key === "label" && typeof value === "object") ? undefined : value,
   );
-/** Polls `check` within act until it passes, or fails after a few seconds. */
-async function waitFor(check: () => boolean) {
-  for (let left = 400; !check(); left -= 1) {
-    if (left <= 0) throw new Error("condition not met in time");
-    await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
-  }
-}
 
 describe("a bot's profile on the engine", () => {
-  it("F-005: Ask before changes starts off and saves both choices to the bot", async () => {
+  it("F-005: Ask before changes starts on and saves both choices to the bot", async () => {
     const chosen = await pip();
     const view = await profile(chosen);
     const toggle = () => view.root.findByProps({ testID: "bot-ask-first" });
-    expect(toggle().props.value).toBe(false);
-    for (const on of [true, false]) {
+    expect(toggle().props.value).toBe(true);
+    for (const on of [false, true]) {
       await act(async () => toggle().props.onValueChange(on));
       await waitFor(() => chosen.client.state.bots[0]?.permissions === (on ? "ask" : "full"));
       expect(toggle().props.value).toBe(on);
     }
     act(() => {
-      chosen.client.store.update((state) => ({
+      chosen.engine.store.update((state) => ({
         ...state,
-        connection: { ...state.connection, canAdmin: false },
+        connection: { ...state.connection, canManage: false },
       }));
     });
     expect(toggle().props.disabled).toBe(true);
+  });
+
+  it("#3550: Messages from other bots: every bot, every bot except those switched off, or no bot, each written to the bot's record", async () => {
+    const chosen = await pip();
+    const { client, session, botId, stamp } = chosen;
+    const made = async (name: string) => {
+      const bot = { name, avatar: null, account: null, provider: "codex", model: "garden-small" };
+      const done = await session.apply({
+        type: "createBot",
+        ...bot,
+        effort: null,
+        job: JOB,
+        stamp,
+      });
+      await until(chosen.engine, (state) => state.bots.some((each) => each.id === done.botId));
+      return done.botId;
+    };
+    const wren = await made("Wren");
+    const moss = await made("Moss");
+    const view = await profile(chosen);
+    const record = () => client.state.bots.find((each) => each.id === botId)?.closedTo;
+    const value = () => view.root.findByProps({ testID: "bot-messages-value" }).props.children;
+    const toggle = (id: string) => view.root.findAllByProps({ testID: `bot-messages-${id}` })[0];
+    const pick = async (who: string) => {
+      const picker = view.root.find(
+        (n) => (n.type as unknown) === "Picker" && n.props.label === "Messages from other bots",
+      );
+      await act(async () => picker.props.onSelectionChange(who));
+    };
+    expect(value()).toBe("Every bot");
+    expect(tree(view)).toContain("Any of your other bots can message Pip.");
+    expect(toggle(wren)).toBeUndefined();
+
+    // Every bot except…: each bot on until it is switched off, and only those off are left out.
+    await pick("except");
+    expect(value()).toBe("Every bot except…");
+    expect(record()).toBeUndefined();
+    expect(toggle(moss)!.props.value).toBe(true);
+    await act(async () => toggle(moss)!.props.onValueChange(false));
+    await waitFor(() => JSON.stringify(record()) === JSON.stringify([moss]));
+    expect(toggle(moss)!.props.value).toBe(false);
+    expect(toggle(wren)!.props.value).toBe(true);
+    // A bot made later can message Pip.
+    let fern!: string;
+    await act(async () => {
+      fern = await made("Fern");
+    });
+    await waitFor(() => toggle(fern) !== undefined);
+    expect(toggle(fern)!.props.value).toBe(true);
+    expect(record()).toEqual([moss]);
+    // Every bot back on: the record is every bot again, and the list stays open.
+    await act(async () => toggle(moss)!.props.onValueChange(true));
+    await waitFor(() => record() === undefined);
+    expect(value()).toBe("Every bot except…");
+
+    await pick("none");
+    await waitFor(() => record() === "all");
+    expect(value()).toBe("No bot");
+    expect(toggle(wren)).toBeUndefined();
+    // From No bot, every bot starts left out.
+    await pick("except");
+    await waitFor(() => Array.isArray(record()));
+    expect([...(record() as string[])].sort()).toEqual([fern, moss, wren].sort());
+    expect(toggle(wren)!.props.value).toBe(false);
+    await pick("every");
+    await waitFor(() => record() === undefined);
+    expect(value()).toBe("Every bot");
+  });
+
+  it("F-795: a Notifications switch, on until switched, shows once iOS lets notifications through and sends the bot's choice", async () => {
+    const chosen = await pip();
+    const permission = createStore<Permission | null>("undetermined");
+    const choices = createStore<PushChoices>({ offKinds: [], off: [] });
+    const setBot = vi.fn((botId: string, on: boolean) =>
+      choices.set({ offKinds: [], off: on ? [] : [botId] }),
+    );
+    runtime.mockReturnValue({ ...runtime(), push: { permission, choices, setBot } });
+    const view = await profile(chosen);
+    expect(ids(view)).not.toContain("bot-notifications");
+    act(() => permission.set("granted"));
+    const toggle = () => view.root.findByProps({ testID: "bot-notifications" });
+    expect(toggle().props.value).toBe(true);
+    expect(toggle().props.accessibilityLabel).toBe("Notifications");
+    expect(tree(view)).toContain("On this iPhone.");
+    await act(async () => toggle().props.onValueChange(false));
+    expect(setBot).toHaveBeenCalledExactlyOnceWith(chosen.botId, false);
+    expect(toggle().props.value).toBe(false);
   });
 
   it("has no Usage row, since one bot's usage is counts the engine doesn't keep; Routines and Files stay", async () => {
@@ -267,16 +349,16 @@ describe("a bot's profile on the engine", () => {
     const value = view.root.find(
       (node) => typeof node.type === "string" && node.props.testID === "profile-model-value",
     );
-    expect(value.props.children).toBe("Garden Small");
-    expect(tree(view)).not.toContain('"Effort"');
+    expect(value.findByType("Text" as never).children).toEqual(["Garden Small"]);
+    expect(tree(view)).not.toContain('"How hard it thinks"');
     expect(tree(view)).not.toContain("bot-fast-mode");
     const press = (match: (node: ReactTestInstance) => boolean) =>
       act(async () => view.root.find(match).props.onPress({ nativeEvent: {} }));
     const openSkill = (label: string) =>
       press(
         (node) =>
-          node.type === ("Pressable" as ReactTestInstance["type"]) &&
-          node.props.accessibilityLabel === label,
+          node.type === ("Button" as ReactTestInstance["type"]) &&
+          modifierOf(node.props, "accessibilityLabel") === label,
       );
     const back = () =>
       press(
@@ -315,18 +397,12 @@ describe("a bot's profile on the engine", () => {
         .filter((id) => id.startsWith("profile-"))
         .at(-1),
     ).toBe("profile-delete");
-    const press = (testID: string) =>
-      act(async () =>
-        view.root
-          .find((node) => node.type === "Pressable" && node.props.testID === testID)
-          .props.onPress({ nativeEvent: {} }),
-      );
-    await press("profile-delete");
+    await pressButton(view, "profile-delete");
     await waitFor(() => ids(view).includes("bot-delete-type"));
     await act(async () =>
       view.root.findByProps({ testID: "bot-delete-type" }).props.onChangeText("Pip"),
     );
-    await press("bot-delete-confirm");
+    await pressButton(view, "bot-delete-confirm");
     await waitFor(() => !chosen.client.state.bots.some((bot) => bot.id === chosen.botId));
     expect(chosen.sent).toContainEqual(
       expect.objectContaining({ type: "deleteBot", botId: chosen.botId, deleteFiles: false }),
@@ -345,13 +421,7 @@ describe("a bot's profile on the engine", () => {
     );
     const view = await profile(chosen);
     await waitFor(() => ids(view).includes("profile-delete"));
-    const press = (testID: string) =>
-      act(async () =>
-        view.root
-          .find((node) => node.type === "Pressable" && node.props.testID === testID)
-          .props.onPress({ nativeEvent: {} }),
-      );
-    await press("profile-delete");
+    await pressButton(view, "profile-delete");
     await waitFor(() => ids(view).includes("bot-delete-type"));
     await act(async () =>
       view.root.findByProps({ testID: "bot-delete-folder" }).props.onValueChange(true),
@@ -359,7 +429,7 @@ describe("a bot's profile on the engine", () => {
     await act(async () =>
       view.root.findByProps({ testID: "bot-delete-type" }).props.onChangeText("Pip"),
     );
-    await press("bot-delete-confirm");
+    await pressButton(view, "bot-delete-confirm");
     await waitFor(() => ids(view).includes("bot-delete-result"));
     expect(chosen.sent).toContainEqual(
       expect.objectContaining({ type: "deleteBot", botId: chosen.botId, deleteFiles: true }),

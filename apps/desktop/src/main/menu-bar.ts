@@ -1,9 +1,10 @@
 // Bots on this Mac keep working with the window closed: while the app works with this Mac's own
 // engine, closing its last window leaves Clawtrate in the macOS menu bar, its engine running,
-// with the bots waiting and working. With bots on another computer, closing the window closes the
-// app, and there is no menu bar item. Windows and Linux quit when their last window closes.
+// with the bots waiting and working. An active session using this Mac can also keep the app in
+// the menu bar until the person stops it. Windows and Linux quit when their last window closes.
 
 import { noticeName, type ClawtrateState, type NoticeTarget } from "@clawtrate/core";
+import type { ComputerActivity } from "@clawtrate/engine";
 
 /** What a line of the menu does when chosen. */
 export type MenuBarAction = "open" | "quit" | NoticeTarget;
@@ -19,18 +20,16 @@ export type MenuBar = { count: string; lines: MenuBarLine[] };
 /** The state the decisions read: the engine's, or null when the app runs on no engine. */
 type Engine = Pick<ClawtrateState, "connection" | "bots" | "tasksByBot"> | null;
 
-/**
- * Whether the app keeps running when its last window closes, rather than quitting: while bots
- * live on this Mac, on macOS, where the app works with its own engine, not another computer's.
- */
-export function staysOnLastClose(platform: string, engine: Engine): boolean {
+/** A temporary item can outlast a window even when the usual menu is absent. */
+export function staysOnLastClose(platform: string, engine: Engine, usingMac = false): boolean {
   return (
-    platform === "darwin" && engine !== null && engine.connection.otherComputer?.current !== true
+    platform === "darwin" &&
+    (usingMac || (engine !== null && engine.connection.otherComputer?.current !== true))
   );
 }
 
 /** Count a bot once even when several tasks are running. */
-function workingBotIds(engine: NonNullable<Engine>): string[] {
+export function workingBotIds(engine: NonNullable<Engine>): string[] {
   return Object.keys(engine.tasksByBot).filter((id) =>
     engine.tasksByBot[id]!.some((task) => task.status === "running"),
   );
@@ -100,4 +99,22 @@ export function menuBarTemplate(
       click: typeof action === "string" ? actions[action] : () => actions.choose(action),
     };
   });
+}
+
+/** A windowless session adds a local Stop above any menu the person already has. */
+export function computerMenuTemplate(
+  current: ComputerActivity | null,
+  usual: ReturnType<typeof menuBarTemplate>,
+) {
+  if (!current) return usual;
+  const name = noticeName(current.name ?? "");
+  const label =
+    current.kind === "bot"
+      ? `${name ?? "A bot"} is using this Mac`
+      : `${name ?? "A paired device"} is ${current.kind} this Mac`;
+  return [
+    { label, enabled: false },
+    { label: "Stop computer use", click: current.stop },
+    ...(usual.length ? [{ type: "separator" as const }, ...usual] : []),
+  ];
 }

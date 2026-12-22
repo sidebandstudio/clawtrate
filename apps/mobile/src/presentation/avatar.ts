@@ -13,62 +13,88 @@ import {
 
 type FrameValues = Omit<AvatarKeyframe, "at">;
 export type AvatarFrame = { [Key in keyof FrameValues]: FrameValues[Key] | undefined };
+type Value = keyof FrameValues;
+const VALUES: Value[] = ["translate", "rotate", "scale", "opacity", "dash", "dashOffset"];
 
-const samePair = (a?: [number, number], b?: [number, number]) =>
-  a?.[0] === b?.[0] && a?.[1] === b?.[1];
-
-/** The keyframes either side of this moment, and whether the motion holds still between them. */
-function segment(name: AvatarMotionName, elapsed: number, delay: number) {
-  const { duration, frames } = AVATAR_MOTIONS[name];
-  const progress = ((elapsed - delay) % duration) / duration;
-  const next = frames.findIndex(({ at }) => at > progress);
-  const from = frames[next - 1]!;
-  const to = frames[next]!;
-  const holds =
-    samePair(from.translate, to.translate) &&
-    from.rotate === to.rotate &&
-    from.scale === to.scale &&
-    from.opacity === to.opacity &&
-    samePair(from.dash, to.dash) &&
-    from.dashOffset === to.dashOffset;
-  return { duration, progress, from, to, holds };
+/** How far through its loop a motion is, and whether one that plays once has ended. */
+function progressOf(name: AvatarMotionName, elapsed: number, delay: number) {
+  const { duration, once } = AVATAR_MOTIONS[name];
+  // A motion that plays once stays on its last keyframe, held from there on.
+  if (once) {
+    const progress = Math.min(Math.max((elapsed - delay) / duration, 0), 1);
+    return { progress, ended: progress === 1 };
+  }
+  return { progress: ((elapsed - delay) % duration) / duration, ended: false };
 }
 
-/** Sample the same eased intervals and signed delays as the desktop's CSS keyframes. */
+/** The keyframes either side of `progress` that give this value, as CSS runs a value a keyframe leaves out. */
+function around(frames: AvatarKeyframe[], value: Value, progress: number) {
+  const given = frames.filter((frame) => frame[value] !== undefined);
+  return {
+    before: given.findLast((frame) => frame.at <= progress),
+    after: given.find((frame) => frame.at > progress),
+  };
+}
+
+const pairOf = (v: number | [number, number]): [number, number] =>
+  typeof v === "number" ? [v, v] : v;
+
+function mixed(a: FrameValues[Value], b: FrameValues[Value], amount: number): FrameValues[Value] {
+  const mix = (x: number, y: number) => x + (y - x) * amount;
+  if (typeof a === "number" && typeof b === "number") return mix(a, b);
+  const [p, q] = [pairOf(a as number | [number, number]), pairOf(b as number | [number, number])];
+  return [mix(p[0], q[0]), mix(p[1], q[1])];
+}
+
+/** Each value of a motion at `progress`, eased between the keyframes either side that give it. */
+export function avatarValues(
+  name: AvatarMotionName,
+  progress: number,
+  ease: (progress: number) => number,
+): AvatarFrame {
+  const { frames } = AVATAR_MOTIONS[name];
+  const frame: AvatarFrame = {};
+  for (const value of VALUES) {
+    const { before, after } = around(frames, value, progress);
+    if (!before) continue;
+    const from = before[value];
+    (frame as Record<Value, unknown>)[value] = after
+      ? mixed(from, after[value], ease((progress - before.at) / (after.at - before.at)))
+      : from;
+  }
+  return frame;
+}
+
+/**
+ * Sample the same eased intervals and signed delays as the desktop's CSS
+ * keyframes. A motion that plays once holds its first frame through its delay.
+ */
 export function avatarFrame(
   name: AvatarMotionName,
   elapsed: number,
   delay: number,
   ease: (progress: number) => number,
 ): AvatarFrame | undefined {
-  if (elapsed < delay) return;
-  const { progress, from, to, holds } = segment(name, elapsed, delay);
-  // Blinks and hops spend most of their loop holding a pose.
-  if (holds || progress === from.at) return from;
-  const amount = ease((progress - from.at) / (to.at - from.at));
-  const mix = (a: number, b: number) => a + (b - a) * amount;
-  const pair = (a: [number, number], b: [number, number]): [number, number] => [
-    mix(a[0], b[0]),
-    mix(a[1], b[1]),
-  ];
-  return {
-    translate: from.translate && pair(from.translate, to.translate!),
-    rotate: from.rotate === undefined ? undefined : mix(from.rotate, to.rotate!),
-    scale: from.scale === undefined ? undefined : mix(from.scale, to.scale!),
-    opacity: from.opacity === undefined ? undefined : mix(from.opacity, to.opacity!),
-    dash: from.dash && pair(from.dash, to.dash!),
-    dashOffset: from.dashOffset === undefined ? undefined : mix(from.dashOffset, to.dashOffset!),
-  };
+  if (elapsed < delay && !AVATAR_MOTIONS[name].once) return;
+  return avatarValues(name, progressOf(name, elapsed, delay).progress, ease);
 }
 
 /**
  * How many milliseconds the frame stays as it is: until the delay ends, or
- * until the end of a held pose. 0 while the motion moves.
+ * until the end of a held pose; for ever once a motion that plays once has
+ * ended. 0 while the motion moves.
  */
 export function avatarHold(name: AvatarMotionName, elapsed: number, delay: number): number {
   if (elapsed < delay) return delay - elapsed;
-  const { duration, progress, to, holds } = segment(name, elapsed, delay);
-  return holds ? (to.at - progress) * duration : 0;
+  const { progress, ended } = progressOf(name, elapsed, delay);
+  if (ended) return Infinity;
+  const { frames, duration } = AVATAR_MOTIONS[name];
+  const holds = VALUES.every((value) => {
+    const { before, after } = around(frames, value, progress);
+    return !before || !after || JSON.stringify(before[value]) === JSON.stringify(after[value]);
+  });
+  const next = frames.find((frame) => frame.at > progress)?.at ?? 1;
+  return holds ? (next - progress) * duration : 0;
 }
 
 export function fitTransform({ fit, shift: [x, y] }: Pick<AvatarScene, "fit" | "shift">): string {
@@ -105,13 +131,13 @@ export function avatarElement(
   if (shape.fine && size < AVATAR_FINE_MIN_PX) return null;
 
   const [ox, oy] = shape.origin ?? [0, 0];
-  const rotate = moving ? (frame?.rotate ?? shape.rotate) : (shape.still ?? shape.rotate);
+  const rotate = moving ? (frame?.rotate ?? shape.rotate) : shape.rotate;
   const transforms: string[] = [];
   if (frame?.translate) transforms.push(`translate(${frame.translate.join(" ")})`);
   if (rotate || frame?.scale !== undefined) {
     transforms.push(`translate(${ox} ${oy})`);
     if (rotate) transforms.push(`rotate(${rotate})`);
-    if (frame?.scale !== undefined) transforms.push(`scale(${frame.scale})`);
+    if (frame?.scale !== undefined) transforms.push(`scale(${pairOf(frame.scale).join(" ")})`);
     transforms.push(`translate(${-ox} ${-oy})`);
   }
   if (shape.transform) transforms.push(shape.transform);
@@ -120,7 +146,11 @@ export function avatarElement(
   // The spec's pincer is a circle with SVG pathLength=100. Native SVG has no
   // pathLength prop, so convert the percentages to its actual circumference.
   const unit = shape.kind === "circle" ? (2 * Math.PI * shape.r) / 100 : 1;
-  const fill = muted ? mutedPaint(shape.fill) : shape.fill;
+  const fill = shape.gradient
+    ? `url(#${clipId}-${shape.gradient.id})`
+    : muted
+      ? mutedPaint(shape.fill)
+      : shape.fill;
   const stroke = muted ? mutedPaint(shape.stroke) : shape.stroke;
   const opacity = frame?.opacity ?? shape.opacity;
   const props = {

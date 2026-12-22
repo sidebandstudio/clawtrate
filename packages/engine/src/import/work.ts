@@ -14,6 +14,7 @@ import {
   readOpenClawHome,
   storeKey,
   summarize,
+  withoutGatewayGuides,
   whyCantReadHermesHome,
   whyCantReadOpenClawHome,
   type OpenClawBot,
@@ -24,7 +25,7 @@ import {
   type UnreadableHome,
 } from "@clawtrate/import";
 import { checkLabel, checkPicture, PICTURE_MAX_BYTES } from "../bots/bot.ts";
-import { BotError, codeOf, hashText } from "../bots/files.ts";
+import { BotError, codeOf, hashText, isNewPlainName } from "../bots/files.ts";
 import {
   addSkillFile,
   BOT_FILE_MAX_BYTES,
@@ -37,6 +38,7 @@ import { CHECKIN_TEXT_MAX_BYTES, nameFrom } from "../checkins/commands.ts";
 import { MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
 import { titleFrom } from "../tasks/commands.ts";
 import type { DirectRequest } from "../bots/work.ts";
+import { holdsCorrection, withoutCorrected, type MemoryPlace } from "../memory/index.ts";
 import type { EngineRecord } from "../record.ts";
 import { isOffered, MODEL_TEXT_MAX_CHARS } from "../wire/frames.ts";
 import type { CommitResult, Decider, Payload } from "../types.ts";
@@ -85,7 +87,8 @@ export const LEFT_ITEMS_MAX = 500;
 const WHERE_MAX_CHARS = 300;
 /** The running import's counts are written at most this often. */
 export const PROGRESS_EVERY_MS = 1000;
-const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/** A name an import writes into a bot's folder: a plain one short enough to be made. */
+const SEGMENT = { test: isNewPlainName };
 /** A file named like a store of secrets: never copied out of a skill. */
 const SECRET_FILE =
   /^(\.env(\..*)?|\.netrc|\.npmrc|\.pypirc|auth\.json|credentials(\..*)?|id_(rsa|dsa|ecdsa|ed25519)(\..*)?|.*\.(pem|key|p12|pfx)|.*token.*\.json)$/i;
@@ -399,7 +402,9 @@ export function importReaders(options: {
           return {
             botId,
             new: {
-              files: bot.files.filter((file) => copied[file.name] !== file.sha256).length,
+              files: bot.files.filter(
+                (file) => copied[file.name] !== (file.copySha256 ?? file.sha256),
+              ).length,
               skills: bot.skills.filter(
                 (skill) => copied[`skills/${skillName(skill)}`] === undefined,
               ).length,
@@ -450,6 +455,42 @@ export function importReaders(options: {
 export function checkImports(options: { record: EngineRecord; at?: number }): void {
   const { record, at = Date.now() } = options;
   record.commit({ id: `imports-check:${randomUUID()}`, kind: "import.check", payload: {}, at });
+}
+
+/**
+ * Earlier imports kept the gateway's generated instructions. Only the engine's tracked
+ * copies are eligible. A local edit outside the section stays a local edit on the next import.
+ */
+export function retireGatewayGuides(record: EngineRecord, botsRoot: string, at: number): void {
+  const name = "AGENTS.md";
+  const imports = record.view((state) =>
+    state.bots().flatMap((bot) => {
+      if (bot.status !== "ready" || !isOffered(bot.agent)) return [];
+      const hash = state.importedFiles(bot.id)[name];
+      return hash === undefined ? [] : [{ botId: bot.id, hash }];
+    }),
+  );
+  for (const { botId, hash } of imports) {
+    let copied: string;
+    try {
+      const here = readBotFileBytes(botsRoot, botId, name);
+      if (!here.bytes) continue;
+      const kept = withoutGatewayGuides(name, here.bytes);
+      if (kept === here.bytes) continue;
+      copied = writeBotFile(botsRoot, botId, name, kept, here.hash);
+      if (hashText(here.bytes) !== hash) continue;
+    } catch (error) {
+      // Missing, linked or changed since the read. Leave it for the next start.
+      if (error instanceof BotError) continue;
+      throw error;
+    }
+    record.commit({
+      id: `import-guides:${randomUUID()}`,
+      kind: "import.files",
+      at,
+      payload: { botId, files: { [name]: copied } },
+    });
+  }
 }
 
 type Read = Uint8Array | "missing" | "too-large" | "unreadable" | "not-plain";
@@ -557,10 +598,13 @@ export function importEffectHandlers(options: {
   importFrom: ImportFrom;
   /** The engine's own home, as `importReaders` takes it. */
   engineHome: string;
+  /** The person's profile, whose corrections an import into a bot that uses it keeps too. */
+  profile?: string;
   now?: () => number;
 }): Record<string, EffectHandler> {
-  const { record, botsRoot, importFrom, engineHome, now = Date.now } = options;
+  const { record, botsRoot, importFrom, engineHome, profile, now = Date.now } = options;
   const keepOut = [engineHome, botsRoot];
+  const place: MemoryPlace = { record, botsRoot, ...(profile === undefined ? {} : { profile }) };
 
   return {
     async "import.run"(effect): Promise<EffectReport | undefined> {
@@ -673,13 +717,17 @@ export function importEffectHandlers(options: {
           const before = copied[file.name];
           // Bytes against bytes: the file here, as copied, and in the source.
           const bytesHere = here.bytes === null ? null : hashText(here.bytes);
-          if (bytesHere === file.sha256) {
-            if (before !== file.sha256) hashes[file.name] = file.sha256;
+          const expected = file.copySha256 ?? file.sha256;
+          // A correction that stands here, an Undo among them, is a change here: never taken as
+          // copied, even when the file reads as it was copied or as the source reads now.
+          const own = holdsCorrection(place, botId, file.name, here.bytes);
+          if (bytesHere === expected) {
+            if (before !== expected && !own) hashes[file.name] = expected;
             continue;
           }
           // Untouched: the empty file a new bot starts with, or the file as it was copied.
           const untouched =
-            before === undefined ? (here.bytes?.length ?? 0) === 0 : bytesHere === before;
+            !own && (before === undefined ? (here.bytes?.length ?? 0) === 0 : bytesHere === before);
           if (!untouched) {
             left("filesKept");
             continue;
@@ -689,8 +737,18 @@ export function importEffectHandlers(options: {
             left(notRead("files", read));
             continue;
           }
+          // An older line a correction here replaced stays out, so the correction stands alone.
+          const { bytes: kept, left: corrected } = withoutCorrected(
+            place,
+            botId,
+            file.name,
+            withoutGatewayGuides(file.name, read),
+          );
+          leave(result, "memoryCorrected", inHome(file.path), corrected);
+          // The same as copied last time, once those lines are out: nothing to write.
+          if (before !== undefined && hashText(kept) === before) continue;
           try {
-            writeBotFile(botsRoot, botId, file.name, read, here.hash);
+            writeBotFile(botsRoot, botId, file.name, kept, here.hash);
           } catch (error) {
             left(
               error instanceof BotError && error.code === "changed"
@@ -699,7 +757,7 @@ export function importEffectHandlers(options: {
             );
             continue;
           }
-          hashes[file.name] = hashText(read);
+          hashes[file.name] = hashText(kept);
           add(came, before === undefined ? "files" : "filesUpdated");
         }
         if (Object.keys(hashes).length > 0) {

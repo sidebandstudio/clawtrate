@@ -1,0 +1,325 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - group "You":
+      - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - group "You":
+      - paragraph: And the route as a spreadsheet?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - toolbar "Actions for Otto's message":
+        - button "More for Otto's message"
+      - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+      - button "Save route.csv": Save
+      - status
+    - group "You":
+      - paragraph: Send the moss essay, the work list, the readings tables and the crew rota.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Here they are.
+    - button "moss-essay.docx, Word document, 6.6 KB. Open in the Work pane.": moss-essay.docx Word document · 6.6 KB
+    - button "Save moss-essay.docx": Save
+    - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - button "work-list.docx, Word document, 6 KB. Open in the Work pane.": work-list.docx Word document · 6 KB
+    - button "Save work-list.docx": Save
+    - status
+    - button "readings-tables.docx, Word document, 11 KB. Open in the Work pane.": readings-tables.docx Word document · 11 KB
+    - button "Save readings-tables.docx": Save
+    - status
+    - button "crew-rota.docx, Word document, 5.9 KB. Open in the Work pane.": crew-rota.docx Word document · 5.9 KB
+    - button "Save crew-rota.docx": Save
+    - status
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- complementary "Work":
+  - separator "Work pane width"
+  - button "Bot settings"
+  - button "Close work panel"
+  - button "Change Otto's picture"
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
+  - tablist "Work":
+    - tab "Library" [selected]
+    - tab "Details"
+  - tabpanel "Library":
+    - button "Back to this task's files"
+    - heading "readings-tables.docx" [level=3]
+    - button "About readings-tables.docx"
+    - button "Outline"
+    - button "Find in this file"
+    - button "Save readings-tables.docx"
+    - button "Show in the whole window"
+    - paragraph:
+      - button "Show in chat"
+    - button "Previous file"
+    - text: File 7 of 8
+    - button "Next file"
+    - region "readings-tables.docx":
+      - group "Page 1 of 1":
+        - heading "In the grid style" [level=1]
+        - table:
+          - rowgroup:
+            - row "Site Temperature Nitrate":
+              - columnheader "Site":
+                - paragraph:
+                  - strong: Site
+              - columnheader "Temperature":
+                - paragraph:
+                  - strong: Temperature
+              - columnheader "Nitrate":
+                - paragraph:
+                  - strong: Nitrate
+            - row "Footbridge 14.2 °C 0.8 mg/L":
+              - cell "Footbridge":
+                - paragraph: Footbridge
+              - cell "14.2 °C":
+                - paragraph: 14.2 °C
+              - cell "0.8 mg/L":
+                - paragraph: 0.8 mg/L
+            - row "Orchard bend 12.9 °C 0.6 mg/L":
+              - cell "Orchard bend":
+                - paragraph: Orchard bend
+              - cell "12.9 °C":
+                - paragraph: 12.9 °C
+              - cell "0.6 mg/L":
+                - paragraph: 0.6 mg/L
+            - row "Culvert 16.4 °C 2.1 mg/L":
+              - cell "Culvert":
+                - paragraph: Culvert
+              - cell "16.4 °C":
+                - paragraph: 16.4 °C
+              - cell "2.1 mg/L":
+                - paragraph: 2.1 mg/L
+        - heading "A thick top and bottom, a line under the header" [level=1]
+        - table:
+          - rowgroup:
+            - row "Site Temperature Nitrate":
+              - columnheader "Site":
+                - paragraph:
+                  - strong: Site
+              - columnheader "Temperature":
+                - paragraph:
+                  - strong: Temperature
+              - columnheader "Nitrate":
+                - paragraph:
+                  - strong: Nitrate
+            - row "Footbridge 14.2 °C 0.8 mg/L":
+              - cell "Footbridge":
+                - paragraph: Footbridge
+              - cell "14.2 °C":
+                - paragraph: 14.2 °C
+              - cell "0.8 mg/L":
+                - paragraph: 0.8 mg/L
+            - row "Orchard bend 12.9 °C 0.6 mg/L":
+              - cell "Orchard bend":
+                - paragraph: Orchard bend
+              - cell "12.9 °C":
+                - paragraph: 12.9 °C
+              - cell "0.6 mg/L":
+                - paragraph: 0.6 mg/L
+            - row "Culvert 16.4 °C 2.1 mg/L":
+              - cell "Culvert":
+                - paragraph: Culvert
+              - cell "16.4 °C":
+                - paragraph: 16.4 °C
+              - cell "2.1 mg/L":
+                - paragraph: 2.1 mg/L
+        - heading "No borders" [level=1]
+        - table:
+          - rowgroup:
+            - row "Site Temperature Nitrate":
+              - columnheader "Site":
+                - paragraph:
+                  - strong: Site
+              - columnheader "Temperature":
+                - paragraph:
+                  - strong: Temperature
+              - columnheader "Nitrate":
+                - paragraph:
+                  - strong: Nitrate
+            - row "Footbridge 14.2 °C 0.8 mg/L":
+              - cell "Footbridge":
+                - paragraph: Footbridge
+              - cell "14.2 °C":
+                - paragraph: 14.2 °C
+              - cell "0.8 mg/L":
+                - paragraph: 0.8 mg/L
+            - row "Orchard bend 12.9 °C 0.6 mg/L":
+              - cell "Orchard bend":
+                - paragraph: Orchard bend
+              - cell "12.9 °C":
+                - paragraph: 12.9 °C
+              - cell "0.6 mg/L":
+                - paragraph: 0.6 mg/L
+            - row "Culvert 16.4 °C 2.1 mg/L":
+              - cell "Culvert":
+                - paragraph: Culvert
+              - cell "16.4 °C":
+                - paragraph: 16.4 °C
+              - cell "2.1 mg/L":
+                - paragraph: 2.1 mg/L
+        - heading "A double edge and dotted rows" [level=1]
+        - table:
+          - rowgroup:
+            - row "Site Temperature Nitrate":
+              - columnheader "Site":
+                - paragraph:
+                  - strong: Site
+              - columnheader "Temperature":
+                - paragraph:
+                  - strong: Temperature
+              - columnheader "Nitrate":
+                - paragraph:
+                  - strong: Nitrate
+            - row "Footbridge 14.2 °C 0.8 mg/L":
+              - cell "Footbridge":
+                - paragraph: Footbridge
+              - cell "14.2 °C":
+                - paragraph: 14.2 °C
+              - cell "0.8 mg/L":
+                - paragraph: 0.8 mg/L
+            - row "Orchard bend 12.9 °C 0.6 mg/L":
+              - cell "Orchard bend":
+                - paragraph: Orchard bend
+              - cell "12.9 °C":
+                - paragraph: 12.9 °C
+              - cell "0.6 mg/L":
+                - paragraph: 0.6 mg/L
+            - row "Culvert 16.4 °C 2.1 mg/L":
+              - cell "Culvert":
+                - paragraph: Culvert
+              - cell "16.4 °C":
+                - paragraph: 16.4 °C
+              - cell "2.1 mg/L":
+                - paragraph: 2.1 mg/L
+        - heading "No border settings" [level=1]
+        - table:
+          - rowgroup:
+            - row "Site Temperature Nitrate":
+              - columnheader "Site":
+                - paragraph:
+                  - strong: Site
+              - columnheader "Temperature":
+                - paragraph:
+                  - strong: Temperature
+              - columnheader "Nitrate":
+                - paragraph:
+                  - strong: Nitrate
+            - row "Footbridge 14.2 °C 0.8 mg/L":
+              - cell "Footbridge":
+                - paragraph: Footbridge
+              - cell "14.2 °C":
+                - paragraph: 14.2 °C
+              - cell "0.8 mg/L":
+                - paragraph: 0.8 mg/L
+            - row "Orchard bend 12.9 °C 0.6 mg/L":
+              - cell "Orchard bend":
+                - paragraph: Orchard bend
+              - cell "12.9 °C":
+                - paragraph: 12.9 °C
+              - cell "0.6 mg/L":
+                - paragraph: 0.6 mg/L
+            - row "Culvert 16.4 °C 2.1 mg/L":
+              - cell "Culvert":
+                - paragraph: Culvert
+              - cell "16.4 °C":
+                - paragraph: 16.4 °C
+              - cell "2.1 mg/L":
+                - paragraph: 2.1 mg/L
+  - status
+- status

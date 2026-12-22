@@ -1,7 +1,6 @@
 import { MAX_MARKDOWN_NESTING } from "@clawtrate/core";
 import type { Nodes } from "mdast";
 import { useEffect, useState } from "react";
-import { Markdown } from "../Markdown.tsx";
 import { nestingOf } from "../work/artifact.ts";
 import { readMarkdownPreview, type MarkdownPreview } from "../work/markdown-preview.ts";
 import { parseMarkdownTree } from "../work/markdown-tree.ts";
@@ -25,34 +24,23 @@ export function personalityExcerpt(text: string): string | null {
   }
 }
 
-/** Parse the full draft on demand, with the same limits and worker as the file reader. */
-export function Personality({ text, id }: { text: string; id: string }) {
+/**
+ * `text` parsed for its preview, with the same limits and worker as the file reader: null while it
+ * is prepared, then its tree or the reason there is none.
+ */
+export function useMarkdownPreview(text: string): MarkdownPreview | null {
   const [preview, setPreview] = useState<{ text: string; result: MarkdownPreview } | null>(null);
   useEffect(() => {
     let current = true;
-    void readMarkdownPreview(text, () => current).then((result) => {
-      if (current && result) setPreview({ text, result });
-    });
+    // Whatever stops the parse, the sheet closed meanwhile included, ends here: never unhandled.
+    readMarkdownPreview(text, () => current)
+      .catch((): MarkdownPreview => ({ why: "failed" }))
+      .then((result) => {
+        if (current && result) setPreview({ text, result });
+      });
     return () => {
       current = false;
     };
   }, [text]);
-  const result = preview?.text === text ? preview.result : null;
-  return (
-    <div
-      className="instructions-preview"
-      id={id}
-      role="region"
-      aria-label="Personality preview"
-      tabIndex={0}
-    >
-      {!result ? (
-        <span role="status">Preparing preview…</span>
-      ) : "tree" in result ? (
-        <Markdown text={text} tree={result.tree} />
-      ) : (
-        <span role="status">Couldn’t show the preview. Choose Source to read the text.</span>
-      )}
-    </div>
-  );
+  return preview?.text === text ? preview.result : null;
 }

@@ -20,6 +20,12 @@ import {
   type EngineClient,
   type EngineSocket,
 } from "../../../packages/engine-client/src/index.ts";
+import {
+  bot,
+  connected,
+  engine as scriptedEngine,
+  peer,
+} from "../../../packages/engine-client/test/engine.ts";
 import { startEngine, type Engine } from "../../../packages/engine/src/index.ts";
 import { pairLink } from "../../../packages/engine/src/serve.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -37,13 +43,20 @@ import {
   parseEngineLink,
   savedEngineUrl,
 } from "../src/engine-link.ts";
-import { createEngineSessions, type EngineSession } from "../src/host/engine-session.ts";
+import {
+  createEngineSessions,
+  INSTALLED_KEY,
+  sessionScope,
+  type EngineSession,
+} from "../src/host/engine-session.ts";
 import { createSecrets, ENGINE_CODE } from "../src/host/secrets.ts";
 import type { IosHost } from "../src/host/index.ts";
 import { codeProblemWords, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
 import type { Runtime } from "../src/runtime.ts";
-import { keptMachine } from "../src/kept-machine.ts";
+import { keepMachine, keptMachine } from "../src/kept-machine.ts";
+import { loadFolded, toggleFolded, UNFOLDED_KEY } from "../src/folded.ts";
 import { READS_STORE } from "../src/reads-store.ts";
+import { READS_KEY } from "../src/reads.ts";
 
 /** A dotted address from its parts: test spellings, never a real computer's. */
 const dotted = (...parts: (string | number)[]) => parts.join(".");
@@ -83,7 +96,7 @@ vi.mock("../src/host/index.ts", () => {
       delete: async (key) => void host.keychain.delete(key),
     },
     engineSessions: {
-      read: () => host.session,
+      read: () => (host.session ? [host.session] : []),
       save: async (session) => {
         host.session = session;
       },
@@ -101,7 +114,8 @@ vi.mock("../src/host/index.ts", () => {
       redact: (text) => text,
       excerpt: (text) => text,
       learn: () => {},
-    } as unknown as IosHost["secrets"],
+      held: () => [],
+    },
   };
   return { createIosHost: () => iosHost };
 });
@@ -135,6 +149,17 @@ const newLink = () =>
     const { code } = (await owner.call("device.code.create", { host: at })) as { code: string };
     return pairLink(at, code);
   });
+
+async function freshPairing() {
+  const { address } = await scriptedEngine([]);
+  const owner = await peer(address);
+  await connected(owner.client);
+  const hostName = new URL(address).host;
+  const { code } = (await owner.client.call("device.code.create", { host: hostName })) as {
+    code: string;
+  };
+  return { address, hostName, code };
+}
 
 const devices = () =>
   asOwner((owner) => owner.read("devices.list", {})) as Promise<{ id: string; name: string }[]>;
@@ -220,6 +245,24 @@ afterAll(async () => {
 });
 
 describe("an engine's link", () => {
+  const wifiHost = `${dotted(192, 168, 1, 8)}:4410`;
+  const pin = randomBytes(32).toString("base64url");
+  const wifi = pairLink(wifiHost, CODE, pin);
+
+  it("#4216: the phone keeps the Mac's Wi-Fi key from the engine's setup link", () => {
+    expect(review(codes().setup, wifi).engine).toMatchObject({ host: wifiHost, code: CODE, pin });
+  });
+
+  it("#4216: the phone refuses a second Wi-Fi key in a setup link", () => {
+    expect(parseEngineLink(`${wifi}&pin=${pin}`)).toBeNull();
+  });
+
+  it("#4216: the phone refuses a malformed Wi-Fi key instead of dropping it", () => {
+    for (const bad of ["", "invalid", `${pin.slice(0, -1)}Z`]) {
+      expect(parseEngineLink(pairLink(wifiHost, CODE, bad))).toBeNull();
+    }
+  });
+
   it("is read in the form pairLink writes, and in no other", () => {
     expect(parseEngineLink(pairLink("127.0.0.1:4410", CODE))).toEqual({
       host: "127.0.0.1:4410",
@@ -354,6 +397,18 @@ describe("an engine's link", () => {
     });
   });
 
+  it("#4364: a link for a newer Clawtrate is told apart by its start alone, and nothing in it is read", () => {
+    const { setup, learned } = codes();
+    for (const link of [
+      "clawtrate://enroll?",
+      ` CLAWTRATE://enroll?host=studio.example.com&code=${CODE}\n`,
+    ])
+      expect(setup.inspect(link), link).toEqual({ problem: "newer" });
+    expect(learned).toEqual([]);
+    for (const link of ["clawtrate://enroll", "clawtrate://enrolled?a=b"])
+      expect(setup.inspect(link), link).toEqual({ problem: "invalid" });
+  });
+
   it("scrubs the code it read wherever it could show", () => {
     const { setup, learned } = codes();
     setup.inspect(pairLink("127.0.0.1:4410", CODE));
@@ -374,6 +429,57 @@ describe("an engine's link", () => {
 });
 
 describe("joining an engine by its link", () => {
+  it("#4216: the phone checks the same pin for the code, its first session and a relaunch", async () => {
+    vi.resetModules();
+    const ios = (await import("../src/host/index.ts")).createIosHost();
+    const { address, code } = await freshPairing();
+    const wifi = `${dotted(192, 168, 1, 8)}:4410`;
+    const pin = randomBytes(32).toString("base64url");
+    // Substitute only the native transport. The phone still pairs with a scripted local engine.
+    const dial = vi
+      .spyOn(ios, "createWebSocket")
+      .mockImplementation(() => new WebSocket(address) as unknown as WebSocketLike);
+    const previous = ios.engineSessions;
+    let item: string | null = null;
+    ios.engineSessions = createEngineSessions(
+      {
+        getItem: () => item,
+        setItemAsync: async (_, value) => {
+          item = value;
+        },
+        deleteItemAsync: async () => {
+          item = null;
+        },
+      },
+      7,
+      ios.secrets.learn,
+      settings(),
+    );
+    let app = await import("../src/runtime.ts");
+    try {
+      const phone = app.startRuntime();
+      expect(await redeem(phone.setupCodes!, pairLink(wifi, code, pin))).toBe("paired");
+      const first = app.shownRuntime.get();
+      await whenState(first.client.store, (state) => state.connection.status === "connected");
+      expect(ios.engineSessions.read()).toMatchObject([{ host: wifi, pin }]);
+      first.client.stop();
+      vi.resetModules();
+      app = await import("../src/runtime.ts");
+      const next = app.startRuntime();
+      await whenState(next.client.store, (state) => state.connection.status === "connected");
+      expect(dial.mock.calls).toEqual(Array(3).fill([`wss://${wifi}/ws`, pin]));
+      await next.engineSession!.forget();
+      expect(item).toBeNull();
+    } finally {
+      app.shownRuntime.get().client.stop();
+      dial.mockRestore();
+      ios.engineSessions = previous;
+      host.settings.clear();
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
   it("keeps its session, is let in by it after a launch, and lets go of it once the engine ends it", async () => {
     const link = await newLink();
     const { setup, joined } = codes();
@@ -468,9 +574,13 @@ describe("joining an engine by its link", () => {
     const runtime = startRuntime();
     try {
       await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+      const engineId = runtime.client.state.connection.gatewayId!;
+      toggleFolded(READS_STORE, {}, engineId, "juniper", UNFOLDED_KEY);
       host.forgetFails = true;
       await expect(runtime.engineSession!.forget()).rejects.toThrow("The Keychain refused");
       host.forgetFails = false;
+      // A bot unfolded on Home stays unfolded with it.
+      expect(loadFolded(READS_STORE, UNFOLDED_KEY)[engineId]).toEqual(["juniper"]);
       // Nothing was let go: the same session, still kept, still let in, and not revoked.
       expect(shownRuntime.get()).toBe(runtime);
       expect(host.session).toEqual(joined[0]);
@@ -481,6 +591,7 @@ describe("joining an engine by its link", () => {
       await asOwner((owner) => owner.call("device.revoke", { deviceId: joined[0]!.id }));
       await whenState(runtime.client.store, (state) => state.connection.error);
       await vi.waitFor(() => expect(host.session).toBeNull());
+      expect(loadFolded(READS_STORE, UNFOLDED_KEY)[engineId]).toBeUndefined();
     } finally {
       host.forgetFails = false;
       runtime.client.stop();
@@ -607,11 +718,48 @@ describe("joining an engine by its link", () => {
       await connected(old);
       await vi.waitFor(() => expect(keptMachine(READS_STORE, host.session!.id)).toBe("Garden Mac"));
       const id = host.session!.id;
+      // A bot unfolded on Home goes with the engine too; another computer's stay.
+      const engineId = old.client.state.connection.gatewayId!;
+      const unfolded = toggleFolded(READS_STORE, {}, engineId, "juniper", UNFOLDED_KEY);
+      toggleFolded(READS_STORE, unfolded, "another-engine", "quill", UNFOLDED_KEY);
       await old.engineSession!.forget();
       expect(keptMachine(READS_STORE, id)).toBeNull();
+      expect(loadFolded(READS_STORE, UNFOLDED_KEY)).toEqual({ "another-engine": ["quill"] });
       (await import("../src/runtime.ts")).shownRuntime.get().client.stop();
     } finally {
       runtime.client.stop();
+      host.opened = [];
+      host.settings.clear();
+      vi.resetModules();
+    }
+  });
+
+  it.each([
+    ["Forget", true],
+    ["the engine ending it", false],
+  ])("lets go of a session whose saved reads can't be read, on %s", async (_, forgets) => {
+    const { setup, joined } = codes();
+    expect(await redeem(setup, await newLink())).toBe("paired");
+    host.session = joined[0]!;
+    const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
+    const runtime = startRuntime();
+    try {
+      await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+      READS_STORE.set(READS_KEY, "{not json");
+      if (forgets) {
+        await runtime.engineSession!.forget();
+        expect(shownRuntime.get().engine).toBeUndefined();
+        shownRuntime.get().client.stop();
+      } else {
+        await asOwner((owner) => owner.call("device.revoke", { deviceId: joined[0]!.id }));
+        await whenState(runtime.client.store, (state) => state.connection.error);
+      }
+      await vi.waitFor(() => expect(host.session).toBeNull());
+      // The damaged value is left as it was, not written over.
+      expect(READS_STORE.get(READS_KEY)).toBe("{not json");
+    } finally {
+      runtime.client.stop();
+      host.session = null;
       host.opened = [];
       host.settings.clear();
       vi.resetModules();
@@ -645,6 +793,149 @@ describe("joining an engine by its link", () => {
       host.keychain.clear();
       host.opened = [];
       host.settings.clear();
+      vi.resetModules();
+    }
+  });
+
+  it("#3721: a paired address answering with a different engine ID cannot open its chats", async () => {
+    const { setup, joined } = codes();
+    expect(await redeem(setup, await newLink())).toBe("paired");
+    host.session = { ...joined[0]!, engineId: "another-engine" };
+    vi.resetModules();
+    const phone = (await import("../src/runtime.ts")).startRuntime();
+    try {
+      const error = await whenState(phone.client.store, (state) => state.connection.error);
+      expect(error.code).toBe("WRONG_ENGINE");
+      expect(phone.client.state.bots).toEqual([]);
+      expect(phone.client.state.connection.gatewayId).toBeNull();
+      await phone.engineSession!.forget();
+      // The phone must never send a revoke to the wrong engine.
+      expect((await devices()).map((device) => device.id)).toContain(joined[0]!.id);
+    } finally {
+      phone.client.stop();
+      await asOwner((owner) => owner.call("device.revoke", { deviceId: joined[0]!.id }));
+      host.session = null;
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
+  it("#3721: two machines keep separate chats, approvals and drafts across disconnect, relaunch and revocation", async () => {
+    vi.resetModules();
+    const ios = (await import("../src/host/index.ts")).createIosHost();
+    const before = ios.engineSessions;
+    let kept: string | null = null;
+    ios.engineSessions = createEngineSessions(
+      {
+        getItem: () => kept,
+        setItemAsync: async (_, value) => {
+          kept = value;
+        },
+        deleteItemAsync: async () => {
+          kept = null;
+        },
+      },
+      7,
+      ios.secrets.learn,
+      settings(),
+    );
+    const pair = async (phone: Runtime) => {
+      const { address } = await scriptedEngine([
+        [
+          {
+            type: "ask",
+            id: "water",
+            kind: "approval",
+            prompt: "Water it?",
+            options: [
+              { id: "approved", label: "Allow" },
+              { id: "denied", label: "Deny" },
+            ],
+          },
+        ],
+      ]);
+      const owner = await peer(address);
+      const botId = await bot(owner);
+      const host = new URL(address).host;
+      const { code } = (await owner.client.call("device.code.create", { host })) as {
+        code: string;
+      };
+      expect(await redeem(phone.setupCodes!, pairLink(host, code))).toBe("paired");
+      const next = (await import("../src/runtime.ts")).shownRuntime.get();
+      await whenState(next.client.store, (state) => state.bots.find((each) => each.id === botId));
+      const task = await next.send({
+        type: "createTask",
+        botId,
+        text: "Check the beds",
+        label: null,
+      });
+      const card = await whenState(
+        next.client.store,
+        (state) => state.transcripts[task.key]?.approvals[0],
+      );
+      return { owner, botId, phone: next, key: task.key, card };
+    };
+    let app = await import("../src/runtime.ts");
+    try {
+      const first = await pair(app.startRuntime());
+      const second = await pair(first.phone);
+      expect(first.botId).toBe(second.botId);
+      expect(second.phone.machines!.get()).toEqual([first.phone, second.phone]);
+      const saved = ios.engineSessions.read();
+      expect(saved).toHaveLength(2);
+      for (const [index, { phone }] of [first, second].entries()) {
+        await phone.drafts.ready;
+        phone.drafts.set(
+          phone.drafts.place(phone.client.state.connection, "same-task").key,
+          `draft ${index}`,
+        );
+      }
+      await vi.waitFor(() => expect(host.keychain.size).toBe(2));
+      first.phone.away!(true);
+      await whenState(
+        first.phone.client.store,
+        (state) => state.connection.status === "disconnected",
+      );
+      await second.phone.send({
+        type: "resolveApproval",
+        key: second.key,
+        approvalId: second.card.id,
+        decision: "deny",
+        expiresInDays: null,
+      });
+      await whenState(
+        second.phone.client.store,
+        (state) => state.transcripts[second.key]?.runs[0]?.state === "completed",
+      );
+      first.phone.away!(false);
+      await whenState(
+        first.phone.client.store,
+        (state) => state.connection.status === "connected" && !state.transcripts[first.key]?.behind,
+      );
+      expect(first.phone.client.state.transcripts[first.key]?.approvals[0]?.status).toBe("pending");
+      for (const phone of second.phone.machines!.get()) phone.client.stop();
+      vi.resetModules();
+      app = await import("../src/runtime.ts");
+      const phones = app.startRuntime().machines!.get();
+      expect(phones).toHaveLength(2);
+      for (const [index, phone] of phones.entries()) {
+        await whenState(phone.client.store, (state) => state.connection.status === "connected");
+        await phone.drafts.ready;
+        const key = phone.drafts.place(phone.client.state.connection, "same-task").key;
+        expect(phone.drafts.get(key)).toBe(`draft ${index}`);
+      }
+      await first.owner.client.call("device.revoke", { deviceId: saved[0]!.id });
+      await vi.waitFor(() => expect(ios.engineSessions.read()).toEqual([saved[1]]));
+      expect(app.shownRuntime.get()).toBe(phones[1]);
+      expect(phones[1]!.client.state.connection.status).toBe("connected");
+      await phones[1]!.engineSession!.forget();
+      expect(ios.engineSessions.read()).toEqual([]);
+    } finally {
+      for (const phone of app.shownRuntime.get().machines?.get() ?? []) phone.client.stop();
+      ios.engineSessions = before;
+      host.keychain.clear();
+      host.settings.clear();
+      host.opened = [];
       vi.resetModules();
     }
   });
@@ -752,7 +1043,204 @@ describe("joining an engine by its link", () => {
   });
 });
 
+/** The app's settings, which iOS deletes with the app; `installed` once this install has launched. */
+function settings(installed = true) {
+  const kept = new Map<string, string>(installed ? [[INSTALLED_KEY, "1"]] : []);
+  return {
+    kept,
+    get: (key: string) => kept.get(key) ?? null,
+    set: (key: string, value: string) => void kept.set(key, value),
+  };
+}
+
 describe("the session in the Keychain", () => {
+  it("#4216: an ordinary saved pairing without a pin still connects after updating", async () => {
+    vi.resetModules();
+    const { address, hostName, code } = await freshPairing();
+    const { setup, joined } = codes();
+    expect(await redeem(setup, pairLink(hostName, code))).toBe("paired");
+    const raw = JSON.stringify(joined[0]);
+    const ios = (await import("../src/host/index.ts")).createIosHost();
+    const before = ios.engineSessions;
+    const keychain = { getItem: () => raw, setItemAsync: vi.fn(), deleteItemAsync: vi.fn() };
+    ios.engineSessions = createEngineSessions(keychain, 7, ios.secrets.learn, settings());
+    const phone = (await import("../src/runtime.ts")).startRuntime();
+    try {
+      await whenState(phone.client.store, (state) => state.connection.status === "connected");
+      expect(ios.engineSessions.read()).toEqual(joined);
+      expect(host.opened).toEqual([address]);
+      expect(keychain.setItemAsync).not.toHaveBeenCalled();
+      expect(keychain.deleteItemAsync).not.toHaveBeenCalled();
+    } finally {
+      phone.client.stop();
+      ios.engineSessions = before;
+      host.settings.clear();
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
+  it("#4216: a saved Wi-Fi session with a missing or damaged pin goes back to setup without dialling", async () => {
+    vi.resetModules();
+    const ios = (await import("../src/host/index.ts")).createIosHost();
+    const before = ios.engineSessions;
+    let item = "";
+    ios.engineSessions = createEngineSessions(
+      {
+        getItem: () => item,
+        setItemAsync: async (_, value) => {
+          item = value;
+        },
+        deleteItemAsync: async () => {
+          item = "";
+        },
+      },
+      7,
+      ios.secrets.learn,
+      settings(),
+    );
+    const pin = randomBytes(32).toString("base64url");
+    const saved = {
+      id: "paired",
+      name: "iPhone",
+      host: "garden.local:4410",
+      token: randomUUID(),
+      pin,
+    };
+    try {
+      await ios.engineSessions.save(saved);
+      const [record] = JSON.parse(item);
+      expect(record).not.toHaveProperty("token");
+      for (const bad of ["", "broken", undefined]) {
+        item = JSON.stringify([{ ...record, wifi: { token: saved.token, pin: bad } }]);
+        expect(ios.engineSessions.read()).toEqual([]);
+      }
+      const runtime = (await import("../src/runtime.ts")).startRuntime();
+      expect(runtime.engine).toBeUndefined();
+      expect(runtime.setupCodes).toBeDefined();
+      expect(host.opened).toEqual([]);
+      runtime.client.stop();
+    } finally {
+      ios.engineSessions = before;
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
+  it("#3748: a reinstall forgets the session the Keychain kept, and a relaunch keeps it", async () => {
+    const session = {
+      host: at,
+      id: "device-1",
+      token: randomBytes(32).toString("base64url"),
+      name: "iPhone 17",
+    };
+    let raw: string | null = JSON.stringify([session]);
+    const keychain = {
+      getItem: () => raw,
+      setItemAsync: async (_: string, value: string) => {
+        raw = value;
+      },
+      deleteItemAsync: vi.fn(async () => {
+        raw = null;
+      }),
+    };
+    const reinstalled = settings(false);
+    const fresh = createEngineSessions(keychain, 7, createSecrets().learn, reinstalled);
+    expect(fresh.read()).toEqual([]);
+    await vi.waitFor(() => expect(raw).toBeNull());
+    expect(reinstalled.kept.get(INSTALLED_KEY)).toBe("1");
+
+    const joined = { ...session, token: randomBytes(32).toString("base64url") };
+    await fresh.save(joined);
+    keychain.deleteItemAsync.mockClear();
+    const relaunched = createEngineSessions(keychain, 7, createSecrets().learn, reinstalled);
+    expect(relaunched.read()).toEqual([joined]);
+    expect(keychain.deleteItemAsync).not.toHaveBeenCalled();
+  });
+
+  it("#3748: an update from a version without the marker keeps its session", async () => {
+    const session = {
+      host: at,
+      id: "device-1",
+      token: randomBytes(32).toString("base64url"),
+      name: "iPhone 17",
+      engineId: "garden",
+    };
+    let raw: string | null = JSON.stringify([session]);
+    const deleteItemAsync = vi.fn(async () => {
+      raw = null;
+    });
+    const updated = settings(false);
+    keepMachine(updated, sessionScope(session), "Garden Mac");
+    const sessions = createEngineSessions(
+      { getItem: () => raw, setItemAsync: async () => {}, deleteItemAsync },
+      7,
+      createSecrets().learn,
+      updated,
+    );
+    expect(sessions.read()).toEqual([session]);
+    expect(deleteItemAsync).not.toHaveBeenCalled();
+    expect(updated.kept.get(INSTALLED_KEY)).toBe("1");
+  });
+
+  it("#3748: a join on a fresh install whose old session couldn't be deleted replaces it", async () => {
+    const old = { host: at, id: "device-1", token: "old-token-old-token", name: "iPhone 17" };
+    let raw: string | null = JSON.stringify([old]);
+    const reinstalled = settings(false);
+    const sessions = createEngineSessions(
+      {
+        getItem: () => raw,
+        setItemAsync: async (_, value) => {
+          raw = value;
+        },
+        deleteItemAsync: async () => {
+          throw new Error("locked");
+        },
+      },
+      7,
+      createSecrets().learn,
+      reinstalled,
+    );
+    const joined = { ...old, id: "device-2", token: randomBytes(32).toString("base64url") };
+    await sessions.save(joined);
+    expect(sessions.read()).toEqual([joined]);
+    expect(reinstalled.kept.get(INSTALLED_KEY)).toBe("1");
+  });
+
+  it("#3721: a legacy pairing survives an addition, replacement and stale revocation with matching device IDs", async () => {
+    const first = {
+      host: at,
+      id: "device-1",
+      name: "iPhone",
+      token: randomBytes(32).toString("base64url"),
+    };
+    const second = { ...first, engineId: "second", token: randomBytes(32).toString("base64url") };
+    const renewed = { ...second, token: randomBytes(32).toString("base64url") };
+    let raw: string | null = JSON.stringify(first);
+    const secrets = createSecrets();
+    const sessions = createEngineSessions(
+      {
+        getItem: () => raw,
+        setItemAsync: async (_, value) => {
+          raw = value;
+        },
+        deleteItemAsync: async () => {
+          raw = null;
+        },
+      },
+      7,
+      secrets.learn,
+      settings(),
+    );
+    await sessions.save(second);
+    expect(sessions.read()).toEqual([first, second]);
+    await Promise.all([sessions.save(renewed, second), sessions.forget(second)]);
+    expect(sessions.read()).toEqual([first, renewed]);
+    expect(secrets.redact(`${first.token} ${second.token} ${renewed.token}`)).toBe("••• ••• •••");
+    await sessions.forget(renewed);
+    expect(sessions.read()).toEqual([first]);
+  });
+
   it("is one item of this device's, read at launch, scrubbed wherever it would show", async () => {
     const items = new Map<string, string>();
     const keychain = {
@@ -761,8 +1249,8 @@ describe("the session in the Keychain", () => {
       deleteItemAsync: async (key: string) => void items.delete(key),
     };
     const secrets = createSecrets();
-    const sessions = createEngineSessions(keychain, 7, secrets.learn);
-    expect(sessions.read()).toBeNull();
+    const sessions = createEngineSessions(keychain, 7, secrets.learn, settings());
+    expect(sessions.read()).toEqual([]);
     const session = {
       host: at,
       id: "device-1",
@@ -771,11 +1259,11 @@ describe("the session in the Keychain", () => {
     };
     await sessions.save(session);
     expect([...items.keys()]).toHaveLength(1);
-    expect(sessions.read()).toEqual(session);
+    expect(sessions.read()).toEqual([session]);
     expect(secrets.redact(`refused ${session.token}`)).toBe("refused •••");
     items.set([...items.keys()][0]!, "{not json");
-    expect(sessions.read()).toBeNull();
-    await sessions.forget();
+    expect(sessions.read()).toEqual([]);
+    await sessions.forget(session);
     expect(items.size).toBe(0);
   });
 });

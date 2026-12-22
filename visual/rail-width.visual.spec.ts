@@ -3,7 +3,16 @@
 // keeps the width. In the rail each bot is its picture, named by its tooltip and its accessible
 // name, with the unread dot, and the buttons stack at the bottom. At phone width nothing changes.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, showList, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  keepWidth,
+  openFixture,
+  OTTO_DISK,
+  settle,
+  showList,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
@@ -11,9 +20,12 @@ const PHONE = SIZES.find((size) => size.name === "phone")!;
 const edge = (page: Page) => page.getByRole("separator", { name: "Sidebar width" });
 const rail = (page: Page) => page.getByRole("navigation", { name: "Bots" });
 const railWidth = async (page: Page) => Math.round((await rail(page).boundingBox())!.width);
+/** The rail's edge as drawn, moved by a fold held under the pointer or not. */
+const drawnEdge = (page: Page) =>
+  rail(page).evaluate((element) => Math.round(element.getBoundingClientRect().right));
 const kept = (page: Page) => page.evaluate(() => localStorage.getItem("clawtrate.railWidth"));
 const bot = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot").and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
 
 /** Press on the edge's middle and move the pointer to `to`, in steps, then let go there. */
 async function drag(page: Page, to: number, { release = true, steps = 12 } = {}) {
@@ -108,6 +120,8 @@ test.describe("the sidebar's width, desktop", () => {
   test("#792: dragged under halfway to the narrowest width with names, it is the rail of pictures; it never stops in between", async ({
     page,
   }) => {
+    // With motion the fold is held under the pointer (rail-drag spec); under reduced motion it snaps.
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await openFixture(page, `scene=main&${OTTO_DISK}`);
     await drag(page, 160, { release: false });
     await expect.poll(() => railWidth(page)).toBe(208);
@@ -125,7 +139,7 @@ test.describe("the sidebar's width, desktop", () => {
   test("#792: in the rail of pictures each bot is its picture, named by its tooltip and its accessible name, with the unread dot; no task is listed; the buttons stack above and below the bots", async ({
     page,
   }) => {
-    await page.addInitScript(() => localStorage.setItem("clawtrate.railWidth", "72"));
+    await keepWidth(page, "railWidth", "72");
     await openFixture(page, `scene=main&${OTTO_DISK}`);
     expect(await railWidth(page)).toBe(72);
     const pip = bot(page, "Pip");
@@ -147,13 +161,13 @@ test.describe("the sidebar's width, desktop", () => {
       const box = (await each.boundingBox())!;
       expect(box.x + box.width).toBeLessThanOrEqual(72);
     }
-    // Search, the fold, New task and Add a bot stack above the bots; Routines, the gateway and
+    // The fold, Search, New task and Add a bot stack above the bots; Routines, the gateway and
     // Settings below them (on a connection that writes, so New task and + are there too).
-    await openFixture(page, `scene=rail-write&${OTTO_DISK}`);
+    await openFixture(page, `gateway=on&scene=rail-write&${OTTO_DISK}`);
     expect(await railWidth(page)).toBe(72);
     const firstBot = (await rail(page).locator(".bot, .pin").first().boundingBox())!;
     let below = 0;
-    for (const name of ["Search", "Expand sidebar", "New task", "Add a bot"]) {
+    for (const name of ["Expand sidebar", "Search", "New task", "Add a bot"]) {
       const button = rail(page).getByRole("button", { name, exact: true });
       const box = (await button.boundingBox())!;
       expect(box.y, name).toBeGreaterThanOrEqual(below);
@@ -174,8 +188,8 @@ test.describe("the sidebar's width, desktop", () => {
   test("#792: in the rail, a picture opens its bot, Search opens the search window, and the machine menu opens on screen", async ({
     page,
   }) => {
-    await page.addInitScript(() => localStorage.setItem("clawtrate.railWidth", "72"));
-    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await keepWidth(page, "railWidth", "72");
+    await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}`);
     // Pip has several tasks: its picture opens its main conversation, and unfolds nothing there's
     // no room for.
     await bot(page, "Pip").click();
@@ -260,10 +274,11 @@ test.describe("the sidebar's width, desktop", () => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
     const box = (await edge(page).boundingBox())!;
     const start = box.x + box.width / 2;
+    // The fold is held under the pointer, at 100 px and back at 208.
     await drag(page, 100, { release: false });
-    await expect.poll(() => railWidth(page)).toBe(72);
+    await expect.poll(() => drawnEdge(page)).toBe(100);
     await page.mouse.move(start - 72, 400, { steps: 4 });
-    await expect.poll(() => railWidth(page)).toBe(208);
+    await expect.poll(() => drawnEdge(page)).toBe(208);
     await page.mouse.move(start, 400, { steps: 4 });
     await page.mouse.up();
     await expect(page.locator(".shell")).not.toHaveAttribute("data-resizing");
@@ -366,6 +381,28 @@ test.describe("the sidebar's width, desktop", () => {
     await expect(bot(page, "Quartermaster")).toHaveAccessibleName(/household logistics/);
   });
 
+  test("#3462: narrowing the sidebar leaves a long name's hidden label out of layout", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    const label = bot(page, "Quartermaster").locator(".bot-label");
+    await expect(label).toHaveAttribute("data-out", "");
+    const changes = await label.evaluateHandle((node) => {
+      const history: MutationRecord[] = [];
+      const observer = new MutationObserver((records) => history.push(...records));
+      observer.observe(node, { attributeFilter: ["data-out"] });
+      return () => {
+        observer.disconnect();
+        return history.length;
+      };
+    });
+    await drag(page, 215);
+    await expect.poll(() => railWidth(page)).toBe(215);
+    expect(await changes.evaluate((count) => count())).toBe(0);
+    await expect(label).toHaveAttribute("data-out", "");
+    await expect(bot(page, "Quartermaster")).toHaveAccessibleName(/household logistics/);
+  });
+
   test("F-019: at the default width a label gives way first, and drops before its bot's name loses a letter", async ({
     page,
   }) => {
@@ -396,7 +433,7 @@ test.describe("the sidebar's width, desktop", () => {
   test("#792: a kept width leaves the conversation its room in a smaller window", async ({
     page,
   }) => {
-    await page.addInitScript(() => localStorage.setItem("clawtrate.railWidth", "400"));
+    await keepWidth(page, "railWidth", "400");
     await page.setViewportSize({ width: 800, height: 700 });
     await openFixture(page, `scene=main&${OTTO_DISK}`);
     expect(await railWidth(page)).toBe(360);
@@ -537,7 +574,7 @@ test.describe("the sidebar's width, phone", () => {
   test("#792: at phone width the sidebar is the list pane, as before: no edge, and a kept width doesn't apply", async ({
     page,
   }) => {
-    await page.addInitScript(() => localStorage.setItem("clawtrate.railWidth", "72"));
+    await keepWidth(page, "railWidth", "72");
     await openFixture(page, `scene=main&${OTTO_DISK}`);
     await showList(page);
     await expect(edge(page)).toHaveCount(0);
@@ -566,10 +603,7 @@ for (const theme of ["dark", "light"] as const) {
     test.use(contextFor(WIDE, theme));
     for (const kept of KEPT_WIDTHS) {
       test(`#792: the sidebar at ${kept.width} px (${kept.name})`, async ({ page }) => {
-        await page.addInitScript(
-          (width) => localStorage.setItem("clawtrate.railWidth", width),
-          kept.width,
-        );
+        await keepWidth(page, "railWidth", kept.width);
         await openFixture(page, MAIN, theme);
         await expect(page.getByTestId("transcript-turn").first()).toBeVisible();
         expect(await railWidth(page)).toBe(Number(kept.width));
@@ -586,7 +620,7 @@ test.describe("the sidebar's width, phone dark", () => {
   test("#792: at phone width a kept width changes nothing: the list as before", async ({
     page,
   }) => {
-    await page.addInitScript(() => localStorage.setItem("clawtrate.railWidth", "72"));
+    await keepWidth(page, "railWidth", "72");
     await openFixture(page, MAIN, "dark");
     await page.getByRole("button", { name: "Back to bots" }).click();
     await expect(page.getByTestId("bot-list")).toBeVisible();

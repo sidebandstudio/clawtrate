@@ -1,7 +1,7 @@
 - group:
   - text: Closed Run mv /srv/media/transcode-cache /srv/scratch/transcode-cache on media-box
   - time: 6:08 PM
-  - paragraph: This request was settled while this app was not watching. The gateway did not say how.
+  - paragraph: This request was settled while this app was not watching. How it was settled wasn't recorded.
   - group:
     - text: Hide full request
     - code: mv /srv/media/transcode-cache /srv/scratch/transcode-cache

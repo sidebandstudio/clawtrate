@@ -1,7 +1,7 @@
 // A turn stopped while a call runs, before it said anything (#2611): no history row draws its run,
-// so the engine's record does, and the call shows as a stopped card. The run line counts what is
-// shown. The run is the engine client's fold of a turn it saw happen. Every name and text is
-// invented.
+// so the engine's record does. With Show commands on the call shows as a stopped card and the run
+// line counts what is shown; with it off (#3888) only the stop note says what happened. The run is
+// the engine client's fold of a turn it saw happen. Every name and text is invented.
 
 import { initialState, readingContextOf, type ClawtrateBridge } from "@clawtrate/core";
 import { createElement, type ReactNode } from "react";
@@ -30,6 +30,7 @@ vi.mock("../src/actions/view-state.ts", async (original) => ({
 vi.mock("../src/bridge.tsx", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   useClawtrateState: () => initialState,
+  useClawtrateSelector: (select: (state: unknown) => unknown) => select(initialState),
   useEngineMachine: () => "this Mac",
 }));
 
@@ -123,13 +124,23 @@ function draw(): string {
 }
 
 describe("a call stopped mid-way, before the run said anything", () => {
-  for (const commands of [false, true])
-    it(`is drawn as a stopped card, and the run line counts it as shown (commands ${commands ? "shown" : "hidden"})`, () => {
-      shown.commands = commands;
-      const html = draw();
-      expect(html.match(/data-testid="tool-call"/g)).toHaveLength(1);
-      expect(html).toMatch(/data-status="stopped"[^>]*data-call="coder-watch"/);
-      expect(html).toContain('aria-label="Stopped · 1 action · 1 stopped"');
-      expect(html).not.toContain("shown</span>");
-    });
+  it("is drawn as a stopped card, and the run line counts it as shown (commands shown)", () => {
+    shown.commands = true;
+    const html = draw();
+    expect(html.match(/data-testid="tool-call"/g)).toHaveLength(1);
+    expect(html).toMatch(/data-status="stopped"[^>]*data-call="coder-watch"/);
+    expect(html).toContain('aria-label="Stopped · 1 action · 1 stopped"');
+    expect(html).not.toContain("shown</span>");
+    expect(html).toContain('data-testid="stop-note"');
+  });
+
+  it("#3888: with commands hidden, the stop is still said, with no step card and no run line", () => {
+    shown.commands = false;
+    const html = draw();
+    expect(html).toContain('data-testid="stop-note"');
+    expect(html).toContain("Stopped after 0s.");
+    expect(html).toContain("Completed actions are not undone.");
+    expect(html).not.toContain('data-testid="tool-call"');
+    expect(html).not.toContain('data-testid="run-line"');
+  });
 });

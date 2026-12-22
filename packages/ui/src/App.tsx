@@ -6,12 +6,22 @@ import {
   TailscaleCheckProvider,
   WaitPressProvider,
 } from "./OtherComputer.tsx";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
 import { appearanceStore } from "./appearance/store.ts";
-import { readPreference } from "./preferences.ts";
-import { screenFor, setupHolds } from "./screen.ts";
+import { readPreference, writePreference } from "./preferences.ts";
+import { designerSession } from "./appearance/designer/session.ts";
+import { designerProgress } from "./appearance/designer/progress.ts";
+import { screenFor } from "./screen.ts";
 import { restartWaitingMessages } from "./update-restart.ts";
 import { useUnsentHere } from "./unsent-here.ts";
 import { Settings, type SettingsSection } from "./Settings.tsx";
@@ -20,11 +30,13 @@ import { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { Shell } from "./Shell.tsx";
 import { setProvidersPageHandler } from "./bots/providers-page.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
-import { OpenSettings } from "./settings-close.ts";
-import { GetHelp, HelpProvider } from "./GetHelp.tsx";
-import { Brand, TitleBar, UpdateAnnouncer, UpdateButton } from "./TitleBar.tsx";
+import { OpenSettings, returnFocus, settingsReturn } from "./settings-close.ts";
+import { GetHelp } from "./GetHelp.tsx";
+import { HelpProvider } from "./help-context.tsx";
+import { Brand, TitleBar, UpdateAnnouncer, UpdateButton, type WindowMenu } from "./TitleBar.tsx";
 import { Restarting } from "./Restarting.tsx";
 import { useOpenOverWindow } from "./open-over-window.ts";
+import { useUndoShortcut } from "./undo-shortcut.ts";
 
 /**
  * Touch sizes when the primary pointer is coarse, and reduced motion when the
@@ -82,14 +94,39 @@ function ShellContexts({
 export function App({
   info,
   onUnreadCount,
+  windowMenu,
 }: {
   info: HostInfo;
   /** The host's dock or taskbar badge: called with the number of waiting or unread tasks. */
   onUnreadCount?: ((count: number) => void) | undefined;
+  /** The host's window menu, where it shows no menu bar (Windows): the title row opens it. */
+  windowMenu?: WindowMenu | undefined;
 }) {
   const state = useClawtrateState();
-  const { desktopUpdates } = useBridge();
-  const updated = useDesktopUpdateSnapshot(desktopUpdates, state.connection, info);
+  const bridge = useBridge();
+  const { desktopUpdates } = bridge;
+  // Only the window going away can interrupt Studio. Remember that fact once at next launch,
+  // never the question, its pictures or any subscription details.
+  useEffect(() => {
+    const studio = designerSession(bridge);
+    const key = "studio-interrupted";
+    if (readPreference(key) === "yes") {
+      writePreference(key, null);
+      designerProgress(studio).stopped();
+    }
+    const closing = (event: PageTransitionEvent) => {
+      const { asking, fromChat } = studio.get();
+      if (!event.persisted && asking && !fromChat) writePreference(key, "yes");
+    };
+    window.addEventListener("pagehide", closing);
+    return () => window.removeEventListener("pagehide", closing);
+  }, [bridge]);
+  const updated = useDesktopUpdateSnapshot(
+    desktopUpdates,
+    state.connection,
+    info,
+    state.engineUpdate,
+  );
   const [openSection, setOpenSection] = useState<SettingsSection | null>(null);
   const [atOpenClaw, setAtOpenClaw] = useState(false);
   // With Providers: the subscription whose page it opens on.
@@ -97,7 +134,9 @@ export function App({
   // With Machines: the machine whose page it opens on.
   const [openMachine, setOpenMachine] = useState<Machine["kind"] | null>(null);
   useInputAndMotion();
-  useOpenOverWindow();
+  const setupPage = useOpenOverWindow(!!windowMenu);
+  // Cmd/Ctrl+Z runs the Undo on offer (#3355).
+  useUndoShortcut();
   // The chosen theme painted over the page, following the system where that is chosen.
   useLayoutEffect(() => appearanceStore().start(), []);
   // Settings opens on either screen, with the gear, Cmd/Ctrl+, or the gateway menu: in the shell it
@@ -125,18 +164,12 @@ export function App({
     requestAnimationFrame(() => {
       // Focus that went on somewhere (a chat opened from search) stays there.
       if (document.activeElement && document.activeElement !== document.body) return;
-      if (opener?.isConnected && opener.getClientRects().length && !opener.closest("[inert]"))
-        opener.focus();
-      // The control that opened it is gone (another gateway was chosen): the
-      // first control on the screen now showing.
-      else {
-        const gateway =
-          opener?.classList.contains("update-button") &&
-          [...document.querySelectorAll<HTMLElement>(".gateway-pill")].find(
-            (el) => el.getClientRects().length,
-          );
-        (gateway || firstControl())?.focus();
-      }
+      // What opened it, else the chat; with neither (the connection screen), the first control.
+      const to =
+        settingsReturn(opener, (selector) => [
+          ...document.querySelectorAll<HTMLElement>(selector),
+        ]) ?? firstControl();
+      if (to) returnFocus(to);
     });
   }, []);
   // A chat's line about a subscription's moved folder opens Providers on that subscription.
@@ -182,15 +215,19 @@ export function App({
     view !== null && state.connection.saved && view !== "ended" && view !== "mismatch"
       ? "bots"
       : view;
-  const screen =
-    mismatch || setupHolds(info, state.setup)
+  const screen = state.botHomes?.length
+    ? "shell"
+    : mismatch
       ? "connect"
       : onOther === "bots"
         ? "shell"
         : screenFor(state);
   // The other computer's bots aren't there to show: they are loading, or it let this one go. Of
-  // another version: the connection screen says so instead.
-  const otherScreen = onOther !== null && onOther !== "bots" && onOther !== "mismatch" && !mismatch;
+  // another version: the connection screen says so instead. With the other computers' bots listed,
+  // only one that let this one go has its card in the chat's place: no try brings its bots back.
+  const otherScreen = state.botHomes?.length
+    ? onOther === "ended"
+    : onOther !== null && onOther !== "bots" && onOther !== "mismatch" && !mismatch;
   // When one screen replaces another and takes focus with it, focus the first
   // control of the new one. Not on launch: nothing had focus to lose. The other
   // computer's cover is the shell's: focus stays through its wait.
@@ -209,7 +246,21 @@ export function App({
   const lost = status !== "connected";
   const unsentHere = useUnsentHere();
   const waitingMessages = restartWaitingMessages(state, unsentHere);
-  const openUpdates = () => openSettings("updates");
+  const openUpdates = useCallback(() => openSettings("updates"), [openSettings]);
+  const railTop = useMemo(
+    () => (
+      <>
+        <Brand reading={updated} menu={windowMenu} />
+        <UpdateButton
+          reading={updated}
+          waitingMessages={waitingMessages}
+          onOpenUpdates={openUpdates}
+          round
+        />
+      </>
+    ),
+    [updated, windowMenu, waitingMessages, openUpdates],
+  );
   // Settings' "Message" after a bot is moved onto the person's plan opens its conversation (#1657).
   const botLink = useRef<((botId: string) => void) | null>(null);
   const openBot = useCallback((botId: string) => {
@@ -250,15 +301,17 @@ export function App({
     >
       <WaitPressProvider>
         <TailscaleCheckProvider connection={state.connection}>
-          {/* Get help has no checks on the engine yet: it isn't offered there. */}
-          <HelpProvider open={info.engine === true || state.connection.engine ? null : openHelp}>
+          <HelpProvider open={openHelp}>
             <div className="app" data-connection={lost ? "lost" : undefined}>
-              {drawn === "shell" && (
+              {(drawn === "shell" || windowMenu) && (
                 <TitleBar
                   reading={updated}
                   waitingMessages={waitingMessages}
                   onOpenUpdates={openUpdates}
                   inert={helpOpen}
+                  windowMenu={windowMenu}
+                  setupPage={setupPage}
+                  bare={drawn !== "shell"}
                 />
               )}
               <UpdateAnnouncer reading={updated} />
@@ -282,9 +335,7 @@ export function App({
               {drawn === "shell" ? (
                 <ShellContexts openClaw={openOpenClawUpdates} openSettings={openSettings}>
                   <Shell
-                    // While the other computer's bots aren't there to show, the app's frame stays
-                    // with none listed, and the card where a chat would be.
-                    state={otherScreen ? { ...state, bots: [], tasksByBot: {} } : state}
+                    state={state}
                     {...(otherScreen
                       ? {
                           cover: (
@@ -302,17 +353,7 @@ export function App({
                       : {})}
                     info={info}
                     onUnreadCount={onUnreadCount}
-                    railTop={
-                      <>
-                        <Brand reading={updated} />
-                        <UpdateButton
-                          reading={updated}
-                          waitingMessages={waitingMessages}
-                          onOpenUpdates={openUpdates}
-                          round
-                        />
-                      </>
-                    }
+                    railTop={railTop}
                     onOpenSettings={openSettings}
                     settings={settings || null}
                     onCloseSettings={closeSettings}
@@ -321,14 +362,7 @@ export function App({
                   />
                 </ShellContexts>
               ) : (
-                <ConnectScreen
-                  connection={state.connection}
-                  discovery={state.discovery}
-                  info={info}
-                  setup={state.setup}
-                  mismatch={mismatch}
-                  inert={covered}
-                />
+                <ConnectScreen connection={state.connection} mismatch={mismatch} inert={covered} />
               )}
             </div>
           </HelpProvider>

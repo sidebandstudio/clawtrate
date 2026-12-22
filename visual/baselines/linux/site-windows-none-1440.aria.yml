@@ -1,0 +1,33 @@
+- main:
+  - heading "Clawtrate for Windows" [level=1]
+  - paragraph: Free and open source for 64-bit Windows 10 and 11. An early beta that isn't signed yet.
+  - paragraph:
+    - text: No Windows installer is published right now.
+    - link "See all releases":
+      - /url: https://github.com/sidebandstudio/clawtrate/releases
+    - text: .
+  - link "Clawtrate for Mac":
+    - /url: ../mac/
+  - img "A mint Claw and its headphones arrive in a flight case."
+  - heading "An unsigned beta" [level=2]
+  - paragraph: The installer has no publisher signature yet, so Windows can't tell who made it. It warns you the first time you open it.
+  - list:
+    - listitem: Keep the download. Your browser may say the file isn't commonly downloaded. Choose to keep it.
+    - listitem: Open it anyway. Microsoft Defender SmartScreen shows "Windows protected your PC" and names an unknown publisher. Choose More info, then Run anyway.
+    - listitem: Choose who it's for. Installed only for you, it needs no administrator. Installed for everyone on the PC, Windows asks an administrator first.
+    - listitem: Updates check themselves. Clawtrate installs an update from Settings, Updates only after a signed update feed vouches for that exact file.
+  - heading "Your first task" [level=2]
+  - list:
+    - listitem: Open Clawtrate from the Start menu.
+    - listitem:
+      - text: Choose a provider. Sign in to
+      - link "a provider":
+        - /url: ../../integrations/#platforms
+      - text: on the PC your bots will use.
+    - listitem:
+      - text: Give your bot a job. Start with a new bot or
+      - link "import one":
+        - /url: ../../docs/#import-bots
+      - text: .
+  - link "All releases":
+    - /url: https://github.com/sidebandstudio/clawtrate/releases

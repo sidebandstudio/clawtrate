@@ -1,0 +1,47 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:39 PM
+    - group "You":
+      - paragraph: Check the notes from my other tasks.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - paragraph: Stopped after 19s, with no local Stop confirmed. Completed actions are not undone.
+    - group:
+      - text: 5 actions 0:19 1 stopped
+      - group:
+        - img "Clawtrate"
+        - text: Read a task
+      - group:
+        - img "Clawtrate"
+        - text: Used a tool
+      - group: Ran cat AGENTS.md
+      - group:
+        - img "Clawtrate"
+        - text: Couldn't read a task Task not found.
+      - group:
+        - img "Clawtrate"
+        - text: Stopped reading a task
+      - paragraph:
+        - button "Copy run id"
+    - group "You":
+      - paragraph: Try the last task again.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - 'button "Otto, working: Reading a task."': Reading a task
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Stop Otto"
+  - button "Tell it now" [disabled]
+  - status: Otto is working
+- status

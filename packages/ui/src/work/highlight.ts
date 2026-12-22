@@ -6,6 +6,7 @@
 
 import { MAX_HIGHLIGHT_NESTING } from "@clawtrate/core";
 import { common, createLowlight } from "lowlight";
+import { linesOf, MAX_HIGHLIGHT_CHARS } from "./code-lines.ts";
 
 const lowlight = createLowlight(common);
 
@@ -15,17 +16,9 @@ export type Node =
   | { type: "element"; properties?: { className?: unknown }; children: Node[] }
   | { type: string; children?: Node[] };
 
-/** Past this many characters the text is shown plain: colouring it would hold the window up. */
-export const MAX_HIGHLIGHT_CHARS = 262_144;
-
 /** A run of one line's text and the highlighter's classes for it ("hljs-keyword"). */
 export type Piece = { text: string; classes: string[] };
 export type Line = Piece[];
-
-/** The lines of a text, as the code view numbers them: a last newline ends the last line. */
-export function linesOf(text: string): string[] {
-  return text.endsWith("\n") ? text.slice(0, -1).split("\n") : text.split("\n");
-}
 
 const NONE: string[] = [];
 

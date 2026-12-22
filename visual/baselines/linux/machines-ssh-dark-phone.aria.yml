@@ -1,11 +1,14 @@
 - status
-- region "Machines":
+- region "Computers":
   - button "Back to settings"
-  - heading "Machines" [level=3]
-  - button "homelabYour bots Over SSH"
-  - text: Connected This Mac Bots here work while this Mac is on.
+  - heading "Computers" [level=3]
+  - button "homelabYour bots Over SSH · Connected"
+  - text: This Mac Bots here work while this Mac is on.
   - button "Switch"
-  - button "Add a machine Over SSH, or with a setup code"
+  - button "Add a computer To run your bots, or over SSH"
   - button "Phones and other apps Connect a phone to homelab"
+  - link "Get the iPhone app on TestFlight":
+    - /url: https://testflight.apple.com/join/eHGeScRV
+  - button "Show QR code"
   - status
 - status

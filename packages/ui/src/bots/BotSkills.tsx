@@ -1,0 +1,470 @@
+// A bot's skills in its Settings, on the engine (#3651): its own skills, from its folder, and its
+// agent program's, as the agent last reported them, each saying whose it is with the "/" menu's
+// words. One of its own opens on a page of Settings to read, edit and save, or remove; Remove
+// archives it on the engine, and Undo puts it back. The agent program's skills are only listed:
+// nothing here reads or writes the agent program's own home.
+import type { BotSkillRead, BotSkills, ConnectionState } from "@clawtrate/core";
+import { useEffect, useState } from "react";
+import { useBridge } from "../bridge.tsx";
+import { BackIcon, ChevronIcon } from "../icons.tsx";
+import { OWN_MARK } from "../menu-rows.ts";
+import { screenStamp, shownStamp } from "../stamp.ts";
+import { usePageDraft, type DraftKind } from "./page-drafts.ts";
+import { SKILLS_GROUP } from "./settings-sections.ts";
+
+/** A skill Remove archived, and the name Undo puts it back by. */
+export type RemovedSkill = { name: string; archived: string };
+
+const message = (failure: unknown) =>
+  failure instanceof Error ? failure.message : String(failure);
+
+export const notReported = (agent: string, bot: string) =>
+  `${agent} hasn't listed its skills yet. They show here after ${bot}'s next run.`;
+
+/** The Skills group: its rows, Add skill, and Undo of the last Remove. */
+export function SkillsSection({
+  botId,
+  name,
+  agent,
+  commandsRev,
+  admin,
+  connection,
+  removed,
+  onOpen,
+  onAdd,
+  onUndone,
+  announce,
+}: {
+  botId: string;
+  name: string;
+  /** The agent program's name, as the app shows it: "Claude Code". */
+  agent: string;
+  /** The bot's `commandsRev`: the list is read again when its agent reports a new one. */
+  commandsRev: number;
+  admin: boolean;
+  connection: ConnectionState;
+  removed: RemovedSkill | null;
+  onOpen: (skill: string) => void;
+  onAdd: () => void;
+  onUndone: () => void;
+  announce: (text: string) => void;
+}) {
+  const bridge = useBridge();
+  const [skills, setSkills] = useState<BotSkills | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [undoing, setUndoing] = useState(false);
+  const [reads, setReads] = useState(0);
+  useEffect(() => {
+    let live = true;
+    bridge.invoke({ type: "listBotSkills", botId }).then(
+      (answer) => live && (setSkills(answer), setError(null)),
+      (failure: unknown) => live && setError(message(failure)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [bridge, botId, commandsRev, removed, reads]);
+
+  const undo = async (skill: RemovedSkill) => {
+    setUndoing(true);
+    setError(null);
+    try {
+      await bridge.invoke({
+        type: "restoreBotSkill",
+        botId,
+        archived: skill.archived,
+        stamp: await screenStamp(bridge, shownStamp(connection)),
+      });
+      announce(`${skill.name} is back`);
+      onUndone();
+    } catch (failure) {
+      setError(message(failure));
+    } finally {
+      setUndoing(false);
+    }
+  };
+
+  const own = skills?.own ?? [];
+  const theirs = skills?.agent ?? [];
+  return (
+    // A heading and its rows, as More and Manage are: not one of the six sections.
+    <div className="b-skills" data-testid="bot-skills">
+      <h3 className="b-tabgroup">{SKILLS_GROUP}</h3>
+      {skills === null && !error && <p role="status">Loading skills…</p>}
+      {skills !== null && own.length + theirs.length > 0 && (
+        <dl className="facts">
+          {own.map((skill) => (
+            <div key={`own-${skill.name}`}>
+              <button
+                type="button"
+                className="b-open"
+                data-bs={`skill-${skill.name}`}
+                onClick={() => onOpen(skill.name)}
+              >
+                <span className="b-open-body">
+                  <span className="b-row-main">
+                    <span>{skill.name}</span>
+                  </span>
+                  <span className="b-open-value">
+                    <span>{`${name}${OWN_MARK}`}</span>
+                  </span>
+                </span>
+                <ChevronIcon />
+              </button>
+            </div>
+          ))}
+          {theirs.map((skill) => (
+            <div key={`agent-${skill.name}`} className="b-row" data-skill-source="agent">
+              <dt className="b-row-main">
+                <span>{skill.name}</span>
+                {skill.description && <small>{skill.description}</small>}
+              </dt>
+              <dd>{`${agent}${OWN_MARK}`}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {skills !== null && own.length === 0 && theirs.length === 0 && (
+        <p className="b-hint">No skills yet.</p>
+      )}
+      {skills !== null && skills.agent === null && (
+        <p className="b-hint">{notReported(agent, name)}</p>
+      )}
+      {removed && (
+        <p className="b-hint b-skill-removed" role="status">
+          {`Removed ${removed.name}. It's in ${name}'s archive.`}{" "}
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            disabled={!admin || undoing}
+            onClick={() => void undo(removed)}
+          >
+            Undo
+          </button>
+        </p>
+      )}
+      {error && (
+        <p className="b-field-error" role="alert">
+          {error}{" "}
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            onClick={() => setReads(reads + 1)}
+          >
+            Try again
+          </button>
+        </p>
+      )}
+      <div className="b-actions">
+        <button type="button" className="button" data-size="sm" disabled={!admin} onClick={onAdd}>
+          Add skill
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function SubHead({ title, onBack, busy }: { title: string; onBack: () => void; busy: boolean }) {
+  return (
+    <div className="b-subhead">
+      <button
+        type="button"
+        className="icon-button"
+        data-variant="quiet"
+        aria-label="Back to settings"
+        disabled={busy}
+        onClick={onBack}
+      >
+        <BackIcon />
+      </button>
+      <h3 tabIndex={-1} data-bs-focus="">
+        {title}
+      </h3>
+    </div>
+  );
+}
+
+/** One of the bot's own skills: its description and instructions to edit and save, as Add takes them, or remove. */
+export function SkillPage({
+  botId,
+  name,
+  agent,
+  skill,
+  admin,
+  connection,
+  announce,
+  onBack,
+  onRemoved,
+}: {
+  botId: string;
+  name: string;
+  agent: string;
+  skill: string;
+  admin: boolean;
+  connection: ConnectionState;
+  announce: (text: string) => void;
+  onBack: () => void;
+  onRemoved: (removed: RemovedSkill) => void;
+}) {
+  const bridge = useBridge();
+  const [read, setRead] = useState<BotSkillRead | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [described, setDescribed] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [reads, setReads] = useState(0);
+  useEffect(() => {
+    let live = true;
+    bridge.invoke({ type: "readBotSkill", botId, name: skill }).then(
+      (answer) => live && (setRead(answer), setDraft(null), setDescribed(null), setError(null)),
+      (failure: unknown) => live && setError(message(failure)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [bridge, botId, skill, reads]);
+
+  const run = async (work: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await work();
+    } catch (failure) {
+      setError(message(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const save = (description: string, text: string, hash: string) =>
+    run(async () => {
+      await bridge.invoke({
+        type: "saveBotSkill",
+        botId,
+        name: skill,
+        description,
+        text,
+        hash,
+        stamp: await screenStamp(bridge, shownStamp(connection)),
+      });
+      announce("Skill saved");
+      setReads((n) => n + 1);
+    });
+  const remove = () =>
+    run(async () => {
+      const { archived } = await bridge.invoke({
+        type: "removeBotSkill",
+        botId,
+        name: skill,
+        stamp: await screenStamp(bridge, shownStamp(connection)),
+      });
+      announce(`Removed ${skill}`);
+      onRemoved({ name: skill, archived });
+    });
+
+  const text = draft ?? read?.text ?? "";
+  const description = described ?? read?.description ?? "";
+  const editable = admin && read?.editable === true;
+  const changed = read !== null && (text !== read.text || description !== read.description);
+  return (
+    <div data-testid="skill-page">
+      <SubHead title={skill} onBack={onBack} busy={busy} />
+      {!read && !error && <p role="status">Loading skill…</p>}
+      {read && (
+        <>
+          {!read.editable && (
+            <p className="b-hint">
+              {`${name} wrote this skill where ${agent} keeps skills, so only ${name} changes it.`}
+            </p>
+          )}
+          <label className="b-field">
+            <span>Description</span>
+            <input
+              className="input"
+              type="text"
+              value={description}
+              maxLength={1024}
+              placeholder="What it does and when to use it"
+              readOnly={!editable}
+              disabled={busy}
+              onChange={(event) => setDescribed(event.target.value)}
+            />
+          </label>
+          <label className="b-field">
+            <span>Instructions</span>
+            <textarea
+              className="input b-skill-text"
+              value={text}
+              readOnly={!editable}
+              disabled={busy}
+              spellCheck={false}
+              onChange={(event) => setDraft(event.target.value)}
+            />
+          </label>
+          {read.editable && (
+            <div className="b-actions" style={{ marginTop: 8 }}>
+              <button
+                type="button"
+                className="button"
+                data-variant="primary"
+                data-size="sm"
+                disabled={!editable || busy || !changed}
+                onClick={() => void save(description, text, read.hash)}
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                disabled={!editable || busy}
+                onClick={() => void remove()}
+              >
+                Remove
+              </button>
+            </div>
+          )}
+        </>
+      )}
+      {error && (
+        <p className="b-field-error" role="alert">
+          {error}{" "}
+          {!read && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              onClick={() => setReads(reads + 1)}
+            >
+              Try again
+            </button>
+          )}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** A new skill as typed so far, kept until it is added. */
+const SKILL_DRAFT: DraftKind<{ skill: string; description: string; text: string }> = {
+  page: "skill",
+  blank: { skill: "", description: "", text: "" },
+  typed: ({ skill, description, text }) => skill !== "" || description !== "" || text !== "",
+  parse: ({ skill, description, text }) =>
+    typeof skill === "string" && typeof description === "string" && typeof text === "string"
+      ? { skill, description, text }
+      : null,
+};
+
+/** A new skill of the bot's own: a name, a description and instructions. */
+export function AddSkillPage({
+  botId,
+  admin,
+  connection,
+  announce,
+  onBack,
+  onAdded,
+}: {
+  botId: string;
+  admin: boolean;
+  connection: ConnectionState;
+  announce: (text: string) => void;
+  onBack: () => void;
+  onAdded: (skill: string) => void;
+}) {
+  const bridge = useBridge();
+  const [draft, change] = usePageDraft(SKILL_DRAFT, connection, botId);
+  const { skill, description, text } = draft;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const add = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await bridge.invoke({
+        type: "addBotSkill",
+        botId,
+        name: skill.trim(),
+        description: description.trim(),
+        text,
+        stamp: await screenStamp(bridge, shownStamp(connection)),
+      });
+      change((was) => (was === draft ? SKILL_DRAFT.blank : was));
+      announce(`Added ${skill.trim()}`);
+      onAdded(skill.trim());
+    } catch (failure) {
+      setError(message(failure));
+      setBusy(false);
+    }
+  };
+  const ready = admin && !busy && skill.trim() !== "" && description.trim() !== "";
+  return (
+    <div data-testid="skill-add">
+      <SubHead title="New skill" onBack={onBack} busy={busy} />
+      <label className="b-field">
+        <span>Name</span>
+        <input
+          className="input"
+          type="text"
+          autoFocus
+          value={skill}
+          maxLength={255}
+          placeholder="tide-table"
+          disabled={busy}
+          spellCheck={false}
+          autoCapitalize="off"
+          onChange={(event) => {
+            const { value } = event.target;
+            change((was) => ({ ...was, skill: value }));
+            setError(null);
+          }}
+        />
+      </label>
+      <label className="b-field">
+        <span>Description</span>
+        <input
+          className="input"
+          type="text"
+          value={description}
+          maxLength={1024}
+          placeholder="What it does and when to use it"
+          disabled={busy}
+          onChange={(event) => {
+            const { value } = event.target;
+            change((was) => ({ ...was, description: value }));
+          }}
+        />
+      </label>
+      <label className="b-field">
+        <span>Instructions</span>
+        <textarea
+          className="input b-skill-text"
+          value={text}
+          disabled={busy}
+          onChange={(event) => {
+            const { value } = event.target;
+            change((was) => ({ ...was, text: value }));
+          }}
+        />
+      </label>
+      <div className="b-actions" style={{ marginTop: 8 }}>
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          data-size="sm"
+          disabled={!ready}
+          onClick={() => void add()}
+        >
+          Add skill
+        </button>
+      </div>
+      {error && (
+        <p className="b-field-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}

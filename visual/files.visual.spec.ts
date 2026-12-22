@@ -60,7 +60,7 @@ const SCENES: Scene[] = [
   },
   {
     name: "files-changes",
-    query: `${FILES}&files=loaded&checkout=1`,
+    query: `gateway=on&${FILES}&files=loaded&checkout=1`,
     ready: async (page) => {
       await listed(page);
       await openRow(page, "disk-2026-11-16.md");
@@ -85,7 +85,9 @@ const SCENES: Scene[] = [
     query: `${FILES}&files=empty`,
     ready: async (page) => {
       await expect(filesPanel(page).getByRole("heading", { name: "No files yet" })).toBeVisible();
-      await expect(filesPanel(page).getByRole("heading", { name: "Workspace" })).toBeVisible();
+      await expect(
+        filesPanel(page).getByRole("button", { name: "Otto's workspace, all files, by folder" }),
+      ).toBeVisible();
     },
   },
   {
@@ -97,11 +99,11 @@ const SCENES: Scene[] = [
   },
   {
     name: "files-tabs-scroll",
-    query: `${FILES}&files=loaded`,
+    query: `gateway=on&${FILES}&files=loaded`,
     ready: async (page) => {
       await listed(page);
       // A larger text size than the bar was drawn for: its tabs no longer fit.
-      await page.addStyleTag({ content: ".work-panel .tab { font-size: 22px; }" });
+      await page.addStyleTag({ content: ".work-panel .tab { font-size: 40px; }" });
       await expect(page.getByTestId("work-tabs")).toHaveAttribute("data-fit", "scroll");
     },
   },

@@ -448,8 +448,6 @@ export const startRecord = (folder: string, starts: string) => {
   };
 };
 
-export type StartRecord = ReturnType<typeof startRecord>;
-
 /** A path that is this person's own, not a link, and not writable by group or others. */
 function ownedPrivately(path: string, kind: "directory" | "file"): boolean {
   const at = lstatSync(path);

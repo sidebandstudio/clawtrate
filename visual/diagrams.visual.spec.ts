@@ -6,7 +6,15 @@
 // report also light. The scene is
 // `artifact-diagram` (apps/desktop/src/fixture/bot-files.ts); its diagrams are made up.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  pressFileRow,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -70,8 +78,7 @@ async function rest(page: Page) {
 
 /** The report open in the pane, its diagram drawn and its two refusals shown. */
 async function report(page: Page) {
-  await opener(page).scrollIntoViewIfNeeded();
-  await opener(page).click();
+  await pressFileRow(page, opener(page));
   await expect(reader(page)).toHaveAttribute("data-body", "markdown");
   const picture = await drawn(page, reader(page).locator(".md"), DEPLOY);
   await expect(reader(page).locator(".md-diagram-why")).toHaveCount(2);
@@ -80,8 +87,7 @@ async function report(page: Page) {
 
 /** The flowchart report open in the pane, its three flowcharts drawn. */
 async function flowcharts(page: Page) {
-  await opener(page, "disk-flowcharts.md").scrollIntoViewIfNeeded();
-  await opener(page, "disk-flowcharts.md").click();
+  await pressFileRow(page, opener(page, "disk-flowcharts.md"));
   await expect(reader(page)).toHaveAttribute("data-body", "markdown");
   const md = reader(page).locator(".md");
   await expect(md.locator(".md-diagram img")).toHaveCount(3);
@@ -137,7 +143,12 @@ for (const size of [WIDE, PHONE]) {
       await open(page);
       await report(page);
       const source = reader(page).locator(".md-diagram-source").first();
-      await source.locator("summary").click();
+      const summary = source.locator("summary");
+      const chevron = summary.locator(".chevron");
+      await expect(summary).toHaveCSS("list-style-type", "none");
+      await expect(chevron).toHaveCSS("transform", "none");
+      await summary.click();
+      await expect(chevron).toHaveCSS("transform", "matrix(0, 1, -1, 0, 0, 0)");
       await expect(source.locator("code")).toContainText("participant CI as Build server");
       await source.scrollIntoViewIfNeeded();
       await rest(page);

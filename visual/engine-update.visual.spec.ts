@@ -1,0 +1,453 @@
+// The engine's own update from the desktop app (F-790): the title bar's "Engine update" button and
+// its panel, the same card in Settings › Updates, the window's line while the engine restarts, and
+// the rail's notice once it is back, at each step the engine's client keeps (`engineupdate=`,
+// apps/desktop/src/fixture/engine-update.ts). Devbox's engine is 0.0.9, the app 0.1.0. Dark at 1440
+// and at phone width; the strip while the engine restarts and on an ordinary drop in light too.
+import type { BridgeCommand } from "../packages/core/src/bridge.ts";
+import type { ClawtrateState, EngineUpdateState } from "../packages/core/src/types.ts";
+import { test, type Page } from "@playwright/test";
+import {
+  contextFor,
+  expect,
+  moveTarget,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  showList,
+  SIZES,
+  type Theme,
+} from "./fixture.ts";
+
+const button = (page: Page) => page.locator(".update-button:visible");
+const panel = (page: Page) => page.locator('[data-testid="update-panel"]:popover-open');
+const card = (page: Page) => page.locator(".updates-section .engine-update");
+const filled = (surface: ReturnType<typeof panel>) => surface.locator('[data-variant="primary"]');
+
+/** What the engine's update was asked, in order. */
+const sent = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as { clawtrateFixture: { sent: BridgeCommand[] } }).clawtrateFixture.sent
+      .filter((command) => /EngineUpdate$|^updateEngine$/.test(command.type))
+      .map((command) => ({ ...command })),
+  );
+
+/** The fixture on Devbox's engine at `scene`, with the bots listed on a phone. */
+async function open(page: Page, scene: string, theme: Theme = "dark") {
+  await openFixture(
+    page,
+    `scene=main&engine=on&panel=closed&${OTTO_DISK}&updates=nothing-newer&engineupdate=${scene}`,
+    theme,
+  );
+  await showList(page);
+}
+
+/** The title bar's panel, opened from its button. */
+async function openPanel(page: Page) {
+  await button(page).click();
+  await expect(panel(page)).toBeVisible();
+  return panel(page);
+}
+
+/** Settings › Updates, opened by its keys. */
+async function openUpdates(page: Page) {
+  await page.keyboard.press("ControlOrMeta+,");
+  await page.getByRole("button", { name: "Updates", exact: true }).click();
+  await expect(page.locator(".updates-section")).toBeVisible();
+  return page.locator(".updates-section");
+}
+
+/** While a wait for the bots can still be ended, the button opens its card as before. */
+async function waiting(page: Page) {
+  await expect(button(page)).toHaveAccessibleName("Engine update");
+  await expect(button(page)).not.toHaveAttribute("aria-disabled");
+  await expect(panel(page)).toHaveCount(0);
+}
+
+/** The button reads "Updating engine…" and reopens the in-progress update. */
+async function updating(page: Page) {
+  await expect(button(page)).toHaveAccessibleName("Updating engine…");
+  await expect(button(page)).toBeEnabled();
+  await expect(button(page)).toHaveAttribute("data-state", "engine-updating");
+}
+
+/** What the client reports as the update progresses, with no live engine or wall-clock wait. */
+async function report(page: Page, update: EngineUpdateState) {
+  await page.evaluate((engineUpdate) => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      }
+    ).clawtrateFixture;
+    fixture.setState((state) => ({
+      ...state,
+      engineUpdate,
+      connection: {
+        ...state.connection,
+        status:
+          engineUpdate.phase === "restarting" || engineUpdate.phase === "failed"
+            ? "reconnecting"
+            : "connected",
+        serverVersion:
+          engineUpdate.phase === "updated"
+            ? engineUpdate.to
+            : engineUpdate.phase === "failed"
+              ? null
+              : state.connection.serverVersion,
+      },
+    }));
+  }, update);
+}
+
+/** An ordinary drop of Devbox's engine, with no update under way: its wait begins now. */
+async function dropped(page: Page) {
+  await page.evaluate(() => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      }
+    ).clawtrateFixture;
+    fixture.setState(({ engineUpdate: _, ...state }) => ({
+      ...state,
+      connection: {
+        ...state.connection,
+        status: "reconnecting",
+        retryAt: null,
+        wait: { since: Date.now(), failed: 0 },
+      },
+    }));
+  });
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+  test.describe(`${size.name} dark`, () => {
+    test.use(contextFor(size, "dark"));
+    const shot = (scene: string) => `engine-update/${scene}-${size.name}-dark.png`;
+
+    test("F-790: ready: Update engine, in one grey sentence", async ({ page }) => {
+      await open(page, "ready");
+      await expect(button(page)).toHaveAccessibleName("Engine update");
+      const surface = await openPanel(page);
+      await expect(surface).toContainText("Engine 0.0.9 is behind Clawtrate 0.1.0");
+      await expect(surface.locator("small")).toHaveText([
+        "Updating restarts the engine on Devbox for about a minute.",
+      ]);
+      await expect(surface.getByRole("button")).toHaveText(["Update engine"]);
+      await expect(filled(surface)).toHaveText(["Update engine"]);
+      await picture(surface, shot("ready"));
+      await surface.getByRole("button", { name: "Update engine" }).click();
+      expect(await sent(page)).toEqual([{ type: "updateEngine" }]);
+      await updating(page);
+      await expect(surface.locator(".engine-update")).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(button(page)).toBeFocused();
+    });
+
+    test("#3652: follow a repair, reopen it, and only light the car on a confirmed restart", async ({
+      page,
+    }) => {
+      await open(page, "ready");
+      const surface = await openPanel(page);
+      await expect(surface.locator(".engine-scene")).toHaveCount(0);
+      await surface.getByRole("button", { name: "Update engine" }).click();
+      const art = surface.locator(".engine-scene");
+      const wrench = art.locator('[id$="-wrench"]');
+      await expect(art).toHaveAttribute("aria-hidden", "true");
+      await expect(wrench).toBeVisible();
+      const before = await wrench.getAttribute("transform");
+      await expect.poll(() => wrench.getAttribute("transform")).not.toBe(before);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await expect(wrench).toHaveAttribute("transform", / 289 145\)$/);
+      await expect(art.locator("text")).toHaveText("0.0.9");
+      await picture(surface, shot("repair"));
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".engine-scene")).toHaveCount(0);
+      await expect(button(page)).toBeFocused();
+      await openPanel(page);
+      await expect(wrench).toBeVisible();
+      await report(page, { phase: "restarting" });
+      await expect(art).toHaveAttribute("data-phase", "restarting");
+      const lights = art.locator('[id$="-lights"]');
+      await expect(lights).toHaveAttribute("opacity", "0");
+      await picture(surface, shot("starter"));
+      await report(page, { phase: "updated", from: "0.0.9", to: "0.1.0" });
+      await expect(art).toHaveAttribute("data-phase", "updated");
+      await expect(button(page)).toHaveAccessibleName("Engine updated");
+      await expect(art.locator("text")).toHaveText("0.1.0");
+      await expect(lights).toHaveAttribute("opacity", "0.86");
+      await expect(surface.getByRole("status")).toHaveText("Engine updated to 0.1.0.");
+      await picture(surface, shot("repaired"));
+      await page.keyboard.press("Escape");
+      await expect(button(page)).toHaveCount(0);
+      await expect(page.getByTestId("engine-updated")).toBeVisible();
+      expect(await sent(page)).toEqual([{ type: "updateEngine" }, { type: "dismissEngineUpdate" }]);
+    });
+
+    test("#3652: Settings keeps the confirmed result only for the machine that updated", async ({
+      page,
+    }) => {
+      await open(page, "restarting");
+      await openUpdates(page);
+      await expect(card(page).locator(".engine-scene svg")).toBeVisible();
+      await report(page, { phase: "updated", from: "0.0.9", to: "0.1.0" });
+      await expect(card(page).getByRole("status")).toHaveText("Engine updated to 0.1.0.");
+      await expect.poll(() => sent(page)).toEqual([{ type: "dismissEngineUpdate" }]);
+      await moveTarget(page);
+      await expect(card(page)).toHaveCount(0);
+    });
+
+    test("#3652: a missing engine still has its failure and retry, without celebrating", async ({
+      page,
+    }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await open(page, "restarting");
+      const surface = await openPanel(page);
+      await report(page, { phase: "failed", reason: "not-running", asked: true });
+      await expect(surface.locator(".engine-scene")).toHaveAttribute("data-phase", "failed");
+      await expect(surface.locator('[id$="-lights"]')).toHaveAttribute("opacity", "0");
+      await expect(surface.locator('[id$="-oops"]')).toHaveAttribute("opacity", "1");
+      await expect(surface.getByRole("status")).toContainText("hasn't come back after 5 minutes");
+      await picture(surface, shot("timed-out"));
+      await page.keyboard.press("Escape");
+      await openPanel(page);
+      await expect(surface.getByRole("button", { name: "Try again" })).toBeVisible();
+      await expect(page.getByTestId("engine-updated")).toHaveCount(0);
+      expect(await sent(page)).toEqual([]);
+    });
+
+    test("F-790: bots working: update when Otto finishes, or now", async ({ page }) => {
+      await open(page, "working");
+      const surface = await openPanel(page);
+      await expect(surface.locator("small")).toHaveText([
+        "Otto is working, so updating now stops it.",
+      ]);
+      await expect(surface.getByRole("button")).toHaveText([
+        "Update when it finishes",
+        "Update now",
+      ]);
+      await expect(filled(surface)).toHaveText(["Update when it finishes"]);
+      await picture(surface, shot("working"));
+      await surface.getByRole("button", { name: "Update when it finishes" }).click();
+      expect(await sent(page)).toEqual([{ type: "updateEngine" }]);
+      await waiting(page);
+      await expect(button(page)).toBeFocused();
+    });
+
+    test("F-790: waiting: the button opens the wait, with Update now and Cancel", async ({
+      page,
+    }) => {
+      await open(page, "waiting");
+      await waiting(page);
+      let surface = await openPanel(page);
+      await expect(surface.locator(".settings-card-title")).toHaveText([
+        "The engine updates once Otto finishes.",
+      ]);
+      await expect(surface.getByRole("button")).toHaveText(["Update now", "Cancel"]);
+      await expect(filled(surface)).toHaveCount(0);
+      await picture(surface, shot("waiting"));
+      await surface.getByRole("button", { name: "Cancel" }).click();
+      await expect(button(page)).toBeFocused();
+      surface = await openPanel(page);
+      await expect(surface).toContainText("Engine 0.0.9 is behind Clawtrate 0.1.0");
+      // With the wait put away, the engine is asked again before Update now is offered.
+      await expect(surface.getByRole("button", { name: "Update now" })).toBeVisible();
+      const [first, ...after] = await sent(page);
+      expect(first).toEqual({ type: "dismissEngineUpdate" });
+      expect(after.map(({ type }) => type)).toContain("checkEngineUpdate");
+      expect(after.every(({ type }) => type === "checkEngineUpdate")).toBe(true);
+      await surface.getByRole("button", { name: "Update now" }).click();
+      expect((await sent(page)).at(-1)).toEqual({ type: "updateEngine", now: true });
+      await updating(page);
+      await expect(surface.locator(".engine-scene svg")).toBeVisible();
+      await page.keyboard.press("Escape");
+      // Settings › Updates shows the same card.
+      await openUpdates(page);
+      await expect(card(page)).toContainText("Updating the engine on Devbox…");
+    });
+
+    test("older: an engine without the calls is asked, and offered only the command", async ({
+      page,
+    }) => {
+      await open(page, "older");
+      await expect(button(page)).toHaveAccessibleName("Engine update");
+      const surface = await openPanel(page);
+      const row = surface.locator(".engine-update");
+      await expect(row.locator(".settings-card-title")).toHaveText(
+        "Engine 0.0.9 is behind Clawtrate 0.1.0",
+      );
+      await expect(row.locator("small")).toHaveText(["Run clawtrate-engine update on Devbox."]);
+      await expect(row.getByRole("button")).toHaveCount(0);
+      await picture(surface, shot("older"));
+      // Settings › Updates says the same, and nothing but the check was ever sent.
+      await page.keyboard.press("Escape");
+      await openUpdates(page);
+      await expect(card(page).locator("small")).toHaveText([
+        "Run clawtrate-engine update on Devbox.",
+      ]);
+      await expect(card(page).getByRole("button")).toHaveCount(0);
+      const types = (await sent(page)).map(({ type }) => type);
+      expect(types).toContain("checkEngineUpdate");
+      expect(types.every((type) => type === "checkEngineUpdate")).toBe(true);
+    });
+
+    test("F-790: updating: busy, with nothing to press", async ({ page }) => {
+      await open(page, "updating");
+      await updating(page);
+      await openUpdates(page);
+      await expect(card(page)).toHaveAttribute("aria-busy", "true");
+      await expect(card(page)).toContainText("Updating the engine on Devbox…");
+      await expect(card(page)).toContainText("Downloading and checking the new version.");
+      await expect(card(page).locator(".engine-scene svg")).toBeVisible();
+      await expect(card(page).getByRole("button")).toHaveCount(0);
+      await picture(page.locator(".updates-section"), shot("updating"));
+    });
+
+    test("F-790: restarting: the button and the window's line say the engine is restarting", async ({
+      page,
+    }) => {
+      await open(page, "restarting");
+      await updating(page);
+      await expect(page.locator(".gateway-pill:visible")).toContainText("Engine restarting…");
+      if (size.phone) {
+        await picture(page, shot("restarting-list"));
+        await page
+          .getByTestId("bot")
+          .and(page.getByRole("button", { name: /^Otto\b/ }))
+          .click();
+      }
+      const strip = page.getByTestId("status-strip");
+      await expect(strip.locator("strong")).toHaveText("Engine restarting…");
+      await expect(strip).toHaveAttribute("data-tone", "busy");
+      // The client tries again every second by itself: nothing to press.
+      await expect(strip.getByRole("button")).toHaveCount(0);
+      await expect(page.getByText(/Can't reach|Reconnecting in/)).toHaveCount(0);
+      await picture(page, shot("restarting"));
+      await openUpdates(page);
+      await expect(card(page)).toHaveAttribute("aria-busy", "true");
+      await expect(card(page)).toContainText("Restarting the engine…");
+      await expect(card(page).locator(".engine-scene svg")).toBeVisible();
+      await picture(page.locator(".updates-section"), shot("restarting-updates"));
+    });
+
+    test("F-790: updated: the rail says so, and the button is gone", async ({ page }) => {
+      await open(page, "updated");
+      const notice = page.getByTestId("engine-updated");
+      await expect(notice).toHaveText("Engine updated to 0.1.0.");
+      await expect(button(page)).toHaveCount(0);
+      // The update's end is put away once shown: the notice keeps its words.
+      expect(await sent(page)).toEqual([{ type: "dismissEngineUpdate" }]);
+      await picture(page, shot("updated"));
+      await notice.getByRole("button", { name: "Dismiss" }).click();
+      await expect(notice).toHaveCount(0);
+    });
+
+    for (const [scene, title, line, buttons] of [
+      [
+        "installed",
+        "0.1.0 is installed. The engine starts on it the next time it restarts.",
+        null,
+        [],
+      ],
+      [
+        "current",
+        "The engine is on 0.0.9, the newest release.",
+        "A newer engine isn't out yet.",
+        [],
+      ],
+      [
+        "rolled-back",
+        "The new engine didn't start, so Devbox went back to 0.0.9.",
+        null,
+        ["Try again"],
+      ],
+      [
+        "no-feed",
+        "Couldn't update the engine.",
+        "Couldn't reach the update server.",
+        ["Try again"],
+      ],
+      [
+        "not-available",
+        "Couldn't update the engine.",
+        "This engine is too old to update from the app, so run clawtrate-engine update on Devbox once.",
+        [],
+      ],
+      [
+        "root",
+        "Couldn't update the engine.",
+        "The engine runs as an administrator account, so it can't update itself.",
+        [],
+      ],
+      [
+        "not-packaged",
+        "Couldn't update the engine.",
+        "This engine wasn't installed from a release, so update it the way it was installed.",
+        [],
+      ],
+    ] as const)
+      test(`F-790: ${scene}: says how it ended and what is left to do`, async ({ page }) => {
+        await open(page, scene);
+        await expect(button(page)).toHaveAccessibleName("Engine update");
+        const surface = await openPanel(page);
+        const row = surface.locator(".engine-update");
+        await expect(row.locator(".settings-card-title")).toHaveText(title);
+        // One grey sentence at most, the command inside it where running it helps.
+        await expect(row.locator("small")).toHaveText(line ? [line] : []);
+        await expect(row.getByRole("button")).toHaveText([...buttons]);
+        await expect(filled(surface)).toHaveText([...buttons]);
+        await picture(surface, shot(scene));
+        if (buttons.length === 0) return;
+        await row.getByRole("button", { name: "Try again" }).click();
+        // Otto is at work: Try again waits for him, as Update when it finishes does.
+        expect(await sent(page)).toEqual([{ type: "updateEngine" }]);
+        await waiting(page);
+      });
+  });
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+  for (const theme of ["dark", "light"] as const)
+    test.describe(`${size.name} ${theme}: the strip`, () => {
+      test.use(contextFor(size, theme));
+      const shot = (scene: string) => `engine-update/strip-${scene}-${size.name}-${theme}.png`;
+
+      test("#3744: nothing to press while the engine restarts on its update, and Retry now on an ordinary drop", async ({
+        page,
+      }) => {
+        await open(page, "restarting", theme);
+        if (size.phone)
+          await page
+            .getByTestId("bot")
+            .and(page.getByRole("button", { name: /^Otto\b/ }))
+            .click();
+        const strip = page.getByTestId("status-strip");
+        await expect(strip.locator("strong")).toHaveText("Engine restarting…");
+        await expect(strip).toHaveAttribute("data-tone", "busy");
+        await expect(strip).toHaveAttribute("data-scene", "");
+        await expect(strip.getByRole("button")).toHaveCount(0);
+        await picture(page, shot("restarting"));
+        await dropped(page);
+        await expect(strip.locator("strong")).toHaveText("Connecting to Devbox…");
+        await expect(strip).toHaveAttribute("data-tone", "busy");
+        await expect(strip.getByRole("button")).toHaveText(["Retry now"]);
+        await picture(page, shot("drop"));
+      });
+    });
+
+test("#3652: with app release notes in a short window the engine action and repair stay reachable", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 667, height: 320 });
+  await openFixture(
+    page,
+    `scene=main&engine=on&panel=closed&${OTTO_DISK}&updates=offered&track=nightly&engineupdate=ready`,
+  );
+  await showList(page);
+  const surface = await openPanel(page);
+  const download = surface.getByRole("button", { name: "Download" });
+  await expect(download).toBeVisible();
+  await surface.getByRole("button", { name: "Update engine" }).click();
+  const row = surface.locator(".engine-update");
+  await expect(row.locator(".engine-scene svg")).toBeVisible();
+  await expect(row.getByRole("status")).toBeInViewport({ ratio: 0.99 });
+  await expect(filled(surface)).toHaveText(["Download"]);
+  expect(await sent(page)).toEqual([{ type: "updateEngine" }]);
+});

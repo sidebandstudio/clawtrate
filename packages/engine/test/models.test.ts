@@ -211,6 +211,21 @@ describe("what a turn runs on", () => {
     expect(agent.started.map((each) => each.choice?.model)).toEqual(["bot-model", "task-model"]);
   });
 
+  it("#3828: a busy turn keeps its agent and the program's detail in the event and record", async () => {
+    const failure = { kind: "busy" as const, message: "Service unavailable" };
+    const e = engine(new ScriptedAgent({ turns: [[{ type: "end", outcome: "failed", failure }]] }));
+    const ended = await e.turn();
+    const busy = {
+      status: "failed",
+      failureKind: "busy",
+      failureMessage: "Codex is busy right now",
+      failureDetail: failure.message,
+      resetsAt: null,
+    };
+    expect(ended.payload).toMatchObject(busy);
+    expect(e.record.snapshot(e.taskId).turns[0]).toMatchObject(busy);
+  });
+
   it("tells a refused model in one plain sentence an app can act on", async () => {
     const refused: ScriptStep[] = [
       { type: "end", outcome: "failed", failure: { kind: "model_refused" } },
@@ -272,6 +287,7 @@ describe("what the record says a session ran on", () => {
       agentSessionId: "s-1",
       subscription: "codex",
       inFolder: true,
+      begun: true,
       ...ran,
     });
     // One that cleaning would change is not kept at all.
@@ -282,6 +298,7 @@ describe("what the record says a session ran on", () => {
       agentSessionId: "s-2",
       subscription: "codex",
       inFolder: true,
+      begun: true,
       tier: "default",
     });
   });
@@ -294,6 +311,7 @@ describe("what the record says a session ran on", () => {
       agentSessionId: "s-1",
       subscription: "codex",
       inFolder: true,
+      begun: true,
     });
   });
 });

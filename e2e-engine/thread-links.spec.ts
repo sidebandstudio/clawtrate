@@ -16,7 +16,7 @@ const sentChips = (page: Page) => page.getByTestId("transcript").locator(".threa
 async function openBot(page: Page, bot: string): Promise<void> {
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .getByRole("button", { name: new RegExp(`^${bot}(,|$)`) })
     .click();
 }
 
@@ -74,11 +74,11 @@ test('"@" on the engine lists a task, and the message sent with it links that th
 test("a sent message's chips say what became of their threads once its task opens again", async ({
   page,
 }) => {
-  const botId = await seedBot(URL, "Thyme");
+  const botId = await seedBot(URL, "Caraway");
   const archived = await seedTask(URL, botId, "Pond notes");
   const deleted = await seedTask(URL, botId, "Shed list");
   await seedTask(URL, botId, "Plan");
-  await openTask(page, "Thyme", "Plan");
+  await openTask(page, "Caraway", "Plan");
   await chip(page, "Pond notes");
   await send(page, "First");
   // The composer clears once the message is sent: the next chip is chosen after that.
@@ -90,8 +90,8 @@ test("a sent message's chips say what became of their threads once its task open
   await seedArchive(URL, archived);
   await seedDelete(URL, deleted);
   // Away and back: the messages as the engine serves them now.
-  await tasksOf(page, "Thyme").getByTestId("main-task").click();
-  await tasksOf(page, "Thyme").getByTestId("task").filter({ hasText: "Plan" }).click();
+  await tasksOf(page, "Caraway").getByTestId("main-task").click();
+  await tasksOf(page, "Caraway").getByTestId("task").filter({ hasText: "Plan" }).click();
   const pond = sentChips(page).filter({ hasText: "Pond notes" });
   await expect(pond).toHaveAttribute("data-state", "archived");
   await expect(pond.locator(".thread-link-state")).toHaveText(THREAD_STATE_WORDS.archived);
@@ -138,13 +138,13 @@ test("a refusal of the whole list is the send's error, and marks no chip", async
 test('"Start as new task" with an archived chip makes no task, and the chip says why', async ({
   page,
 }) => {
-  const botId = await seedBot(URL, "Sage");
+  const botId = await seedBot(URL, "Saffron");
   await seedTask(URL, botId, "Plan");
   const bed = await seedTask(URL, botId, "Herb notes");
-  await openTask(page, "Sage", "Plan");
+  await openTask(page, "Saffron", "Plan");
   await chip(page, "Herb notes");
   await seedArchive(URL, bed);
-  const rows = tasksOf(page, "Sage").getByTestId("task");
+  const rows = tasksOf(page, "Saffron").getByTestId("task");
   await expect(rows).toHaveCount(1);
   await field(page).fill("Start fresh");
   await page.keyboard.press("ControlOrMeta+Shift+Enter");

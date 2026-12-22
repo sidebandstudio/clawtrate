@@ -1,0 +1,3 @@
+- dialog "Engine update":
+  - group "Engine update":
+    - status: Updating the engine on Devbox… Downloading and checking the new version.

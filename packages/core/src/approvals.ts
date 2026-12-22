@@ -7,6 +7,7 @@ import { digestKey, digestOf, enforce } from "./bounds.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
 import {
   findRun,
+  withRecords,
   isOpenStep,
   isTerminal,
   type Run,
@@ -14,7 +15,9 @@ import {
   type Step,
   type TaskActivity,
 } from "./runs.ts";
-import { APPROVAL, MAX_SENT_DECISIONS, MAX_SETTLING_RECORDS } from "./state-bounds.ts";
+export { withRecords } from "./runs.ts";
+import { APPROVAL, MAX_SENT_DECISIONS } from "./state-bounds.ts";
+import type { AllowedAction } from "./types.ts";
 
 export type ApprovalKind = "exec" | "plugin" | "system-agent";
 export type ApprovalDecision = "allow-once" | "allow-always" | "deny";
@@ -54,6 +57,8 @@ export type PluginApprovalDetail = {
   title: string | null;
   description: string | null;
   detail: string | null;
+  /** The engine kept only the first part of the detail: the call's text is longer. */
+  detailCut?: true;
   severity: string | null;
   pluginId: string | null;
   toolName: string | null;
@@ -73,16 +78,134 @@ export type ApprovalResolver = {
   id: string | null;
 };
 
+/**
+ * An email a bot asks to send, exactly as it would go, and what became of it, as the engine
+ * recorded both (`send_gmail`). "Sent" is the engine's word only once Gmail confirmed it.
+ */
+export type ApprovalMail = {
+  from: string;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  body: string;
+  /** Names this exact email: Send carries it, and the engine sends nothing else. */
+  digest: string;
+  state:
+    | "waiting"
+    | "sending"
+    | "sent"
+    | "not-sent"
+    | "unconfirmed"
+    | "voided"
+    | "declined"
+    | "refused";
+  sentAt?: number;
+};
+
 /** What an engine approval asks to do, as the engine recorded it from the agent's call. */
 export type ApprovalAction = {
   computer?: "consent" | "accessibility" | "recording";
+  mail?: ApprovalMail;
+  installClawtrate?: true;
+  macAccess?: "checking" | "granted";
+  reinstallFor?: string;
   kind: "command" | "file_change" | "tool" | "access";
   command?: string;
   paths?: string[];
   tool?: string;
   /** Why the agent says it asks, in its own words: one grey line under the call. */
   reason?: string;
+  /** It can be answered with "Always allow": the engine keeps this one exact action for the bot. */
+  exact?: true;
 };
+
+/** A tool by its own name, as a person reads it: "WebFetch", "mail's send", "mail". */
+export function toolWords(tool: string): string {
+  if (!tool.startsWith("mcp__")) return tool;
+  const rest = tool.slice("mcp__".length);
+  const at = rest.indexOf("__");
+  if (at === -1) return rest;
+  return `${rest.slice(0, at)}'s ${rest.slice(at + 2).replaceAll("_", " ")}`;
+}
+
+/** The action as the bot's list keeps it once it is allowed for good, or null when it can't be. */
+export function allowedActionOf(action: ApprovalAction | undefined): AllowedAction | null {
+  if (action?.exact !== true || action.tool?.startsWith("mcp__")) return null;
+  const [path] = action.paths ?? [];
+  if (action.kind === "command" && action.command)
+    return { kind: "command", command: action.command };
+  if (action.kind === "file_change" && action.paths?.length === 1 && path)
+    return { kind: "file_change", path };
+  if (action.kind === "tool" && action.tool) return { kind: "tool", tool: action.tool };
+  return null;
+}
+
+/**
+ * A character that would not show, or would change how the text around it reads: a control, format
+ * or ignorable character, a direction mark or override among them, a line or paragraph separator,
+ * or the blank braille pattern. A line break and a tab are not among them, nor are the signs
+ * Arabic, Syriac and Kaithi put around a number, which are format characters that show.
+ */
+const HIDDEN =
+  "(?![\\n\\t\\u0600-\\u0605\\u06dd\\u070f\\u0890\\u0891\\u08e2\\u{110bd}\\u{110cd}])" +
+  "[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}\\p{Default_Ignorable_Code_Point}\\u2800]";
+/** The flags of England, Scotland and Wales: a black flag, then its place in tag characters. */
+const FLAG =
+  "\\u{1f3f4}\\u{e0067}\\u{e0062}(?:\\u{e0065}\\u{e006e}\\u{e0067}|" +
+  "\\u{e0073}\\u{e0063}\\u{e0074}|\\u{e0077}\\u{e006c}\\u{e0073})\\u{e007f}";
+/** An emoji, in its color form or a skin tone, joined to the emoji after it. */
+const JOINED_EMOJI =
+  "\\p{Extended_Pictographic}(?:\\ufe0f|\\p{Emoji_Modifier})?\\u200d(?=\\p{Extended_Pictographic})";
+/**
+ * A character and the selector that picks its form: text or emoji for one that has both, and a
+ * written form in Mongolian, Han, Myanmar, Phags-pa and Manichaean.
+ */
+const SELECTED =
+  "\\p{Emoji}[\\ufe0e\\ufe0f]|\\p{Script=Mongolian}[\\u180b-\\u180d\\u180f]|" +
+  "\\p{Script=Han}[\\ufe00-\\ufe02\\u{e0100}-\\u{e01ef}]|" +
+  "[\\p{Script=Myanmar}\\p{Script=Phags_Pa}\\p{Script=Manichaean}]\\ufe00";
+/** The scripts whose letters take a different form joined to, or kept apart from, the next. */
+const JOINING_SCRIPTS = [
+  ...["Arabic", "Syriac", "Mandaic", "Nko", "Mongolian", "Phags_Pa", "Adlam", "Hanifi_Rohingya"],
+  ...["Devanagari", "Bengali", "Gurmukhi", "Gujarati", "Oriya", "Tamil", "Telugu", "Kannada"],
+  ...["Malayalam", "Sinhala", "Khmer", "Myanmar", "Balinese", "Javanese", "Chakma"],
+];
+/** A letter of one of those scripts, or a mark on it, and one joiner. */
+const JOINED_LETTER = `(?=[\\p{L}\\p{M}])[${JOINING_SCRIPTS.map(
+  (script) => `\\p{Script_Extensions=${script}}`,
+).join("")}][\\u200c\\u200d]`;
+
+/**
+ * What stays as it is, in the first group, or else one hidden character: a Windows line end, one of
+ * the flags, and a selector or a joiner right after a character that takes it stay.
+ */
+const SHOWN_OR_HIDDEN = new RegExp(
+  `(\\r\\n|${FLAG}|(?!${HIDDEN})(?:${JOINED_EMOJI}|${SELECTED}|${JOINED_LETTER}))|${HIDDEN}`,
+  "gu",
+);
+
+/**
+ * Text from a bot exactly as it will be sent, with each character that would not show written as
+ * its code in its place, such as "[U+202E]": nothing in it hides, or reorders, the rest.
+ */
+export function shownExactly(text: string): string {
+  return text.replace(SHOWN_OR_HIDDEN, (found, shown?: string) => shown ?? codeOf(found));
+}
+
+/** The code `shownExactly` writes for the first character in `text` that would not show; none. */
+export function firstUnseen(text: string): string | undefined {
+  for (const [found, shown] of text.matchAll(SHOWN_OR_HIDDEN)) {
+    if (shown === undefined) return codeOf(found);
+  }
+  return undefined;
+}
+
+const codeOf = (char: string): string =>
+  `[U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`;
+
+/** The last part of a path: "notes.md". */
+export const fileName = (path: string): string => path.split(/[\\/]/u).pop() || path;
 
 /**
  * An engine approval in plain words, and the call itself under them: the command, the files one a
@@ -101,14 +224,16 @@ export function approvalHeadline(
         paths.length === 0
           ? "Change files"
           : paths.length === 1
-            ? "Change a file"
+            ? `Change ${fileName(paths[0]!)}`
             : `Change ${paths.length} files`;
       return { words, call: paths.length === 0 ? prompt : paths.join("\n") };
     }
     case "tool":
-      return { words: action.tool ? `Use ${action.tool}` : "Use a tool", call: prompt };
+      return { words: action.tool ? `Use ${toolWords(action.tool)}` : "Use a tool", call: prompt };
     case "access":
-      return { words: "Get more access", call: prompt };
+      return action.mail
+        ? { words: "Send an email", call: prompt }
+        : { words: "Get more access", call: prompt };
   }
 }
 
@@ -176,6 +301,8 @@ export type ApprovalCard = {
   plugin: PluginApprovalDetail | null;
   /** On the engine, what the approval asks to do, when its agent's call showed it. */
   action?: ApprovalAction;
+  /** On the engine, only a connection that holds `owner` may allow it; any other may only decline. */
+  ownerOnly?: true;
   systemAgent: SystemAgentApprovalDetail | null;
   /** The approval's `scope` (message send, payment, external post, standing grant), as sent. */
   scope: unknown;
@@ -257,17 +384,8 @@ export type SettlingRecord = { via: string; record: unknown };
 /** A request this client sent to settle a request: its method and its parameters, as sent. */
 export type SentRequest = { method: string; params: unknown };
 
-/** Add records to those kept: a newer record from the same source replaces the older one. */
-export function withRecords(kept: SettlingRecord[], added: SettlingRecord[]): SettlingRecord[] {
-  if (added.length === 0) return kept;
-  let out = kept;
-  for (const each of added) out = [...out.filter((one) => one.via !== each.via), each];
-  return out.slice(-MAX_SETTLING_RECORDS);
-}
-
 export type ApprovalAccess = "unavailable" | "loading" | "ready" | "partial" | "error";
 export type ApprovalSourceAccess = "unavailable" | "loading" | "ready" | "error";
-export const APPROVAL_KINDS: readonly ApprovalKind[] = ["exec", "plugin", "system-agent"];
 
 const DECISIONS: readonly ApprovalDecision[] = ["allow-once", "allow-always", "deny"];
 
@@ -441,122 +559,6 @@ export function parsePluginApproval(value: unknown): ApprovalCard | null {
   });
 }
 
-/**
- * A system-agent request: an `openclaw.approval.requested` event or an
- * `openclaw.approval.list` item, `{approvalKind?, id, request{title,
- * description, command, proposalHash, allowedDecisions, agentId, sessionKey,
- * runId}, createdAtMs, expiresAtMs}` (OpenClaw 2026.10.6 `buildRequestedApprovalEvent`
- * and `listVisiblePendingApprovalRequests`). It is not an `ApprovalSnapshot`.
- */
-export function parseSystemAgentApproval(value: unknown): ApprovalCard | null {
-  const record = asRecord(value);
-  const id = str(record?.id);
-  const request = asRecord(record?.request);
-  if (!record || !id || !request) return null;
-  if (record.approvalKind !== undefined && record.approvalKind !== "system-agent") return null;
-  return withDecisionDigest({
-    ...blank(id, "system-agent", value),
-    sessionKey: str(request.sessionKey),
-    agentId: str(request.agentId),
-    runId: str(request.runId),
-    createdAt: num(record.createdAtMs),
-    expiresAt: num(record.expiresAtMs),
-    allowedDecisions: decisions("system-agent", request.allowedDecisions),
-    systemAgent: {
-      title: str(request.title),
-      description: str(request.description),
-      command: str(request.command),
-      proposalHash: str(request.proposalHash),
-    },
-  });
-}
-
-function resolverOf(value: unknown): ApprovalResolver | null {
-  const record = asRecord(value);
-  const kind = record?.kind;
-  if (kind !== "device" && kind !== "channel" && kind !== "runtime" && kind !== "system")
-    return null;
-  return { kind, id: str(record?.id) };
-}
-
-/**
- * An `ApprovalSnapshot` as `approval.get` and `approval.resolve` return it.
- * A pending snapshot may name `sourceSessionKey`; a terminal one names
- * `source{agentId, sessionKey}` and a typed `resolver{kind, id}`. A snapshot
- * names no run or tool call, so it never links to a step on its own.
- */
-export function parseApprovalSnapshot(value: unknown): ApprovalCard | null {
-  const record = asRecord(value);
-  const id = str(record?.id);
-  const presentation = asRecord(record?.presentation);
-  const kind = presentation?.kind;
-  if (
-    !record ||
-    !id ||
-    !presentation ||
-    (kind !== "exec" && kind !== "plugin" && kind !== "system-agent")
-  ) {
-    return null;
-  }
-  const source = asRecord(record.source);
-  const card: ApprovalCard = {
-    ...blank(id, kind, value),
-    sessionKey: str(source?.sessionKey) ?? str(record.sourceSessionKey),
-    agentId: str(source?.agentId) ?? str(presentation.agentId),
-    createdAt: num(record.createdAtMs),
-    expiresAt: num(record.expiresAtMs),
-    allowedDecisions: decisions(kind, presentation.allowedDecisions),
-    scope: presentation.scope ?? null,
-  };
-  if (kind === "exec") {
-    card.exec = {
-      // The generic snapshot's presentation names it `commandText`; the interactive request names it `command`.
-      command: str(presentation.commandText),
-      commandArgv: null,
-      cwd: null,
-      host: str(presentation.host),
-      nodeId: str(presentation.nodeId),
-      security: null,
-      ask: null,
-      resolvedPath: null,
-      warningText: str(presentation.warningText),
-      commandAnalysis: null,
-      runsOn: str(presentation.nodeId) ? "node" : "gateway",
-      systemRunPlan: null,
-    };
-  } else if (kind === "plugin") {
-    card.plugin = {
-      title: str(presentation.title),
-      description: str(presentation.description),
-      detail: str(presentation.detail),
-      severity: str(presentation.severity),
-      pluginId: str(presentation.pluginId),
-      toolName: str(presentation.toolName),
-    };
-  } else {
-    card.systemAgent = {
-      title: str(presentation.title),
-      description: str(presentation.description),
-      command: null,
-      proposalHash: str(presentation.proposalHash),
-    };
-  }
-  const status = record.status;
-  if (
-    status === "allowed" ||
-    status === "denied" ||
-    status === "expired" ||
-    status === "cancelled"
-  ) {
-    card.status = status;
-    card.decision = decision(record.decision);
-    card.reason = str(record.reason);
-    card.resolvedAt = num(record.resolvedAtMs);
-    card.resolver = resolverOf(record.resolver);
-  }
-  return withDecisionDigest(card);
-}
-
 /** The outcome an `*.approval.resolved` event or a resolve call reports. */
 export type ApprovalResolution = {
   id: string;
@@ -579,91 +581,6 @@ export type ApprovalResolution = {
   records: SettlingRecord[];
 };
 
-/**
- * `exec.approval.resolved`, `plugin.approval.resolved` and
- * `openclaw.approval.resolved`: `{id, decision, resolvedBy, ts, request}`.
- * A system-agent event may add `terminalStatus` (`cancelled` or `expired`),
- * which is authoritative although its projected decision is deny, and a
- * later application result adds `applicationStatus`. None of them is an
- * `ApprovalSnapshot`.
- */
-export function parseApprovalResolved(
-  value: unknown,
-  kind: ApprovalKind,
-): ApprovalResolution | null {
-  const record = asRecord(value);
-  const id = str(record?.id);
-  const chosen = decision(record?.decision);
-  if (!record || !id || !chosen) return null;
-  const request = asRecord(record.request);
-  const terminal = kind === "system-agent" ? record.terminalStatus : undefined;
-  // Exec and plugin publications project a cancellation or expiry as `deny`
-  // (`publishAppliedApprovalResolution` in OpenClaw 2026.10.6): their deny
-  // says the approval is settled, not that anyone denied it.
-  const lossy = kind !== "system-agent" && chosen === "deny";
-  const status: ApprovalResolution["status"] =
-    terminal === "cancelled"
-      ? "cancelled"
-      : terminal === "expired"
-        ? "expired"
-        : lossy
-          ? "closed"
-          : chosen === "deny"
-            ? "denied"
-            : "allowed";
-  return {
-    id,
-    status,
-    decision: status === "allowed" || status === "denied" ? chosen : null,
-    reason:
-      str(record.reason) ??
-      (status === "expired" ? "timeout" : lossy ? "settled-cause-unknown" : null),
-    resolvedAt: num(record.ts),
-    resolvedBy: str(record.resolvedBy),
-    resolver: null,
-    applicationStatus: kind === "system-agent" ? str(record.applicationStatus) : null,
-    authoritative: true,
-    lossy,
-    sessionKey: str(request?.sessionKey),
-    runId: str(request?.runId),
-    records: [{ via: `${EVENT_OF[kind]}`, record: value }],
-  };
-}
-
-const EVENT_OF: Record<ApprovalKind, string> = {
-  exec: "exec.approval.resolved",
-  plugin: "plugin.approval.resolved",
-  "system-agent": "openclaw.approval.resolved",
-};
-
-/**
- * The outcome a terminal `ApprovalSnapshot` reports, as `approval.resolve`
- * returns it. `record` is what the gateway sent, kept as the evidence: the
- * reply or read-back named by `via`.
- */
-export function resolutionFromSnapshot(
-  value: unknown,
-  record?: SettlingRecord,
-): ApprovalResolution | null {
-  const card = parseApprovalSnapshot(value);
-  if (!card || card.status === "pending") return null;
-  return {
-    id: card.id,
-    status: card.status,
-    decision: card.decision,
-    reason: card.reason,
-    resolvedAt: card.resolvedAt,
-    resolvedBy: null,
-    resolver: card.resolver,
-    applicationStatus: null,
-    authoritative: true,
-    lossy: false,
-    sessionKey: card.sessionKey,
-    runId: null,
-    records: record ? [record] : [],
-  };
-}
-
 /** How much a report establishes: this client's inference, the gateway's lossy word, or its exact outcome. */
 function rank(resolution: Pick<ApprovalResolution, "authoritative" | "lossy">): number {
   return !resolution.authoritative ? 0 : resolution.lossy ? 1 : 2;
@@ -671,25 +588,6 @@ function rank(resolution: Pick<ApprovalResolution, "authoritative" | "lossy">): 
 
 function cardRank(card: ApprovalCard): number {
   return card.status === "pending" ? -1 : card.inferred ? 0 : card.outcomeUnknown ? 1 : 2;
-}
-
-/** Fold a later report about the same approval into what is known: an application result adds to the outcome. */
-export function mergeResolution(
-  known: ApprovalResolution | undefined,
-  next: ApprovalResolution,
-): ApprovalResolution {
-  const records = withRecords(known?.records ?? [], next.records);
-  if (!known || rank(next) > rank(known)) return { ...next, records };
-  if (rank(next) < rank(known)) return { ...known, records };
-  return {
-    ...known,
-    records,
-    applicationStatus: next.applicationStatus ?? known.applicationStatus,
-    resolver: known.resolver ?? next.resolver,
-    resolvedBy: known.resolvedBy ?? next.resolvedBy,
-    sessionKey: known.sessionKey ?? next.sessionKey,
-    runId: known.runId ?? next.runId,
-  };
 }
 
 // Reducers ---------------------------------------------------------------------------
@@ -864,56 +762,6 @@ export type ApprovalAttempts = Pick<
   | "submittingDecision"
 >;
 
-/** Nothing on its way and nothing unknown. */
-export const NO_ATTEMPTS: ApprovalAttempts = {
-  attempt: 0,
-  inFlight: [],
-  unknownAt: null,
-  unknownDeny: false,
-  readingAt: null,
-  decisionError: null,
-  stillOpen: false,
-  submitting: false,
-  submittingDecision: null,
-};
-
-/** A card's attempt state. */
-export function attemptsOf(card: ApprovalAttempts): ApprovalAttempts {
-  return {
-    attempt: card.attempt,
-    inFlight: card.inFlight,
-    unknownAt: card.unknownAt,
-    unknownDeny: card.unknownDeny,
-    readingAt: card.readingAt,
-    decisionError: card.decisionError,
-    stillOpen: card.stillOpen,
-    submitting: card.submitting,
-    submittingDecision: card.submittingDecision,
-  };
-}
-
-/** Whether a card already shows exactly this attempt state. */
-export function sameAttempts(card: ApprovalAttempts, attempts: ApprovalAttempts): boolean {
-  return (
-    card.attempt === attempts.attempt &&
-    card.inFlight === attempts.inFlight &&
-    card.unknownAt === attempts.unknownAt &&
-    card.unknownDeny === attempts.unknownDeny &&
-    card.readingAt === attempts.readingAt &&
-    card.decisionError === attempts.decisionError &&
-    card.stillOpen === attempts.stillOpen &&
-    card.submitting === attempts.submitting &&
-    card.submittingDecision === attempts.submittingDecision
-  );
-}
-
-/** Nothing outstanding: no decision on its way, no unknown outcome, no read-back on its way. */
-export function attemptsSettled(attempts: ApprovalAttempts): boolean {
-  return (
-    attempts.inFlight.length === 0 && attempts.unknownAt === null && attempts.readingAt === null
-  );
-}
-
 /**
  * Why a decision may not be sent now, or null when it may. At most one
  * decision is on its way, except that a Deny may follow an allow still on its
@@ -1049,26 +897,6 @@ export function readbackStillPending<T extends ApprovalAttempts & { status?: App
   };
 }
 
-/**
- * A task showing the approval opened again, or the approval was admitted
- * anew, at attempt number `attempt`, while something was outstanding: a
- * decision on its way or an unknown outcome. Until a read-back sent after
- * this answers, the outcome is unknown; nothing read before it, and no list
- * loaded while opening, clears it. A Deny on its way, or unknown, still
- * holds the Deny guard.
- */
-export function reopenAttempts<T extends ApprovalAttempts>(card: T, attempt: number): T {
-  if (attemptsSettled(card)) return card;
-  return {
-    ...card,
-    attempt,
-    decisionError: "unknown",
-    unknownAt: attempt,
-    unknownDeny: card.unknownDeny || card.inFlight.some((each) => each.decision === "deny"),
-    stillOpen: false,
-  };
-}
-
 // The same, on a task's card, as the fixture and the tests apply them.
 
 /** A decision is sent: it takes the next attempt number. */
@@ -1144,70 +972,6 @@ export function readbackPending(
       read.cleared ? { ...read.card, error: null } : read.card,
     ),
   };
-}
-
-function inferredResolution(
-  id: string,
-  status: "expired" | "closed",
-  reason: string,
-): ApprovalResolution {
-  return {
-    id,
-    status,
-    decision: null,
-    reason,
-    resolvedAt: null,
-    resolvedBy: null,
-    resolver: null,
-    applicationStatus: null,
-    authoritative: false,
-    lossy: false,
-    sessionKey: null,
-    runId: null,
-    records: [],
-  };
-}
-
-/**
- * Pending approvals past their `expiresAt` expire. The gateway does not run
- * them. This is an inference: the gateway's own outcome, if it differs, wins.
- */
-export function expireApprovals(activity: TaskActivity, now: number): TaskActivity {
-  let next = activity;
-  for (const approval of activity.approvals) {
-    if (approval.status === "pending" && approval.expiresAt !== null && approval.expiresAt <= now) {
-      next = applyApprovalResolved(next, {
-        ...inferredResolution(approval.id, "expired", "timeout"),
-        resolvedAt: approval.expiresAt,
-      });
-    }
-  }
-  return next;
-}
-
-/** After a reload: pending approvals the gateway no longer lists were settled while this client was away. */
-export function settleUnlistedApprovals(
-  activity: TaskActivity,
-  kinds: readonly ApprovalKind[],
-  listed: Set<string>,
-  /** Ids pending when the list was asked for; one that arrived since is never settled by it. */
-  pendingBefore?: ReadonlySet<string>,
-): TaskActivity {
-  let next = activity;
-  for (const approval of activity.approvals) {
-    if (
-      approval.status === "pending" &&
-      kinds.includes(approval.kind) &&
-      !listed.has(approval.id) &&
-      (pendingBefore === undefined || pendingBefore.has(approval.id))
-    ) {
-      next = applyApprovalResolved(
-        next,
-        inferredResolution(approval.id, "closed", "no-longer-listed"),
-      );
-    }
-  }
-  return next;
 }
 
 /**

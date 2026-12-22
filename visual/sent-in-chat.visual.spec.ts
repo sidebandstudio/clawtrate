@@ -3,7 +3,8 @@
 // and phone width, and one light: the group above the tab's others; its rows
 // with a picture, a document and files that can't be opened; the reader opened
 // from it. Then its behaviour. The scene is apps/desktop/src/fixture/bot-kinds.ts
-// and bot-files.ts, all of it made up.
+// and bot-files.ts, all of it made up. A file not handed over is only a gateway's,
+// so the rows that show one open on one (`gateway=on`).
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
@@ -11,11 +12,19 @@ const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
 const TASK = "agent:otto:disk-space";
 
-const open = (page: Page, theme: "dark" | "light" = "dark") =>
-  openFixture(page, `scene=artifact-kinds&${OTTO_DISK}&panel=open&tab=files&files=loaded`, theme);
+const open = (page: Page, theme: "dark" | "light" = "dark", gateway = false) =>
+  openFixture(
+    page,
+    `${gateway ? "gateway=on&" : ""}scene=artifact-kinds&${OTTO_DISK}&panel=open&tab=files&files=loaded`,
+    theme,
+  );
 const group = (page: Page) => page.getByTestId("sent-in-chat");
+// By its whole name: plan.json is listed after draft-plan.json, a later message of the same turn.
 const row = (page: Page, name: string) =>
-  group(page).locator(".file-row").filter({ hasText: name }).first();
+  group(page)
+    .locator(".file-row")
+    .filter({ has: page.getByText(name, { exact: true }) })
+    .first();
 const reader = (page: Page) => page.getByTestId("artifact-reader");
 
 /** Nothing hovered or focused, the pane drawn. */
@@ -51,7 +60,7 @@ for (const size of [WIDE, PHONE]) {
     test("F-635: the group's rows with a picture, a document and files that can't be opened match their baseline", async ({
       page,
     }) => {
-      await open(page);
+      await open(page, "dark", true);
       await row(page, "gps-track.bin").scrollIntoViewIfNeeded();
       await expect(row(page, "gps-track.bin")).toContainText(
         "The gateway didn't hand this file over, so it can't be saved.",
@@ -179,6 +188,11 @@ test.describe("sent in chat behaviour", () => {
     // It still opens.
     await old.click();
     await expect(reader(page).getByRole("heading", { name: "old-survey.md" })).toBeVisible();
+    // It isn't in the conversation loaded here: Show in chat says so.
+    await reader(page).getByRole("button", { name: "Show in chat" }).click();
+    await expect(page.getByTestId("chat-link-announcer")).toHaveText(
+      "This file isn't in the chat: it is not loaded here, or not kept.",
+    );
     await reader(page).getByRole("button", { name: "Back to this task's files" }).click();
     // Another gateway: the list read on the first is never shown under it.
     await page.evaluate(() => {

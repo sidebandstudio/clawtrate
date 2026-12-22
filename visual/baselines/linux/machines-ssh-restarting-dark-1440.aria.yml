@@ -1,0 +1,31 @@
+- banner:
+  - text: Clawtrate
+  - button "Updating engine…"
+- status: Updating engine…
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Computers"
+    - button "Your iPhone"
+    - button "General"
+    - button "Appearance"
+    - button "Updates"
+    - button "Advanced"
+    - paragraph: Clawtrate 0.1.0
+  - status
+  - button "homelab, engine restarting."
+  - button "Settings"
+- separator "Sidebar width"
+- region "homelab Your bots":
+  - button "Back to Computers"
+  - heading "homelab Your bots" [level=3]
+  - status: Engine restarting…
+  - button "Details"
+  - button "Remove Clawtrate from homelab…"
+  - status
+- status

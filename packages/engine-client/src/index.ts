@@ -3,6 +3,7 @@ export {
   type EngineClient,
   type EngineClientOptions,
   type PairedDevice,
+  type Took,
 } from "./client.ts";
 export {
   DEVICE_NAME_INVALID,
@@ -12,6 +13,7 @@ export {
 } from "./fold/connection.ts";
 export {
   PING_AFTER_MS,
+  RESTART_RETRY_MS,
   RESUME_MS,
   RETRY_FIRST_MS,
   RETRY_MAX_MS,
@@ -19,8 +21,11 @@ export {
   STALL_MS,
   type EngineClock,
 } from "./clock.ts";
+export { RESTART_WAIT_MS } from "./engine-update.ts";
 export { EngineRefusal, NOT_CONNECTED, type Committed } from "./requests.ts";
 export { createEngineSession, ANSWERED, type Kind } from "./session.ts";
+export { createStartRecovery, type StartRecovery } from "./start-recovery.ts";
+export { START_ELSEWHERE } from "./commands/imports.ts";
 export { NOT_AVAILABLE, NotAvailable, OutcomeUnknownError } from "./errors.ts";
 export { ACCOUNT_GONE, CHANGED_SINCE_READ } from "./commands/bots.ts";
 export { accountIdOf, AGENT_NAMES, DEFAULT_MODEL, defaultModelName } from "./fold/accounts.ts";
@@ -34,6 +39,8 @@ export {
   engineUrl,
   isEngineLink,
   isLoopback,
+  isNewerLink,
+  NEWER_LINK,
   parseEngineLink,
   PIN_PATTERN,
   savedEngineUrl,

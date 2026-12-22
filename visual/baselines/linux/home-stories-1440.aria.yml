@@ -1,0 +1,13 @@
+- region "What would you hand off?":
+  - heading "What would you hand off?" [level=2]
+  - paragraph: See what a leasing manager, a baker and a freelance photographer get back.
+  - img "Pip checks apartment plans, Otto photographs two guava rolls and Kit writes to a potential photography client."
+  - heading "Real estate" [level=3]
+  - paragraph: Three apartment tours, back to back. Pip drafts the CRM notes and follow-ups.
+  - button "Review the CRM notes"
+  - heading "Bakery marketing" [level=3]
+  - paragraph: Two hours until closing. Otto writes a post to sell the last six boxes of guava rolls.
+  - button "See the Instagram post"
+  - heading "Outreach on X" [level=3]
+  - paragraph: Kit spots a chef looking for a photographer in your saved posts and drafts a reply.
+  - button "Read the reply"

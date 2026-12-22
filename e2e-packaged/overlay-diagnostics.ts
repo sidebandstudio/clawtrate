@@ -20,7 +20,9 @@ export const TEARDOWN_EXIT = "app-exit-at-teardown.json";
  * still runs; "unavailable" if the runner's record of it could not be read.
  */
 export type AppExit =
-  { code: number | null; signal: string | null } | "not reported" | "unavailable";
+  | { code: number | null; signal: string | null }
+  | "not reported"
+  | "unavailable";
 
 /** One step of the check: the overlay it waits for, since when, whether the badge call returned, and its reads. */
 export type OverlayStep = {

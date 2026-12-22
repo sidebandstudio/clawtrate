@@ -12,21 +12,35 @@
   - status
 - button "Close work panel"
 - dialog "Work":
-  - button "Bot settings" [pressed]
+  - button "Back"
+  - heading "Settings" [level=2]
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:
     - button "Otto. Rename": Otto
   - button "Change Otto's label, home server operations": home server operations
-  - tablist "Work":
-    - tab "Library"
-    - tab "Instructions"
-    - tab "Details"
   - region "Bot settings":
-    - heading "About" [level=3]
-    - button "Instructions How it works, 4 lines · Personality, 1 line"
+    - region "Instructions":
+      - heading "Instructions" [level=3]
+      - term: What it's for
+      - definition:
+        - 'button "What it''s for: Looks after the home server and tells me when something needs me. Change"': Looks after the home server and tells me when something needs me.
+      - button "How it works"
+      - button "Personality"
+    - region "Memory":
+      - button "Memory"
+      - button "Knowledge"
+    - region "Routines":
+      - button "Routines"
     - heading "More" [level=3]
-    - button "Memory"
+    - text: Messages from other bots Any of your other bots can message Otto.
+    - combobox "Messages from other bots":
+      - option "Every bot" [selected]
+      - option "Every bot except…"
+      - option "No bot"
+    - heading "Skills" [level=3]
+    - paragraph: No skills yet.
+    - button "Add skill"
     - heading "Manage" [level=3]
     - button "Duplicate…"
     - button "Export…"

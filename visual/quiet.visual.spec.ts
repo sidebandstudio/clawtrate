@@ -1,8 +1,7 @@
 // The conversation with "Show commands" and "Show thinking" off, the default
-// (docs/design/conversation.md, 7.11): what the bot says, one status line while it
-// works, and one run line after it that opens to its actions in plain words. The
-// switches in Settings → General bring back the cards and the commands, and the
-// bot's thinking.
+// (docs/design/conversation.md, 7.11): what the bot says and one status line while it
+// works, with no run line after it (#3888). The switches in Settings → Advanced bring
+// back the cards, the commands and the run line, and the bot's thinking.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import {
@@ -11,7 +10,6 @@ import {
   openFixture,
   OTTO_DISK,
   paintedFinal,
-  picture,
   settingsPage,
   SIZES,
 } from "./fixture.ts";
@@ -20,10 +18,13 @@ const open = (page: Page, scene: string, extra = "") =>
   openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed${extra}`);
 
 const transcript = (page: Page) => page.getByTestId("transcript");
-/** Action cards drawn at level 0: not inside a run line. */
+/** Action cards drawn at level 0: not inside a run line's fold. */
 const looseCards = (page: Page) =>
   transcript(page).locator("details.card.action:not(.run-line details)");
 const runLine = (page: Page) => transcript(page).getByTestId("run-line").last();
+const runLines = (page: Page) => transcript(page).getByTestId("run-line");
+/** "1 failed", or any other count of failed actions. */
+const FAILED_COUNT = /\b\d+ failed\b/;
 
 /** Change the live run of Otto's task, as the host's next snapshot would. */
 async function changeRun(page: Page, change: string, runId = "run-live") {
@@ -49,23 +50,21 @@ async function changeRun(page: Page, change: string, runId = "run-live") {
 test.describe("the default conversation (7.11)", () => {
   test.use(contextFor(SIZES[0]!));
 
-  test("F-528 F-551: a run's actions leave the conversation for its run line, failures included, except what waits for the person, which stays in view", async ({
+  test("F-528 F-551 #3888: a run's actions leave the conversation, failures included, with no run line, except what waits for the person, which stays in view", async ({
     page,
   }) => {
     await open(page, "actions-mixed");
-    await expect(runLine(page)).toContainText("8 actions");
+    await expect(runLines(page)).toHaveCount(0);
     // The commands with a wait stay, as one fold, its failed command with them.
     const kept = looseCards(page);
     await expect(kept).toHaveCount(1);
     await expect(kept).toBeVisible();
     await expect(kept).toContainText("1 failed: couldn't run a command");
-    await expect(kept).toContainText("Waiting for approval");
-    // The rest are only in the closed run line, the unavailable memory search included.
-    const listed = runLine(page).locator(".run-actions details.card.action");
-    await expect(listed).toHaveCount(2);
-    await expect(listed.nth(0)).toContainText('couldn\'t search memory for "loft insulation"');
-    await expect(listed.nth(1)).toContainText("Image generation");
-    for (const card of await listed.all()) await expect(card).toBeHidden();
+    await expect(kept).toContainText("Waiting for you");
+    // The rest are not drawn, the unavailable memory search included.
+    await expect(transcript(page).locator("details.card.action")).toHaveCount(1);
+    await expect(transcript(page)).not.toContainText("loft insulation");
+    await expect(transcript(page)).not.toContainText("Image generation");
     await expect(transcript(page).getByText("Starting the sketches.")).toBeVisible();
     await expect(transcript(page).getByText("Now the backup folder.")).toBeVisible();
     await expect(transcript(page).getByTestId("actions-not-kept")).toHaveCount(0);
@@ -137,24 +136,15 @@ test.describe("the default conversation (7.11)", () => {
     ).toHaveCount(0);
   });
 
-  test("F-530: the run line opens to its actions in plain words: no command line, no program, no Raw", async ({
+  test("F-530 #3888: a run of every kind of action ends with no run line and none of its actions, no command line and no program", async ({
     page,
   }) => {
     await open(page, "actions-kinds");
-    const line = runLine(page);
-    await line.locator(":scope > summary").click();
-    const list = line.locator(".run-actions");
-    await expect(list.locator("details.card.action")).toHaveCount(23);
-    await expect(list).toContainText("Ran a command");
-    await expect(list).toContainText('Searched the web for "cold climate heat pump"');
-    await expect(list.locator(".mono")).toHaveCount(0);
-    await expect(list.locator(".action-exit")).toHaveCount(0);
-    const command = list.locator("details.card.action", { hasText: "Ran a command" }).first();
-    await command.locator(":scope > summary").click();
-    await expect(command.getByRole("tab", { name: "Raw" })).toHaveCount(0);
-    await expect(command.locator(".step-body")).not.toContainText("Command");
-    // The record stays under the list.
-    await expect(line.locator(".run-record")).toContainText("run-1");
+    await expect(runLines(page)).toHaveCount(0);
+    await expect(transcript(page).locator("details.card.action")).toHaveCount(0);
+    await expect(transcript(page).locator(".run-record")).toHaveCount(0);
+    await expect(transcript(page).locator(".mono")).toHaveCount(0);
+    await expect(transcript(page)).not.toContainText("cold climate heat pump");
   });
 
   test("F-551: a focused action waiting for the person that is then refused leaves focus on the transcript while the run works", async ({
@@ -188,7 +178,11 @@ test.describe("the default conversation (7.11)", () => {
       const card = transcript(page).locator("details.card.action", {
         hasText: "Message on a conversation",
       });
-      if (!extra) await runLine(page).locator(":scope > summary").click();
+      // Without commands shown the card isn't drawn at all (#3888).
+      if (!extra) {
+        await expect(card).toHaveCount(0);
+        continue;
+      }
       await expect(card.locator(":scope > summary")).toHaveAccessibleName(
         "Message on a conversation, sent",
       );
@@ -196,14 +190,14 @@ test.describe("the default conversation (7.11)", () => {
     }
   });
 
-  test("F-531: Settings → General's Show commands switch, off by default, brings the cards and commands back at once and is kept", async ({
+  test("F-531 #3888: Settings → Advanced's Show commands switch, off by default, brings the cards and commands back at once and is kept", async ({
     page,
   }) => {
     await open(page, "actions-short");
     await expect(looseCards(page)).toHaveCount(0);
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
-    await settings.getByRole("button", { name: "General", exact: true }).click();
+    await settings.getByRole("button", { name: "Advanced", exact: true }).click();
     const toggle = settings.getByRole("switch", { name: "Show commands" });
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     await toggle.click();
@@ -220,7 +214,7 @@ test.describe("the default conversation (7.11)", () => {
     await page.reload();
     await expect(looseCards(page)).toHaveCount(2);
     await page.keyboard.press("ControlOrMeta+,");
-    await settings.getByRole("button", { name: "General", exact: true }).click();
+    await settings.getByRole("button", { name: "Advanced", exact: true }).click();
     await settings.getByRole("switch", { name: "Show commands" }).click();
     await page.keyboard.press("Escape");
     await expect(looseCards(page)).toHaveCount(0);
@@ -239,17 +233,20 @@ test.describe("the default conversation (7.11)", () => {
     await expect(page.getByText("I'll check its size before suggesting anything.")).toHaveCount(0);
   });
 
-  test("F-551: a failed action is never in the conversation with commands hidden: the run line counts it and opens to it", async ({
+  test("F-551 #3888: a failed action is never in the conversation with commands hidden, and nothing counts it; with commands shown it is in place and the run line counts no failed action", async ({
     page,
   }) => {
     await open(page, "actions-failed");
     await expect(transcript(page).getByText("Last week's log is missing.")).toBeVisible();
     await expect(looseCards(page)).toHaveCount(0);
-    await expect(runLine(page).locator(":scope > summary")).toContainText("2 failed");
-    await runLine(page).locator(":scope > summary").click();
-    await expect(
-      runLine(page).locator('.run-actions details.card.action[data-status="failed"]'),
-    ).toHaveCount(2);
+    await expect(runLines(page)).toHaveCount(0);
+    await expect(transcript(page)).not.toContainText(FAILED_COUNT);
+    await open(page, "actions-failed", "&commands=show");
+    await expect(runLine(page).locator(":scope > summary")).toHaveAccessibleName(
+      /^Worked( for [^·]+)? · \d+ actions?( · \d+ (unavailable|stopped))*$/,
+    );
+    await expect(runLine(page)).not.toContainText(FAILED_COUNT);
+    await expect(looseCards(page).and(page.locator('[data-status="failed"]'))).toHaveCount(2);
   });
 
   test("F-551: while the run works and after it ends, a failed action stays out of the conversation; with commands shown it is in place", async ({
@@ -282,32 +279,29 @@ test.describe("the default conversation (7.11)", () => {
         `return { ...run, state: "completed", endedAt: Date.now(), textComplete: true };`,
       );
       await expect(transcript(page).getByText("One step failed.")).toBeVisible();
-      await expect(runLine(page).locator(":scope > summary")).toContainText("1 failed");
+      // A run line only with commands shown, and never a failed count (#3888).
+      await expect(runLines(page)).toHaveCount(shown ? 1 : 0);
+      await expect(transcript(page)).not.toContainText(FAILED_COUNT);
       await expect(loose).toHaveCount(shown ? 1 : 0);
-      if (!shown) {
-        await runLine(page).locator(":scope > summary").click();
-        await expect(
-          runLine(page).locator('details.card.action[data-call="call_l3"]'),
-        ).toBeVisible();
-      }
+      await expect(card).toHaveCount(shown ? 1 : 0);
     }
   });
 
-  test("F-551 F-531: Settings → General holds Show commands and Show thinking, both off; Show thinking brings the thinking back at once, is kept, and leaves the commands hidden", async ({
+  test("F-551 F-531 #3888: Settings → Advanced holds Show commands and Show thinking, both off; Show thinking brings the thinking back at once, is kept, and leaves the commands hidden", async ({
     page,
   }) => {
     // The fixture keeps the gateway's own bot shown; here every switch is at its default.
-    await open(page, "actions-repeat", "&gatewaybot=off");
+    await open(page, "actions-repeat", "&gateway=on&gatewaybot=off");
     await expect(transcript(page).locator("details.thought")).toHaveCount(0);
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
-    await settings.getByRole("button", { name: "General", exact: true }).click();
+    await settings.getByRole("button", { name: "Advanced", exact: true }).click();
     const commands = settings.getByRole("switch", { name: "Show commands" });
     const thinking = settings.getByRole("switch", { name: "Show thinking" });
     await expect(commands).toHaveAttribute("aria-checked", "false");
     await expect(thinking).toHaveAttribute("aria-checked", "false");
     await expect(thinking).toHaveAccessibleDescription(/Thought lines/);
-    // General's switches, in this order: the two that show more of a run.
+    // Advanced's switches, in this order: the two that show more of a run.
     expect(
       await settings
         .getByRole("switch")
@@ -365,39 +359,14 @@ for (const size of SIZES) {
   test.describe(`the default conversation at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test(`F-528 F-530: a run's line, opened, in plain words, at ${size.name}`, async ({ page }) => {
-      await open(page, "actions-mixed");
-      await runLine(page).locator(":scope > summary").click();
-      await paintedFinal(page);
-      await expect(page).toHaveScreenshot(`quiet-run-line-open-${size.name}.png`);
-    });
-
-    test(`F-529: what the bot is thinking, under the status line, at ${size.name}`, async ({
-      page,
-    }) => {
-      await open(page, "run-reasoning", "&thinking=show");
-      await expect(page.getByTestId("status-thought")).toBeVisible();
-      await paintedFinal(page);
-      await expect(page).toHaveScreenshot(`quiet-thinking-${size.name}.png`);
-    });
-
-    test(`F-551: the default view, the bot's words and its run line with no thinking, at ${size.name}`, async ({
+    test(`F-551 #3888: the default view, the bot's words with no run line and no thinking, at ${size.name}`, async ({
       page,
     }) => {
       await open(page, "actions-failed");
-      await expect(runLine(page)).toBeVisible();
+      await expect(transcript(page).getByText("Last week's log is missing.")).toBeVisible();
+      await expect(runLines(page)).toHaveCount(0);
       await paintedFinal(page);
       await expect(page).toHaveScreenshot(`quiet-default-${size.name}.png`);
-    });
-
-    test(`F-551: Settings → General, at ${size.name}`, async ({ page }) => {
-      await open(page, "actions-failed", "&gatewaybot=off");
-      await page.keyboard.press("ControlOrMeta+,");
-      const settings = settingsPage(page);
-      await settings.getByRole("button", { name: "General", exact: true }).click();
-      await expect(settings.getByRole("switch", { name: "Show thinking" })).toBeVisible();
-      await paintedFinal(page);
-      await picture(page, `quiet-advanced-${size.name}.png`);
     });
   });
 }

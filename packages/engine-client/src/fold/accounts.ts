@@ -19,22 +19,14 @@ import {
   type ShellModel,
   type ShellSubscription,
 } from "@clawtrate/engine/wire";
-import { shownBots } from "./shell.ts";
+import { DEFAULT_MODEL, shownBots } from "./shell.ts";
+export { DEFAULT_MODEL } from "./shell.ts";
 
-/** The agents' names, as a person reads them. */
-export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
-  codex: "Codex",
-  claude: "Claude Code",
-  opencode: "OpenCode",
-  kiro: "Kiro",
-  copilot: "GitHub Copilot",
-};
+import { AGENT_NAMES } from "./agent-names.ts";
+export { AGENT_NAMES } from "./agent-names.ts";
 
-/** The model an account offers first: no model named, so the agent runs its own default. */
-export const DEFAULT_MODEL = "default";
-
-/** What that model is called: "Claude Code's default". */
-export const defaultModelName = (agent: BotAgent): string => `${AGENT_NAMES[agent]}'s default`;
+/** What that model is called: "Claude Code picks". */
+export const defaultModelName = (agent: BotAgent): string => `${AGENT_NAMES[agent]} picks`;
 
 /** A subscription's account id: `<agent>:<subscription id>`, the shape every account id has. */
 export const accountIdOf = (subscription: Pick<ShellSubscription, "agent" | "id">): string =>
@@ -135,6 +127,12 @@ function accountOf(
           ...(subscription.state === "not-signed-in" && subscription.signedOutBecause
             ? { ownSignedOutBecause: subscription.signedOutBecause }
             : {}),
+          ...(subscription.neverSignedIn ? { neverSignedIn: true as const } : {}),
+          ...(subscription.signingIn ? { ownSigningIn: true as const } : {}),
+          ...(subscription.lastSignIn == null ? {} : { ownLastSignIn: subscription.lastSignIn }),
+          ...(subscription.lastSignInId == null
+            ? {}
+            : { ownLastSignInId: subscription.lastSignInId }),
         }
       : {}),
     subscription: subscription.id,
@@ -199,8 +197,22 @@ function listModels(agent: BotAgent, listed: readonly ShellModel[]): CatalogMode
   ];
 }
 
+/**
+ * The levels the bot's model offers now, as the engine reads them for Undo of its effort (`modelOf`
+ * in its `bots/run-settings.ts`): none for a model its list doesn't have. Undefined where the
+ * engine doesn't look at its agent.
+ */
+function levelsOf(bot: ShellBot, shell: Shell): string[] | undefined {
+  const looked = shell.agents?.some((each) => each.agent === bot.agent) === true;
+  const models =
+    subscriptionModels(bot, shell.subscriptions) ?? (looked ? agentModels(bot.agent, shell) : null);
+  if (models === null) return undefined;
+  return models.find((each) => each.id === (bot.model ?? DEFAULT_MODEL))?.levels ?? [];
+}
+
 /** A bot's binding: the account of its subscription, and its model or the agent's default. */
-function bindingOf(bot: ShellBot, accounts: readonly GatewayAccount[]): BotBinding {
+function bindingOf(bot: ShellBot, accounts: readonly GatewayAccount[], shell: Shell): BotBinding {
+  const levels = levelsOf(bot, shell);
   const account = accountIdOf({ agent: bot.agent, id: bot.subscription });
   const model = bot.model ?? DEFAULT_MODEL;
   return {
@@ -214,6 +226,7 @@ function bindingOf(bot: ShellBot, accounts: readonly GatewayAccount[]): BotBindi
     suffixLost: false,
     accountMissing: !accounts.some((each) => each.id === account),
     effort: bot.effort,
+    ...(levels === undefined ? {} : { levels }),
     fast: bot.fast,
     order: null,
     evidence: unreadEvidence,
@@ -239,6 +252,7 @@ export function foldAccounts(
   shell: Shell,
   read: ReadStamp,
   now: number,
+  previous?: readonly ShellSubscription[] | null,
 ): ClawtrateState {
   const held = state.accounts;
   const computer = state.connection.computer ?? "this computer";
@@ -252,7 +266,7 @@ export function foldAccounts(
   const models = agents.flatMap((agent) => agentModels(agent, shell));
   const bindings = keepBindings(
     held.bindings,
-    shownBots(shell).map((bot) => bindingOf(bot, accounts)),
+    shownBots(shell).map((bot) => bindingOf(bot, accounts, shell)),
   );
   const next: AccountsState = {
     ...held,
@@ -268,7 +282,21 @@ export function foldAccounts(
   };
   const shown = (each: AccountsState) =>
     JSON.stringify([each.status, each.readOn, each.labels, each.accounts, each.models]);
+  // Named catalogs stay in the shell. Refresh readers even when only one of those changed
+  // and the provider's shared catalog is identical.
+  const ownModelsChanged =
+    previous &&
+    shell.subscriptions.some((row, index) => {
+      const old = previous[index];
+      return (
+        !row.isDefault &&
+        (old?.id !== row.id ||
+          old.modelsAt !== row.modelsAt ||
+          old.modelsListed !== row.modelsListed)
+      );
+    });
   if (
+    !ownModelsChanged &&
     held.modelsStatus === next.modelsStatus &&
     held.bindings === bindings &&
     shown(held) === shown(next)

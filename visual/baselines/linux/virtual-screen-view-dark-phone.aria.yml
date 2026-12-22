@@ -1,0 +1,5 @@
+- dialog "Garden":
+  - banner:
+    - button "Back"
+    - text: Garden View only
+  - img "Desktop of Garden"

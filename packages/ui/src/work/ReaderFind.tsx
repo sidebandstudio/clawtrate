@@ -22,6 +22,7 @@ import {
   bringIntoView,
   findCount,
   findMatches,
+  marksOf,
   isFindKey,
   PART_SHOWN,
   useWrapLines,
@@ -291,8 +292,11 @@ function ReaderFindBar({
     const registry = highlights();
     const match = found.ranges[current];
     if (registry && HighlightClass) {
-      registry.set(MARKS, new HighlightClass(...found.ranges));
-      if (match) registry.set(CURRENT_MARK, new HighlightClass(match));
+      registry.set(
+        MARKS,
+        new HighlightClass(...found.ranges.flatMap((each) => marksOf(found, each))),
+      );
+      if (match) registry.set(CURRENT_MARK, new HighlightClass(...marksOf(found, match)));
       else registry.delete(CURRENT_MARK);
     }
     if (!match) return;

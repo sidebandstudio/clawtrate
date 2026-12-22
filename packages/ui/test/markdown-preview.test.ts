@@ -255,6 +255,14 @@ describe("#1632: emphasis nested past the bound", () => {
     }
   });
 
+  it("reads a line under a table's header that ends in a long run of spaces once, not once for each split", () => {
+    const text = `a | b\n--${" ".repeat(60_000)}x|`;
+    const start = performance.now();
+    expect(nestingOf(text)).toBe(0);
+    // Read once, it takes a millisecond; once for each way to split the spaces, many seconds.
+    expect(performance.now() - start).toBeLessThan(1_000);
+  });
+
   it("a code span the parser may end elsewhere hides no emphasis", () => {
     const deep = "/*a".repeat(40) + "a*/".repeat(40);
     for (const text of [

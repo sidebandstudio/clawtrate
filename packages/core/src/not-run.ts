@@ -7,10 +7,9 @@
 
 import { sha256Hex, utf8Bytes } from "./bytes.ts";
 import { cleanLine } from "./gateway-names.ts";
-import { asRecord, isPersonsOwn, rowSaysFailed, settingUpRun, stillSettingUp } from "./mapping.ts";
-import type { OutgoingAttachment } from "./attachments.ts";
-import type { OutgoingMessage, Run } from "./runs.ts";
-import { attachmentsCut, MAX_ID_CHARS, wordsCut } from "./state-bounds.ts";
+import { isPersonsOwn, rowSaysFailed, settingUpRun, stillSettingUp } from "./mapping.ts";
+import type { Run } from "./runs.ts";
+import { attachmentsCut, wordsCut } from "./state-bounds.ts";
 import type { Transcript, TranscriptItem } from "./types.ts";
 
 /** The longest the gateway's own words are shown, in characters. */
@@ -412,29 +411,6 @@ export function notRunRetryKey(task: string, runId: string): string {
   return `retry_${sha256Hex(utf8Bytes(JSON.stringify([task, runId]))).slice(0, 30)}`;
 }
 
-/** A run of a message sent again for one the gateway couldn't run (`notRunRetryKey`). */
-export function isNotRunRetry(runId: string): boolean {
-  return /^retry_[0-9a-f]{30}$/.test(runId);
-}
-
-/**
- * A message this device sent that the gateway couldn't run for a passing fault of its own: it is
- * sent again once, by itself, under the key every device's Try again uses, so the gateway runs it
- * once however many devices or presses send it. Never a message that was itself sent again, nor
- * one whose run the person asked to stop: Stop wins over the fault.
- */
-export function resendsByItself(run: Run): boolean {
-  return (
-    run.origin === "local" &&
-    run.stopRequestedAt === null &&
-    !isNotRunRetry(run.id) &&
-    !isNotRunRetry(run.messageId ?? "") &&
-    !run.retryGatewayChanged &&
-    neverRan(run) &&
-    notRunCause(run.error?.message)?.kind === "passing-fault"
-  );
-}
-
 /** The retry still has a run or a keyed message in the transcript. */
 export function notRunRetryRecorded(transcript: Transcript, id: string): boolean {
   return (
@@ -445,102 +421,16 @@ export function notRunRetryRecorded(transcript: Transcript, id: string): boolean
   );
 }
 
-export const MAX_NOT_RUN_FILE_MESSAGES = 8;
-/** Decoded bytes, across tasks on the same gateway. */
-export const MAX_NOT_RUN_FILE_BYTES = 32 * 1024 * 1024;
-/** Runs known to have had files, remembered without them after their copy goes. */
-export const MAX_NOT_RUN_FILE_EVIDENCE = 256;
-
-type RetryFiles = {
-  task: string;
-  gatewayId: string;
-  bot: string | null;
-  runId: string;
-  message: OutgoingMessage;
-  files: OutgoingAttachment[];
-  bytes: number;
-  retriedAs?: string;
-};
-
-/** Files and original text for a send preparing to run or known to have failed before running. */
-type FilesOf = { task: string; bot: string | null; runId: string; retriedAs?: string };
-
-export class NotRunFiles {
-  private readonly entries = new Map<string, RetryFiles>();
-  private bytes = 0;
-  /** That a run's message had files, kept past its copy: words alone never go again for it. */
-  private readonly hadFiles = new Map<string, FilesOf>();
-
-  private key(task: string, runId: string): string {
-    return JSON.stringify([task, runId]);
-  }
-
-  get(task: string, runId: string): RetryFiles | undefined {
-    return this.entries.get(this.key(task, runId));
-  }
-
-  /** Whether the run's message is known to have had files, held now or not. */
-  knownToHaveFiles(task: string, runId: string): boolean {
-    return this.hadFiles.has(this.key(task, runId));
-  }
-
-  /** Remember that the run's message had files; the oldest such fact goes past the bound. */
-  noteFiles(entry: FilesOf): void {
-    const key = this.key(entry.task, entry.runId);
-    this.hadFiles.delete(key);
-    this.hadFiles.set(key, { task: entry.task, bot: entry.bot, runId: entry.runId });
-    for (const oldest of this.hadFiles.keys()) {
-      if (this.hadFiles.size <= MAX_NOT_RUN_FILE_EVIDENCE) break;
-      this.hadFiles.delete(oldest);
-    }
-  }
-
-  hold(entry: RetryFiles): RetryFiles[] {
-    this.noteFiles(entry);
-    this.drop(entry.task, entry.runId);
-    this.entries.set(this.key(entry.task, entry.runId), entry);
-    this.bytes += entry.bytes;
-    const evicted: RetryFiles[] = [];
-    for (const oldest of this.entries.values()) {
-      if (this.entries.size <= MAX_NOT_RUN_FILE_MESSAGES && this.bytes <= MAX_NOT_RUN_FILE_BYTES)
-        break;
-      this.drop(oldest.task, oldest.runId);
-      evicted.push(oldest);
-    }
-    return evicted;
-  }
-
-  drop(task: string, runId: string): void {
-    const key = this.key(task, runId);
-    const entry = this.entries.get(key);
-    if (!entry) return;
-    this.entries.delete(key);
-    this.bytes -= entry.bytes;
-  }
-
-  /** Let go of the copies `matches` names, still knowing their messages had files. */
-  releaseWhere(matches: (entry: FilesOf) => boolean): void {
-    for (const entry of this.entries.values())
-      if (matches(entry)) this.drop(entry.task, entry.runId);
-  }
-
-  /** Let go of the copies, and what is known of their files, that `matches` names. */
-  dropWhere(matches: (entry: FilesOf) => boolean): void {
-    for (const entry of this.entries.values())
-      if (matches(entry)) this.drop(entry.task, entry.runId);
-    for (const [key, entry] of this.hadFiles) if (matches(entry)) this.hadFiles.delete(key);
-  }
-
-  clear(): void {
-    this.entries.clear();
-    this.hadFiles.clear();
-    this.bytes = 0;
-  }
-}
-
 /** `on`: a new change ("Turn it back on") read back as on; never an undo of the card's own write. */
 export type ComputerUseChange =
-  "off" | "already-off" | "restored" | "on" | "changed" | "refused" | "unconfirmed" | "not-sent";
+  | "off"
+  | "already-off"
+  | "restored"
+  | "on"
+  | "changed"
+  | "refused"
+  | "unconfirmed"
+  | "not-sent";
 
 export type ComputerUseUndo = {
   taskKey: string;
@@ -548,35 +438,3 @@ export type ComputerUseUndo = {
   previous: true | null;
   expiresAt: number;
 };
-
-export const COMPUTER_USE_UNDO_MS = 7 * 24 * 60 * 60 * 1000;
-
-/** Authored revisions are opaque tokens. Never keep another part of the patch answer. */
-export function computerUseHash(response: unknown): string | null {
-  const hash = asRecord(response)?.hash;
-  return typeof hash === "string" && hash.length > 0 && hash.length <= MAX_ID_CHARS ? hash : null;
-}
-
-/** Read only the setting this card can write. Null means its config key was absent. */
-export function readComputerUse(response: unknown) {
-  const answer = asRecord(response);
-  const hash = computerUseHash(answer);
-  const config = asRecord(answer?.config);
-  const codex = asRecord(asRecord(asRecord(config?.plugins)?.entries)?.codex);
-  const options = asRecord(asRecord(codex?.config)?.computerUse);
-  const value = options?.enabled;
-  if (
-    !answer ||
-    !config ||
-    answer.valid === false ||
-    !hash ||
-    (value !== undefined && typeof value !== "boolean")
-  )
-    return null;
-  const saved = answer.configRevisionHash;
-  return {
-    hash,
-    value: value ?? null,
-    applied: typeof saved === "string" && answer.appliedConfigHash === saved,
-  };
-}

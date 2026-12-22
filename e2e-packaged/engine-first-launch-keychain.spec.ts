@@ -21,6 +21,7 @@ import {
   closeSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -44,11 +45,10 @@ import {
   type EngineSocket,
 } from "../packages/engine-client/src/index.ts";
 import { FORBIDDEN_PORTS } from "../e2e/ports.ts";
-import { ON_ENGINE } from "../apps/desktop/src/engine/mode.ts";
+import { backgroundEngineHome, ON_ENGINE } from "../apps/desktop/src/engine/mode.ts";
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
-import { gatedSpawn } from "../tools/dev-gateway/src/env.ts";
-import { processIdentity } from "../tools/dev-gateway/src/state-guard.ts";
+import { gatedSpawn, processIdentity } from "../e2e/processes.ts";
 import { debuggingPort } from "./desktop-driver.ts";
 import {
   CHECKOUT,
@@ -393,7 +393,11 @@ function sealedRecords(userData: string): Map<string, Buffer> {
   return records;
 }
 
-/** Another computer's engine in this process: a bot whose agent says `reply` to each message. */
+/**
+ * Another computer's engine in this process: a bot whose agent says `reply` to each message. The
+ * app reaches it at this computer's own address, so it runs in the folder the app looks in, with
+ * the control socket `serve` opens there.
+ */
 async function pairedComputer(home: string, secret: string, reply: string) {
   const engine = await startEngine({
     home,
@@ -405,6 +409,7 @@ async function pairedComputer(home: string, secret: string, reply: string) {
       ]),
     ),
     env: {},
+    control: { platform: process.platform },
     computer: { host: "keychain-check-studio", os: "macOS 26.1", arch: "arm64" },
   });
   expect(FORBIDDEN_PORTS.includes(engine.port), "the paired computer's port").toBe(false);
@@ -586,13 +591,13 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
   const question = `Remote question ${mark}`;
   const reply = `Remote reply ${mark}`;
   const remoteBot = `Studio ${mark}`;
-  const parent = join(run, "keychain-reopen");
-  mkdirSync(parent);
+  // Short, as a control socket's path has a limit.
+  const parent = mkdtempSync("/private/tmp/ck-");
   const written = writeSandbox({ instance: INSTANCE, parent });
   // The one absolute data folder of the whole sequence.
   const profile = { userData: realpathSync.native(written.appData), sandbox: written.file };
   const secret = ownerSecret();
-  const studioHome = join(parent, "studio-home");
+  const studioHome = backgroundEngineHome("sandbox", profile.userData, homedir);
   let studio: Awaited<ReturnType<typeof pairedComputer>> | undefined;
   let key = "";
   let problems: string[] = [];
@@ -638,7 +643,7 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
         stamp: { gatewayId: here.gatewayId, target: here.target },
       });
       await expect(
-        view.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${control}\\b`) }),
+        view.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${control}(,|$)`) }),
         "A1: the local control is listed",
       ).toBeVisible({ timeout: MS.connected });
       // The setup link goes to the window alone: a failure says so without its words.
@@ -654,7 +659,7 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
       expect(answer.kind, "A1: the setup code pairs").toBe("connected");
       const bot = view
         .getByTestId("bot-list")
-        .getByRole("button", { name: new RegExp(`^${remoteBot}\\b`) });
+        .getByRole("button", { name: new RegExp(`^${remoteBot}(,|$)`) });
       await expect(bot, "A1: the paired computer's bot is listed").toBeVisible({
         timeout: MS.connected,
       });
@@ -666,7 +671,7 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
         label: null,
       }));
       // Open where a person opens it, so the window keeps it as the chat it shows: that exact task.
-      if ((await bot.getAttribute("aria-expanded")) !== "true") await bot.click();
+      if ((await bot.getAttribute("aria-current")) !== "true") await bot.click();
       const row = view.locator(`[data-testid="task"][data-key="${key}"]`);
       await expect(row, "A1: the new chat's row").toBeVisible({ timeout: MS.connected });
       await row.click();
@@ -739,18 +744,33 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
           message: `${label}: the kept exchange, once each`,
         })
         .toEqual([1, 1]);
-      await expect(
-        view.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${control}\\b`) }),
-        `${label}: nothing of This Mac in the paired computer's view`,
-      ).toHaveCount(0);
-      // At once it says the paired computer's view syncs, long before a long wait's line: on that
-      // computer's own button in the rail's foot, or beside the chat's title in one pane.
       const { connection } = (await shownState(view)).state;
       const computer = connection.computer ?? "";
+      const here = connection.otherComputer?.here ?? "";
       expect(computer, `${label}: named by the paired computer`).toBe(
         connection.otherComputer?.name,
       );
-      expect(computer, `${label}: not This Mac's name`).not.toBe(connection.otherComputer?.here);
+      expect(computer, `${label}: not This Mac's name`).not.toBe(here);
+      // The sidebar lists every computer's bots, each once, under its own computer's name: the
+      // paired one's offline, This Mac's not. The chat open is the paired computer's.
+      for (const [bot, words] of [
+        [remoteBot, `${computer}, offline`],
+        [control, here],
+      ] as const) {
+        const row = view.getByTestId("bot-list").getByTestId("bot").filter({ hasText: bot });
+        await expect(row, `${label}: one row for the bot on ${words}`).toHaveCount(1);
+        await expect(row, `${label}: that bot is listed under ${words}`).toHaveAttribute(
+          "aria-label",
+          new RegExp(`^${bot}(, .+)?, ${escaped(words)}$`),
+          { timeout: MS.connected },
+        );
+      }
+      await expect(
+        view.getByRole("region", { name: "Conversation" }).locator(".title-pill"),
+        `${label}: the chat open is the paired computer's`,
+      ).toHaveAttribute("aria-label", new RegExp(`^${remoteBot}, ${escaped(computer)}, `));
+      // In one pane the chat title says it is syncing. In the wide rail the computer's button
+      // says it is connecting and gives the time of the last sync.
       const onePane = await view.evaluate(
         (below) => (document.querySelector(".app")?.clientWidth ?? 0) < below,
         ONE_PANE_BELOW,
@@ -766,11 +786,17 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
         );
       } else {
         const foot = view.getByRole("button", {
-          name: new RegExp(`^${escaped(computer)}, syncing\\. Last synced `),
+          name: new RegExp(
+            `^${escaped(computer)}, connecting to ${escaped(computer)}\\. Last synced `,
+          ),
         });
-        await expect(foot, `${label}: Syncing… on the paired computer's button`).toContainText(
-          "Syncing…",
+        await expect(foot, `${label}: connecting, on the paired computer's button`).toContainText(
+          `Connecting to ${computer}…`,
           { timeout: MS.visible },
+        );
+        await expect(foot, `${label}: when it last synced`).toHaveAttribute(
+          "title",
+          /^Last synced /,
         );
         await expect(foot.locator(".status-dot"), `${label}: busy`).toHaveAttribute(
           "data-status",
@@ -822,17 +848,18 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
         )
         .toEqual({ status: "connected", paired: false, kept: false });
       await expect(
-        view.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${control}\\b`) }),
+        view.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${control}(,|$)`) }),
         "B: the local control is listed",
       ).toBeVisible({ timeout: MS.connected });
       const body = await view.locator("body").innerText();
-      for (const plain of [question, reply, remoteBot])
+      for (const plain of [question, reply, remoteBot, "keychain-check-studio"])
         expect(body.includes(plain), "B: nothing of the paired computer is shown").toBe(false);
-      // Nothing kept to sync: no Syncing…, on a machine's button or beside a chat's title.
+      // With no saved view, the rail never gives a last sync time, whatever the connection stage.
+      // In one pane the chat title has no syncing label either.
       expect(body.includes("Syncing…"), "B: nothing says it syncs").toBe(false);
       await expect(
-        view.getByRole("button", { name: /, syncing\. Last synced / }),
-        "B: no machine's button says it syncs",
+        view.getByRole("button", { name: /\. Last synced / }),
+        "B: no computer's button gives a last sync time",
       ).toHaveCount(0);
       await expect(
         view.locator(".title-pill-sync"),
@@ -843,7 +870,7 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
         0,
       );
       await expect(
-        view.getByRole("button", { name: /^(Try now|Reconnect|Connect again)$/ }),
+        view.getByRole("button", { name: /^(Try now|Reconnect|Connect again|Retry .+)$/ }),
         "B: no prompt to reconnect a paired computer",
       ).toHaveCount(0);
     });

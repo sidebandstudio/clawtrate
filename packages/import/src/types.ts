@@ -81,10 +81,19 @@ export type OpenClawHomeCandidate = {
 };
 
 export type OpenClawPicture =
-  { kind: "file"; path: string } | { kind: "url"; url: string } | { kind: "data"; uri: string };
+  | { kind: "file"; path: string }
+  | { kind: "url"; url: string }
+  | { kind: "data"; uri: string };
 
 /** A workspace file: its path, size and SHA-256, never its contents. */
-export type OpenClawFile = { name: string; path: string; size: number; sha256: string };
+export type OpenClawFile = {
+  name: string;
+  path: string;
+  size: number;
+  sha256: string;
+  /** Hash of the copy the engine would keep, when a gateway guide was left out. */
+  copySha256?: string;
+};
 
 /** `profile`: a Hermes profile's own `skills/` folder. */
 export type OpenClawSkillSource = "workspace" | "project" | "agent" | "home" | "profile";

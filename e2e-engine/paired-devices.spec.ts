@@ -218,7 +218,7 @@ async function machinePage(page: Page, kind: "here" | "code") {
   await page.keyboard.press("ControlOrMeta+,");
   await expect(settings.first()).toBeVisible();
   await settings
-    .getByRole("button", { name: /^Machines/ })
+    .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
   await settings.locator(`[data-machine="${kind}"] .mh-open`).click();
@@ -552,7 +552,7 @@ test("F-157: a phone paired here that went away, its code sheet closed and the a
     expect(twinA.client.state.connection.status).toBe("connected");
 
     // On the other computer: this app is a device there, "This device", with no Remove.
-    const appDevice = computers.paired()!.device;
+    const appDevice = computers.devicesOn()!.self!;
     settings = await machinePage(page, "code");
     const there = pairedOn(settings);
     await expect(there.getByTestId("paired-device")).toHaveCount(2);

@@ -1,4 +1,4 @@
-// Clawtrate links from the operating system (docs/design/links.md). macOS sends
+// Clawtrate links from the operating system (`chat-link.ts`). macOS sends
 // them as `open-url`, also the one that launches the app; Windows starts the
 // app, or a second copy that hands over, with the command the scheme is
 // registered with, `"<app>" -- "%1"`. Each link is validated here, and only the
@@ -6,7 +6,13 @@
 // the raw link.
 
 import { CHAT_LINK_SCHEME, deliverChatLink, type ChatLinkDelivery } from "@clawtrate/core";
-import { engineLink, isEngineLink, parseEngineLink } from "@clawtrate/engine-client";
+import {
+  engineLink,
+  isEngineLink,
+  isNewerLink,
+  NEWER_LINK,
+  parseEngineLink,
+} from "@clawtrate/engine-client";
 
 /**
  * The link a launch was given, or null: what follows the first `--`, when it starts
@@ -49,13 +55,12 @@ export class LinkInbox {
   }
 
   receive(raw: string): void {
-    // Another computer's setup link goes to the window only as the host writes it again.
+    // Another computer's setup link goes to the window only as the host writes it again; of one
+    // for a newer Clawtrate, the start alone, which the same sheet says to update for.
     const pair = isEngineLink(raw) ? parseEngineLink(raw) : null;
+    const link = pair ? engineLink(pair.host, pair.code) : isNewerLink(raw) ? NEWER_LINK : null;
     const id = this.next++;
-    this.held =
-      pair === null
-        ? deliverChatLink(id, raw)
-        : { id, status: "pair", link: engineLink(pair.host, pair.code) };
+    this.held = link === null ? deliverChatLink(id, raw) : { id, status: "pair", link };
     this.arrived();
   }
 

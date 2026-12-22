@@ -36,7 +36,7 @@ const READ: BotExportRead = {
 
 describe("a bot file's words on the engine", () => {
   it("name no gateway there, and keep a gateway's own", () => {
-    const engine = { ...READ, defaultModel: "Codex's default" };
+    const engine = { ...READ, defaultModel: "Codex picks" };
     const words = [
       ...exportFacts(engine, [], null).flat(),
       exportFileLine("AGENTS.md", { state: "missing" }, true),
@@ -44,7 +44,7 @@ describe("a bot file's words on the engine", () => {
       LABEL_CUT,
     ];
     for (const line of words) expect(line).not.toMatch(/gateway/i);
-    expect(exportFacts(engine, [], null)).toContainEqual(["Model", "Codex's default"]);
+    expect(exportFacts(engine, [], null)).toContainEqual(["Model", "Codex picks"]);
     expect(exportFileLine("SOUL.md", { state: "missing" }, true)).toBe("Personality · none");
     expect(exportFileLine("AGENTS.md", { state: "missing" }, true)).toBe("How it works · none");
     expect(ENGINE_DROP_LIMIT).toBe("At most 5 MB. Reading it changes nothing here.");
@@ -84,7 +84,7 @@ describe("a bot file's words on the engine", () => {
       "Nor any account binding or sign-in store: the gateway chooses one of the provider's accounts for each run.",
     );
     expect(elsewhereLine("gateway")).toBe(
-      "Clawtrate is now connected to another machine, so this no longer applies. Nothing more was sent.",
+      "Clawtrate is now connected to another computer, so this no longer applies. Nothing more was sent.",
     );
     expect(elsewhereLine("connection")).toBe(
       "The connection changed since this opened, so it no longer applies. Nothing more was sent.",
@@ -105,25 +105,25 @@ describe("a bot file's words on the engine", () => {
     const unlisted: ImportModelCheck = {
       model: "unlisted",
       effort: "refused",
-      defaultModel: "Codex's default",
+      defaultModel: "Codex picks",
     };
     expect(settingsRow(file, unlisted, true).after).toBe(
-      "With its model left out, Wren uses Codex's default until you choose one, and its effort is left out with it.",
+      "With its model left out, Codex picks Wren's model until you choose one, and how hard it thinks is left out with it.",
     );
     expect(settingsRow(file, { ...unlisted, today: "GPT-5.5" }, true).after).toBe(
-      "With its model left out, Wren uses Codex's default (GPT-5.5 today) until you choose one, and its effort is left out with it.",
+      "With its model left out, Codex picks Wren's model (GPT-5.5 today) until you choose one, and how hard it thinks is left out with it.",
     );
-    expect(settingsRow(file, unlisted).after).toBe(
-      "With its model left out, Wren uses the gateway's default model, Codex's default, until you choose one, and its effort is left out with it.",
+    expect(settingsRow(file, { ...unlisted, defaultModel: "GPT-5.5" }).after).toBe(
+      "With its model left out, Wren uses the gateway's default model, GPT-5.5, until you choose one, and how hard it thinks is left out with it.",
     );
     const listed: ImportModelCheck = { model: "listed", effort: "refused", defaultModel: null };
     const effortLine = (engine: boolean) =>
       settingsRow({ ...file, model: "codex/gpt-a" }, listed, engine).lines.find((line) =>
-        line.what.startsWith("Effort"),
+        line.what.startsWith("How hard it thinks"),
       )?.word;
-    expect(effortLine(true)).toBe("codex/gpt-a doesn't offer that effort here, so it's left out.");
+    expect(effortLine(true)).toBe("codex/gpt-a doesn't offer that level here, so it's left out.");
     expect(effortLine(false)).toBe(
-      "This gateway does not list that effort for codex/gpt-a. Left out.",
+      "This gateway does not list that level for codex/gpt-a. Left out.",
     );
     expect(settingsRow(file, null, true).title).toBe("Settings · Reading the models…");
     expect(ENGINE_MODELS_READING).toBe("Reading the models…");

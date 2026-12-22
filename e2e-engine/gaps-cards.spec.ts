@@ -12,7 +12,13 @@ import { NOTE_OPEN } from "../packages/engine/src/situation.ts";
 import { briefTurnText } from "../packages/engine/src/turns/handoff.ts";
 import { answeredAs, answerRow } from "./answers.ts";
 import { briefWords } from "./brief-words.ts";
-import { CODER_LINK, MADE_JOB, startGapsEngine, type GapsEngine } from "./gaps-engine.ts";
+import {
+  CODER_LINK,
+  MADE_JOB,
+  SPRINKLER,
+  startGapsEngine,
+  type GapsEngine,
+} from "./gaps-engine.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { seedArchive, seedDelete, seedBot, seedCommand } from "./seed.ts";
 import { openMain as viewMain, openViewer, type Viewer } from "./viewer.ts";
@@ -30,7 +36,7 @@ const transcript = (page: Page) => page.getByTestId("transcript");
 const said = (page: Page, words: string) => transcript(page).getByText(words, { exact: true });
 const userRows = (page: Page) => transcript(page).locator('.msg[data-role="user"]');
 const botRow = (page: Page, bot: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${bot}\\b`) });
+  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${bot}(,|$)`) });
 
 /** The bot's main conversation, opened from its row. */
 async function openMain(page: Page, bot: string, url = own.url): Promise<void> {
@@ -131,31 +137,90 @@ test.describe("approvals", () => {
     }
   });
 
-  test("F-167: Always allow: the form, Allow and save, Always allowed, and the agent's own keep-it option is the answer in the record", async ({
+  test("#4365: words the bot says before it asks never take the card away: with thinking and commands off, an approval shows while it waits and once answered, and a started task's line stays, live and after a reload", async ({
+    page,
+  }) => {
+    await seedBot(own.url, "Lapwing");
+    await openMain(page, "Lapwing");
+    await send(page, "Say it first, then empty the barrel");
+    const approval = transcript(page).getByTestId("approval-card");
+    for (const live of [true, false]) {
+      if (!live) await openMain(page, "Lapwing");
+      await expect(approval).toHaveCount(1);
+      await expect(approval).toContainText("Empty the rain barrel?");
+      await expect(approval.getByRole("button", { name: "Allow", exact: true })).toBeVisible();
+    }
+    await approval.getByRole("button", { name: "Allow", exact: true }).click();
+
+    const reply = said(page, "The barrel is empty and noted.");
+    const started = transcript(page).getByTestId("started-task-card");
+    const top = async (locator: Locator) => (await locator.boundingBox())!.y;
+    for (const live of [true, false]) {
+      if (!live) await openMain(page, "Lapwing");
+      await expect(reply).toHaveCount(1);
+      await expect(approval).toHaveCount(1);
+      await expect(approval.locator(".tag")).toHaveText("Allowed once");
+      await expect(started).toHaveCount(1);
+      await expect(started.locator(".started-title")).toHaveText("note the barrel");
+      // In the order they came, above the answer.
+      expect(await top(approval)).toBeLessThan(await top(started));
+      expect(await top(started)).toBeLessThan(await top(reply));
+    }
+  });
+
+  test("#3705: Always allow: the card asks in words, the bot then runs that exact command without asking, and Remove in Rules brings the card back", async ({
     page,
   }) => {
     const botId = await seedBot(own.url, "Curlew");
     const { viewer, key } = await watching(botId);
+    const allowedOf = () => viewer.state().bots.find((bot) => bot.id === botId)?.allowed;
     try {
       await openMain(page, "Curlew");
       await send(page, "A standing approval, please");
       const approval = page.getByTestId("approval-card");
-      await expect(approval).toContainText("Run the sprinkler?");
+      await expect(approval.getByRole("heading")).toHaveText("Curlew wants to run a command");
+      await expect(approval).toContainText(SPRINKLER.reason);
+      // The call itself waits behind Details.
+      await expect(approval.getByText(SPRINKLER.command)).toBeHidden();
+      await approval.getByText("Details", { exact: true }).click();
+      await expect(approval.getByText(SPRINKLER.command).first()).toBeVisible();
       await expect(approval.locator('.request-actions[data-row="main"] button')).toHaveText([
         "Allow once",
-        "Always allow…",
-        "Deny",
+        "Always allow",
+        "Don't allow",
       ]);
-      await approval.getByRole("button", { name: "Always allow…" }).click();
-      const form = approval.getByRole("group", { name: "Always allow" });
-      await form.getByRole("button", { name: "Allow and save" }).click();
-      await expect(approval.locator(".tag")).toHaveText("Always allowed");
+
+      await approval.getByRole("button", { name: "Always allow" }).click();
+      const line = transcript(page).getByRole("status").filter({ hasText: "Always allowed." });
+      await expect(line).toHaveText(
+        `Always allowed. Curlew runs ${SPRINKLER.command} without asking. Rules`,
+      );
       await expect(said(page, "The sprinkler ran.")).toHaveCount(1);
+      // The agent was answered with its allow-once option; the engine keeps the action.
       await expect
         .poll(() =>
           folded(viewer, key)?.approvals.map((card) => [card.decision, answerOf(card.raw)]),
         )
-        .toEqual([["allow-always", { optionId: "acceptForSession" }]]);
+        .toEqual([["allow-always", { optionId: "accept", always: true }]]);
+      await expect.poll(allowedOf).toEqual([{ kind: "command", command: SPRINKLER.command }]);
+
+      // Asked again, it runs without a card.
+      await send(page, "A standing approval, please");
+      await expect(said(page, "The sprinkler ran.")).toHaveCount(2);
+      await expect(transcript(page).getByTestId("approval-card")).toHaveCount(1);
+
+      // Rules lists it in words; Remove has the bot ask again.
+      await line.getByRole("button", { name: "Rules" }).click();
+      const allowed = page.getByTestId("bot-allowed");
+      await expect(allowed.getByRole("listitem")).toHaveText([
+        `Run a command${SPRINKLER.command}Remove`,
+      ]);
+      await allowed
+        .getByRole("button", { name: `Remove Run a command: ${SPRINKLER.command}` })
+        .click();
+      await expect.poll(allowedOf).toBeUndefined();
+      await send(page, "A standing approval, please");
+      await expect(transcript(page).getByTestId("approval-card")).toHaveCount(2);
     } finally {
       viewer.close();
     }
@@ -267,13 +332,154 @@ test.describe("questions", () => {
       viewer.close();
     }
   });
+
+  test("#3746: words sent from the message box while the question is open answer it, the box clears, and no second turn runs", async ({
+    page,
+  }) => {
+    const botId = await seedBot(own.url, "Greenshank");
+    const { viewer, key } = await watching(botId);
+    const QUESTION = "Which trail should I map?";
+    try {
+      await openMain(page, "Greenshank");
+      await send(page, "Please pick a trail with me");
+      await expect(page.getByTestId("question-card")).toHaveAttribute("data-state", "pending");
+      const field = page.getByTestId("composer-input");
+      await expect(field).toHaveAttribute("placeholder", "Type your answer, or pick one above");
+      await field.fill("the north one please");
+      await expect(page.getByTestId("needs-you").locator(".shelf-text")).toHaveText(
+        "Greenshank asked a question. What you type here answers it.",
+      );
+      await expect(page.getByTestId("send")).toHaveAccessibleName("Send answer");
+      await field.press("Enter");
+      await expect(field).toHaveValue("");
+      await expect(said(page, "Mapped the trail you chose.")).toHaveCount(1);
+      await answeredAs(page, QUESTION, "the north one please");
+      expect(
+        folded(viewer, key)?.questions.map((card) => [card.status, answerOf(card.raw)]),
+      ).toEqual([["answered", { text: "the north one please" }]]);
+      // Nothing waits behind the answer: one turn in the record, none queued, no second reply.
+      await page.waitForTimeout(500);
+      expect(folded(viewer, key)?.runs).toHaveLength(1);
+      expect(
+        folded(viewer, key)?.outbox.filter(
+          ({ status }) => status === "queued" || status === "held",
+        ),
+      ).toEqual([]);
+      await expect(said(page, HELLO)).toHaveCount(0);
+    } finally {
+      viewer.close();
+    }
+  });
+
+  test("#3735: choosing Queue for one message leaves the question open and Enter answers it again", async ({
+    page,
+  }) => {
+    const botId = await seedBot(own.url, "Wrenbill");
+    const { viewer, key } = await watching(botId);
+    try {
+      await openMain(page, "Wrenbill");
+      await send(page, "Please pick a trail with me");
+      const card = page.getByTestId("question-card");
+      const field = page.getByTestId("composer-input");
+      const button = page.getByTestId("send");
+      const later = "Pack the compass.";
+      await expect(card).toHaveAttribute("data-state", "pending");
+      await field.fill(later);
+      await expect(button).toHaveAccessibleName("Send answer");
+      await page.getByRole("button", { name: "How to send: Answer" }).click();
+      await page.getByRole("menuitemradio", { name: "Send when it's done" }).click();
+      await expect(button).toHaveAccessibleName("Send when it's done");
+      await expect(page.getByTestId("needs-you")).toContainText(
+        "Queued messages still run if you stop.",
+      );
+      await field.press("Enter");
+      await expect(field).toHaveValue("");
+      const shelf = page.getByTestId("shelf-row");
+      await expect(shelf).toHaveCount(1);
+      await expect(shelf).toContainText(later);
+      await expect(shelf).toContainText("Sends when it's done");
+      await expect(card).toHaveAttribute("data-state", "pending");
+      await expect(button).toHaveAccessibleName("Send answer");
+      await expect
+        .poll(() =>
+          folded(viewer, key)
+            ?.outbox.filter((row) => row.status === "queued")
+            .map((row) => row.text),
+        )
+        .toEqual([later]);
+      const answers = () => folded(viewer, key)?.questions.map((q) => [q.status, answerOf(q.raw)]);
+      expect(answers()).toEqual([["pending", null]]);
+      await expect(said(page, later)).toHaveCount(0);
+
+      await field.fill("Coast path");
+      await expect(page.getByRole("button", { name: "How to send: Answer" })).toBeVisible();
+      await field.press("Enter");
+      await answeredAs(page, "Which trail should I map?", "Coast path");
+      await expect(shelf).toHaveCount(0);
+      await expect(said(page, later)).toHaveCount(1);
+      await expect(said(page, HELLO)).toHaveCount(1);
+      await expect.poll(answers).toEqual([["answered", { text: "Coast path" }]]);
+      expect(folded(viewer, key)?.runs).toHaveLength(2);
+    } finally {
+      viewer.close();
+    }
+  });
+
+  test("#3735: removing a file after choosing Queue keeps the words out of the answer", async ({
+    page,
+  }) => {
+    const botId = await seedBot(own.url, "Redshank");
+    const { viewer, key } = await watching(botId);
+    try {
+      await openMain(page, "Redshank");
+      await send(page, "Please pick a trail with me");
+      const card = page.getByTestId("question-card");
+      const field = page.getByTestId("composer-input");
+      const button = page.getByTestId("send");
+      await expect(card).toHaveAttribute("data-state", "pending");
+      const later = "Check the map next.";
+      await field.fill(later);
+      await page.locator('.composer input[type="file"]').setInputFiles({
+        name: "map.png",
+        mimeType: "image/png",
+        buffer: Buffer.from(solidPng(48, 32, [30, 100, 140])),
+      });
+      await expect(page.locator(".attachments .chip:not([aria-busy=true])")).toHaveCount(1);
+      await page.getByRole("button", { name: "How to send: Wait" }).click();
+      await page.getByRole("menuitemradio", { name: "Send when it's done" }).click();
+      await expect(button).toHaveAccessibleName("Send when it's done");
+      await page.getByRole("button", { name: "Remove map.png" }).click();
+      await expect(page.locator(".attachments .chip")).toHaveCount(0);
+      await expect(button).toHaveAccessibleName("Send when it's done");
+      await field.press("Enter");
+      await expect(page.getByTestId("shelf-row")).toContainText(later);
+      await expect(button).toHaveAccessibleName("Send answer");
+      await expect(card).toHaveAttribute("data-state", "pending");
+      await expect
+        .poll(() =>
+          folded(viewer, key)
+            ?.outbox.filter((row) => row.status === "queued")
+            .map((row) => row.text),
+        )
+        .toEqual([later]);
+      expect(folded(viewer, key)?.questions.map((q) => [q.status, answerOf(q.raw)])).toEqual([
+        ["pending", null],
+      ]);
+      await field.fill("Coast path");
+      await field.press("Enter");
+      await answeredAs(page, "Which trail should I map?", "Coast path");
+      await expect(said(page, later)).toHaveCount(1);
+    } finally {
+      viewer.close();
+    }
+  });
 });
 
 test.describe("a message to another bot", () => {
   test("F-119 F-121 F-124: the agent's message_bot is a Messaged card, live and after a reload; Open lands on the message in the other bot's task, open and focused, and back", async ({
     page,
   }) => {
-    await seedBot(own.url, "Sanderling");
+    await seedBot(own.url, "Sanderling", "full");
     const turnstone = await seedBot(own.url, "Turnstone");
     await openMain(page, "Sanderling");
     await send(page, "Please message Turnstone about the shed key under the pot");
@@ -283,7 +489,7 @@ test.describe("a message to another bot", () => {
     // The call did not wait: Turnstone's reply came back to this task, so the line says Replied.
     await expect(messaged.locator(":scope > summary")).toHaveAttribute(
       "aria-label",
-      "Messaged Turnstone. Replied.",
+      "Messaged Turnstone: the shed key under the pot. Replied.",
     );
     // The other bot's agent was given the words, in a task the call started: as Sanderling's
     // brief, in a handoff of its own, which the sender's own text never is.
@@ -302,7 +508,7 @@ test.describe("a message to another bot", () => {
     await botRow(page, "Sanderling").click();
     await expect(messaged.locator(":scope > summary")).toHaveAttribute(
       "aria-label",
-      "Messaged Turnstone. Replied.",
+      "Messaged Turnstone: the shed key under the pot. Replied.",
     );
     await messaged.locator(":scope > summary").click();
     await messaged.getByRole("button", { name: "Open this message in Turnstone's task" }).click();
@@ -325,10 +531,10 @@ test.describe("a message to another bot", () => {
     await expect(messaged).toHaveAttribute("open", "");
   });
 
-  test("F-119 F-124: a Messaged card keeps the send when its task is archived or deleted, live and after a reload", async ({
+  test("F-119 F-124: a Messaged card keeps the send when its task is settled or deleted, live and after a reload", async ({
     page,
   }) => {
-    await seedBot(own.url, "Skimmer");
+    await seedBot(own.url, "Skimmer", "full");
     const recipient = await seedBot(own.url, "Shearwater");
     await openMain(page, "Skimmer");
     await send(page, "Please message Shearwater about the garden gate");
@@ -348,7 +554,7 @@ test.describe("a message to another bot", () => {
     const key = target()!.key;
     const check = async (state: string) => {
       // Its reply came back here before the task went: Replied stays.
-      await expect(summary).toHaveAccessibleName("Messaged Shearwater. Replied.");
+      await expect(summary).toHaveAccessibleName("Messaged Shearwater: the garden gate. Replied.");
       await expect(card.getByText(state, { exact: true })).toBeVisible();
       await expect(open).toHaveCount(0);
     };
@@ -360,7 +566,7 @@ test.describe("a message to another bot", () => {
       await check(state);
     };
     await seedArchive(own.url, key);
-    await checkAgain("Archived");
+    await checkAgain("Settled");
     await seedCommand(own.url, (stamp) => ({ type: "restoreTask", key, stamp }));
     await expect(open).toBeVisible();
     await seedDelete(own.url, key);
@@ -370,7 +576,7 @@ test.describe("a message to another bot", () => {
   test("F-124 F-587: one turn that starts a task and messages another bot draws each card once, live and from the record, and Open on each goes to its own task", async ({
     page,
   }) => {
-    await seedBot(own.url, "Oystercatcher");
+    await seedBot(own.url, "Oystercatcher", "full");
     await seedBot(own.url, "Sandpiper");
     await openMain(page, "Oystercatcher");
     await send(
@@ -387,7 +593,7 @@ test.describe("a message to another bot", () => {
       await expect(started.locator(".started-title")).toHaveText("water the beans");
       await expect(messaged.locator(":scope > summary")).toHaveAttribute(
         "aria-label",
-        "Messaged Sandpiper. Replied.",
+        "Messaged Sandpiper: the gate latch. Replied.",
       );
     }
 
@@ -408,7 +614,7 @@ test.describe("a message to another bot", () => {
   test("F-122: the other bot asks its own person: its question is answered in its task, and its turn goes on there", async ({
     page,
   }) => {
-    await seedBot(own.url, "Avocet");
+    await seedBot(own.url, "Avocet", "full");
     await seedBot(own.url, "Shrike");
     await openMain(page, "Avocet");
     await send(page, "Please message Shrike about how to pick a trail for Saturday");
@@ -428,7 +634,7 @@ test.describe("a message to another bot", () => {
 test("F-628: a bot makes a bot with the person in its main conversation: two question cards, each answer the person's message, Made, Open, and Undo, each read from the engine", async ({
   page,
 }) => {
-  await seedBot(own.url, "Brambling");
+  await seedBot(own.url, "Brambling", "full");
   await openMain(page, "Brambling");
   await send(page, "Please make a bot for the allotment");
   // The bot asks with the engine's own question cards: the name, then what it's for.
@@ -472,13 +678,9 @@ test("F-726: a bot asked for a new bot in another of its tasks makes none, and t
   page,
 }) => {
   await seedBot(own.url, "Chiffchaff");
-  await openMain(page, "Chiffchaff");
-  // New task is the open bot's, at the head of its tasks.
-  await expect(page.getByTestId("new-task-row")).toHaveAttribute(
-    "title",
-    /^New task for Chiffchaff /,
-  );
-  await page.getByTestId("new-task-row").click();
+  // The run line shows only with Show commands on (#3888).
+  await openMain(page, "Chiffchaff", `${own.url}&commands=show`);
+  await page.getByRole("button", { name: "New task with Chiffchaff", exact: true }).click();
   const current = page
     .getByRole("list", { name: "Chiffchaff's tasks" })
     .locator('[data-testid="task"][aria-current="true"]');
@@ -487,7 +689,7 @@ test("F-726: a bot asked for a new bot in another of its tasks makes none, and t
   await expect(said(page, "I can make a new bot only from my main chat.")).toHaveCount(1);
   await expect(botRow(page, "Bittern")).toHaveCount(0);
 
-  // Commands are hidden by default: the call is listed under its run's line.
+  // The bot's own tool folds the call under its run's line.
   const line = transcript(page).getByTestId("run-line").last();
   await line.locator(":scope > summary").click();
   const card = transcript(page).locator('[data-testid="tool-call"][data-call="make-here"]');
@@ -506,8 +708,8 @@ test.describe("calls of another tool server's tools", () => {
     transcript(page).locator(`[data-testid="tool-call"][data-call="${call}"]`);
 
   /**
-   * The latest turn's steps, listed under the line its run left once that line is opened:
-   * commands are hidden by default, so a finished turn draws its steps only there.
+   * The latest turn's line, opened. These checks show commands, since only then does a finished
+   * turn draw its steps, in place, and its line (#3888).
    */
   async function openLastRun(page: Page) {
     const line = transcript(page).getByTestId("run-line").last();
@@ -525,7 +727,7 @@ test.describe("calls of another tool server's tools", () => {
     page,
   }) => {
     await seedBot(own.url, "Wryneck");
-    await openMain(page, "Wryneck");
+    await openMain(page, "Wryneck", `${own.url}&commands=show`);
     await send(page, "Please call the coder");
     await expect(said(page, "The coder has it.")).toHaveCount(1);
     for (const reloaded of [false, true]) {
@@ -556,7 +758,7 @@ test.describe("calls of another tool server's tools", () => {
     page,
   }) => {
     await seedBot(own.url, "Siskin");
-    await openMain(page, "Siskin");
+    await openMain(page, "Siskin", `${own.url}&commands=show`);
     await send(page, "Please make a slow call");
     // Let go once the agent's script has reached its pause, with its call running.
     await expect.poll(() => own.pausing()).toBe(1);
@@ -695,9 +897,7 @@ test("F-282: #666 #743 the agent's copy of a message has the engine's note ahead
   await expect(said(page, HELLO)).toHaveCount(2);
 
   // A task's first message, from New task and from Start as new task, has the note too.
-  // New task is the open bot's, at the head of its tasks.
-  await expect(page.getByTestId("new-task-row")).toHaveAttribute("title", /^New task for Twite /);
-  await page.getByTestId("new-task-row").click();
+  await page.getByRole("button", { name: "New task with Twite", exact: true }).click();
   await expect(
     page
       .getByRole("list", { name: "Twite's tasks" })
@@ -727,6 +927,7 @@ test("F-107: #592 the host restarted under an open page: the page says the conne
     host = await startEngineHost(record, staticDir);
     const port = Number(new URL(host.url).port);
     await seedBot(host.url, "Pochard");
+    await page.clock.install();
     await openMain(page, "Pochard", host.url);
     await send(page, "Say hello");
     await expect(said(page, HELLO)).toHaveCount(1);
@@ -771,7 +972,9 @@ test("F-107: #592 the host restarted under an open page: the page says the conne
       { name: "clawtrate_access", value: token, url: new URL(host.url).origin },
     ]);
 
-    // Back by itself: nothing says the connection is lost or offline.
+    // A slow restart can leave the next automatic retry up to ten seconds
+    // away. Advance the page's clock once the new host can answer it.
+    await page.clock.fastForward(10_000);
     await expect(page.locator('.app[data-connection="lost"]')).toHaveCount(0);
     await expect(page.getByTestId("status-strip")).toHaveCount(0);
     const composer = page.getByTestId("composer-input");

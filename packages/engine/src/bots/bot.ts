@@ -146,6 +146,12 @@ export const withClosedTo = (
   closedTo: BotClosedTo | null | undefined,
 ): { closedTo?: BotClosedTo } => (closedTo == null ? {} : { closedTo });
 
+/** Why nothing runs on, or moves to or from, a machine bots work on while remote turns are off. */
+export const REMOTE_TURNS_OFF = "Running a bot on another computer isn't turned on yet.";
+
+/** The home is null on a bot or database row and absent on a turn. */
+export const worksElsewhere = (worksOn: string | null | undefined): boolean => worksOn != null;
+
 /** Whether a bot closed to `closedTo` takes no new task from the bot `botId`. */
 export const isClosedTo = (closedTo: BotClosedTo | null | undefined, botId: string): boolean =>
   closedTo === "all" || (closedTo?.includes(botId) ?? false);
@@ -223,21 +229,29 @@ export function parseBot(
   folder: string,
   kinds: readonly string[] = AGENTS,
 ): Bot | undefined {
+  const bot = parseBotSettings(text, kinds);
+  return bot?.id === folder ? bot : undefined;
+}
+
+/** Read the identity in the file before deciding whether it belongs at this path. */
+export function parseBotSettings(text: string, kinds: readonly string[]): Bot | undefined {
   let value: unknown;
   try {
     value = JSON.parse(text);
   } catch {
     return undefined;
   }
-  if (!isObject(value) || value.id !== folder) return undefined;
-  const { name, agent, createdAt } = value;
+  if (!isObject(value)) return undefined;
+  const { id, name, agent, createdAt } = value;
+  if (typeof id !== "string" || !BOT_FOLDER.test(id) || isDeviceName(id)) return undefined;
   const label = value.label ?? null;
   const picture = value.picture ?? null;
   const model = value.model ?? null;
   const effort = value.effort ?? null;
   const fast = value.fast ?? false;
+  // A file that names none is an older bot's, which never asked first: it keeps not asking.
   const permissions = value.permissions ?? "full";
-  const closedTo = closedToOf(value.closedTo, folder);
+  const closedTo = closedToOf(value.closedTo, id);
   if (
     !isText(name, NAME_MAX_CHARS) ||
     (label !== null && !isLabel(label)) ||
@@ -253,7 +267,7 @@ export function parseBot(
     return undefined;
   }
   return {
-    id: folder,
+    id,
     name,
     ...withLabel(label as string | null),
     picture,

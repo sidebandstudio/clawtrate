@@ -212,7 +212,9 @@ function codexServer() {
     return {
       transport,
       stop: () => {
-        if (device) state.deviceStops += 1;
+        if (!device) return;
+        state.deviceStops += 1;
+        exits.emit("exit");
       },
     };
   };

@@ -21,6 +21,9 @@ export const makeBot = defineTool({
       .string()
       .describe("What the new bot is for, as the person gave or agreed it; at most 64 KiB."),
   },
+  refusal({ name, job }, { botId, taskId, refusal }) {
+    return refusal("bot.make", { botId, taskId, name, job });
+  },
   async run({ name, job }, context) {
     const { botId, taskId } = context;
     const result = context.commit("bot.make", { botId, taskId, name, job });
@@ -33,8 +36,12 @@ export const makeBot = defineTool({
         event.payload.botId === id &&
         typeof event.payload.status === "string",
     );
-    if (settled === undefined) return `The bot ${id} is being made.`;
+    // The bot's name as the record made it.
+    const recorded = context.record.shell().bots.find((bot) => bot.id === id)?.name;
+    const titled = (text: string) => (recorded === undefined ? text : { text, title: recorded });
+    if (settled === undefined) return titled(`The bot ${id} is being made.`);
     if (settled.payload.status !== "ready") return refuse(`The bot ${id} could not be made.`);
-    return `Made ${(settled.payload.bot as { name: string }).name}, id ${id}.`;
+    const madeName = (settled.payload.bot as { name: string }).name;
+    return { text: `Made ${madeName}, id ${id}.`, title: madeName };
   },
 });

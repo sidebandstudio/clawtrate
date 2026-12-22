@@ -1,5 +1,5 @@
 import type * as ChildProcess from "node:child_process";
-import type { Readable, Writable } from "node:stream";
+import type { Writable } from "node:stream";
 import { beforeEach, expect, it, vi } from "vitest";
 import { pageRuntime } from "../pages/build.ts";
 import { previewInChrome } from "../src/tools/page-preview.ts";
@@ -8,7 +8,7 @@ import type { ToolResult } from "../src/tools/tool.ts";
 
 // Each temporary browser can be given one fault, injected when the preview asks the page for
 // its report, the moment the logged CI failures happened:
-// - exit: the browser's main process ends by SIGTRAP, as on freshly booted runners;
+// - exit: the browser's main process ends with a command still pending;
 // - crash: the tab's renderer is killed, and the pending command never gets an answer. The
 //   browser names its processes but not which tab each draws, so every renderer of this
 //   temporary browser is ended, by the id it gives;
@@ -82,12 +82,13 @@ vi.mock("node:child_process", async (importOriginal) => {
         browser.why.push(...lines.filter((each) => STOPPED.test(each)));
       };
       let line = "";
-      (child.stdio[2] as Readable).on("data", (chunk) => {
+      const stderr = child.stderr!;
+      stderr.on("data", (chunk) => {
         const lines = (line + String(chunk)).split("\n");
         line = lines.pop()!;
         said(lines.filter(Boolean));
       });
-      (child.stdio[2] as Readable).on("end", () => {
+      stderr.on("close", () => {
         if (line) said([line]);
       });
       /** The preview's commands not yet answered, by id. */
@@ -154,6 +155,9 @@ vi.mock("node:child_process", async (importOriginal) => {
         }
       });
       child.on("exit", (code, signal) => {
+        // A helper can inherit this diagnostic pipe. Waiting for it delays the
+        // child's close event and spends the next browser's time on the old one.
+        stderr.destroy();
         browser.exit = String(code ?? signal);
         note(`exit ${browser.exit}${onItsOwn(browser) ? ", on its own" : ""}`);
       });
@@ -174,7 +178,9 @@ vi.mock("node:child_process", async (importOriginal) => {
         note(`fault ${fault}`);
         if (fault === "exit") {
           browser.endedBy = "test";
-          kill("SIGTRAP");
+          // SIGTRAP can spend the entire page deadline in crash reporting before
+          // the process exits. This fault needs the exit itself during capture.
+          kill("SIGKILL");
         }
         if (fault === "crash")
           write(JSON.stringify({ id: PROCESSES, method: "SystemInfo.getProcessInfo" }) + "\0");

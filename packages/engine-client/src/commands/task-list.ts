@@ -18,7 +18,11 @@ import type { Handlers } from "../session.ts";
 import { titleOf } from "../fold/shell.ts";
 import { heldTo, heldToHello } from "./bots.ts";
 
-/** The engine's reasons for refusing to archive a task that is working or waiting on the person. */
+/**
+ * Fallback only, for an engine from before refusals carried a kind: its two sentences for refusing
+ * to archive a task that is working or waiting on the person. To be removed once every engine an
+ * app can meet sends `kind`: https://github.com/sidebandstudio/clawtrate/issues/3097
+ */
 const STILL_WORKING = new Set(["That task has a turn running.", "That task has a question open."]);
 
 /** Reads one search makes at most before it says there may be more. */
@@ -28,7 +32,8 @@ const ROLES: Record<string, MessageHit["role"]> = { person: "user", bot: "assist
 
 /** The engine's answer to `task.name.again`: `empty`, `noModel`, `renamed` or `notSaved` when it fails. */
 type NameAgain =
-  { status: "renamed" | "unchanged"; name: string } | { status: "failed"; reason: string };
+  | { status: "renamed" | "unchanged"; name: string }
+  | { status: "failed"; reason: string };
 
 type Hit = {
   taskId: string;
@@ -36,8 +41,11 @@ type Hit = {
   title: string;
   messageId: string;
   role: string;
+  checkInId?: string;
+  fromBot?: string;
   createdAt: number;
   excerpt: string;
+  excerptPlain?: true;
 };
 
 /** The task as the list holds it now. */
@@ -80,7 +88,8 @@ export const TASK_LIST_COMMANDS = {
   async markTask(command, { client }) {
     if (command.opened) {
       // The read of opening a task: only while this connection writes, and only of an unread one.
-      if (!client.state.connection.canWrite || listed(client, command.key)?.unread !== true) return;
+      if (!client.state.connection.canOperate || listed(client, command.key)?.unread !== true)
+        return;
     } else heldTo(client, command.stamp);
     await client.command("task.mark", { taskId: command.key, unread: command.unread });
   },
@@ -89,7 +98,13 @@ export const TASK_LIST_COMMANDS = {
     try {
       await client.command("task.archive", { taskId: command.key, stop: command.stop });
     } catch (error) {
-      if (error instanceof EngineRefusal && STILL_WORKING.has(error.reason)) {
+      // The refusal's kind says it; an engine that sends none is read by its sentence (fallback,
+      // #3097).
+      if (
+        error instanceof EngineRefusal &&
+        (error.kind === "active-run" ||
+          (error.kind === undefined && STILL_WORKING.has(error.reason)))
+      ) {
         throw new ActiveRunError();
       }
       throw error;
@@ -165,8 +180,11 @@ export const TASK_LIST_COMMANDS = {
           messageId: hit.messageId,
           botId: hit.botId,
           role,
+          ...(hit.checkInId === undefined ? {} : { routine: true as const }),
+          ...(typeof hit.fromBot === "string" ? { fromBot: hit.fromBot } : {}),
           timestamp: hit.createdAt,
           snippet: client.hideOwnExcerpt(hit.excerpt),
+          ...(hit.excerptPlain ? { plain: true as const } : {}),
         });
         found.titles[hit.taskId] = titleOf(hit.title);
       }

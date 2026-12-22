@@ -95,7 +95,8 @@ describe("a draft in a reply", () => {
     );
     expect(given).toEqual([before, after]);
     // An indented example after a draft stays code, not a link.
-    expect(html).toMatch(/<pre[^>]*><code>\[an example\]\(https:\/\/example\.com\)<\/code><\/pre>/);
+    const code = /<pre[^>]*><code>([\s\S]*?)<\/code><\/pre>/.exec(html)?.[1];
+    expect(code?.replace(/<[^>]+>/g, "")).toBe("[an example](https://example.com)");
     expect(html).not.toMatch(/<a\b/);
   });
 
@@ -122,7 +123,7 @@ describe("the discard reaction's badge", () => {
         reactions: { m1: [{ emoji: DRAFT_DISCARD_EMOJI, count: 1, mine: true }] },
       } as unknown as Transcript,
       botName: "Otto",
-      canWrite: false,
+      canOperate: false,
       connected: true,
       openThread: () => {},
       announce: () => {},

@@ -4,6 +4,7 @@ import {
   linkSync,
   mkdirSync,
   readlinkSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -11,6 +12,7 @@ import {
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  COMMANDS_MAX,
   ScriptedAgent,
   type AgentAdapter,
   type AgentCommand,
@@ -83,6 +85,8 @@ async function engine(home = join(tempDir("engine-agent-commands-"), "home")) {
   const started = (): TurnInput[] => agents.flatMap((agent) => agent.started);
   const clock = manualClock();
   const running = await startEngine({
+    // A record from before opens at once: what it stays closed for is held-start.test.ts's.
+    closedMs: 0,
     home,
     ownerSecret: SECRET,
     agents: new Map([["codex", adapter]]),
@@ -324,6 +328,8 @@ describe("a listed skill's source, and a bot's own skill read", () => {
       name: "notes",
       description: "Keeps notes",
       text: TEXT,
+      hash: expect.any(String),
+      file: "skills/notes/SKILL.md",
     });
     for (const name of ["pdf", "review", "linked"]) {
       expect(await read(e.peer, "bot.skill", { botId: e.botId, name })).toEqual({
@@ -457,11 +463,15 @@ describe("a listed skill's source, and a bot's own skill read", () => {
       name: "notes",
       description: "Keeps notes",
       text: TEXT,
+      hash: expect.any(String),
+      file: "skills/notes/SKILL.md",
     });
     expect(await read(e.peer, "bot.skill", { botId, name: "made" })).toEqual({
       name: "made",
       description: "The agent's",
       text: made,
+      hash: expect.any(String),
+      file: expect.stringMatching(/^\.(claude|agents)\/skills\/made\/SKILL\.md$/),
     });
     for (const name of ["pdf", "via-link", "hard"]) {
       expect(await read(e.peer, "bot.skill", { botId, name })).toEqual({ refused: AGENTS });
@@ -725,6 +735,234 @@ describe("the shell", () => {
     for (const sql of bots) {
       expect(sql).not.toMatch(/SELECT \*/);
       expect(sql).not.toContain("commands_json");
+    }
+  });
+});
+
+describe("skills.inventory", () => {
+  const inventory = (peer: Peer, payload: Frame = {}) => read(peer, "skills.inventory", payload);
+
+  it("#3610: keeps each bot's files apart from its last report, including before a first run", async () => {
+    const e = await engine();
+    const first = await newBot(e.peer, "Lime");
+    const second = await newBot(e.peer, "Pear");
+    const skill = (id: string, name: string) => {
+      const folder = join(e.home, "bots", id, "skills", name);
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, "SKILL.md"), "Private instructions");
+      return folder;
+    };
+    const file = skill(first.botId, "pdf");
+    skill(second.botId, "pdf");
+    skill(first.botId, "print");
+    e.scripts.push([[offers([REVIEW, PDF, { kind: "skill", name: "plugin:sort" }]), SAY]]);
+    await turn(e.peer, first.taskId, 1);
+    const page = await inventory(e.peer);
+    expect(page).toMatchObject({
+      engineId: expect.any(String),
+      sequence: expect.any(Number),
+      partial: false,
+      next: null,
+      bots: [
+        { botId: first.botId, reportedAt: expect.any(Number), scan: "complete" },
+        { botId: second.botId, reportedAt: null, scan: "complete" },
+      ],
+      skills: [
+        {
+          botId: first.botId,
+          name: "pdf",
+          source: "both",
+          description: PDF.description,
+          editable: true,
+        },
+        {
+          botId: first.botId,
+          name: "plugin:sort",
+          source: "reported",
+          fileVersion: null,
+          editable: false,
+        },
+        { botId: first.botId, name: "print", source: "local", reported: false },
+        { botId: second.botId, name: "pdf", source: "local", reported: null },
+      ],
+    });
+    expect(new Set((page.skills as Frame[]).map((s) => s.id)).size).toBe(4);
+    expect(JSON.stringify(page)).not.toContain("Private instructions");
+    const limited = await owner(e.running.port, ["claude"]);
+    expect(await inventory(limited)).toMatchObject({ bots: [], skills: [], partial: false });
+    const cursor = (await inventory(e.peer, { limit: 1 })).next;
+    rmSync(file, { recursive: true });
+    expect(await inventory(e.peer, { after: cursor })).toHaveProperty("refused");
+    expect((await inventory(e.peer)).skills).toContainEqual(
+      expect.objectContaining({
+        botId: first.botId,
+        name: "pdf",
+        source: "reported",
+        editable: false,
+        fileVersion: null,
+      }),
+    );
+    await command(e.peer, "bot.update", { botId: first.botId, agent: "claude" });
+    await bots(e.peer, (all) =>
+      all.some((bot) => bot.id === first.botId && bot.agent === "claude"),
+    );
+    expect((await inventory(e.peer)).skills).toMatchObject([
+      { name: "print", reported: null },
+      { name: "pdf", reported: null },
+    ]);
+    rmSync(join(e.home, "bots", second.botId), { recursive: true });
+    expect(await inventory(e.peer)).toMatchObject({
+      partial: true,
+      bots: [{}, { botId: second.botId, scan: "missing" }],
+    });
+  });
+
+  it("#3610: an inaccessible second skill root leaves the reported description separate", async () => {
+    const e = await engine();
+    const { botId, taskId } = await newBot(e.peer);
+    const bot = join(e.home, "bots", botId);
+    const skill = join(bot, "skills", "pdf");
+    mkdirSync(skill, { recursive: true });
+    writeFileSync(join(skill, "SKILL.md"), "First");
+    e.scripts.push([[offers([PDF]), SAY]]);
+    await turn(e.peer, taskId, 1);
+    const other = join(bot, ".agents");
+    renameSync(other, join(bot, "saved"));
+    const outside = tempDir("other-place-");
+    mkdirSync(join(outside, "skills", "pdf"), { recursive: true });
+    writeFileSync(join(outside, "skills", "pdf", "SKILL.md"), "Second");
+    symlinkSync(outside, other);
+    expect(await inventory(e.peer)).toMatchObject({
+      partial: true,
+      skills: [
+        {
+          name: "pdf",
+          place: "skills",
+          source: "local",
+          description: null,
+          reported: null,
+          editable: false,
+        },
+        {
+          name: "pdf",
+          place: null,
+          source: "reported",
+          description: PDF.description,
+          reported: true,
+          editable: false,
+        },
+      ],
+    });
+  });
+
+  it("#3610: a full report keeps matching evidence separate through the last page", async () => {
+    const e = await engine();
+    const { botId, taskId } = await newBot(e.peer);
+    const folder = join(e.home, "bots", botId, "skills", "pdf");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "SKILL.md"), "Print.");
+    const rest = Array.from({ length: COMMANDS_MAX - 1 }, (_, i): AgentCommand => ({
+      name: "topic" + i,
+      kind: "skill",
+    }));
+    e.scripts.push([[offers([PDF, ...rest]), SAY]]);
+    await turn(e.peer, taskId, 1);
+    const rows: Frame[] = [];
+    let page = await inventory(e.peer);
+    for (let part = 0; part < 3; part++) {
+      expect(page).toMatchObject({ offset: 100 * part, partial: true });
+      rows.push(...(page.skills as Frame[]));
+      if (page.next === null) break;
+      page = await inventory(e.peer, { after: page.next });
+    }
+    expect(page.next).toBeNull();
+    expect(rows).toHaveLength(COMMANDS_MAX + 1);
+    expect(rows.filter((row) => row.name === "pdf")).toMatchObject([
+      { place: "skills", reported: null, description: null, editable: false },
+      { place: null, reported: true, description: PDF.description },
+    ]);
+  });
+
+  it("#3610: fileVersion identifies metadata and cannot stand in for the file's content hash", async () => {
+    const e = await engine();
+    const { botId } = await newBot(e.peer);
+    const folder = join(e.home, "bots", botId, "skills", "print");
+    mkdirSync(folder, { recursive: true });
+    const path = join(folder, "SKILL.md");
+    writeFileSync(path, "Print.");
+    const before = (await inventory(e.peer)).skills as Frame[];
+    expect(before[0]?.fileVersion).toEqual(expect.any(String));
+    expect(before[0]).not.toHaveProperty("fileHash");
+    const file = await read(e.peer, "bot.file", { botId, name: "skills/print/SKILL.md" });
+    expect(file.hash).toEqual(expect.any(String));
+    expect(before[0]?.fileVersion).not.toBe(file.hash);
+    renameSync(path, join(folder, "previous"));
+    writeFileSync(path, "Print.");
+    const after = (await inventory(e.peer)).skills as Frame[];
+    expect(after[0]?.fileVersion).not.toBe(before[0]?.fileVersion);
+    expect(after[0]?.id).toBe(before[0]?.id);
+  });
+
+  it("#3610: a cursor covers the whole snapshot and expires on another connection or a file edit", async () => {
+    const e = await engine();
+    const { botId } = await newBot(e.peer);
+    const folder = join(e.home, "bots", botId, "skills", "alpha");
+    mkdirSync(folder, { recursive: true });
+    const path = join(folder, "SKILL.md");
+    writeFileSync(path, "first");
+    const first = await inventory(e.peer, { limit: 1 });
+    expect(first).toMatchObject({ offset: 0, next: expect.any(String), skills: [] });
+    const after = first.next;
+    const last = await inventory(e.peer, { after });
+    expect(last).toMatchObject({
+      offset: 1,
+      revision: first.revision,
+      next: null,
+      skills: [{ name: "alpha", fileVersion: expect.any(String) }],
+    });
+    expect(await inventory(e.peer, { after })).toEqual(last);
+    expect(await inventory(await owner(e.running.port), { after })).toHaveProperty("refused");
+    expect(await inventory(e.peer, { after: String(after).replace(/^1\./, "2.") })).toHaveProperty(
+      "refused",
+    );
+    for (const payload of [{ after: "junk" }, { limit: 0 }, { limit: 1.2 }, { limit: 101 }])
+      expect(await inventory(e.peer, payload)).toHaveProperty("refused");
+    writeFileSync(path, "longer edit");
+    expect(await inventory(e.peer, { after })).toHaveProperty("refused");
+    const changed = await inventory(e.peer);
+    expect(changed.revision).not.toBe(first.revision);
+    const original = (last.skills as Frame[])[0]!;
+    expect(changed.skills).toMatchObject([{ id: original.id, fileVersion: expect.any(String) }]);
+    expect((changed.skills as Frame[])[0]!.fileVersion).not.toBe(original.fileVersion);
+    const other = await engine();
+    const copy = await newBot(other.peer);
+    const elsewhere = join(other.home, "bots", copy.botId, "skills", "alpha");
+    mkdirSync(elsewhere, { recursive: true });
+    writeFileSync(join(elsewhere, "SKILL.md"), "other");
+    const another = await inventory(other.peer);
+    expect(another.engineId).not.toBe(first.engineId);
+    expect((another.skills as Frame[])[0]!.id).not.toBe(original.id);
+    expect(await inventory(other.peer, { after })).toHaveProperty("refused");
+  });
+
+  it("#3610: only readers see the capability and only managers can edit an owned file", async () => {
+    const e = await engine();
+    const { botId } = await newBot(e.peer);
+    const folder = join(e.home, "bots", botId, "skills", "ink");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "SKILL.md"), "Ink");
+    onTestFinished(() => void (scopes.only = null));
+    for (const scope of ["manage", "read"]) {
+      scopes.only = [scope];
+      const peer = await connect(e.running.port);
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+      const welcome = await peer.next();
+      expect(welcome.skillInventory).toBe(scope === "read" ? true : undefined);
+      const page = await inventory(peer, { manage: true });
+      if (scope === "read") {
+        expect(page).toMatchObject({ skills: [{ name: "ink", editable: false }] });
+        expect(await read(peer, "machines.list", {})).toEqual({ refused: "not allowed" });
+      } else expect(page).toEqual({ refused: "not allowed" });
     }
   });
 });

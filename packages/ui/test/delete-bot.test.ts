@@ -20,9 +20,6 @@ import {
   folderOption,
   newestOnly,
   LEFT_LINE,
-  removalAgainLine,
-  removalPendingLead,
-  removalPendingLine,
   resultView,
   sharedLine,
 } from "../src/bots/delete-words.ts";
@@ -59,19 +56,18 @@ const answered = (over: Partial<Extract<BotDeleteOutcome, { kind: "answered" }>>
   }) satisfies BotDeleteOutcome;
 
 describe("Delete bot…: who may delete", () => {
-  const connected = { status: "connected" as const, canAdmin: true };
+  const connected = { status: "connected" as const, canManage: true };
 
   it("F-050: the Main Bot is never offered a delete, whatever the access", () => {
-    expect(deleteOffer({ isDefault: true }, connected, {})).toBe("main");
-    expect(deleteOffer({ isDefault: false }, connected, {})).toBe("ready");
+    expect(deleteOffer({ isDefault: true }, connected)).toBe("main");
+    expect(deleteOffer({ isDefault: false }, connected)).toBe("ready");
   });
 
-  it("F-050: a connection without admin, or a read-only host, is told why; offline is its own state", () => {
-    expect(deleteOffer({ isDefault: false }, { ...connected, canAdmin: false }, {})).toBe(
+  it("F-050: a connection without admin is told why; offline is its own state", () => {
+    expect(deleteOffer({ isDefault: false }, { ...connected, canManage: false })).toBe(
       "needs-admin",
     );
-    expect(deleteOffer({ isDefault: false }, connected, { readOnly: true })).toBe("needs-admin");
-    expect(deleteOffer({ isDefault: false }, { status: "disconnected", canAdmin: true }, {})).toBe(
+    expect(deleteOffer({ isDefault: false }, { status: "disconnected", canManage: true })).toBe(
       "offline",
     );
   });
@@ -557,14 +553,5 @@ describe("#1648: a delete whose cleanup the gateway couldn't finish", () => {
     expect(resultView("Pip", { kind: "finished", nothingLeft: true })!.lines).toEqual([
       { text: "Nothing of Pip was left on the gateway to remove." },
     ]);
-  });
-
-  it("New bot refused for a removal still pending says why, and never Please try again", () => {
-    expect(`${removalPendingLead("Pip")} ${removalPendingLine("Pip")}`).toBe(
-      "A bot named Pip is still being removed from the gateway. Finish removing it, and Clawtrate creates Pip once it is gone.",
-    );
-    expect(removalAgainLine("Pip")).toBe(
-      "The gateway still couldn't finish removing the earlier Pip. OpenClaw has to restart to finish; restart it on the gateway's machine, then create Pip again.",
-    );
   });
 });

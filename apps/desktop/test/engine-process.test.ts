@@ -16,7 +16,13 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { createHash, randomBytes } from "node:crypto";
 import { createEngineClient } from "@clawtrate/engine-client";
-import { FILE_NOT_REMOVED_LINE, startEngine } from "@clawtrate/engine";
+import {
+  FILE_NOT_REMOVED_LINE,
+  startEngine,
+  type ComputerActivity,
+  type ComputerHost,
+} from "@clawtrate/engine";
+import { windowlessComputer } from "@clawtrate/engine/mac";
 import { startHostRuntime } from "../src/host/runtime.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -29,6 +35,9 @@ import {
   STEADY_MS,
   STOP_WAIT_MS,
   tryAgainOnTakenPort,
+  tryAgainWhenHeld,
+  EngineHeldError,
+  heldDetail,
   type EngineChannelPort,
   type EngineChild,
   type StartFailureDialog,
@@ -107,7 +116,11 @@ class FakeChild extends EventEmitter implements EngineChild<FakePort> {
   }
 }
 
-function supervised(portTaken?: (port: number) => boolean) {
+function supervised(
+  portTaken?: (port: number) => boolean,
+  held?: (held: { why: "failing" | "no-copy" }) => boolean,
+  computerHost?: ComputerHost,
+) {
   const { clock, move, pending } = handClock();
   const children: FakeChild[] = [];
   const forkArgs: unknown[][] = [];
@@ -131,6 +144,8 @@ function supervised(portTaken?: (port: number) => boolean) {
     listening: (ready) => listened.push(ready),
     down: () => (downs += 1),
     ...(portTaken === undefined ? {} : { portTaken }),
+    ...(held === undefined ? {} : { held }),
+    ...(computerHost && { computerHost }),
     clock,
   });
   return { engine, children, forkArgs, channels, listened, downs: () => downs, move, pending };
@@ -163,6 +178,35 @@ describe("the engine's process, from the main process", () => {
     expect(channels[0]!.port1.sent).toEqual([{ type: "stop" }]);
     children[0]!.emit("exit", 0);
     await stopped;
+  });
+
+  it("#3348: quit drops local input before waiting for the engine process to exit", async () => {
+    const show = vi.fn<(actor: ComputerActivity | null) => void>();
+    const perform = vi.fn();
+    const close = vi.fn();
+    const host = windowlessComputer(() => ({ perform, close }), show);
+    const { engine, children, channels } = supervised(undefined, undefined, host);
+    const port = channels[0]!.port2;
+    children[0]!.listening(4100);
+    await engine.ready;
+    const actor = { kind: "bot", name: "Bo" };
+    port.postMessage({ type: "computer-show", session: 1, actor });
+    await settle();
+    expect(show).toHaveBeenLastCalledWith(expect.objectContaining(actor));
+    port.postMessage({
+      type: "computer",
+      session: 1,
+      id: 1,
+      action: { action: "key", key: "enter", modifiers: [] },
+    });
+    const closed = engine.stop();
+    expect(show).toHaveBeenLastCalledWith(null);
+    expect(close).toHaveBeenCalledOnce();
+    await settle();
+    expect(perform).not.toHaveBeenCalled();
+    children[0]!.emit("exit", 0);
+    await closed;
+    expect(close).toHaveBeenCalledOnce();
   });
 
   it("on quit asks the engine to stop, and ends only its process, only past the deadline", async () => {
@@ -404,6 +448,43 @@ describe("the engine's process, from the main process", () => {
     }
   });
 
+  it("fails its start as held, by its code, when the engine holds its record closed, and stops its process", async () => {
+    for (const why of ["failing", "no-copy"] as const) {
+      const { engine, children, channels } = supervised();
+      channels[0]!.port2.postMessage({ type: "failed", code: "HELD", why });
+      await expect(engine.ready).rejects.toEqual(new EngineHeldError(why));
+      await expect(engine.ready).rejects.toMatchObject({ code: "HELD", why });
+      expect(channels[0]!.port1.sent).toEqual([{ type: "stop" }]);
+      children[0]!.emit("exit", 1);
+      expect(children).toHaveLength(1);
+    }
+  });
+
+  it("asks, and never goes on starting by itself, when a restart finds the engine held", async () => {
+    for (const again of [false, true]) {
+      const asked: string[] = [];
+      const { children, channels, move, pending } = supervised(undefined, (held) => {
+        asked.push(held.why);
+        return again;
+      });
+      children[0]!.listening(4100);
+      children[0]!.emit("exit", 1);
+      await settle();
+      await move(RETRY_FIRST_MS);
+      expect(children).toHaveLength(2);
+      channels[1]!.port2.postMessage({ type: "failed", code: "HELD", why: "failing" });
+      await settle();
+      children[1]!.emit("exit", 1);
+      await settle();
+      expect(asked).toEqual(["failing"]);
+      // No wait is set: the app never says it is reconnecting to an engine that stopped trying.
+      expect(pending()).toEqual([]);
+      expect(children).toHaveLength(again ? 3 : 2);
+      await move(RETRY_MAX_MS * 2);
+      expect(children).toHaveLength(again ? 3 : 2);
+    }
+  });
+
   it("says a stored file a sweep left in the app's log, in its own words, before and after the engine listens", async () => {
     const said = consoleLines();
     const written = stderrWrites();
@@ -441,6 +522,15 @@ describe("the engine's process, from the main process", () => {
     // Nothing is answered, and the engine runs on as it was.
     expect(port1.sent).toEqual([]);
     expect(engine.running()).toMatchObject({ port: 4100 });
+  });
+
+  it("#3860: the stored file's line is the engine's own, in an entry with nothing else in it", async () => {
+    const line =
+      "A file no task needs any more could not be removed; the engine tries again later.";
+    expect({ ...(await import("@clawtrate/engine/file-not-removed")) }).toEqual({
+      FILE_NOT_REMOVED_LINE: line,
+    });
+    expect(FILE_NOT_REMOVED_LINE).toBe(line);
   });
 
   it("goes on in a process of its own once the reader of its standard error has closed, however many sweeps say it", async () => {
@@ -608,6 +698,68 @@ describe("what the app says when its engine can't start", () => {
     }
   });
 
+  it("says the engine is held, with Try again, which starts it again, for each reason", async () => {
+    quietErrors();
+    const reason =
+      "Port 4790 is in use by another program; the engine keeps its port for its devices.";
+    const helds = [
+      new EngineHeldError("failing", { failures: 3, reason }),
+      new EngineHeldError("failing", { failures: 3 }),
+      new EngineHeldError("no-copy", {
+        reason: "ENOSPC",
+        needed: 200 * 1024 * 1024,
+        free: 1024 * 1024,
+      }),
+      new EngineHeldError("no-copy", { reason: "EACCES" }),
+    ];
+    const words = [
+      "Clawtrate's engine failed to start 3 times after this update, so it put its records back as they were and stopped trying. The last failure: Port 4790 is in use by another program; the engine keeps its port for its devices. Fix that and try again, or reinstall the version of Clawtrate you had before.",
+      "Clawtrate's engine failed to start 3 times after this update, so it put its records back as they were and stopped trying. Try again, or reinstall the version of Clawtrate you had before.",
+      "Clawtrate needs 200 MB free to keep a copy of its records before this update changes them, and this Mac has 1 MB. Nothing was changed. Free some space, then try again.",
+      "Clawtrate couldn't keep a copy of its records before this update changes them (EACCES), so nothing was changed. Try again, or reinstall the version of Clawtrate you had before.",
+    ];
+    for (const [at, held] of helds.entries()) {
+      expect(heldDetail(held.held)).toBe(words[at]);
+      const { dialog, boxes, errors } = fakeDialog([0]);
+      const start = vi
+        .fn<() => Promise<string>>()
+        .mockRejectedValueOnce(held)
+        .mockResolvedValueOnce("runtime");
+      expect(await startSayingWhy(start, dialog, () => false)).toBe("runtime");
+      expect(start).toHaveBeenCalledTimes(2);
+      expect(boxes).toEqual([
+        {
+          type: "error",
+          title: "Clawtrate couldn't start",
+          message: "Clawtrate couldn't start",
+          detail: words[at],
+          buttons: ["Try again", quitWord(process.platform)],
+          defaultId: 0,
+          cancelId: 1,
+        },
+      ]);
+      expect(errors).toEqual([]);
+      // Its other button leaves.
+      const leaving = fakeDialog([1]);
+      expect(tryAgainWhenHeld(leaving.dialog, held.held)).toBe(false);
+    }
+  });
+
+  it("carries the engine's fields on a held start, never its words, and asks with them on a restart", async () => {
+    const { engine, channels } = supervised();
+    const sent = {
+      type: "failed",
+      code: "HELD",
+      why: "failing",
+      failures: 3,
+      reason: "Port 4790 is in use.",
+    };
+    channels[0]!.port2.postMessage(sent);
+    await expect(engine.ready).rejects.toMatchObject({
+      held: { why: "failing", failures: 3, reason: "Port 4790 is in use." },
+    });
+  });
+
   it("leaves on its other button, Esc or a close box", async () => {
     quietErrors();
     const { dialog, boxes } = fakeDialog([1]);
@@ -747,6 +899,43 @@ async function newBot(runtime: EngineHostRuntime) {
 }
 
 describe("the desktop app on its engine", () => {
+  it.each([false, true])(
+    "#3348: a local view uses only the Stop capability sent at engine startup (%s)",
+    async (enabled) => {
+      const engine = inProcessEngine(join(tempDir("engine-process-"), "home"));
+      const show = vi.fn<(actor: ComputerActivity | null) => void>();
+      const preview = vi.fn(async () => ({ status: "frame" as const, jpeg: "example" }));
+      const host = { perform: vi.fn(), close: vi.fn(), preview };
+      const desktop = startDesktopEngine({
+        ...engine,
+        version: "0.2.0",
+        computerHost: enabled ? windowlessComputer(() => host, show) : host,
+      });
+      onTestFinished(() => desktop.stop());
+      const runtime = await desktop.started;
+      expect(engine.starts[0]!.useComputer).toBe(true);
+      expect(engine.starts[0]!.computerActivity).toBe(enabled || undefined);
+      const { window, botId } = await newBot(runtime);
+      const { key } = await window.apply({ type: "createTask", botId, text: "", label: null });
+      const { gatewayId, target, hello } = runtime.client.state.connection;
+      const read = () =>
+        window.apply({ type: "viewMac", key, full: true, stamp: { gatewayId, target, hello } });
+      await expect(read()).resolves.toMatchObject({ jpeg: "example", control: false });
+      if (enabled) {
+        const actor = show.mock.calls[0]![0]!;
+        expect(actor.kind).toBe("watching");
+        actor.stop();
+        expect(host.close).toHaveBeenCalledOnce();
+        expect(show).toHaveBeenLastCalledWith(null);
+        await expect(read()).resolves.toMatchObject({ status: "failed", control: false });
+        expect(preview).toHaveBeenCalledOnce();
+      } else {
+        await expect(read()).resolves.toMatchObject({ jpeg: "example" });
+        expect(show).not.toHaveBeenCalled();
+      }
+    },
+  );
+
   it("connects once the engine listens, takes a window's commands, and refuses its connect elsewhere", async () => {
     const engine = inProcessEngine(join(tempDir("engine-process-"), "home"));
     const desktop = startDesktopEngine({ ...engine, version: "0.2.0" });

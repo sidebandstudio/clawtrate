@@ -10,5 +10,4 @@
     - radio "Beta" [disabled]
     - text: Beta
   - group: Build details
-  - button "Credits and licenses"
   - status: Clawtrate couldn't confirm that the macOS updater accepted the update. macOS may still install it when Clawtrate quits. After reopening, Clawtrate reports the version that is running.

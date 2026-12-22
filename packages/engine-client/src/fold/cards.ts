@@ -1,10 +1,11 @@
 // An agent's open requests as the cards a task shows: a question card, or an approval card.
-import type {
-  ApprovalCard,
-  ApprovalDecision,
-  ApprovalStatus,
-  QuestionCard,
-  QuestionStatus,
+import {
+  allowedActionOf,
+  type ApprovalCard,
+  type ApprovalDecision,
+  type ApprovalStatus,
+  type QuestionCard,
+  type QuestionStatus,
 } from "@clawtrate/core";
 import type { AgentRequest } from "@clawtrate/engine/wire";
 
@@ -92,7 +93,8 @@ const decisionOf = (optionId: string): ApprovalDecision | undefined =>
  * knows and one of which denies. Any other is drawn as a question with the agent's own labels.
  */
 export function drawnAs(request: AgentRequest): AgentRequest["kind"] {
-  if (request.kind === "approval" && request.action?.computer) return "approval";
+  if (request.kind === "approval" && (request.action?.computer || request.action?.mail))
+    return "approval";
   const known = request.options.every(
     (option) => decisionOf(option.id) !== undefined || STOPS.has(option.id),
   );
@@ -100,15 +102,34 @@ export function drawnAs(request: AgentRequest): AgentRequest["kind"] {
   return request.kind === "approval" && known && denies ? "approval" : "question";
 }
 
-/** The request's own option for a decision, or undefined when it offers none. */
+/**
+ * The request's own option for a decision, or undefined when it offers none. "Always allow" is the
+ * engine's own answer on an exact action (`RequestAction.exact`): its option is the one that allows
+ * once, sent with `always`. Only a request for this Mac's consent offers its own.
+ */
 export function optionFor(request: AgentRequest, decision: ApprovalDecision): string | undefined {
-  return request.options.find((option) => decisionOf(option.id) === decision)?.id;
+  // An email: Send, or Don't send; never for good.
+  if (request.action?.mail !== undefined) {
+    const id = decision === "allow-once" ? "send" : decision === "deny" ? "decline" : undefined;
+    return request.options.find((option) => option.id === id)?.id;
+  }
+  const engines = decision === "allow-always" && !request.action?.computer;
+  if (engines && !allowedActionOf(request.action)) return undefined;
+  const wanted = engines ? "allow-once" : decision;
+  return request.options.find((option) => decisionOf(option.id) === wanted)?.id;
 }
+
+/** An approval the engine answered from the bot's allowed actions: it shows no card. */
+export const answeredByStanding = (request: AgentRequest): boolean =>
+  (request.answer as { standing?: unknown } | null)?.standing === true;
 
 /** The decision the option chosen made, a "Decline and stop" being a Deny. */
 function chosen(request: AgentRequest): ApprovalDecision | null {
-  const optionId = (request.answer as { optionId?: unknown } | null)?.optionId;
+  const answer = request.answer as { optionId?: unknown; always?: unknown } | null;
+  const optionId = answer?.optionId;
   if (typeof optionId !== "string") return null;
+  if (request.action?.mail !== undefined && optionId === "send") return "allow-once";
+  if (answer?.always === true) return "allow-always";
   return STOPS.has(optionId) ? "deny" : (decisionOf(optionId) ?? null);
 }
 
@@ -130,7 +151,7 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
     sessionKey: request.taskId,
     agentId: botId,
     runId: request.turnId,
-    toolCallId: null,
+    toolCallId: request.itemId ?? null,
     stepId: null,
     runEnded: false,
     createdAt: request.createdAt,
@@ -149,12 +170,15 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
     plugin: {
       title: request.prompt,
       description: null,
-      detail: null,
+      // The whole text the prompt shows only the first words of, opened from the card.
+      detail: request.text ?? null,
+      ...(request.textCut === true && { detailCut: true }),
       severity: null,
       pluginId: null,
       toolName: null,
     },
     ...(request.action === undefined ? {} : { action: request.action }),
+    ...(request.ownerOnly === true && { ownerOnly: true }),
     systemAgent: null,
     scope: null,
     decisionDigest: "",

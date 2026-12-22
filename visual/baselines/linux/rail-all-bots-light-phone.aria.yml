@@ -5,7 +5,7 @@
   - button "Clear bot filter"
   - list:
     - listitem:
-      - button "Back to tasks": All bots
+      - heading "Bots" [level=2]
       - 'button "Sort bots: Recent activity"'
       - button "Add a bot"
     - listitem:
@@ -13,6 +13,8 @@
         - listitem:
           - button "Marlow, editing": Marlow editing
           - button "More for Marlow"
+    - listitem:
+      - button "Back to tasks"
   - status
   - button "Routines"
   - button "This Mac, running."

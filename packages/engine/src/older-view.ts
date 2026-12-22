@@ -12,8 +12,10 @@
 //   A safe representation of an ended retry is required before retries are offered to anyone.
 // Nothing else changes: not the record, not a real message's id, not a receipt, and not an
 // ordinary queued message.
+import { withQuotes } from "./turns/quotes.ts";
+import { withoutUsed } from "./turns/usage.ts";
 import type { StoredEvent } from "./types.ts";
-import type { Turn } from "./wire/frames.ts";
+import type { AgentRequest, Message, RequestAction, Turn } from "./wire/frames.ts";
 
 /** A turn as such a connection is sent it: a retry's own names its own id as its message. */
 export function olderTurn(turn: Turn): Turn {
@@ -42,4 +44,106 @@ export function olderTurns<T extends { turns: Turn[] }>(held: T): T {
   return held.turns.some((turn) => turn.retryOf !== undefined)
     ? { ...held, turns: held.turns.map(olderTurn) }
     : held;
+}
+
+/**
+ * What a connection's app understands, as it said (`connection.understands`): `retries`, a retry's
+ * own turn as kept; `recovery`, what a restart did to a turn (`Turn.recovery`); `quotes`, a
+ * message's passages (`Message.quotes`).
+ */
+export interface View {
+  retries: boolean;
+  recovery: boolean;
+  quotes: boolean;
+  /** An email a bot asks to send, with its exact content (`RequestAction.mail`). */
+  mail: boolean;
+}
+
+/** What an app that doesn't read emails is told of one, in place of the bot's request. */
+export const olderMailPrompt = (from: string): string =>
+  `A bot wants to send an email from ${from}. Update Clawtrate to see the email and decide.`;
+
+/**
+ * A request, or its `request.changed` payload, as an app that doesn't read emails is sent it: no
+ * email, and only Don't send, which it draws as a Deny. Such an app can't show what would go, so it
+ * is never offered Send. Any other request is as kept.
+ */
+function withoutMail<T extends { prompt?: unknown; options?: unknown; action?: unknown }>(
+  request: T,
+): T {
+  const action = request.action as RequestAction | undefined;
+  if (action?.mail === undefined) return request;
+  const { mail, ...rest } = action;
+  return {
+    ...request,
+    prompt: olderMailPrompt(mail.from),
+    options: [{ id: "decline", label: "Don't send" }],
+    action: rest,
+  };
+}
+
+/**
+ * A turn as an app that doesn't read `recovery` is sent it: work whose outcome is not known after
+ * a restart is an ordinary stopped turn, with nothing that offers to send its message again, which
+ * such an app offers for any turn stopped at a restart. Every other turn is as kept.
+ */
+function withoutRecovery(turn: Turn): Turn {
+  if (turn.recovery?.outcome !== "unknown") return turn;
+  const { recovery: _recovery, ...rest } = turn;
+  return { ...rest, failureKind: null };
+}
+
+/** An event as such an app is sent it: such a turn's end is an ordinary stop. */
+function eventWithoutRecovery(event: StoredEvent): StoredEvent {
+  const { kind, payload } = event;
+  const recovery = payload.recovery as { outcome?: unknown } | undefined;
+  if (kind !== "turn.ended" || recovery?.outcome !== "unknown") return event;
+  const { recovery: _recovery, failureKind: _failure, ...rest } = payload;
+  return { ...event, payload: rest };
+}
+
+/**
+ * A message, or its `message.sent` payload, as an app that doesn't read quotes is sent it: such an
+ * app drops `quotes`, so its passages and comments come as text before its own words, as its bot
+ * is given them. A quote-only message is then not empty.
+ */
+function withoutQuotes<T extends { text?: unknown; quotes?: unknown }>(message: T): T {
+  if (message.quotes === undefined) return message;
+  const { quotes, ...rest } = message;
+  return { ...rest, text: withQuotes(String(message.text), quotes as Message["quotes"]) } as T;
+}
+
+/** An event as a connection with `view` is sent it. */
+export function viewEvent(given: StoredEvent, view: View): StoredEvent {
+  // Who said it is the engine's own record (`turns/speaker.ts`): no client is sent it.
+  const { speaker: _speaker, ...payload } = given.payload;
+  const event = "speaker" in given.payload ? { ...given, payload } : given;
+  const kept = withoutUsed(event);
+  const retried = view.retries ? kept : olderEvent(kept);
+  const recovered = view.recovery ? retried : eventWithoutRecovery(retried);
+  const mailed =
+    view.mail || recovered.kind !== "request.changed"
+      ? recovered
+      : { ...recovered, payload: withoutMail(recovered.payload) };
+  return view.quotes || mailed.kind !== "message.sent"
+    ? mailed
+    : { ...mailed, payload: withoutQuotes(mailed.payload) };
+}
+
+/** A snapshot or a page of history as a connection with `view` is sent it. */
+export function viewHeld<
+  T extends { turns: Turn[]; messages: Message[]; requests?: AgentRequest[] },
+>(held: T, view: View): T {
+  const asked =
+    view.mail || held.requests === undefined
+      ? held
+      : { ...held, requests: held.requests.map(withoutMail) };
+  const retried = view.retries ? asked : olderTurns(asked);
+  const quoted = view.quotes
+    ? retried
+    : { ...retried, messages: retried.messages.map(withoutQuotes) };
+  if (view.recovery || !quoted.turns.some((turn) => turn.recovery?.outcome === "unknown")) {
+    return quoted;
+  }
+  return { ...quoted, turns: quoted.turns.map(withoutRecovery) };
 }

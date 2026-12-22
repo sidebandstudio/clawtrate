@@ -74,21 +74,26 @@ function sendCopy(client: EngineClient, key: string, message: Message): Promise<
     sizeBytes: file.size,
   }));
   const files = message.files.map((file) => ({ fileId: file.id }));
-  return client.sending(key, { text: message.text, attachments, files }, async (outgoing) => {
-    // A link the person took back stays taken back.
-    const keys = message.links
-      .filter((link) => link.state !== "unlinked")
-      .map((link) => link.taskId);
-    const links = await checkedLinks(client, botOf(client, key), keys);
-    const payload = {
-      taskId: key,
-      text: message.text,
-      ...(message.files.length === 0 ? {} : { files: message.files.map((file) => file.id) }),
-      ...links,
-    };
-    const { made } = await client.command("message.send", payload, outgoing);
-    return made[0]!;
-  });
+  return client.sending(
+    key,
+    { text: message.text, attachments, files, quotes: message.quotes },
+    async (outgoing) => {
+      // A link the person took back stays taken back.
+      const keys = message.links
+        .filter((link) => link.state !== "unlinked")
+        .map((link) => link.taskId);
+      const links = await checkedLinks(client, botOf(client, key), keys);
+      const payload = {
+        taskId: key,
+        text: message.text,
+        ...(message.quotes?.length && { quotes: message.quotes }),
+        ...(message.files.length === 0 ? {} : { files: message.files.map((file) => file.id) }),
+        ...links,
+      };
+      const { made } = await client.command("message.send", payload, outgoing);
+      return made[0]!;
+    },
+  );
 }
 
 /**

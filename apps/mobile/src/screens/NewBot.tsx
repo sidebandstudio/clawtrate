@@ -22,8 +22,11 @@ import { jobGiven, JOB_PROMPT, type SetupAsk } from "../../../../packages/ui/src
 import {
   accountGroups,
   accountLine,
+  ASK_FIRST_CHOICES,
+  ASK_FIRST_LABEL,
   accountParts,
   defaultRef,
+  EFFORT_LABEL,
   firstNewBotAccount,
   GATEWAY_CHOICE,
   gatewayLine,
@@ -61,6 +64,8 @@ import {
   type NewBotDraft,
   type useNewBotDraft,
 } from "../presentation/new-bot.ts";
+import { modelName } from "../presentation/task-model.ts";
+import { sharedMachineLabel } from "../machine.ts";
 import { useRuntime } from "../runtime.ts";
 import { accessibilitySize, FONTS, stacked, useTheme } from "../theme/index.ts";
 
@@ -100,6 +105,7 @@ export function NewBotSheet({
   onClose,
   onCreated,
   onImport,
+  onStack = false,
 }: {
   state: ClawtrateState;
   draftState: ReturnType<typeof useNewBotDraft>;
@@ -107,9 +113,12 @@ export function NewBotSheet({
   onCreated: (botId: string, ask?: SetupAsk) => void;
   /** Import a bot file…, where the app offers it: on an engine. */
   onImport?: () => void;
+  /** A full-screen screen on the app's stack, not a modal of its own. */
+  onStack?: boolean;
 }) {
   return (
     <NewBot
+      onStack={onStack}
       state={state}
       draft={draftState.draft}
       setDraft={draftState.patch}
@@ -130,6 +139,7 @@ function NewBot({
   onClose,
   onCreated,
   onImport,
+  onStack,
 }: {
   state: ClawtrateState;
   draft: NewBotDraft;
@@ -137,6 +147,7 @@ function NewBot({
   onClose: () => void;
   onCreated: (botId: string, ask?: SetupAsk) => void;
   onImport?: () => void;
+  onStack: boolean;
 }) {
   const { c, scheme } = useTheme();
   const sheet = useSheetAnimation();
@@ -150,12 +161,14 @@ function NewBot({
     <Button label="Import a bot file…" testID="new-bot-import" onPress={onImport} />
   );
   const largeText = stacked(fontScale);
-  const { send, client, redact, engine, simulator } = useRuntime();
+  const runtime = useRuntime();
+  const { send, client, redact, engine, simulator } = runtime;
+  const machine = sharedMachineLabel(runtime);
   const { accounts, bots, connection } = state;
   const stamp = useOpenedOn(connection);
   const same = sameStamp(stamp, connection);
   const connected = same && connection.status === "connected";
-  const admin = connected && connection.canAdmin;
+  const admin = connected && connection.canManage;
   const hasJob = jobGiven(draft.job);
   const onAccount = draft.step === "account" && hasJob;
   const [startLook] = useState(() => firstLook(simulator));
@@ -192,7 +205,7 @@ function NewBot({
   const [jobMissing, setJobMissing] = useState(false);
   const [problem, setProblem] = useState<"picture" | "create" | null>(null);
   const [granted, setGranted] = useState(false);
-  const hadAdmin = useRef(connection.canAdmin);
+  const hadAdmin = useRef(connection.canManage);
   const { readingAccounts, refresh } = useRefreshAccounts(send, connected, connection.connectedAt);
   useEffect(() => {
     active.current = true;
@@ -206,12 +219,12 @@ function NewBot({
       !hadAdmin.current &&
       connection.upgrade.status === "approved" &&
       connection.upgrade.scopes.includes(ADMIN_SCOPE);
-    hadAdmin.current = connection.canAdmin;
+    hadAdmin.current = connection.canManage;
     if (newlyGranted) {
       setGranted(true);
       announce("Admin access granted. You can change this now.");
     }
-  }, [admin, connection.canAdmin, connection.upgrade]);
+  }, [admin, connection.canManage, connection.upgrade]);
   useEffect(() => {
     if (!granted) return;
     const timer = setTimeout(() => setGranted(false), 4000);
@@ -231,6 +244,10 @@ function NewBot({
     }
   }, [draft.account, named, onAccount, setDraft]);
   const plan = currentRead ? accountPlan(accounts, draft.account) : null;
+  // Only the engine keeps it; an agent it can't hold to ask first keeps working without asking.
+  const canAskFirst =
+    state.engineAgents?.find((each) => each.agent === plan?.provider)?.canAskFirst !== false;
+  const permissions = canAskFirst ? (draft.permissions ?? "ask") : "full";
   const creation = same ? accounts.creation : null;
   const partial = creation?.status === "partial" ? creation : null;
   // Finish and a check after an uncertain Create use the original creation plan.
@@ -238,7 +255,7 @@ function NewBot({
   const foot = newBotFoot(creation, working, problem === "create", admin && !!plan && hasJob, on);
   const live = () => {
     const now = client.store.get().connection;
-    return active.current && now.status === "connected" && now.canAdmin && sameStamp(stamp, now);
+    return active.current && now.status === "connected" && now.canManage && sameStamp(stamp, now);
   };
   const submitted = draft.submittedJob;
   const retainedSubmission =
@@ -324,6 +341,7 @@ function NewBot({
             job: submission?.text ?? cleanJob(draft.job),
             avatar,
             ...plan!,
+            ...(engine && { permissions }),
             stamp,
           });
       const now = client.store.get().connection;
@@ -347,18 +365,26 @@ function NewBot({
       if (active.current) setWorking(false);
     }
   };
-  const radio = (id: string, title: string, detail: string, accountId?: string, warn?: string) => {
-    const checked = draft.account === id;
+  /** An account's choice, unless `picked` says what else it chooses. */
+  const radio = (
+    id: string,
+    title: string,
+    detail: string | null,
+    accountId?: string,
+    warn?: string,
+    picked?: { checked: boolean; onPress: () => void },
+  ) => {
+    const checked = picked?.checked ?? draft.account === id;
     const disabled = !admin || foot.busy || partial !== null;
     return (
       <Pressable
         key={id}
-        testID={id === GATEWAY_CHOICE ? "new-bot-gateway-choice" : "new-bot-account"}
+        testID={picked ? id : id === GATEWAY_CHOICE ? "new-bot-gateway-choice" : "new-bot-account"}
         accessibilityRole="radio"
         accessibilityLabel={[title, accountId, detail].filter(Boolean).join(", ")}
         accessibilityState={{ checked, disabled }}
         disabled={disabled}
-        onPress={() => setDraft({ account: id })}
+        onPress={() => (picked ? picked.onPress() : setDraft({ account: id }))}
         style={{
           minHeight: 44,
           flexDirection: "row",
@@ -376,9 +402,11 @@ function NewBot({
               {accountId}
             </Txt>
           )}
-          <Txt size={13} color={warn ? "warn" : "text-muted"}>
-            {detail}
-          </Txt>
+          {detail !== null && (
+            <Txt size={13} color={warn ? "warn" : "text-muted"}>
+              {detail}
+            </Txt>
+          )}
         </View>
         {checked && <CheckIcon color={c.text} />}
       </Pressable>
@@ -394,6 +422,325 @@ function NewBot({
       : creation?.status === "checking" && !creation.slow
         ? `Checking whether ${redact(creation.name)} was created…`
         : foot.note;
+  const page = (
+    <ScreenFrame
+      testID="new-bot"
+      accessibilityViewIsModal
+      style={{ flex: 1, backgroundColor: c.bg }}
+    >
+      <KeyboardPadding style={{ flex: 1 }}>
+        <ClockRow style={{ flexDirection: "row", gap: 12, alignItems: "center", padding: 16 }}>
+          {onAccount && !foot.busy && canGoBack && (
+            <RoundButton label="Back" testID="new-bot-back" onPress={() => changeStep("look")}>
+              <BackIcon color={c.text} />
+            </RoundButton>
+          )}
+          <PageTitle style={{ flex: 1 }}>{onAccount ? "Account" : "New bot"}</PageTitle>
+          {!foot.busy && (
+            <RoundButton label="Close" testID="new-bot-close" onPress={close}>
+              <CloseIcon color={c.text} />
+            </RoundButton>
+          )}
+        </ClockRow>
+        <ScrollView
+          key={draft.step}
+          ref={scroller}
+          keyboardShouldPersistTaps="handled"
+          onScroll={(event) => {
+            scrollY.current = event.nativeEvent.contentOffset.y;
+          }}
+          scrollEventThrottle={16}
+          contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}
+        >
+          {machine && <Txt color="text-muted">{machine}</Txt>}
+          {onAccount ? (
+            <View style={{ alignItems: "center" }}>
+              <PictureForCapture choice={picture} size={56} svg={svg} />
+            </View>
+          ) : (
+            (!wide || keyboard === 0) && (
+              <Pressable
+                testID="new-bot-picture"
+                accessibilityRole="button"
+                accessibilityLabel="Change picture"
+                accessibilityState={{ expanded: looking }}
+                onPress={() => setLooking(!looking)}
+                style={{ alignItems: "center" }}
+              >
+                <Creature choice={picture} variation={PICKER_VARIATION} size={104} centred />
+                <View style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 4 }}>
+                  <View style={{ transform: [{ rotate: looking ? "90deg" : "0deg" }] }}>
+                    <ChevronIcon color={c["text-muted"]} />
+                  </View>
+                  <Txt color="text-muted">Change picture</Txt>
+                </View>
+              </Pressable>
+            )
+          )}
+          {onAccount ? (
+            <>
+              <Txt style={{ textAlign: "center" }}>
+                Choose the account {redact(name)} runs on.
+                {on === undefined && " The sign-in stays on your gateway."}
+              </Txt>
+              <View accessibilityRole="radiogroup" accessibilityLabel="Accounts" style={{ gap: 8 }}>
+                {failed ? (
+                  <>
+                    <Txt>
+                      {on === undefined
+                        ? "Couldn't load the gateway's accounts."
+                        : `Couldn't load the accounts on ${on}.`}
+                    </Txt>
+                    <Button label="Try again" onPress={refresh} />
+                  </>
+                ) : !ready ? (
+                  <Txt color="text-muted" accessibilityState={{ busy: true }}>
+                    Loading accounts…
+                  </Txt>
+                ) : shared.length === 0 ? (
+                  <>
+                    <View style={{ gap: 4 }}>
+                      <Txt color="text-muted">No accounts yet</Txt>
+                      <Txt size={13} color="text-muted" testID="new-bot-no-accounts-pointer">
+                        {on === undefined ? NO_ACCOUNTS_POINTER : noAccountsOn(on, accounts)}
+                      </Txt>
+                    </View>
+                    <Button
+                      testID="new-bot-refresh-accounts"
+                      label={readingAccounts ? READING_ACCOUNTS : READ_ACCOUNTS_AGAIN}
+                      disabled={readingAccounts || foot.busy}
+                      busy={readingAccounts}
+                      onPress={refresh}
+                    />
+                  </>
+                ) : null}
+                {accountGroups(shared, false)
+                  .filter((group) => on === undefined || group.title !== "Added on the gateway")
+                  .map((group) => (
+                    <View key={group.title} style={{ gap: 4 }}>
+                      <Txt accessibilityRole="header" size={13} color="text-muted">
+                        {group.title}
+                      </Txt>
+                      {group.accounts.map((account) => {
+                        const { label, id } = accountParts(account, accounts);
+                        const line = accountLine(account, accounts, bots, Date.now());
+                        return radio(
+                          account.id,
+                          redact(
+                            [providerName(account.provider), label].filter(Boolean).join(" · "),
+                          ),
+                          redact(
+                            [line.kind, line.state?.word, line.users].filter(Boolean).join(" · "),
+                          ),
+                          id ? redact(id) : undefined,
+                          line.state?.word,
+                        );
+                      })}
+                    </View>
+                  ))}
+                {on === undefined && (
+                  <View style={{ marginTop: 12 }}>
+                    {radio(GATEWAY_CHOICE, "Let the gateway choose", gatewayDetail)}
+                  </View>
+                )}
+              </View>
+              {on === undefined && named && named === draft.account && (
+                <Txt size={13} color="text-muted">
+                  Chosen because the gateway's default model names it.
+                </Txt>
+              )}
+              {plan && (
+                <View style={{ flexDirection: "row", gap: 12 }}>
+                  <View style={{ flex: 1 }}>
+                    <Txt size={13} color="text-muted">
+                      Model
+                    </Txt>
+                    <Txt>
+                      {redact(
+                        engine
+                          ? modelName(accounts.models, `${plan.provider}/${plan.model}`)
+                          : plan.model,
+                      )}
+                    </Txt>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Txt size={13} color="text-muted">
+                      {EFFORT_LABEL}
+                    </Txt>
+                    <Txt>{levelWord(plan.effort)}</Txt>
+                  </View>
+                </View>
+              )}
+              {engine && plan && canAskFirst && (
+                <View
+                  accessibilityRole="radiogroup"
+                  accessibilityLabel={ASK_FIRST_LABEL}
+                  style={{ gap: 4 }}
+                >
+                  <Txt accessibilityRole="header" size={13} color="text-muted">
+                    {ASK_FIRST_LABEL}
+                  </Txt>
+                  {ASK_FIRST_CHOICES.map(({ id, name }) =>
+                    radio(`new-bot-ask-first-${id}`, name, null, undefined, undefined, {
+                      checked: permissions === id,
+                      onPress: () => setDraft({ permissions: id }),
+                    }),
+                  )}
+                </View>
+              )}
+            </>
+          ) : (
+            <ClockRow clear={wide} style={{ gap: 12 }}>
+              {looking && (
+                <View style={{ gap: 12, paddingBottom: 12 }}>
+                  <CreaturePicker choice={picture} onChoose={(picture) => setDraft({ picture })} />
+                </View>
+              )}
+              <TextInput
+                testID="new-bot-name"
+                accessibilityLabel="Name"
+                // At accessibility text sizes the keyboard can cover the picker's scroll area.
+                autoFocus={draft.name.length === 0 && !largeText}
+                placeholder="Name"
+                placeholderTextColor={c["text-faint"]}
+                keyboardAppearance={scheme}
+                value={draft.name}
+                onChangeText={(name) => setDraft({ name })}
+                returnKeyType="next"
+                submitBehavior="submit"
+                onSubmitEditing={() => (hasJob ? changeStep("account") : jobField.current?.focus())}
+                style={{
+                  minHeight: 52,
+                  borderRadius: 26,
+                  backgroundColor: c["bg-inset"],
+                  color: c.text,
+                  fontFamily: FONTS.medium,
+                  fontSize: 17,
+                  textAlign: "center",
+                  paddingHorizontal: 16,
+                }}
+              />
+              <View ref={jobGroup} style={{ gap: 6 }}>
+                <Txt weight="medium" accessibilityElementsHidden>
+                  {JOB_PROMPT}
+                </Txt>
+                <BotJobInput
+                  inputRef={jobField}
+                  id="new-bot-job"
+                  label={JOB_PROMPT}
+                  value={draft.job}
+                  onChange={(job) => setDraft({ job })}
+                  onFocus={revealJob}
+                  onContentSizeChange={revealJob}
+                />
+                {jobMissing && !hasJob && (
+                  <Txt testID="new-bot-job-error" color="danger" accessibilityRole="alert">
+                    {NEEDS_A_JOB}
+                  </Txt>
+                )}
+              </View>
+              {scrollImport && importButton}
+            </ClockRow>
+          )}
+        </ScrollView>
+        {/* At the largest text sizes the account step's foot takes at most 35% of the sheet and
+              scrolls, so the accounts above it stay in reach, as a chat's read-only foot does. */}
+        <ScrollView
+          testID="new-bot-foot"
+          style={{ flexGrow: 0, flexShrink: 0, ...(onAccount && { maxHeight: "35%" }) }}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ padding: 16, gap: 8 }}
+        >
+          {!onAccount ? (
+            <ClockRow clear={wide}>
+              <View style={{ gap: 8 }}>
+                <Button
+                  label="Next"
+                  testID="new-bot-next"
+                  large
+                  variant="primary"
+                  onPress={() => changeStep("account")}
+                />
+                {!scrollImport && importButton}
+              </View>
+            </ClockRow>
+          ) : !same ? (
+            <Txt color="text-muted">
+              {`Reopen New bot to use ${on ?? "this gateway"}. Your draft is kept.`}
+            </Txt>
+          ) : admin && granted ? (
+            <Txt accessibilityLiveRegion="polite">
+              Admin access granted. You can change this now.
+            </Txt>
+          ) : !admin ? (
+            <Access connection={connection} testID="new-bot-access" need="admin" />
+          ) : (
+            <>
+              {note && (
+                <Txt accessibilityLiveRegion="polite" color={foot.busy ? "text-muted" : "danger"}>
+                  {note}
+                </Txt>
+              )}
+              {partial?.botId ? (
+                <>
+                  <Txt color="text-muted">
+                    {redact(partial.name)} exists, and isn't finished. {redact(partial.error ?? "")}
+                  </Txt>
+                  <Button
+                    testID="new-bot-finish"
+                    label={`Finish ${redact(partial.name)}`}
+                    variant="primary"
+                    large
+                    disabled={foot.busy}
+                    onPress={() => void create(partial.botId!)}
+                  />
+                  {!partial.missing.includes("listed") && !partial.missing.includes("identity") && (
+                    <Button
+                      label={`Open ${redact(partial.name)} as it is`}
+                      disabled={foot.busy}
+                      onPress={() => {
+                        if (live())
+                          showCreated(
+                            partial.botId!,
+                            partial.name,
+                            partial.missing.includes("job") ? undefined : retainedSubmission?.text,
+                          );
+                      }}
+                    />
+                  )}
+                </>
+              ) : (
+                <Button
+                  label={foot.label}
+                  testID="new-bot-create"
+                  variant="primary"
+                  large
+                  disabled={foot.disabled}
+                  busy={foot.busy}
+                  onPress={() => void create()}
+                />
+              )}
+              {draft.account === null &&
+                !foot.busy &&
+                (on === undefined || shared.length > 0) &&
+                // At the accessibility sizes the page's own sentence says to choose: only a
+                // note that adds to it stays.
+                (on === undefined || answering.length === 0 || !atAccessibilitySize) && (
+                  <Txt size={13} color="text-muted" style={{ textAlign: "center" }}>
+                    {on === undefined
+                      ? "Choose an account, or let the gateway choose."
+                      : answering.length === 0
+                        ? noAccountsOn(on, accounts)
+                        : "Choose an account."}
+                  </Txt>
+                )}
+            </>
+          )}
+        </ScrollView>
+      </KeyboardPadding>
+    </ScreenFrame>
+  );
+  if (onStack) return page;
   return (
     // Keep the React Native root in the window to receive system appearance changes.
     <Modal
@@ -403,313 +750,7 @@ function NewBot({
       animationType={sheet}
       onRequestClose={close}
     >
-      <ScreenFrame
-        testID="new-bot"
-        accessibilityViewIsModal
-        style={{ flex: 1, backgroundColor: c.bg }}
-      >
-        <KeyboardPadding style={{ flex: 1 }}>
-          <ClockRow style={{ flexDirection: "row", gap: 12, alignItems: "center", padding: 16 }}>
-            {onAccount && !foot.busy && canGoBack && (
-              <RoundButton label="Back" testID="new-bot-back" onPress={() => changeStep("look")}>
-                <BackIcon color={c.text} />
-              </RoundButton>
-            )}
-            <PageTitle style={{ flex: 1 }}>{onAccount ? "Account" : "New bot"}</PageTitle>
-            {!foot.busy && (
-              <RoundButton label="Close" testID="new-bot-close" onPress={close}>
-                <CloseIcon color={c.text} />
-              </RoundButton>
-            )}
-          </ClockRow>
-          <ScrollView
-            key={draft.step}
-            ref={scroller}
-            keyboardShouldPersistTaps="handled"
-            onScroll={(event) => {
-              scrollY.current = event.nativeEvent.contentOffset.y;
-            }}
-            scrollEventThrottle={16}
-            contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}
-          >
-            {onAccount ? (
-              <View style={{ alignItems: "center" }}>
-                <PictureForCapture choice={picture} size={56} svg={svg} />
-              </View>
-            ) : (
-              (!wide || keyboard === 0) && (
-                <Pressable
-                  testID="new-bot-picture"
-                  accessibilityRole="button"
-                  accessibilityLabel="Change picture"
-                  accessibilityState={{ expanded: looking }}
-                  onPress={() => setLooking(!looking)}
-                  style={{ alignItems: "center" }}
-                >
-                  <Creature choice={picture} variation={PICKER_VARIATION} size={104} centred />
-                  <View
-                    style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 4 }}
-                  >
-                    <View style={{ transform: [{ rotate: looking ? "90deg" : "0deg" }] }}>
-                      <ChevronIcon color={c["text-muted"]} />
-                    </View>
-                    <Txt color="text-muted">Change picture</Txt>
-                  </View>
-                </Pressable>
-              )
-            )}
-            {onAccount ? (
-              <>
-                <Txt style={{ textAlign: "center" }}>
-                  Choose the account {redact(name)} runs on.
-                  {on === undefined && " The sign-in stays on your gateway."}
-                </Txt>
-                <View
-                  accessibilityRole="radiogroup"
-                  accessibilityLabel="Accounts"
-                  style={{ gap: 8 }}
-                >
-                  {failed ? (
-                    <>
-                      <Txt>
-                        {on === undefined
-                          ? "Couldn't load the gateway's accounts."
-                          : `Couldn't load the accounts on ${on}.`}
-                      </Txt>
-                      <Button label="Try again" onPress={refresh} />
-                    </>
-                  ) : !ready ? (
-                    <Txt color="text-muted" accessibilityState={{ busy: true }}>
-                      Loading accounts…
-                    </Txt>
-                  ) : shared.length === 0 ? (
-                    <>
-                      <View style={{ gap: 4 }}>
-                        <Txt color="text-muted">No accounts yet</Txt>
-                        <Txt size={13} color="text-muted" testID="new-bot-no-accounts-pointer">
-                          {on === undefined ? NO_ACCOUNTS_POINTER : noAccountsOn(on)}
-                        </Txt>
-                      </View>
-                      <Button
-                        testID="new-bot-refresh-accounts"
-                        label={readingAccounts ? READING_ACCOUNTS : READ_ACCOUNTS_AGAIN}
-                        disabled={readingAccounts || foot.busy}
-                        busy={readingAccounts}
-                        onPress={refresh}
-                      />
-                    </>
-                  ) : null}
-                  {accountGroups(shared, false)
-                    .filter((group) => on === undefined || group.title !== "Added on the gateway")
-                    .map((group) => (
-                      <View key={group.title} style={{ gap: 4 }}>
-                        <Txt accessibilityRole="header" size={13} color="text-muted">
-                          {group.title}
-                        </Txt>
-                        {group.accounts.map((account) => {
-                          const { label, id } = accountParts(account, accounts);
-                          const line = accountLine(account, accounts, bots, Date.now());
-                          return radio(
-                            account.id,
-                            redact(
-                              [providerName(account.provider), label].filter(Boolean).join(" · "),
-                            ),
-                            redact(
-                              [line.kind, line.state?.word, line.users].filter(Boolean).join(" · "),
-                            ),
-                            id ? redact(id) : undefined,
-                            line.state?.word,
-                          );
-                        })}
-                      </View>
-                    ))}
-                  {on === undefined && (
-                    <View style={{ marginTop: 12 }}>
-                      {radio(GATEWAY_CHOICE, "Let the gateway choose", gatewayDetail)}
-                    </View>
-                  )}
-                </View>
-                {on === undefined && named && named === draft.account && (
-                  <Txt size={13} color="text-muted">
-                    Chosen because the gateway's default model names it.
-                  </Txt>
-                )}
-                {plan && (
-                  <View style={{ flexDirection: "row", gap: 12 }}>
-                    <View style={{ flex: 1 }}>
-                      <Txt size={13} color="text-muted">
-                        Model
-                      </Txt>
-                      <Txt>{redact(plan.model)}</Txt>
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Txt size={13} color="text-muted">
-                        Effort
-                      </Txt>
-                      <Txt>{levelWord(plan.effort)}</Txt>
-                    </View>
-                  </View>
-                )}
-              </>
-            ) : (
-              <ClockRow clear={wide} style={{ gap: 12 }}>
-                {looking && (
-                  <View style={{ gap: 12, paddingBottom: 12 }}>
-                    <CreaturePicker
-                      choice={picture}
-                      onChoose={(picture) => setDraft({ picture })}
-                    />
-                  </View>
-                )}
-                <TextInput
-                  testID="new-bot-name"
-                  accessibilityLabel="Name"
-                  // At accessibility text sizes the keyboard can cover the picker's scroll area.
-                  autoFocus={draft.name.length === 0 && !largeText}
-                  placeholder="Name"
-                  placeholderTextColor={c["text-faint"]}
-                  keyboardAppearance={scheme}
-                  value={draft.name}
-                  onChangeText={(name) => setDraft({ name })}
-                  returnKeyType="next"
-                  submitBehavior="submit"
-                  onSubmitEditing={() =>
-                    hasJob ? changeStep("account") : jobField.current?.focus()
-                  }
-                  style={{
-                    minHeight: 52,
-                    borderRadius: 26,
-                    backgroundColor: c["bg-inset"],
-                    color: c.text,
-                    fontFamily: FONTS.medium,
-                    fontSize: 17,
-                    textAlign: "center",
-                    paddingHorizontal: 16,
-                  }}
-                />
-                <View ref={jobGroup} style={{ gap: 6 }}>
-                  <Txt weight="medium" accessibilityElementsHidden>
-                    {JOB_PROMPT}
-                  </Txt>
-                  <BotJobInput
-                    inputRef={jobField}
-                    id="new-bot-job"
-                    label={JOB_PROMPT}
-                    value={draft.job}
-                    onChange={(job) => setDraft({ job })}
-                    onFocus={revealJob}
-                    onContentSizeChange={revealJob}
-                  />
-                  {jobMissing && !hasJob && (
-                    <Txt testID="new-bot-job-error" color="danger" accessibilityRole="alert">
-                      {NEEDS_A_JOB}
-                    </Txt>
-                  )}
-                </View>
-                {scrollImport && importButton}
-              </ClockRow>
-            )}
-          </ScrollView>
-          {/* At the largest text sizes the account step's foot takes at most 35% of the sheet and
-              scrolls, so the accounts above it stay in reach, as a chat's read-only foot does. */}
-          <ScrollView
-            testID="new-bot-foot"
-            style={{ flexGrow: 0, flexShrink: 0, ...(onAccount && { maxHeight: "35%" }) }}
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ padding: 16, gap: 8 }}
-          >
-            {!onAccount ? (
-              <ClockRow clear={wide}>
-                <View style={{ gap: 8 }}>
-                  <Button
-                    label="Next"
-                    testID="new-bot-next"
-                    large
-                    variant="primary"
-                    onPress={() => changeStep("account")}
-                  />
-                  {!scrollImport && importButton}
-                </View>
-              </ClockRow>
-            ) : !same ? (
-              <Txt color="text-muted">
-                {`Reopen New bot to use ${on ?? "this gateway"}. Your draft is kept.`}
-              </Txt>
-            ) : admin && granted ? (
-              <Txt accessibilityLiveRegion="polite">
-                Admin access granted. You can change this now.
-              </Txt>
-            ) : !admin ? (
-              <Access connection={connection} testID="new-bot-access" need="admin" />
-            ) : (
-              <>
-                {note && (
-                  <Txt accessibilityLiveRegion="polite" color={foot.busy ? "text-muted" : "danger"}>
-                    {note}
-                  </Txt>
-                )}
-                {partial?.botId ? (
-                  <>
-                    <Txt color="text-muted">
-                      {redact(partial.name)} exists, and isn't finished.{" "}
-                      {redact(partial.error ?? "")}
-                    </Txt>
-                    <Button
-                      testID="new-bot-finish"
-                      label={`Finish ${redact(partial.name)}`}
-                      variant="primary"
-                      large
-                      disabled={foot.busy}
-                      onPress={() => void create(partial.botId!)}
-                    />
-                    {!partial.missing.includes("listed") &&
-                      !partial.missing.includes("identity") && (
-                        <Button
-                          label={`Open ${redact(partial.name)} as it is`}
-                          disabled={foot.busy}
-                          onPress={() => {
-                            if (live())
-                              showCreated(
-                                partial.botId!,
-                                partial.name,
-                                partial.missing.includes("job")
-                                  ? undefined
-                                  : retainedSubmission?.text,
-                              );
-                          }}
-                        />
-                      )}
-                  </>
-                ) : (
-                  <Button
-                    label={foot.label}
-                    testID="new-bot-create"
-                    variant="primary"
-                    large
-                    disabled={foot.disabled}
-                    busy={foot.busy}
-                    onPress={() => void create()}
-                  />
-                )}
-                {draft.account === null &&
-                  !foot.busy &&
-                  (on === undefined || shared.length > 0) &&
-                  // At the accessibility sizes the page's own sentence says to choose: only a
-                  // note that adds to it stays.
-                  (on === undefined || answering.length === 0 || !atAccessibilitySize) && (
-                    <Txt size={13} color="text-muted" style={{ textAlign: "center" }}>
-                      {on === undefined
-                        ? "Choose an account, or let the gateway choose."
-                        : answering.length === 0
-                          ? noAccountsOn(on)
-                          : "Choose an account."}
-                    </Txt>
-                  )}
-              </>
-            )}
-          </ScrollView>
-        </KeyboardPadding>
-      </ScreenFrame>
+      {page}
     </Modal>
   );
 }

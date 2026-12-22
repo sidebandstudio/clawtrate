@@ -3,110 +3,84 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Payload } from "../types.ts";
 import type { DirectCall } from "../server.ts";
 import type { DirectRequest } from "../bots/work.ts";
-import { z } from "zod";
-import type { ComputerAction, ComputerHost, ComputerResult, Point } from "../computer.ts";
-import { defineTool, refuse, type Tool, type ToolContext } from "./tool.ts";
-
-const pixel = z.number().int().min(0).max(16383).optional();
-const input = {
-  action: z.enum([
-    "screenshot",
-    "click",
-    "double_click",
-    "right_click",
-    "move",
-    "drag",
-    "scroll",
-    "key",
-    "type",
-  ]),
-  x: pixel,
-  y: pixel,
-  to_x: pixel,
-  to_y: pixel,
-  direction: z.enum(["up", "down", "left", "right"]).optional(),
-  amount: z.number().int().min(1).max(100).optional(),
-  keys: z.string().min(1).max(80).optional(),
-  text: z.string().min(1).max(4096).optional(),
-};
-const modifiers = new Map([
-  ["cmd", "cmd"],
-  ["command", "cmd"],
-  ["meta", "cmd"],
-  ["shift", "shift"],
-  ["ctrl", "ctrl"],
-  ["control", "ctrl"],
-  ["alt", "alt"],
-  ["option", "alt"],
-]);
-const keys =
-  /^(?:[a-z]|f(?:[1-9]|1[0-2])|enter|tab|escape|space|backspace|delete|home|end|pageup|pagedown|up|down|left|right)$/;
-
-function point(x?: number, y?: number): Point {
-  if (x === undefined || y === undefined)
-    return refuse("Give both coordinates from the screenshot.");
-  return { x, y };
-}
-
-function actionOf(args: z.infer<z.ZodObject<typeof input>>): ComputerAction {
-  const { action, x, y, to_x, to_y, text, direction, amount } = args;
-  switch (action) {
-    case "screenshot":
-      return { action };
-    case "type":
-      return { action, text: text ?? refuse("Give the text to type.") };
-    case "key": {
-      const parts =
-        args.keys
-          ?.toLowerCase()
-          .split("+")
-          .map((part) => part.trim()) ?? [];
-      const last = parts.pop();
-      const key = last === "return" ? "enter" : last === "esc" ? "escape" : last;
-      if (!key || !keys.test(key))
-        return refuse("Give a key or shortcut. Use type for characters.");
-      return {
-        action,
-        key,
-        modifiers: parts.map((part) => modifiers.get(part) ?? refuse("Unknown modifier.")),
-      };
-    }
-    case "scroll":
-      return {
-        action,
-        ...point(x, y),
-        direction: direction ?? refuse("Give a scroll direction."),
-        amount: amount ?? 3,
-      };
-    case "drag":
-      return { action, ...point(x, y), to: point(to_x, to_y) };
-    default:
-      return { action, ...point(x, y) };
-  }
-}
+import { input, actionOf } from "./computer-actions.ts";
+import { computerActivity } from "./computer-activity.ts";
+import { computerView } from "./computer-view.ts";
+import { computerWords, type ComputerWords } from "./computer-words.ts";
+import {
+  characters,
+  inspectInstallation,
+  type ComputerAction,
+  type ComputerHost,
+  type ComputerResult,
+} from "../computer.ts";
+import { defineTool, refuse, ToolRefusal, type Tool, type ToolContext } from "./tool.ts";
+import { startedByOwn } from "./written.ts";
 
 const stopped = "Computer use stopped.";
-const unavailable = "This Mac couldn't carry out that action.";
-function resultOf(result: ComputerResult) {
+
+/** The session guide and the tool listing must give the same fallback rule. */
+export const COMPUTER_RULES =
+  "To use a Mac desktop or app, try the computer tool first. Use AppleScript or JXA from the " +
+  "shell only if computer is unavailable or cannot do the job. Never use a fallback to bypass " +
+  "a permission, a refusal, Stop or Take control. If the Mac is locked, has no display or has " +
+  "no one signed in, stop and say why in one line. Do not retry or ask anyone to unlock it. " +
+  "If screen capture fails or needs confirmation, stop and tell the person why in one line. " +
+  "Do not retry or use a script or another tool to get around it. " +
+  "Only the person answers Mac permission dialogs. Never answer one yourself. " +
+  "Before you click something that sends, posts, buys, deletes, or changes an account or a " +
+  "setting for the person, ask them with ask_question, unless they already asked for exactly " +
+  "that. " +
+  "If computer says the engine runs in the background, tell the person that plainly in " +
+  "one line, and don't send them to permissions, System Settings or a restart: none of them " +
+  "changes it. " +
+  "If computer says where Clawtrate has to be, or that there is more than one copy of it, tell the " +
+  "person that in its own words. Never delete, move or open a copy yourself.";
+
+/** Said first when typing stopped part-way, so the bot types nothing twice. */
+function typedSoFar(action: ComputerAction, { typed }: ComputerResult) {
+  if (action.action !== "type" || !typed) return "";
+  if (typed.count === 0)
+    return (
+      "Part of the text may have been typed already. " +
+      "Look at it with a screenshot before you type again. "
+    );
+  const all = characters(action.text);
+  const ending = all.slice(Math.max(0, typed.count - 10), typed.count).join("");
+  return (
+    `Typed the first ${typed.count} of ${all.length} characters, ending in ` +
+    `${JSON.stringify(ending)}, then stopped. Don't type that part again. ` +
+    (typed.unsure ? "The next few characters may have been typed too. " : "")
+  );
+}
+
+function resultOf(result: ComputerResult, words: ComputerWords, typed = "") {
+  const refuse = (reason: string): never => {
+    throw new ToolRefusal(typed + reason);
+  };
   switch (result.status) {
     case "picture":
       return { text: `Screenshot, ${result.width} by ${result.height} pixels.`, png: result.png };
     case "sent":
+      if (typed) return typed + "Type the rest next.";
       return "Input sent. Check the result with a screenshot.";
     case "confirmed":
       return "Done.";
     case "stale":
       return refuse("Take a fresh screenshot before using those coordinates.");
     case "locked":
-      return refuse("This Mac is locked.");
     case "display":
-      return refuse("This Mac has no available display.");
+    case "copies":
+    case "outside":
     case "accessibility":
-      return refuse("Clawtrate needs Accessibility access on this Mac.");
     case "recording":
-      return refuse("Clawtrate needs Screen Recording access on this Mac.");
+      return refuse(words[result.status]);
+    case "own-window":
+      return refuse(
+        "Clawtrate's own window is only for the person. Press cmd+space to open another app.",
+      );
     default:
-      return refuse(unavailable);
+      return refuse(words.failed);
   }
 }
 
@@ -130,17 +104,35 @@ function openCard(
   };
 }
 
-async function ask(context: ToolContext, turnId: string, name: string, signal: AbortSignal) {
+async function ask(
+  context: ToolContext,
+  turnId: string,
+  name: string,
+  signal: AbortSignal,
+  app: "installed" | "first" | "again" | undefined,
+) {
   const request = {
     turnId,
     requestId: `computer-${randomUUID()}`,
     kind: "approval",
-    action: { kind: "access", computer: "consent" },
+    action: {
+      kind: "access",
+      computer: "consent",
+      ...(app && { macAccess: "checking" }),
+      ...((app === "first" || app === "again") && { installClawtrate: true }),
+      ...(app === "again" && { reinstallFor: name }),
+    },
     prompt: `${name} wants to use this Mac`,
-    options: [
-      { id: "allow_once", label: "Allow for this task" },
-      { id: "always_allow", label: "Always allow" },
-    ],
+    options:
+      app === "again"
+        ? [
+            { id: "allow_once", label: "Allow" },
+            { id: "decline", label: "Stop" },
+          ]
+        : [
+            { id: "allow_once", label: "Allow for this task" },
+            { id: "always_allow", label: "Always allow" },
+          ],
   };
   const card = openCard(context, request, signal);
   const answer = await context
@@ -149,76 +141,112 @@ async function ask(context: ToolContext, turnId: string, name: string, signal: A
   if (signal.aborted || !answer) return false;
   if (!("optionId" in answer) || !["allow_once", "always_allow"].includes(answer.optionId))
     return false;
+  return { optionId: answer.optionId, requestId: request.requestId };
+}
+
+function grant(context: ToolContext, optionId: string) {
   return (
     context.commit("computer.permission", {
       botId: context.botId,
       on: true,
-      ...(answer.optionId === "allow_once" && { taskId: context.taskId }),
+      ...(optionId === "allow_once" && { taskId: context.taskId }),
     }).events.length > 0
   );
+}
+
+async function inspect(
+  installation: NonNullable<ComputerHost["installation"]>,
+  signal: AbortSignal,
+  stop: AbortController,
+  words: ComputerWords,
+) {
+  const status = await inspectInstallation(installation, signal);
+  if (signal.aborted) return refuse(stopped);
+  if (status === "ready" || status === "missing") return status;
+  stop.abort();
+  return refuse(status === "failed" ? words.noHost : words[status]);
+}
+
+async function confirmApp(
+  installation: NonNullable<ComputerHost["installation"]>,
+  offeredInstall: boolean,
+  signal: AbortSignal,
+  stop: AbortController,
+  words: ComputerWords,
+) {
+  // Recheck after any wait. The Mac may have locked, the app may have changed,
+  // or a viewer may have used the previous launch while the card was open.
+  if ((await inspect(installation, signal, stop, words)) === "ready") return;
+  if (!offeredInstall || !installation.install) {
+    stop.abort();
+    return refuse(words.noHost);
+  }
+  try {
+    await installation.install(signal);
+  } catch {
+    if (signal.aborted) return refuse(stopped);
+    stop.abort();
+    return refuse(words.noHost);
+  }
+  if ((await inspect(installation, signal, stop, words)) !== "ready") {
+    stop.abort();
+    return refuse(words.noHost);
+  }
 }
 
 type Permission = "accessibility" | "recording";
 type Waiting = { turnId: string; requestId: string; open: boolean };
 
+/**
+ * Whether the run may use the Mac now. A run that a message from the bot itself started asks in its
+ * task even while that is allowed (`asks`), and the owner's yes there holds for the rest of the run.
+ * "Always allow" covers it as any other.
+ */
+const mayUse = (
+  { record }: Pick<ToolContext, "record">,
+  run: { botId: string; taskId: string; asks: boolean },
+): boolean =>
+  record.view(
+    (state) =>
+      state.canUseMac(run.botId, run.taskId) &&
+      (!run.asks || state.bot(run.botId)?.canUseMac === true),
+  );
+
 /** A single turn owns the display. A second call cannot queue input behind a pending approval. */
-export function computerTool(host: ComputerHost | null) {
+export function computerTool(host: ComputerHost | null, name?: string) {
+  const words = computerWords(name);
   let owner:
     | {
         botId: string;
         taskId: string;
         turnId: string;
+        /** The bot's own message started it, and the owner has said no yes in it yet (`mayUse`). */
+        asks: boolean;
         stop: AbortController;
         busy: boolean;
-        needsPicture: boolean;
+        inspected?: true;
+        needsPicture: "control" | "setup" | undefined;
+        stopReason?: string;
       }
     | undefined;
   let waiting: Waiting | undefined;
-  // This belongs to the person, not to a run. A different bot or a new turn must also wait.
-  let held: AbortController | undefined;
   let dispatch: Promise<ComputerResult> | undefined;
-  const control: DirectCall = async ({ take }) => {
-    if (typeof take !== "boolean") return { refused: "Choose who has control." };
-    if (take) {
-      held ??= new AbortController();
-      if (owner) owner.needsPicture = true;
-      // An atomic action already sent to the Mac must settle before we acknowledge takeover.
-      await dispatch?.catch(() => undefined);
-    } else {
-      held?.abort();
-      held = undefined;
-    }
-    return { value: held !== undefined };
-  };
-
-  function view(record: ToolContext["record"]): DirectCall {
-    return async ({ taskId, full }, signal) => {
-      if (
-        !host?.preview ||
-        typeof taskId !== "string" ||
-        typeof full !== "boolean" ||
-        signal.aborted
-      )
-        return { refused: "This view is unavailable." };
-      const local = () =>
-        record.view((state) => {
-          const task = state.task(taskId);
-          const bot = task && state.bot(task.botId);
-          return bot?.status === "ready" && bot.worksOn === null;
-        });
-      if (!local()) return { refused: "This task isn't on this Mac." };
-      const frame = await host.preview(full);
-      if (signal.aborted || !local()) return { refused: "This view has ended." };
-      const run = owner;
-      const working =
-        run?.taskId === taskId &&
-        !run.stop.signal.aborted &&
-        record.view((state) => state.canUseMac(run.botId, taskId));
-      return {
-        value: { ...frame, working, control: held !== undefined && dispatch === undefined },
-      };
-    };
-  }
+  const activity = computerActivity(host, () => {
+    // Cancel the bot before releasing the pause. A local Stop is never a handback.
+    owner?.stop.abort();
+    view.stop();
+    host?.closePreview?.();
+    host?.close();
+  });
+  const view = computerView(
+    host,
+    () => {
+      if (owner) owner.needsPicture = "control";
+      return dispatch;
+    },
+    activity,
+    name,
+  );
 
   // Keep the request open while System Settings is in front. Only the Mac can settle it.
   async function waitForGrant(
@@ -226,7 +254,7 @@ export function computerTool(host: ComputerHost | null) {
     turnId: string,
     permission: Permission,
     signal: AbortSignal,
-  ) {
+  ): Promise<ComputerResult> {
     const requestId = `computer-settings-${randomUUID()}`;
     const request = {
       turnId,
@@ -263,87 +291,182 @@ export function computerTool(host: ComputerHost | null) {
       card.finish(granted);
     }
   }
-  const close = () => {
+  const endRun = () => {
     owner?.stop.abort();
     owner = undefined;
     host?.close();
   };
   const tool: Tool = defineTool({
     name: "computer",
+    ownCard: true,
     description:
-      "See and use this Mac. Take a screenshot first. Use pixels from the latest screenshot for x,y " +
-      "and drag to to_x,to_y. Scroll by lines. Give keys like cmd+space or enter, or text to type. " +
-      "Clawtrate asks for access. If the Mac is locked or unavailable, stop, say why in one line, " +
-      "and do not retry or ask anyone to unlock it.",
+      COMPUTER_RULES +
+      " Clawtrate asks for access. Take a screenshot first. Use pixels from the latest screenshot " +
+      "for x,y and drag to to_x,to_y. Scroll by lines. Give keys like cmd+space or enter, or text to type.",
     input,
     async run(args, context) {
       const action = actionOf(args);
       const { record, taskId, botId } = context;
       const turn = record.snapshot(taskId, 1).turns.find((t) => t.status === "running");
       if (!turn || turn.stopRequested || context.signal.aborted) return refuse(stopped);
-      const bot = record.shell().bots.find((b) => b.id === botId);
-      if (!bot || turn.worksOn !== undefined) return refuse("This bot can't use this Mac.");
-      if (!host) return refuse(`Open Clawtrate on this Mac to let ${bot.name} use it.`);
-      const run = (owner ??= {
-        botId,
-        taskId,
-        turnId: turn.id,
-        stop: new AbortController(),
-        busy: false,
-        needsPicture: held !== undefined,
-      });
-      if (run.turnId !== turn.id || run.busy) return refuse("This Mac is already in use.");
+      const bot = record.view((state) => state.bot(botId));
+      if (!bot || turn.worksOn !== undefined) return refuse(words.otherBot);
+      if (!host) return refuse(words.background);
+      if (view.stopped(taskId, turn.id)) return refuse(stopped);
+      if (!owner) {
+        const stop = new AbortController();
+        if (activity)
+          stop.signal.addEventListener("abort", () => activity.bot(undefined), { once: true });
+        owner = {
+          botId,
+          taskId,
+          turnId: turn.id,
+          asks: record.view((state) => startedByOwn(state, turn)),
+          stop,
+          busy: false,
+          needsPicture: view.held() ? "control" : undefined,
+        };
+      }
+      const run = owner;
+      if (run.turnId !== turn.id) return refuse(words.inUse);
+      if (run.stopReason) return run.stopReason;
       if (run.stop.signal.aborted) return refuse(stopped);
+      if (run.busy) return refuse(words.inUse);
       run.busy = true;
       const signal = AbortSignal.any([context.signal, run.stop.signal]);
       try {
-        const allowed = () => record.view((state) => state.canUseMac(botId, taskId));
-        if (!allowed()) {
-          const state = await host.perform({ action: "check" }, signal);
+        const allowed = () => mayUse(context, run);
+        let missing: Permission | undefined;
+        let result: ComputerResult = { status: "ready" };
+        const installation = !run.inspected ? host.installation : undefined;
+        const missingApp =
+          installation && (await inspect(installation, signal, run.stop, words)) === "missing";
+        if (missingApp || !allowed()) {
+          // An installed app may already be reporting a missing Mac grant. A check on
+          // a closed link uses the passive probe and cannot launch the desktop.
+          const state =
+            !installation || (!missingApp && host.prepareCapture)
+              ? await host.perform({ action: "check" }, signal)
+              : undefined;
+          if (signal.aborted) return refuse(stopped);
           if (
-            state.status === "locked" ||
-            state.status === "display" ||
-            state.status === "failed"
+            state?.status === "locked" ||
+            state?.status === "display" ||
+            state?.status === "copies" ||
+            state?.status === "outside" ||
+            state?.status === "failed"
           ) {
             run.stop.abort();
-            return resultOf(state);
+            return resultOf(state, words);
           }
-          if (
-            signal.aborted ||
-            !(await ask(context, turn.id, bot.name, signal)) ||
-            signal.aborted
-          ) {
+          const app = missingApp
+            ? bot.canUseMac
+              ? "again"
+              : "first"
+            : installation
+              ? "installed"
+              : undefined;
+          const answer = await ask(context, turn.id, bot.name, signal, app);
+          if (!answer || signal.aborted) {
             run.stop.abort();
             return refuse(stopped);
           }
+          if (installation) {
+            let verified = false;
+            try {
+              await confirmApp(installation, !!missingApp, signal, run.stop, words);
+              verified = !signal.aborted;
+            } finally {
+              // Settle the card and the grant together, even when verification failed.
+              const result = context.commit("computer.confirm", {
+                turnId: turn.id,
+                requestId: answer.requestId,
+                verified,
+              });
+              if (!result.events.some((event) => event.kind === "request.changed"))
+                run.stop.abort();
+            }
+            // A sleeping app can only report its presence. Focus may have changed
+            // during consent even if we could not observe the earlier Mac permission.
+            run.needsPicture = "setup";
+          }
+          if (signal.aborted || (!installation && !grant(context, answer.optionId))) {
+            run.stop.abort();
+            return refuse(stopped);
+          }
+          run.asks = false;
+          // A Mac grant can change while the bot's own consent card is still open.
+          if (
+            host.prepareCapture &&
+            (state?.status === "accessibility" || state?.status === "recording")
+          ) {
+            missing = state.status;
+          }
         }
-        let result: ComputerResult = { status: "ready" };
+        run.inspected = true;
+        if (activity && !signal.aborted && allowed()) {
+          view.start();
+          activity.bot(bot.name);
+        }
+        // Only the active app can confirm the grant and take the discarded setup frame.
+        if (missing && !signal.aborted && allowed())
+          result = await host.perform({ action: "check" }, signal);
         while (!signal.aborted && allowed()) {
           if (result.status === "ready") {
+            const held = view.held();
             if (held) {
-              const resume = AbortSignal.any([signal, held.signal]);
+              const resume = AbortSignal.any([signal, held]);
               await new Promise<void>((resolve) =>
                 resume.addEventListener("abort", () => resolve(), { once: true }),
               );
               continue;
             }
-            // Never play a queued click or keystroke into a window the person may have changed.
-            if (run.needsPicture && action.action !== "screenshot")
+            // Either grant can change focus. Only a newly granted Screen Recording
+            // permission needs the discarded setup frame, which cannot authorize input.
+            if (missing && host.prepareCapture) run.needsPicture = "setup";
+            const prepare = missing === "recording" ? host.prepareCapture?.bind(host) : undefined;
+            missing = undefined;
+            if (!prepare && run.needsPicture && action.action !== "screenshot") {
+              if (run.needsPicture === "setup") return "Take a fresh screenshot before continuing.";
               return refuse("Control returned. Take a fresh screenshot before continuing.");
-            const sent = (dispatch = host.perform(action, signal));
+            }
+            const sent: Promise<ComputerResult> = (dispatch = prepare
+              ? prepare(signal)
+              : host.perform(action, signal));
             try {
               result = await sent;
-              if (result.status === "picture" && !held) run.needsPicture = false;
+              if (result.status === "picture" && !view.held()) run.needsPicture = undefined;
             } finally {
               if (dispatch === sent) dispatch = undefined;
             }
+            if (prepare) {
+              if (result.status === "ready") continue;
+              break;
+            }
           }
+          // Asking again after a grant would type the first part twice.
+          if (result.typed) break;
           if (result.status !== "accessibility" && result.status !== "recording") break;
-          result = await waitForGrant(context, turn.id, result.status, signal);
+          missing = result.status;
+          result = await waitForGrant(context, turn.id, missing, signal);
         }
         if (signal.aborted) return refuse(stopped);
+        const typed = typedSoFar(action, result);
+        if (
+          result.status === "capture-failed" ||
+          result.status === "confirmation" ||
+          result.status === "dialog"
+        ) {
+          run.stopReason = words[result.status];
+          run.stop.abort();
+          host.close();
+          return typed + run.stopReason;
+        }
         if (result.status === "locked" || result.status === "display") run.stop.abort();
-        return resultOf(result);
+        return resultOf(result, words, typed);
+      } catch (error) {
+        if (signal.aborted && !(error instanceof ToolRefusal)) return refuse(stopped);
+        throw error;
       } finally {
         run.busy = false;
       }
@@ -351,19 +474,26 @@ export function computerTool(host: ComputerHost | null) {
   });
   return {
     tool,
-    close,
+    close() {
+      activity?.clear();
+      view.stop();
+      host?.closePreview?.();
+      endRun();
+    },
     callers(
       commit: ToolContext["commit"],
       record: ToolContext["record"],
     ): Record<string, DirectRequest | DirectCall> {
       return {
-        "computer.view": view(record),
-        "computer.control": control,
+        ...(host?.preview &&
+          view.callers(record, (taskId) => {
+            const run = owner;
+            return run?.taskId === taskId && !run.stop.signal.aborted && mayUse({ record }, run);
+          })),
         "computer.set"({ botId, on }: Payload) {
           const { receipt } = commit("computer.permission", { botId, on });
-          return receipt.status === "refused"
-            ? { refused: receipt.error ?? stopped }
-            : { value: null };
+          // The record refuses a switch only for a bot that is gone or works on another computer.
+          return receipt.status === "refused" ? { refused: words.otherBot } : { value: null };
         },
         "computer.settings"({ turnId, requestId }: Payload) {
           if (!waiting || waiting.turnId !== turnId || waiting.requestId !== requestId)
@@ -383,8 +513,9 @@ export function computerTool(host: ComputerHost | null) {
       if (waiting && waiting.requestId === requestId) owner?.stop.abort();
     },
     end(taskId: string | null, turnId?: unknown) {
+      view.end(taskId, turnId);
       if (owner && owner.taskId === taskId && (turnId === undefined || turnId === owner.turnId))
-        close();
+        endRun();
     },
   };
 }

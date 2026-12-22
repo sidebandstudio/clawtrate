@@ -1,4 +1,14 @@
 [
+  { "tag": "v0.2.114", "commit": "357a974e3ca70fea7944ba446a2f1a6d3e99b708", "briefsOnly": true },
+  { "tag": "v0.2.113", "commit": "0c6c2445d8c941512dc1583d12482251caf65398", "briefsOnly": true },
+  { "tag": "v0.2.112", "commit": "42223f8df743b9607e7cc506694d1aa9a8d490bf", "briefsOnly": true },
+  { "tag": "v0.2.79", "commit": "f038cff528f8b6645b294a8492e248b1d52e4866", "rowsOnly": true },
+  {
+    "name": "iPhone client at 8050ec57",
+    "commit": "8050ec5786b849902e008fa9d660f7b23c63dac6",
+    "rowsOnly": true
+  },
+  { "tag": "v0.2.66", "commit": "d57739bb18b16a72cbae6511d1bd33527a7087ac", "asks": true },
   { "tag": "v0.2.25", "commit": "80c02e592050cd2eaf9ddfbaa063398798b046d9" },
   { "tag": "v0.2.18", "commit": "08705c5dfd3488ba4cbff7f95221a01f18c662cb" },
   { "tag": "v0.2.0", "commit": "ea8065ebce84ad987fd869cb0c361fc93419434b", "kindsOnly": true }

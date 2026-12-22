@@ -26,7 +26,9 @@ async function inFolder(page: Page, query: string, folder: string, engine = fals
   await openFixture(page, query, "dark");
   if (engine) await onEngine(page);
   await listed(page);
-  await folderRow(page, "Otto's workspace").click();
+  await filesPanel(page)
+    .getByRole("button", { name: "Otto's workspace, all files, by folder" })
+    .click();
   await folderRow(page, folder).click();
   await expect(page.getByRole("heading", { name: folder })).toBeVisible();
 }
@@ -85,6 +87,123 @@ for (const size of [WIDE, PHONE])
       await expect(reader.getByRole("button", { name: "Save archive.bin" })).toBeVisible();
     });
 
+    test("F-320: an unreadable file in the bot's folder uses plain words with no bot id, raw code or Try again", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FILES}&files=save`, "dark");
+      await onEngine(page);
+      await listed(page);
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Invoking };
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          if (command.type === "readWorkspaceFile")
+            return {
+              status: "failed",
+              message: "The bot isn't allowed to read this file.",
+              retryable: false,
+            };
+          const answer = (await invoke(command)) as {
+            path?: string;
+            entries?: Array<Record<string, unknown>>;
+            totalEntries?: number;
+            nextOffset?: number;
+          };
+          if (command.type === "listWorkspace" && answer.path === "out" && answer.entries) {
+            const locked = {
+              path: "out/locked.txt",
+              name: "locked.txt",
+              kind: "file",
+              size: 14,
+              updatedAt: Date.now() - 60_000,
+            };
+            return {
+              ...answer,
+              entries: [locked, ...answer.entries],
+              totalEntries: (answer.totalEntries ?? answer.entries.length) + 1,
+              nextOffset: (answer.nextOffset ?? answer.entries.length) + 1,
+            };
+          }
+          return answer;
+        };
+      });
+      await filesPanel(page)
+        .getByRole("button", { name: "Otto's workspace, all files, by folder" })
+        .click();
+      await folderRow(page, "out").click();
+      await folderRow(page, "locked.txt").click();
+      const failed = page.getByTestId("file-reader").getByTestId("reader-failed");
+      await expect(failed).toHaveText(
+        "Couldn't open locked.txt. The bot isn't allowed to read this file.",
+      );
+      await expect(failed.getByRole("button", { name: "Try again" })).toHaveCount(0);
+      await rest(page);
+      await expect(page).toHaveScreenshot(`work-pane-unreadable-dark-${size.name}.png`);
+    });
+
+    test("F-733: a damaged picture in the bot's folder says it couldn't be drawn, with Save", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FILES}&files=save`, "dark");
+      await onEngine(page);
+      await listed(page);
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Invoking };
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          const answer = (await invoke(command)) as {
+            path?: string;
+            entries?: Array<Record<string, unknown>>;
+            totalEntries?: number;
+            nextOffset?: number;
+            facts?: Record<string, unknown>;
+          };
+          if (command.type === "listWorkspace" && answer.path === "out" && answer.entries) {
+            const damaged = {
+              path: "out/damaged.png",
+              name: "damaged.png",
+              kind: "file",
+              size: 10,
+              updatedAt: Date.now() - 60_000,
+            };
+            return {
+              ...answer,
+              entries: [damaged, ...answer.entries],
+              totalEntries: (answer.totalEntries ?? answer.entries.length) + 1,
+              nextOffset: (answer.nextOffset ?? answer.entries.length) + 1,
+            };
+          }
+          if (
+            command.type === "readWorkspaceFile" &&
+            (command as { path?: string }).path === "out/damaged.png"
+          ) {
+            const base = (await invoke({
+              ...command,
+              path: "out/archive.bin",
+            } as never)) as Record<string, unknown>;
+            const facts = base.facts as Record<string, unknown>;
+            return {
+              ...base,
+              facts: { ...facts, name: "damaged.png", path: "out/damaged.png" },
+            };
+          }
+          return answer;
+        };
+      });
+      await filesPanel(page)
+        .getByRole("button", { name: "Otto's workspace, all files, by folder" })
+        .click();
+      await folderRow(page, "out").click();
+      await folderRow(page, "damaged.png").click();
+      const cannot = page.getByTestId("file-reader").getByTestId("reader-cannot");
+      await expect(cannot).toContainText("TypePicture");
+      await expect(cannot).toContainText("This picture couldn't be drawn.");
+      await expect(cannot).not.toContainText("There's no preview for this kind of file.");
+      await expect(cannot.getByRole("button", { name: "Save", exact: true })).toBeVisible();
+      await rest(page);
+      await expect(page).toHaveScreenshot(`work-pane-damaged-picture-dark-${size.name}.png`);
+    });
+
     test("F-733: the Computer tab says it is reconnecting while the connection is away", async ({
       page,
     }) => {
@@ -105,7 +224,7 @@ for (const size of [WIDE, PHONE])
       await filter.fill("transcode");
       await expect(filesPanel(page).locator(".file-list .file-row")).toHaveText([
         /transcode\.log/,
-        /Show 50 more/,
+        /^Show more$/,
       ]);
       await expect(filesPanel(page).getByRole("status")).toHaveText("1 of 250 loaded items");
       await rest(page);
@@ -156,7 +275,7 @@ test.describe("the Work pane's files as they change", () => {
     await inFolder(page, `${FILES}&files=loaded`, "logs");
     const filter = filesPanel(page).getByRole("searchbox", { name: "Filter this folder by name" });
     await filter.fill("nothing-like-this");
-    await expect(filesPanel(page).locator(".file-list .file-row")).toHaveText([/Show 50 more/]);
+    await expect(filesPanel(page).locator(".file-list .file-row")).toHaveText([/^Show more$/]);
     // The folder is down to 12 files when it is next read.
     await page.evaluate(() => {
       const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Invoking };

@@ -133,6 +133,11 @@ export const BRING_WORDS = {
   /** A start the engine never confirmed, on the machine it went to, until the notice is closed. */
   startUnsure: (where: string) =>
     `We couldn't confirm whether the import started on ${where}. It may still be running.`,
+  /** On a start whose outcome is unknown, while nothing has started there: keeps it from starting. */
+  preventLateStart: "Prevent a late start",
+  /** That start, read on its machine: refused there, or kept from starting there. */
+  startRefused: (where: string) => `This import didn't start on ${where}.`,
+  startSettled: (where: string) => `This import didn't start on ${where} and won't start later.`,
   /** An agent's run whose end couldn't be read, on the machine it runs on: Check again reads it. */
   checkFailed: (where: string) => `We couldn't check whether the import finished on ${where}.`,
   checkAgain: "Check again",
@@ -302,8 +307,8 @@ const unreadGroup = (product: ImportProduct) => ({
   line: `They stay as they are in ${PRODUCT_NAMES[product]}.`,
 });
 
-/** Codes that are a person's own changes here, kept: never counted as left behind. */
-const KEPT = new Set(["filesKept", "schedulesRemoved"]);
+/** Codes that are changes made here, kept, a correction among them: never counted as left behind. */
+const KEPT = new Set(["filesKept", "schedulesRemoved", "memoryCorrected"]);
 
 /** The groups with a count, in order, zeros left out, each with the codes it holds; then the total. */
 export function leftGroups(left: Readonly<Record<string, number>>, product: ImportProduct) {

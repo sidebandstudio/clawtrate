@@ -1,35 +1,9 @@
 // The default probe reads no windows or pixels. The app requests a separate stream for its view.
+// Before input, `input` reads each window's owner, layer and place. Never its title or pixels.
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
-#import <IOKit/IOKitLib.h>
-#import <unistd.h>
-
-static BOOL boolean(id value) {
-    return [value isKindOfClass:NSNumber.class] &&
-           CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID();
-}
-
-static BOOL unlocked(void) {
-    io_registry_entry_t root = IORegistryGetRootEntry(kIOMainPortDefault);
-    if (!root) return NO;
-    id users = CFBridgingRelease(IORegistryEntryCreateCFProperty(root, CFSTR("IOConsoleUsers"), NULL, 0));
-    IOObjectRelease(root);
-    if (![users isKindOfClass:NSArray.class] || !getuid()) return NO;
-    NSDictionary *active = nil;
-    for (id user in users) {
-        if (![user isKindOfClass:NSDictionary.class]) return NO;
-        id console = user[@"kCGSSessionOnConsoleKey"];
-        if (!boolean(console) || ![console boolValue]) continue;
-        if (active) return NO;
-        active = user;
-    }
-    id uid = active[@"kCGSSessionUserIDKey"];
-    id login = active[@"kCGSessionLoginDoneKey"];
-    id locked = active[@"CGSSessionScreenIsLocked"];
-    // The active login normally omits the lock flag while unlocked.
-    return [uid isKindOfClass:NSNumber.class] && [uid unsignedIntValue] == getuid()
-        && boolean(login) && [login boolValue] && (!locked || (boolean(locked) && ![locked boolValue]));
-}
+#import "console-user.h"
+#import "own-window.h"
 
 const char *unavailable(CGDirectDisplayID display) {
     if (!unlocked()) return "locked";
@@ -39,21 +13,61 @@ const char *unavailable(CGDirectDisplayID display) {
     return NULL;
 }
 
-extern int watchDisplay(CGDirectDisplayID display, BOOL full) API_AVAILABLE(macos(13.0));
+#if LINK_ENABLED
+#import "link-trust.h"
+#import "permission-probe.h"
+
+// Paired modes belong only to the signed desktop that contains this exact console.
+static BOOL desktopParent(void) {
+    pid_t parent = getppid();
+    NSString *contents = pathOf(getpid()).stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+    return parent > 1 && getuid() && getuid() == geteuid() &&
+        [pathOf(parent) isEqualToString:[contents stringByAppendingPathComponent:@"MacOS/Clawtrate"]] &&
+        signedGuest(@{(__bridge NSString *)kSecGuestAttributePid: @(parent)}, @APP_ID) &&
+        getppid() == parent;
+}
+#endif
+
+const char *previewBlocked(CGDirectDisplayID display, BOOL includeApp) {
+#if LINK_ENABLED
+    if (includeApp) return check(display);
+#endif
+    return unavailable(display);
+}
+
+#ifndef ENGINE_HOST
+extern int watchSession(CGDirectDisplayID display) API_AVAILABLE(macos(13.0));
+extern int watchDisplay(CGDirectDisplayID display, BOOL full, BOOL includeApp) API_AVAILABLE(macos(13.0));
 
 int main(int argc, char *argv[]) {
     @autoreleasepool {
+        BOOL paired = argc == 3 && !strcmp(argv[1], "--paired");
+        if (paired) {
+#if LINK_ENABLED
+            if (!desktopParent()) return 1;
+            if (!strcmp(argv[2], "check")) return probe();
+#else
+            return 1;
+#endif
+        } else if (argc > 2) return 1;
+        const char *role = argc > 1 ? argv[argc - 1] : NULL;
+        if (!paired && role && !strcmp(role, "input")) return answerInputs();
+        BOOL session = paired && !strcmp(role, "session");
+        if (role && !session && strcmp(role, "full") && strcmp(role, "mini")) return 1;
         CGDirectDisplayID display = CGMainDisplayID();
-        const char *blocked = unavailable(display);
-        if (blocked || argc == 1) puts(blocked ?: "ready");
+        const char *blocked = previewBlocked(display, paired);
+        if (blocked || !role) puts(blocked ?: "ready");
         else if (@available(macOS 13.0, *)) {
-            if (argc != 2 || (strcmp(argv[1], "full") && strcmp(argv[1], "mini"))) return 1;
-            BOOL full = !strcmp(argv[1], "full");
+            BOOL full = !strcmp(role, "full");
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                @autoreleasepool { exit(watchDisplay(display, full)); }
+                @autoreleasepool {
+                    if (session) exit(watchSession(display));
+                    exit(watchDisplay(display, full, paired));
+                }
             });
             dispatch_main();
         } else return 1;
     }
     return 0;
 }
+#endif

@@ -28,6 +28,38 @@ describe("the docs page (site/docs/index.html)", () => {
     expect(ids.filter((id, index) => ids.indexOf(id) !== index)).toEqual([]);
   });
 
+  it("#3724: the iPhone invitation and pairing guide are reachable from the download paths", () => {
+    const invite = "https://testflight.apple.com/join/eHGeScRV";
+    const read = (path: string) => readFileSync(new URL(path, DOCS), "utf8");
+    for (const path of [
+      "../index.html",
+      "../download/mac/index.html",
+      "../pricing/index.html",
+      "../integrations/index.html",
+      "../use-cases/index.html",
+      "../privacy/index.html",
+      "../404.html",
+      "index.html",
+    ]) {
+      const html = read(path);
+      expect(values(html.match(/<header\b[\s\S]*?<\/header>/)?.[0] ?? "", "href"), path).toContain(
+        invite,
+      );
+      expect(values(html.replace(/<header\b[\s\S]*?<\/header>/, ""), "href"), path).toContain(
+        invite,
+      );
+    }
+    for (const path of ["../../README.md", "../llms.txt"]) {
+      const text = read(path);
+      expect(text, path).toContain(invite);
+      expect(text, path).toContain("https://clawtrate.dev/docs/#iphone-beta");
+    }
+    const guide = page.match(/<section\b[^>]*id="iphone-beta"[\s\S]*?<\/section>/)?.[0] ?? "";
+    expect(values(guide, "href")).toContain(invite);
+    expect(guide).toMatch(/Phones and other apps[\s\S]*Make a code[\s\S]*Scan a setup code/);
+    expect(values(home, "href")).toContain("docs/#iphone-beta");
+  });
+
   it("lands every link inside the page on something", () => {
     const inside = values(page, "href").filter((href) => href.startsWith("#"));
     expect(inside.length).toBeGreaterThan(0);
@@ -75,12 +107,13 @@ describe("the docs page (site/docs/index.html)", () => {
     expect(pictures.filter((tag) => !/\salt=(?:"[^"]{12,}"|'[^']{12,}')/.test(tag))).toEqual([]);
   });
 
-  it("gives the home page's install commands", () => {
+  it("gives the Mac download page's install commands", () => {
+    const download = readFileSync(new URL("../download/mac/index.html", DOCS), "utf8");
     for (const command of [
       "brew install --cask sidebandstudio/tap/clawtrate",
       "curl -fsSL https://clawtrate.dev/install.sh | sh",
     ]) {
-      expect(home).toContain(`<code>${command}</code>`);
+      expect(download.replace(/<\/code\s+>/g, "</code>")).toContain(`<code>${command}</code>`);
       expect(page).toContain(`<code>${command}</code>`);
     }
   });
@@ -112,4 +145,29 @@ describe("the docs page (site/docs/index.html)", () => {
     );
     expect(values(download, "href")).toContain("../../docs/");
   });
+});
+
+it("#3664: the current Mac guide names the four jobs, their limits and the sample prompts", () => {
+  const chapter = page.split('id="make-a-bot"')[1]!.split("</section>")[0]!;
+  const jobs = home.split('id="jobs"')[1]!.split("</section>")[0]!;
+  const names = [...jobs.matchAll(/<h3>([^<]+)<\/h3>/g)].map((match) => match[1]);
+  expect(names).toHaveLength(4);
+  for (const name of names) expect(chapter).toContain(`<b>${name}</b>`);
+  expect(chapter).toContain("Write my own");
+  expect(chapter).toContain("You can leave the job blank for your first bot.");
+  expect(chapter.replace(/\s+/g, " ")).toContain(
+    "doesn’t connect your email or calendar, and doesn’t schedule a routine.",
+  );
+  expect(chapter).toContain('href="../#jobs"');
+});
+
+it("#4005: the install chapter sends Windows readers to the Windows download page and says it is unsigned", () => {
+  // The section before the Mac install section, whose own opening tag ends `before`.
+  const before = page.split('id="install-the-mac-beta"')[0]!;
+  const ahead = before.slice(0, before.lastIndexOf("<section"));
+  const words = ahead.slice(ahead.lastIndexOf("<section")).replace(/\s+/g, " ");
+  expect(words).not.toContain("Windows builds are not published yet.");
+  expect(words).toContain('<a href="../download/windows/">the Windows download page</a>');
+  expect(words).toContain("It isn't signed yet");
+  expect(existsSync(new URL("../download/windows/index.html", DOCS))).toBe(true);
 });

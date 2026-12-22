@@ -2,7 +2,6 @@
 - region "Conversation":
   - button "Back to bots"
   - button "Otto, Disk almost full on the media box. Show details.": Otto
-  - button "Otto's computer. Show the computer"
   - button "Show work panel"
   - region "Transcript":
     - heading "Disk almost full on the media box" [level=1]
@@ -11,10 +10,14 @@
     - group "You":
       - paragraph: "Get the heat pump decision ready: what fits the house, what it costs after the rebate, and book a survey if it is worth it."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: On it. Checking what we already know about the house first.
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group: Searched memory 2 times "loft insulation", "heating bills"
     - group: Read 3 files couldn't read epc-2019.pdf 1 failed
@@ -23,6 +26,8 @@
     - group "Otto":
       - paragraph: The house loses most heat through the loft. Now what the market says about cold, damp winters.
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group: Searched the web 3 times "air source heat pump cold damp climate", "heat pump sizing 100 m2 house", "heat pump rebate 2026"
     - group: Opened 5 pages energy.example.org, sizing.example.com, grants.example.org, forum.example.net
@@ -30,6 +35,8 @@
     - group "Otto":
       - paragraph: Prices next. The installer's site only quotes through its form, so I am using the browser.
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group: Used the browser · 9 actions installer.example
     - group: Saved the plan 1 of 3 done
@@ -64,11 +71,13 @@
     - group "Otto":
       - paragraph: Worth it, once the loft is insulated. An 8 kW unit fits. After the 2026 rebate it costs about £2,300 and saves about £250 a year, so it pays back in roughly nine years. I couldn't find the 2019 energy certificate; the 2023 one says D.
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: Worked 40 actions 1 failed
+    - group: Worked 40 actions
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - status

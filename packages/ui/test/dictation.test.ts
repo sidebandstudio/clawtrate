@@ -1,0 +1,554 @@
+// The composer's Dictate, as a state, on scripted speech sources by explicit steps and fake timers:
+// start, the words in pieces, Done with and without settled words, leaving, Discard and Esc, a
+// refusal, a source that stops, and a permission answered late. The source is finished or
+// cancelled exactly once on every way out, and nothing it reports after one is ever inserted.
+import {
+  dictationScript,
+  refusedScript,
+  scriptedSpeech,
+  settledAfter,
+  type SpeechEvent,
+  type SpeechSource,
+  type SpeechStep,
+} from "@clawtrate/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  createDictation,
+  DICTATION_WORDS,
+  elapsed,
+  FINAL_WAIT_MS,
+  LEVEL_BARS,
+  placeWords,
+  type DictationView,
+} from "../src/dictation.ts";
+
+const PIECES = ["Clear the", "Clear the cache", "Clear the cache for a week."];
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+function start(
+  steps: readonly SpeechStep[] = dictationScript(PIECES),
+  onFinish?: (heard: string) => readonly SpeechStep[],
+) {
+  const source = scriptedSpeech(steps, { stepped: true, ...(onFinish ? { onFinish } : {}) });
+  let clock = 1_000;
+  const inserted: string[] = [];
+  const dictation = createDictation(
+    source,
+    () => {},
+    (words) => inserted.push(words),
+    {
+      now: () => clock,
+    },
+  );
+  return {
+    source,
+    dictation,
+    inserted,
+    advance: (ms: number) => (clock += ms),
+    /** Report steps until the words read `words`, or the script ends. */
+    hear(words: string) {
+      while (!(dictation.view().phase === "listening" && wordsOf(dictation.view()) === words))
+        if (!source.step()) throw new Error(`never heard "${words}"`);
+    },
+    /** Finished or cancelled, in all. */
+    ends: () => source.finishes + source.cancels,
+  };
+}
+const wordsOf = (view: DictationView) => (view.phase === "off" ? null : view.words);
+
+describe("a dictation", () => {
+  it("#3471: starts on the press, and is listening once the system says yes", () => {
+    const { source, dictation, advance } = start();
+    expect(dictation.view()).toEqual({ phase: "off", line: null });
+    dictation.start();
+    expect(source.listens).toBe(1);
+    expect(dictation.view()).toMatchObject({ phase: "starting", words: "", since: null });
+    advance(120);
+    source.step();
+    expect(dictation.view()).toMatchObject({ phase: "listening", since: 1_120, until: null });
+    expect(source.microphoneOn).toBe(true);
+  });
+
+  it("#3471: asks once: a second press while it listens changes nothing", () => {
+    const { source, dictation } = start();
+    dictation.start();
+    dictation.start();
+    expect(source.listens).toBe(1);
+  });
+
+  it("#3471: takes the words in pieces, each replacing the last, and the latest levels", () => {
+    const { dictation, hear } = start();
+    dictation.start();
+    hear("Clear the");
+    hear("Clear the cache");
+    const view = dictation.view();
+    if (view.phase === "off") throw new Error("still listening");
+    expect(view.levels.length).toBeGreaterThan(0);
+    expect(view.levels.length).toBeLessThanOrEqual(LEVEL_BARS);
+    expect(view.levels.every((level) => level >= 0 && level <= 1)).toBe(true);
+  });
+
+  it("#3471: keeps only the latest levels the bar draws, each between 0 and 1", () => {
+    const loud: SpeechEvent[] = Array.from({ length: LEVEL_BARS + 10 }, (_, index) => ({
+      kind: "level",
+      level: index === LEVEL_BARS + 9 ? 3 : -1,
+    }));
+    const { dictation, source } = start([
+      { after: 0, event: { kind: "ready" } },
+      ...loud.map((event) => ({ after: 0, event })),
+    ]);
+    dictation.start();
+    while (source.step());
+    const view = dictation.view();
+    if (view.phase === "off") throw new Error("still listening");
+    expect(view.levels).toHaveLength(LEVEL_BARS);
+    expect(view.levels.at(-1)).toBe(1);
+    expect(view.levels[0]).toBe(0);
+  });
+});
+
+describe("Done", () => {
+  it("#3471: stops the microphone at once and inserts settled words that have one more word", () => {
+    const { source, dictation, hear, inserted, advance, ends } = start(
+      undefined,
+      settledAfter(PIECES, 300),
+    );
+    dictation.start();
+    hear("Clear the");
+    advance(2_000);
+    dictation.done();
+    expect(source.finishes).toBe(1);
+    expect(source.microphoneOn).toBe(false);
+    expect(dictation.view()).toMatchObject({ phase: "finishing", until: 3_000 });
+    expect(inserted).toEqual([]);
+    // The settled words: the piece it was still hearing.
+    expect(source.step()).toBe(true);
+    expect(inserted).toEqual(["Clear the cache"]);
+    expect(dictation.view()).toEqual({ phase: "off", line: null });
+    // Nothing more: not when the wait would have ended, nor a second Done.
+    vi.advanceTimersByTime(FINAL_WAIT_MS * 2);
+    dictation.done();
+    expect(inserted).toEqual(["Clear the cache"]);
+    expect(ends()).toBe(1);
+  });
+
+  it("#3471: with no settled words, inserts the last words heard once the wait ends, once", () => {
+    const { source, dictation, hear, inserted, ends } = start();
+    dictation.start();
+    hear("Clear the cache");
+    dictation.done();
+    vi.advanceTimersByTime(FINAL_WAIT_MS - 1);
+    expect(inserted).toEqual([]);
+    expect(dictation.view().phase).toBe("finishing");
+    vi.advanceTimersByTime(1);
+    expect(inserted).toEqual(["Clear the cache"]);
+    vi.advanceTimersByTime(FINAL_WAIT_MS * 5);
+    expect(inserted).toEqual(["Clear the cache"]);
+    expect(source.finishes).toBe(1);
+    expect(ends()).toBe(1);
+  });
+
+  it("#3471: settled words that come after the wait ended are not inserted", () => {
+    const { source, dictation, hear, inserted } = start(
+      undefined,
+      settledAfter(PIECES, FINAL_WAIT_MS + 500),
+    );
+    dictation.start();
+    hear("Clear the");
+    dictation.done();
+    vi.advanceTimersByTime(FINAL_WAIT_MS);
+    expect(inserted).toEqual(["Clear the"]);
+    // The source still has its late words; they go nowhere.
+    expect(source.step()).toBe(true);
+    expect(inserted).toEqual(["Clear the"]);
+    expect(dictation.view()).toEqual({ phase: "off", line: null });
+  });
+
+  it("#3471: words already settled before Done go in at once", () => {
+    const { source, dictation, inserted } = start(dictationScript(PIECES));
+    dictation.start();
+    // The whole script: the pieces, then the last one again as settled words, then a quiet room.
+    while (source.step());
+    expect(wordsOf(dictation.view())).toBe(PIECES.at(-1));
+    dictation.done();
+    expect(inserted).toEqual([PIECES.at(-1)]);
+    expect(dictation.view()).toEqual({ phase: "off", line: null });
+    expect(source.finishes).toBe(1);
+  });
+
+  it("#3471: before the system answers, inserts nothing and cancels; a later yes starts nothing", () => {
+    const { source, dictation, inserted, ends } = start();
+    dictation.start();
+    dictation.done();
+    expect(source.cancels).toBe(1);
+    expect(ends()).toBe(1);
+    expect(source.step()).toBe(false);
+    expect(source.microphoneOn).toBe(false);
+    vi.advanceTimersByTime(FINAL_WAIT_MS * 2);
+    expect(inserted).toEqual([]);
+    expect(dictation.view()).toEqual({ phase: "off", line: null });
+  });
+
+  it("#3471: a source that stops while Done waits still gives the words heard", () => {
+    const steps: SpeechStep[] = [
+      { after: 0, event: { kind: "ready" } },
+      { after: 0, event: { kind: "words", text: "Clear the", final: false } },
+    ];
+    const late: SpeechStep[] = [{ after: 0, event: { kind: "failed", message: "Gone." } }];
+    let report: (event: SpeechEvent) => void = () => {};
+    const ends = { finish: 0, cancel: 0 };
+    const source: SpeechSource = {
+      listen(to) {
+        report = to;
+        return { finish: () => void ends.finish++, cancel: () => void ends.cancel++ };
+      },
+    };
+    const inserted: string[] = [];
+    const dictation = createDictation(
+      source,
+      () => {},
+      (words) => inserted.push(words),
+    );
+    dictation.start();
+    for (const step of steps) report(step.event);
+    dictation.done();
+    report(late[0]!.event);
+    expect(inserted).toEqual(["Clear the"]);
+    vi.advanceTimersByTime(FINAL_WAIT_MS);
+    expect(inserted).toEqual(["Clear the"]);
+    expect(ends).toEqual({ finish: 1, cancel: 0 });
+  });
+});
+
+describe("a speech source that reports while it stops", () => {
+  it.each(["finish", "cancel"] as const)(
+    "#3471: a failure inside %s neither interrupts Done nor puts discarded words in the draft",
+    (how) => {
+      const endings: string[] = [];
+      const inserted: string[] = [];
+      const source: SpeechSource = {
+        listen(report) {
+          report({ kind: "ready" });
+          report({ kind: "words", text: "Clear the cache", final: false });
+          const stop = (way: string) => {
+            endings.push(way);
+            report({ kind: "failed", message: "The microphone disconnected." });
+          };
+          return { finish: () => stop("finish"), cancel: () => stop("cancel") };
+        },
+      };
+      const dictation = createDictation(
+        source,
+        () => {},
+        (words) => inserted.push(words),
+      );
+      dictation.start();
+      if (how === "finish") dictation.done();
+      else dictation.discard();
+      expect(dictation.view()).toEqual({ phase: "off", line: null });
+      vi.advanceTimersByTime(FINAL_WAIT_MS * 2);
+      expect(inserted).toEqual(how === "finish" ? ["Clear the cache"] : []);
+      expect(endings).toEqual([how]);
+    },
+  );
+});
+
+describe("leaving (another task or bot, the window hidden or closed)", () => {
+  it("#3471: hands back the words heard so far at once and cancels; nothing later goes in", () => {
+    const { source, dictation, hear, ends } = start(undefined, settledAfter(PIECES, 300));
+    dictation.start();
+    hear("Clear the cache");
+    expect(dictation.leave()).toBe("Clear the cache");
+    expect(source.cancels).toBe(1);
+    expect(source.microphoneOn).toBe(false);
+    expect(source.step()).toBe(false);
+    expect(dictation.view()).toEqual({ phase: "off", line: null });
+    expect(ends()).toBe(1);
+  });
+
+  it("#3471: several times in a row hands back the words once", () => {
+    const { dictation, hear, ends } = start();
+    dictation.start();
+    hear("Clear the");
+    expect([dictation.leave(), dictation.leave(), dictation.leave()]).toEqual([
+      "Clear the",
+      "",
+      "",
+    ]);
+    expect(ends()).toBe(1);
+  });
+
+  it("#3471: while Done waits, hands back the words once; Done's insert and the settled words never come", () => {
+    const { source, dictation, hear, inserted, ends } = start(undefined, settledAfter(PIECES, 300));
+    dictation.start();
+    hear("Clear the");
+    dictation.done();
+    expect(dictation.leave()).toBe("Clear the");
+    expect(dictation.leave()).toBe("");
+    // The settled words arrive, and the wait would have ended: neither inserts anything.
+    expect(source.step()).toBe(true);
+    vi.advanceTimersByTime(FINAL_WAIT_MS * 2);
+    expect(inserted).toEqual([]);
+    // Finished by Done; leaving made no second call.
+    expect(source.finishes).toBe(1);
+    expect(ends()).toBe(1);
+  });
+
+  it("#3471: before the system answers hands back nothing and cancels", () => {
+    const { source, dictation, ends } = start();
+    dictation.start();
+    expect(dictation.leave()).toBe("");
+    expect(source.cancels).toBe(1);
+    expect(ends()).toBe(1);
+  });
+});
+
+describe("Discard and Esc", () => {
+  it("#3471: cancel and drop the words; nothing the source says later goes in", () => {
+    const { source, dictation, hear, ends } = start(undefined, settledAfter(PIECES, 300));
+    dictation.start();
+    hear("Clear the");
+    dictation.discard();
+    expect(dictation.view()).toEqual({ phase: "off", line: null });
+    expect(source.cancels).toBe(1);
+    expect(source.step()).toBe(false);
+    dictation.discard();
+    expect(dictation.leave()).toBe("");
+    expect(ends()).toBe(1);
+  });
+});
+
+describe("a permission answered late", () => {
+  it("#3471: after a cancel, a yes starts no recording, holds no microphone and shows no bar", () => {
+    // A source whose system answers after the person already let go.
+    let report: (event: SpeechEvent) => void = () => {};
+    const ends = { finish: 0, cancel: 0 };
+    const source: SpeechSource = {
+      listen(to) {
+        report = to;
+        return { finish: () => void ends.finish++, cancel: () => void ends.cancel++ };
+      },
+    };
+    const views: DictationView[] = [];
+    const inserted: string[] = [];
+    for (const out of ["discard", "leave", "done"] as const) {
+      const dictation = createDictation(
+        source,
+        (view) => views.push(view),
+        (words) => inserted.push(words),
+      );
+      dictation.start();
+      dictation[out]();
+      views.length = 0;
+      report({ kind: "ready" });
+      report({ kind: "words", text: "Late", final: true });
+      report({ kind: "level", level: 1 });
+      expect(dictation.view()).toEqual({ phase: "off", line: null });
+      expect(views).toEqual([]);
+    }
+    expect(ends).toEqual({ finish: 0, cancel: 3 });
+    expect(inserted).toEqual([]);
+  });
+
+  it("#3471: on the scripted source: pending, cancelled, then the yes was due: nothing listens", () => {
+    const source = scriptedSpeech(dictationScript(PIECES));
+    const dictation = createDictation(
+      source,
+      () => {},
+      () => {},
+    );
+    dictation.start();
+    vi.advanceTimersByTime(50);
+    dictation.discard();
+    vi.advanceTimersByTime(5_000);
+    expect(source.microphoneOn).toBe(false);
+    expect(source.listening).toBe(false);
+    expect(dictation.view()).toEqual({ phase: "off", line: null });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("refusals and stops", () => {
+  it.each(["microphone", "speech"] as const)(
+    "#3471: a refused %s cancels once and leaves the line that says so",
+    (what) => {
+      const { source, dictation, ends } = start(refusedScript(what));
+      dictation.start();
+      source.step();
+      expect(dictation.view()).toEqual({ phase: "off", line: { kind: "refused", what } });
+      expect(source.cancels).toBe(1);
+      dictation.discard();
+      dictation.done();
+      expect(dictation.leave()).toBe("");
+      expect(ends()).toBe(1);
+      // The next press asks again, and clears the line first.
+      dictation.clearLine();
+      expect(dictation.view()).toEqual({ phase: "off", line: null });
+      dictation.start();
+      expect(source.listens).toBe(2);
+    },
+  );
+
+  it("#3471: a source that stops on its own puts the words heard in once, cancels once and says why", () => {
+    const steps: SpeechStep[] = [
+      ...dictationScript(["Clear the", "Clear the cache"], { quietMs: 0 }).filter(
+        (step) => !(step.event.kind === "words" && step.event.final),
+      ),
+      { after: 0, event: { kind: "failed", message: "The microphone was disconnected." } },
+      // What a source might still say after it stopped: it goes nowhere.
+      { after: 0, event: { kind: "words", text: "Clear the cache now", final: true } },
+    ];
+    const { source, dictation, inserted, ends } = start(steps);
+    dictation.start();
+    while (source.step());
+    expect(dictation.view()).toEqual({
+      phase: "off",
+      line: { kind: "failed", message: "The microphone was disconnected.", started: true },
+    });
+    expect(inserted).toEqual(["Clear the cache"]);
+    expect(source.cancels).toBe(1);
+    expect(dictation.leave()).toBe("");
+    dictation.done();
+    vi.advanceTimersByTime(FINAL_WAIT_MS * 2);
+    expect(inserted).toEqual(["Clear the cache"]);
+    expect(ends()).toBe(1);
+  });
+
+  it("#3471: a source that stops before any words puts nothing in and says why", () => {
+    for (const [started, steps] of [
+      // Listening, no words yet.
+      [
+        true,
+        [
+          { after: 0, event: { kind: "ready" } },
+          { after: 0, event: { kind: "level", level: 0.4 } },
+          { after: 0, event: { kind: "failed", message: "Gone." } },
+        ],
+      ],
+      // Still starting.
+      [false, [{ after: 0, event: { kind: "failed", message: "Gone." } }]],
+    ] satisfies [boolean, SpeechStep[]][]) {
+      const { source, dictation, inserted, ends } = start(steps);
+      dictation.start();
+      while (source.step());
+      expect(dictation.view()).toEqual({
+        phase: "off",
+        line: { kind: "failed", message: "Gone.", started },
+      });
+      expect(inserted).toEqual([]);
+      expect(ends()).toBe(1);
+    }
+  });
+
+  it("#3471: a refusal reported while the source is still being asked is cancelled after, once", () => {
+    const ends = { finish: 0, cancel: 0 };
+    const source: SpeechSource = {
+      listen(report) {
+        report({ kind: "refused", what: "microphone" });
+        return { finish: () => void ends.finish++, cancel: () => void ends.cancel++ };
+      },
+    };
+    const dictation = createDictation(
+      source,
+      () => {},
+      () => {},
+    );
+    dictation.start();
+    expect(dictation.view()).toEqual({
+      phase: "off",
+      line: { kind: "refused", what: "microphone" },
+    });
+    expect(ends).toEqual({ finish: 0, cancel: 1 });
+  });
+});
+
+describe("the scripted source on its own timers", () => {
+  it("#3471: plays the script by the clock, settles after finish, and nothing after a cancel", () => {
+    const source = scriptedSpeech(dictationScript(PIECES), {
+      onFinish: settledAfter(PIECES, 300),
+    });
+    const heard: string[] = [];
+    const listening = source.listen((event) => {
+      if (event.kind === "words") heard.push(`${event.text}${event.final ? " (final)" : ""}`);
+    });
+    vi.advanceTimersByTime(120 + 700);
+    expect(heard).toEqual(["Clear the"]);
+    expect(source.microphoneOn).toBe(true);
+    listening.finish();
+    expect(source.microphoneOn).toBe(false);
+    vi.advanceTimersByTime(299);
+    expect(heard).toEqual(["Clear the"]);
+    vi.advanceTimersByTime(1);
+    expect(heard).toEqual(["Clear the", "Clear the cache (final)"]);
+    expect(source.listening).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+
+    const again = source.listen(() => heard.push("again"));
+    again.cancel();
+    vi.advanceTimersByTime(10_000);
+    expect(heard).not.toContain("again");
+    expect(source.listening).toBe(false);
+    expect([source.listens, source.finishes, source.cancels]).toEqual([2, 1, 1]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("where the words go", () => {
+  it("#3471: into an empty box", () => {
+    expect(placeWords("", 0, 0, "Clear the cache.")).toEqual({
+      text: "Clear the cache.",
+      caret: 16,
+    });
+  });
+
+  it("#3471: at the caret, with a space where they meet a word", () => {
+    expect(placeWords("Please now", 6, 6, "clear the cache")).toEqual({
+      text: "Please clear the cache now",
+      caret: 22,
+    });
+  });
+
+  it("#3471: after a space without another, and before punctuation without one", () => {
+    expect(placeWords("Please .", 7, 7, "clear it")).toEqual({
+      text: "Please clear it.",
+      caret: 15,
+    });
+  });
+
+  it("#3471: over a selection, which they replace", () => {
+    expect(placeWords("Keep the old copy", 9, 12, "previous")).toEqual({
+      text: "Keep the previous copy",
+      caret: 17,
+    });
+  });
+
+  it("#3471: nowhere when there are none", () => {
+    expect(placeWords("Draft", 2, 2, "")).toEqual({ text: "Draft", caret: 2 });
+  });
+
+  it("#3471: at the end when the caret is past it", () => {
+    expect(placeWords("Draft", 99, 99, "more")).toEqual({ text: "Draft more", caret: 10 });
+  });
+});
+
+describe("the elapsed time", () => {
+  it("#3471: is minutes and seconds", () => {
+    expect(elapsed(0)).toBe("0:00");
+    expect(elapsed(2_400)).toBe("0:02");
+    expect(elapsed(61_000)).toBe("1:01");
+    expect(elapsed(-5)).toBe("0:00");
+  });
+});
+
+describe("the line after a dictation that couldn't go on", () => {
+  it("#3636: one that never started says it couldn't start; one that was listening says it stopped", () => {
+    expect(DICTATION_WORDS.failed("There’s no microphone.", false)).toBe(
+      "Dictation couldn’t start. There’s no microphone.",
+    );
+    expect(DICTATION_WORDS.failed("Nothing was heard.", true)).toBe(
+      "Dictation stopped. Nothing was heard.",
+    );
+  });
+});

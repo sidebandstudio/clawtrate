@@ -3,13 +3,15 @@
 // reload, and a reload keeps it. Each check makes a bot of its own, and tasks of its own.
 
 import { expect, test, type Page } from "@playwright/test";
+import { ACTIVE_RUN_MESSAGE, refusedActiveRun } from "../packages/core/src/index.ts";
 import { schedule, seedBot, seedCommand, seedRoutine, seedTask } from "./seed.ts";
+import { openViewer, stampOf } from "./viewer.ts";
 
 const SHARED = process.env.CLAWTRATE_E2E_URL!;
 const transcript = (page: Page) => page.getByTestId("transcript");
 const field = (page: Page) => page.getByTestId("composer-input");
 const botRow = (page: Page, bot: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${bot}\\b`) });
+  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${bot}(,|$)`) });
 const tasksOf = (page: Page, bot: string) => page.getByRole("list", { name: `${bot}'s tasks` });
 const taskRow = (page: Page, bot: string, title: string) =>
   tasksOf(page, bot).getByTestId("task").filter({ hasText: title });
@@ -26,7 +28,7 @@ async function openBot(page: Page, bot: string): Promise<void> {
 
 /**
  * A bot with a task named `title`, open on both pages: this one and a second window. A task of
- * the bot's beside it keeps its list, and the list's Archived group, shown once `title` has gone.
+ * the bot's beside it keeps its list, and the list's Settled group, shown once `title` has gone.
  */
 async function twoWindows(page: Page, bot: string, title: string) {
   const botId = await seedBot(SHARED, bot);
@@ -133,28 +135,29 @@ test("F-022: a reply in a task neither window has open marks it unread in both; 
   for (const on of [page, second]) await expect(unread(on)).toHaveCount(0);
 });
 
-test("F-277: Archive moves a task into the bot's Archived group, leaving the second window's list; Restore brings it back", async ({
+test("F-277: Settle in a task's menu moves it into the bot's Settled group, leaving the second window's list; Reopen in its menu brings it back", async ({
   page,
 }) => {
-  const { second } = await twoWindows(page, "Lunaria", "Archive me");
-  await taskMenu(page, "Lunaria", "Archive me");
-  await page.getByRole("menuitem", { name: "Archive" }).click();
+  const { second } = await twoWindows(page, "Lunaria", "Settle me");
+  await taskMenu(page, "Lunaria", "Settle me");
+  await page.getByRole("menuitem", { name: "Settle" }).click();
   for (const on of [page, second]) {
-    await expect(taskRow(on, "Lunaria", "Archive me")).toHaveCount(0);
+    await expect(taskRow(on, "Lunaria", "Settle me")).toHaveCount(0);
   }
   await page.reload();
   await botRow(page, "Lunaria").click();
-  await expect(taskRow(page, "Lunaria", "Archive me")).toHaveCount(0);
-  await tasksOf(page, "Lunaria").getByRole("button", { name: "Archived", exact: true }).click();
-  const archived = page
-    .getByRole("list", { name: "Lunaria's archived tasks" })
+  await expect(taskRow(page, "Lunaria", "Settle me")).toHaveCount(0);
+  await tasksOf(page, "Lunaria").getByRole("button", { name: "Settled", exact: true }).click();
+  const settled = page
+    .getByRole("list", { name: "Lunaria's settled tasks" })
     .getByTestId("archived-task")
-    .filter({ hasText: "Archive me" });
-  await expect(archived).toBeVisible();
-  await archived.click();
-  await page.getByRole("menuitem", { name: "Restore" }).click();
+    .filter({ hasText: "Settle me" });
+  await expect(settled).toBeVisible();
+  await settled.focus();
+  await page.keyboard.press("Shift+F10");
+  await page.getByRole("menuitem", { name: "Reopen" }).click();
   for (const on of [page, second]) {
-    await expect(taskRow(on, "Lunaria", "Archive me")).toHaveCount(1);
+    await expect(taskRow(on, "Lunaria", "Settle me")).toHaveCount(1);
   }
 });
 
@@ -181,32 +184,58 @@ test("F-278: Delete, confirmed, stops the task's running turn first, then remove
   await expect(taskRow(page, "Melilot", "Delete me")).toHaveCount(0);
 });
 
-test("F-277: Stop and archive stops a working task's turn and archives it; restored, its history is as it was", async ({
+test("F-770: settling a working task without Stop, the engine's task.archive refuses it by the refusal's own kind, and the task stays", async ({
   page,
 }) => {
-  await twoWindows(page, "Nigella", "Stop and archive me");
-  await taskRow(page, "Nigella", "Stop and archive me").click();
+  const { key, second } = await twoWindows(page, "Spruce", "Busy settle");
+  await taskRow(page, "Spruce", "Busy settle").click();
+  await send(page, "Please wait");
+  await expect(said(page, "Working on it.")).toBeVisible();
+  const viewer = await openViewer(SHARED);
+  try {
+    const settle = { type: "archiveTask", key, stamp: stampOf(viewer) };
+    const refused = await viewer.call({ ...settle, stop: false }).catch((error: unknown) => error);
+    expect(refusedActiveRun(refused)).toBe(true);
+    expect((refused as Error).message).toBe(ACTIVE_RUN_MESSAGE);
+    for (const on of [page, second])
+      await expect(taskRow(on, "Spruce", "Busy settle")).toHaveCount(1);
+    // With Stop it goes.
+    await viewer.call({ ...settle, stop: true });
+    for (const on of [page, second])
+      await expect(taskRow(on, "Spruce", "Busy settle")).toHaveCount(0);
+  } finally {
+    viewer.close();
+  }
+});
+
+test("F-277: Stop and settle stops a working task's turn and settles it; reopened, its history is as it was", async ({
+  page,
+}) => {
+  await twoWindows(page, "Nigella", "Stop and settle me");
+  await taskRow(page, "Nigella", "Stop and settle me").click();
   await send(page, "Say hello");
   await expect(said(page, HELLO)).toHaveCount(1);
   await send(page, "Please wait");
   await expect(said(page, "Working on it.")).toBeVisible();
-  await taskMenu(page, "Nigella", "Stop and archive me");
-  await page.getByRole("menuitem", { name: "Stop and archive…" }).click();
-  const dialog = page.getByRole("dialog", { name: /Stop and archive/ });
-  await dialog.getByRole("button", { name: "Stop and archive" }).click();
+  await taskMenu(page, "Nigella", "Stop and settle me");
+  await page.getByRole("menuitem", { name: "Stop and settle…" }).click();
+  const dialog = page.getByRole("dialog", { name: /Stop and settle/ });
+  await dialog.getByRole("button", { name: "Stop and settle" }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(taskRow(page, "Nigella", "Stop and archive me")).toHaveCount(0);
+  await expect(taskRow(page, "Nigella", "Stop and settle me")).toHaveCount(0);
   await expect(botRow(page, "Nigella")).not.toHaveAccessibleName(/working/);
 
-  const toggle = tasksOf(page, "Nigella").getByRole("button", { name: "Archived", exact: true });
+  const toggle = tasksOf(page, "Nigella").getByRole("button", { name: "Settled", exact: true });
   if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
   await page
-    .getByRole("list", { name: "Nigella's archived tasks" })
+    .getByRole("list", { name: "Nigella's settled tasks" })
     .getByTestId("archived-task")
-    .filter({ hasText: "Stop and archive me" })
+    .filter({ hasText: "Stop and settle me" })
     .click();
-  await page.getByRole("menuitem", { name: "Restore" }).click();
-  await taskRow(page, "Nigella", "Stop and archive me").click();
+  await expect(taskRow(page, "Nigella", "Stop and settle me")).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
   await expect(transcript(page).locator('.msg[data-role="user"]')).toHaveText([
     "Say hello",
     "Please wait",

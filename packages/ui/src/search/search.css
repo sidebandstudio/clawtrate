@@ -18,6 +18,19 @@
 .search-layer::backdrop {
   background: transparent;
 }
+/* A task's row dragged from here: Search fades out of the way and lets the pointer through, so the
+   chat behind takes the drop. Let go where nothing takes it, it comes back the same way. */
+.search-layer {
+  transition: opacity var(--dur-quick) var(--ease-out);
+}
+.search-layer[data-aside] {
+  opacity: 0;
+  pointer-events: none;
+}
+/* Shown afresh once a drag has moved it, it doesn't play its opening motion again. */
+.search-layer[data-dragged] :is(.s-palette, .s-scrim) {
+  animation: none;
+}
 
 .s-scrim {
   position: absolute;
@@ -56,9 +69,15 @@
 :root[data-motion="reduce"] :is(.s-palette, .s-scrim) {
   animation: none;
 }
+:root[data-motion="reduce"] .search-layer {
+  transition: none;
+}
 @media (prefers-reduced-motion: reduce) {
   :is(.s-palette, .s-scrim) {
     animation: none;
+  }
+  .search-layer {
+    transition: none;
   }
 }
 
@@ -298,17 +317,63 @@
   color: var(--text-muted);
 }
 
-.turn[data-search-focus]:focus {
-  outline: none;
+/* An item opened from search: kept clear of the header as it is brought into view, and ringed,
+   still, while its chat is shown, round every part of it search matched (`ringTarget`): a
+   message's one bubble, a message with a quote or more than one box as a whole, or the body of an
+   item's own row, such as a delivery's card. The ring is drawn the way a card is, in the card's
+   radius, about 10 px clear without moving anything. */
+.transcript [data-found] {
+  scroll-margin-block: 64px;
+}
+.transcript [data-found-ring] {
+  position: relative;
+}
+.transcript [data-found-ring]::after {
+  content: "";
+  position: absolute;
+  inset: -10px;
+  border: 1.5px solid color-mix(in srgb, var(--accent-line) 55%, transparent);
+  border-radius: var(--radius-lg);
+  pointer-events: none;
+}
+/* A bubble or card with its own padding round the words: the ring sits just outside it. */
+.transcript .msg[data-role="user"] .bubble[data-found-ring]::after,
+.transcript .bot-file[data-found-ring]::after,
+.transcript .brief[data-found-ring]::after {
+  inset: -4px;
+  border-radius: calc(var(--radius-lg) + 4px);
+}
+/* A progress note among its run's actions: within the note's own room, clear of them. */
+.transcript .run-note[data-found-ring]::after {
+  inset: -4px 0;
 }
 
-/* An opened message: a 2 px ring that fades after 2 seconds; with reduced
-   motion it stays until the next scroll or key. */
-.bubble.search-hit {
-  outline: 2px solid var(--accent-line);
-  outline-offset: 2px;
-  animation: s-hit 2.4s linear forwards;
+/* Under a message opened from search, a newer one says the same words: quiet as a run's note, clear
+   of the ring, on the message's side. */
+.newer-note {
+  max-width: min(640px, 100%);
+  margin: 14px 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
+.newer-note[data-side="user"] {
+  margin-left: auto;
+  text-align: right;
+}
+.newer-note .link-button {
+  font-size: inherit;
+}
+.run-note + .newer-note {
+  margin-bottom: 6px;
+  padding: 0 6px;
+}
+.call-line > .newer-note {
+  grid-column: 2;
+  margin-top: 6px;
+}
+
+/* The fade of a ring on a call's line opened from search (calls.css). */
 @keyframes s-hit {
   0%,
   83% {
@@ -316,14 +381,6 @@
   }
   100% {
     outline-color: transparent;
-  }
-}
-:root[data-motion="reduce"] .bubble.search-hit {
-  animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .bubble.search-hit {
-    animation: none;
   }
 }
 
@@ -389,11 +446,37 @@
     font-size: 17px;
     line-height: 22px;
   }
-  .s-row-hint {
-    display: none !important;
+  .s-row:not([data-kind="command"], [data-kind="theme"]) .s-row-hint {
+    display: none;
   }
   .s-action {
     min-height: 44px;
     padding-left: 54px;
   }
+}
+
+.s-row:is([data-kind="command"], [data-kind="theme"]) .s-row-hint {
+  display: inline;
+  color: var(--text-muted);
+}
+.s-row[data-kind="theme"] {
+  /* Leave the list's inset around the row even when scrolling rounds to a whole pixel. */
+  scroll-margin-block: 4px;
+}
+.s-row[data-kind="theme"] .s-lead {
+  width: auto;
+}
+.s-colors {
+  display: flex;
+  gap: 3px;
+}
+.s-colors i {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.s-row[data-kind="theme"] .s-first {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

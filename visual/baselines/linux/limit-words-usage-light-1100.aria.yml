@@ -12,6 +12,7 @@
     - button "General"
     - button "Appearance"
     - button "Updates"
+    - button "Advanced"
     - paragraph: Clawtrate 0.1.0
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
@@ -25,7 +26,7 @@
     - text: as of 5:38 PM
   - text: OpenAI · Weekly 92% used Resets Nov 19.
   - 'meter "OpenAI''s weekly limit: 92% used, as of 5:38 PM"'
-  - text: OpenAI · 5-hour 91% used Resets Nov 16.
+  - text: OpenAI · 5-hour 91% used Resets today at 6:40 PM.
   - 'meter "OpenAI''s 5-hour limit: 91% used, as of 5:38 PM"'
   - text: Claude · Weekly 40% used Resets Nov 21.
   - 'meter "Claude''s weekly limit: 40% used, as of 5:38 PM"'

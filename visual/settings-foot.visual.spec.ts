@@ -14,7 +14,7 @@ import {
   SIZES,
 } from "./fixture.ts";
 
-const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
+const ADMIN = `gateway=on&scene=main&${OTTO_DISK}&access=admin`;
 
 /** Settings › Accounts › Default model, one of the two pages the foot waits under. */
 async function openClaw(page: Page) {

@@ -3,11 +3,20 @@ import { dirname, join } from "node:path";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
-import type { ComputerHost } from "@clawtrate/engine";
+import type { ComputerAction, ComputerHost } from "@clawtrate/engine";
 import { computerOnPort, serveComputer } from "../src/engine/computer.ts";
-import { screenPreview } from "../src/main/computer/preview.ts";
-import { macComputer } from "../src/main/computer/mac.ts";
-import { startDriver, type Driver } from "../src/main/computer/driver.ts";
+import {
+  appComputer,
+  screenPreview,
+  macComputer,
+  startDriver,
+  windowlessComputer,
+  type Driver,
+} from "@clawtrate/engine/mac";
+import { APP_ID } from "../src/main/identity.ts";
+
+// No input in these tests lands in Clawtrate. own-window.test.ts has the ones that would.
+const outside = async () => true;
 
 function channel(host: ComputerHost) {
   const a = new EventEmitter();
@@ -21,15 +30,12 @@ function channel(host: ComputerHost) {
 }
 
 describe("Mac computer", () => {
-  it.each([
-    ["accessibility", "Privacy_Accessibility"],
-    ["recording", "Privacy_ScreenCapture"],
-  ] as const)(
+  it.each(["accessibility", "recording"] as const)(
     "F-721 opens only the missing %s pane without starting input",
-    async (permission, pane) => {
+    async (permission) => {
       const open = vi.fn(async () => {});
       const start = vi.fn<() => Promise<Driver>>();
-      const host = macComputer(async () => permission, start, open);
+      const host = macComputer(async () => permission, outside, start, open);
       const signal = new AbortController().signal;
       await host.perform(
         {
@@ -40,17 +46,39 @@ describe("Mac computer", () => {
       );
       expect(open).not.toHaveBeenCalled();
       await host.perform({ action: "settings", permission }, signal);
-      expect(open).toHaveBeenCalledWith(
-        `x-apple.systempreferences:com.apple.preference.security?${pane}`,
-      );
+      expect(open).toHaveBeenCalledWith(permission);
       expect(start).not.toHaveBeenCalled();
     },
   );
+  it.skipIf(process.platform === "win32")(
+    "#3348: the desktop app still opens each privacy pane on the local Mac",
+    async () => {
+      const folder = tempDir("app-check-");
+      writeFileSync(
+        join(folder, "ClawtrateConsole"),
+        `#!${process.execPath}\nconsole.log("recording");`,
+        { mode: 0o700 },
+      );
+      const open = vi.fn(async () => {});
+      let trusted = false;
+      const host = appComputer(APP_ID, folder, () => trusted, open);
+      const signal = new AbortController().signal;
+      await host.perform({ action: "settings", permission: "accessibility" }, signal);
+      trusted = true;
+      await host.perform({ action: "settings", permission: "recording" }, signal);
+      expect(open.mock.calls).toEqual([
+        ["x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"],
+        ["x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"],
+      ]);
+      host.close();
+    },
+  );
+
   it.each(["locked", "display", "recording", "accessibility"] as const)(
     "F-141 %s starts no driver",
     async (status) => {
       const start = vi.fn<() => Promise<Driver>>();
-      const host = macComputer(async () => status, start);
+      const host = macComputer(async () => status, outside, start);
       expect(await host.perform({ action: "screenshot" }, new AbortController().signal)).toEqual({
         status,
       });
@@ -79,6 +107,7 @@ describe("Mac computer", () => {
     const { engine, end } = channel(
       macComputer(
         async () => "ready",
+        outside,
         async () => ({ call, close }),
       ),
     );
@@ -108,6 +137,103 @@ describe("Mac computer", () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    { action: "key", key: "enter", modifiers: [] },
+    { action: "type", text: "a" },
+    { action: "click", x: 1, y: 1 },
+    { action: "double_click", x: 1, y: 1 },
+    { action: "right_click", x: 1, y: 1 },
+    { action: "move", x: 1, y: 1 },
+    { action: "drag", x: 1, y: 1, to: { x: 2, y: 2 } },
+    { action: "scroll", x: 1, y: 1, direction: "up", amount: 1 },
+  ] satisfies ComputerAction[])(
+    "#3348: a dialog that appears during driver startup or a size check stops the bot’s $action",
+    async (action) => {
+      let dialog = false;
+      const close = vi.fn();
+      const call = vi.fn<Driver["call"]>(async (name) => {
+        if (name === "get_desktop_state")
+          return {
+            details: {
+              screenshot_width: 800,
+              screenshot_height: 600,
+              screen_width: 800,
+              screen_height: 600,
+              scale_factor: 2,
+            },
+            png: "cG5n",
+          };
+        dialog = true;
+        return { details: { width: 800, height: 600, scale_factor: 2 } };
+      });
+      const host = macComputer(
+        async (input) => (input && dialog ? "dialog" : "ready"),
+        outside,
+        async () => {
+          if (!("x" in action)) dialog = true;
+          return { call, close };
+        },
+      );
+      const signal = new AbortController().signal;
+      if ("x" in action)
+        expect(await host.perform({ action: "screenshot" }, signal)).toMatchObject({
+          status: "picture",
+        });
+      expect(await host.perform(action, signal)).toEqual({ status: "dialog" });
+      expect(call.mock.calls.map(([name]) => name)).toEqual(
+        "x" in action ? ["get_desktop_state", "get_screen_size"] : [],
+      );
+      expect(close).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("#3348: viewer keys use the bound screen and repeat the Mac checks before dispatch", async () => {
+    let width = 800;
+    let locked = false;
+    let lockOnRead = false;
+    const call = vi.fn<Driver["call"]>(async (name) => {
+      if (name === "get_desktop_state")
+        return {
+          details: {
+            screenshot_width: 800,
+            screenshot_height: 600,
+            screen_width: 800,
+            screen_height: 600,
+            scale_factor: 2,
+          },
+          png: "cG5n",
+        };
+      if (name === "get_screen_size") {
+        if (lockOnRead) locked = true;
+        return { details: { width, height: 600, scale_factor: 2 } };
+      }
+      return { details: { effect: "confirmed" } };
+    });
+    const close = vi.fn();
+    const viewer = macComputer(
+      async (botInput) => (botInput ? "dialog" : locked ? "locked" : "ready"),
+      outside,
+      async () => ({ call, close }),
+      undefined,
+      true,
+    );
+    const signal = new AbortController().signal;
+    const keys = { action: "key", key: "s", modifiers: ["cmd"] } as const;
+    const press = () => viewer.perform({ ...keys, modifiers: [...keys.modifiers] }, signal);
+    expect(await press()).toEqual({ status: "stale" });
+    expect(await viewer.perform({ action: "screenshot" }, signal)).toMatchObject({
+      status: "picture",
+    });
+    expect(await press()).toEqual({ status: "confirmed" });
+    width = 1000;
+    expect(await press()).toEqual({ status: "stale" });
+    width = 800;
+    lockOnRead = true;
+    expect(await press()).toEqual({ status: "locked" });
+    expect(call.mock.calls.filter(([kind]) => kind === "press_key")).toHaveLength(1);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
   it("F-140 the owner's preview stays separate from the screenshot being sent to a bot", async () => {
     const bot = Promise.withResolvers<Awaited<ReturnType<ComputerHost["perform"]>>>();
     const preview = vi.fn<NonNullable<ComputerHost["preview"]>>(async () => ({
@@ -128,6 +254,7 @@ describe("Mac computer", () => {
     const close = vi.fn();
     const host = macComputer(
       async () => (locked ? "locked" : "ready"),
+      outside,
       async () => ({
         close,
         async call() {
@@ -158,6 +285,7 @@ describe("Mac computer", () => {
     const { engine, end } = channel(
       macComputer(
         async () => "ready",
+        outside,
         async () => {
           began.resolve();
           return starting.promise;
@@ -174,6 +302,126 @@ describe("Mac computer", () => {
     expect(driver.call).not.toHaveBeenCalled();
     end();
   });
+});
+
+describe("Stop at the Mac", () => {
+  it("#3348: closes local input and capture before notifying the engine and drops late replies", async () => {
+    const finishing = Promise.withResolvers<void>();
+    const show = vi.fn<NonNullable<ComputerHost["activity"]>>();
+    const close = vi.fn();
+    const closePreview = vi.fn();
+    const closeController = vi.fn();
+    const pending: AbortSignal[] = [];
+    const perform = vi.fn<ComputerHost["perform"]>(async (_action, signal) => {
+      pending.push(signal);
+      await finishing.promise;
+      return { status: "confirmed" };
+    });
+    const preview = vi.fn<NonNullable<ComputerHost["preview"]>>(async () => {
+      await finishing.promise;
+      return { status: "frame", jpeg: "late" };
+    });
+    const host = windowlessComputer(
+      () => ({
+        perform,
+        close,
+        controller: () => ({ perform, close: closeController }),
+        preview,
+        closePreview,
+      }),
+      show,
+    );
+    const notify = vi.fn(() => {
+      expect(close).toHaveBeenCalledOnce();
+      expect(closeController).toHaveBeenCalledOnce();
+      expect(closePreview).toHaveBeenCalledOnce();
+      expect(pending.map((s) => s.aborted)).toEqual([true, true]);
+      expect(show.mock.lastCall).toEqual([null]);
+    });
+    const actor = { kind: "bot" as const, name: "Ada", stop: notify };
+    host.activity!(actor);
+    const localStop = show.mock.lastCall![0]!.stop;
+    const controller = host.controller!();
+    const signal = new AbortController().signal;
+    const key: ComputerAction = { action: "key", key: "enter", modifiers: [] };
+    const frame = host.preview!(true);
+    const bot = host.perform({ action: "screenshot" }, signal);
+    const person = controller.perform({ action: "type", text: "test" }, signal);
+    host.activity!({ kind: "controlling", name: "Desk", stop: notify });
+    localStop();
+    finishing.resolve();
+    const failed = { status: "failed" };
+    expect(await Promise.all([frame, bot, person])).toEqual([failed, failed, failed]);
+    host.activity!(actor);
+    expect(await controller.perform(key, signal)).toEqual(failed);
+    expect(await host.perform(key, signal)).toEqual(failed);
+    expect(await host.preview!(false)).toEqual(failed);
+    expect(notify).toHaveBeenCalledOnce();
+    expect(perform).toHaveBeenCalledTimes(2);
+    expect(preview).toHaveBeenCalledOnce();
+
+    const next = vi.fn();
+    host.activity!({ kind: "bot", name: "Bo", stop: next });
+    localStop();
+    host.activity!(actor);
+    expect(next).not.toHaveBeenCalled();
+    expect(await controller.perform(key, signal)).toEqual(failed);
+    expect(await host.perform(key, signal)).toEqual({ status: "confirmed" });
+    host.activity!(null);
+    expect(next).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledTimes(2);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "#3348: ends the session when macOS stops a stream during or between reads, and ignores a preview failure",
+    async () => {
+      const folder = tempDir("mac-local-stop-");
+      const binary = join(folder, "ClawtrateConsole");
+      const stopFile = join(folder, "stop");
+      writeFileSync(
+        binary,
+        `#!${process.execPath}
+process.stdin.once("data", () => {
+  const fs = require("node:fs");
+  if (process.argv[2] === "mini") process.exit(fs.existsSync(${JSON.stringify(stopFile)}) ? 2 : 1);
+  console.log("/9j/frame");
+  setInterval(() => { if (fs.existsSync(${JSON.stringify(stopFile)})) process.exit(2); }, 10);
+});`,
+        { mode: 0o755 },
+      );
+      const notify = vi.fn();
+      const close = vi.fn();
+      const host = windowlessComputer((stop) => {
+        const desktop = appComputer(APP_ID, folder, () => true, vi.fn(), stop);
+        return {
+          ...desktop,
+          close() {
+            desktop.close();
+            close();
+          },
+        };
+      }, vi.fn());
+      host.activity!({ kind: "watching", name: undefined, stop: notify });
+      try {
+        expect(await host.preview!(false)).toEqual({ status: "failed" });
+        expect(notify).not.toHaveBeenCalled();
+        expect(await host.preview!(true)).toEqual({ status: "frame", jpeg: "/9j/frame" });
+        writeFileSync(stopFile, "");
+        await vi.waitFor(() => expect(notify).toHaveBeenCalledOnce());
+        expect(close).toHaveBeenCalledOnce();
+        expect(await host.preview!(true)).toEqual({ status: "failed" });
+
+        const second = vi.fn();
+        host.activity!({ kind: "watching", name: "Desk", stop: second });
+        expect(await host.preview!(false)).toEqual({ status: "failed" });
+        expect(second).toHaveBeenCalledOnce();
+        expect(close).toHaveBeenCalledTimes(2);
+        expect(notify).toHaveBeenCalledOnce();
+      } finally {
+        host.activity!(null);
+      }
+    },
+  );
 });
 
 it.skipIf(process.platform === "win32")(
@@ -193,7 +441,10 @@ process.stdin.on("data",()=>{
     const view = screenPreview(binary);
     try {
       expect(await view.read(false)).toEqual({ status: "frame", jpeg: "/9j/mini" });
-      expect(await view.read(true)).toEqual({ status: "frame", jpeg: "/9j/full" });
+      expect(await Promise.all([view.read(true), view.read(true)])).toEqual([
+        { status: "frame", jpeg: "/9j/full" },
+        { status: "frame", jpeg: "/9j/full" },
+      ]);
       expect(await view.read(true)).toEqual({ status: "locked" });
       const late = view.read(true);
       view.close();
@@ -217,9 +468,9 @@ process.stdin.resume();
 `,
       { mode: 0o700 },
     );
-    await expect(startDriver(binary, new AbortController().signal)).rejects.toThrow(
-      "Computer socket is not private.",
-    );
+    await expect(
+      startDriver(binary, new AbortController().signal, { appId: APP_ID }),
+    ).rejects.toThrow("Computer socket is not private.");
   },
 );
 
@@ -268,7 +519,7 @@ if (args[0] === "serve") {
       { mode: 0o700 },
     );
     const signal = new AbortController().signal;
-    const driver = await startDriver(binary, signal);
+    const driver = await startDriver(binary, signal, { appId: APP_ID });
     try {
       const { details } = await driver.call("get_screen_size", {}, signal);
       const socket = String(details.socket);

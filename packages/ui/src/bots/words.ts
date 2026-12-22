@@ -11,9 +11,7 @@ import {
   type Bot,
   type BotBinding,
   type CatalogModel,
-  type ConnectionState,
   type GatewayAccount,
-  type HostInfo,
   type SignInFlow,
   type SignInResult,
   type SignInState,
@@ -24,6 +22,12 @@ export { providerName };
 export const FIRST_BOT_NAME = "Juniper";
 
 export const ASK_FIRST_LABEL = "Ask before changes";
+
+/** New bot's choice of whether the bot asks before changes; a new bot asks unless told not to. */
+export const ASK_FIRST_CHOICES = [
+  { id: "ask", name: "Ask me first" },
+  { id: "full", name: "Let it work without asking" },
+] as const;
 
 export const askFirstLine = (name: string): string =>
   `${name} asks you before it changes anything or runs a command that changes something.`;
@@ -56,6 +60,15 @@ export function accountInSentence(
   const name = accountName(account, accounts);
   const plan = account.title !== undefined && account.title !== account.label;
   return plan ? name.charAt(0).toLowerCase() + name.slice(1) : name;
+}
+
+/**
+ * The same for a named subscription known only by its agent and its name, as in a chat's line:
+ * "added your ChatGPT plan · Side". An agent named by its program ("OpenCode") keeps its letters.
+ */
+export function planInSentence(agent: string, name: string): string {
+  const title = namedSubscription(agent, name);
+  return Object.hasOwn(PLAN_SERVICES, agent) ? title.replace(/^Your/, "your") : title;
 }
 
 /**
@@ -114,6 +127,8 @@ export const PROVIDER_ROW_WORDS = {
   notCheckedYet: "Not checked yet",
   /** A named one's own folder is confirmed signed out: "Signed out", or "Signed out · 1 bot". */
   signedOut: "Signed out",
+  /** One added in Clawtrate and never signed in: this alone, or with its bots, "· 1 bot". */
+  notSignedInYet: "Not signed in yet",
   /** A named one's own program couldn't be reached, so its sign-out isn't confirmed. */
   unreachable: "Clawtrate can’t reach this sign-in.",
   /** A named one's own look finished, and nothing it gave says whether it is signed in. */
@@ -188,6 +203,22 @@ export const ENGINE_AGENT_NAMES: Readonly<Record<string, string>> = {
   kiro: "Kiro",
   copilot: "GitHub Copilot",
 };
+
+/** The service a person pays for, by the agent that runs on it: what a plan is named after. */
+export const PLAN_SERVICES: Readonly<Record<string, string>> = {
+  claude: "Claude",
+  codex: "ChatGPT",
+};
+
+/** "Your Claude plan", "Your ChatGPT plan"; another agent's by its program's name ("OpenCode"). */
+export const agentPlan = (agent: string): string =>
+  Object.hasOwn(PLAN_SERVICES, agent)
+    ? `Your ${PLAN_SERVICES[agent]} plan`
+    : (ENGINE_AGENT_NAMES[agent] ?? agent);
+
+/** A named one's one name, by its agent and its own name: also for one that is gone. */
+export const namedSubscription = (agent: string, name: string): string =>
+  `${agentPlan(agent)}\u00a0·\u00a0${name}`;
 
 /**
  * On the engine, the line under Create while it is off for want of an account that can answer:
@@ -303,6 +334,37 @@ export function accountGroups(list: readonly GatewayAccount[], keptToo: boolean)
   return groups.filter((group) => group.accounts.length > 0);
 }
 
+const readyPlan = (account: GatewayAccount, computer: string) =>
+  Object.hasOwn(PLAN_SERVICES, account.provider) && engineState(account, computer) === null;
+
+/**
+ * On the engine, New bot's blocks: the Claude and ChatGPT plans that can answer, then "Other": a
+ * plan that can't, and every other program. One untitled block when either is empty.
+ */
+export function planGroups(list: readonly GatewayAccount[], computer: string): Group[] {
+  const plans = list.filter((account) => readyPlan(account, computer));
+  const other = list.filter((account) => !readyPlan(account, computer));
+  return plans.length === 0 || other.length === 0
+    ? [{ title: "", accounts: [...list] }]
+    : [
+        { title: "", accounts: plans },
+        { title: "Other", accounts: other },
+      ];
+}
+
+/**
+ * The plan New bot starts on: the last bot's, while it can answer, else the first Claude or
+ * ChatGPT plan that can; null when none can, and the person chooses.
+ */
+export function startingPlan(accounts: AccountsState, computer: string): string | null {
+  const last = accounts.bindings.at(-1)?.account;
+  const lastReady = accounts.accounts.some(
+    (each) => each.id === last && engineState(each, computer) === null,
+  );
+  if (last && lastReady) return last;
+  return accounts.accounts.find((each) => readyPlan(each, computer))?.id ?? null;
+}
+
 /** What the person does in a sign-in, from the method's kind (section 5). */
 export function flowWords(flow: SignInFlow): string {
   switch (flow) {
@@ -344,17 +406,6 @@ export function bindingWord(binding: BotBinding, age: EvidenceAge): string {
 /** A time as the evidence line gives it: "5:41 PM". */
 export function clock(at: number): string {
   return new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-}
-
-/**
- * How a command reaches the gateway's machine: the development gateway's
- * instance has a profile of its own, which the host knows; otherwise the
- * gateway's ordinary command line.
- */
-export function gatewayCli(info: HostInfo, connection: ConnectionState): string {
-  if (info.devGateway?.cli && connection.gatewayUrl === info.devGateway.url)
-    return info.devGateway.cli;
-  return "openclaw";
 }
 
 /** The provider and model a bot set to "Let the gateway choose" or on the default model uses. */
@@ -403,16 +454,6 @@ export function firstModel(
 
 /** Time before an interrupted first setup offers a retry. */
 export const FIRST_BOT_RECONNECT_WAIT_MS = 45_000;
-
-/**
- * After a reconnect whose account read found no usable account, or failed, first setup reads
- * again this often until the reconnect wait ends: a gateway still starting may answer its first
- * reads before it has loaded its accounts or catalogue, and which comes first varies.
- */
-export const FIRST_BOT_REREAD_MS = 5_000;
-
-/** After the reconnect wait, first setup still reads again this often while it shows the tiles. */
-export const FIRST_BOT_REREAD_SLOW_MS = 30_000;
 
 /** A shared, signed-in account and a model the gateway offers for its provider. */
 export function firstBotModel(accounts: AccountsState, signedIn: string | null) {
@@ -530,8 +571,12 @@ export function effortFor(model: CatalogModel | undefined, keep?: string | null)
   return levels[Math.floor((levels.length - 1) / 2)]!;
 }
 
-/** Under an agent's default in a model menu, the model it runs now: "GPT A today". */
+/** Under "Codex picks" in a model menu, the model it runs now: "GPT A today". */
 export const todayNote = (name: string): string => `${name} today`;
+
+/** What a model's effort is called wherever a person sees it; its levels are `levelWord`'s. */
+export const EFFORT_LABEL = "How hard it thinks";
+export const EFFORT_SAVED = "Saved how hard it thinks";
 
 /** A level as shown: "Low". */
 export function levelWord(level: string | null): string {

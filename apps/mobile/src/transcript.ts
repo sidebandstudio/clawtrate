@@ -8,28 +8,30 @@
 // while the connection is lost or closed, and the history that lands when it
 // ends replaces both. A bot's message to another bot is its Messaged card in its call's place,
 // and a message from another bot is its "Message from" card, or line where it started no run here
-// (presentation/messaged.ts). History's row of its reply, read before then, gives up
-// the reply's text where its place ties it to the run (`replyRow`), as on the
+// (presentation/messaged.ts). A message the engine marks as a progress note is a `progress` row,
+// which the chat folds into its run's work beside the actions (#3742). History's row of its
+// reply, read before then, gives up the reply's text where its place ties it to the run (`replyRow`), as on the
 // desktop: the reply is drawn once, as the live text. An ended run's reply stays
 // the live text until history holds a row at its place (`replyAwaited`), so it
 // never leaves the screen between the run's end and that read (#1284).
 // A message the engine cut or the gateway truncated, and
 // earlier messages not loaded, are said. How a run ended goes under its last steer, before the next
 // turn, once history holds the run and its steers (presentation/endings.ts). A failed run's row
-// that only repeats its error is left to its card. A reply a failure cut off says "Incomplete"; one
+// that only repeats its error is left to its card. A reply a failure cut off says "Couldn't finish"; one
 // a stop cut off is left to the stop's note. Each
 // item's rows are kept while it and what they're read from stay the same (`itemRows`), so a draw
 // while a reply streams reads only what changed. Pure, so the unit tests cover it.
 
+import { shownLineOf } from "./presentation/memory.ts";
 import {
   activeRun,
   callFromBlock,
+  MAX_PICTURE_BYTES,
   cleanFileName,
   type Bot,
   foldLineOf,
   groupFeed,
   isSteerRow,
-  lineOf,
   questionPending,
   readingContextOf,
   replyAwaited,
@@ -43,6 +45,7 @@ import {
   type ReadingContext,
   type ChatFile,
   type ChatPicture,
+  type ReplyQuote,
   type ReplyReference,
   type Run,
   type SentAttachment,
@@ -60,6 +63,11 @@ import { isMessagedStep } from "./presentation/messaged.ts";
 import { shownEngineLine, type BotOwnLine } from "./presentation/engine-lines.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
 import { messageBubbleKey } from "../../../packages/ui/src/message-words.ts";
+import {
+  isDocument,
+  sentEntries,
+  type SentDocumentOf,
+} from "../../../packages/ui/src/work/sent-documents.ts";
 import {
   nextRunRow,
   replyCutOff,
@@ -95,6 +103,8 @@ export type ChatRow =
       replyTo?: ReplyReference;
       /** On the engine, the bot's question this message answers (`TranscriptItem.answers`). */
       question?: string;
+      /** The passages of the bot's replies it quotes, as the engine recorded them. */
+      quotes?: ReplyQuote[];
     }
   | {
       kind: "bot";
@@ -106,6 +116,11 @@ export type ChatRow =
       cut?: "local" | "gateway";
     }
   | { kind: "thought"; id: string; thought: Thought; revision: number }
+  /**
+   * A bot's words on the way to its answer, as the engine marks them (`TranscriptItem.progress`):
+   * drawn in its run's work, beside its actions, never as the reply.
+   */
+  | { kind: "progress"; id: string; text: string; runId?: string; followsCall?: string }
   /** The files a bot handed over, under the message that carried them (F-115). */
   | { kind: "files"; id: string; files: readonly BotAttachment[] }
   | {
@@ -131,8 +146,12 @@ export type ChatRow =
   | { kind: "note"; id: string; text: string }
   /** A line the engine wrote in the task, its path apart for the code face (`shownEngineLine`). */
   | { kind: "engine-line"; id: string; before: string; path: string | null; after: string }
-  /** A bot's own line on the engine, one it made or its own rename, with its buttons (`BotLine`). */
-  | { kind: "bot-line"; id: string; line: BotOwnLine; maker: string }
+  /**
+   * A bot's own line on the engine, one it made, its own rename, a skill it learned, its move of
+   * a bot, or its change to its own settings, effort, fast mode or a routine, with its buttons
+   * (`BotLine`). `maker` and `makerId` are the task's bot's.
+   */
+  | { kind: "bot-line"; id: string; line: BotOwnLine; maker: string; makerId: string }
   /** A run going on now: the status line (`RunningLine`). */
   | ({ kind: "running"; id: string } & RunningLine)
   /** How a run ended: the stop's note or the failed turn's card, then its run line. */
@@ -279,17 +298,11 @@ export function runningWords(
           transcript.approvals.some((card) => card.status === "pending" && card.runId === run.id)),
       ...(scrub ? { readCall: (call: ActionCall) => redactCall(call, scrub) } : {}),
     });
-    // Text that streams with no tool running is the bot writing, not thinking.
-    const writing =
-      link.connected &&
-      view.callId === null &&
-      run.text.trim() !== "" &&
-      view.phrase === actionWords.PHRASES.thinking;
     const phrase = link.closed
       ? view.phrase.replace(/^Reconnecting\./, "Disconnected.")
       : view.phrase;
     return {
-      text: writing ? actionWords.PHRASES.writing : phrase,
+      text: phrase,
       name: botName,
       tone,
       ...(view.tone === "warn" ? { warn: true as const } : {}),
@@ -411,15 +424,20 @@ function noteRow(item: TranscriptItem): ChatRow[] {
   return text ? [{ kind: "note", id: `shortened:${item.id}`, text }] : [];
 }
 
-/** The file list uses the same name for a picture as the transcript. */
-function pictureFile(picture: ChatPicture): BotAttachment {
+/**
+ * The file list uses the same name for a picture as the transcript. A picture this iPhone draws
+ * carries it (`picture`); one over 5 MB, which it doesn't draw, is the file it is, a row that
+ * saves it, as any other file the bot handed over.
+ */
+export function pictureFile(picture: ChatPicture): BotAttachment {
   const mimeType = picture.mimeType?.toLowerCase() ?? null;
   const name = cleanFileName(picture.alt ?? "Picture");
   const extension = /^image\/(png|jpeg|gif|webp|heic|heif|avif|tiff|bmp)$/.exec(
     mimeType ?? "",
   )?.[1];
+  const drawn = picture.sizeBytes === null || picture.sizeBytes <= MAX_PICTURE_BYTES;
   return {
-    picture,
+    ...(drawn ? { picture } : {}),
     artifactId: picture.artifactId,
     name:
       extension && !/\.[a-z0-9]+$/i.test(name)
@@ -434,6 +452,41 @@ function pictureFile(picture: ChatPicture): BotAttachment {
 
 export function handedOverFiles(item: TranscriptItem): BotAttachment[] {
   return [...(item.files ?? []), ...(item.pictures ?? []).map(pictureFile)];
+}
+
+/** A file the bot handed over, with when it was sent and the message that carried it. */
+type HandedOverRow = { file: BotAttachment; sentAt: number | null; item: string };
+
+/** One message's files in the task's file list, or a document the bot sent in several formats. */
+export type HandedOverEntry =
+  | { id: string; files: BotAttachment[] }
+  | SentDocumentOf<HandedOverRow>;
+
+/**
+ * The files the bot handed over in `transcript`, newest message first and each message's newest
+ * file first, with the files the record says are one document as one entry at the place of its
+ * newest format, by the desktop Library's rules (`sentEntries`).
+ */
+export function handedOverEntries(transcript: Transcript): HandedOverEntry[] {
+  const rows = [...transcript.items].reverse().flatMap((item) =>
+    handedOverFiles(item)
+      .sort((a, b) => (b.sentAt ?? 0) - (a.sentAt ?? 0))
+      .map((file): HandedOverRow => ({
+        file,
+        sentAt: file.sentAt ?? item.timestamp,
+        item: item.id,
+      })),
+  );
+  const entries: HandedOverEntry[] = [];
+  for (const entry of sentEntries(rows)) {
+    if (isDocument(entry)) entries.push(entry);
+    else {
+      const last = entries.at(-1);
+      if (last && "files" in last && last.id === entry.item) last.files.push(entry.file);
+      else entries.push({ id: entry.item, files: [entry.file] });
+    }
+  }
+  return entries;
 }
 
 /** The gateway's label is the only thing that puts a picture behind the disclosure. */
@@ -481,12 +534,21 @@ function rowsOf(
   showThinking: boolean,
   run: Run | undefined,
   botName: string,
+  botId: string,
 ): ChatRow[] {
   const rows: ChatRow[] = [];
   if (item.engineLine) {
     const line = item.engineLine;
-    if (line.kind === "bot-made" || line.kind === "bot-renamed") {
-      rows.push({ kind: "bot-line", id: item.id, line, maker: botName });
+    if (
+      line.kind === "bot-made" ||
+      line.kind === "bot-renamed" ||
+      line.kind === "skill-learned" ||
+      line.kind === "runs-on-changed" ||
+      line.kind === "bot-setting-changed" ||
+      line.kind === "run-setting-changed" ||
+      line.kind === "routine-changed"
+    ) {
+      rows.push({ kind: "bot-line", id: item.id, line, maker: botName, makerId: botId });
       return rows;
     }
     const words = shownEngineLine(line, botName);
@@ -518,7 +580,7 @@ function rowsOf(
       .join("\n\n")
       .trim();
     const files = item.attachments ?? [];
-    if (text || files.length > 0)
+    if (text || files.length > 0 || item.quotes?.length)
       rows.push({
         kind: "user",
         id: item.id,
@@ -529,6 +591,7 @@ function rowsOf(
         ...(item.messageId ? { messageId: item.messageId } : {}),
         ...(item.replyTo ? { replyTo: item.replyTo } : {}),
         ...(item.answers ? { question: item.answers.question } : {}),
+        ...(item.quotes?.length ? { quotes: item.quotes } : {}),
       });
     rows.push(...noteRow(item));
     return rows;
@@ -549,20 +612,29 @@ function rowsOf(
   for (const group of groupFeed(entriesOf(item, index, given, showThinking, run), ctx)) {
     if (group.type === "bubble") {
       if (group.ref.messageId) rowOf.set(group.ref.messageId, turn.length);
-      turn.push({
-        kind: "bot",
-        id: group.key,
-        text: group.ref.text,
-        ...(group.ref.messageId ? { messageId: group.ref.messageId } : {}),
-        ...(group.ref.replyToId ? { replyToId: group.ref.replyToId } : {}),
-        ...(group.ref.cut ? { cut: group.ref.cut } : {}),
-      });
+      if (item.progress)
+        turn.push({
+          kind: "progress",
+          id: group.key,
+          text: group.ref.text,
+          ...(item.runId ? { runId: item.runId } : {}),
+          ...(item.followsCall ? { followsCall: item.followsCall } : {}),
+        });
+      else
+        turn.push({
+          kind: "bot",
+          id: group.key,
+          text: group.ref.text,
+          ...(group.ref.messageId ? { messageId: group.ref.messageId } : {}),
+          ...(group.ref.replyToId ? { replyToId: group.ref.replyToId } : {}),
+          ...(group.ref.cut ? { cut: group.ref.cut } : {}),
+        });
     } else if (group.type === "thought") {
       thought(group.thought);
     } else if (group.type === "action") {
       thought(group.thought);
       const call = seen(group.call, link);
-      const line = lineOf(call, ctx);
+      const line = shownLineOf(call, ctx);
       turn.push({
         kind: "action",
         id: group.key,
@@ -732,11 +804,24 @@ export function chatRows(
       transcript.builtinTools,
       transcript.workspaceRoot,
       botName,
+      task.botId,
       ...steps,
     ];
     rows.push(
       ...itemRows(item, null, read, () =>
-        rowsOf(item, index, ctx, link, given, from, steered, showThinking, thoughtRun, botName),
+        rowsOf(
+          item,
+          index,
+          ctx,
+          link,
+          given,
+          from,
+          steered,
+          showThinking,
+          thoughtRun,
+          botName,
+          task.botId,
+        ),
       ),
     );
     if (places.incomplete.has(item.id))

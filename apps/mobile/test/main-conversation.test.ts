@@ -2,20 +2,7 @@ import { initialState, type Bot, type ClawtrateState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { botRow, tasksForBotList } from "../src/lists.ts";
 import { task as listedTask } from "./fixtures/run-model.ts";
-import {
-  back,
-  backFrom,
-  backFromTaskList,
-  conversationRoute,
-  current,
-  dropped,
-  HOME,
-  mainRoute,
-  opened,
-  panesFor,
-  routeTask,
-  settled,
-} from "../src/navigation.ts";
+import { back, current, mainRoute, panesFor, routeTask } from "../src/navigation.ts";
 import { emptyBody, opensAtLatest } from "../src/presentation/conversation-words.ts";
 import { placeLine } from "../src/presentation/search.ts";
 
@@ -54,16 +41,6 @@ describe("F-427: a bot's main conversation on iPhone", () => {
     expect(routeTask(empty, { name: "task", botId: bot.id, key })).toBeUndefined();
   });
 
-  it("goes Back from a task to its list, from the list to the bot, and from the bot to Home", () => {
-    const gateway = state();
-    const list = back(conversationRoute(gateway, task));
-    expect(list).toEqual({ name: "bot", botId: bot.id });
-    const main = backFromTaskList(gateway, list, bot.id, false);
-    expect(main).toEqual(mainRoute(gateway, bot.id));
-    expect(back(main)).toBe(HOME);
-    expect(backFromTaskList(gateway, main, bot.id, false)).toBe(HOME);
-  });
-
   it("puts the list beside the main conversation on Duo, even when Search opened the bot", () => {
     const main = mainRoute(state(), bot.id, "search");
     expect(panesFor(main, false, true)).toEqual({ list: null, chat: "task" });
@@ -97,18 +74,6 @@ describe("F-427: a bot's main conversation on iPhone", () => {
       state: "working",
       unread: true,
     });
-  });
-
-  it("keeps a canonical main chat opened from a card over its source, even without a listed row", () => {
-    const gateway = state();
-    const source = conversationRoute(gateway, task);
-    const destination = conversationRoute(gateway, { botId: bot.id, key });
-    const { route, under } = opened(source, null, destination);
-    expect(route).toMatchObject({ key, main: true, from: "message" });
-    expect(dropped(route, under, gateway)).toBeNull();
-    expect(backFrom(route, under)).toBe(source);
-    expect(dropped(route, under, { ...gateway, bots: [] })).toBe(source);
-    expect(settled(mainRoute(gateway, bot.id), { ...gateway, bots: [] })).toBe(HOME);
   });
 
   it("opens an unlisted main conversation from a message result and guards against a replacement", () => {

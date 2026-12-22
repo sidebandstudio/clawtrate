@@ -16,7 +16,23 @@ Public text describes Clawtrate on its own terms. It never describes Clawtrate o
 
 ### The person's machine is theirs
 
-The engine runs on a machine the person chooses and drives the agent program installed there. The machine, the agent program and its sign-ins are the person's, and nothing in this repository may put them at risk. Clawtrate never handles a sign-in, a key, a token or a model call: the agent program does. The engine only starts the program and records what it reports. It never opens anything inside an agent program's home, and it asks no model anything itself, not even a task's name. Bringing bots over from OpenClaw changes nothing OpenClaw keeps, and leaves its sign-ins and keys behind. A device joins an engine only with a pairing code, good once for five minutes. Use the least authority each feature needs, and ask for no additional scope without a documented reason and explicit approval. [docs/engine-v2.md](docs/engine-v2.md) says how each of these holds.
+The engine runs on a machine the person chooses and drives the agent program installed there. The machine, the agent program and its sign-ins are the person's, and nothing in this repository may put them at risk. The engine starts the program and records what it reports. It never opens anything inside an agent program's home. Clawtrate never calls a model itself. The app and the engine leave even a task's name to the agent program. Bringing bots over from OpenClaw changes nothing OpenClaw keeps, and leaves its sign-ins and keys behind.
+
+Clawtrate may keep credentials only in the cases below. Every other sign-in, key and token stays with the agent program.
+
+- **Speech** stays on the person's device. Speech becomes text, and text becomes speech, on that device only. A speech key, if the person adds one, stays in that device's keychain, never in the engine's record, and is never sent to a bot. The engine receives only text.
+- **Clawtrate accounts** are optional. Signing in helps a person find their machines. It gives no access to an engine, a bot or a connected account. Keep the sign-in on the device in protected storage. Make and keep private device keys there. Only the engine grants access. The relay may forward encrypted traffic between approved devices and the engine. It never gets the keys to read it, an engine credential or a pairing code. Without an account, the app and the engine never contact these services.
+- **Connections** may hold a Google sign-in. Use `openid` and `email` to identify the account. Match grants by Google’s stable account ID and show the verified email address. Never match grants by address. The token stays in the keychain on the engine's machine. Only the owner changes grants, separately for each bot and account. A new bot starts with everything Off. The engine keeps an access log, including attempts it refuses. Start with reading and drafting. Send is Off or Ask, never Allow. Each send needs approval of the exact recipients, subject and message. Only the person who connected the account may approve a send from it, on their own paired device. Even an Owner cannot approve for someone else. The `operate` scope alone never permits approval.
+- **Slack and Discord** use official Clawtrate apps. A separate service may keep an encrypted Slack installation token and the links it serves. A Discord reply token stays in memory only until the reply ends or expires. The service can read addressed messages and replies in transit. It never stores or logs their text. No bot gets a token or channel history. Only an Owner may link a direct message or channel to one bot. Only the person who linked it may start work there, even on an engine with several Owners. A reply that only that person can see, such as a direct message, goes out without asking. Anything others can see needs that person's approval of the exact text and place, on their own paired device. Post at most once. Match people and destinations by stable IDs. The engine verifies Discord’s own signature on each command. A run from either service can read only the bot's own folder. It asks before every change, command or web address and cannot use the person's profile, screen, connected accounts, Vault, other bots or settings. Nothing can widen those limits. Unlinking stops new work and cancels outstanding approvals.
+- **Vault** may keep a site's session. It may keep a password only when the person chooses to save it. Both stay in a separate signed helper's keychain on the machine where the bot lives. A grant names one bot, one site, one account and one use. The bot never sees the login. The helper must not ship until a person has reviewed the [threat model](docs/engine-v2.md#vault-threat-model).
+
+A device can still join with a pairing code, good once for five minutes. A person with a Clawtrate account may also approve their own new device on a trusted device that the engine already knows is theirs. Check that both devices show the same request. Approval is good once for five minutes and binds that person, engine and new device key. It cannot add a person or raise their permissions. Losing every trusted device requires recovery on the engine’s own machine. A password reset never gives engine access.
+
+A team is several people sharing one engine as Owner, Manager or Member. A team invite is a pairing code for one person and one role. Clawtrate sends no invitation email.
+
+An Owner may invite anyone as Owner, Manager or Member. A Manager may invite Members only. A Member cannot invite anyone. Only an Owner may change a person's role. The `manage` scope alone permits neither invitations nor role changes.
+
+Use the least authority each feature needs, and ask for no additional scope without a documented reason and explicit approval. Test accounts, pairing, the relay, Connections, Vault, Teams, Slack and Discord only with stand-ins. Never use a real account, site, workspace or server in a check. [docs/engine-v2.md](docs/engine-v2.md) gives the rules.
 
 ### A screen shows what the engine recorded
 
@@ -24,7 +40,7 @@ A screen shows what the engine recorded and no more. Where the engine lacks some
 
 ### Done means a passing check
 
-`docs/parity.md` is the definition of done. Every flow has a stable id such as `F-012`. Work is done when its flow passes an automated check whose title begins with that id.
+Work is done when the behavior has a passing automated check whose title names it. Existing checks keep their `F-NNN` ids as plain names. New checks start with their issue number, such as `#3035: ...`. `test/parity.test.ts` checks that titled ids are valid and non-repeating, and that test files naming ids do not call `skip`, `fixme`, `todo` or `only`.
 
 Every change a person can see follows [docs/design/standard.md](docs/design/standard.md).
 
@@ -38,8 +54,8 @@ The name Clawtrate and the slogan "Your agents, orchestrated." are fixed. Saying
 - The bots live on a machine the person chooses: this Mac, or another one reached over SSH or with a code. The iPhone joins a machine.
 - Each bot runs on the agent program installed on that machine, Claude Code or Codex, and on the person's own subscription to it, chosen when the bot is made.
 - Control over each bot: its model and reasoning effort, whether it asks before changes, its job, its instructions and its memory.
-- The conversation shows what a bot says. Its actions are one step away, as plain-words cards in one family with approvals and questions. Its thinking and the raw call behind an action show only when the person turns on "Show thinking" or "Show commands" in Settings → General.
-- Routines, search across bots, tasks and messages, each subscription's limits under Usage, and the subscriptions under Providers.
+- The conversation shows what a bot says. Its actions, the raw call behind each and its thinking show only when the person turns on "Show commands" or "Show thinking" in Settings → Advanced. Approvals, questions and the files a bot hands over always show.
+- Routines, search across bots, tasks and messages, each plan's limits under Your plan, and the subscriptions under Subscriptions.
 - A person who used OpenClaw brings their bots over, with their chats, memory, skills and files.
 
 ## A small glossary
@@ -57,11 +73,10 @@ The name Clawtrate and the slogan "Your agents, orchestrated." are fixed. Saying
 - **Bridge** is the contract between a host and the interface, in `packages/core/src/bridge.ts`. `packages/engine-client` answers it from the engine.
 - **Scripted agent** is the stand-in for an agent program, in `packages/agents/src/scripted.ts`. The tests, the web preview and a development build of the desktop app run it.
 - **Fixture mode** is the real interface fed fixed sample data, with no engine. The visual tests run against it.
-- **Row** is one behavior in `docs/parity.md`, the behavior checklist, with its id.
 
 ## The three ways to hurt yourself
 
-1. **Touching a person's real agents or engine.** Develop against the scripted agent: the tests, `pnpm preview:web` and `pnpm desktop` run it. Never run or read a real `claude` or `codex`, their homes, or an OpenClaw home from a check or a tool. The one test that runs a real agent program is off unless `CLAWTRATE_REAL_AGENTS` turns it on. Run the engine's `serve` only with a `--home` of your own: its default home is a person's own engine. The development gateway behind `pnpm e2e` and the iPhone's checks is being removed; while it is here, never run `openclaw` without `--dev` or `--profile clawtrate-dev-<name>`, and never read or write `~/.openclaw`.
+1. **Touching a person's real agents or engine.** Develop against the scripted agent: the tests, `pnpm preview:web` and `pnpm desktop` run it. Never run or read a real `claude` or `codex`, their homes, or an OpenClaw home from a check or a tool. The one test that runs a real agent program is off unless `CLAWTRATE_REAL_AGENTS` turns it on. Run the engine's `serve` only with a `--home` of your own: its default home is a person's own engine. Never run `openclaw` without `--dev` or `--profile clawtrate-dev-<name>`, and never read or write `~/.openclaw`.
 2. **Killing by name.** Stop only processes you started, by PID. Never kill by process name. Other checkouts and other agents run engines and preview hosts on the same machine.
 3. **Publishing something private.** Everything pushed is public at once, and history keeps it after a fix. Check before you push, not after.
 
@@ -78,31 +93,30 @@ The name Clawtrate and the slogan "Your agents, orchestrated." are fixed. Saying
 - `apps/desktop` is the Electron app: the main process, the engine's own utility process (`src/engine`), the preload script, the renderer entry, the web preview host, the fixture mode and the packaging configuration. The same renderer also runs in a browser through the web preview host.
 - `apps/mobile` is the Expo iOS app. It joins a machine's engine through `packages/engine-client`. It is in development on `main` and has no release yet.
 - `tools/brand` makes the icons from the logo. `tools/credits` generates `CREDITS.md`, `THIRD_PARTY_NOTICES.md` and the shipped desktop, web and iPhone license notices (`pnpm credits:build`).
-- `e2e-engine/` holds the end-to-end tests on the engine, `e2e-packaged/` the launch check for a packaged app, `e2e-updates/` the desktop update flow, `visual/` the visual tests and their records, and `test/` the repository-wide unit tests, such as the parity check.
-- `docs/` holds the plan, the definition of done, the design, the research and the decisions. [docs/README.md](docs/README.md) lists them.
+- `e2e-engine/` holds the end-to-end tests on the engine, `e2e-packaged/` the launch check for a packaged app, `e2e-updates/` the desktop update flow, `visual/` the visual tests and their records, and `test/` the repository-wide unit tests, including the test-title and CI gate guards.
+- `docs/` holds the development guides, the engine guide, the UI standard and `docs/decisions.md`. [docs/README.md](docs/README.md) lists every document.
 - `site/` is the website at clawtrate.dev: static files with no build step, `site/docs/`, the docs for people using the app, and `site/install.sh`, the optional Terminal install for the Mac beta.
 
-The code from when the app was a client of an OpenClaw gateway is being removed: the gateway client in `packages/core`, `packages/relay-protocol`, `apps/desktop/src/setup`, `plugins/`, `tools/dev-gateway` and the `e2e/` suite. Build nothing new on it.
+The remaining legacy code from when the app was a client of an OpenClaw gateway (the gateway event folding in `packages/core` that the fixture mode still uses) is being phased out. Build nothing new on it. `e2e/` holds the helpers the engine and packaged end-to-end tests share.
 
 Workspace packages are named under the `@clawtrate` scope. A builder may change this layout when it has a reason. Record the reason in `docs/decisions.md`.
 
 ## Verifying
 
-TypeScript is strict. `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm e2e:engine` and `pnpm visual` must pass before work is handed over. The screenshot tests gate on each screen's text record (`.aria.yml` in `visual/baselines/linux/`, the same on every system) and rule checks, with no picture. `pnpm visual:update <spec>` writes or refreshes its records; read them before you commit. The `pictures` label on a pull request makes pictures to look at. Run `pnpm check:packaged` when you change packaging or the main process. [docs/development/testing.md](docs/development/testing.md) says what each check covers.
+TypeScript is strict. `pnpm check:changed` gives fast feedback on the branch's changed files (`oxlint`, `oxfmt`, affected workspace typechecks, and related unit tests). `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm e2e:engine` and `pnpm visual` must pass before work is handed over. The screenshot tests gate on each screen's text record (`.aria.yml` in `visual/baselines/linux/`, the same on every system) and rule checks, with no picture. `pnpm visual:update <spec>` writes or refreshes its records; read them before you commit. The `pictures` label on a pull request makes pictures to look at. Run `pnpm check:packaged` when you change packaging or the main process. [docs/development/testing.md](docs/development/testing.md) says what each check covers.
 
 A check that fails only sometimes is a defect. Find out whether the app or the check is wrong before you touch the check. CI runs each visual test once more after a failure, and the run's summary lists by name each test that passed only on the retry. Those still need fixing.
 
 ## Pull requests and commits
 
 - One issue, one pull request. Start the body with `Closes #<number>`, or `Part of #<number>` when the issue takes more than one.
+- When asked to merge, use the [merge queue](https://github.com/sidebandstudio/clawtrate/queue/main). GitHub tests the change with the latest `main` and the entries ahead of it. Leave the branch alone when only `main` has moved. Pushing to catch up restarts checks.
 - `main` gets one squashed commit per pull request, and its whole message is the pull request's title with its number. The title has to make sense on its own in `git log`. The body stays on the pull request.
 - The title is `type: what changes for the person using Clawtrate`, under 72 characters. Types are `feat`, `fix`, `docs`, `test`, `ci`, `refactor` and `chore`. Name what someone can now do or what stops going wrong, not the function you changed. `fix: a stopped run no longer restarts after a reconnect` is right. `fix(core): guard the lease generation in releaseControl` is not. Neither is a title that lists every part of the change in one long sentence.
 - Describe the problem in a sentence or two, then explain the change and how you checked it. Use short, plain sentences, active voice and concrete words. Delete the template's comments.
-- End every Clawtrate PR body with the model and coding harness that did the work. Write `AI: MODEL via HARNESS` using the names the tool shows. If several pairs contributed changes, put each on its own line in the final paragraph. If no AI contributed, end with `No AI used.`
-- Before approving or merging, verify the disclosure. If it is missing or incomplete, ask the author to supply it and leave the PR open. Never guess another contributor's model or harness.
-- Interface changes need before and after screenshots at desktop and phone width.
+- An interface change shows its before and after. The visual records it updates under `visual/baselines/` do that. When it changes no record, before and after screenshots at desktop and phone width do it instead, uploaded to the pull request body and never committed to the repository.
 - CodeRabbit reviews every pull request into `main` that is not a draft. Treat its comments like any other review: check each against the code, fix the real ones, and reply with the reason when one is wrong. Nothing waits on it.
-- Commits on a branch are small and describe the change. Keep the AI disclosure in the PR body. Leave co-author trailers, "generated with" lines and tool credits out of commit messages and PR titles.
+- Commits on a branch are small and describe the change. Leave co-author trailers, "generated with" lines and tool credits out of commit messages and PR titles.
 
 ## Documentation
 
@@ -110,7 +124,6 @@ A check that fails only sometimes is a defect. Find out whether the app or the c
 - `site/docs/index.html` is the docs page for people using Clawtrate, at clawtrate.dev/docs/. Update it when the words on a screen or the steps of a flow change. It says only what a released build does. The same holds for `site/use-cases/index.html`, the use cases page.
 - `docs/development/` explains how to run, test and package Clawtrate. Update it when a command or a flag changes. `docs/engine-v2.md` explains the engine; update it when the engine changes.
 - `docs/decisions.md` records why things are the way they are, where the code cannot show it. When a decision changes, rewrite its section instead of adding a second account below it.
-- `docs/parity.md` changes only in the rows your work covers. Never renumber a row.
-- Research that the plan relies on goes in `docs/research/`. Plans, scratch notes and agent working files stay out of the repository, and work is tracked in issues.
+- Plans, scratch notes, screenshots and agent working files stay out of the repository. Track work in issues.
 - Do not document what the code already says. Link to the source instead of copying it.
 - Write plainly. Use short sentences, the active voice and concrete words, and no marketing language.

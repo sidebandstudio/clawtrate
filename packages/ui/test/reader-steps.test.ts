@@ -13,6 +13,7 @@ import { shownLevels, type Level } from "../src/work/FilesTab.tsx";
 import { ReaderSteps } from "../src/work/ReaderSteps.tsx";
 import {
   handedFiles,
+  currentRow,
   noteRow,
   placeOf,
   placeWords,
@@ -239,5 +240,40 @@ describe("F-633: Previous and Next in the reader move through the task's files a
     expect(
       shownLevels([{ kind: "task" }, { kind: "artifact", request: other, from: null }], null, kept),
     ).toEqual([{ kind: "task" }]);
+  });
+});
+
+describe("Show in chat finds the row a file is drawn in now", () => {
+  const sent: ChatFile = {
+    artifactId: "artifact_report_pdf",
+    name: "report.pdf",
+    mimeType: "application/pdf",
+    sizeBytes: 900,
+    messageId: "m1",
+  };
+
+  it("after the file is drawn again in another row, as a format joining its document's card", () => {
+    const page = new Set(["bot-file-alone"]);
+    const inPage = (id: string) => page.has(id);
+    noteRow(sent, "bot-file-alone", "task-a");
+    expect(currentRow("task-a", sent, "bot-file-alone", inPage)).toBe("bot-file-alone");
+    // The conversation draws it again, from a new copy of the same message's file, in a card.
+    page.delete("bot-file-alone");
+    page.add("bot-file-card");
+    noteRow({ ...sent }, "bot-file-card", "task-a");
+    expect(currentRow("task-a", sent, "bot-file-alone", inPage)).toBe("bot-file-card");
+    // The card gone from the page: the row it was opened from, and the chat says so if that's gone.
+    page.delete("bot-file-card");
+    expect(currentRow("task-a", sent, "bot-file-alone", inPage)).toBe("bot-file-alone");
+  });
+
+  it("keeps the row it was opened from for another task's file, a file with no id, or one never drawn", () => {
+    const inPage = () => true;
+    noteRow(sent, "bot-file-card", "task-a");
+    expect(currentRow("task-b", sent, "row-b", inPage)).toBe("row-b");
+    expect(currentRow("task-a", { ...sent, artifactId: null }, "row-none", inPage)).toBe(
+      "row-none",
+    );
+    expect(currentRow("task-a", { ...sent, messageId: "m9" }, "", inPage)).toBe("");
   });
 });

@@ -6,6 +6,8 @@ import type { AskOnceInput, NameTaskInput, OpenSessionInput } from "../adapter.t
 import { askPrompt } from "../ask.ts";
 import { isProgram, programOnPath } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
+import { type BotRules, ruleKind, serverOf } from "../rules.ts";
+import { TOOL_CALL_LIMIT_MS } from "../engine-tools.ts";
 import { CODEX_STANDARD_TIER } from "./models.ts";
 import type { PlanType } from "./protocol/PlanType.ts";
 
@@ -99,14 +101,48 @@ export function codexProgramLaunch(
 }
 
 /**
+ * The settings that hold a bot's rules on Codex, each one Codex reads at start, as its tool-less
+ * calls already pass them (`CODEX_NO_TOOLS`, `noExtensions`): `shell` turns off both kinds of its
+ * shell and its code runner; `web`, its web search; `mcp__<server>` turns that server off by name,
+ * when it is one of `listed` (the person's enabled servers, as `codex mcp list` gave them) or the
+ * engine's own. A server not there has nothing to turn off. Nothing else is held on Codex
+ * (`RULES_ENFORCED`): the adapter refuses a session given more.
+ */
+export function codexRuleArgs(
+  rules: BotRules | undefined,
+  listed: readonly string[],
+  engineServer: boolean,
+): string[] {
+  if (rules === undefined) return [];
+  const settings = rules.deny.flatMap((pattern) => {
+    const kind = ruleKind(pattern);
+    if (kind === "shell")
+      return ["features.shell_tool=false", "features.unified_exec=false", "features.js_repl=false"];
+    if (kind === "web")
+      return [
+        'web_search="disabled"',
+        "tools.web_search=false",
+        "features.web_search_request=false",
+      ];
+    if (kind !== "server") return [];
+    // A pattern's server name holds no `.` or `=`, so it can be a flag's key.
+    const { server } = serverOf(pattern);
+    const known = listed.includes(server) || (engineServer && server === "clawtrate");
+    return known ? [`mcp_servers.${server}.enabled=false`] : [];
+  });
+  return settings.flatMap((setting) => ["-c", setting]);
+}
+
+/**
  * `codex app-server` from the person's PATH (or `codexPath`), in the session's folder, with the
  * session's environment. Codex's home is set only when the session names one; otherwise it runs
- * on the person's own settings.
+ * on the person's own settings. With rules, `listed` is the person's enabled tool servers.
  */
 export function codexLaunch(
   input: OpenSessionInput,
   codexPath?: string,
   host: LaunchHost = THIS_HOST,
+  listed: readonly string[] = [],
 ): CodexLaunch {
   const args = ["app-server"];
   const env = codexEnv(input.env, input.home);
@@ -117,6 +153,9 @@ export function codexLaunch(
       `mcp_servers.clawtrate.url=${JSON.stringify(input.toolServer.url)}`,
       "-c",
       `mcp_servers.clawtrate.bearer_token_env_var=${JSON.stringify(TOOL_SERVER_TOKEN_VARIABLE)}`,
+      // This server's limit alone: a call that waits for a person outlasts Codex's own.
+      "-c",
+      `mcp_servers.clawtrate.tool_timeout_sec=${TOOL_CALL_LIMIT_MS / 1000}`,
       // Commands the agent runs inherit Codex's environment; this empties the token for them.
       // Codex adds a `-c` key to its table (`set`), so the person's own settings stay as they
       // are; an `exclude` list would replace theirs, and `filters` cannot sit beside one.
@@ -129,6 +168,8 @@ export function codexLaunch(
     // adapter can tell the engine's own tools and say what each call wants to do.
     if (input.permissionMode === "ask") args.push("-c", "features.tool_call_mcp_elicitation=true");
   }
+  // After the engine's server, so a rule can turn it off too.
+  args.push(...codexRuleArgs(input.rules, listed, input.toolServer !== undefined));
   const command = codexPath ?? "codex";
   if (host.platform !== "win32") return { command, args, cwd: input.cwd, env };
   return {
@@ -273,8 +314,8 @@ export const CODEX_NO_TOOLS: readonly string[] = [
 
 /**
  * One `codex exec` that answers a question, as `codexNameCall` asks for a name, on the model the
- * person chose at its own effort, with each of Codex's own tools turned off (`CODEX_NO_TOOLS`) on
- * top of the read-only sandbox: it answers from the prompt alone.
+ * person chose at the requested effort or its own default. Each tool is off (`CODEX_NO_TOOLS`)
+ * on top of the read-only sandbox: it answers from the prompt and any attached previews.
  */
 export function codexAskCall(
   input: AskOnceInput,
@@ -282,8 +323,79 @@ export function codexAskCall(
   codexPath?: string,
   host: LaunchHost = THIS_HOST,
 ): ProgramCall {
-  const args = codexExecArgs(toolServers, { model: input.model }, CODEX_NO_TOOLS);
-  return codexCall(args, input, askPrompt(input.prompt, input.schema), codexPath, host);
+  const args = codexExecArgs(toolServers, input, [
+    "--json",
+    ...CODEX_NO_TOOLS,
+    "-c",
+    "features.image_generation=false",
+    ...(input.images ?? []).flatMap((_, index) => ["--image", previewName(index)]),
+  ]);
+  return codexCall(
+    args,
+    input,
+    askPrompt(input.prompt, input.schema, input.images),
+    codexPath,
+    host,
+  );
+}
+
+/** Relative to the engine's private, temporary question folder. */
+export const previewName = (index: number) => "preview-" + (index + 1) + ".png";
+
+const NO_HOOKS = ["-c", "features.codex_hooks=false", "-c", "features.hooks=false"];
+
+/** Keep the same tool servers and plugins off on both kinds of question. */
+function noExtensions(toolServers: readonly string[]) {
+  const table = toolServers.map((name) => `${JSON.stringify(name)}={enabled=false}`).join(",");
+  return [
+    ...(toolServers.length === 0 ? [] : ["-c", `mcp_servers={${table}}`]),
+    ...NO_PLUGINS,
+    // A flag's key is split at each dot and its first "=".
+    ...toolServers
+      .filter((name) => !name.includes(".") && !name.includes("="))
+      .flatMap((name) => ["-c", `mcp_servers.${name}.enabled=false`]),
+  ];
+}
+
+export function imageEnvironment(env: Readonly<Record<string, string>>) {
+  // Only what the program needs to find its installation, subscription home and temp directory.
+  const keys = new Set([
+    "PATH",
+    "HOME",
+    "CODEX_HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "SYSTEMROOT",
+    "COMSPEC",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "LANG",
+  ]);
+  return Object.fromEntries(
+    Object.keys(env)
+      .filter((name) => keys.has(name.toUpperCase()))
+      .map((name) => [name, env[name]!]),
+  );
+}
+
+export function imageLaunch(input: AskOnceInput, toolServers: string[], path?: string) {
+  return codexProgramLaunch(
+    path ?? "codex",
+    [
+      "app-server",
+      ...noExtensions(toolServers),
+      ...NO_HOOKS,
+      ...CODEX_NO_TOOLS,
+      "-c",
+      'model_provider="openai"',
+      "-c",
+      "features.image_generation=true",
+    ],
+    input,
+  );
 }
 
 /** `codex exec`'s arguments for one call, with `extra` settings ahead of the prompt's `-`. */
@@ -292,15 +404,9 @@ function codexExecArgs(
   { model, effort }: { model?: string; effort?: string },
   extra: readonly string[],
 ): string[] {
-  const table = toolServers.map((name) => `${JSON.stringify(name)}={enabled=false}`).join(",");
   return [
     "exec",
-    ...(toolServers.length === 0 ? [] : ["-c", `mcp_servers={${table}}`]),
-    ...NO_PLUGINS,
-    // A flag's key is split at each dot and its first "=".
-    ...toolServers
-      .filter((name) => !name.includes(".") && !name.includes("="))
-      .flatMap((name) => ["-c", `mcp_servers.${name}.enabled=false`]),
+    ...noExtensions(toolServers),
     "--ephemeral",
     "--skip-git-repo-check",
     "-s",
@@ -309,10 +415,7 @@ function codexExecArgs(
     ...(effort === undefined ? [] : ["-c", `model_reasoning_effort=${JSON.stringify(effort)}`]),
     "-c",
     `service_tier="${CODEX_STANDARD_TIER}"`,
-    "-c",
-    "features.codex_hooks=false",
-    "-c",
-    "features.hooks=false",
+    ...NO_HOOKS,
     ...extra,
     "-",
   ];

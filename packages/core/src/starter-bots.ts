@@ -58,7 +58,7 @@ export const STARTER_BOTS: readonly StarterBot[] = [
   {
     id: "keeper",
     name: "Keeper",
-    line: "Ask it about its machine’s disks, logs and backups",
+    line: "Ask it about its computer’s disks, logs and backups",
     job: "Look after the health of the machine you run on: disk space, logs, backups and updates, as far as your tools let you check them. Tell me about problems in plain words, with what you found, and say what you couldn't check. Ask me before you change, delete or install anything.",
     picture: { family: "shellfolk", shell: "dome", color: "green" },
   },

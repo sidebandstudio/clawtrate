@@ -2,7 +2,7 @@
 // F-092 F-102 F-299 F-301 F-419 F-433), by the desktop's rules and in its words
 // (packages/ui/src/live.ts, LiveTurn.tsx): the stop's note, with what the gateway reported stopped
 // with the run; a finish that beat Stop; the failed turn's card, with what its Try again sends;
-// "Incomplete" under a reply a failure cut off; and the run line after everything the
+// "Couldn't finish" under a reply a failure cut off; and the run line after everything the
 // run put in the transcript. An end core reads as a quiet answer (`quietEnd`, #680) is a
 // completed run, so it has no failure card. A run's ending follows its last steer. While the engine
 // still holds the run or a joined steer, or no message anchors it, the ending is at the foot.
@@ -66,6 +66,8 @@ export type TurnErrorRow = {
   notes: string;
   /** Try again: offered, on its way, or not offered (no message to send, or no write here). */
   tryAgain: "offered" | "busy" | null;
+  /** Try again is the main button: the card asks for no change before it (#3774). */
+  tryAgainLeads: boolean;
   /** The id of the request that started the run, where this device sent it (F-301). */
   requestId: string | null;
   /** The gateway's own words, behind "Details" in place of Raw. */
@@ -76,6 +78,8 @@ export type TurnErrorRow = {
   rawEvent: boolean;
   /** Dismiss lets go of what the host holds to try a message the gateway couldn't run again. */
   releases: boolean;
+  /** On the engine, Get help is offered: it says what the engine knows of why the run failed. */
+  help: boolean;
 };
 
 /** "Worked for 1m 12s · 14 actions · 1 failed" (7.7). */
@@ -85,7 +89,7 @@ export type RunLineRow = {
   runId: string;
   /** "Worked for 1m 12s · 14 actions", with "· 2 shown" when some aren't kept here. */
   head: string;
-  /** "1 failed", in the danger colour. */
+  /** "1 failed", in the line's own colour: a failure the run recovered from is no alarm. */
   failed: string | null;
   /** "1 unavailable · 1 stopped", in the muted colour. */
   problems: string;
@@ -97,8 +101,25 @@ export type RunLineRow = {
   effort?: string | null;
 };
 
+/**
+ * On the engine, the receipt of a memory a run's `replace_memory` replaced, after the run line
+ * (#3736): its call's step, which the receipt reads the change by (`replacedItem`). `writes`: Undo
+ * may be offered.
+ */
+export type MemoryReceiptRow = {
+  kind: "memory-receipt";
+  id: string;
+  runId: string;
+  step: Run["steps"][number];
+  writes: boolean;
+};
+
 export type EndingRow =
-  StopNoteRow | TurnErrorRow | RunLineRow | { kind: "no-reply"; id: string; text: string };
+  | StopNoteRow
+  | TurnErrorRow
+  | RunLineRow
+  | MemoryReceiptRow
+  | { kind: "no-reply"; id: string; text: string };
 
 /** The desktop's words for an ending's parts (packages/ui/src/LiveTurn.tsx). */
 export const ENDING_WORDS = {
@@ -109,7 +130,7 @@ export const ENDING_WORDS = {
   /** On the engine. */
   mayStillRunHere: "Messages it already took may still run.",
   omitted: "Some actions are no longer shown. Other bots' work may continue.",
-  incomplete: "Incomplete",
+  incomplete: "Couldn't finish",
   repeated: "This happened on the previous attempt too. Sending again is unlikely to help.",
   otherGatewayFilesGone:
     "This message went to a different gateway. Its files are no longer available to retry.",
@@ -182,8 +203,8 @@ function stopNote(
   const said =
     ending.timeouts !== null
       ? [
-          `Stopped after ${ending.timeouts} tool calls in a row timed out.`,
-          `The machine ${bot} works on may not be responding. ${W.notUndone}`,
+          `Stopped: ${ending.timeouts} steps in a row got no answer.`,
+          `The computer ${bot} works on may not be responding. ${W.notUndone}`,
         ]
       : ending.followUp
         ? [
@@ -280,6 +301,7 @@ function turnError(
     reason: reason ?? "",
     notes: notes.join("\n"),
     tryAgain: writes && said.resend ? (said.sending ? "busy" : "offered") : null,
+    tryAgainLeads: said.retryLeads,
     requestId,
     details,
     raw: requestId !== null || raw !== undefined || details !== null,
@@ -290,6 +312,10 @@ function turnError(
       ((on !== undefined && said.resend?.kind === "again") ||
         retry?.kind === "retained" ||
         retry?.kind === "again"),
+    help:
+      on !== undefined &&
+      !run.retryGatewayChanged &&
+      (ending.kind === "not-run" || ending.kind === "failed" || ending.kind === "gateway-timeout"),
   };
 }
 
@@ -331,7 +357,8 @@ const keptRows = createKept<Run, EndingRow[]>();
 const NO_BOTS: readonly Pick<Bot, "id" | "name">[] = [];
 
 /**
- * How a run ended, in its rows: the stop's note or the failed turn's card, then the run line.
+ * How a run ended, in its rows: the stop's note or the failed turn's card, the run line, then the
+ * receipt of each memory it replaced.
  * None while it goes on. `writes`: Try again is offered, where the connection writes to the
  * gateway the chat was opened on. `bots` name the other bots' runs a stop stopped. `on`: the
  * chat is on the engine, on this machine (`turnErrorPlan`).
@@ -379,6 +406,21 @@ export function endingRows(
       rows.push({ kind: "no-reply", id: `no-reply:${run.id}`, text: noReplyWords(bot) });
     const line = runLine(run, transcript);
     if (line) rows.push(line);
+    // As the Mac's `MemoryReceipts`: a replacement that changed something.
+    for (const step of run.steps)
+      if (
+        step.engineTool === "replace_memory" &&
+        step.status === "done" &&
+        step.engineTitle &&
+        step.existed !== true
+      )
+        rows.push({
+          kind: "memory-receipt",
+          id: `memory-receipt:${step.id}`,
+          runId: run.id,
+          step,
+          writes,
+        });
     return rows;
   });
 }

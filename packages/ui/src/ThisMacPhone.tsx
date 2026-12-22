@@ -16,6 +16,7 @@ import { isTailscaleHost } from "./OtherComputer.tsx";
 import {
   PhoneCodeSheet,
   PhoneSheetHead,
+  usePressOnAsk,
   type JoinedPhone,
   type ShownPhoneCode,
 } from "./PhoneCodeSheet.tsx";
@@ -133,7 +134,7 @@ export const phoneSheetKey = (connection: ConnectionState, machine: string) =>
     connection.gatewayId,
     connection.target,
     connection.hello,
-    connection.canAdmin,
+    connection.canManage,
     machine,
   ]);
 
@@ -142,7 +143,7 @@ export const phoneSheetKey = (connection: ConnectionState, machine: string) =>
  * engine, so its Make a code keeps focus; another engine, address, grant or machine is another row.
  */
 export const phoneRowKey = (connection: ConnectionState, machine: string) =>
-  JSON.stringify([connection.gatewayId, connection.target, connection.canAdmin, machine]);
+  JSON.stringify([connection.gatewayId, connection.target, connection.canManage, machine]);
 
 /**
  * The phone that joined with the code on a sheet (F-506): named by the engine's notice for that
@@ -189,10 +190,15 @@ function useWifiCode() {
 export function ThisMacPhoneCards({
   connection,
   owner,
+  ask,
+  onAsked,
 }: {
   connection: ConnectionState;
   /** Whose the sheet is (`phoneSheetKey`): another closes it, and drops a code being made. */
   owner: string;
+  /** Settings › Your iPhone's press (`usePressOnAsk`). */
+  ask: number;
+  onAsked: () => void;
 }) {
   const makeCode = useWifiCode();
   const [making, setMaking] = useState(false);
@@ -215,6 +221,7 @@ export function ThisMacPhoneCards({
       setOpened(screen);
     });
   };
+  usePressOnAsk(ask, !making, press, onAsked);
   return (
     <PhoneRow making={making} onPress={press}>
       {opened && (

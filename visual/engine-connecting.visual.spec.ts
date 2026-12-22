@@ -101,7 +101,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440")) {
       });
       const screen = page.getByTestId("other-screen");
       await expect(screen.getByRole("heading")).toHaveText("Can't reach studio.");
-      await expect(screen.getByText("Check that the machine is online.")).toBeVisible();
+      await expect(screen.getByText("Check that the computer is online.")).toBeVisible();
       await expect(screen.getByRole("button")).toHaveText(["Try again"]);
       await noGateway(page);
       await picture(page, `engine-connect-cant-reach-dark-${size.name}.png`);
@@ -123,7 +123,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440")) {
       await onOther(page, { status: "error", error: VERSION_ERROR });
       const other = page.getByTestId("engine-version");
       await expect(other.getByRole("heading")).toHaveText("studio runs another version");
-      await expect(other).toContainText("Update Clawtrate there, then press Try again.");
+      await expect(other).toContainText(
+        "Update Clawtrate on both computers, then press Try again.",
+      );
       await expect(other.getByRole("button")).toHaveText(["Try again"]);
       await noGateway(page);
       await picture(page, `engine-connect-version-other-dark-${size.name}.png`);

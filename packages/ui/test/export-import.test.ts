@@ -1,17 +1,26 @@
 // The words of Export <Bot> and Import a bot (file-words.ts, F-049, F-265): what the file will
 // hold, as written; each way a save ends as the host reported it; the review's rows, a file left
 // out, the model and effort this gateway lists or doesn't; and the refusal wrapper. Made up.
-import type { BotExportRead, BotFile, ImportModelCheck } from "@clawtrate/core";
+import {
+  madeWithout,
+  mayBeWithout,
+  type BotExportRead,
+  type BotFile,
+  type ImportModelCheck,
+} from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
   exportFacts,
   exportFileLine,
   fileRows,
+  engineNoAccountLine,
   NEVER_LINES,
   refusedRest,
   reviewLine,
+  reviewTitle,
   saveView,
   settingsRow,
+  shownBot,
   shownBytesKey,
   sizeRefusal,
   importUnavailable,
@@ -57,7 +66,7 @@ describe("F-049 what the file will hold", () => {
       ["Label", "Garden"],
       ["Picture", "PNG, 128 by 128"],
       ["Model", "openai/gpt-5.5-mini · its account, Home, left out"],
-      ["Effort", "medium"],
+      ["How hard it thinks", "medium"],
     ]);
     expect(exportFacts(read({ picture: { kind: "outside" } }), accounts, null)[2]).toEqual([
       "Picture",
@@ -192,7 +201,7 @@ describe("F-265 the review of what Add Bot will create", () => {
       title: "Settings · 3 to write",
       lines: [
         { what: "Model: openai/gpt-5.5", word: "Will be written" },
-        { what: "Effort: medium", word: "Will be written" },
+        { what: "How hard it thinks: medium", word: "Will be written" },
         { what: "Fallback list: none", word: "Will be written" },
       ],
       after: null,
@@ -204,21 +213,51 @@ describe("F-265 the review of what Add Bot will create", () => {
       title: "Settings · 0 to write",
       lines: [
         { what: "Model: openai/gpt-5.5", word: "Not available here, left out" },
-        { what: "Effort: medium", word: "Left out with the model" },
+        { what: "How hard it thinks: medium", word: "Left out with the model" },
       ],
       after:
-        "With its model left out, Wren uses the gateway's default model, scripted/dev-1, until you choose one, and its effort is left out with it.",
+        "With its model left out, Wren uses the gateway's default model, scripted/dev-1, until you choose one, and how hard it thinks is left out with it.",
     });
   });
 
   it("F-265 an effort the model doesn't offer, or can't be checked, is left out", () => {
     expect(settingsRow(file, check({ effort: "refused" })).lines[1]).toEqual({
-      what: "Effort: medium",
-      word: "This gateway does not list that effort for openai/gpt-5.5. Left out.",
+      what: "How hard it thinks: medium",
+      word: "This gateway does not list that level for openai/gpt-5.5. Left out.",
     });
     expect(settingsRow(file, check({ effort: "unknown" })).lines[1]!.word).toBe(
-      "Couldn't check this effort. Left out.",
+      "Couldn't check this level. Left out.",
     );
+  });
+
+  it("#4289: every line of the review with the file's name, model or effort writes a hidden character as its code", () => {
+    const hidden = { ...file, name: "Al\u202ece", model: "openai/g\u202ept", effort: "lo\u200bw" };
+    expect(reviewTitle(hidden.name)).toBe("Add Al[U+202E]ce?");
+    expect(reviewLine({ ...hidden, label: "Gar\u202eden", writtenBy: null }, "a\u200b.json")).toBe(
+      "Label: Gar[U+202E]den · a[U+200B].json.",
+    );
+    expect(engineNoAccountLine(hidden.name)).toBe(
+      "Nor any sign-in: Al[U+202E]ce runs on the subscription new bots start on.",
+    );
+    for (const engine of [true, false]) {
+      const unlisted = settingsRow(hidden, check({ model: "unlisted" }), engine);
+      expect(unlisted.lines.map((line) => line.what)).toEqual([
+        "Model: openai/g[U+202E]pt",
+        "How hard it thinks: lo[U+200B]w",
+      ]);
+      expect(unlisted.after).toContain("Al[U+202E]ce");
+      const refused = settingsRow(hidden, check({ effort: "refused" }), engine);
+      expect(refused.lines[1]!.word).toContain("openai/g[U+202E]pt");
+      expect(JSON.stringify([unlisted, refused])).not.toMatch(/[\u202e\u200b]/);
+    }
+  });
+
+  it("#4289: a name of only hidden characters shows as its codes, and a long one is cut short, never in a code", () => {
+    expect(reviewTitle("\u200b\u200b")).toBe("Add [U+200B][U+200B]?");
+    expect(shownBot("\u200b".repeat(256))).toBe("[U+200B][U+200B][U+200B][U+200B]…");
+    expect(shownBot("W".repeat(40))).toBe("W".repeat(40));
+    expect(shownBot("W".repeat(41))).toBe(`${"W".repeat(39)}…`);
+    expect(shownBot(`${"W".repeat(38)}\u{1f426}WW`)).toBe(`${"W".repeat(38)}…`);
   });
 
   it("F-265 a refused file says its reason and that nothing in it was used", () => {
@@ -254,7 +293,7 @@ describe("F-265 the review's settings while the models are read, and when the re
       title: "Settings · Reading this gateway's models…",
       lines: [
         { what: "Model: openai/gpt-5.5", word: "Checking…" },
-        { what: "Effort: medium", word: "Checking…" },
+        { what: "How hard it thinks: medium", word: "Checking…" },
       ],
       after: null,
     });
@@ -273,6 +312,36 @@ describe("F-627 F-049 the job in the file", () => {
   it("F-627 a job changed on the gateway is a change to review before saving", () => {
     expect(shownBytesKey(read(), [])).not.toBe(
       shownBytesKey(read({ job: "Waters the plants." }), []),
+    );
+  });
+});
+
+describe("#3870 the files an owner gave the bot", () => {
+  it("#3870: a reload that changes a chosen file, or the bot no longer has it, is a change to review", () => {
+    const before = shownBytesKey(read(), [], [{ name: "trip.txt", text: "9:15" }]);
+    expect(shownBytesKey(read(), [], [{ name: "trip.txt", text: "9:15" }])).toBe(before);
+    expect(shownBytesKey(read(), [], [{ name: "trip.txt", text: "9:45" }])).not.toBe(before);
+    expect(shownBytesKey(read(), [], [])).not.toBe(before);
+  });
+
+  it("#3870: a bot made without some of its files says which, one or several", () => {
+    expect(madeWithout("Wren", ["trip.txt"])).toBe(
+      "Wren was made without trip.txt. Give it again from its Knowledge page.",
+    );
+    expect(madeWithout("Wren", ["trip.txt", "notes.txt"])).toBe(
+      "Wren was made without trip.txt and notes.txt. Give them again from its Knowledge page.",
+    );
+    expect(madeWithout("Wren", ["a.txt", "b.txt", "c.txt"])).toBe(
+      "Wren was made without a.txt, b.txt and c.txt. Give them again from its Knowledge page.",
+    );
+  });
+
+  it("#3870: a bot that may have the files after all isn't said to be without them", () => {
+    expect(mayBeWithout("Wren", ["trip.txt"])).toBe(
+      "Wren was made, but trip.txt may not have been added. Look on its Knowledge page.",
+    );
+    expect(mayBeWithout("Wren", ["trip.txt", "notes.txt"])).toBe(
+      "Wren was made, but trip.txt and notes.txt may not have been added. Look on its Knowledge page.",
     );
   });
 });

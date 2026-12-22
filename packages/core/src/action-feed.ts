@@ -270,6 +270,9 @@ export function callFromStep(
     partial: open || unended ? (step.output?.text ?? null) : null,
     runStopped: run.state === "stopped" || run.state === "cancelled",
     ...(step.gatewayTitle ? { gatewayTitle: step.gatewayTitle } : {}),
+    ...(step.engineTool === undefined ? {} : { engineTool: step.engineTool }),
+    ...(step.engineTitle === undefined ? {} : { engineTitle: step.engineTitle }),
+    ...(step.existed === true ? { existed: true as const } : {}),
   };
 }
 
@@ -433,7 +436,7 @@ export function retentionAccount(
 // The run line ------------------------------------------------------------------------
 
 export type RunLine = {
-  /** "Worked for 1m 12s", "Stopped after 40s", "Failed after 12s". */
+  /** "Worked for 1m 12s", "Stopped after 40s", "Couldn't finish after 12s". */
   label: string;
   /** The actions the run reported: those shown and those not kept. */
   actions: number;
@@ -445,6 +448,8 @@ export type RunLine = {
   problems: string[];
   /** The whole line, for its accessible name. */
   text: string;
+  /** How long it worked, in milliseconds, when the gateway reported both ends; else null. */
+  worked: number | null;
 };
 
 /**
@@ -502,7 +507,7 @@ function waitedFor(cards: readonly ClosedCard[]): number {
 
 export function runLineOf(
   run: Pick<Run, "state" | "startedAt" | "endedAt" | "reportedStartAt"> &
-    Partial<Pick<Run, "omittedTools" | "endFromRows" | "closedCards">>,
+    Partial<Pick<Run, "omittedTools" | "endFromRows" | "closedCards" | "error">>,
   calls: ActionCall[],
   ctx: ReadingContext = {},
   /** What the transcript draws of the run (`retentionAccount`); without it, the engine's count. */
@@ -523,7 +528,10 @@ export function runLineOf(
     run.state === "stopped"
       ? RUN_LINE.stopped(after)
       : run.state === "failed"
-        ? RUN_LINE.failed(after)
+        ? // Its machine dropped before its end was known: no time worked, and no failure, is said.
+          run.error?.kind === "machine-away"
+          ? RUN_LINE.disconnected
+          : RUN_LINE.failed(after)
         : RUN_LINE.worked(after);
   const { failed, problems: others } = outcomeCounts(calls, ctx);
   const count = RUN_LINE.actions(reported);
@@ -531,5 +539,5 @@ export function runLineOf(
   const text = [label, count, shown, failed ? RUN_LINE.failedCount(failed) : "", ...others]
     .filter(Boolean)
     .join(" · ");
-  return { label, actions: reported, shown: drawn, failed, problems: others, text };
+  return { label, actions: reported, shown: drawn, failed, problems: others, text, worked };
 }

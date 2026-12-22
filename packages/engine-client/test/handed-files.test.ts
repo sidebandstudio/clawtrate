@@ -4,6 +4,9 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
+  chatDocument,
+  DOCUMENT_ID_CHARS,
+  MAX_DOCUMENT_NAME_CHARS,
   fromBase64,
   CHANGED_WHILE_CHOOSING,
   type ChatFile,
@@ -16,7 +19,10 @@ import type { EngineClient } from "../src/client.ts";
 import { HANDED_COMMANDS, handedForSave } from "../src/commands/handed.ts";
 import { EngineRefusal } from "../src/requests.ts";
 import type { Viewer } from "../src/session.ts";
+import { bigPicture } from "../../core/test/big-picture-fixture.ts";
+import { isHandedPicture } from "../src/fold/transcript.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+import { entryName, sentEntries, sentList } from "../../ui/src/work/sent-in-chat.ts";
 
 /** A 1×1 PNG. */
 const PNG = Buffer.from(
@@ -30,9 +36,14 @@ const SVG = Buffer.from(
 
 /**
  * A task whose bot hands over `files` (paths in its folder) in its first turn, then finishes; with
- * `page`, a task opened holds only its newest `page` messages.
+ * `page`, a task opened holds only its newest `page` messages; `documents` names the document a
+ * path is a format of.
  */
-async function handedOver(files: Record<string, Buffer>, page?: number) {
+async function handedOver(
+  files: Record<string, Buffer>,
+  page?: number,
+  documents: Record<string, string> = {},
+) {
   let release = () => {};
   const waiting = new Promise<void>((resolve) => (release = resolve));
   const { address, agent } = await engine([[{ type: "pause", ms: 1 }]], {
@@ -71,7 +82,10 @@ async function handedOver(files: Record<string, Buffer>, page?: number) {
         jsonrpc: "2.0",
         id: 1,
         method: "tools/call",
-        params: { name: "send_file", arguments: { path } },
+        params: {
+          name: "send_file",
+          arguments: { path, ...(documents[path] && { document: documents[path] }) },
+        },
       }),
     });
     const { result } = (await answer.json()) as { result: { isError?: boolean } };
@@ -111,7 +125,7 @@ describe("a file a bot hands over, on the engine", () => {
       stamp: stamp(me.client),
     });
     expect(read).toMatchObject({ status: "content", kind: "image", mimeType: "image/png" });
-    if (read.status !== "content") throw new Error(read.message);
+    if (read.status !== "content") throw new Error(read.status);
     expect(bytesOf(read.transfer)).toEqual(PNG);
   });
 
@@ -134,6 +148,18 @@ describe("a file a bot hands over, on the engine", () => {
     expect(read).toMatchObject({ status: "content", mimeType: "text/plain", bytes: TEXT.length });
     if (read.status !== "content") throw new Error("not read");
     expect(bytesOf(read.transfer)).toEqual(TEXT);
+  });
+
+  it("folds the document a bot named into each of its formats' files, and none into another", async () => {
+    const { me, key } = await handedOver(
+      { "report.pdf": Buffer.from("%PDF-1.4"), "report.md": TEXT, "rota.md": TEXT },
+      undefined,
+      { "report.pdf": "Trail report", "report.md": "Trail report" },
+    );
+    const [pdf, md, rota] = files(me, key);
+    expect(pdf!.document).toEqual({ id: expect.any(String), name: "Trail report" });
+    expect(md!.document).toEqual(pdf!.document);
+    expect(rota).not.toHaveProperty("document");
   });
 
   it("F-635: Sent in chat lists pictures and other files newest first, with SVG kept as text", async () => {
@@ -251,6 +277,74 @@ describe("a file a bot hands over, on the engine", () => {
   });
 });
 
+/** The task's messages, all turns ended, then opened again: it holds only its newest page. */
+async function reopened(me: Peer, key: string, after: string[]) {
+  for (const text of after) {
+    await me.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+  }
+  await until(me.client, () =>
+    me.client
+      .record(key)
+      ?.turns.every((turn) => turn.status !== "running" && turn.status !== "queued"),
+  );
+  await me.apply({ type: "closeSession", key });
+  await me.apply({ type: "openSession", key });
+  await until(me.client, () => (me.client.record(key)?.messages.length ?? 0) > 0);
+}
+
+/** What the Library lists for the task: a document by its name, a file by its own. */
+async function libraryNames(me: Peer, key: string) {
+  const listed = await me.apply({ type: "listHandedFiles", key, stamp: stamp(me.client) });
+  return sentEntries(sentList(me.client.state.transcripts[key], listed).rows).map(entryName);
+}
+
+describe("a document a bot sent in several formats, in Sent in chat", () => {
+  const REPORT = { "report.pdf": Buffer.from("%PDF-1.4"), "report.md": TEXT };
+  const NAMED = { "report.pdf": "Trail report", "report.md": "Trail report" };
+
+  it("stays one document when its messages are older than the ones held", async () => {
+    const { me, key } = await handedOver(REPORT, 2, NAMED);
+    expect(
+      sentEntries(sentList(me.client.state.transcripts[key], null).rows).map(entryName),
+    ).toEqual(["Trail report"]);
+    await reopened(me, key, ["Thanks", "And again"]);
+    expect(files(me, key)).toEqual([]);
+    expect(await libraryNames(me, key)).toEqual(["Trail report"]);
+  });
+
+  it("stays one document when one format is held and the other is older", async () => {
+    const { me, key } = await handedOver(REPORT, 1, NAMED);
+    await reopened(me, key, []);
+    expect(files(me, key).map((file) => file.name)).toEqual(["report.md"]);
+    expect(await libraryNames(me, key)).toEqual(["Trail report"]);
+  });
+
+  it("keeps a picture that is one of its formats in the document, drawn as any picture", async () => {
+    const { me, key } = await handedOver(
+      { "chart.pdf": Buffer.from("%PDF-1.4"), "chart.png": PNG },
+      undefined,
+      { "chart.pdf": "My chart", "chart.png": "My chart" },
+    );
+    expect(pictures(me, key)).toEqual([
+      expect.objectContaining({
+        alt: "chart.png",
+        document: expect.objectContaining({ name: "My chart" }),
+      }),
+    ]);
+    expect(await libraryNames(me, key)).toEqual(["My chart"]);
+  });
+
+  it("keeps only a document of the engine's shape: an id of its size and a name of at most 120", () => {
+    const id = "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9";
+    expect(chatDocument({ id, name: "Report" })).toEqual({ id, name: "Report" });
+    expect(chatDocument({ id, name: "x".repeat(500) })?.name).toHaveLength(MAX_DOCUMENT_NAME_CHARS);
+    expect(chatDocument({ id: "x".repeat(DOCUMENT_ID_CHARS), name: "Report" })).toBeUndefined();
+    expect(chatDocument({ id: `${id}0`, name: "Report" })).toBeUndefined();
+    expect(chatDocument({ id, name: "" })).toBeUndefined();
+    expect(chatDocument("Report")).toBeUndefined();
+  });
+});
+
 describe("Sent in chat before a task's record arrives", () => {
   it("F-635: lists each task's own files, and a task's newer ones once its record arrives", async () => {
     const connection = { gatewayId: "engine-a", target: 1 };
@@ -311,7 +405,7 @@ describe("a handed file read for a save, a piece at a time", () => {
     const [file] = files(me, key);
     const before = fileReads(me).length;
     const save = handedForSave(me.client, stamp(me.client), key, file!.artifactId!);
-    expect(save.size).toBe(big.length);
+    expect(save).toMatchObject({ name: file!.name, size: big.length });
     const got = await all(save.pieces());
     expect(got.map((piece) => piece.length)).toEqual([512 * 1024, 512 * 1024, 4321]);
     expect(Buffer.concat(got)).toEqual(big);
@@ -386,5 +480,38 @@ describe("a handed file read for a save, a piece at a time", () => {
     connection.gatewayId = "engine-b";
     await expect(pieces.next()).rejects.toThrow(CHANGED_WHILE_CHOOSING);
     expect(asked).toHaveLength(1);
+  });
+});
+
+describe("a picture a bot hands over that is larger than a viewer is handed whole", () => {
+  it("#3358: is folded as a picture, never a file, and read back a piece at a time as its own bytes", async () => {
+    const banner = Buffer.from(bigPicture("small"));
+    const { me, key } = await handedOver({ "out/banner.png": banner });
+    expect(files(me, key)).toEqual([]);
+    const [picture] = pictures(me, key);
+    expect(picture).toMatchObject({ mimeType: "image/png", sizeBytes: banner.length });
+    const parts: Buffer[] = [];
+    for (let offset = 0; ;) {
+      const read = await me.apply({
+        type: "readChatPicture",
+        key,
+        artifactId: picture!.artifactId,
+        stamp: stamp(me.client),
+        ...(offset === 0 ? {} : { offset }),
+      });
+      if (read.status !== "piece") throw new Error(`not a piece: ${read.status}`);
+      expect(read).toMatchObject({ bytes: banner.length, offset });
+      parts.push(Buffer.from(read.data, "base64"));
+      offset += parts.at(-1)!.byteLength;
+      if (read.done) break;
+    }
+    expect(Buffer.concat(parts)).toEqual(banner);
+  });
+
+  it("#3358: is a picture up to the most a person can send, and a file past it", () => {
+    const at = (size: number) => isHandedPicture({ type: "image/png", size } as never);
+    expect(at(5 * 1024 * 1024)).toBe(true);
+    expect(at(32 * 1024 * 1024)).toBe(true);
+    expect(at(32 * 1024 * 1024 + 1)).toBe(false);
   });
 });

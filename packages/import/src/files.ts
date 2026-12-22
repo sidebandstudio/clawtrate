@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { isAbsolute, join, normalize, sep } from "node:path";
 import type { OpenClawFile, Skipped } from "./types.ts";
+import { withoutGatewayGuides } from "./guides.ts";
 
 export const WHY = {
   link: "a link",
@@ -84,11 +85,13 @@ export function fileFacts(name: string, path: string): OpenClawFile | { why: str
     if (!stat.isFile()) return { why: WHY.notFile };
     if (stat.nlink !== 1) return { why: WHY.hardLink };
     const bytes = readFileSync(fd);
+    const copy = withoutGatewayGuides(name, bytes);
     return {
       name,
       path,
       size: bytes.length,
       sha256: createHash("sha256").update(bytes).digest("hex"),
+      ...(copy !== bytes && { copySha256: createHash("sha256").update(copy).digest("hex") }),
     };
   } finally {
     closeSync(fd);

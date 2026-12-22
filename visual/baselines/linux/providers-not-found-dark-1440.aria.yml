@@ -6,27 +6,29 @@
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Providers"
-    - button "Usage"
-    - button "Machines"
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Computers"
+    - button "Your iPhone"
     - button "General"
     - button "Appearance"
     - button "Updates"
+    - button "Advanced"
     - paragraph: Clawtrate 0.1.0
   - status
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
-- region "Providers":
-  - heading "Providers" [level=3]
+- region "Subscriptions":
+  - heading "Subscriptions" [level=3]
   - list:
     - listitem:
-      - button "Claude Code · Max, 1 bot · New bots start here. Open.": Claude Code · Max 1 bot · New bots start here
+      - button "Your Claude plan · Max, Claude Code · 1 bot · New bots start here, Signed in. Open.": Your Claude plan · Max Claude Code · 1 bot · New bots start here Signed in
     - listitem:
-      - button "Claude Code · Work, Not on this Mac. Open.": Claude Code · Work Not on this Mac
+      - button "Your Claude plan · Work, Not on this Mac. Open.": Your Claude plan · Work Not on this Mac
     - listitem:
-      - button "Codex · Plus, 1 bot. Open.": Codex · Plus 1 bot
+      - button "Your ChatGPT plan · Plus, Codex · 1 bot, Signed in. Open.": Your ChatGPT plan · Plus Codex · 1 bot Signed in
     - listitem:
-      - button "Codex · Side project, No bots yet. Open.": Codex · Side project No bots yet
+      - button "Your ChatGPT plan · Side project, Codex · No bots yet. Open.": Your ChatGPT plan · Side project Codex · No bots yet
   - status
 - status

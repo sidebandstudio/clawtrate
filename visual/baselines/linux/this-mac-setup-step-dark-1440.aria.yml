@@ -6,18 +6,18 @@
   - list:
     - listitem:
       - heading "Bots" [level=2]
+      - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
       - button "Add a bot"
     - listitem:
       - list "Bot list":
         - listitem:
+          - button "Juniper's chats" [expanded]
           - button "Juniper"
-    - listitem:
-      - heading "Tasks" [level=2]
-      - button "New task"
-      - list "Juniper's tasks":
-        - listitem:
-          - button "Main"
+          - button "New task with Juniper"
+          - list "Juniper's tasks":
+            - listitem:
+              - button "Main"
   - status
   - button "Routines"
   - button "This Mac, running."

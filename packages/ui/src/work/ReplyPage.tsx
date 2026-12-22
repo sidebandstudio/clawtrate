@@ -5,11 +5,15 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CloseIcon } from "../icons.tsx";
 import type { ReplyPage } from "../reply-markup.ts";
-import { PageFrame, useLiveFrame, useOnScreen, usePreparedPage } from "./PageFrame.tsx";
+import { useLiveFrame } from "./live-frame.ts";
+import { PageFrame, useOnScreen, usePreparedPage } from "./PageFrame.tsx";
 
 const drawing = (svg: string) =>
-  "<!doctype html><style>body{margin:0;display:grid;place-items:center;min-height:100vh}" +
-  "body>svg{display:block;max-width:100%;max-height:100vh}</style>" +
+  "<!doctype html><style>:root{color-scheme:light dark}html,body{height:100%;margin:0}body{display:grid;place-items:center}" +
+  "body>svg{display:block;max-width:100%;max-height:100%}" +
+  // No specificity, so a drawing's own background wins. Half a pixel in, so a fractional box
+  // edge never shows white past the drawing's own.
+  ":where(body>svg){background:linear-gradient(#fff,#fff) center/calc(100% - 1px) calc(100% - 1px) no-repeat}</style>" +
   svg;
 
 export function ReplyPageView({

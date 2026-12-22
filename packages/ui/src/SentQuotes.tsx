@@ -2,9 +2,15 @@
 // the message field until they are sent, then, read back from the message's text
 // (`splitQuotes`), each a quiet block above the person's words, naming the item and where in it.
 
-import { firstWords, MAX_QUOTES, QUOTE_CUT_WORDS, splitQuotes } from "@clawtrate/core";
-import type { ReactNode } from "react";
-import { CloseIcon } from "./icons.tsx";
+import {
+  MAX_QUOTE_CHARS,
+  firstWords,
+  MAX_QUOTES,
+  QUOTE_CUT_WORDS,
+  splitQuotes,
+} from "@clawtrate/core";
+import { useState, type ReactNode } from "react";
+import { ChevronIcon, CloseIcon } from "./icons.tsx";
 import type { HeldQuote } from "./quotes.ts";
 
 export const QUOTE_WORDS = {
@@ -28,11 +34,13 @@ export function QuoteChips({
   quotes,
   refusal = null,
   onRemove,
+  onEdit,
 }: {
   quotes: readonly HeldQuote[];
   /** Why they can't be sent as they are (`quotesRefusal`), said under them. */
   refusal?: string | null;
   onRemove: (id: string) => void;
+  onEdit?: (id: string, comment: string) => void;
 }) {
   if (quotes.length === 0) return null;
   // An item quoted more than once: its place, not its name, tells the chips apart.
@@ -40,26 +48,35 @@ export function QuoteChips({
   return (
     <div className="composer-quotes">
       <ul className="chips" aria-label={QUOTE_WORDS.list}>
-        {quotes.map((quote) => (
-          <li
-            key={quote.id}
-            className="chip quote-chip"
-            data-testid="quote-chip"
-            data-repeated={repeated(quote.title) || undefined}
-          >
-            <b>{quote.title}</b>
-            {quote.where && <span title={quote.where}>{quote.where}</span>}
-            <q>{firstWords(quote.text)}</q>
-            <button
-              type="button"
-              className="chip-remove"
-              aria-label={QUOTE_WORDS.remove(quote.title, quote.where, firstWords(quote.text))}
-              onClick={() => onRemove(quote.id)}
+        {quotes.map((quote) =>
+          quote.reply ? (
+            <DraftReply
+              key={quote.id}
+              quote={quote}
+              onEdit={(comment) => onEdit?.(quote.id, comment)}
+              onRemove={() => onRemove(quote.id)}
+            />
+          ) : (
+            <li
+              key={quote.id}
+              className="chip quote-chip"
+              data-testid="quote-chip"
+              data-repeated={repeated(quote.title) || undefined}
             >
-              <CloseIcon />
-            </button>
-          </li>
-        ))}
+              <b>{quote.title}</b>
+              {quote.where && <span title={quote.where}>{quote.where}</span>}
+              <q>{firstWords(quote.text)}</q>
+              <button
+                type="button"
+                className="chip-remove"
+                aria-label={QUOTE_WORDS.remove(quote.title, quote.where, firstWords(quote.text))}
+                onClick={() => onRemove(quote.id)}
+              >
+                <CloseIcon />
+              </button>
+            </li>
+          ),
+        )}
       </ul>
       {quotes.some((quote) => quote.cut) && <p className="quote-note">{QUOTE_WORDS.cut}</p>}
       {refusal && (
@@ -68,6 +85,74 @@ export function QuoteChips({
         </p>
       )}
     </div>
+  );
+}
+
+function DraftReply({
+  quote,
+  onEdit,
+  onRemove,
+}: {
+  quote: HeldQuote;
+  onEdit: (comment: string) => void;
+  onRemove: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const comment = quote.reply!.comment;
+  return (
+    <li className="quoted-passage">
+      <div className="quote-row">
+        <button
+          className="unfold"
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          <ChevronIcon className="unfold-chevron" />
+          <b>{quote.title}</b>
+          {!open && <span>{firstWords(quote.text)}</span>}
+        </button>
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          onClick={() => setEditing(!editing)}
+        >
+          {editing ? "Done" : "Edit"}
+        </button>
+        <button
+          className="chip-remove"
+          type="button"
+          aria-label={QUOTE_WORDS.remove(quote.title, null, firstWords(quote.text))}
+          onClick={onRemove}
+        >
+          <CloseIcon />
+        </button>
+      </div>
+      {open && <p>{quote.text}</p>}
+      {editing ? (
+        <textarea
+          autoFocus
+          aria-label="Edit comment"
+          value={comment}
+          maxLength={MAX_QUOTE_CHARS}
+          placeholder="Add an optional comment…"
+          onChange={(event) => onEdit(event.target.value)}
+          onKeyDown={(event) => {
+            if (
+              event.key === "Escape" ||
+              (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing)
+            ) {
+              event.preventDefault();
+              setEditing(false);
+            }
+          }}
+        />
+      ) : (
+        comment && <p>{comment}</p>
+      )}
+    </li>
   );
 }
 

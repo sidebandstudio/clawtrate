@@ -97,7 +97,8 @@ describe("a process retired for a setting it left unanswered", () => {
     });
     const [old] = agents;
     let atStop:
-      { status: string | undefined; stops: number; model: string | undefined } | undefined;
+      | { status: string | undefined; stops: number; model: string | undefined }
+      | undefined;
     let second: Promise<void> | undefined;
     session.subscribe((event: AgentEvent) => {
       if (event.type !== "turn_ended" || event.turnId !== "t1") return;
@@ -444,6 +445,88 @@ describe("a retired program that has not ended yet", () => {
     expect(JSON.stringify(heard.events)).not.toContain("from the lingering program");
     expect(agents[1]!.sentOf(SET)).toMatchObject([{ params: { value: "local/large" } }]);
     expect(agents.map(prompts)).toEqual([0, 1]);
+  });
+
+  it("#2531: a replacement loads nothing after leaving during its handshake", async () => {
+    let left = false;
+    const { session, heard, agents, clock } = await restartable(
+      {
+        model: "local/large",
+        beforeActing: () => {
+          if (left) throw new Error("Left");
+        },
+      },
+      (agent, n) => agent.on(n === 0 ? SET : "initialize", undefined),
+    );
+    const first = session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await agents[0]!.next(SET);
+    clock.pass(ANSWER_WAIT_MS);
+    await first;
+    await flush();
+    const init = await agents[1]!.next("initialize");
+    left = true;
+    init.answer({
+      protocolVersion: 1,
+      agentCapabilities: { loadSession: true },
+      agentInfo: { version: "1.19.6" },
+    });
+    await flush();
+    expect(agents[1]!.sentOf("session/load")).toEqual([]);
+    expect(sessionEvents(heard).at(-1)).toBe("closed retired");
+  });
+
+  it("#2531: starts no replacement once the session may no longer act", async () => {
+    let left = false;
+    const { session, heard, agents, clock } = await restartable(
+      {
+        model: "local/large",
+        beforeActing: () => {
+          if (left) throw new Error("Not here now.");
+        },
+      },
+      (agent, n) => {
+        if (n === 0) {
+          agent.on(SET, undefined);
+          agent.exitsOnStop = false;
+        }
+      },
+    );
+    const [old] = agents;
+    const first = session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await old!.next(SET);
+    clock.pass(ANSWER_WAIT_MS);
+    await first;
+    const second = session.startTurn({ turnId: "t2", text: "again", files: [] });
+    await flush();
+    left = true;
+    old!.exit({ status: "cancelled" });
+    await second;
+    await heard.ended("t2");
+    expect(agents).toHaveLength(1);
+  });
+
+  it("#2531: sends no prompt that waited on a setting once the session may no longer act", async () => {
+    let left = false;
+    const { session, heard, agents } = await restartable(
+      {
+        model: "local/large",
+        beforeActing: () => {
+          if (left) throw new Error("Not here now.");
+        },
+      },
+      (agent) => agent.on(SET, undefined),
+    );
+    const [only] = agents;
+    const starting = session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    const set = await only!.next(SET);
+    left = true;
+    const large = CONFIG.map((option) =>
+      option.id === "model" ? { ...option, currentValue: "local/large" } : option,
+    );
+    set.answer({ configOptions: large });
+    await starting;
+    expect(await heard.ended("t1")).toMatchObject({ outcome: "failed" });
+    expect(prompts(only)).toBe(0);
   });
 
   it("closes the session, starting no other, when it doesn't end in time", async () => {

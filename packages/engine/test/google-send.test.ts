@@ -1,0 +1,2692 @@
+import { createHash, randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
+import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { googleAccounts, type GoogleUse } from "../src/connections/accounts.ts";
+import { draftMessage, mailMessage } from "../src/connections/google-api.ts";
+import {
+  connectedAccounts,
+  ConnectionPerson,
+  grantSet,
+  mailNotYours,
+} from "../src/connections/record.ts";
+import { answerControl } from "../src/control.ts";
+import { briefOf } from "../src/devices/brief.ts";
+import {
+  botEffectHandlers,
+  createBotResolver,
+  createToolEndpoint,
+  createTurnRunner,
+  DEVICE_SESSION_TTL_MS,
+  ENGINE_PROTOCOL,
+  Live,
+  TOOLS_RULES,
+  type EngineRecord,
+  type StoredEvent,
+} from "../src/index.ts";
+import { olderMailPrompt, viewEvent, viewHeld } from "../src/older-view.ts";
+import { sendGmail } from "../src/tools/google-send.ts";
+import type { ToolContext } from "../src/tools/tool.ts";
+import type { AgentRequest, MailSend } from "../src/wire/frames.ts";
+import { googleServer, subjectRead } from "./google-server.ts";
+import { recordPath, testRecord } from "./helpers.ts";
+import { connect, manualClock, owner, serve, type Frame, type Peer } from "./socket.ts";
+
+const DESK = "desk@example.com";
+/** Words only the email holds. None may reach the access log. */
+const EMAIL_WORDS = ["Harbour supper", "lighthouse-key", "ferry@example.com"];
+
+/** A turn that waits until the test lets it go, then says "Done". */
+const HOLD: ScriptStep[] = [
+  { type: "pause", ms: 1 },
+  { type: "say", pieces: ["Done"] },
+];
+
+const until = (record: EngineRecord, match: (event: StoredEvent) => boolean) =>
+  new Promise<StoredEvent>((resolve) => {
+    const stop = record.subscribe((event) => {
+      if (!match(event)) return;
+      stop();
+      resolve(event);
+    });
+  });
+
+/** The computer the engine says it runs on. */
+const STUDIO = "studio";
+
+/**
+ * An engine with a stand-in Google, one bot ("ada") and its account connected by the owner. `use`
+ * may stand between the bot's tools and the account. The record decides a grant bare, unless
+ * `started`: then as the engine's start has it.
+ */
+async function setup(
+  options: {
+    use?: (use: GoogleUse) => GoogleUse;
+    started?: boolean;
+    away?: "connection.connect" | "connection.finish";
+  } = {},
+) {
+  const remote = await googleServer();
+  onTestFinished(remote.close);
+  const path = recordPath();
+  const record = testRecord(path, {
+    newId: randomUUID,
+    ...(options.started && { deciders: { "grant.set": grantSet(["mail"], () => false) } }),
+  });
+  const root = tempDir("bots-");
+  const home = tempDir("engine-home-");
+  const clock = manualClock();
+  clock.advance(10_000);
+  const held: (() => void)[] = [];
+  const agent = new ScriptedAgent({
+    turns: Array.from({ length: 10 }, () => HOLD),
+    clock: { sleep: () => new Promise<void>((resolve) => held.push(resolve)) },
+  });
+  const accounts = googleAccounts(record, { ...remote.google, groups: ["mail"] });
+  onTestFinished(accounts.close);
+  if (options.away) {
+    // Only the first sign-in lacks this evidence. Later local sign-ins cannot change its person.
+    const kind = options.away;
+    const call = accounts.callers[kind]!;
+    accounts.callers[kind] = (payload, signal) => {
+      accounts.callers[kind] = call;
+      return call(payload, signal);
+    };
+  }
+  const google = options.use ? options.use(accounts.use!) : accounts.use!;
+  const endpoint = createToolEndpoint({ record, botsRoot: root, home, clock, google });
+  onTestFinished(() => endpoint.close());
+  const runner = createTurnRunner({
+    record,
+    agents: new Map([["codex", agent]]),
+    resolveBot: createBotResolver({ record, botsRoot: root, rules: TOOLS_RULES }),
+    live: new Live(),
+    clock,
+    tools: endpoint,
+  });
+  onTestFinished(() => runner.close());
+  const worker = record.startWorker({
+    handlers: { ...botEffectHandlers(record, root), ...runner.handlers },
+    now: clock.now,
+  });
+  const server = await serve(record, {
+    tools: endpoint,
+    clock,
+    readers: endpoint.readers(),
+    callers: accounts.callers,
+    computer: { host: STUDIO, os: "macOS 26.1", arch: "arm64" },
+  });
+  let n = 0;
+  const commit = (kind: string, payload: Frame) =>
+    record.commit({ id: `test-${++n}`, kind, payload, at: 5000 });
+  commit("bot.create", { name: "Ada", job: "", agent: "codex" });
+  await worker.drain();
+
+  // The owner connects the account, through the owner's own socket, as the desktop app does.
+  const me = await owner(server.port);
+  let calls = 0;
+  const engine = {
+    async call(kind: string, payload: Frame) {
+      const id = `call-${++calls}`;
+      me.send({ t: "call", kind, payload, id });
+      for (;;) {
+        const answer = await me.next();
+        if (answer.id !== id) continue;
+        if (!answer.ok) throw new Error(String(answer.reason));
+        return answer.value;
+      }
+    },
+  };
+  remote.fake.address = DESK;
+  const stop = new AbortController().signal;
+  await signInGoogle(
+    engine,
+    { kind: "connection.connect", groups: ["mail"] },
+    { remote: false },
+    stop,
+    remote.browser,
+  );
+  const desk = record.shell().connections!.find((each) => each.address === DESK)!.id;
+  /** The same account, renamed at Google and connected again by the owner: its grants are kept. */
+  const rename = async (address: string) => {
+    remote.fake.address = address;
+    await signInGoogle(
+      engine,
+      { kind: "connection.reconnect", connectionId: desk, groups: ["mail"] },
+      { remote: false },
+      stop,
+      remote.browser,
+    );
+    expect(record.shell().connections!.find((each) => each.id === desk)).toMatchObject({
+      address,
+      grants: expect.arrayContaining([
+        expect.objectContaining({ capability: "send", mode: "ask" }),
+      ]),
+    });
+  };
+  const grant = (mode: string, capability = "send", botId = "ada", connectionId = desk) =>
+    commit("grant.set", {
+      connectionId,
+      botId,
+      capability,
+      mode,
+      reviewed: record.shell().sequence,
+    }).receipt;
+
+  // The token of the session the last turn opened.
+  let sessionToken: string | undefined;
+  const openSession = agent.openSession.bind(agent);
+  agent.openSession = async (input) => {
+    sessionToken = input?.toolServer?.bearerToken;
+    return openSession(input);
+  };
+
+  /** A task of the bot with a turn running, and an MCP client of its session. */
+  const working = async (botId = "ada") => {
+    const taskId = String(commit("task.create", { botId }).events[0]?.taskId);
+    const began = until(record, (event) => event.kind === "turn.began" && event.taskId === taskId);
+    sessionToken = undefined;
+    commit("message.send", { taskId, text: "Hello" });
+    await began;
+    const token = sessionToken;
+    if (token === undefined) throw new Error("no tool server was given");
+    const mcp = new Client({ name: "test", version: "1" });
+    const url = new URL(`http://127.0.0.1:${server.port}/mcp`);
+    await mcp.connect(
+      new StreamableHTTPClientTransport(url, {
+        requestInit: { headers: { Authorization: `Bearer ${token}` } },
+      }),
+    );
+    onTestFinished(() => mcp.close());
+    const call = async (args: Frame) => {
+      const result = await mcp.callTool({
+        name: "send_gmail",
+        arguments: { account: DESK, ...args },
+      });
+      const text = (result.content as { text: string }[])[0]?.text ?? "";
+      return { text, error: result.isError === true };
+    };
+    return { taskId, call, leave: () => mcp.close() };
+  };
+
+  /**
+   * The tool itself, in the task's running turn, with its end and the moment it learns of the
+   * approval in the test's hands: what it tells the bot is read even when its turn was stopped.
+   */
+  const tool = sendGmail(google);
+  const direct = (taskId: string, args: Frame, botId = "ada") => {
+    const end = new AbortController();
+    let learn = (_answer: { optionId: string } | undefined) => {};
+    const context = {
+      botId,
+      taskId,
+      record,
+      signal: end.signal,
+      commit,
+      awaitAnswer: (_turn: string, _request: string, open: () => boolean, stop: AbortSignal) =>
+        new Promise((resolve) => {
+          learn = resolve;
+          stop.addEventListener("abort", () => resolve(undefined));
+          open();
+        }),
+    } as unknown as ToolContext;
+    const reply = Promise.resolve(tool.run({ account: DESK, ...args } as never, context)).then(
+      (text) => ({ text, error: false }),
+      (error: Error) => ({ text: error.message, error: true }),
+    );
+    // Its card is open once the call is made: nothing is waited for before it.
+    const { id: requestId, turnId } = record.snapshot(taskId).requests.at(-1)!;
+    return {
+      turnId,
+      requestId,
+      reply,
+      end: () => end.abort(),
+      /** The owner's approval, before the call learns of it. */
+      approve: () => {
+        const { receipt } = commit("mail.state", { turnId, requestId, state: "sending" });
+        expect(receipt.status).toBe("accepted");
+        record.pendingMail.get(requestId)!.approvedBy = "owner";
+      },
+      learn: () => learn({ optionId: "send" }),
+    };
+  };
+
+  /** The next email card the task opens. */
+  const asked = (taskId: string) =>
+    until(
+      record,
+      (event) =>
+        event.kind === "request.changed" &&
+        event.taskId === taskId &&
+        event.payload.status === "open" &&
+        (event.payload.action as { mail?: unknown } | undefined)?.mail !== undefined,
+    );
+  const mailOf = (taskId: string, requestId: string): MailSend | undefined =>
+    record.snapshot(taskId).requests.find((each) => each.id === requestId)?.action?.mail;
+  /** Each send attempt on the account, oldest first: bot, capability, outcome and count. */
+  const history = (connectionId = desk) => {
+    const read = record.readers()["connection.log"]!({ connectionId }) as {
+      value: { entries: { capability: string; outcome: string; count: number }[] };
+    };
+    return read.value.entries
+      .map(({ capability, outcome, count }) => ({ capability, outcome, count }))
+      .reverse();
+  };
+  const logText = () => {
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      return JSON.stringify(db.prepare("SELECT * FROM connection_log").all());
+    } finally {
+      db.close();
+    }
+  };
+  /** The command a client sends to answer a card, on `peer`'s socket; its result frame. */
+  let sent = 0;
+  const answer = async (
+    peer: Peer,
+    kind: string,
+    request: StoredEvent,
+    payload: Frame = {},
+    id = `answer-${++sent}`,
+  ) => {
+    const { turnId, requestId } = request.payload;
+    peer.send({ t: "command", id, kind, payload: { turnId, requestId, ...payload } });
+    for (;;) {
+      const frame = await peer.next();
+      if (frame.t === "result" && frame.id === id) return frame;
+    }
+  };
+  const send = (
+    request: StoredEvent,
+    digest = (request.payload.action as { mail: MailSend }).mail.digest,
+  ) => answer(me, "request.answer", request, { answer: { optionId: "send" }, digest });
+  const release = () => {
+    for (const resolve of held.splice(0)) resolve();
+  };
+  /** The owner's removal question on an account, on `on`, and its answer on the same socket. */
+  const question = async (
+    connectionId = desk,
+    on: { call: typeof engine.call } = engine,
+    action: "disconnect" | "forget" = "disconnect",
+  ) => {
+    const reviewed = record.shell().sequence;
+    const { confirmation, waiting } = (await on.call("connection.disconnect.ask", {
+      connectionId,
+      reviewed,
+      action,
+    })) as { confirmation: string; waiting: number };
+    const confirm = () =>
+      on.call(`connection.${action}`, { connectionId, reviewed, confirmation, confirmed: true });
+    return { waiting, confirm };
+  };
+  /** Another computer or a phone, paired by a code the owner made: every scope a device gets. */
+  let codes = 0;
+  const pair = async (name: string) => {
+    const id = `code-${++codes}`;
+    me.send({ t: "call", id, kind: "device.code.create", payload: {} });
+    let made: Frame;
+    do made = await me.next();
+    while (made.id !== id);
+    const { code } = (made as { value: { code: string } }).value;
+    const device = await connect(server.port);
+    device.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name } });
+    expect(await device.next()).toMatchObject({
+      t: "welcome",
+      scopes: ["read", "operate", "manage"],
+    });
+    return device;
+  };
+  const phone = async () => {
+    const before = new Set(
+      record
+        .deviceRows()
+        .all()
+        .map((row) => row.id),
+    );
+    const peer = await pair("Phone");
+    const deviceId = record
+      .deviceRows()
+      .all()
+      .find((row) => !before.has(row.id))!.id;
+    const mark = (ownerDevice: boolean) =>
+      engine.call("device.owner.set", { deviceId, ownerDevice });
+    const revoke = () => engine.call("device.revoke", { deviceId });
+    const approve = (request: StoredEvent, more: Frame = {}, id?: string) =>
+      answer(
+        peer,
+        "request.answer",
+        request,
+        {
+          answer: { optionId: "send" },
+          digest: (request.payload.action as { mail: MailSend }).mail.digest,
+          ...more,
+        },
+        id,
+      );
+    return { peer, deviceId, mark, revoke, approve };
+  };
+  return {
+    ...remote,
+    path,
+    clock,
+    record,
+    server,
+    me,
+    desk,
+    commit,
+    grant,
+    rename,
+    working,
+    direct,
+    asked,
+    mailOf,
+    history,
+    logText,
+    answer,
+    send,
+    release,
+    question,
+    pair,
+    phone,
+    engine,
+    worker,
+  };
+}
+
+/** What a bot named Ada is told once the owner turned its sending off. */
+const SENDING_OFF = { text: "Not sent. Sending was turned off for Ada.", error: true };
+const CARD_CLOSED = "That question is no longer open.";
+
+const raw = (text: string) => Buffer.from(text, "base64url").toString("utf8");
+
+const note = { to: ["ferry@example.com"], subject: "Hours", body: "Open at noon." };
+
+it("#4146: an email marked as sending without an approver never goes to Gmail", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId } = await s.working();
+  const asked = s.direct(taskId, note);
+  const { turnId, requestId } = asked;
+  const { receipt } = s.commit("mail.state", { turnId, requestId, state: "sending" });
+  expect(receipt.status).toBe("accepted");
+  expect(s.record.pendingMail.get(requestId)?.approvedBy).toBeUndefined();
+  asked.learn();
+  expect(await asked.reply).toEqual(HALTED);
+  expect(s.mailOf(taskId, requestId)?.state).toBe("not-sent");
+  expect(s.fake.sent).toHaveLength(0);
+  expect(s.history()).toEqual([{ capability: "send", outcome: "failed", count: 0 }]);
+  expect(s.record.pendingMail.size).toBe(0);
+});
+
+it("#4146: a different account taking the same address never transfers approval or its log", async () => {
+  const s = await setup({ away: "connection.connect" });
+  s.grant("ask");
+  const mine = await s.phone();
+  await mine.mark(true);
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const request = await opened;
+  await s.rename("renamed@example.com");
+  s.fake.address = DESK;
+  s.fake.subject = randomUUID();
+  await signInGoogle(
+    s.engine,
+    { kind: "connection.connect", groups: ["mail"] },
+    { remote: false },
+    new AbortController().signal,
+    s.browser,
+  );
+  const second = s.record.view((view) => view.connectionFor(DESK))!.id;
+  expect(second).not.toBe(s.desk);
+  expect(s.record.view((view) => view.connectedHere(second))).toBe(true);
+  expect(s.record.view((view) => view.connectedHere(s.desk))).toBe(false);
+  expect(await mine.approve(request, { connectionId: second })).toMatchObject({ ok: false });
+  expect(
+    await s.answer(s.me, "request.answer", request, { answer: { optionId: "decline" } }),
+  ).toMatchObject({ ok: true });
+  await reply;
+  expect(s.fake.sent).toHaveLength(0);
+  expect(s.history().map((row) => row.outcome)).toEqual(["denied", "blocked"]);
+  expect(s.history(second)).toEqual([]);
+});
+
+it("#4146: two phones named alike can approve only while marked as the connector’s own", async () => {
+  const s = await setup();
+  s.grant("ask");
+  const mine = await s.phone();
+  const other = await s.phone();
+  await other.mark(true);
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const request = await opened;
+  await other.mark(false);
+  await mine.mark(true);
+  for (const extra of [
+    {},
+    { localOwner: true, ownerDevice: true, deviceId: mine.deviceId, scopes: ["owner", "operate"] },
+  ]) {
+    expect(await other.approve(request, extra)).toMatchObject({ ok: false });
+  }
+  expect(await mine.approve(request, { digest: "0".repeat(64) })).toMatchObject({ ok: false });
+  expect(s.fake.sent).toHaveLength(0);
+  expect(await mine.approve(request)).toMatchObject({ ok: true });
+  expect((await reply).error).toBe(false);
+  expect(s.fake.sent).toHaveLength(1);
+  expect(s.history().map((row) => row.outcome)).toEqual(["ok", "blocked"]);
+  expect(s.record.pendingMail.size).toBe(0);
+});
+
+it("#4146: two personal devices sending together approve only the newer exact message once", async () => {
+  const s = await setup();
+  s.grant("ask");
+  const a = await s.phone();
+  const b = await s.phone();
+  await a.mark(true);
+  await b.mark(true);
+  const { taskId, call } = await s.working();
+  const first = s.asked(taskId);
+  const old = call(note);
+  const replaced = await first;
+  const opened = s.asked(taskId);
+  const reply = call({ ...note, subject: "Tomorrow" });
+  const request = await opened;
+  expect((await old).error).toBe(true);
+  expect(await a.approve(replaced)).toMatchObject({ ok: false });
+  const results = await Promise.all([a.approve(request), b.approve(request)]);
+  expect(results.filter((frame) => frame.ok)).toHaveLength(1);
+  expect((await reply).error).toBe(false);
+  expect(s.fake.sent).toHaveLength(1);
+  expect(raw(s.fake.sent[0]!)).toContain("Subject: Tomorrow\r\n");
+  expect(s.history().map((row) => row.outcome)).toEqual(["denied", "ok"]);
+  expect(s.record.pendingMail.size).toBe(0);
+});
+
+for (const change of ["unmark", "mark again", "revoke", "sharing turned off", "expiry"]) {
+  it(`#4146: ${change} after a phone approves and before dispatch stops the email`, async () => {
+    const held = heldSignIn("after");
+    const s = await setup({ use: held.use });
+    s.grant("ask");
+    const phone = await s.phone();
+    await phone.mark(true);
+    const { taskId, call } = await s.working();
+    const opened = s.asked(taskId);
+    const reply = call(note);
+    const request = await opened;
+    expect(await phone.approve(request)).toMatchObject({ ok: true });
+    await held.reading;
+    try {
+      if (change === "revoke") await phone.revoke();
+      else if (change === "sharing turned off") await s.engine.call("sharing.off", {});
+      else if (change === "expiry") s.clock.jump(DEVICE_SESSION_TTL_MS + 1);
+      else {
+        await phone.mark(false);
+        if (change === "mark again") await phone.mark(true);
+      }
+    } finally {
+      held.release();
+    }
+    expect(await reply).toEqual(HALTED);
+    expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("not-sent");
+    expect(s.history()).toEqual([{ capability: "send", outcome: "failed", count: 0 }]);
+    expect(s.fake.sent).toHaveLength(0);
+    expect(s.record.pendingMail.size).toBe(0);
+  });
+}
+
+it("#4146: repeating the winning phone's Send gives no second approval and removal still stops it", async () => {
+  const held = heldSignIn("after");
+  const s = await setup({ use: held.use });
+  s.grant("ask");
+  const phone = await s.phone();
+  await phone.mark(true);
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const request = await opened;
+  const first = await phone.approve(request);
+  expect(first).toMatchObject({ ok: true, committed: true });
+  await held.reading;
+  try {
+    const id = String(request.payload.requestId);
+    const check = s.record.pendingMail.get(id)?.approvedBy;
+    expect(check).toBeTypeOf("function");
+    const again = await phone.approve(request, {}, String(first.id));
+    expect(again).toEqual({ ...first, committed: false });
+    expect(s.record.pendingMail.get(id)?.approvedBy).toBe(check);
+    await phone.revoke();
+  } finally {
+    held.release();
+  }
+  expect(await reply).toEqual(HALTED);
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("not-sent");
+  expect(s.history()).toEqual([{ capability: "send", outcome: "failed", count: 0 }]);
+  expect(s.fake.sent).toHaveLength(0);
+  expect(s.record.pendingMail.size).toBe(0);
+});
+
+for (const away of ["connection.connect", "connection.finish"] as const) {
+  it(`#4146: without the local owner at ${away} a reconnect still leaves Send on the computer`, async () => {
+    const s = await setup({ away });
+    s.grant("ask");
+    const mine = await s.phone();
+    await mine.mark(true);
+    await s.rename(DESK);
+    expect(s.record.view((view) => view.connectedHere(s.desk))).toBe(false);
+    const { taskId, call } = await s.working();
+    const opened = s.asked(taskId);
+    const reply = call(note);
+    const request = await opened;
+    expect(await mine.approve(request)).toMatchObject({ ok: false });
+    expect(await s.send(request)).toMatchObject({ ok: true });
+    expect((await reply).error).toBe(false);
+    expect(s.fake.sent).toHaveLength(1);
+    expect(s.history().map((row) => row.outcome)).toEqual(["ok", "blocked"]);
+  });
+}
+
+it("#4108: the email shows whole in one card, and Send sends that exact email once, Sent only on Gmail's receipt", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call({
+    to: ["ferry@example.com"],
+    cc: ["dock@example.com"],
+    bcc: ["keeper@example.com"],
+    subject: "Harbour supper",
+    body: "Bring the lighthouse-key.\nSee you at six.",
+  });
+  const request = await opened;
+  // One preview of exactly what goes: account, every recipient, subject and text.
+  expect(request.payload).toMatchObject({
+    kind: "approval",
+    prompt: `Send this email from ${DESK}?`,
+    options: [
+      { id: "send", label: "Send" },
+      { id: "decline", label: "Don't send" },
+    ],
+    action: {
+      kind: "access",
+      mail: {
+        from: DESK,
+        to: ["ferry@example.com"],
+        cc: ["dock@example.com"],
+        bcc: ["keeper@example.com"],
+        subject: "Harbour supper",
+        body: "Bring the lighthouse-key.\nSee you at six.",
+        state: "waiting",
+      },
+    },
+  });
+  const mail = (request.payload.action as { mail: MailSend }).mail;
+  expect(mail.digest).toMatch(/^[a-f0-9]{64}$/);
+  expect(s.record.snapshot(taskId).task?.status).toBe("waiting");
+  // Nothing reaches Gmail before the person decides.
+  expect(s.fake.sent).toEqual([]);
+  // A push says only that it wants to send an email: never who to, or what.
+  expect(s.record.view((state) => briefOf(request, state, "approval"))).toBe(
+    "Wants to send an email",
+  );
+
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  expect(await reply).toEqual({
+    text: `Sent the email from ${DESK}. Gmail confirmed it.`,
+    error: false,
+  });
+  // Exactly once, and exactly the email shown, Bcc included.
+  expect(s.fake.sent).toHaveLength(1);
+  const message = raw(s.fake.sent[0]!);
+  expect(message).toContain(
+    `From: ${DESK}\r\nTo: ferry@example.com\r\nCc: dock@example.com\r\nBcc: keeper@example.com\r\nSubject: Harbour supper\r\n`,
+  );
+  expect(message).toContain(
+    Buffer.from("Bring the lighthouse-key.\r\nSee you at six.").toString("base64"),
+  );
+  expect(createHash("sha256").update(Buffer.from(s.fake.sent[0]!, "base64url")).digest("hex")).toBe(
+    mail.digest,
+  );
+  expect(s.mailOf(taskId, String(request.payload.requestId))).toMatchObject({
+    state: "sent",
+    sentAt: expect.any(Number),
+  });
+  // The card can't be answered again, and nothing more goes.
+  expect(await s.send(request)).toMatchObject({ ok: false });
+  expect(s.fake.sent).toHaveLength(1);
+  expect(s.history()).toEqual([{ capability: "send", outcome: "ok", count: 1 }]);
+  const log = s.logText();
+  for (const words of EMAIL_WORDS) expect(log).not.toContain(words);
+});
+
+it("#4108: a Send for another version is refused, and a newer email replaces one waiting", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const email = { to: ["ferry@example.com"], subject: "Notes", body: "Here." };
+
+  // A Send naming any other email is refused, and the card still waits.
+  let opened = s.asked(taskId);
+  const first = call(email);
+  const older = await opened;
+  expect(await s.send(older, "0".repeat(64))).toMatchObject({
+    ok: false,
+    reason: "This email changed. Review it again before sending.",
+  });
+  expect(s.mailOf(taskId, String(older.payload.requestId))?.state).toBe("waiting");
+
+  // Before it is answered, the bot asks to send a changed email: the older one is voided.
+  opened = s.asked(taskId);
+  const reply = call({ ...email, subject: "Notes, second" });
+  const request = await opened;
+  expect(await first).toEqual({
+    text: "You asked to send a newer email, so this one was not sent.",
+    error: true,
+  });
+  expect(s.mailOf(taskId, String(older.payload.requestId))?.state).toBe("voided");
+  expect(await s.send(older)).toMatchObject({ ok: false });
+  const digest = (request.payload.action as { mail: MailSend }).mail.digest;
+  expect(digest).not.toBe((older.payload.action as { mail: MailSend }).mail.digest);
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  expect((await reply).error).toBe(false);
+  expect(s.fake.sent).toHaveLength(1);
+  expect(raw(s.fake.sent[0]!)).toContain("Subject: Notes, second\r\n");
+  expect(s.history()).toEqual([
+    { capability: "send", outcome: "denied", count: 0 },
+    { capability: "send", outcome: "ok", count: 1 },
+  ]);
+});
+
+it("#4124: the app joined to its Mac's background engine by that engine's socket can't send an email", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call({ to: ["ferry@example.com"], subject: "Hi", body: "Hello." });
+  const request = await opened;
+
+  // The code the app asks the control socket for, for this same computer.
+  const made = await answerControl(
+    { port: s.server.port, engineId: "engine", owner: s.server.owner },
+    '{"request":"code","host":null}',
+    new AbortController().signal,
+    manualClock(),
+  );
+  expect(made).toMatchObject({ ok: true, code: expect.any(String) });
+  const app = await connect(s.server.port);
+  app.send({
+    t: "hello",
+    protocol: ENGINE_PROTOCOL,
+    pair: { code: String(made.code), name: "Studio Mac" },
+  });
+  expect(await app.next()).toMatchObject({
+    t: "welcome",
+    scopes: ["read", "operate", "manage"],
+  });
+  expect(s.record.deviceRows().all()).toMatchObject([{ name: "Studio Mac", ownerDevice: false }]);
+  expect(
+    await s.answer(app, "request.answer", request, {
+      answer: { optionId: "send" },
+      digest: (request.payload.action as { mail: MailSend }).mail.digest,
+    }),
+  ).toMatchObject({ ok: false, reason: mailNotYours(DESK, STUDIO) });
+  expect(s.fake.sent).toEqual([]);
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("waiting");
+  await s.answer(s.me, "request.answer", request, { answer: { optionId: "decline" } });
+  await reply;
+});
+
+it("#4108: only the person who connected the account sends: a paired device, operate alone, a manager and Always allow are refused Send", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call({ to: ["ferry@example.com"], subject: "Hi", body: "Hello." });
+  const request = await opened;
+
+  // A paired device holds every scope a device gets, manage among them: it is not the person.
+  const phone = await s.pair("Phone");
+  const mail = (request.payload.action as { mail: MailSend }).mail;
+  expect(
+    await s.answer(phone, "request.answer", request, {
+      answer: { optionId: "send" },
+      digest: mail.digest,
+    }),
+  ).toMatchObject({
+    ok: false,
+    reason: `Only Clawtrate on ${STUDIO}, where ${DESK} was connected, can send this email.`,
+  });
+  // The rule itself: only the owner's own credential, never a device or a narrower scope.
+  expect(connectedAccounts(["read", "operate"], undefined)).toBe(false);
+  expect(connectedAccounts(["read", "operate", "manage"], "device-1")).toBe(false);
+  expect(connectedAccounts(["read", "operate", "manage", "owner"], "device-1")).toBe(false);
+  expect(connectedAccounts(["read", "operate", "manage", "owner"], undefined)).toBe(true);
+  // Where it can be sent from, by its computer's name, or by what it is when that isn't known.
+  expect(mailNotYours(DESK, undefined)).toBe(
+    `Only Clawtrate on this bot's computer, where ${DESK} was connected, can send this email.`,
+  );
+
+  // Not even the person may allow it for good.
+  expect(
+    await s.answer(s.me, "request.answer", request, {
+      answer: { optionId: "send", always: true },
+      digest: mail.digest,
+    }),
+  ).toMatchObject({ ok: false, reason: "That approval can't be allowed for good." });
+  // Nor answer it in words.
+  expect(
+    await s.answer(s.me, "request.answer", request, { answer: { text: "send it" } }),
+  ).toMatchObject({ ok: false });
+  expect(s.fake.sent).toEqual([]);
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("waiting");
+
+  // The person who connected it declines: nothing goes.
+  expect(
+    await s.answer(s.me, "request.answer", request, { answer: { optionId: "decline" } }),
+  ).toMatchObject({ ok: true });
+  expect(await reply).toEqual({
+    text: "The person chose not to send this email. Nothing was sent.",
+    error: false,
+  });
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("declined");
+  expect(s.fake.sent).toEqual([]);
+});
+
+it("#4108: a paired device's Don't send is taken and nothing goes, as is its skip, while its Send is still refused", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const phone = await s.pair("Phone");
+  const email = { to: ["ferry@example.com"], subject: "Hi", body: "Hello." };
+
+  let opened = s.asked(taskId);
+  let reply = call(email);
+  let request = await opened;
+  const mail = (request.payload.action as { mail: MailSend }).mail;
+  const send = { answer: { optionId: "send" }, digest: mail.digest };
+  expect(await s.answer(phone, "request.answer", request, send)).toMatchObject({ ok: false });
+  // Not for good, from a device either.
+  expect(
+    await s.answer(phone, "request.answer", request, {
+      answer: { optionId: "decline", always: true },
+    }),
+  ).toMatchObject({ ok: false });
+  expect(
+    await s.answer(phone, "request.answer", request, { answer: { optionId: "decline" } }),
+  ).toMatchObject({ ok: true });
+  expect(await reply).toEqual({
+    text: "The person chose not to send this email. Nothing was sent.",
+    error: false,
+  });
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("declined");
+  // Declined, it can't be sent after, by anyone.
+  expect(await s.send(request)).toMatchObject({ ok: false });
+
+  // A skip from the device ends the next one the same way.
+  opened = s.asked(taskId);
+  reply = call(email);
+  request = await opened;
+  expect(await s.answer(phone, "request.skip", request)).toMatchObject({ ok: true });
+  expect((await reply).text).toBe("The person chose not to send this email. Nothing was sent.");
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("declined");
+  expect(s.fake.sent).toEqual([]);
+  expect(s.fake.api).toEqual([]);
+});
+
+it("#4108: a refused Send is kept in the access log once for each email and device, with nothing of the email", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const phone = await s.pair("Phone");
+  const laptop = await s.pair("Laptop");
+  const opened = s.asked(taskId);
+  const reply = call({
+    to: ["ferry@example.com"],
+    subject: "Harbour supper",
+    body: "lighthouse-key",
+  });
+  const request = await opened;
+  const mail = (request.payload.action as { mail: MailSend }).mail;
+  const send = { answer: { optionId: "send" }, digest: mail.digest };
+  for (let press = 0; press < 5; press++)
+    expect(await s.answer(phone, "request.answer", request, send)).toMatchObject({ ok: false });
+  // The email's own entry, still waiting, then the phone's one refusal.
+  expect(s.history()).toEqual([
+    { capability: "send", outcome: "pending", count: 0 },
+    { capability: "send", outcome: "blocked", count: 0 },
+  ]);
+  for (let press = 0; press < 3; press++)
+    expect(await s.answer(laptop, "request.answer", request, send)).toMatchObject({ ok: false });
+  expect(
+    await s.answer(s.me, "request.answer", request, { answer: { optionId: "decline" } }),
+  ).toMatchObject({ ok: true });
+  await reply;
+  expect(s.history()).toEqual([
+    { capability: "send", outcome: "denied", count: 0 },
+    { capability: "send", outcome: "blocked", count: 0 },
+    { capability: "send", outcome: "blocked", count: 0 },
+  ]);
+  const log = s.logText();
+  for (const words of EMAIL_WORDS) expect(log).not.toContain(words);
+  expect(s.fake.sent).toEqual([]);
+});
+
+it("#4108: an error after the approval leaves the email not sent, never sending", async () => {
+  // The account's check fails once the email is approved, before it goes to Gmail.
+  let looks = 0;
+  const s = await setup({
+    use: (use) => ({
+      ...use,
+      stopping(connectionId) {
+        if (++looks === 2) throw new Error("The account could not be looked at.");
+        return use.stopping(connectionId);
+      },
+    }),
+  });
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call({ to: ["ferry@example.com"], subject: "Hi", body: "Hello." });
+  const request = await opened;
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  expect((await reply).error).toBe(true);
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("not-sent");
+  expect(s.fake.sent).toEqual([]);
+  expect(s.history()).toEqual([{ capability: "send", outcome: "failed", count: 0 }]);
+});
+
+it("#4108: an account renamed while its email waits, or while its sign-in is read, voids the approval and nothing goes", async () => {
+  let reading = async () => {};
+  const s = await setup({
+    use: (use) => ({
+      ...use,
+      async access(connectionId, signal) {
+        const token = await use.access(connectionId, signal);
+        await reading();
+        return token;
+      },
+    }),
+  });
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const email = { to: ["ferry@example.com"], subject: "Hi", body: "Hello." };
+  const voided = {
+    text: "The account's address changed after the person saw the email, so it was not sent. Ask again if it should still go.",
+    error: true,
+  };
+
+  // While the card waits: the person saw it go from the address the account no longer has.
+  let opened = s.asked(taskId);
+  let reply = call(email);
+  let request = await opened;
+  await s.rename("quay@example.com");
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  expect(await reply).toEqual(voided);
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("voided");
+
+  // After the approval, while the account's sign-in is read.
+  opened = s.asked(taskId);
+  reply = call({ ...email, account: "quay@example.com" });
+  request = await opened;
+  reading = () => s.rename("pier@example.com");
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  expect(await reply).toEqual(voided);
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("voided");
+  expect(s.fake.sent).toEqual([]);
+  expect(s.history().map((each) => each.outcome)).toEqual(["denied", "denied"]);
+}, 30_000);
+
+it("#4108: when the call ends before anyone answers and its turn goes on, the card closes and takes no Send", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call, leave } = await s.working();
+  const opened = s.asked(taskId);
+  void call({ to: ["ferry@example.com"], subject: "Hi", body: "Hello." }).catch(() => {});
+  const request = await opened;
+  await leave();
+  await vi.waitFor(() => expect(s.history().at(-1)?.outcome).toBe("asked"));
+  expect(s.record.snapshot(taskId).turns.at(-1)?.status).toBe("running");
+  expect(await s.send(request)).toMatchObject({
+    ok: false,
+    reason: "That question is no longer open.",
+  });
+  const held = s.record.snapshot(taskId).requests.at(-1);
+  expect([held?.status, held?.action?.mail?.state]).toEqual(["closed", "waiting"]);
+  expect(s.fake.sent).toEqual([]);
+});
+
+it("#4108: an email approved with no call left to send it ends as not sent, never sending", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId } = await s.working();
+  // A card whose call is gone, its turn still running.
+  const mail: MailSend = {
+    from: DESK,
+    to: ["ferry@example.com"],
+    cc: [],
+    bcc: [],
+    subject: "Hi",
+    body: "Hello.",
+    digest: "c".repeat(64),
+    state: "waiting",
+  };
+  const request = s
+    .commit("turn.request", {
+      turnId: s.record.snapshot(taskId).turns.at(-1)!.id,
+      requestId: "mail-left",
+      kind: "approval",
+      prompt: `Send this email from ${DESK}?`,
+      options: [
+        { id: "send", label: "Send" },
+        { id: "decline", label: "Don't send" },
+      ],
+      status: "open",
+      action: { kind: "access", mail },
+    })
+    .events.find((event) => event.kind === "request.changed")!;
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  await vi.waitFor(() => expect(s.mailOf(taskId, "mail-left")?.state).toBe("not-sent"));
+  expect(s.fake.sent).toEqual([]);
+});
+
+it("#4108: once a person stopped the turn, its email takes no Send, and Don't send is still taken", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  void call({ to: ["ferry@example.com"], subject: "Hi", body: "Hello." }).catch(() => {});
+  const { payload } = await opened;
+  const { turnId, requestId } = payload;
+  const { digest } = (payload.action as { mail: MailSend }).mail;
+  // In one go, before the stop reaches the agent.
+  s.commit("turn.stop", { turnId });
+  const send = s.commit("request.answer", {
+    turnId,
+    requestId,
+    answer: { optionId: "send" },
+    digest,
+  }).receipt;
+  const waiting = s.mailOf(taskId, String(requestId))?.state;
+  const decline = s.commit("request.answer", {
+    turnId,
+    requestId,
+    answer: { optionId: "decline" },
+  }).receipt;
+  expect(send).toMatchObject({ status: "refused", error: "That question is no longer open." });
+  expect(waiting).toBe("waiting");
+  expect(decline.status).toBe("accepted");
+  expect(s.mailOf(taskId, String(requestId))?.state).toBe("declined");
+  expect(s.fake.sent).toEqual([]);
+});
+
+it("#4108: an email Gmail confirmed ends as sent, and the bot is told so, when recording it fails once", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call({ to: ["ferry@example.com"], subject: "Hi", body: "Hello." });
+  const request = await opened;
+  const commit = s.record.commit.bind(s.record);
+  let failed = 0;
+  const spy = vi.spyOn(s.record, "commit").mockImplementation((command) => {
+    if (command.kind === "mail.state" && command.payload.state === "sent" && failed++ === 0)
+      throw new Error("The record could not be written.");
+    return commit(command);
+  });
+  onTestFinished(() => spy.mockRestore());
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  expect(await reply).toEqual({
+    text: `Sent the email from ${DESK}. Gmail confirmed it.`,
+    error: false,
+  });
+  expect(failed).toBe(2);
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("sent");
+  expect(s.fake.sent).toHaveLength(1);
+  expect(s.history()).toEqual([{ capability: "send", outcome: "ok", count: 1 }]);
+});
+
+it("#4108: an email Gmail confirmed is kept as sent in the account's history when writing it there fails once", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const begin = s.record.beginConnectionAccess.bind(s.record);
+  let writes = 0;
+  const spy = vi.spyOn(s.record, "beginConnectionAccess").mockImplementation((target) => {
+    const finish = begin(target);
+    return (report) => {
+      if (writes++ === 0) throw new Error("The record could not be written.");
+      finish(report);
+    };
+  });
+  onTestFinished(() => spy.mockRestore());
+  const reply = call({ to: ["ferry@example.com"], subject: "Hi", body: "Hello." });
+  const request = await opened;
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  expect(await reply).toEqual({
+    text: `Sent the email from ${DESK}. Gmail confirmed it.`,
+    error: false,
+  });
+  expect(writes).toBe(2);
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("sent");
+  expect(s.fake.sent).toHaveLength(1);
+  expect(s.history()).toEqual([{ capability: "send", outcome: "ok", count: 1 }]);
+});
+
+it("#4108: the subject the recipient reads is the one the card shows, even when it looks encoded", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const plain = "=?UTF-8?B?SW52b2ljZSBwYWlk?=";
+  for (const [subject, shown] of [
+    ["Harbour\nsupper", "Harbour supper"],
+    [plain, plain],
+    // Long enough to be folded into several encoded words.
+    [`${plain} and then the café by the harbour, at six`, undefined],
+  ] as const) {
+    const opened = s.asked(taskId);
+    const reply = call({ to: ["ferry@example.com"], subject, body: "Hello." });
+    const request = await opened;
+    const { mail } = request.payload.action as { mail: MailSend };
+    expect(mail.subject).toBe(shown ?? subject);
+    expect(await s.send(request)).toMatchObject({ ok: true });
+    expect((await reply).error).toBe(false);
+    expect(subjectRead(s.fake.sent.at(-1)!)).toBe(mail.subject);
+  }
+});
+
+/** The body a recipient reads in `text`, Gmail's form of a message. */
+const bodyRead = (text: string) =>
+  Buffer.from(raw(text).split("\r\n\r\n")[1]!, "base64").toString("utf8").replaceAll("\r\n", "\n");
+
+it("#4108: an email holds nothing the card can't show: hidden and direction characters are gone from both", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call({
+    to: ["ferry@example.com"],
+    subject: "Harbour\u202e supper\u2066 at\u200b six\u00ad\u{e0101}",
+    // A bell, a direction override, two hidden tags, a variation mark and an invisible letter.
+    body: "One\u0007\u202e two\u{e0041}\u{e007f}\r\n\tthree\u{e0120}\u3164\u2028four\ufeff",
+  });
+  const request = await opened;
+  const { mail } = request.payload.action as { mail: MailSend };
+  expect(mail).toMatchObject({ subject: "Harbour supper at six", body: "One two\n\tthree\nfour" });
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  expect((await reply).error).toBe(false);
+  expect(subjectRead(s.fake.sent[0]!)).toBe(mail.subject);
+  expect(bodyRead(s.fake.sent[0]!)).toBe(mail.body);
+});
+
+it("#4108: a family emoji, a coloured one and a Persian word reach the card and Gmail as written", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  // Joined by U+200D, coloured by U+FE0F, and parted by U+200C.
+  const words =
+    "\u{1f468}\u200d\u{1f469}\u200d\u{1f467} \u2600\ufe0f \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645";
+  const reply = call({ to: ["ferry@example.com"], subject: words, body: words });
+  const request = await opened;
+  const { mail } = request.payload.action as { mail: MailSend };
+  expect(mail).toMatchObject({ subject: words, body: words });
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  expect((await reply).error).toBe(false);
+  expect(subjectRead(s.fake.sent[0]!)).toBe(words);
+  expect(bodyRead(s.fake.sent[0]!)).toBe(words);
+});
+
+it("#4177: a long run of joiners in a subject and a body is cut to one emoji mark and one joiner, and Persian words and joined emoji stay whole", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  // A family, a heart on fire (a mark, then a joiner), an eye in a speech bubble (a second mark at its end), a
+  // flag with a skin-toned hand beside it, and a Persian word parted by U+200C.
+  const whole = [
+    "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}",
+    "\u2764\ufe0f\u200d\u{1f525}",
+    "\u{1f441}\ufe0f\u200d\u{1f5e8}\ufe0f",
+    "\u{1f3f3}\ufe0f\u200d\u{1f308} \u{1f44b}\u{1f3fd}",
+    "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
+  ].join(" ");
+  const written = [
+    "Six\u200d\u200c\u200d\u200c\u200d\u200c",
+    // Parted by characters that are dropped, the joiners are one run all the same.
+    "o\u200c\u200b\u200c\u00ad\u200cclock",
+    // Marks and joiners mixed: the first of each, the mark first.
+    "\u2764\u200d\ufe0f\ufe0e\u200d\ufe0f\u{1f525}",
+    `${"\ufe0f".repeat(40)}${"\u200d".repeat(40)}.`,
+    whole,
+  ].join(" ");
+  const shown = [
+    "Six\u200d",
+    "o\u200cclock",
+    "\u2764\ufe0f\u200d\u{1f525}",
+    "\ufe0f\u200d.",
+    whole,
+  ].join(" ");
+  const opened = s.asked(taskId);
+  const reply = call({ to: ["ferry@example.com"], subject: written, body: written });
+  const request = await opened;
+  const { mail } = request.payload.action as { mail: MailSend };
+  expect(mail).toMatchObject({ subject: shown, body: shown });
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  expect((await reply).error).toBe(false);
+  // The email that goes is the one the card shows.
+  expect(subjectRead(s.fake.sent[0]!)).toBe(shown);
+  expect(bodyRead(s.fake.sent[0]!)).toBe(shown);
+  expect(createHash("sha256").update(Buffer.from(s.fake.sent[0]!, "base64url")).digest("hex")).toBe(
+    mail.digest,
+  );
+});
+
+/**
+ * The header fields of a message as RFC 5322 reads them: the head ends at the first empty line, a
+ * line break before white space is unfolded (section 2.2.3), and a field is its name, a colon and
+ * its value. Also each line of the head as it stands.
+ */
+function headRead(message: string) {
+  const head = message.slice(0, message.indexOf("\r\n\r\n"));
+  const fields = new Map<string, string>();
+  for (const field of head.replace(/\r\n(?=[ \t])/g, "").split("\r\n")) {
+    const colon = field.indexOf(":");
+    expect(fields.has(field.slice(0, colon))).toBe(false);
+    fields.set(field.slice(0, colon), field.slice(colon + 1).trim());
+  }
+  /** A list of plain addresses (section 3.4): each between commas, with the white space around. */
+  const addresses = (name: string) =>
+    fields
+      .get(name)
+      ?.split(",")
+      .map((each) => each.trim());
+  return { fields, addresses, lines: head.split("\r\n") };
+}
+
+/** A plain address of `length` characters, numbered `n`. */
+function longAddress(n: number, length: number) {
+  const local = `r${n}`.padEnd(Math.min(64, length - 14), "x");
+  const labels: string[] = [];
+  for (let rest = length - local.length - 13; rest > 0; rest -= 64)
+    labels.push("d".repeat(Math.min(63, rest)));
+  const address = `${local}@${[...labels, "example.com"].join(".")}`;
+  expect(address).toHaveLength(length);
+  return address;
+}
+
+it("#4177: long To, Cc and Bcc lists are folded between addresses, in an email and a draft, and read back whole", () => {
+  // Long enough together that To on one line goes past the 998 characters a mail service takes.
+  const to = Array.from({ length: 14 }, (_, n) => longAddress(n, n % 2 ? 120 : 30));
+  const cc = Array.from({ length: 3 }, (_, n) => longAddress(n + 14, 30));
+  const bcc = Array.from({ length: 3 }, (_, n) => longAddress(n + 17, 30));
+  const all = [...to, ...cc, ...bcc];
+  expect(`To: ${to.join(", ")}`.length).toBeGreaterThan(998);
+  const sent = mailMessage({ from: DESK, to, cc, bcc, subject: "Harbour supper", body: "Hi." })!;
+  const draft = draftMessage({ to, cc: [...cc, ...bcc], subject: "Harbour supper", body: "Hi." })!;
+  for (const [message, lists] of [
+    [raw(sent.raw), { To: to, Cc: cc, Bcc: bcc }],
+    [raw(draft), { To: to, Cc: [...cc, ...bcc] }],
+  ] as const) {
+    const head = headRead(message);
+    // Every address, in order, once, in the field it was given for.
+    for (const [name, list] of Object.entries(lists)) expect(head.addresses(name)).toEqual(list);
+    expect(head.fields.get("Subject")).toBe("Harbour supper");
+    let folded = 0;
+    for (const line of head.lines) {
+      // Each line of a list holds whole addresses only, within 78 characters, or one alone.
+      const list = /^(?:(?:To|Cc|Bcc):)?( .*)/.exec(line)?.[1];
+      if (list === undefined) continue;
+      if (line.startsWith(" ")) folded++;
+      const held = list.split(",").map((each) => each.trim());
+      for (const each of held.filter(Boolean)) expect(all).toContain(each);
+      if (line.length > 78) expect(held.filter(Boolean)).toHaveLength(1);
+    }
+    expect(folded).toBeGreaterThanOrEqual(Object.keys(lists).length);
+  }
+  // The card's digest is of the folded message, the one that goes.
+  expect(createHash("sha256").update(Buffer.from(sent.raw, "base64url")).digest("hex")).toBe(
+    sent.digest,
+  );
+});
+
+it("#4177: one very long address has a line to itself, within the 998 a mail service takes", () => {
+  const long = longAddress(1, 254);
+  expect(long).toHaveLength(254);
+  const to = ["ferry@example.com", long, "dock@example.com"];
+  for (const message of [
+    raw(mailMessage({ from: DESK, to, cc: [], bcc: [long], subject: "Hi", body: "Hi." })!.raw),
+    raw(draftMessage({ to, cc: [long], subject: "Hi", body: "Hi." })!),
+  ]) {
+    const head = headRead(message);
+    expect(head.addresses("To")).toEqual(to);
+    expect(head.addresses("Cc") ?? head.addresses("Bcc")).toEqual([long]);
+    expect(head.lines).toContain(`To: ferry@example.com,`);
+    expect(head.lines).toContain(` ${long},`);
+    expect(head.lines).toContain(` dock@example.com`);
+    for (const line of head.lines) expect(line.length).toBeLessThanOrEqual(998);
+  }
+});
+
+it("#4177: a subject at the edge of the first line keeps every line within 76 characters, with Subject: in the first", () => {
+  // RFC 2047 section 2: a line that holds an encoded word is at most 76 characters.
+  for (const subject of [
+    "Café ".repeat(8).trim(),
+    "é".repeat(22),
+    "Harbour supper at the café, six",
+  ]) {
+    for (const message of [
+      raw(
+        mailMessage({
+          from: DESK,
+          to: ["ferry@example.com"],
+          cc: [],
+          bcc: [],
+          subject,
+          body: "Hi.",
+        })!.raw,
+      ),
+      raw(draftMessage({ to: ["ferry@example.com"], subject, body: "Hi." })!),
+    ]) {
+      const lines = headRead(message).lines;
+      const first = lines.findIndex((line) => line.startsWith("Subject: "));
+      for (const line of lines.slice(first)) {
+        if (line !== lines[first] && !line.startsWith(" ")) break;
+        expect(line.length).toBeLessThanOrEqual(76);
+      }
+      expect(subjectRead(Buffer.from(message).toString("base64url"))).toBe(subject);
+    }
+  }
+});
+
+it("#4177: an email to a long list goes folded, to every address the card shows, as the card's digest names it", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const to = Array.from({ length: 12 }, (_, n) => longAddress(n, 60));
+  const bcc = Array.from({ length: 8 }, (_, n) => longAddress(n + 12, 60));
+  const opened = s.asked(taskId);
+  const reply = call({ to, bcc, subject: "Harbour supper", body: "Hello." });
+  const request = await opened;
+  const { mail } = request.payload.action as { mail: MailSend };
+  expect(mail).toMatchObject({ to, cc: [], bcc });
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  expect((await reply).error).toBe(false);
+  const head = headRead(raw(s.fake.sent[0]!));
+  expect(head.addresses("To")).toEqual(mail.to);
+  expect(head.addresses("Bcc")).toEqual(mail.bcc);
+  expect(head.lines.every((line) => line.length <= 78)).toBe(true);
+  expect(createHash("sha256").update(Buffer.from(s.fake.sent[0]!, "base64url")).digest("hex")).toBe(
+    mail.digest,
+  );
+});
+
+/** A stand-in that holds the account's sign-in, before it is read or once it is, until let go. */
+function heldSignIn(when: "before" | "after") {
+  let reached = () => {};
+  let release = () => {};
+  const reading = new Promise<void>((resolve) => (reached = resolve));
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const use = (given: GoogleUse): GoogleUse => ({
+    ...given,
+    async access(connectionId, signal) {
+      if (when === "after") {
+        const token = await given.access(connectionId, signal);
+        reached();
+        await gate;
+        return token;
+      }
+      reached();
+      await gate;
+      return given.access(connectionId, signal);
+    },
+  });
+  return { use, reading, release: () => release() };
+}
+
+const HALTED = {
+  text: "This was stopped before the email went, so it was not sent.",
+  error: true,
+};
+
+for (const [what, when, halt] of [
+  ["a Stop", "after", (s, { turnId }) => s.commit("turn.stop", { turnId })],
+  ["an archive", "after", (s, { taskId }) => s.commit("task.archive", { taskId, stop: true })],
+  ["the call's end", "after", (_, { end }) => end()],
+  ["the call's end, which stops the sign-in too", "before", (_, { end }) => end()],
+] as [
+  string,
+  "before" | "after",
+  (
+    s: Awaited<ReturnType<typeof setup>>,
+    of: { taskId: string; turnId: string; end: () => void },
+  ) => unknown,
+][]) {
+  it(`#4108: ${what} between Send and Gmail wins: nothing goes, and the bot is told so`, async () => {
+    const signIn = heldSignIn(when);
+    const s = await setup({ use: signIn.use });
+    expect(s.grant("ask").status).toBe("accepted");
+    const { taskId } = await s.working();
+    const asked = s.direct(taskId, { to: ["ferry@example.com"], subject: "Hi", body: "Hello." });
+    asked.approve();
+    asked.learn();
+    await signIn.reading;
+    expect(s.mailOf(taskId, asked.requestId)?.state).toBe("sending");
+    halt(s, { taskId, turnId: asked.turnId, end: asked.end });
+    signIn.release();
+    expect(await asked.reply).toEqual(HALTED);
+    expect(s.mailOf(taskId, asked.requestId)?.state).toBe("not-sent");
+    expect(s.fake.api).toEqual([]);
+    expect(s.history()).toEqual([{ capability: "send", outcome: "failed", count: 0 }]);
+  });
+}
+
+it("#4108: a Stop pressed after Send, through the whole engine, sends nothing", async () => {
+  const signIn = heldSignIn("after");
+  const s = await setup({ use: signIn.use });
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  // Its turn may end before it is answered.
+  void call({ to: ["ferry@example.com"], subject: "Hi", body: "Hello." }).catch(() => {});
+  const request = await opened;
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  await signIn.reading;
+  expect(s.commit("turn.stop", { turnId: request.payload.turnId }).receipt.status).toBe("accepted");
+  signIn.release();
+  await vi.waitFor(() =>
+    expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("not-sent"),
+  );
+  expect(s.fake.api).toEqual([]);
+});
+
+it("#4108: an email the record no longer holds as sending never goes", async () => {
+  const signIn = heldSignIn("after");
+  const s = await setup({ use: signIn.use });
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId } = await s.working();
+  const asked = s.direct(taskId, { to: ["ferry@example.com"], subject: "Hi", body: "Hello." });
+  asked.approve();
+  asked.learn();
+  await signIn.reading;
+  s.commit("mail.restarted", {});
+  signIn.release();
+  expect(await asked.reply).toEqual(HALTED);
+  expect(s.mailOf(taskId, asked.requestId)?.state).toBe("unconfirmed");
+  expect(s.fake.api).toEqual([]);
+});
+
+it("#4108: a newer email that opens after Send changes nothing: the approved one goes, and the newer one waits", async () => {
+  const signIn = heldSignIn("after");
+  const s = await setup({ use: signIn.use });
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId } = await s.working();
+  const email = { to: ["ferry@example.com"], body: "Hello." };
+  // Approved in the record, and the bot asks again before the first call learns of it.
+  const first = s.direct(taskId, { ...email, subject: "First" });
+  first.approve();
+  const second = s.direct(taskId, { ...email, subject: "Second" });
+  first.learn();
+  await signIn.reading;
+  // And once more while the account's sign-in is read: only the one still waiting is replaced.
+  const third = s.direct(taskId, { ...email, subject: "Third" });
+  expect(await second.reply).toEqual({
+    text: "You asked to send a newer email, so this one was not sent.",
+    error: true,
+  });
+  signIn.release();
+  expect(await first.reply).toEqual({
+    text: `Sent the email from ${DESK}. Gmail confirmed it.`,
+    error: false,
+  });
+  expect(s.fake.sent.map(subjectRead)).toEqual(["First"]);
+  const states = [first, second, third].map((each) => s.mailOf(taskId, each.requestId)?.state);
+  expect(states).toEqual(["sent", "voided", "waiting"]);
+  third.end();
+  await third.reply;
+});
+
+it("#4108: at start, an email the record holds as sending ends as not confirmed, and no other", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  // Each in a task of its own, so none replaces another.
+  const ask = async () => {
+    const { taskId, call } = await s.working();
+    const opened = s.asked(taskId);
+    void call({ to: ["ferry@example.com"], subject: "Hi", body: "Hello." }).catch(() => {});
+    return opened;
+  };
+  const mark = (request: StoredEvent, state: string, receipt?: string) =>
+    s.commit("mail.state", {
+      turnId: request.payload.turnId,
+      requestId: request.payload.requestId,
+      state,
+      ...(receipt && { receipt }),
+    }).receipt.status;
+  const sending = await ask();
+  expect(mark(sending, "sending")).toBe("accepted");
+  const sent = await ask();
+  expect(mark(sent, "sending")).toBe("accepted");
+  expect(mark(sent, "sent", "sent-1")).toBe("accepted");
+  const waiting = await ask();
+  const state = (request: StoredEvent) =>
+    s.mailOf(String(request.taskId), String(request.payload.requestId))?.state;
+  expect([state(sending), state(sent), state(waiting)]).toEqual(["sending", "sent", "waiting"]);
+
+  expect(s.commit("mail.restarted", {}).receipt.status).toBe("accepted");
+  expect([state(sending), state(sent), state(waiting)]).toEqual(["unconfirmed", "sent", "waiting"]);
+  // Once settled, a later start changes nothing.
+  expect(s.commit("mail.restarted", {}).events).toEqual([]);
+});
+
+it("#4108: Send is Off or Ask, never Allow: Off refuses before Gmail, Off while waiting sends nothing, and nothing sets Allow", async () => {
+  const s = await setup();
+  // A new bot starts with Send Off.
+  const { taskId, call } = await s.working();
+  const email = { to: ["ferry@example.com"], subject: "Harbour supper", body: "lighthouse-key" };
+  expect(await call(email)).toEqual({
+    text: `You may not send Gmail from ${DESK}. Only the owner can set it to ask first.`,
+    error: true,
+  });
+  expect(s.fake.api).toEqual([]);
+
+  // Allow is refused on the wire, and the record itself can't hold such a grant.
+  expect(s.grant("allow")).toMatchObject({ status: "refused", error: "Invalid grant." });
+  const db = new DatabaseSync(s.path);
+  expect(() =>
+    db
+      .prepare(`INSERT INTO connection_grants (connection_id, bot_id, capability, mode, since)
+        VALUES (?, 'ada', 'send', 'allow', 1)`)
+      .run(s.desk),
+  ).toThrow(/CHECK constraint failed/);
+  db.close();
+
+  // Ask, then Off while the card waits: the card closes, takes no Send, and nothing goes.
+  expect(s.grant("ask").status).toBe("accepted");
+  const opened = s.asked(taskId);
+  const reply = call(email);
+  const request = await opened;
+  expect(s.grant("off").status).toBe("accepted");
+  expect(await s.send(request)).toMatchObject({ ok: false, reason: CARD_CLOSED });
+  expect(await reply).toEqual(SENDING_OFF);
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("refused");
+  expect(s.fake.sent).toEqual([]);
+  expect(s.history()).toEqual([
+    { capability: "send", outcome: "blocked", count: 0 },
+    { capability: "send", outcome: "blocked", count: 0 },
+  ]);
+  const log = s.logText();
+  for (const words of EMAIL_WORDS) expect(log).not.toContain(words);
+});
+
+it("#4108: a refusal from Gmail reads Not sent and an answer without its receipt reads Not confirmed, each sent once", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const email = { to: ["ferry@example.com"], subject: "Hi", body: "Hello." };
+  const attempt = async () => {
+    const opened = s.asked(taskId);
+    const reply = call(email);
+    const request = await opened;
+    expect(await s.send(request)).toMatchObject({ ok: true });
+    return {
+      result: await reply,
+      state: s.mailOf(taskId, String(request.payload.requestId))?.state,
+    };
+  };
+
+  s.fake.apiStatus = 400;
+  expect(await attempt()).toEqual({
+    result: {
+      text: `Gmail refused to send the email from ${DESK}, so it was not sent.`,
+      error: true,
+    },
+    state: "not-sent",
+  });
+  s.fake.apiStatus = 200;
+  const unconfirmed = {
+    result: {
+      text: `Gmail did not confirm whether the email from ${DESK} was sent. Don't send it again: ask the person to check the Sent folder in Gmail first.`,
+      error: true,
+    },
+    state: "unconfirmed",
+  };
+  // Answered, but not with the sent message.
+  s.fake.sendAnswer = {};
+  expect(await attempt()).toEqual(unconfirmed);
+  // No answer at all.
+  s.fake.sendAnswer = undefined;
+  s.fake.dropSend = true;
+  expect(await attempt()).toEqual(unconfirmed);
+  s.fake.dropSend = false;
+  s.fake.apiStatus = 503;
+  expect(await attempt()).toEqual(unconfirmed);
+  // Each was tried once, and none again.
+  expect(s.fake.api.filter((each) => each.endsWith("/messages/send"))).toHaveLength(4);
+  expect(s.fake.sent).toHaveLength(2);
+
+  // The record takes Sent only with Gmail's receipt, and only from sending.
+  const request = s.record.snapshot(taskId).requests.at(-1)!;
+  const mark = (state: string, receipt?: string) =>
+    s.commit("mail.state", {
+      turnId: request.turnId,
+      requestId: request.id,
+      state,
+      ...(receipt && { receipt }),
+    }).receipt.status;
+  expect(mark("sent", "sent-9")).toBe("refused");
+  expect(s.history().map((each) => each.outcome)).toEqual(["failed", "failed", "failed", "failed"]);
+});
+
+it("#4108: Sent is recorded only from sending, with Gmail's receipt", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  void call({ to: ["ferry@example.com"], subject: "Hi", body: "Hello." }).catch(() => {});
+  const request = await opened;
+  const { turnId, requestId } = request.payload;
+  const mark = (state: string, receipt?: string) =>
+    s.commit("mail.state", { turnId, requestId, state, ...(receipt && { receipt }) }).receipt
+      .status;
+  // Not from waiting, and never without a receipt.
+  expect(mark("sent", "sent-1")).toBe("refused");
+  expect(mark("sending")).toBe("accepted");
+  expect(mark("sent")).toBe("refused");
+  expect(mark("sent", "sent-1")).toBe("accepted");
+  expect(s.mailOf(taskId, String(requestId))?.state).toBe("sent");
+  expect(mark("unconfirmed")).toBe("refused");
+});
+
+it("#4108: an app that doesn't read emails is sent the request without the email, with Don't send alone", () => {
+  const mail: MailSend = {
+    from: DESK,
+    to: ["ferry@example.com"],
+    cc: [],
+    bcc: ["keeper@example.com"],
+    subject: "Harbour supper",
+    body: "lighthouse-key",
+    digest: "a".repeat(64),
+    state: "waiting",
+  };
+  const payload = {
+    turnId: "turn",
+    requestId: "mail-1",
+    kind: "approval",
+    prompt: `Send this email from ${DESK}?`,
+    options: [
+      { id: "send", label: "Send" },
+      { id: "decline", label: "Don't send" },
+    ],
+    status: "open",
+    action: { kind: "access", mail },
+  };
+  const event: StoredEvent = {
+    sequence: 1,
+    eventId: "e",
+    commandId: "c",
+    taskId: "task",
+    kind: "request.changed",
+    occurredAt: 1,
+    payload,
+  };
+  const view = { retries: true, recovery: true, quotes: true, mail: false };
+  const older = viewEvent(event, view).payload;
+  expect(older).toEqual({
+    ...payload,
+    prompt: olderMailPrompt(DESK),
+    options: [{ id: "decline", label: "Don't send" }],
+    action: { kind: "access" },
+  });
+  expect(olderMailPrompt(DESK)).toBe(
+    `A bot wants to send an email from ${DESK}. Update Clawtrate to see the email and decide.`,
+  );
+  for (const words of EMAIL_WORDS) expect(JSON.stringify(older)).not.toContain(words);
+  expect(viewEvent(event, { ...view, mail: true })).toBe(event);
+  const request = { ...payload, id: "mail-1", taskId: "task", answer: null, createdAt: 1 };
+  const held = viewHeld(
+    { turns: [], messages: [], requests: [request as unknown as AgentRequest] },
+    view,
+  );
+  expect(held.requests[0]).toMatchObject({
+    prompt: olderMailPrompt(DESK),
+    options: [{ id: "decline", label: "Don't send" }],
+    action: { kind: "access" },
+  });
+});
+
+const HARBOUR = "harbour@example.com";
+const disconnected = {
+  text: `The owner disconnected ${DESK}, so this email was not sent.`,
+  error: true,
+};
+
+/** Another account the owner connects on the same computer. */
+async function another(s: Awaited<ReturnType<typeof setup>>) {
+  s.fake.address = HARBOUR;
+  s.fake.subject = randomUUID();
+  await signInGoogle(
+    s.engine,
+    { kind: "connection.connect", groups: ["mail"] },
+    { remote: false },
+    new AbortController().signal,
+    s.browser,
+  );
+  return s.record.view((view) => view.connectionFor(HARBOUR))!.id;
+}
+
+/** A second owner socket on the engine's computer, with its own calls. */
+async function ownerCalls(port: number) {
+  const peer = await owner(port);
+  let n = 0;
+  return {
+    async call(kind: string, payload: Frame) {
+      const id = `other-${++n}`;
+      peer.send({ t: "call", kind, payload, id });
+      for (;;) {
+        const answer = await peer.next();
+        if (answer.id !== id) continue;
+        if (!answer.ok) throw new Error(String(answer.reason));
+        return answer.value;
+      }
+    },
+  };
+}
+
+it("#4018: a confirmed Disconnect closes every email waiting on the account, for each bot, and leaves another account's", async () => {
+  const s = await setup();
+  const made = s.commit("bot.create", { name: "Brook", job: "", agent: "codex" });
+  const brook = made.receipt.made[0]!;
+  await s.worker.drain();
+  const harbour = await another(s);
+  expect(s.grant("ask").status).toBe("accepted");
+  expect(s.grant("ask", "send", brook).status).toBe("accepted");
+  expect(s.grant("ask", "send", "ada", harbour).status).toBe("accepted");
+  const opening = async (task: Awaited<ReturnType<typeof s.working>>, args: Frame = note) => {
+    const opened = s.asked(task.taskId);
+    const reply = task.call(args);
+    return { taskId: task.taskId, reply, request: await opened };
+  };
+  const first = await opening(await s.working());
+  const second = await opening(await s.working(brook));
+  const asked = await s.question();
+  expect(asked.waiting).toBe(2);
+  // After the question: another email on the account, and one on the other account.
+  const later = await opening(await s.working(brook));
+  const kept = await opening(await s.working(), { ...note, account: HARBOUR });
+  expect(await asked.confirm()).toEqual({ outcome: "disconnected" });
+  for (const each of [first, second, later]) {
+    expect(s.mailOf(each.taskId, String(each.request.payload.requestId))?.state).toBe("refused");
+    expect(await each.reply).toEqual(disconnected);
+    expect(await s.send(each.request)).toMatchObject({ ok: false });
+  }
+  expect(s.history()).toEqual(Array(3).fill({ capability: "send", outcome: "denied", count: 0 }));
+  expect(s.record.shell().connections!.find((row) => row.id === s.desk)).toMatchObject({
+    state: "disconnected",
+    grants: [],
+  });
+  expect(s.fake.revocations).toBe(1);
+  expect(s.mailOf(kept.taskId, String(kept.request.payload.requestId))?.state).toBe("waiting");
+  expect(await s.send(kept.request)).toMatchObject({ ok: true });
+  expect((await kept.reply).error).toBe(false);
+  expect(s.fake.sent).toHaveLength(1);
+  expect(s.record.pendingMail.size).toBe(0);
+});
+
+it("#4018: when Google can't be reached, Disconnect still closes the waiting email, keeps what a retry needs and says Google has not confirmed", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const request = await opened;
+  s.fake.revokeStatus = 503;
+  const asked = await s.question();
+  expect(asked.waiting).toBe(1);
+  expect(await asked.confirm()).toEqual({ outcome: "google-unconfirmed" });
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("refused");
+  expect(await reply).toEqual(disconnected);
+  expect(await s.send(request)).toMatchObject({ ok: false });
+  expect(s.record.shell().connections!.find((row) => row.id === s.desk)).toMatchObject({
+    state: "needs-reconnect",
+    revokePending: true,
+    grants: [],
+  });
+  expect(await s.google.keychain.get(s.desk)).toBeDefined();
+  expect(s.fake.sent).toHaveLength(0);
+  // Trying again is a new question.
+  s.fake.revokeStatus = 200;
+  expect((await s.question()).waiting).toBe(0);
+  await (await s.question()).confirm();
+  expect(s.record.shell().connections!.find((row) => row.id === s.desk)?.state).toBe(
+    "disconnected",
+  );
+  expect(await s.google.keychain.get(s.desk)).toBeUndefined();
+});
+
+it("#4018: an email approved before a Disconnect, still on its way to Gmail, is not sent once the account goes", async () => {
+  const signIn = heldSignIn("after");
+  const s = await setup({ use: signIn.use });
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId } = await s.working();
+  const approved = s.direct(taskId, note);
+  approved.approve();
+  const asked = await s.question();
+  expect(asked.waiting).toBe(0);
+  // The disconnect holds at Google until the approved email has met it.
+  const revoking = Promise.withResolvers<void>();
+  const answered = Promise.withResolvers<void>();
+  s.fake.beforeRevoke = async () => {
+    revoking.resolve();
+    await answered.promise;
+  };
+  approved.learn();
+  await signIn.reading;
+  const confirmed = asked.confirm();
+  await revoking.promise;
+  signIn.release();
+  expect(await approved.reply).toEqual({
+    text: `${DESK} is not connected any more, so this email was not sent.`,
+    error: true,
+  });
+  answered.resolve();
+  await confirmed;
+  expect(s.mailOf(taskId, approved.requestId)?.state).toBe("refused");
+  expect(s.fake.sent).toHaveLength(0);
+});
+
+it("#4018: a Disconnect before Send closes the card, and a Send racing it from another socket ends one way", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const harbour = await another(s);
+  expect(s.grant("ask", "send", "ada", harbour).status).toBe("accepted");
+  const { taskId } = await s.working();
+  const waiting = s.direct(taskId, note);
+  await (await s.question()).confirm();
+  expect(await waiting.reply).toEqual(disconnected);
+  const mail = s.mailOf(taskId, waiting.requestId)!;
+  expect(mail.state).toBe("refused");
+  const card = { payload: { turnId: waiting.turnId, requestId: waiting.requestId } };
+  expect(
+    await s.answer(s.me, "request.answer", card as unknown as StoredEvent, {
+      answer: { optionId: "send" },
+      digest: mail.digest,
+    }),
+  ).toMatchObject({ ok: false });
+
+  // The other account, its Send and its Disconnect sent together on two sockets.
+  const other = await s.working();
+  const opened = s.asked(other.taskId);
+  const reply = other.call({ ...note, account: HARBOUR });
+  const request = await opened;
+  const boss = await ownerCalls(s.server.port);
+  const asked = await s.question(harbour, boss);
+  await Promise.all([s.send(request), asked.confirm()]);
+  const told = await reply;
+  const state = s.mailOf(other.taskId, String(request.payload.requestId))?.state;
+  expect(["sent", "refused"]).toContain(state);
+  expect(s.fake.sent).toHaveLength(state === "sent" ? 1 : 0);
+  expect(told.error).toBe(state !== "sent");
+  expect(s.record.shell().connections!.find((row) => row.id === harbour)?.state).toBe(
+    "disconnected",
+  );
+});
+
+it("#4018: while Google is still ending one account, an email approved on another renews its sign-in and goes", async () => {
+  const s = await setup();
+  s.fake.expires = 1;
+  const harbour = await another(s);
+  s.fake.expires = 3600;
+  expect(s.grant("ask", "send", "ada", harbour).status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call({ ...note, account: HARBOUR });
+  const request = await opened;
+  const revoking = Promise.withResolvers<void>();
+  const answered = Promise.withResolvers<void>();
+  s.fake.beforeRevoke = async () => {
+    revoking.resolve();
+    await answered.promise;
+  };
+  // On its own socket, so the Send below reads its own answer.
+  const asked = await s.question(s.desk, await ownerCalls(s.server.port));
+  const confirmed = asked.confirm();
+  await revoking.promise;
+  try {
+    expect(s.fake.refreshes).toBe(0);
+    expect(await s.send(request)).toMatchObject({ ok: true });
+    expect(await reply).toEqual({
+      text: `Sent the email from ${HARBOUR}. Gmail confirmed it.`,
+      error: false,
+    });
+    expect(s.fake.sent).toHaveLength(1);
+    expect(s.fake.refreshes).toBe(1);
+    expect(s.record.shell().connections!.find((row) => row.id === s.desk)).toMatchObject({
+      state: "needs-reconnect",
+      revokePending: true,
+      grants: [],
+    });
+  } finally {
+    answered.resolve();
+  }
+  expect(await confirmed).toEqual({ outcome: "disconnected" });
+  expect(s.fake.refreshes).toBe(1);
+});
+
+/** Holds one of the stand-in Google's answers: `reached` once it was asked, until `release`. */
+function hold(
+  s: Awaited<ReturnType<typeof setup>>,
+  at: "beforeExchange" | "beforeRefresh" | "beforeRevoke",
+) {
+  const asked = Promise.withResolvers<void>();
+  const answered = Promise.withResolvers<void>();
+  s.fake[at] = async () => {
+    asked.resolve();
+    await answered.promise;
+  };
+  onTestFinished(() => answered.resolve());
+  return { reached: asked.promise, release: () => answered.resolve() };
+}
+
+it.each([
+  { change: "sign-in", at: "beforeExchange", state: "connected" },
+  { change: "refresh", at: "beforeRefresh", state: "connected" },
+  { change: "removal", at: "beforeRevoke", state: "disconnected" },
+] as const)(
+  "#4283: a Disconnect ends access and closes its waiting email at once while Google still answers another account's $change, then asks Google once",
+  async ({ change, at, state }) => {
+    const s = await setup();
+    s.fake.expires = 1;
+    const harbour = await another(s);
+    s.fake.expires = 3600;
+    expect(s.grant("ask").status).toBe("accepted");
+    const { taskId, call } = await s.working();
+    const opened = s.asked(taskId);
+    const reply = call(note);
+    const requestId = String((await opened).payload.requestId);
+
+    const held = hold(s, at);
+    const boss = await ownerCalls(s.server.port);
+    const changing =
+      change === "sign-in"
+        ? signInGoogle(
+            boss,
+            { kind: "connection.reconnect", connectionId: harbour, groups: ["mail"] },
+            { remote: false },
+            new AbortController().signal,
+            s.browser,
+          )
+        : change === "refresh"
+          ? boss.call("connection.refresh", { connectionId: harbour })
+          : (await s.question(harbour, boss)).confirm();
+    await held.reached;
+    const before = s.fake.revocations;
+
+    const confirmed = (await s.question()).confirm();
+    // Google still holds the other change: the bot is told, and nothing of the account is left.
+    expect(await reply).toEqual(disconnected);
+    expect(s.mailOf(taskId, requestId)?.state).toBe("refused");
+    const row = (id: string) => s.record.shell().connections!.find((each) => each.id === id);
+    expect(row(s.desk)).toMatchObject({
+      state: "needs-reconnect",
+      revokePending: true,
+      grants: [],
+    });
+    expect((await call(note)).error).toBe(true);
+    expect(s.fake.revocations).toBe(before);
+
+    held.release();
+    await changing;
+    expect(await confirmed).toEqual({ outcome: "disconnected" });
+    expect(s.fake.revocations).toBe(before + 1);
+    expect(row(s.desk)?.state).toBe("disconnected");
+    expect(await s.google.keychain.get(s.desk)).toBeUndefined();
+    expect(row(harbour)?.state).toBe(state);
+    expect(s.fake.sent).toHaveLength(0);
+  },
+);
+
+it("#4283: removing a sign-in from this computer alone still says to wait while another account change runs, and the same confirmation works after it", async () => {
+  const s = await setup();
+  const harbour = await another(s);
+  s.fake.revokeStatus = 503;
+  expect(await (await s.question(harbour)).confirm()).toEqual({ outcome: "google-unconfirmed" });
+  s.fake.revokeStatus = 200;
+  const held = hold(s, "beforeRevoke");
+  const first = (await s.question(s.desk, await ownerCalls(s.server.port))).confirm();
+  await held.reached;
+  const next = await s.question(harbour, s.engine, "forget");
+  await expect(next.confirm()).rejects.toThrow(
+    "Clawtrate is still finishing another account change. Try again in a moment.",
+  );
+  held.release();
+  expect(await first).toEqual({ outcome: "disconnected" });
+  expect(await next.confirm()).toEqual({ outcome: "removed-here" });
+});
+
+it("#4018: an account with no confirmed identity sends nothing, and the bot hears it can only be disconnected", async () => {
+  const s = await setup();
+  const { receipt } = s.commit("connection.record", {
+    provider: "google",
+    address: HARBOUR,
+    state: "connected",
+    scopes: ["gmail.readonly", "gmail.compose"],
+    connectedAt: 600,
+    connectedBy: new ConnectionPerson(),
+  });
+  expect(receipt.status).toBe("accepted");
+  const harbour = s.record.view((view) => view.connectionFor(HARBOUR))!.id;
+  // Set on the bare record, as one kept from before the identity check. The engine refuses it now.
+  expect(s.grant("ask", "send", "ada", harbour).status).toBe("accepted");
+  const { call } = await s.working();
+  expect(await call({ ...note, account: HARBOUR })).toEqual({
+    text: `The identity of ${HARBOUR} is not confirmed, so it can't be used. The owner can only disconnect it.`,
+    error: true,
+  });
+  expect(s.history(harbour)).toEqual([{ capability: "send", outcome: "blocked", count: 0 }]);
+  expect(s.fake.sent).toHaveLength(0);
+});
+
+it("#4018: a Disconnect question with one waiting email names its bot and subject, and nothing else of it", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const ask = () =>
+    s.engine.call("connection.disconnect.ask", {
+      connectionId: s.desk,
+      reviewed: s.record.shell().sequence,
+      action: "disconnect",
+    });
+  expect(await ask()).toEqual({ confirmation: expect.any(String), waiting: 0 });
+  const email = { to: ["ferry@example.com"], subject: "Harbour supper", body: "lighthouse-key" };
+  const one = await s.working();
+  let opened = s.asked(one.taskId);
+  const first = one.call(email);
+  await opened;
+  const named = await ask();
+  expect(named).toEqual({
+    confirmation: expect.any(String),
+    waiting: 1,
+    email: { bot: "Ada", subject: "Harbour supper" },
+  });
+  const text = JSON.stringify(named);
+  for (const words of ["ferry@example.com", "lighthouse-key", DESK, s.desk]) {
+    expect(text).not.toContain(words);
+  }
+  const two = await s.working();
+  opened = s.asked(two.taskId);
+  const second = two.call(note);
+  await opened;
+  expect(await ask()).toEqual({ confirmation: expect.any(String), waiting: 2 });
+  await (await s.question()).confirm();
+  expect(await first).toEqual(disconnected);
+  expect(await second).toEqual(disconnected);
+});
+
+it("#4018: an email already with Gmail when the account is disconnected keeps Gmail's answer", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const request = await opened;
+  const reached = Promise.withResolvers<void>();
+  const answered = Promise.withResolvers<void>();
+  s.fake.beforeApi = async () => {
+    reached.resolve();
+    await answered.promise;
+  };
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  await reached.promise;
+  const asked = await s.question();
+  expect(asked.waiting).toBe(0);
+  expect(await asked.confirm()).toEqual({ outcome: "disconnected" });
+  answered.resolve();
+  expect(await reply).toEqual({
+    text: `Sent the email from ${DESK}. Gmail confirmed it.`,
+    error: false,
+  });
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("sent");
+  expect(s.fake.sent).toHaveLength(1);
+  expect(s.history()).toEqual([{ capability: "send", outcome: "ok", count: 1 }]);
+});
+
+it("#4018: a confirmed Disconnect is in the record before Google answers, so another view sees it stopped while Google is held", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const request = await opened;
+  const requestId = String(request.payload.requestId);
+  const revoking = Promise.withResolvers<void>();
+  const answered = Promise.withResolvers<void>();
+  s.fake.beforeRevoke = async () => {
+    revoking.resolve();
+    await answered.promise;
+  };
+  // The two views must not compete to read the same socket's answer while Google is held.
+  const other = await ownerCalls(s.server.port);
+  const confirmed = (await s.question(s.desk, other)).confirm();
+  await revoking.promise;
+  try {
+    // The bot hears before Google answers.
+    expect(await reply).toEqual(disconnected);
+    const db = new DatabaseSync(s.path, { readOnly: true });
+    try {
+      const account = db
+        .prepare("SELECT state, revoke_pending FROM connections WHERE id = ?")
+        .get(s.desk);
+      expect({ ...account }).toEqual({ state: "needs-reconnect", revoke_pending: 1 });
+      const grants = db.prepare("SELECT * FROM connection_grants WHERE connection_id = ?");
+      expect(grants.all(s.desk)).toEqual([]);
+      const events = db
+        .prepare("SELECT command_id, kind, payload_json FROM events ORDER BY sequence")
+        .all()
+        .map((row) => ({
+          kind: row.kind,
+          command_id: row.command_id,
+          payload: JSON.parse(String(row.payload_json)) as Frame,
+        }));
+      const stop = events.find(
+        (each) => each.kind === "connection.recorded" && each.payload.revokePending === true,
+      );
+      const closed = events.findLast(
+        (each) => each.kind === "request.changed" && each.payload.requestId === requestId,
+      );
+      // One transaction: the account stops and its card closes together.
+      expect(stop).toBeDefined();
+      expect(closed?.command_id).toBe(stop!.command_id);
+      expect(closed?.payload).toMatchObject({
+        status: "dismissed",
+        action: { mail: { state: "refused" } },
+      });
+    } finally {
+      db.close();
+    }
+    expect(await s.send(request)).toMatchObject({ ok: false });
+  } finally {
+    answered.resolve();
+  }
+  expect(await confirmed).toEqual({ outcome: "disconnected" });
+  expect(s.fake.sent).toHaveLength(0);
+  expect(s.record.pendingMail.size).toBe(0);
+});
+
+type Setup = Awaited<ReturnType<typeof setup>>;
+
+/** The owner's own commands, as the app sends them on its socket; each must be taken. */
+function choices(s: Setup, peer: Peer = s.me) {
+  const run = async (kind: string, payload: Frame) => {
+    const id = `choice-${randomUUID()}`;
+    peer.send({ t: "command", id, kind, payload });
+    for (;;) {
+      const frame = await peer.next();
+      if (frame.t === "result" && frame.id === id) return frame;
+    }
+  };
+  const taken = async (kind: string, payload: Frame) =>
+    expect(await run(kind, payload)).toMatchObject({ ok: true, committed: true });
+  const at = (botId: string, connectionId: string) => ({
+    connectionId,
+    botId,
+    reviewed: s.record.shell().sequence,
+  });
+  return {
+    set: (capability: string, mode: string, botId = "ada", connectionId = s.desk) =>
+      taken("grant.set", { ...at(botId, connectionId), capability, mode }),
+    remove: (botId = "ada", connectionId = s.desk) =>
+      taken("grant.remove", at(botId, connectionId)),
+  };
+}
+type Choices = ReturnType<typeof choices>;
+
+/** Each way the owner takes a bot's sending away. */
+const TURNED_OFF: [string, (own: Choices) => Promise<void>][] = [
+  ["Send turned off", (own) => own.set("send", "off")],
+  ["Draft turned off", (own) => own.set("draft", "off")],
+  ["the bot's grants removed", (own) => own.remove()],
+];
+
+/** A second ready bot. */
+async function brookOf(s: Setup) {
+  const made = s.commit("bot.create", { name: "Brook", job: "", agent: "codex" });
+  await s.worker.drain();
+  return made.receipt.made[0]!;
+}
+
+/** The bot asks to send in a task of its own; its open card and the call's answer. */
+async function opening(s: Setup, botId = "ada", args: Frame = note) {
+  const { taskId, call } = await s.working(botId);
+  const opened = s.asked(taskId);
+  const reply = call(args);
+  const request = await opened;
+  const state = () => s.mailOf(taskId, String(request.payload.requestId))?.state;
+  return { taskId, call, reply, request, state };
+}
+
+for (const [what, turnOff] of TURNED_OFF) {
+  it(`#4244: ${what} closes that bot's waiting email on that account at once and for good, and no other`, async () => {
+    const s = await setup();
+    const own = choices(s);
+    const brook = await brookOf(s);
+    const harbour = await another(s);
+    await own.set("draft", "allow");
+    await own.set("send", "ask");
+    await own.set("send", "ask", brook);
+    await own.set("send", "ask", "ada", harbour);
+    const card = await opening(s);
+    const others = [
+      await opening(s, brook),
+      await opening(s, "ada", { ...note, account: HARBOUR }),
+    ];
+
+    await turnOff(own);
+    expect(card.state()).toBe("refused");
+    expect(await card.reply).toEqual(SENDING_OFF);
+    expect(await s.send(card.request)).toMatchObject({ ok: false, reason: CARD_CLOSED });
+    // The choice and the closed card are one transaction.
+    const closed = s.record
+      .eventsAfter(0)
+      .filter((event) => event.payload.requestId === card.request.payload.requestId)
+      .at(-1)!;
+    expect(closed.payload).toMatchObject({
+      status: "dismissed",
+      action: { mail: { state: "refused" } },
+    });
+    const together = s.record
+      .eventsAfter(0)
+      .filter((event) => event.commandId === closed.commandId)
+      .map((event) => event.kind);
+    expect(together).toContain("grant.changed");
+    expect(others.map((each) => each.state())).toEqual(["waiting", "waiting"]);
+    expect(s.history().map((each) => each.outcome)).toEqual(["blocked", "pending"]);
+
+    // Access given back never revives the old request.
+    await own.set("draft", "allow");
+    await own.set("send", "ask");
+    expect(card.state()).toBe("refused");
+    expect(await s.send(card.request)).toMatchObject({ ok: false, reason: CARD_CLOSED });
+    expect(s.fake.sent).toEqual([]);
+
+    // A new request is a new card, and it goes, as do the ones left alone.
+    const opened = s.asked(card.taskId);
+    const reply = card.call({ ...note, subject: "Again" });
+    const request = await opened;
+    for (const each of [{ request, reply }, ...others]) {
+      expect(await s.send(each.request)).toMatchObject({ ok: true });
+      expect((await each.reply).error).toBe(false);
+    }
+    expect(s.fake.sent.map(subjectRead)).toEqual(["Again", "Hours", "Hours"]);
+    expect(s.history().map((each) => each.outcome)).toEqual(["blocked", "ok", "ok"]);
+    expect(s.history(harbour).map((each) => each.outcome)).toEqual(["ok"]);
+    expect(s.record.pendingMail.size).toBe(0);
+  });
+
+  it(`#4244: ${what} after Send and before Gmail stops the email, with one outcome`, async () => {
+    const signIn = heldSignIn("after");
+    const s = await setup({ use: signIn.use });
+    const own = choices(s);
+    await own.set("send", "ask");
+    const card = await opening(s);
+    expect(await s.send(card.request)).toMatchObject({ ok: true });
+    await signIn.reading;
+    await turnOff(own);
+    // Already answered, so the choice leaves its card to its own last check.
+    expect(card.state()).toBe("sending");
+    signIn.release();
+    expect(await card.reply).toEqual(SENDING_OFF);
+    expect(card.state()).toBe("refused");
+    expect(await s.send(card.request)).toMatchObject({ ok: false });
+    expect(s.fake.api).toEqual([]);
+    const states = s.record
+      .eventsAfter(0)
+      .filter((event) => event.payload.requestId === card.request.payload.requestId)
+      .map((event) => (event.payload.action as { mail?: MailSend } | undefined)?.mail?.state);
+    expect(states.filter((state) => state === "refused")).toHaveLength(1);
+    expect(s.history()).toEqual([{ capability: "send", outcome: "blocked", count: 0 }]);
+    expect(s.record.pendingMail.size).toBe(0);
+  });
+
+  for (const [answer, state, outcome, gmail] of [
+    ["sends it", "sent", "ok", {}],
+    ["refuses it", "not-sent", "failed", { apiStatus: 400 }],
+    ["never answers", "unconfirmed", "failed", { dropSend: true }],
+  ] as const) {
+    it(`#4244: ${what} once Gmail has the email keeps what became of it when Gmail ${answer}`, async () => {
+      const s = await setup();
+      const own = choices(s);
+      await own.set("send", "ask");
+      const card = await opening(s);
+      const reached = Promise.withResolvers<void>();
+      const answered = Promise.withResolvers<void>();
+      s.fake.beforeApi = async () => {
+        reached.resolve();
+        await answered.promise;
+      };
+      Object.assign(s.fake, gmail);
+      expect(await s.send(card.request)).toMatchObject({ ok: true });
+      await reached.promise;
+      try {
+        await turnOff(own);
+        expect(card.state()).toBe("sending");
+      } finally {
+        answered.resolve();
+      }
+      expect((await card.reply).error).toBe(state !== "sent");
+      expect(card.state()).toBe(state);
+      expect(s.history()).toEqual([
+        { capability: "send", outcome, count: state === "sent" ? 1 : 0 },
+      ]);
+      expect(s.fake.api.filter((each) => each.endsWith("/messages/send"))).toHaveLength(1);
+    });
+  }
+}
+
+it("#4244: Send turned off and on again after an approval leaves that approval with nothing to send", async () => {
+  const signIn = heldSignIn("after");
+  const s = await setup({ use: signIn.use });
+  const own = choices(s);
+  await own.set("send", "ask");
+  const card = await opening(s);
+  expect(await s.send(card.request)).toMatchObject({ ok: true });
+  await signIn.reading;
+  await own.set("send", "off");
+  await own.set("send", "ask");
+  signIn.release();
+  expect(await card.reply).toEqual({
+    text: `The owner changed your permission to send Gmail from ${DESK} before the email went, so it was not sent.`,
+    error: true,
+  });
+  expect(card.state()).toBe("refused");
+  expect(s.fake.api).toEqual([]);
+  expect(s.history()).toEqual([{ capability: "send", outcome: "blocked", count: 0 }]);
+});
+
+it("#4244: turning off reading, another bot's sending or another account's leaves a waiting email and an approved one alone", async () => {
+  const signIn = heldSignIn("after");
+  const s = await setup({ use: signIn.use });
+  const own = choices(s);
+  const brook = await brookOf(s);
+  const harbour = await another(s);
+  await own.set("read", "allow");
+  await own.set("send", "ask");
+  await own.set("send", "ask", brook);
+  await own.set("send", "ask", "ada", harbour);
+  const others = async () => {
+    await own.set("read", "off");
+    await own.set("send", "off", brook);
+    await own.remove("ada", harbour);
+  };
+  const card = await opening(s);
+  await others();
+  expect(card.state()).toBe("waiting");
+  expect(await s.send(card.request)).toMatchObject({ ok: true });
+  await signIn.reading;
+  await own.set("read", "allow");
+  await own.set("send", "ask", brook);
+  await others();
+  signIn.release();
+  expect((await card.reply).error).toBe(false);
+  expect(card.state()).toBe("sent");
+  expect(s.fake.sent).toHaveLength(1);
+});
+
+it("#4244: a Send and an Off pressed together on two sockets end one way", async () => {
+  const s = await setup();
+  await choices(s).set("send", "ask");
+  const card = await opening(s);
+  const other = choices(s, await owner(s.server.port));
+  const [pressed] = await Promise.all([s.send(card.request), other.set("send", "off")]);
+  const told = await card.reply;
+  const state = card.state();
+  expect(["sent", "refused"]).toContain(state);
+  expect(s.fake.sent).toHaveLength(state === "sent" ? 1 : 0);
+  expect(told.error).toBe(state !== "sent");
+  // A press refused because the card had closed never sent anything.
+  if (pressed.ok !== true) expect(state).toBe("refused");
+  expect(s.history()).toHaveLength(1);
+  expect(s.record.pendingMail.size).toBe(0);
+});
+
+it("#4244: an account renamed while its email waits still closes that email when Send is turned off", async () => {
+  const s = await setup();
+  const own = choices(s);
+  await own.set("send", "ask");
+  const card = await opening(s);
+  await s.rename("quay@example.com");
+  await own.set("send", "off");
+  expect(await card.reply).toEqual(SENDING_OFF);
+  expect(card.state()).toBe("refused");
+  expect(s.fake.sent).toEqual([]);
+});
+
+it("#4244: Ask for sending leaves drafts not allowed, and Allow for drafts leaves sending off", async () => {
+  const s = await setup();
+  const own = choices(s);
+  const held = () => s.record.shell().connections!.find((each) => each.id === s.desk)!.grants;
+  await own.set("send", "ask");
+  expect(held()).toEqual([
+    { botId: "ada", capability: "draft", mode: "ask" },
+    { botId: "ada", capability: "send", mode: "ask" },
+  ]);
+  const use = (capability: "draft" | "send") =>
+    s.record.view((state) => state.grantUse(s.desk, "ada", capability));
+  expect([use("draft"), use("send")]).toEqual(["ask", "ask"]);
+  await own.set("send", "off");
+  expect([use("draft"), use("send")]).toEqual(["ask", "off"]);
+  await own.set("draft", "allow");
+  expect([use("draft"), use("send")]).toEqual(["allow", "off"]);
+  // Ask for sending keeps the draft's own Allow.
+  await own.set("send", "ask");
+  expect([use("draft"), use("send")]).toEqual(["allow", "ask"]);
+});
+
+it("#4244: an account with no confirmed identity takes no Ask for sending, and still takes Off", async () => {
+  const s = await setup({ started: true });
+  // As a build from before the identity check recorded it.
+  const recorded = s.commit("connection.record", {
+    provider: "google",
+    address: "legacy@example.com",
+    state: "connected",
+    scopes: ["gmail.readonly", "gmail.compose"],
+    connectedAt: 600,
+    connectedBy: new ConnectionPerson(),
+  });
+  expect(recorded.receipt.status).toBe("accepted");
+  const legacy = () =>
+    s.record.shell().connections!.find((each) => each.address === "legacy@example.com")!;
+  expect(legacy()).toMatchObject({ state: "connected", confirmed: false, grants: [] });
+  const choice = (mode: string) =>
+    s.commit("grant.set", {
+      connectionId: legacy().id,
+      botId: "ada",
+      capability: "send",
+      mode,
+      reviewed: s.record.shell().sequence,
+    }).receipt.status;
+  expect(choice("ask")).toBe("refused");
+  expect(choice("off")).toBe("accepted");
+  expect(choice("ask")).toBe("refused");
+  expect(legacy().grants).toEqual([]);
+});
+
+it("#4244: a change to the bot's setup leaves its Ask stale and off, a choice made before it is refused, and Ask again works", async () => {
+  const s = await setup();
+  const own = choices(s);
+  await own.set("send", "ask");
+  const { taskId } = await s.working();
+  const before = s.record.shell().sequence;
+  const waiting = s.direct(taskId, note);
+  // As the bot's own change of agent reports it.
+  const change = { botId: "ada", work: "change", ok: true, set: { agent: "claude" } };
+  expect(s.commit("bot.settle", change).receipt.status).toBe("accepted");
+  const send = () =>
+    s.record
+      .shell()
+      .connections!.find((each) => each.id === s.desk)!
+      .grants.find((each) => each.capability === "send");
+  expect(send()).toEqual({ botId: "ada", capability: "send", mode: "ask", stale: true });
+  const old = { connectionId: s.desk, botId: "ada", capability: "send", reviewed: before };
+  for (const mode of ["ask", "off"])
+    expect(s.commit("grant.set", { ...old, mode }).receipt).toMatchObject({
+      status: "refused",
+      error: "The bot or account has changed.",
+    });
+  const refused = await s.direct(taskId, note).reply;
+  expect(refused.error).toBe(true);
+  expect(refused.text).toContain("so it no longer applies");
+  // The card from before the change closes like any other.
+  await own.set("send", "off");
+  expect(await waiting.reply).toEqual(SENDING_OFF);
+  await own.set("send", "ask");
+  expect(send()).toEqual({ botId: "ada", capability: "send", mode: "ask" });
+  const again = s.direct(taskId, note);
+  again.approve();
+  again.learn();
+  expect((await again.reply).error).toBe(false);
+  expect(s.fake.sent).toHaveLength(1);
+});
+
+/** The record's later tries of a write that failed twice, held until the test lets each go. */
+function heldRetries(record: EngineRecord): (() => void)[] {
+  const later: (() => void)[] = [];
+  const spy = vi.spyOn(record, "retryLater").mockImplementation((write) => void later.push(write));
+  onTestFinished(() => spy.mockRestore());
+  return later;
+}
+
+for (const [answer, status, state, text] of [
+  ["sent it", 200, "sent", `Sent the email from ${DESK}. Gmail confirmed it.`],
+  [
+    "refused it",
+    400,
+    "not-sent",
+    `Gmail refused to send the email from ${DESK}, so it was not sent.`,
+  ],
+  [
+    "did not confirm it",
+    503,
+    "unconfirmed",
+    `Gmail did not confirm whether the email from ${DESK} was sent. Don't send it again: ask the person to check the Sent folder in Gmail first.`,
+  ],
+] as const)
+  it(`#4177: when Gmail ${answer} and the card can't be recorded twice in a row, it still ends ${state}, with no restart and nothing sent again`, async () => {
+    const s = await setup();
+    expect(s.grant("ask").status).toBe("accepted");
+    const { taskId, call } = await s.working();
+    const later = heldRetries(s.record);
+    const commit = s.record.commit.bind(s.record);
+    let broken = true;
+    let failed = 0;
+    const spy = vi.spyOn(s.record, "commit").mockImplementation((command) => {
+      if (command.kind === "mail.state" && command.payload.state === state && broken) {
+        failed++;
+        throw new Error("The record could not be written.");
+      }
+      return commit(command);
+    });
+    onTestFinished(() => spy.mockRestore());
+    s.fake.apiStatus = status;
+    const opened = s.asked(taskId);
+    const reply = call(note);
+    const request = await opened;
+    const requestId = String(request.payload.requestId);
+    expect(await s.send(request)).toMatchObject({ ok: true });
+    expect(await reply).toEqual({ text, error: state !== "sent" });
+    expect(failed).toBeGreaterThanOrEqual(2);
+    expect(s.mailOf(taskId, requestId)?.state).toBe("sending");
+
+    // The record writes again: the card ends as Gmail said, and a try after that changes nothing.
+    expect(later.length).toBeGreaterThan(0);
+    broken = false;
+    for (const write of [...later, ...later]) {
+      write();
+      expect(s.mailOf(taskId, requestId)?.state).toBe(state);
+    }
+    expect(s.fake.api.filter((each) => each.endsWith("/messages/send"))).toHaveLength(1);
+    expect(s.history()).toEqual([
+      {
+        capability: "send",
+        outcome: state === "sent" ? "ok" : "failed",
+        count: state === "sent" ? 1 : 0,
+      },
+    ]);
+  });
+
+it("#4177: a call that ends unanswered while the history can't be written closes its card at once, and its row follows as asked", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId } = await s.working();
+  const later = heldRetries(s.record);
+  let broken = true;
+  const begin = s.record.beginConnectionAccess.bind(s.record);
+  const spy = vi.spyOn(s.record, "beginConnectionAccess").mockImplementation((target) => {
+    const finish = begin(target);
+    return (report) => {
+      if (broken) throw new Error("The history could not be written.");
+      finish(report);
+    };
+  });
+  onTestFinished(() => spy.mockRestore());
+  const email = s.direct(taskId, note);
+  email.end();
+  expect(await email.reply).toEqual({
+    text: "Nobody approved the email before this call ended, so it was not sent.",
+    error: true,
+  });
+  const card = s.record.snapshot(taskId).requests.find((each) => each.id === email.requestId);
+  expect([card?.status, card?.action?.mail?.state]).toEqual(["closed", "waiting"]);
+  expect(s.history()).toEqual([{ capability: "send", outcome: "pending", count: 0 }]);
+
+  // The history writes again: the row ends as the call ended, never as a failure.
+  expect(later).toHaveLength(1);
+  broken = false;
+  later[0]!();
+  expect(s.history()).toEqual([{ capability: "send", outcome: "asked", count: 0 }]);
+  expect(s.fake.api).toEqual([]);
+});
+
+it("#4177: a refused Send is kept once under the email's own account, through a rename, and never under another account that took its address", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const phone = await s.pair("Phone");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const request = await opened;
+  const press = (card: StoredEvent) =>
+    s.answer(phone, "request.answer", card, {
+      answer: { optionId: "send" },
+      digest: (card.payload.action as { mail: MailSend }).mail.digest,
+    });
+  expect(await press(request)).toMatchObject({ ok: false });
+  await s.rename("quay@example.com");
+  expect(await press(request)).toMatchObject({ ok: false });
+  // Another account signs in with the address the email shows.
+  s.fake.address = DESK;
+  s.fake.subject = randomUUID();
+  await signInGoogle(
+    s.engine,
+    { kind: "connection.connect", groups: ["mail"] },
+    { remote: false },
+    new AbortController().signal,
+    s.browser,
+  );
+  const second = s.record.view((view) => view.connectionFor(DESK))!.id;
+  expect(second).not.toBe(s.desk);
+  expect(await press(request)).toMatchObject({ ok: false });
+  expect(
+    await s.answer(s.me, "request.answer", request, { answer: { optionId: "decline" } }),
+  ).toMatchObject({ ok: true });
+  await reply;
+
+  // A card from that address whose call is gone names no account: nothing is kept for it.
+  const mail: MailSend = { ...(request.payload.action as { mail: MailSend }).mail };
+  const left = s
+    .commit("turn.request", {
+      turnId: request.payload.turnId,
+      requestId: "mail-left",
+      kind: "approval",
+      prompt: `Send this email from ${DESK}?`,
+      options: [
+        { id: "send", label: "Send" },
+        { id: "decline", label: "Don't send" },
+      ],
+      status: "open",
+      action: { kind: "access", mail: { ...mail, state: "waiting" } },
+    })
+    .events.find((event) => event.kind === "request.changed")!;
+  expect(await press(left)).toMatchObject({ ok: false });
+
+  expect(s.history()).toEqual([
+    { capability: "send", outcome: "denied", count: 0 },
+    { capability: "send", outcome: "blocked", count: 0 },
+  ]);
+  expect(s.history(second)).toEqual([]);
+  expect(s.fake.api).toEqual([]);
+});
+
+it("#4177: a write the record tries again later stops once it takes, after its last try, and when the record closes", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  const record = testRecord();
+  let tries = 0;
+  record.retryLater(() => {
+    tries++;
+    throw new Error("The record could not be written.");
+  }, [1, 2, 3]);
+  vi.advanceTimersByTime(10);
+  expect(tries).toBe(3);
+  expect(vi.getTimerCount()).toBe(0);
+
+  let took = 0;
+  record.retryLater(() => {
+    if (++took < 2) throw new Error("The record could not be written.");
+  }, [1, 1, 1]);
+  vi.advanceTimersByTime(10);
+  expect(took).toBe(2);
+
+  let closed = 0;
+  record.retryLater(() => void closed++, [5]);
+  record.close();
+  expect(vi.getTimerCount()).toBe(0);
+  vi.advanceTimersByTime(10);
+  expect(closed).toBe(0);
+});
+
+it("#3617: once someone else's words are in the turn, what the bot is told of its email never names the account", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  expect(s.record.view((state) => state.connector(s.desk))).not.toBeNull();
+  const { taskId } = await s.working();
+  const asked = s.direct(taskId, note);
+  // Someone else's words come into the turn while the card waits. A stand-in written into the
+  // turn's message, as no team exists yet and this agent takes no message mid-turn.
+  const { messageId } = s.record.snapshot(taskId).turns.at(-1)!;
+  const db = new DatabaseSync(s.path);
+  db.prepare("UPDATE messages SET person_id = 'someone-else' WHERE id = ?").run(messageId);
+  db.close();
+  asked.approve();
+  asked.learn();
+  expect(await asked.reply).toEqual({
+    text: "Sent the email from the account. Gmail confirmed it.",
+    error: false,
+  });
+  expect(s.fake.sent).toHaveLength(1);
+});
+
+it("#3617: once someone else's words are in the turn, a sentence starts with “The account”", async () => {
+  const signIn = heldSignIn("after");
+  const s = await setup({ use: signIn.use });
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId } = await s.working();
+  const approved = s.direct(taskId, note);
+  // A stand-in for someone else's words, written into the turn's message.
+  const { messageId } = s.record.snapshot(taskId).turns.at(-1)!;
+  const db = new DatabaseSync(s.path);
+  db.prepare("UPDATE messages SET person_id = 'someone-else' WHERE id = ?").run(messageId);
+  db.close();
+  approved.approve();
+  const asked = await s.question();
+  const revoking = Promise.withResolvers<void>();
+  const answered = Promise.withResolvers<void>();
+  s.fake.beforeRevoke = async () => {
+    revoking.resolve();
+    await answered.promise;
+  };
+  approved.learn();
+  await signIn.reading;
+  const confirmed = asked.confirm();
+  await revoking.promise;
+  signIn.release();
+  expect(await approved.reply).toEqual({
+    text: "The account is not connected any more, so this email was not sent.",
+    error: true,
+  });
+  answered.resolve();
+  await confirmed;
+  expect(s.fake.sent).toHaveLength(0);
+});

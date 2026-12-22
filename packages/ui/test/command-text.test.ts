@@ -19,4 +19,16 @@ describe("a copyable command", () => {
     );
     expect(markup.replace(/<[^>]+>/g, "")).toBe(COMMAND);
   });
+
+  it("keeps leading and repeated spaces as plain text without empty spans", () => {
+    const indented = "  curl  --header\tAccept";
+    const markup = renderToStaticMarkup(
+      createElement("code", null, createElement(CommandText, { command: indented })),
+    );
+    expect(markup).toBe(
+      '<code>  <span class="command-word">curl</span>  ' +
+        '<span class="command-word">--header</span>\t<span class="command-word">Accept</span></code>',
+    );
+    expect(markup.replace(/<[^>]+>/g, "")).toBe(indented);
+  });
 });

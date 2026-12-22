@@ -25,11 +25,78 @@ const KEY = "railWidth";
 /**
  * A width the sidebar can take, from where the pointer is: under halfway between the rail and the
  * narrowest width with names it is the rail; above it, at least that narrowest width. There is no
- * width in between, where names would be cut to a letter or two.
+ * width in between, where names would be cut to a letter or two. It is where a drag let go there
+ * comes to rest.
  */
 export function railWidthAt(x: number): number {
   if (!Number.isFinite(x) || x < (RAIL_PICTURES + RAIL_NARROWEST) / 2) return RAIL_PICTURES;
   return Math.min(RAIL_WIDEST, Math.max(RAIL_NARROWEST, Math.round(x)));
+}
+
+/** Where the sidebar's edge is drawn while the pointer drags it: under the pointer, every pixel. */
+export function railWidthDragged(x: number): number {
+  if (!Number.isFinite(x)) return RAIL_PICTURES;
+  return Math.min(RAIL_WIDEST, Math.max(RAIL_PICTURES, Math.round(x)));
+}
+
+/** The fold under way, as the drag holds it: the edge where it began and where it ends. */
+export type RailMove = { from: number; to: number; folding: boolean };
+
+/**
+ * A step of the edge's drag, with motion: at the narrowest width with names and above, the width
+ * is the one under the pointer (`lay`). Below it the fold to the rail of pictures is held with its
+ * edge under the pointer (`seek`), begun from where it is drawn, or turned round (`begin`, to the
+ * width it moves to).
+ */
+export type RailStep =
+  | { kind: "lay"; width: number }
+  | { kind: "seek" }
+  | { kind: "begin"; toward: number };
+
+/** What a step of the drag to `edge` does, with `move` held and `laid` the width laid out. */
+export function railDragStep(edge: number, move: RailMove | null, laid: number): RailStep {
+  if (!move) {
+    if (edge >= RAIL_NARROWEST || (laid === RAIL_PICTURES && edge <= RAIL_PICTURES))
+      return { kind: "lay", width: edge };
+    return { kind: "begin", toward: laid === RAIL_PICTURES ? RAIL_NARROWEST : RAIL_PICTURES };
+  }
+  const low = Math.min(move.from, move.to);
+  const high = Math.max(move.from, move.to);
+  if (edge >= low && edge <= high) return { kind: "seek" };
+  // Past the rail, folded it stays; past where an unfold ends, the width follows the pointer.
+  if (move.folding ? edge < low : edge > high)
+    return move.folding ? { kind: "seek" } : { kind: "lay", width: edge };
+  // Back past where it began.
+  if (edge >= RAIL_NARROWEST) return { kind: "lay", width: edge };
+  return { kind: "begin", toward: move.folding ? RAIL_NARROWEST : RAIL_PICTURES };
+}
+
+/**
+ * Let go at `edge`: the pointer decides, never the move or the width laid out. It comes to rest at
+ * `width`. A move held that ends there plays on (`release`); one that doesn't, or a width laid out
+ * on the other side of the rail of pictures, turns there from where it is drawn (`turn`). With
+ * motion `still` it goes there at once (`lay`, when the layout changes). `move` is what is held,
+ * if anything still is: a resize ends a move, and so does motion turned off.
+ */
+export function railLetGo(
+  edge: number,
+  move: RailMove | null,
+  laid: number,
+  still: boolean,
+): { width: number; then: "release" | "turn" | "lay" | "keep" } {
+  const width = railWidthAt(edge);
+  const crosses = (width === RAIL_PICTURES) !== (laid === RAIL_PICTURES);
+  if (still) return { width, then: crosses ? "lay" : "keep" };
+  if (move && width === Math.round(move.to)) return { width, then: "release" };
+  return { width, then: move || crosses ? "turn" : "keep" };
+}
+
+/**
+ * Whether the pointer, moved from `before` to `edge`, crosses where letting go turns from the rail
+ * of pictures to a width with names: halfway between them, felt as a step either way.
+ */
+export function railLetGoFlips(edge: number, before: number): boolean {
+  return (railWidthAt(edge) === RAIL_PICTURES) !== (railWidthAt(before) === RAIL_PICTURES);
 }
 
 /** The width shown in a window this wide: the conversation keeps its room; the rail always fits. */
@@ -133,18 +200,52 @@ export function useNamesFirst(rail: RefObject<HTMLElement | null>): void {
     const nav = rail.current;
     if (!nav) return;
     const fit = () => {
-      const labels = Array.from(nav.querySelectorAll<HTMLElement>(".bot-line .bot-label"));
-      for (const label of labels) label.removeAttribute("data-out");
-      // Read every row, then hide what doesn't fit: one layout, not one a row.
-      const out = labels.filter((label) => {
+      if (nav.dataset.width === "pictures") return;
+      const labels: { label: HTMLElement; name: HTMLElement }[] = [];
+      const show: HTMLElement[] = [];
+      for (const label of nav.querySelectorAll<HTMLElement>(".bot-line .bot-label")) {
         const name = label.parentElement?.querySelector<HTMLElement>(".bot-name");
-        return !!name && name.scrollWidth > name.clientWidth;
-      });
-      for (const label of out) label.setAttribute("data-out", "");
+        if (!name) continue;
+        if (label.hasAttribute("data-out")) {
+          // A name still cut even on its own can't have room for a label.
+          // Leave that row alone as the edge moves past it.
+          if (name.scrollWidth > name.clientWidth) continue;
+          show.push(label);
+        }
+        labels.push({ label, name });
+      }
+      for (const label of show) label.removeAttribute("data-out");
+      // Measure together after restoring candidates, then hide what doesn't fit.
+      const out = labels.filter(({ name }) => name.scrollWidth > name.clientWidth);
+      for (const { label } of out) label.setAttribute("data-out", "");
     };
-    fit();
-    const observer = new ResizeObserver(fit);
-    observer.observe(nav);
-    return () => observer.disconnect();
-  });
+    // A store update can render the sidebar for each chunk of a reply. Measuring
+    // then would force layout of the new chat text even if no bot row changed.
+    const size = new ResizeObserver(fit);
+    size.observe(nav);
+    const rows = new MutationObserver((changes) => {
+      if (
+        changes.some(
+          ({ type, target }) =>
+            type === "childList" ||
+            (type === "characterData"
+              ? target.parentElement?.closest(".bot-line")
+              : target === nav || (target as Element).matches(".bot")),
+        )
+      )
+        fit();
+    });
+    rows.observe(nav, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributeFilter: ["aria-current", "data-width"],
+    });
+    document.fonts.addEventListener("loadingdone", fit);
+    return () => {
+      rows.disconnect();
+      size.disconnect();
+      document.fonts.removeEventListener("loadingdone", fit);
+    };
+  }, [rail]);
 }

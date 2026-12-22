@@ -6,36 +6,47 @@
   - list:
     - listitem:
       - heading "Bots" [level=2]
+      - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
       - button "Add a bot"
     - listitem:
       - list "Bot list":
         - listitem:
+          - button "Otto's chats"
           - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
         - listitem:
+          - button "Juniper's chats" [expanded]
           - button "Juniper, 3 tasks, research": Juniper research
+          - button "New task with Juniper"
+          - list "Juniper's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Heat pump vs. gas furnace"
+              - button "Settle Heat pump vs. gas furnace"
+            - listitem:
+              - button "Library e-book apps compared"
+              - button "Settle Library e-book apps compared"
+            - listitem:
+              - button "Caffeine cutoff time"
+              - button "Settle Caffeine cutoff time"
+            - listitem:
+              - button "Settled"
         - listitem:
+          - button "Marlow's chats"
           - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
         - listitem:
+          - button "Pip's chats"
           - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
         - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
     - listitem:
       - button "Show all 5 bots": All 5 bots
-    - listitem:
-      - heading "Tasks" [level=2]
-      - button "New task"
-      - list "Juniper's tasks":
-        - listitem:
-          - button "Heat pump vs. gas furnace"
-        - listitem:
-          - button "Library e-book apps compared"
-        - listitem:
-          - button "Caffeine cutoff time"
-        - listitem:
-          - button "Main"
-        - listitem:
-          - button "Archived"
   - status
   - button "Routines"
   - button "127.0.0.1:18789, connected. Open the gateway menu."
@@ -65,6 +76,8 @@
         - text: ", then choose"
         - code: Add a library
         - text: if it asks twice.
+    - link "example.org":
+      - /url: https://example.org/library/help
     - 'region "Juniper asks: Sign in to your library account, then hand the browser back."':
       - heading "Sign in to your library account, then hand the browser back." [level=2]
       - button "Dismiss Juniper's question"
@@ -82,9 +95,9 @@
   - text: Juniper asked you a question
   - button "Review"
   - button "Attach files"
-  - textbox "Answer above, or message Juniper"
+  - textbox "Type your answer, or pick one above"
   - button "Stop Juniper"
-  - button "Hold until you answer" [disabled]
+  - button "Send answer" [disabled]
   - status
 - button "Close work panel"
 - dialog "Work":
@@ -95,7 +108,6 @@
   - paragraph: research
   - tablist "Work":
     - tab "Library"
-    - tab "Instructions"
     - tab "Details"
     - tab "Computer" [selected]
   - tabpanel "Computer":

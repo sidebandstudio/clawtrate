@@ -1,42 +1,11 @@
-// Parity rows for the shell's frame: the welcome screen, the title pill, the
-// rail's search and the keyboard shortcuts that move between bots.
+// Parity rows for the shell's frame: the title pill, the rail's search and the keyboard
+// shortcuts that move between bots.
 import { expect, test, type Page } from "@playwright/test";
 import { contextFor, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
-const PHONE = SIZES.find((size) => size.phone)!;
 
 const box = async (page: Page, selector: string) => (await page.locator(selector).boundingBox())!;
-
-for (const size of [WIDE, PHONE]) {
-  test.describe(`at ${size.name}`, () => {
-    test.use(contextFor(size, "light"));
-
-    test("F-001: first launch is a welcome screen with the mark, a tagline and one action, Connect a gateway", async ({
-      page,
-    }) => {
-      // A fresh viewer: no gateway saved, nothing stored.
-      await openFixture(page, "scene=connect", "light");
-      const screen = page.getByRole("main");
-      const mark = screen.locator(".connect-brand img");
-      await expect(mark).toBeVisible();
-      expect(await mark.getAttribute("src")).toMatch(/logo-mark/);
-      expect((await mark.boundingBox())!.width).toBe(56);
-      await expect(screen.getByRole("heading", { level: 1, name: "Clawtrate" })).toBeVisible();
-      const tagline = screen.locator(".connect-brand p");
-      await expect(tagline).toHaveText("Your agents, orchestrated.");
-      const lineHeight = await tagline.evaluate((el) =>
-        parseFloat(getComputedStyle(el).lineHeight),
-      );
-      expect((await tagline.boundingBox())!.height).toBeLessThan(lineHeight * 1.5);
-      // One primary action, and it connects a gateway: no vendor account anywhere.
-      const primary = screen.locator('.button[data-variant="primary"]');
-      await expect(primary).toHaveCount(1);
-      await expect(primary).toHaveAccessibleName("Connect a gateway");
-      await expect(screen).not.toContainText(/sign in|log in|sign up|account/i);
-    });
-  });
-}
 
 test.describe("the title pill", () => {
   test.use(contextFor(WIDE, "light"));
@@ -73,7 +42,7 @@ test.describe("the title pill", () => {
 
 /** A bot's row, by the start of its accessible name. */
 const botRow = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot").and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
 
 test.describe("bot search", () => {
   test.use(contextFor(WIDE, "light"));
@@ -142,7 +111,7 @@ test.describe("moving between bots", () => {
   test("F-028: Cmd/Ctrl+1 to 9 open sidebar bots; Alt+Up/Down and Control+Tab move to the previous or next", async ({
     page,
   }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
+    await openFixture(page, `scene=main&access=read&${OTTO_DISK}`, "light");
     // Each opens the bot where it was left: the header names the bot.
     const opened = async (bot: string) => {
       await expect(page.locator(".title-pill-name")).toHaveText(bot);

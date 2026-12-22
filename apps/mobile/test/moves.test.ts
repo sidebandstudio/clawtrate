@@ -176,19 +176,21 @@ describe("what MOVES_FRAMES is sized for", () => {
     ...(shape.kind === "group" ? shape.children.flatMap(motions) : []),
   ];
 
-  // MOVES_FRAMES is sized for a loop that repeats within WORKING_LOOP_MS and never holds a pose,
-  // and the random pause before each frame spreads the frames over one such loop.
+  // MOVES_FRAMES is sized for a loop that repeats within WORKING_LOOP_MS with a body that never
+  // holds a pose, and the random pause before each frame spreads the frames over one such loop.
   it.each([...AVATAR_FAMILIES])(
-    "a %s's working pose loops within WORKING_LOOP_MS and never holds a pose",
+    "a %s's working pose loops within WORKING_LOOP_MS and its typing body never holds a pose",
     (family) => {
       const scene = avatarScene(firstChoice(family, "orchid"), "working", avatarVariation("x"));
       const moving = motions(scene.root);
       expect(moving.length).toBeGreaterThan(0);
-      for (const { motion, delay } of moving) {
-        expect(WORKING_LOOP_MS % AVATAR_MOTIONS[motion].duration, motion).toBe(0);
-        for (let at = Math.max(delay, 0); at < Math.max(delay, 0) + WORKING_LOOP_MS; at += 10)
-          expect(avatarHold(motion, at, delay), `${motion} at ${at} ms`).toBe(0);
-      }
+      for (const { motion } of moving)
+        // The laptop is set down and opened once, before a look can start.
+        if (!AVATAR_MOTIONS[motion].once)
+          expect(WORKING_LOOP_MS % AVATAR_MOTIONS[motion].duration, motion).toBe(0);
+      const body = moving.find(({ motion }) => motion === "typing")!;
+      for (let at = 0; at < WORKING_LOOP_MS; at += 10)
+        expect(avatarHold("typing", at, body.delay), `typing at ${at} ms`).toBe(0);
     },
   );
 });

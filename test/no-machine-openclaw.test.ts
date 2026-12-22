@@ -77,45 +77,6 @@ const ALLOWED: { file: string; pattern: string; reason: string }[] = [
     reason:
       "checks absence before launching the app, after refusing to run outside a disposable GitHub-hosted Mac",
   },
-  {
-    file: ".github/workflows/setup-install.yml",
-    pattern: "the default state folder",
-    reason: "only checks absence on a disposable GitHub-hosted Mac before the install test",
-  },
-  {
-    file: ".github/workflows/ci.yml",
-    pattern: "the global npm folder",
-    reason:
-      "a GitHub-hosted runner is thrown away after the job, so its global copy is the pinned one",
-  },
-  {
-    file: ".github/workflows/e2e-gateway.yml",
-    pattern: "the global npm folder",
-    reason:
-      "a GitHub-hosted runner is thrown away after the job, so its global copy is the pinned one",
-  },
-  {
-    file: ".github/workflows/ios.yml",
-    pattern: "the global npm folder",
-    reason:
-      "a GitHub-hosted runner is thrown away after the job, so its global copy is the pinned one",
-  },
-  {
-    file: ".github/workflows/e2e-gateway.yml",
-    pattern: "openclaw run in a shell",
-    reason:
-      "`openclaw --version` on a GitHub-hosted runner, whose only OpenClaw is the pinned one it installed",
-  },
-  {
-    file: "apps/desktop/test/fixtures/local-gateway.ts",
-    pattern: "a system install of openclaw",
-    reason: "it names the Homebrew copy only to refuse it as OPENCLAW_BIN",
-  },
-  {
-    file: "apps/desktop/test/setup-stand-in.test.ts",
-    pattern: "a system install of openclaw",
-    reason: "a path a stand-in reports; nothing runs or reads it",
-  },
 ];
 
 /** Where code runs on a developer's machine or in CI. The app's own code is not scanned: it looks
@@ -133,7 +94,6 @@ const SCANNED = [
   "e2e-updates",
   "visual",
   "test",
-  "plugins",
   "scripts",
   ".github/workflows",
 ];
@@ -262,7 +222,6 @@ describe("no test or tool reaches a machine-wide OpenClaw (#597)", () => {
       "npm install --global openclaw@2026.10.6",
       'echo "the openclaw program"',
       '"$OPENCLAW_BIN" status',
-      "pnpm dev-gateway start --instance alpha",
     ])
       for (const file of ["a.ts", "run.sh", "ci.yml"]) expect(flags(safe, file), safe).toEqual([]);
   });

@@ -1,0 +1,22 @@
+- region "Studio":
+  - status: Current theme
+  - strong: Clawtrate
+  - button "Play animation"
+  - heading "Studio" [level=4]
+  - group "Theme action":
+    - button "Refine"
+    - button "New" [pressed]
+  - textbox "Describe a theme":
+    - /placeholder: Describe a color palette…
+  - button "Attach image": Add reference
+  - 'button "Choose theme model: Claude Code, Sonnet"': Claude Code Sonnet
+  - text: Quality Low
+  - button "Faster, set quality to Low": Faster
+  - slider "Quality": "0"
+  - button "More detail, set quality to Max": More detail
+  - tooltip "Make a quick first pass."
+  - button "Surprise me"
+  - button "Apply and save theme" [disabled]
+  - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.
+  - switch "Extended theme"
+  - text: Colors only

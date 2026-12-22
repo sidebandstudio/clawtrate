@@ -6,82 +6,70 @@
     - radio "System"
     - radio "Light"
     - radio "Dark" [checked]
+  - text: Drop a picture for a local wallpaper.
+  - button "Attach image"
+  - switch "Extended theme"
   - heading "Themes" [level=4]
+  - button "Import theme"
   - button "Add theme"
   - list "Themes":
     - listitem:
-      - button "Clawtrate" [pressed]
-      - button "Clawtrate, light"
-      - button "Clawtrate, dark" [pressed]
+      - button "Use Clawtrate" [pressed]: Clawtrate
       - button "Options for Clawtrate"
     - listitem:
-      - button "Iris"
-      - button "Iris, light"
-      - button "Iris, dark"
+      - button "Use Sundown": Sundown
+      - button "Options for Sundown"
+    - listitem:
+      - button "Use Iris": Iris
       - button "Options for Iris"
     - listitem:
-      - button "Ocean"
-      - button "Ocean, light"
-      - button "Ocean, dark"
+      - button "Use Ocean": Ocean
       - button "Options for Ocean"
     - listitem:
-      - button "Grove"
-      - button "Grove, light"
-      - button "Grove, dark"
+      - button "Use Grove": Grove
       - button "Options for Grove"
     - listitem:
-      - button "Ember"
-      - button "Ember, light"
-      - button "Ember, dark"
+      - button "Use Ember": Ember
       - button "Options for Ember"
     - listitem:
-      - button "Blossom"
-      - button "Blossom, light"
-      - button "Blossom, dark"
+      - button "Use Downtown": Downtown
+      - button "Options for Downtown"
+    - listitem:
+      - button "Use Blossom": Blossom
       - button "Options for Blossom"
     - listitem:
-      - button "Moonrise"
-      - button "Moonrise, light"
-      - button "Moonrise, dark"
+      - button "Use Moonrise": Moonrise
       - button "Options for Moonrise"
     - listitem:
-      - button "Lagoon"
-      - button "Lagoon, light"
-      - button "Lagoon, dark"
+      - button "Use Lagoon": Lagoon
       - button "Options for Lagoon"
     - listitem:
-      - button "Solstice"
-      - button "Solstice, light"
-      - button "Solstice, dark"
+      - button "Use Solstice": Solstice
       - button "Options for Solstice"
     - listitem:
-      - button "Graphite"
-      - button "Graphite, light"
-      - button "Graphite, dark"
+      - button "Use Graphite": Graphite
       - button "Options for Graphite"
     - listitem:
-      - button "Orchid"
-      - button "Orchid, light"
-      - button "Orchid, dark"
+      - button "Use Orchid": Orchid
       - button "Options for Orchid"
     - listitem:
-      - button "Afterglow"
-      - button "Afterglow, light"
-      - button "Afterglow, dark"
+      - button "Use Afterglow": Afterglow
       - button "Options for Afterglow"
-  - text: Your messages
+  - heading "Your messages" [level=4]
   - radiogroup "Your messages":
     - radio "Accent" [checked]
     - radio "Neutral"
-  - dialog "Add theme":
-    - heading "Add theme" [level=2]
+  - heading "Sidebar pictures" [level=4]
+  - radiogroup "Sidebar pictures":
+    - radio "Small"
+    - radio "Medium" [checked]
+    - radio "Large"
+  - dialog "Import theme":
+    - heading "Import theme" [level=2]
     - button "Close"
-    - group "Add theme using":
-      - button "Custom colors"
-      - button "Import JSON" [pressed]
-    - paragraph: Import a Clawtrate theme. Only its colors and name are used.
-    - text: Choose a JSON file
-    - button "Choose a JSON file"
+    - paragraph: Exported Studio themes include their wallpaper. Other compatible themes import their name and colors. A VS Code color theme, or its light and dark files together, opens in the theme editor first.
+    - text: Choose or drop a theme file
+    - button "Choose or drop a theme file"
     - textbox "Theme JSON":
       - /placeholder: Or paste your theme JSON here
       - text: "{\"version\":1,\"name\":\"Harbour\",\"appearance\":\"dark\",\"colors\":{\"background\":\"#0e1a26\",\"accent\":\"url(https://example.com/x.png)\"}}"

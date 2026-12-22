@@ -56,3 +56,31 @@ it("F-023: a followed task counts only new replies or a wait while hidden, and n
   expect(badgeCount({ otto: [reply] }, {}, reply.key)).toBe(0);
   expect(badgeCount({ otto: [waiting] }, {}, waiting.key)).toBe(0);
 });
+
+it("#3535: a hidden call leaves replies off the badge, but failures, waits and other tasks still count", () => {
+  const atHide = task(100, false);
+  const reply = task(150, true);
+  const other = { ...task(160), key: "agent:otto:disk-space" };
+  const tasks = { otto: [reply, other] };
+  expect(badgeCount(tasks, {}, null, atHide)).toBe(2);
+  expect(badgeCount(tasks, {}, null, atHide, reply.key)).toBe(1);
+  const failed: Task = { ...reply, status: "failed" };
+  expect(badgeCount({ otto: [failed] }, {}, null, atHide, reply.key)).toBe(1);
+  const waiting: Task = { ...reply, status: "waiting", waitingFor: "approval" };
+  expect(badgeCount({ otto: [waiting] }, {}, null, atHide, reply.key)).toBe(1);
+});
+
+it("#3535: my spoken message stays off the hidden badge while queued or running, but a failure of that same turn counts", () => {
+  const hidden = task(100, false);
+  for (const status of ["queued", "running"] as const) {
+    const current = { ...task(150), status };
+    const tasks = { otto: [current] };
+    expect(badgeCount(tasks, {}, null, hidden, current.key)).toBe(0);
+    expect(badgeCount(tasks, {}, null, hidden)).toBe(1);
+    const heard = { ...current, onCall: true };
+    expect(badgeCount(tasks, {}, null, heard)).toBe(0);
+    const failure: Task = { ...current, status: "failed" };
+    for (const calling of [current.key, null])
+      expect(badgeCount({ otto: [failure] }, {}, null, heard, calling)).toBe(1);
+  }
+});

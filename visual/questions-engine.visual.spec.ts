@@ -10,7 +10,7 @@ import type { ClawtrateState, Transcript } from "../packages/core/src/index.ts";
 import type { StoredEvent, Task } from "../packages/engine/src/wire/frames.ts";
 import { applyEvents, fromSnapshot } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
-import { contextFor, expect, NOW, openFixture, settle, SIZES } from "./fixture.ts";
+import { contextFor, enableExtended, expect, NOW, openFixture, settle, SIZES } from "./fixture.ts";
 import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 
 const START = NOW.getTime() - 30 * 60_000;
@@ -55,21 +55,26 @@ const task: Task = {
 };
 
 let sequence = 0;
-const event = (kind: string, payload: Record<string, unknown>): StoredEvent => ({
+/** The minute from START an event came in: one each, but a steer's handover comes with it. */
+let minute = 0;
+const event = (kind: string, payload: Record<string, unknown>, at = ++minute): StoredEvent => ({
   sequence: ++sequence,
   eventId: `e${sequence}`,
   commandId: `c${sequence}`,
   taskId: TASK,
   kind,
-  occurredAt: START + sequence * 60_000,
+  occurredAt: START + at * 60_000,
   payload,
 });
 
 let ordinal = 0;
 const person = (messageId: string, text: string, more: Record<string, unknown> = {}) =>
   event("message.sent", { messageId, role: "person", text, ordinal: ++ordinal, ...more });
-const steer = (messageId: string, text: string) =>
-  person(messageId, text, { status: "steered", turnId: "u1" });
+/** A steer of the turn, given to the agent's program as it came (`message.handed`). */
+const steer = (messageId: string, text: string) => [
+  person(messageId, text, { status: "steered", turnId: "u1" }),
+  event("message.handed", { messageId }, minute),
+];
 const said = (messageId: string, text: string) =>
   event("bot.message", { messageId, turnId: "u1", text, status: "whole", ordinal: ++ordinal });
 const asked = (requestId: string, prompt: string, options: { id: string; label: string }[]) =>
@@ -97,6 +102,7 @@ type Scene = "asking" | "answered" | "path" | "messaged" | "queued" | "stopped";
 function folded(scene: Scene): Transcript {
   // The same times in every scene, whichever ran before it in this worker.
   sequence = 0;
+  minute = 0;
   ordinal = 0;
   const empty = fromSnapshot({
     t: "task.snapshot",
@@ -122,19 +128,20 @@ function folded(scene: Scene): Transcript {
             kind: "tool_call",
             status,
             title: "clawtrate: message_bot",
+            engineTool: "message_bot",
             startedTaskId: "p2",
             messagedBotId: "pip",
           }),
         )
       : []),
-    steer("s1", STEERS.logs),
+    ...steer("s1", STEERS.logs),
     asked("q1", FIRST, [
       { id: "cache", label: ANSWERS.first },
       { id: "images", label: "Old container images" },
     ]),
     ...answered("q1", { optionId: "cache" }, "a1", ANSWERS.first),
     said("b2", SAID.clearing),
-    steer("s2", STEERS.backups),
+    ...steer("s2", STEERS.backups),
     said("b3", SAID.backups),
     asked("q2", scene === "path" ? LONG : SECOND, []),
   ];
@@ -205,8 +212,9 @@ const IN_ORDER = [
   SAID.backups,
 ];
 
-/** Every bot message one way: its words on the conversation's background, with no bubble. */
-async function botMessagesPlain(page: Page) {
+/** Every bot message has the same surface, including the words on either side of a question. */
+async function botMessages(page: Page, extended = true) {
+  if (extended) await expect(page.locator(".chat-landscape canvas")).toBeVisible();
   const looks = await transcript(page)
     .locator('.msg[data-role="assistant"] .bubble')
     .evaluateAll((nodes) =>
@@ -216,7 +224,15 @@ async function botMessagesPlain(page: Page) {
       }),
     );
   expect(looks.length).toBeGreaterThanOrEqual(3);
-  expect(new Set(looks)).toEqual(new Set(["rgba(0, 0, 0, 0) 0px"]));
+  const glass = await page.evaluate(() => {
+    const probe = document.createElement("div");
+    probe.style.backgroundColor = "color-mix(in srgb, var(--bg-bubble) 94%, transparent)";
+    document.body.append(probe);
+    const fill = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return fill;
+  });
+  expect(new Set(looks)).toEqual(new Set([extended ? `${glass} 15px` : "rgba(0, 0, 0, 0) 0px"]));
 }
 
 const shoot = async (page: Page, name: string) => {
@@ -228,6 +244,7 @@ const shoot = async (page: Page, name: string) => {
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`A bot's questions on the engine at ${size.name}`, () => {
     test.use(contextFor(size));
+    test.beforeEach(async ({ page }) => enableExtended(page));
 
     test("F-112: asking: in time order, the answered question a line over the person's answer, the open one the card at the end", async ({
       page,
@@ -239,7 +256,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "pending",
       );
       await expect(transcript(page).locator(".msg-caption")).toHaveCount(0);
-      await botMessagesPlain(page);
+      await botMessages(page);
       await shoot(page, `engine-questions-asking-dark-${size.name}.png`);
     });
 
@@ -247,13 +264,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       test(`F-468: the composer with an open question, ${scene}`, async ({ page }) => {
         await onScene(page, scene, "dark");
         await expect(page.getByTestId("question-card")).toBeVisible();
-        if (scene === "queued") await expect(page.getByTestId("shelf-row")).toContainText("Queued");
+        if (scene === "queued")
+          await expect(page.getByTestId("shelf-row")).toContainText("Sends when it's done");
         else await page.getByTestId("composer-input").fill("Send the plan");
         const notice = page.getByTestId("needs-you").locator(".shelf-text");
         expect(await notice.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
         await shoot(page, `engine-question-${scene}-composer-dark-${size.name}.png`);
         if (scene === "asking") {
-          await page.getByRole("button", { name: "How to send: Hold" }).click();
+          await page.getByRole("button", { name: "How to send: Answer" }).click();
           await expect(page.getByRole("menu", { name: "How to send" })).toBeVisible();
           await shoot(page, `engine-question-menu-dark-${size.name}.png`);
         }
@@ -269,7 +287,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .toEqual([...IN_ORDER, `[quote] ${SECOND}`, ANSWERS.second, SAID.moved]);
       await expect(transcript(page).getByTestId("question-card")).toHaveCount(0);
       await expect(transcript(page).locator(".msg-caption")).toHaveCount(0);
-      await botMessagesPlain(page);
+      await botMessages(page);
       // One line, cut with an ellipsis where it doesn't fit; pressed, the whole question.
       const quote = transcript(page).getByTestId("question-quote").last();
       await expect(quote).toHaveAccessibleName(`Answer to: ${SECOND}`);
@@ -321,13 +339,25 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
 test.describe("A bot's questions on the engine at 1440, light", () => {
   test.use(contextFor(SIZES[0]!, "light"));
+  test.beforeEach(async ({ page }) => enableExtended(page));
 
   test("F-113: answered, in light: the same rows, each bot message one way", async ({ page }) => {
     await onScene(page, "answered", "light");
     await expect
       .poll(() => rows(page))
       .toEqual([...IN_ORDER, `[quote] ${SECOND}`, ANSWERS.second, SAID.moved]);
-    await botMessagesPlain(page);
+    await botMessages(page);
     await shoot(page, "engine-questions-answered-light-1440.png");
   });
+});
+
+test("Colors only keeps replies on the plain column on both sides of a question", async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem("clawtrate.extended", "off"));
+  await onScene(page, "answered", "dark");
+  await expect
+    .poll(() => rows(page))
+    .toEqual([...IN_ORDER, `[quote] ${SECOND}`, ANSWERS.second, SAID.moved]);
+  await botMessages(page, false);
 });

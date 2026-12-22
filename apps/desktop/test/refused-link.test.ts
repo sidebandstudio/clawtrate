@@ -1,7 +1,15 @@
 // A refusal for one task a command named, across Electron's IPC: main hands it over as a value
 // (`crossedRefusal`), as IPC keeps only an error's words, and the window's bridge throws it again
 // with that task. Any other error crosses as it is.
-import { crossedRefusal, newTaskMade, unansweredSend, type BridgeCommand } from "@clawtrate/core";
+import {
+  ACTIVE_RUN_MESSAGE,
+  ActiveRunError,
+  crossedRefusal,
+  newTaskMade,
+  refusedActiveRun,
+  unansweredSend,
+  type BridgeCommand,
+} from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import type { DesktopHostApi } from "../src/preload/index.ts";
 import { createDesktopBridge } from "../src/renderer/bridge-desktop.ts";
@@ -10,7 +18,7 @@ import { createDesktopBridge } from "../src/renderer/bridge-desktop.ts";
 async function windowBridge(failures: Error[]) {
   const api = {
     hello: async () => ({
-      info: { kind: "desktop", version: "test", devGateway: null },
+      info: { kind: "desktop", version: "test" },
       state: {},
     }),
     onState: () => () => {},
@@ -77,6 +85,22 @@ describe("a refused command, through the desktop's IPC", () => {
     expect(unansweredSend(notKnown)).toBe(true);
     expect(newTaskMade(notKnown)).toBe(false);
     await expect(bridge.invoke(create)).rejects.toBe(alone);
+  });
+
+  it("F-770: reaches the window marked when it is an archive refused for a working task, never by its words", async () => {
+    const bridge = await windowBridge([new ActiveRunError(), new Error(ACTIVE_RUN_MESSAGE)]);
+    const archive: BridgeCommand = {
+      type: "archiveTask",
+      key: "t1",
+      stop: false,
+      stamp: { gatewayId: "engine-1", target: 1 },
+    };
+    const working = await bridge.invoke(archive).catch((error: unknown) => error);
+    expect(refusedActiveRun(working)).toBe(true);
+    expect((working as Error).message).toBe(ACTIVE_RUN_MESSAGE);
+    expect({ ...(working as object) }).toEqual({ kind: "active-run" });
+    const words = await bridge.invoke(archive).catch((error: unknown) => error);
+    expect(refusedActiveRun(words)).toBe(false);
   });
 
   it("lets every other error cross as it is", async () => {

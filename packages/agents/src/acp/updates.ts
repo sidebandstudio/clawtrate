@@ -10,6 +10,7 @@ import type {
   WorkItemStatus,
 } from "../adapter.ts";
 import { cleanText } from "../text.ts";
+import { usageCount } from "../usage.ts";
 import { isRecord, text } from "./protocol.ts";
 
 /** The longest title a work item shows. */
@@ -34,13 +35,25 @@ const status = (value: unknown): WorkItemStatus | undefined =>
         ? "running"
         : undefined;
 
+const pathsOf = (locations: unknown): string[] =>
+  Array.isArray(locations)
+    ? locations.flatMap((location) => text(isRecord(location) ? location.path : undefined) ?? [])
+    : [];
+
 function changes(kind: WorkItemKind, locations: unknown): ChangedFile[] | undefined {
-  if (kind !== "file_change" || !Array.isArray(locations)) return undefined;
-  const paths = locations.flatMap(
-    (location) => text(isRecord(location) ? location.path : undefined) ?? [],
-  );
+  if (kind !== "file_change") return undefined;
+  const paths = pathsOf(locations);
   return paths.length === 0 ? undefined : paths.map((path) => ({ path, kind: "changed" }));
 }
+
+/** A read's title: it is recorded as Claude Code records one, its file as its detail. */
+const READ_TITLE = "Read";
+
+/** A tool call's work item, by its turn and the agent's id for the call. */
+export const toolItemId = (turnId: string, callId: string): string => `${turnId}:tool:${callId}`;
+
+/** A question consumes text as it arrives, without building a transcript of the turn. */
+export type QuestionChunk = (kind: "message" | "thinking", text: string) => void;
 
 /** One turn's view of the agent's updates. */
 export class TurnUpdates {
@@ -50,8 +63,13 @@ export class TurnUpdates {
   #thought: WorkItemEvent | null = null;
   #thoughts = 0;
   readonly #tools = new Map<string, WorkItemEvent>();
+  /** The calls the agent itself reported as reads. */
+  readonly #reads = new Set<string>();
 
-  constructor(turnId: string) {
+  readonly #question: QuestionChunk | undefined;
+
+  constructor(turnId: string, question?: QuestionChunk) {
+    this.#question = question;
     this.#turnId = turnId;
   }
 
@@ -65,6 +83,10 @@ export class TurnUpdates {
             ? text(update.content.text)
             : undefined;
         if (piece === undefined || piece === "") return [];
+        if (this.#question) {
+          this.#question("message", piece);
+          return [];
+        }
         const events = this.#closeThought();
         const id = this.#message?.id ?? `${this.#turnId}:message:${++this.#messages}`;
         const so = this.#message?.text ?? "";
@@ -83,6 +105,10 @@ export class TurnUpdates {
             ? text(update.content.text)
             : undefined;
         if (piece === undefined || piece === "") return [];
+        if (this.#question) {
+          this.#question("thinking", piece);
+          return [];
+        }
         const events = this.#closeMessage();
         const id = this.#thought?.id ?? `${this.#turnId}:thinking:${++this.#thoughts}`;
         const detail = (this.#thought?.detail ?? "") + piece;
@@ -97,6 +123,14 @@ export class TurnUpdates {
         };
         return [...events, this.#thought];
       }
+      case "usage_update": {
+        // Its cost is the conversation's so far. What it says of tokens is how full the
+        // conversation is, which counts nothing used.
+        const cost = isRecord(update.cost) ? update.cost : {};
+        const count = usageCount({ cost: { amount: cost.amount, unit: cost.currency } });
+        if (count === undefined) return [];
+        return [{ type: "usage", turnId: this.#turnId, of: "conversation", count }];
+      }
       case "tool_call":
       case "tool_call_update": {
         const callId = text(update.toolCallId);
@@ -105,16 +139,32 @@ export class TurnUpdates {
         // An update of a call never announced still shows, under what it says of itself.
         const known = this.#tools.get(callId);
         const kind = known?.kind ?? KINDS[text(update.kind) ?? ""] ?? "tool_call";
-        const title =
-          cleanText(text(update.title) ?? "", WORK_TITLE_MAX_CHARS) || known?.title || "Tool call";
+        // A call is a read only when the agent reported it as one. A later report that leaves
+        // the kind out keeps what the call was.
+        const reported = text(update.kind);
+        const read =
+          kind === "tool_call" &&
+          (reported === undefined ? this.#reads.has(callId) : reported === "read");
+        if (read) this.#reads.add(callId);
+        else this.#reads.delete(callId);
+        const title = read
+          ? READ_TITLE
+          : cleanText(text(update.title) ?? "", WORK_TITLE_MAX_CHARS) ||
+            known?.title ||
+            "Tool call";
+        const named = pathsOf(update.locations);
+        const reads = !read ? undefined : named.length > 0 ? named : known?.reads;
+        const path = read ? (named[0] ?? known?.detail) : undefined;
         const fileChanges = changes(kind, update.locations) ?? known?.changes;
         const item: WorkItemEvent = {
           type: "work_item",
           turnId: this.#turnId,
-          id: `${this.#turnId}:tool:${callId}`,
+          id: toolItemId(this.#turnId, callId),
           kind,
           status: status(update.status) ?? known?.status ?? "running",
           title,
+          ...(path === undefined ? {} : { detail: path }),
+          ...(reads === undefined ? {} : { reads }),
           ...(update.rawInput !== undefined
             ? { input: update.rawInput }
             : known?.input !== undefined

@@ -1,12 +1,14 @@
 import type {
   ConnectionState,
   DesktopUpdates,
+  EngineUpdateState,
   DesktopUpdateSnapshot,
   DesktopUpdateReply,
   HostInfo,
   UpdateTrack,
 } from "@clawtrate/core";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { repairFor } from "@clawtrate/core";
 
 import { downloadBlocked, handoffLocked, restartCapability } from "./update-restart.ts";
 
@@ -215,6 +217,11 @@ export class UpdateReading {
       (reply) => this.accept(reply.snapshot),
       () => {},
     );
+  setIdleInstall = (on: boolean) =>
+    this.host.setIdleInstall(on).then(
+      (reply) => this.accept(reply.snapshot),
+      () => {},
+    );
 }
 
 // The three release numbers accepted by the desktop updater (main/update/version.ts).
@@ -253,14 +260,23 @@ export function useDesktopUpdateSnapshot(
   host: DesktopUpdates,
   connection: ConnectionState,
   info: HostInfo,
+  engineUpdate?: EngineUpdateState,
 ) {
   const store = useMemo(() => new UpdateReading(host), [host]);
   const reading = useSyncExternalStore(store.subscribe, store.get, store.get);
   useEffect(() => store.connect(), [store]);
   const engine = engineBehind(connection, reading.snapshot, info);
+  const phase = engineUpdate?.phase;
+  // A wait for the bots can still be ended or hurried from the panel.
+  const engineUpdating = phase === "updating" || phase === "restarting";
+  // A timeout can leave us disconnected, without a version to compare or a way back
+  // to the explanation in the panel unless the failure itself keeps the button up.
+  const engineFailed = repairFor(engineUpdate) === "failed";
   return {
     ...reading,
     ...(engine && { engine }),
+    ...(engineUpdating && { engineUpdating }),
+    ...(engineFailed && { engineFailed }),
     pending: reading.snapshot?.pendingTrack ?? reading.localChoice,
     retryRead: store.retryRead,
     check: store.check,
@@ -268,5 +284,6 @@ export function useDesktopUpdateSnapshot(
     restart: store.restart,
     chooseTrack: store.chooseTrack,
     setBackgroundDownload: store.setBackgroundDownload,
+    setIdleInstall: store.setIdleInstall,
   };
 }

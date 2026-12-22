@@ -7,7 +7,7 @@
 // `artifact-diagram` with its deploy report's read answered by a report of this spec's own, so the
 // diagrams go through the real reader and worker; the diagrams are made up.
 import { test, type Locator, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, pressFileRow, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -130,8 +130,7 @@ async function open(page: Page) {
     },
     { name: REPORT, text: JOBS },
   );
-  await opener.scrollIntoViewIfNeeded();
-  await opener.click();
+  await pressFileRow(page, opener);
   await expect(reader(page)).toHaveAttribute("data-body", "markdown");
   // Each of the six is drawn or refused, in the report's order.
   const blocks = reader(page).locator(".md").locator(".md-diagram, .md-diagram-refused");

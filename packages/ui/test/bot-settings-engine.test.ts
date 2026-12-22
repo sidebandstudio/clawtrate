@@ -1,6 +1,6 @@
-// A bot's Settings tab on the engine: where the bot runs and its usage, both the gateway's, are
-// gone; with no account binding nothing waits for one, and once the engine's client fills one the
-// Account, model and "What it's for" rows show.
+// A bot's Settings on the engine: where the bot runs and its usage, both the gateway's, are gone;
+// with no account binding nothing waits for one, and once the engine's client fills one the
+// Account and model rows show. Its sections, in order, and each row in exactly one place (#3599).
 import {
   initialAccountsState,
   initialState,
@@ -18,8 +18,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { accountInSentence, accountName } from "../src/bots/words.ts";
+import {
+  accountInSentence,
+  accountName,
+  namedSubscription,
+  planInSentence,
+} from "../src/bots/words.ts";
 import { BotSettingsWithUsage } from "../src/usage/BotUsage.tsx";
+import { BOT_SETTINGS_SECTIONS } from "../src/bots/settings-sections.ts";
 
 // Drawn once on the server: a store's snapshot is its current one.
 vi.mock("react", async (importOriginal) => {
@@ -91,8 +97,8 @@ const connectionOf = (engine: boolean): ConnectionState => ({
   gatewayId: "gw",
   target: 1,
   connectedAt: 9,
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
   ...(engine ? { engine: true as const, computer: "this Mac" } : {}),
 });
 
@@ -100,9 +106,18 @@ function draw(
   engine: boolean,
   accountsStatus: "ready" | "error" = "ready",
   more: Partial<AccountsState> = {},
-  { bot = BOT, admin = true }: { bot?: Bot; admin?: boolean } = {},
+  {
+    bot = BOT,
+    admin = true,
+    host = false,
+  }: {
+    bot?: Bot;
+    admin?: boolean;
+    /** The desktop's: notifications, Routines, and copy and delete. */
+    host?: boolean;
+  } = {},
 ): string {
-  const connection = { ...connectionOf(engine), canAdmin: admin };
+  const connection = { ...connectionOf(engine), canManage: admin };
   const accounts = { ...initialAccountsState, status: accountsStatus, ...more };
   const state: ClawtrateState = { ...initialState, connection, accounts, bots: [bot] };
   const bridge = {
@@ -111,6 +126,7 @@ function draw(
     subscribe: () => () => {},
     send: () => new Promise(() => {}),
     invoke: () => new Promise(() => {}),
+    ...(host && { notifications: { subscribe: () => () => {}, get: () => new Promise(() => {}) } }),
   } as unknown as ClawtrateBridge;
   return renderToStaticMarkup(
     createElement(BridgeProvider, {
@@ -122,10 +138,10 @@ function draw(
         tasks: [],
         transcripts: {},
         connection,
-        info,
         visible: true,
         announce: () => {},
         task: null,
+        ...(host && { onRoutines: () => {}, onDeleteBot: () => {}, onExportBot: () => {} }),
       }),
     }),
   ).replaceAll("&#x27;", "'");
@@ -145,7 +161,7 @@ describe("a bot's Settings on the engine", () => {
       expect(html).not.toContain('data-testid="usage-row"');
       expect(html).not.toContain('data-bs="runs-on"');
       expect(html).not.toContain("gateway");
-      // What stays: the bot's instructions and its memory.
+      // What stays: its instructions and its memory.
       expect(html).toContain('data-bs="instructions"');
       expect(html).toContain('data-bs="memory"');
       // Nothing of the bot's account or model while there is no binding to draw them from.
@@ -165,17 +181,17 @@ describe("a bot's Settings on the engine", () => {
     const html = draw(true, "ready", folded);
     expect(html).not.toContain('aria-label="Account:');
     expect(html).toContain('data-bs="subscription"');
-    expect(html).toContain('aria-label="Runs on, Codex\u00a0·\u00a0Default. Open."');
+    expect(html).toContain('aria-label="Runs on, Your ChatGPT plan. Open."');
     expect(html).not.toContain("codex:codex");
     expect(html).not.toContain('data-testid="account-word"');
     expect(html).toContain('data-testid="bot-job"');
-    expect(html).toContain("Codex's default");
+    expect(html).toContain("Codex picks");
     expect(html).not.toContain("as the gateway lists them");
-    // The agent's own as Default while it reports no plan, with no line while no limit is read; no fast
+    // The agent's only one by its plan's name, with no line while no limit is read; no fast
     // mode, which an agent that lists no models can't run. Its agent's logo is
     // logos-in-rows.test.ts's.
     expect(html.replace(/<span class="agent-tile[^"]*"[^>]*>.*?<\/span>/, "")).toContain(
-      '<span class="b-open-body b-runs-on"><span class="b-row-main"><span>Runs on</span></span><span class="b-open-value"><span>Codex\u00a0·\u00a0Default</span></span></span>',
+      '<span class="b-open-body b-runs-on"><span class="b-row-main"><span>Runs on</span></span><span class="b-open-value"><span>Your ChatGPT plan</span></span></span>',
     );
     expect(html).not.toContain("Through Codex on this Mac.");
     expect(html).not.toContain("Fast mode");
@@ -183,7 +199,7 @@ describe("a bot's Settings on the engine", () => {
     expect(html).not.toContain('data-bs="runs-on"');
   });
 
-  it("offers the effort and fast mode of the model an agent lists as its default", () => {
+  it("#3775: names the agent's own model Codex picks and its effort How hard it thinks, with the levels and fast mode of the model it picks", () => {
     const listed = {
       ...SHELL,
       agents: [
@@ -211,9 +227,9 @@ describe("a bot's Settings on the engine", () => {
       9,
     ).accounts;
     const html = draw(true, "ready", folded);
-    expect(html).toContain("Codex's default");
+    expect(html).toContain("Codex picks");
     // The default's own effort, offered: the levels its model reports.
-    expect(html).toMatch(/aria-label="Effort: High" data-testid="effort-select"/);
+    expect(html).toMatch(/aria-label="How hard it thinks: High" data-testid="effort-select"/);
     expect(html).toContain('data-testid="bot-fast-mode-switch"');
     expect(html).toContain("Quicker and costs more:");
     expect(html).not.toContain("gateway");
@@ -274,23 +290,23 @@ describe("Model and permissions", () => {
 
   it("F-042: the Model heading names the picker once and the picker keeps its accessible name", () => {
     const html = draw(true, "ready", bound());
-    expect(html).toContain('aria-label="Model: Codex\'s default"');
+    expect(html).toContain('aria-label="Model: Codex picks"');
     expect(html).toContain('<h3 class="b-tabgroup">Model</h3>');
     expect(html).not.toContain("<small>Model</small>");
   });
 
-  it("F-042: Permissions follows Model and contains Ask before changes, then More starts with Memory", () => {
+  it("F-042: Permissions holds Ask before changes and comes before Model, which holds the model menu", () => {
     const html = draw(true, "ready", bound());
     const groups = html.split('<h3 class="b-tabgroup">');
     expect(groups.slice(1).map((group) => group.split("</h3>")[0])).toEqual([
-      "About",
-      "Model",
+      "Instructions",
       "Permissions",
+      "Model",
       "More",
+      "Skills",
     ]);
-    expect(groups[2]).toContain('data-testid="model-select"');
-    expect(groups[3]).toContain('data-testid="bot-ask-first"');
-    expect(groups[4]).toContain('data-bs="memory"');
+    expect(groups[2]).toContain('data-testid="bot-ask-first"');
+    expect(groups[3]).toContain('data-testid="model-select"');
   });
 
   it("is a switch on the engine, on exactly while the bot's record says it asks", () => {
@@ -332,5 +348,82 @@ describe("an account inside a sentence", () => {
     expect(accountInSentence(work, folded)).toBe("Work");
     const gateway = { ...initialAccountsState, accounts: [GATEWAY_CODEX], labels: true };
     expect(accountInSentence(GATEWAY_CODEX, gateway)).toBe(accountName(GATEWAY_CODEX, gateway));
+  });
+
+  it("#4119: a named subscription's plan starts lower-case there too, and its own name and another agent's never do", () => {
+    const both = (agent: string, name: string) =>
+      [namedSubscription(agent, name), planInSentence(agent, name)].map((each) =>
+        each.replaceAll("\u00a0", " "),
+      );
+    expect(both("codex", "Side")).toEqual(["Your ChatGPT plan · Side", "your ChatGPT plan · Side"]);
+    expect(both("claude", "Your Team")).toEqual([
+      "Your Claude plan · Your Team",
+      "your Claude plan · Your Team",
+    ]);
+    expect(both("opencode", "Side")).toEqual(["OpenCode · Side", "OpenCode · Side"]);
+  });
+});
+
+describe("#3599: one settings screen per bot", () => {
+  const bound = () =>
+    foldAccounts(
+      { ...initialState, connection: connectionOf(true) },
+      SHELL,
+      { gatewayId: "gw", target: 1, connectedAt: 9 },
+      9,
+    ).accounts;
+  const BOUND_BOT: Bot = { ...BOT, permissions: "ask", usesProfile: true, canUseMac: false };
+  const sections = (html: string) =>
+    [...html.matchAll(/<section class="b-section" aria-label="([^"]+)">/g)].map((each) => each[1]);
+  const count = (html: string, marker: string) => html.split(marker).length - 1;
+
+  it("#3599: the sections run Instructions, Memory, Permissions, Model, Notifications, Routines, then More", () => {
+    const html = draw(true, "ready", bound(), { bot: BOUND_BOT, host: true });
+    expect(sections(html)).toEqual([...BOT_SETTINGS_SECTIONS]);
+    const more = html.indexOf('<h3 class="b-tabgroup">More</h3>');
+    expect(more).toBeGreaterThan(html.indexOf('aria-label="Routines"'));
+    // The page opens on Instructions: what the bot is for, How it works and Personality.
+    const first = html.split('<section class="b-section"')[1]!;
+    for (const marker of [
+      'data-testid="bot-job"',
+      'data-bs="instructions"',
+      'data-bs="personality"',
+    ])
+      expect(first).toContain(marker);
+  });
+
+  it("#3599: every row of the bot's settings is drawn exactly once, in its section", () => {
+    const html = draw(true, "ready", bound(), { bot: BOUND_BOT, host: true });
+    const part = (name: string) =>
+      html.split(`aria-label="${name}">`)[1]!.split('<section class="b-section"')[0]!;
+    const rows: [string, string][] = [
+      ["Instructions", 'data-testid="bot-job"'],
+      ["Instructions", 'data-bs="instructions"'],
+      ["Instructions", 'data-bs="personality"'],
+      ["Memory", 'data-bs="memory"'],
+      ["Memory", 'data-testid="bot-uses-profile"'],
+      ["Permissions", 'data-testid="bot-ask-first"'],
+      ["Permissions", 'data-bs="rules"'],
+      ["Model", 'data-bs="account"'],
+      ["Model", 'data-testid="model-select"'],
+      ["Routines", 'data-bs="routines"'],
+    ];
+    for (const [section, marker] of rows) {
+      expect(count(html, marker), marker).toBe(1);
+      expect(part(section), marker).toContain(marker);
+    }
+    // After the sections: who may message the bot, then copy and delete.
+    const more = html.split('<h3 class="b-tabgroup">More</h3>')[1]!;
+    for (const marker of ['data-testid="bot-messages"', '<h3 class="b-tabgroup">Manage</h3>']) {
+      expect(count(html, marker), marker).toBe(1);
+      expect(more, marker).toContain(marker);
+    }
+  });
+
+  it("#3599: with no binding yet, the sections that need none are drawn in the same order", () => {
+    const html = draw(true, "ready", {}, { bot: BOUND_BOT, host: true });
+    expect(sections(html)).toEqual(["Instructions", "Memory", "Notifications", "Routines"]);
+    for (const marker of ['data-bs="instructions"', 'data-bs="memory"', 'data-bs="routines"'])
+      expect(count(html, marker), marker).toBe(1);
   });
 });

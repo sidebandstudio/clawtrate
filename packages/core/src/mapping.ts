@@ -4,6 +4,8 @@
 
 import { cutText, jsonTextLength } from "./bounds.ts";
 import { channelChatTitle, externalChannelOf, isMainSession } from "./channels.ts";
+import { sessionRowKey, str } from "./session-row.ts";
+export { sessionRowKey } from "./session-row.ts";
 import { isOtherToolSession } from "./origins.ts";
 import { titleWithoutMarker } from "./send-marker.ts";
 import { isSessionNoticeText, SESSION_NOTICE_SOURCE } from "./session-notices.ts";
@@ -24,7 +26,6 @@ import {
   type UpdateNoticeScope,
 } from "./update-notice.ts";
 import type {
-  Bot,
   QuietTail,
   Task,
   TaskContext,
@@ -47,10 +48,6 @@ export function asRecord(value: unknown): RawRecord | null {
     : null;
 }
 
-function str(value: unknown): string | null {
-  return typeof value === "string" && value.trim() !== "" ? value : null;
-}
-
 function num(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
@@ -68,37 +65,6 @@ export function safeAvatarUrl(value: unknown): string | null {
   return null;
 }
 
-/** `agents.list` result to bots, default bot first, system agents hidden. */
-export function mapAgents(result: unknown): Bot[] {
-  const record = asRecord(result);
-  if (!record) return [];
-  const defaultId = str(record.defaultId);
-  // With no owner the gateway still names a `defaultId`: only its first bot (F-562).
-  const ownerless = record.selectionRequired === true;
-  const bots: Bot[] = [];
-  for (const entry of arr(record.agents)) {
-    const agent = asRecord(entry);
-    const id = str(agent?.id);
-    if (!agent || !id || agent.kind === "system") continue;
-    const identity = asRecord(agent.identity) ?? {};
-    const model = asRecord(agent.model);
-    bots.push({
-      id,
-      name: str(identity.name) ?? str(agent.name) ?? id,
-      emoji: str(identity.emoji),
-      avatarUrl: safeAvatarUrl(identity.avatarUrl),
-      theme: str(identity.theme),
-      model: str(model?.primary) ?? (typeof agent.model === "string" ? agent.model : null),
-      isDefault: id === defaultId,
-      ...(ownerless && id === defaultId ? { ownerless: true } : {}),
-      ...(Number.isSafeInteger(agent.createdAt) && (agent.createdAt as number) >= 0
-        ? { createdAt: agent.createdAt as number }
-        : {}),
-    });
-  }
-  return bots.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
-}
-
 /**
  * The run id the gateway gives a bot's turn that reports on a task it started, or on a follow-up
  * it sent there: `announce:v1:<task key>:<that task's run id>` (OpenClaw 2026.10.6).
@@ -109,50 +75,6 @@ export const REPORT_RUN_PREFIX = "announce:v1:";
 export function botIdFromSessionKey(key: string): string | null {
   const match = /^agent:([^:]+):/.exec(key);
   return match ? match[1]! : null;
-}
-
-export function sessionRowKey(row: RawRecord): string | null {
-  return str(row.key) ?? str(row.sessionKey);
-}
-
-/** Merge a delta into a cached row: present fields replace, `null` clears, omitted fields stay. */
-export function mergeSessionRow(base: RawRecord | undefined, patch: RawRecord): RawRecord {
-  const merged = { ...base, ...patch };
-  // A row that reports whether a run is active reports the task's run state whole: a status or
-  // a last run error it leaves out is unset, not unchanged. The `session` row of a
-  // `sessions.changed` (OpenClaw 2026.10.6 and 2026.11.10) leaves `lastRunError` out once a later
-  // run succeeded, and `status` out after a message the gateway failed before running it (#664).
-  // So is the mark on a failure not to show (`suppressErrorNotice`, 2026.11.10; #680).
-  if ("hasActiveRun" in patch) {
-    for (const field of RUN_STATE_FIELDS) if (!(field in patch)) delete merged[field];
-  }
-  return merged;
-}
-
-/** The fields of a session row that say how its latest run went. */
-const RUN_STATE_FIELDS = ["status", "lastRunError", "suppressErrorNotice"] as const;
-
-/**
- * The row carried by a `sessions.changed` event. Newer gateways nest the full
- * row under `session`; the flat payload carries the same fields for older readers.
- */
-export function sessionChangeRow(payload: unknown): RawRecord | null {
-  const record = asRecord(payload);
-  if (!record) return null;
-  const nested = asRecord(record.session);
-  const row = nested ? { ...nested } : { ...record };
-  delete row.session;
-  // Normalize to `key`, the field `sessions.list` rows use.
-  const key = str(row.key) ?? str(row.sessionKey) ?? str(record.sessionKey) ?? str(record.key);
-  if (key) row.key = key;
-  if (!str(row.agentId) && str(record.agentId)) row.agentId = record.agentId;
-  return row;
-}
-
-export function isSessionRemoval(payload: unknown): boolean {
-  const record = asRecord(payload);
-  const reason = str(record?.reason);
-  return reason === "delete" || reason === "deleted" || record?.deleted === true;
 }
 
 /**
@@ -316,11 +238,6 @@ export function isTaskSession(row: RawRecord): boolean {
   return true;
 }
 
-/** Whether a key alone rules a session out, before any row data is known. */
-export function isExcludedSessionKey(key: string): boolean {
-  return !isTaskSession({ key });
-}
-
 /**
  * The name a small model wrote for a task Clawtrate made (`autoLabel`, `task-names.ts`, #750): after
  * a name the person or the bot gave (`label`), before the gateway's own title. Only on the keys the
@@ -396,18 +313,6 @@ function startedByOf(row: RawRecord): { startedBy: TaskStarter } | Record<string
 }
 
 /**
- * When a bot started the task in `chat.history`'s `sessionInfo`, the time the gateway created it
- * (`createdAt`), so `mapHistory` can find the brief; null for any other task, and when the
- * history read does not reach the task's first row (`hasMore`).
- */
-export function startedTaskSince(history: unknown): number | null {
-  const record = asRecord(history);
-  const info = asRecord(record?.sessionInfo);
-  if (!info || info.createdVia !== "spawn" || record?.hasMore === true) return null;
-  return num(info.createdAt);
-}
-
-/**
  * Context use from a session row: `totalTokens` (the latest run's context, as
  * the gateway counts it) out of `contextTokens` (the model's context window).
  */
@@ -416,51 +321,6 @@ function contextOf(row: RawRecord): { context: TaskContext } | Record<string, ne
   const window = num(row.contextTokens);
   if (used === null || window === null || window <= 0) return {};
   return { context: { used, window, fresh: row.totalTokensFresh !== false } };
-}
-
-/** Rows from a `sessions.list` result, keyed by session key. */
-export function sessionRowsFromList(result: unknown): RawRecord[] {
-  const record = asRecord(result);
-  return arr(record?.sessions).flatMap((entry) => {
-    const row = asRecord(entry);
-    return row && sessionRowKey(row) ? [row] : [];
-  });
-}
-
-/**
- * Group tasks under their bot: pinned first, then newest first. Chats from an
- * external channel are left out unless `showChannelChats`, and sessions another
- * tool opened unless `showOtherToolSessions`, so nothing derived from the list
- * (a bot's preview, unread, recency, the badge) counts them. `firstMessageTitle` gives the
- * title the client made from a task's first message, when it knows it.
- */
-export function groupTasks(
-  rows: Iterable<RawRecord>,
-  options: {
-    showChannelChats?: boolean;
-    showOtherToolSessions?: boolean;
-    firstMessageTitle?: (key: string) => string | null;
-  } = {},
-): Record<string, Task[]> {
-  const grouped: Record<string, Task[]> = {};
-  for (const row of rows) {
-    const key = sessionRowKey(row);
-    const task = mapSessionRow(row, {
-      firstMessage: key ? (options.firstMessageTitle?.(key) ?? null) : null,
-    });
-    if (!task || (task.channel && options.showChannelChats !== true)) continue;
-    if (task.otherTool && options.showOtherToolSessions !== true) continue;
-    (grouped[task.botId] ??= []).push(task);
-  }
-  for (const tasks of Object.values(grouped)) {
-    tasks.sort(
-      (a, b) =>
-        Number(b.pinned === true) - Number(a.pinned === true) ||
-        (b.updatedAt ?? 0) - (a.updatedAt ?? 0) ||
-        a.key.localeCompare(b.key),
-    );
-  }
-  return grouped;
 }
 
 const MAX_TOOL_RESULT_CHARS = 8000;
@@ -593,7 +453,7 @@ const sentFacts = (info: RawRecord): RawRecord[] =>
 /**
  * The files a person's row carried: the gateway's `__openclaw.media` entries, in
  * their order, by name, type and size. The `media://inbound` reference an entry
- * names stays in the host (`sentSources`), never in the view.
+ * names stays in the host, never in the view.
  */
 function sentAttachments(info: RawRecord): SentAttachment[] {
   return sentFacts(info).flatMap((fact) => {
@@ -610,51 +470,6 @@ function sentAttachments(info: RawRecord): SentAttachment[] {
       },
     ];
   });
-}
-
-/** The longest reference kept, and the most kept for one task: as many as its history shows files. */
-export const MAX_INBOUND_REF_CHARS = 512;
-export const MAX_SENT_SOURCES = 40;
-
-/**
- * A person's attachment as their row names it (`__openclaw.media[].url`), exactly
- * `media://inbound/<id>`: one segment that isn't `.` or `..`, with no `/`, `\`, `?`, `#`, `%`,
- * space or control character, so nothing is decoded and nothing else is named. Null otherwise;
- * an entry's `path`, or any other address, is never one.
- */
-export function inboundRef(value: unknown): string | null {
-  if (typeof value !== "string" || value.length > MAX_INBOUND_REF_CHARS) return null;
-  // eslint-disable-next-line no-control-regex
-  const match = /^media:\/\/inbound\/([^/\\?#%\s\u0000-\u001f\u007f]+)$/.exec(value);
-  return match && match[1] !== "." && match[1] !== ".." ? value : null;
-}
-
-/**
- * Each file's reference on a person's own rows (`inboundRef`), by the key a row is asked for
- * under (its idempotency key, or else its id) and the file's place among the row's files:
- * `${rowKey}\u0000${index}`. Never a bot's or the gateway's row, and never an entry without a
- * reference in that exact form. The newest `MAX_SENT_SOURCES` are kept, as the state keeps the
- * newest files. The host keeps these (`readSentPicture`); the view never has them.
- */
-export function sentSources(messages: unknown): Map<string, string> {
-  const sources = new Map<string, string>();
-  const rows = new Set<string>();
-  for (const entry of [...arr(messages)].reverse()) {
-    const message = asRecord(entry);
-    if (message?.role !== "user" || gatewayTurn(message, false)) continue;
-    const info = meta(message);
-    const rowKey = str(info.idempotencyKey) ?? str(message.idempotencyKey) ?? str(info.id);
-    // The first row of a key, newest first, is the one its message shows.
-    if (!rowKey || rowKey.length > MAX_INBOUND_REF_CHARS || rows.has(rowKey)) continue;
-    rows.add(rowKey);
-    const facts = sentFacts(info);
-    for (let index = facts.length - 1; index >= 0; index -= 1) {
-      if (sources.size >= MAX_SENT_SOURCES) return sources;
-      const ref = inboundRef(facts[index]!.url);
-      if (ref) sources.set(`${rowKey}\u0000${index}`, ref);
-    }
-  }
-  return sources;
 }
 
 /**
@@ -951,7 +766,7 @@ export function mapHistory(
   messages: unknown,
   options: {
     /**
-     * In a task a bot started, when the gateway created it (`startedTaskSince`). The first row
+     * In a task a bot started, when the gateway created it. The first row
      * it stored from then on, of any role, is the bot's brief when it is a user row, a turn's own
      * input (`<run>:user`), stored within `BRIEF_WINDOW_MS` of then: the gateway writes the brief
      * as the task's first turn, and a forked task's copied rows keep the earlier times they were

@@ -5,11 +5,13 @@ import {
   tasksUnderBot,
   mapSessionRow,
   type Bot,
+  type BotHome,
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type SetStateAction } from "react";
 import { readIdSet, readPreference, writeIdSet, writePreference } from "./preferences.ts";
+import { rosterScope } from "./roster.ts";
 import { isUnread, markSeen, unreadSeenOf, type SeenMap } from "./unread.ts";
 
 export { unreadSeenOf };
@@ -29,11 +31,17 @@ export function linkTarget(
   return listed?.some((task) => task.key === key) ? null : mapSessionRow({ key, agentId: botId });
 }
 
-/** Rows shown under an unfolded bot before "Show all". */
-export const TASK_CAP = 6;
+/** Rows shown under an unfolded bot before "Show N more". */
+export const TASK_CAP = 4;
 
 export type RunState =
-  "waiting" | "failed" | "blocked" | "done-with-failures" | "working" | "stopped" | "queued";
+  | "waiting"
+  | "failed"
+  | "blocked"
+  | "done-with-failures"
+  | "working"
+  | "stopped"
+  | "queued";
 
 export type BotSummary = {
   /** The task with the latest activity, across all of the bot's tasks. */
@@ -161,11 +169,6 @@ export function botRowLabel(
   return botLabel(bot, tasksUnderBot(all).length, summary, extra);
 }
 
-/** Whether a bot has rows to unfold: a task listed under it, archived tasks, or routine runs. */
-export function canUnfold(tasks: readonly Task[], hasExtraRows = false): boolean {
-  return hasExtraRows || tasksUnderBot(tasks).length > 0;
-}
-
 /**
  * The conversation a bot shows: the one it last had open while its list still holds it (or the
  * linked task its list doesn't), else its main conversation. Opened as one session (a chosen
@@ -199,9 +202,6 @@ export function botOpening(
   return { key, otherBot: open.botId !== id };
 }
 
-/** Rows shown under an unfolded bot in one pane, so the rest of the list stays in view. */
-export const TASK_CAP_ONE_PANE = 3;
-
 function readJson<T extends object>(key: string): T {
   try {
     const parsed: unknown = JSON.parse(readPreference(key) ?? "{}");
@@ -211,14 +211,30 @@ function readJson<T extends object>(key: string): T {
   }
 }
 
-const SEEN_KEY = "seen";
+// A late reply updates only the selection it started on, even when two homes use the same keys.
+function useHomeValue<T>(home: string, initial: () => T) {
+  const [values, setValues] = useState(() => new Map([[home, initial()]]));
+  const value = values.has(home) ? values.get(home)! : initial();
+  if (!values.has(home)) setValues(new Map(values).set(home, value));
+  const set = useCallback(
+    (change: SetStateAction<T>) => {
+      setValues((all) => {
+        const before = all.get(home)!;
+        const next = typeof change === "function" ? (change as (before: T) => T)(before) : change;
+        return before === next ? all : new Map(all).set(home, next);
+      });
+    },
+    [home],
+  );
+  return [value, set] as const;
+}
 
-/**
- * Three things are tracked separately: the selected bot, the selected task (the
- * last one opened for each bot, else its main conversation), and which bots are
- * unfolded. A bot with a task listed under it unfolds while it is open, unless it
- * was folded by hand; a bot unfolded by hand stays unfolded until it is folded.
- */
+function readUnfolded(scope: string | null) {
+  const key = `unfolded:${scope}`;
+  // Older versions kept one set across computers. Each roster inherits only its own bots.
+  return readIdSet(readPreference(key) === null ? "unfolded" : key);
+}
+
 /**
  * A bot of one gateway: its id, and the host's target and the gateway it was seen on. The target
  * holds across reconnects to one gateway, while its name is still unknown; it rises only when the
@@ -238,14 +254,40 @@ export function useSelection(
   gatewayOwnsUnread = false,
   conversationVisible = true,
 ) {
-  const [botId, setBotId] = useState<string | null>(() => readPreference("bot"));
-  const [taskByBot, setTaskByBot] = useState<Record<string, string>>(() => readJson("tasks"));
-  const [seen, setSeen] = useState<SeenMap>(() => readJson(SEEN_KEY));
-  const [held, setHeld] = useState<Set<string>>(() => readIdSet("unfolded"));
-  const [openFolded, setOpenFolded] = useState(() => readPreference("folded") === "true");
+  const home = state.botHomeId ?? "";
+  const [openingHome, setOpeningHome] = useState<string | null>(null);
+  // Only the first desktop home inherits the selection saved before homes were named.
+  const suffix = useMemo(() => {
+    if (!home) return "";
+    const first = readPreference("firstHome");
+    if (!first) writePreference("firstHome", home);
+    return first && first !== home ? `:${home}` : "";
+  }, [home]);
+  const botKey = "bot" + suffix;
+  const tasksKey = "tasks" + suffix;
+  const seenKey = "seen" + suffix;
+  const foldedKey = "folded" + suffix;
+  const [botId, setBotId] = useHomeValue(home, () => readPreference(botKey));
+  const [taskByBot, setTaskByBot] = useHomeValue(home, () =>
+    readJson<Record<string, string>>(tasksKey),
+  );
+  const [seen, setSeen] = useHomeValue(home, () => readJson<SeenMap>(seenKey));
+  const scope = rosterScope({
+    gatewayId: state.discovery.botsRead?.gatewayId ?? state.connection.gatewayId,
+    gatewayUrl: state.connection.gatewayUrl,
+  });
+  const [folds, setFolds] = useState(() => new Map<string | null, Set<string>>());
+  const unfolded = useMemo(() => folds.get(scope) ?? readUnfolded(scope), [folds, scope]);
+  const [folded, setFolded] = useHomeValue(home, () => {
+    const saved = readPreference(foldedKey);
+    return saved === "true" ? botId : saved;
+  });
+  useEffect(() => {
+    if (scope !== null) writeIdSet(`unfolded:${scope}`, unfolded);
+  }, [scope, unfolded]);
+  useEffect(() => writePreference(foldedKey, folded), [foldedKey, folded]);
   const [showAll, setShowAll] = useState<Set<string>>(() => new Set());
-  /** Tasks marked unread while open: leaving them does not mark them read again. */
-  const [keptUnread, setKeptUnread] = useState<Set<string>>(() => new Set());
+  const [keptUnread, setKeptUnread] = useHomeValue(home, () => new Set<string>());
 
   const showGatewayBot = state.showGatewayBot === true;
   /** The bots the rule lists: the gateway's own bot only when shown or waiting (F-562). */
@@ -299,10 +341,23 @@ export function useSelection(
   // A saved bot out of view gives way, and the bot opened in its place becomes the saved one.
   if (chosen && bot && bot !== chosen) {
     setBotId(bot.id);
-    writePreference("bot", bot.id);
+    writePreference(botKey, bot.id);
   }
-  if ((bot?.id ?? null) !== onScreenHere)
+  if ((bot?.id ?? null) !== onScreenHere) {
     setOnScreen(bot ? { id: bot.id, gatewayId, target } : null);
+    if (bot && folded !== bot.id && folded !== null) setFolded(null);
+  }
+  // A list still loading can be empty even when the saved bots are all there.
+  if (
+    state.discovery.status === "ready" &&
+    (unfolded.size || folded) &&
+    (!state.botHomes || state.connection.status === "connected")
+  ) {
+    const known = new Set(state.bots.map((each) => each.id));
+    if (folded && !known.has(folded)) setFolded(null);
+    if ([...unfolded].some((id) => !known.has(id)))
+      setFolds(new Map(folds).set(scope, new Set([...unfolded].filter((id) => known.has(id)))));
+  }
   const keepIfLeftOut = useCallback(
     (id: string) => {
       const opened = state.bots.find((each) => each.id === id);
@@ -342,13 +397,16 @@ export function useSelection(
     () => (bot ? (state.tasksByBot[bot.id] ?? []) : []),
     [bot, state.tasksByBot],
   );
-  const [linked, setLinked] = useState<{ task: Task; gatewayId: string | null } | null>(null);
+  const [linked, setLinked] = useHomeValue<{ task: Task; gatewayId: string | null } | null>(
+    home,
+    () => null,
+  );
   /** The task last opened as one session, until another is opened. */
-  const [openedAs, setOpenedAs] = useState<{
+  const [openedAs, setOpenedAs] = useHomeValue<{
     botId: string;
     key: string;
     sessionId: string;
-  } | null>(null);
+  } | null>(home, () => null);
   const remembered = bot ? taskByBot[bot.id] : undefined;
   if (
     linked?.gatewayId === gatewayId &&
@@ -374,27 +432,30 @@ export function useSelection(
   // Leaving a task marks it read as of its latest activity, so its dot only
   // returns for activity that happens after this viewer saw it.
   const markRead = useCallback(() => {
-    if (!conversationVisible || !task || keptUnread.has(task.key)) return;
+    if (!conversationVisible || !task || openingHome === home || keptUnread.has(task.key)) return;
     setSeen((current) => {
       const next = markSeen(current, task);
-      if (next !== current) writePreference(SEEN_KEY, JSON.stringify(next));
+      if (next !== current) writePreference(seenKey, JSON.stringify(next));
       return next;
     });
-  }, [task, keptUnread, conversationVisible]);
+  }, [task, keptUnread, conversationVisible, setSeen, seenKey, openingHome, home]);
 
   /**
    * A read the gateway refused or that failed: this viewer forgets having read
    * the task, so the rail and the badge show what the gateway reports.
    */
-  const forgetReadHere = useCallback((key: string) => {
-    setSeen((current) => {
-      if (!(key in current)) return current;
-      const next = { ...current };
-      delete next[key];
-      writePreference(SEEN_KEY, JSON.stringify(next));
-      return next;
-    });
-  }, []);
+  const forgetReadHere = useCallback(
+    (key: string) => {
+      setSeen((current) => {
+        if (!(key in current)) return current;
+        const next = { ...current };
+        delete next[key];
+        writePreference(seenKey, JSON.stringify(next));
+        return next;
+      });
+    },
+    [setSeen, seenKey],
+  );
 
   /**
    * "Mark as unread": this viewer forgets having read the task, so the
@@ -405,37 +466,62 @@ export function useSelection(
       forgetReadHere(key);
       setKeptUnread((current) => new Set(current).add(key));
     },
-    [forgetReadHere],
+    [forgetReadHere, setKeptUnread],
   );
 
   /** "Mark as read": as if this viewer had just read it. */
-  const markReadHere = useCallback((target: Task) => {
-    setKeptUnread((current) => {
-      if (!current.has(target.key)) return current;
-      const next = new Set(current);
-      next.delete(target.key);
-      return next;
-    });
-    setSeen((current) => {
-      const next = markSeen(current, target);
-      if (next !== current) writePreference(SEEN_KEY, JSON.stringify(next));
-      return next;
-    });
-  }, []);
+  const markReadHere = useCallback(
+    (target: Task) => {
+      setKeptUnread((current) => {
+        if (!current.has(target.key)) return current;
+        const next = new Set(current);
+        next.delete(target.key);
+        return next;
+      });
+      setSeen((current) => {
+        const next = markSeen(current, target);
+        if (next !== current) writePreference(seenKey, JSON.stringify(next));
+        return next;
+      });
+    },
+    [setKeptUnread, setSeen, seenKey],
+  );
 
-  const setFolded = useCallback((folded: boolean) => {
-    setOpenFolded(folded);
-    writePreference("folded", folded ? "true" : null);
-  }, []);
-
-  const updateHeld = useCallback((change: (ids: Set<string>) => void) => {
-    setHeld((current) => {
-      const next = new Set(current);
-      change(next);
-      writeIdSet("unfolded", next);
-      return next;
-    });
-  }, []);
+  // Only an explicit unfold survives leaving the bot.
+  const scopeOf = useCallback(
+    (other?: BotHome) =>
+      other && !other.current
+        ? other.gatewayId
+          ? `gateway:${other.gatewayId}`
+          : `home:${other.id}`
+        : scope,
+    [scope],
+  );
+  const isOpen = useCallback(
+    (id: string, other?: BotHome) => {
+      const key = scopeOf(other);
+      if (!other || other.current) return unfolded.has(id) || (id === bot?.id && folded !== id);
+      return (folds.get(key) ?? readUnfolded(key)).has(id);
+    },
+    [unfolded, bot?.id, folded, folds, scopeOf],
+  );
+  const foldAll = useCallback(
+    (visible: readonly Bot[], fold: boolean, homes?: ReadonlyMap<Bot, BotHome>) => {
+      const changed = new Map<string | null, Set<string>>();
+      for (const each of visible) {
+        const key = scopeOf(homes?.get(each));
+        const ids = changed.get(key) ?? new Set(folds.get(key) ?? readUnfolded(key));
+        if (fold) ids.delete(each.id);
+        else ids.add(each.id);
+        changed.set(key, ids);
+      }
+      for (const [key, ids] of changed)
+        if (key !== null && key !== scope) writeIdSet(`unfolded:${key}`, ids);
+      setFolds(new Map([...folds, ...changed]));
+      if (bot && visible.includes(bot)) setFolded(fold ? bot.id : null);
+    },
+    [scopeOf, folds, scope, bot, setFolded],
+  );
 
   /**
    * Open a bot: its main conversation, also for the bot already open on one of its tasks
@@ -448,7 +534,7 @@ export function useSelection(
         key: task?.key ?? null,
       });
       // Opening a bot shows its tasks under it, also the open bot folded by hand.
-      setFolded(false);
+      setFolded(null);
       if (!opening) return;
       const { key } = opening;
       markRead();
@@ -462,21 +548,34 @@ export function useSelection(
       });
       if (opening.otherBot) {
         setBotId(id);
-        writePreference("bot", id);
+        writePreference(botKey, id);
       }
       setTaskByBot((current) => {
         if (current[id] === key) return current;
         const next = { ...current, [id]: key };
-        writePreference("tasks", JSON.stringify(next));
+        writePreference(tasksKey, JSON.stringify(next));
         return next;
       });
     },
-    [bot, task, markRead, setFolded, keepIfLeftOut, state.tasksByBot],
+    [
+      bot,
+      task,
+      markRead,
+      keepIfLeftOut,
+      state.tasksByBot,
+      setFolded,
+      setKeptUnread,
+      setBotId,
+      botKey,
+      setTaskByBot,
+      tasksKey,
+    ],
   );
 
   /** Open a task under any bot: one operation for the bot, the task and what is read. */
   const selectTask = useCallback(
     (id: string, key: string, linkedTask: Task | null = null, sessionId: string | null = null) => {
+      setFolded(null);
       setOpenedAs(sessionId === null ? null : { botId: id, key, sessionId });
       const linkedTo = linkTarget(state.tasksByBot[id], id, key, linkedTask);
       setLinked(linkedTo && { task: linkedTo, gatewayId });
@@ -496,66 +595,31 @@ export function useSelection(
       }
       if (id !== bot?.id) {
         setBotId(id);
-        writePreference("bot", id);
-        setFolded(false);
+        writePreference(botKey, id);
       }
       setTaskByBot((current) => {
         const next = { ...current, [id]: key };
-        writePreference("tasks", JSON.stringify(next));
+        writePreference(tasksKey, JSON.stringify(next));
         return next;
       });
     },
-    [bot, task, remembered, gatewayId, markRead, setFolded, state.tasksByBot, keepIfLeftOut],
-  );
-
-  const isOpen = useCallback(
-    (id: string, hasExtraRows = false) =>
-      canUnfold(state.tasksByBot[id] ?? [], hasExtraRows) &&
-      (held.has(id) || (id === bot?.id && !openFolded)),
-    [state.tasksByBot, held, bot, openFolded],
-  );
-
-  /** Fold or unfold by hand, without changing the selection. */
-  const toggleFold = useCallback(
-    (id: string, hasExtraRows = false) => {
-      if (!canUnfold(state.tasksByBot[id] ?? [], hasExtraRows)) return;
-      if (isOpen(id, hasExtraRows)) {
-        updateHeld((ids) => ids.delete(id));
-        if (id === bot?.id) setFolded(true);
-      } else {
-        updateHeld((ids) => ids.add(id));
-        if (id === bot?.id) setFolded(false);
-      }
-    },
-    [state.tasksByBot, isOpen, updateHeld, bot, setFolded],
-  );
-
-  /** Make one bot the only one unfolded among `group` (the pinned bots: their block has one owner). */
-  const unfoldOnly = useCallback(
-    (id: string, group: string[], hasExtraRows = false) => {
-      updateHeld((ids) => {
-        for (const other of group) if (other !== id) ids.delete(other);
-        if (canUnfold(state.tasksByBot[id] ?? [], hasExtraRows)) ids.add(id);
-      });
-      if (bot && bot.id !== id && group.includes(bot.id)) setFolded(true);
-      if (bot?.id === id) setFolded(false);
-    },
-    [updateHeld, state.tasksByBot, bot, setFolded],
-  );
-
-  /** Unfold a bot by hand, as Right does: a bot whose new second task was just created. */
-  const unfold = useCallback(
-    (id: string) => {
-      updateHeld((ids) => ids.add(id));
-      if (id === bot?.id) setFolded(false);
-    },
-    [updateHeld, bot, setFolded],
-  );
-
-  /** Forget that these bots were unfolded by hand. */
-  const release = useCallback(
-    (ids: string[]) => updateHeld((held) => ids.forEach((id) => held.delete(id))),
-    [updateHeld],
+    [
+      bot,
+      task,
+      remembered,
+      gatewayId,
+      markRead,
+      state.tasksByBot,
+      keepIfLeftOut,
+      setFolded,
+      setOpenedAs,
+      setLinked,
+      setKeptUnread,
+      setBotId,
+      botKey,
+      setTaskByBot,
+      tasksKey,
+    ],
   );
 
   /** The conversation a bot has open: its remembered task, or else its main conversation. */
@@ -575,30 +639,53 @@ export function useSelection(
     });
   }, []);
 
-  return {
-    bot,
-    listed,
-    /** The gateway's own bot the person keeps open, listed until they open another (F-562). */
-    kept,
-    tasks,
-    task,
-    seen,
-    unreadSeen,
-    showAll,
-    isOpen,
-    selectBot,
-    selectTask,
-    toggleFold,
-    toggleShowAll,
-    unfoldOnly,
-    release,
-    taskFor,
-    unfold,
-    keptUnread,
-    markUnreadHere,
-    markReadHere,
-    forgetReadHere,
-  };
+  return useMemo(
+    () => ({
+      bot,
+      listed,
+      openingHome,
+      setOpeningHome,
+      /** The gateway's own bot the person keeps open, listed until they open another (F-562). */
+      kept,
+      tasks,
+      task,
+      seen,
+      unreadSeen,
+      showAll,
+      isOpen,
+      foldAll,
+      selectBot,
+      selectTask,
+      toggleShowAll,
+      taskFor,
+      keptUnread,
+      markUnreadHere,
+      markReadHere,
+      forgetReadHere,
+    }),
+    [
+      bot,
+      listed,
+      openingHome,
+      setOpeningHome,
+      kept,
+      tasks,
+      task,
+      seen,
+      unreadSeen,
+      showAll,
+      isOpen,
+      foldAll,
+      selectBot,
+      selectTask,
+      toggleShowAll,
+      taskFor,
+      keptUnread,
+      markUnreadHere,
+      markReadHere,
+      forgetReadHere,
+    ],
+  );
 }
 
 export type SelectionModel = ReturnType<typeof useSelection>;

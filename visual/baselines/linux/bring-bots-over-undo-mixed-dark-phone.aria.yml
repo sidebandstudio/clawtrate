@@ -1,7 +1,14 @@
 - status
 - region "Conversation":
   - button "Back to bots"
-  - heading "No bots to show" [level=1]
+  - button "Marlow. Show details.": Marlow
+  - button "Show work panel"
+  - heading "Marlow" [level=1]
+  - heading "Nothing here yet" [level=2]
+  - paragraph: Ask Marlow anything. Bigger work can go in its own task.
+  - button "Attach files"
+  - textbox "Message Marlow"
+  - button "Send" [disabled]
   - status
 - dialog "Undo stopped":
   - heading "Undo stopped" [level=2]

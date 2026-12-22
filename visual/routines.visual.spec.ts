@@ -24,7 +24,9 @@ const routinePage = (name: string) => async (page: Page, phone: boolean) => {
 };
 
 // "Show sessions from other tools" on, so a routine's latest run is a row under its bot (F-193).
-const ON = "scene=main&routines=on&others=show";
+// A device that reads, as these scenes were drawn: a routine pressed opens its page.
+const ROUTINES = "scene=main&routines=on&others=show";
+const ON = `${ROUTINES}&access=read`;
 
 const SCENES: Scene[] = [
   { name: "list", query: ON, ready: routines },
@@ -75,10 +77,10 @@ const SCENES: Scene[] = [
   },
   {
     name: "template",
-    query: "scene=main&routines=on&access=admin&others=show",
+    query: ROUTINES,
     ready: async (page, phone) => {
       await routines(page, phone);
-      await view(page).getByRole("button", { name: "Use the Morning briefing template" }).click();
+      await view(page).getByRole("button", { name: "Use the Reading roundup template" }).click();
       await expect(page.getByTestId("routine-editor")).toBeVisible();
     },
   },
@@ -111,7 +113,7 @@ test.describe("routine rows", () => {
   test("a row ends in its switch and its menu, and a schedule with no plain form reads Custom schedule", async ({
     page,
   }) => {
-    await openFixture(page, `${ON}&access=admin`, "dark");
+    await openFixture(page, ROUTINES, "dark");
     await onEngine(page);
     await routines(page, false);
     const rows = view(page).getByTestId("routine-row");

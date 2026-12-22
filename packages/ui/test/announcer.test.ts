@@ -26,8 +26,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 // No page here: the composer's portal is drawn in place, and the device switches take defaults.
 vi.mock("react-dom", async (actual) => ({
   ...(await actual<object>()),
@@ -84,7 +82,7 @@ vi.stubGlobal("document", {
 const { BridgeProvider } = await import("../src/bridge.tsx");
 const { Conversation } = await import("../src/Conversation.tsx");
 
-const info: HostInfo = { kind: "desktop", version: "0.1.0", devGateway: null };
+const info: HostInfo = { kind: "desktop", version: "0.1.0" };
 const juniper = { id: "juniper", name: "Juniper", role: "", status: "idle" } as unknown as Bot;
 const otto = { id: "otto", name: "Otto", role: "", status: "idle" } as unknown as Bot;
 const taskOf = (bot: Bot): Task =>
@@ -203,7 +201,7 @@ function view(bots: Bot[], bot: Bot | undefined, working: Run, connected = true)
     ...initialState.connection,
     status: connected ? "connected" : "reconnecting",
     engine: true,
-    canWrite: true,
+    canOperate: true,
     canApprove: true,
     canAnswer: true,
   };
@@ -233,7 +231,6 @@ function view(bots: Bot[], bot: Bot | undefined, working: Run, connected = true)
       refreshNote: false,
       interactive: true,
       connection: state.connection,
-      info,
       online: true,
       current: true,
       granted: false,
@@ -334,6 +331,22 @@ describe("the conversation's polite live region", () => {
     await showTasks(false);
     await showTasks(true);
     expect(heard).toEqual(["", "Otto needs you", "Copied", "Otto needs you"]);
+  });
+});
+
+describe("#4109: words the live region quotes before another bot's wait", () => {
+  it.each([
+    ["a reply that ends in a period", { reply: "Ready." }, "Otto: Ready. Juniper needs you"],
+    ["a reply with no final mark", { reply: "Ready" }, "Otto: Ready. Juniper needs you"],
+    ["a question", "question", "Otto asks: Should I delete them? Juniper needs you"],
+  ] as const)("#4109: ends %s in one mark", async (_, then, words) => {
+    await show(view([otto, juniper], otto, true));
+    const next = view([otto, juniper], otto, then);
+    if (then === "question") state.tasksByBot.otto![0]!.status = "waiting";
+    state.tasksByBot.juniper![0]!.status = "waiting";
+    state.tasksByBot.juniper![0]!.waitingFor = "approval";
+    await show(next);
+    expect(heard).toEqual(["", words]);
   });
 });
 

@@ -1,14 +1,13 @@
 // A bot's actions on Home (F-014, F-027, F-244, F-399): touching and holding its row or pinned tile
-// opens the system's sheet, headed by its name, with Profile, New task where the connection writes, Pin or
+// opens the system's context menu (#3417), headed by its name, with Profile, New task where the connection writes, Pin or
 // Unpin, and Hide from sidebar (Unhide for a hidden bot); swiping a row gives Pin or Unpin and Hide;
 // VoiceOver gets the same choices as the row's actions. A change goes where the arrangement lives
 // (presentation/bot-actions.ts): to the gateway through core (`changeSidebar`, a compare-and-set,
 // stamped with the gateway it was offered on), one at a time, shown at once and put back with the
 // gateway's words if refused, or to this phone's own for that gateway (arrangements.ts), where the
-// sheet says "This device only". A choice acts only while its gateway, its bot, where the
-// arrangement is kept and what the bot offers are as they were when it was offered, and a hold
-// opens the sheet only when Home stayed still under the finger. A newer sheet takes an older one's
-// place. A Hide is said once it is kept. Every word handed to the system, and every announcement,
+// menu says "This device only". A choice acts only while its gateway, its bot, where the
+// arrangement is kept and what the bot offers are as they were when it was offered; the system
+// opens no menu for a hold Home scrolled during. A Hide is said once it is kept. Every word handed to the system, and every announcement,
 // is scrubbed of the credentials this host holds (`redact`).
 
 import {
@@ -25,20 +24,19 @@ import {
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AccessibilityInfo, AppState, Modal } from "react-native";
 import { SHEET_TURNS } from "./ui.tsx";
-import { canWrite } from "../../../../packages/ui/src/access.ts";
+import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { NOTICE_MS } from "../../../../packages/ui/src/task-menu.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { homeArrangement } from "../lists.ts";
 import { copyOffer } from "../../../../packages/ui/src/bots/copy-words.ts";
 import { createViewer } from "../host/share.ts";
 import {
-  arranges,
   arrangementPlace,
   BOT_ACTION_WORDS as W,
   botActions,
   botActionWords,
   botMove,
-  botSheet,
+  botMenu,
   changeFor,
   homeSheetGateway,
   isMove,
@@ -54,31 +52,16 @@ import {
 } from "../presentation/bot-actions.ts";
 import { refusalWords, sendWait } from "../presentation/composer.ts";
 import { stillOn, TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
-import type { MenuActions } from "../presentation/chat-menu.ts";
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
 import { useTheme } from "../theme/index.ts";
 import type { SwipeAction } from "./SwipeRow.tsx";
 import { BotOrderEditor, type OrderGroup } from "./BotOrderEditor.tsx";
 import { BotSectionSheet, type SectionChoice } from "./BotSectionSheet.tsx";
-import { DuplicateSheet, shareBot } from "./BotCopy.tsx";
-import { HOLD_MS, TaskNotice, type HeldRow } from "./TaskActions.tsx";
+import { shareBot } from "./BotCopy.tsx";
+import { TaskNotice, type HeldRow } from "./TaskActions.tsx";
 
-export type HeldBot = HeldRow & { context?: MenuActions };
-const symbols: Record<BotAction, string> = {
-  new: "square.and.pencil",
-  profile: "person.crop.circle",
-  copy: "link",
-  duplicate: "plus.square.on.square",
-  share: "square.and.arrow.up",
-  pin: "pin",
-  unpin: "pin.slash",
-  section: "folder",
-  "move-up": "arrow.up",
-  "move-down": "arrow.down",
-  hide: "eye.slash",
-  unhide: "eye",
-};
+export type HeldBot = HeldRow;
 /** Where a bot is shown on Home. */
 type BotPlace = { pinned: boolean; hidden: boolean; moves?: MoveAction[] };
 /** Where a choice was offered: the gateway, and whether its arrangement was the gateway's. */
@@ -105,7 +88,7 @@ export function useBotActions({
   kept,
   onNewTask,
   onProfile,
-  onOpenBot,
+  onDuplicate,
   active = true,
 }: {
   state: ClawtrateState;
@@ -113,14 +96,14 @@ export function useBotActions({
   /** Open a new task's chat for the bot. */
   onNewTask: (botId: string) => void;
   onProfile: (botId: string) => void;
-  /** Open a bot, such as the copy Duplicate made: without it, Duplicate… isn't offered. */
-  onOpenBot?: (botId: string) => void;
+  /** Open the Duplicate sheet for a bot: without it, Duplicate… isn't offered. */
+  onDuplicate?: (bot: Bot) => void;
   /** Home on screen, not covered by Settings or New bot. */
   active?: boolean;
 }) {
   const { send, redact, arrangements, client, shareFile } = useRuntime();
   const { scheme } = useTheme();
-  const writes = canWrite(state.connection);
+  const writes = canOperate(state.connection);
   const gatewayId = state.connection.gatewayId;
   const stamp = gatewayStamp(state.connection);
   const local = useSyncExternalStore(arrangements.subscribe, () => arrangements.get(gatewayId));
@@ -166,12 +149,11 @@ export function useBotActions({
         }).includes("section")))
   )
     setMoving(null);
-  const [duplicating, setDuplicating] = useState<Bot | null>(null);
   const [notice, setNotice] = useState<{ text: string; tone: "danger" } | null>(null);
   // What Home drew last, for a choice made later.
-  const latest = useRef({ onNewTask, onProfile, onOpenBot, pending: still, kept });
+  const latest = useRef({ onNewTask, onProfile, onDuplicate, pending: still, kept });
   useEffect(() => {
-    latest.current = { onNewTask, onProfile, onOpenBot, pending: still, kept };
+    latest.current = { onNewTask, onProfile, onDuplicate, pending: still, kept };
   });
   const mounted = useRef(false);
   // Home on screen: a Share… whose file is written after Home has gone or been covered presents
@@ -202,11 +184,6 @@ export function useBotActions({
     seenGateway.current = step.seen;
     if (step.close) dismiss();
   }, [gatewayId, stamp.target]);
-  // The newest sheet: an older one's choice acts on nothing.
-  const asked = useRef(0);
-  // How many times Home has scrolled: a hold it scrolled during opens nothing.
-  const scrolls = useRef(0);
-  const heldAt = useRef<number | null>(null);
   // Every line goes after the desktop's time for it.
   useEffect(() => {
     if (!notice) return;
@@ -237,7 +214,7 @@ export function useBotActions({
     const now = client.store.get();
     const at = gatewayStamp(now.connection);
     if (!sameStamp(offer.at, at)) return tell(TASK_ACTION_WORDS.connectionChanged);
-    const writes = canWrite(now.connection);
+    const writes = canOperate(now.connection);
     const onEngine = now.connection.engine === true;
     const where = arrangementPlace(now.sidebar, writes, at.gatewayId, onEngine);
     const local = arrangements.get(at.gatewayId);
@@ -335,7 +312,7 @@ export function useBotActions({
   const orderContext = (offer: Offer) => {
     const now = client.store.get();
     const at = gatewayStamp(now.connection);
-    const writes = canWrite(now.connection);
+    const writes = canOperate(now.connection);
     const where = arrangementPlace(
       now.sidebar,
       writes,
@@ -456,58 +433,28 @@ export function useBotActions({
       pins: !engine,
       ...shown,
       copy: main !== null,
-      duplicate:
-        engine && !!onOpenBot && copyOffer(state.connection, { readOnly: false }) === "ready",
+      duplicate: engine && !!onDuplicate && copyOffer(state.connection) === "ready",
       share: engine && state.connection.status === "connected",
     });
     const offer: Offer = { at: stamp, synced: place.synced, pinned: shown.pinned };
     const choose = (action: BotAction | undefined) => {
       if (action === "copy") {
         if (main) void copyMain(main, offer.at);
-      } else if (action === "duplicate") setDuplicating(bot);
+      } else if (action === "duplicate") latest.current.onDuplicate?.(bot);
       else if (action === "share") void share(bot);
       else if (action) act(bot, action, offer);
     };
+    const menu = botMenu(bot.name, actions, place);
     return {
-      ...(state.connection.engine && {
-        context: {
-          menu: {
-            offer: stamp.target,
-            rows: actions.map((action) => ({
-              id: `bot:${action}` as const,
-              title: redact(botActionWords(action)),
-              symbol: symbols[action],
-              ...(!place.synced && arranges(action) && { subtitle: W.deviceOnly }),
-            })),
-          },
-          choose: ({ id, offer }) => {
-            if (offer === stamp.target) choose(actions.find((action) => id === `bot:${action}`));
-          },
+      context: {
+        menu: {
+          offer: stamp.target,
+          title: redact(menu.title),
+          rows: menu.rows.map((row) => ({ ...row, title: redact(row.title) })),
         },
-      }),
-      delayLongPress: HOLD_MS,
-      onPressIn: () => {
-        heldAt.current = scrolls.current;
-      },
-      onLongPress: () => {
-        // Home moved under the finger: no sheet.
-        if (heldAt.current !== scrolls.current) return;
-        const sheet = botSheet(bot.name, actions, place);
-        const ticket = (asked.current += 1);
-        showSystemSheet(
-          owner.current,
-          {
-            ...sheet,
-            title: redact(sheet.title),
-            ...(sheet.message === undefined ? {} : { message: redact(sheet.message) }),
-            options: sheet.options.map(redact),
-            userInterfaceStyle: scheme,
-          },
-          (index) => {
-            if (index === sheet.cancelButtonIndex || ticket !== asked.current) return;
-            choose(actions[index]);
-          },
-        );
+        choose: ({ id, offer }) => {
+          if (offer === stamp.target) choose(actions.find((action) => id === `bot:${action}`));
+        },
       },
       accessibilityActions: actions.map((action) => ({
         name: action,
@@ -577,23 +524,9 @@ export function useBotActions({
         }}
       />
     ),
-    duplicateSheet: duplicating && (
-      <DuplicateSheet
-        state={state}
-        bot={duplicating}
-        onClose={(open) => {
-          setDuplicating(null);
-          if (open !== null) latest.current.onOpenBot?.(open);
-        }}
-      />
-    ),
     held,
     swipe,
     unhide,
-    /** Home scrolled. */
-    scrolled: () => {
-      scrolls.current += 1;
-    },
     notice: notice && (
       <TaskNotice notice={notice} onRestore={() => {}} onDismiss={() => setNotice(null)} />
     ),

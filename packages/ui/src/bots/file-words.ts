@@ -5,8 +5,10 @@
 import {
   IMPORT_MODELS_UNREAD,
   megabytes,
+  shownExactly,
   type BotExportRead,
   type BotFile,
+  type BotFileGiven,
   type ConnectionState,
   type ExportFile,
   type GatewayAccount,
@@ -14,6 +16,7 @@ import {
   type SaveResult,
 } from "@clawtrate/core";
 import { accountName, type CopyOffer } from "./copy-words.ts";
+import { EFFORT_LABEL } from "./words.ts";
 
 export const EXPORT_INTRO =
   "A Clawtrate file: this app's own JSON format, for another Clawtrate to read. The gateway doesn't know it.";
@@ -76,12 +79,12 @@ export function exportFacts(
           ? `${read.model} · its account, ${accountName(read.account, accounts)}, left out`
           : read.model,
     ],
-    ["Effort", read.effort ?? "None"],
+    [EFFORT_LABEL, read.effort ?? "None"],
   ];
 }
 
 /** A file's line under its box. */
-/** What a person calls each instruction file, as the bot's Instructions page does. */
+/** What a person calls each instruction file. */
 export const INSTRUCTION_NAMES = {
   "AGENTS.md": "How it works",
   "SOUL.md": "Personality",
@@ -110,8 +113,13 @@ export function exportFileLine(name: InstructionName, file: ExportFile, engine =
 }
 
 /** The values the file is made of, as shown: a change in any of them is a change to review. */
-export const shownBytesKey = (read: BotExportRead, chosen: string[]) =>
+export const shownBytesKey = (
+  read: BotExportRead,
+  chosen: string[],
+  given: readonly BotFileGiven[] = [],
+) =>
   JSON.stringify([
+    given,
     read.name,
     read.label,
     read.picture?.kind === "inline" ? read.picture.url : null,
@@ -202,12 +210,30 @@ export const PICTURE_TOO_BIG = "Its picture is larger than 128 by 128.";
 export const sizeRefusal = (bytes: number) =>
   `It is ${megabytes(bytes)}, and a Clawtrate bot file holds at most 5 MB.`;
 
-export const reviewTitle = (name: string) => `Add ${name}?`;
-export function reviewLine(file: BotFile, fileName: string): string {
-  return `${file.label ? `Label: ${file.label} · ` : ""}${fileName}.${file.writtenBy ? ` The file says it was written by ${file.writtenBy}.` : ""}`;
+/** At most this many characters of a bot's name in a sentence of the review; its field has it all. */
+const SHOWN_NAME_CHARS = 40;
+/**
+ * A name from a file as a sentence of the review shows it: each character that wouldn't show, or
+ * that changes the order of the rest, as its code (`shownExactly`), and cut short, never in a code.
+ */
+export function shownBot(name: string): string {
+  const shown = shownExactly(name);
+  if (shown.length <= SHOWN_NAME_CHARS) return shown;
+  const cut = shown.slice(0, SHOWN_NAME_CHARS - 1);
+  return `${cut.replace(/\[(?:U(?:\+[0-9A-F]*)?)?$|[\ud800-\udbff]$/, "")}…`;
 }
-export const REVIEW_NOTE =
-  "These files will become instructions the new bot may follow when it runs. Read them first: Clawtrate shows them and doesn't run them, and nothing is created until Add Bot.";
+
+export const reviewTitle = (name: string) => `Add ${shownBot(name)}?`;
+export function reviewLine(file: BotFile, fileName: string): string {
+  return shownExactly(
+    `${file.label ? `Label: ${file.label} · ` : ""}${fileName}.${file.writtenBy ? ` The file says it was written by ${file.writtenBy}.` : ""}`,
+  );
+}
+const reviewNote = (texts: string) =>
+  `${texts} will become instructions the new bot may follow when it runs. Read them first: Clawtrate shows them and doesn't run them, and nothing is created until Add Bot.`;
+export const REVIEW_NOTE = reviewNote("How it works and Personality");
+/** On the engine what a bot is for is its Personality, from the file or typed in the review. */
+export const ENGINE_REVIEW_NOTE = reviewNote("What it's for and How it works");
 
 const lines = (text: string) => {
   const count = text === "" ? 0 : text.replace(/\n$/, "").split("\n").length;
@@ -241,7 +267,9 @@ export function settingsRow(
 ): { title: string; lines: SettingLine[]; after: string | null } {
   const out: SettingLine[] = [];
   let after: string | null = null;
-  const model = file.model;
+  // As the file has them, but for what wouldn't show: written as its code.
+  const model = file.model === null ? null : shownExactly(file.model);
+  const bot = shownBot(file.name);
   if (model !== null) {
     if (check === null) out.push({ what: `Model: ${model}`, word: "Checking…" });
     else if (check.model === "listed") {
@@ -253,8 +281,9 @@ export function settingsRow(
       });
       after =
         engine && check.defaultModel !== null
-          ? `With its model left out, ${file.name} uses ${check.defaultModel}${check.today ? ` (${check.today} today)` : ""} until you choose one, and its effort is left out with it.`
-          : `With its model left out, ${file.name} uses the gateway's default model, ${check.defaultModel ?? "none"}, until you choose one, and its effort is left out with it.`;
+          ? // The engine's default goes by "Codex picks", which reads on into the bot's model.
+            `With its model left out, ${check.defaultModel} ${bot}'s model${check.today ? ` (${check.today} today)` : ""} until you choose one, and how hard it thinks is left out with it.`
+          : `With its model left out, ${bot} uses the gateway's default model, ${check.defaultModel ?? "none"}, until you choose one, and how hard it thinks is left out with it.`;
     }
   }
   if (file.effort !== null) {
@@ -267,10 +296,10 @@ export function settingsRow(
             ? "Will be written"
             : check.effort === "refused"
               ? engine
-                ? `${model} doesn't offer that effort here, so it's left out.`
-                : `This gateway does not list that effort for ${model}. Left out.`
-              : "Couldn't check this effort. Left out.";
-    out.push({ what: `Effort: ${file.effort}`, word });
+                ? `${model} doesn't offer that level here, so it's left out.`
+                : `This gateway does not list that level for ${model}. Left out.`
+              : "Couldn't check this level. Left out.";
+    out.push({ what: `${EFFORT_LABEL}: ${shownExactly(file.effort)}`, word });
   }
   if (model !== null && check?.model === "listed")
     out.push({ what: "Fallback list: none", word: "Will be written" });
@@ -295,7 +324,7 @@ export const NOT_CREATED_TITLE = "Not created · a Clawtrate file never carries 
 export const NO_ACCOUNT_LINE =
   "Nor any account binding or sign-in store: the gateway chooses one of the provider's accounts for each run.";
 export const engineNoAccountLine = (name: string) =>
-  `Nor any sign-in: ${name} runs on the subscription new bots start on.`;
+  `Nor any sign-in: ${shownBot(name)} runs on the subscription new bots start on.`;
 
 /**
  * Why Import a bot… isn't offered, in the menu's note: it adds a bot, so it needs admin. On the

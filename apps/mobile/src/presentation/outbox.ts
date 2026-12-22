@@ -3,8 +3,8 @@
 // shows at once, in the raised fill until the gateway accepts it and in your colour then, with a
 // line under it while its delivery needs saying; once history holds it, core takes it out of the
 // outbox as the history row comes in, so it shows exactly once. Messages that wait (queued, held,
-// not sent after a Stop) come last, where the desktop's shelf is, with its actions: Queued, Edit on
-// the engine, Send now (not while the run stops or a question is pending, nor on the engine while
+// not sent after a Stop) come last, where the desktop's shelf is, with its actions: Sends when
+// it's done, Edit on the engine, Tell it now (not while the run stops or a question is pending, nor on the engine while
 // the running turn takes no message) and Cancel; Held, Edit and Cancel; Not
 // sent, Send or Send again and Remove; Couldn't start, Try again and Delete. A new task's first
 // message shows the same way while core creates the task (`creationRow`). VoiceOver hears each
@@ -28,6 +28,7 @@ import {
   heldByEngine,
   outgoingBubbles,
   questionPending,
+  sendName,
   shelfMessages,
   steersOutside,
 } from "../../../../packages/ui/src/live.ts";
@@ -37,7 +38,11 @@ import { endPlaces, endingRows } from "./endings.ts";
 
 /** Core's commands for a message in the outbox. */
 export type MessageCommand =
-  "retryMessage" | "deleteMessage" | "cancelQueued" | "sendQueuedNow" | "takeBackMessage";
+  | "retryMessage"
+  | "deleteMessage"
+  | "cancelQueued"
+  | "sendQueuedNow"
+  | "takeBackMessage";
 
 /** The commands that only take a message away: they send nothing, so they need no write. */
 const TAKES_AWAY: ReadonlySet<MessageCommand> = new Set(["deleteMessage", "cancelQueued"]);
@@ -78,13 +83,13 @@ export const OUTBOX_WORDS = {
   failed: "Failed to send",
   notStarted: "Couldn't start",
   notSent: "Not sent",
-  queued: "Queued",
+  queued: "Sends when it's done",
   held: "Held until you answer",
   /** Where a question this phone doesn't answer, or an approval, is answered. */
   answerElsewhere: "Answer it in Clawtrate on your computer.",
   /** A question this phone can answer is drawn above (`answersHere`). */
   answerAbove: "Answer the question above.",
-  steerAsked: "Steer requested",
+  steerAsked: "Telling it now…",
   checkingTask: "No answer from the gateway yet. Checking whether the task was created…",
   unknownTask: "Not known whether the task was created",
   started: "Started as a new task",
@@ -110,7 +115,7 @@ const RESEND: OutgoingAction[] = [
 /**
  * One message of the outbox as the chat draws it; `writes` false keeps only what takes it away.
  * A held one says where to answer: above, when `answersHere`, else on the computer. A queued one
- * offers Send now only when `sendNow`: not while the run stops or a question is pending; on the
+ * offers Tell it now only when `sendNow`: not while the run stops or a question is pending; on the
  * engine (`on`), Edit too, when it has no files and replies to no message.
  */
 export function outgoingRow(
@@ -213,7 +218,7 @@ function drawnRow(
           ...(on !== undefined && message.attachments.length === 0 && !message.replyToId
             ? [{ label: "Edit", command: "takeBackMessage" } as const]
             : []),
-          ...(sendNow ? [{ label: "Send now", command: "sendQueuedNow" } as const] : []),
+          ...(sendNow ? [{ label: sendName("steer"), command: "sendQueuedNow" } as const] : []),
           { label: "Cancel", command: "cancelQueued" },
         ],
       };
@@ -339,7 +344,7 @@ export function withOutgoing(
   bots?: readonly Pick<Bot, "id" | "name">[],
   /** On the engine, its machine's name (`endingRows`). */
   on?: string,
-  /** The engine takes a queued message's Send now: no turn runs, or the running one takes it. */
+  /** The engine takes a queued message's Tell it now: no turn runs, or the running one takes it. */
   sendsNow = true,
 ): ShownRow[] {
   const active = activeRun(transcript);
@@ -402,7 +407,7 @@ export function withOutgoing(
       else put(after, at, message);
     } else put(before, promptPlaces.get(message.id) ?? live.get(owner) ?? reply, message);
   }
-  // Send now steers into the run, so not while it stops or a question holds every message.
+  // Tell it now steers into the run, so not while it stops or a question holds every message.
   const sendNow = sendsNow && active?.state !== "stopping" && !questionPending(transcript, active);
   const shown: ShownRow[] = [
     ...rows

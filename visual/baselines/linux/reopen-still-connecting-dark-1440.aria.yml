@@ -6,48 +6,48 @@
   - list:
     - listitem:
       - heading "Bots" [level=2]
+      - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
       - button "Add a bot" [disabled]
     - listitem:
       - list "Bot list":
         - listitem:
+          - button "Otto's chats" [expanded]
           - button "Otto, 14 tasks, home server operations": Otto home server operations
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again"
+            - listitem:
+              - button "Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check"
+            - listitem:
+              - button "Show 11 more"
         - listitem:
+          - button "Juniper's chats"
           - button "Juniper, 3 tasks, research": Juniper research
         - listitem:
+          - button "Marlow's chats"
           - button "Marlow, editing": Marlow editing
         - listitem:
+          - button "Pip's chats"
           - button "Pip, 4 tasks, planning": Pip planning
         - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
     - listitem:
       - button "Show all 5 bots": All 5 bots
-    - listitem:
-      - heading "Tasks" [level=2]
-      - list "Otto's tasks":
-        - listitem:
-          - button "Rotate the logs on every machine in the rack before the disks fill up again"
-        - listitem:
-          - button "Disk almost full on the media box"
-        - listitem:
-          - button "Weekly backup check"
-        - listitem:
-          - button "Certificate renewal warning"
-        - listitem:
-          - button "Router firmware"
-        - listitem:
-          - button "Printer offline again"
-        - listitem:
-          - button "Show all 15"
   - status
   - button "Routines"
   - button "studio, not connected. Last synced at 5:35 PM."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
-  - status "Can't reach studio · Check that the machine is online.":
+  - status "Can't reach studio · Check that the computer is online.":
     - strong: Can't reach studio
-    - text: · Check that the machine is online.
+    - text: · Check that the computer is online.
     - button "Try again"
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"

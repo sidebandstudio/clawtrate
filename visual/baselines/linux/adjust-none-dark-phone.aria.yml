@@ -1,0 +1,48 @@
+- dialog "Adjust theme":
+  - banner:
+    - heading "Adjust theme" [level=3]
+    - button "Close without saving"
+  - group "Adjust":
+    - button "Scene" [pressed]
+    - button "Interface"
+  - img "Conversation preview": Marlow Ready for a first draft? Let’s see it. Message Marlow ↑
+  - text: Framing
+  - group "Framing":
+    - button "Sides" [pressed]
+    - button "Left"
+    - button "Right"
+    - button "Full"
+  - text: Composition
+  - group "Composition":
+    - button "Close-up" [pressed]
+    - button "Wide"
+  - text: Atmosphere
+  - combobox "Atmosphere":
+    - option "None" [selected]
+    - option "Pollen"
+    - option "Embers"
+    - option "Stars"
+    - option "Snow"
+    - option "Petals"
+    - option "Rain"
+  - text: Motion
+  - group "Motion":
+    - button "Off"
+    - button "Gentle" [pressed]
+    - button "Lively"
+  - text: Light
+  - group "Light":
+    - button "None" [pressed]
+    - button "Warm"
+    - button "Aurora"
+    - button "Glints"
+  - text: Wallpaper
+  - group "Wallpaper":
+    - button "Quiet"
+    - button "Balanced" [pressed]
+    - button "Vivid"
+  - group: Fine-tune the crop
+  - contentinfo:
+    - button "Export wallpaper as PNG": Wallpaper
+    - button "Cancel"
+    - button "Save copy"

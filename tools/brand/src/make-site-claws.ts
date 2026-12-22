@@ -8,7 +8,7 @@
 //   data-wear="beanie"                            one of the spec's eight accessories
 //   data-gaze="0.6 0.2" data-blink="800"          where it looks and when it first blinks
 //
-//   node tools/brand/src/make-site-claws.ts && pnpm exec prettier --write site/index.html site/docs/index.html
+//   node tools/brand/src/make-site-claws.ts && pnpm exec oxfmt site/index.html site/docs/index.html
 //
 // Run `pnpm brand:creatures` first when the spec changed. The site never runs this.
 

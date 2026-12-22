@@ -6,28 +6,33 @@
   - list:
     - listitem:
       - heading "Bots" [level=2]
+      - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
     - listitem:
       - list "Bot list":
         - listitem:
+          - button "Otto's chats"
           - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
         - listitem:
+          - button "New bot's chats" [expanded]
           - button "New bot"
+          - list "New bot's tasks":
+            - listitem:
+              - button "Main"
         - listitem:
+          - button "Juniper's chats"
           - button "Juniper, 3 tasks, unread, research": Juniper research
         - listitem:
+          - button "Marlow's chats"
           - button "Marlow, editing": Marlow editing
         - listitem:
+          - button "Pip's chats"
           - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
         - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
     - listitem:
       - button "Show all 6 bots": All 6 bots
-    - listitem:
-      - heading "Tasks" [level=2]
-      - list "New bot's tasks":
-        - listitem:
-          - button "Main"
   - status
   - button "Routines"
   - button "127.0.0.1:18789, connected. Open the gateway menu."
@@ -55,7 +60,6 @@
       - paragraph: Johnny it is.
     - toolbar "Actions for New bot's message":
       - button "More for New bot's message"
-    - group: Worked 2 actions
     - status
   - region "New bot's name":
     - status: New bot wrote a new name for itself, Johnny. Renaming needs admin access, which this connection doesn't have.

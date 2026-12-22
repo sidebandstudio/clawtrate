@@ -1,0 +1,575 @@
+// The engine's own update as the client follows it in `engineUpdate`: each step with a stand-in for
+// the engine's answers; the client's waits to reconnect while the engine restarts, on sockets made
+// here; then through the session against an engine whose update program is a stand-in, its restart
+// a close and a start on the same home.
+import {
+  botMainConversation,
+  createStore,
+  initialState,
+  type ClawtrateState,
+  type EngineUpdateState,
+  type Task,
+} from "@clawtrate/core";
+import type { Payload } from "@clawtrate/engine/wire";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { RESTART_RETRY_MS, RETRY_FIRST_MS, RETRY_MAX_MS, retryWait } from "../src/clock.ts";
+import { createEngineUpdates, RESTART_WAIT_MS, WAIT_AGAIN_MS } from "../src/engine-update.ts";
+import { NotAvailable, OutcomeUnknownError } from "../src/errors.ts";
+import { createEngineClient, type EngineSocket } from "../src/index.ts";
+import { EngineRefusal, NOT_CONNECTED } from "../src/requests.ts";
+import { OPEN } from "../src/socket.ts";
+import { bot, connected, engine, manualClock, peer, until, type Peer } from "./engine.ts";
+import type * as UpdateCalls from "../../engine/src/update-calls.ts";
+
+// The engine's calls as they are with its switch on; `engine-update-off.test.ts` has it off.
+vi.mock("../../engine/src/update-calls.ts", async (actual) => ({
+  ...(await actual<typeof UpdateCalls>()),
+  IN_APP_UPDATE: true,
+}));
+
+/** The flow on a store of its own, connected to an engine on `1.0.0` whose start is `start-1`. */
+function stand() {
+  const store = createStore<ClawtrateState>({
+    ...initialState,
+    connection: { ...initialState.connection, status: "connected", serverVersion: "1.0.0" },
+  });
+  const calls: {
+    kind: string;
+    payload: Payload;
+    answer(value: unknown): void;
+    fail(error: unknown): void;
+  }[] = [];
+  const clock = manualClock();
+  const updates = createEngineUpdates({
+    store,
+    clock,
+    call: (kind, payload) =>
+      new Promise((answer, fail) => calls.push({ kind, payload, answer, fail })),
+  });
+  updates.welcomed("start-1", "1.0.0");
+  const shown = (): EngineUpdateState | undefined => store.get().engineUpdate;
+  const tasks = (status: Task["status"]) =>
+    store.update((state) => ({
+      ...state,
+      tasksByBot: { ada: [{ key: "task-1", botId: "ada", status } as Task] },
+    }));
+  /** As the client has it: the start first, then the connected state. */
+  const welcome = (startId: string, serverVersion: string) => {
+    updates.welcomed(startId, serverVersion);
+    store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, status: "connected", serverVersion },
+    }));
+  };
+  /** Lets the answers given settle. */
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  return { store, calls, clock, updates, shown, tasks, welcome, settle };
+}
+
+describe("checking", () => {
+  it("shows the check's answer until it is dismissed", async () => {
+    const s = stand();
+    s.updates.check();
+    expect(s.shown()).toEqual({ phase: "checking" });
+    expect(s.calls.map((call) => [call.kind, call.payload])).toEqual([["engine.update.check", {}]]);
+    s.calls[0]!.answer({ result: "available", current: "1.0.0", newest: "2.0.0" });
+    await s.settle();
+    expect(s.shown()).toEqual({ phase: "available", current: "1.0.0", newest: "2.0.0" });
+    s.updates.dismiss();
+    expect(s.shown()).toBeUndefined();
+    s.updates.check();
+    s.calls[1]!.answer({ result: "current", current: "1.0.0" });
+    await s.settle();
+    expect(s.shown()).toEqual({ phase: "current", current: "1.0.0" });
+  });
+
+  it("says why it failed, in the words it knows", async () => {
+    const cases: [(call: ReturnType<typeof stand>["calls"][number]) => void, string][] = [
+      [(call) => call.answer({ result: "failed", reason: "no-feed" }), "no-feed"],
+      [(call) => call.answer({ result: "failed", reason: "something-new" }), "failed"],
+      [(call) => call.answer(null), "failed"],
+      [(call) => call.fail(new NotAvailable()), "not-available"],
+      [(call) => call.fail(new EngineRefusal("not allowed")), "not-allowed"],
+      [(call) => call.fail(new EngineRefusal("The engine is closing.")), "failed"],
+      [(call) => call.fail(new Error(NOT_CONNECTED)), "not-connected"],
+    ];
+    for (const [end, reason] of cases) {
+      const s = stand();
+      s.updates.check();
+      end(s.calls[0]!);
+      await s.settle();
+      expect(s.shown(), reason).toEqual({ phase: "failed", reason });
+    }
+  });
+
+  it("drops a check's answer once dismissed", async () => {
+    const s = stand();
+    s.updates.check();
+    s.updates.dismiss();
+    s.calls[0]!.answer({ result: "current", current: "1.0.0" });
+    await s.settle();
+    expect(s.shown()).toBeUndefined();
+  });
+
+  it("drops a check cut off when the client lets go of the engine", async () => {
+    const s = stand();
+    s.updates.check();
+    s.updates.forget();
+    s.store.update((state) => ({ ...initialState, connection: state.connection }));
+    s.calls[0]!.fail(new Error(NOT_CONNECTED));
+    await s.settle();
+    expect(s.shown()).toBeUndefined();
+  });
+});
+
+describe("updating", () => {
+  it("updates at once when no bot is at work, and now whatever runs", async () => {
+    const s = stand();
+    s.updates.update(false);
+    expect(s.shown()).toEqual({ phase: "updating" });
+    expect(s.calls.map((call) => [call.kind, call.payload])).toEqual([["engine.update", {}]]);
+    s.calls[0]!.answer({ result: "current", current: "1.0.0" });
+    await s.settle();
+    expect(s.shown()).toEqual({ phase: "current", current: "1.0.0", asked: true });
+
+    const t = stand();
+    t.tasks("running");
+    t.updates.update(true);
+    expect(t.calls.map((call) => call.payload)).toEqual([{ now: true }]);
+  });
+
+  it("waits for the bots to finish, and keeps waiting while the engine says turns run", async () => {
+    const s = stand();
+    s.tasks("running");
+    s.updates.update(false);
+    expect(s.shown()).toEqual({ phase: "waiting" });
+    s.tasks("waiting");
+    expect(s.calls).toEqual([]);
+    s.tasks("done");
+    expect(s.shown()).toEqual({ phase: "updating" });
+    expect(s.calls.map((call) => call.payload)).toEqual([{}]);
+    s.calls[0]!.answer({ result: "failed", reason: "turns-running" });
+    await s.settle();
+    expect(s.shown()).toEqual({ phase: "waiting" });
+    // No change of what this client sees asks again, until the wait has passed.
+    s.tasks("idle");
+    expect(s.calls).toHaveLength(1);
+    s.clock.advance(WAIT_AGAIN_MS);
+    expect(s.calls).toHaveLength(2);
+    s.calls[1]!.answer({ result: "failed", reason: "turns-running" });
+    await s.settle();
+    // Bots this client sees at work, then done: asked again at their end.
+    s.tasks("queued");
+    s.tasks("done");
+    expect(s.calls).toHaveLength(3);
+    s.calls[2]!.answer({ result: "current", current: "1.0.0" });
+    await s.settle();
+    expect(s.shown()).toEqual({ phase: "current", current: "1.0.0", asked: true });
+  });
+
+  it("ends a wait when dismissed, or updates now from it", async () => {
+    const s = stand();
+    s.tasks("running");
+    s.updates.update(false);
+    s.updates.dismiss();
+    expect(s.shown()).toBeUndefined();
+    s.tasks("done");
+    expect(s.calls).toEqual([]);
+
+    s.tasks("running");
+    s.updates.update(false);
+    s.updates.update(true);
+    expect(s.calls.map((call) => call.payload)).toEqual([{ now: true }]);
+    s.tasks("done");
+    expect(s.calls).toHaveLength(1);
+  });
+
+  it("shows what the engine answered while it still runs", async () => {
+    const answers: [unknown, EngineUpdateState][] = [
+      [
+        { result: "updated", from: "1.0.0", to: "2.0.0" },
+        { phase: "updated", from: "1.0.0", to: "2.0.0", atNextStart: true },
+      ],
+      [
+        { result: "current", current: "1.0.0" },
+        { phase: "current", current: "1.0.0", asked: true },
+      ],
+      [
+        { result: "failed", reason: "bad-package" },
+        { phase: "failed", reason: "bad-package", asked: true },
+      ],
+    ];
+    for (const [answer, state] of answers) {
+      const s = stand();
+      s.updates.update(true);
+      s.calls[0]!.answer(answer);
+      await s.settle();
+      expect(s.shown()).toEqual(state);
+    }
+  });
+
+  it("is restarting once the connection drops, then updated on a newer version", async () => {
+    const s = stand();
+    s.updates.update(true);
+    s.calls[0]!.fail(new OutcomeUnknownError());
+    await s.settle();
+    expect(s.shown()).toEqual({ phase: "restarting" });
+    // Neither a check nor a dismiss reaches an update that is out.
+    s.updates.check();
+    s.updates.dismiss();
+    expect(s.shown()).toEqual({ phase: "restarting" });
+    s.welcome("start-2", "2.0.0");
+    expect(s.shown()).toEqual({ phase: "updated", from: "1.0.0", to: "2.0.0" });
+    expect(s.calls).toHaveLength(1);
+  });
+
+  it("is rolled back when the engine's new start is on the version it ran", async () => {
+    const s = stand();
+    s.updates.update(true);
+    s.calls[0]!.fail(new OutcomeUnknownError());
+    await s.settle();
+    s.welcome("start-2", "1.0.0");
+    expect(s.shown()).toEqual({ phase: "rolled-back", version: "1.0.0" });
+  });
+
+  it("asks again when the same start welcomes it, as after a drop that was not the restart", async () => {
+    const s = stand();
+    s.updates.update(false);
+    s.calls[0]!.fail(new OutcomeUnknownError());
+    await s.settle();
+    s.welcome("start-1", "1.0.0");
+    expect(s.shown()).toEqual({ phase: "updating" });
+    expect(s.calls.map((call) => call.payload)).toEqual([{}, {}]);
+    s.calls[1]!.answer({ result: "current", current: "1.0.0" });
+    await s.settle();
+    expect(s.shown()).toEqual({ phase: "current", current: "1.0.0", asked: true });
+  });
+
+  it("sends a waiting update to the start that welcomed it last", async () => {
+    const s = stand();
+    s.tasks("running");
+    s.updates.update(false);
+    s.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, status: "reconnecting" },
+    }));
+    s.tasks("done");
+    expect(s.calls).toEqual([]);
+    // The update goes as the state says connected, and is sent to that start.
+    s.welcome("start-2", "1.0.0");
+    expect(s.calls).toHaveLength(1);
+    s.calls[0]!.fail(new OutcomeUnknownError());
+    await s.settle();
+    s.welcome("start-2", "1.0.0");
+    expect(s.shown()).toEqual({ phase: "updating" });
+    expect(s.calls).toHaveLength(2);
+  });
+
+  it("says the engine is not running when it does not come back", async () => {
+    const s = stand();
+    s.updates.update(true);
+    s.calls[0]!.fail(new OutcomeUnknownError());
+    await s.settle();
+    s.clock.advance(RESTART_WAIT_MS - 1);
+    expect(s.shown()).toEqual({ phase: "restarting" });
+    s.clock.advance(1);
+    expect(s.shown()).toEqual({ phase: "failed", reason: "not-running", asked: true });
+  });
+
+  it("is refused at once while not connected, and forgets an update of an engine it left", async () => {
+    const s = stand();
+    s.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, status: "reconnecting" },
+    }));
+    s.updates.update(true);
+    expect(s.shown()).toEqual({ phase: "failed", reason: "not-connected", asked: true });
+    expect(s.calls).toEqual([]);
+
+    const t = stand();
+    t.updates.update(true);
+    // Another engine: the state starts again, and the cut-off update goes with it.
+    t.store.update((state) => ({ ...initialState, connection: state.connection }));
+    t.calls[0]!.fail(new OutcomeUnknownError());
+    await t.settle();
+    expect(t.shown()).toBeUndefined();
+  });
+});
+
+/**
+ * A client on sockets made here and on a clock the test moves, connected to an engine on `1.0.0`
+ * whose start is `start-1`. The test welcomes the latest dial, or ends it as a dial to an engine
+ * that is down ends.
+ */
+async function dialled() {
+  const clock = manualClock();
+  const sockets: { onopen(): void; onmessage(event: { data: string }): void; onclose(): void }[] =
+    [];
+  const client = createEngineClient({
+    credential: "example",
+    clock,
+    open() {
+      const socket = { readyState: OPEN, send() {}, close() {} };
+      sockets.push(socket as unknown as (typeof sockets)[number]);
+      return socket as unknown as EngineSocket;
+    },
+  });
+  onTestFinished(() => client.stop());
+  /** The latest dial is let in by the engine's start `startId`, on `version`. */
+  const welcome = (startId = "start-1", version = "1.0.0") => {
+    const socket = sockets.at(-1)!;
+    socket.onopen();
+    socket.onmessage({
+      data: JSON.stringify({
+        t: "welcome",
+        engineId: "engine-1",
+        startId,
+        version,
+        protocol: 1,
+        scopes: ["owner", "operate", "manage"],
+      }),
+    });
+  };
+  /** The latest socket ends: the engine went, or was not there to answer the dial. */
+  const end = () => sockets.at(-1)!.onclose();
+  /** How long until the client dials again. */
+  const wait = () => client.state.connection.retryAt! - clock.now();
+  /** Moves the clock to that dial. */
+  const dial = () => {
+    const dials = sockets.length;
+    clock.advance(wait());
+    expect(sockets).toHaveLength(dials + 1);
+  };
+  /** The update sent, and the restart's drop that cuts its answer off, read as such. */
+  const restart = async () => {
+    client.engineUpdate.update(true);
+    end();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(client.state.engineUpdate).toEqual({ phase: "restarting" });
+  };
+  await client.connect({ url: "ws://engine.invalid/ws" });
+  welcome();
+  return { client, clock, welcome, end, wait, dial, restart };
+}
+
+describe("reconnecting while the engine restarts on its update", () => {
+  it("tries again every second, longer than the usual waits' cap, and is in at the dial after the engine is back", async () => {
+    const c = await dialled();
+    const from = c.clock.now();
+    await c.restart();
+    // The drop comes before the client knows it is the restart: the first try waits as ever.
+    expect(c.wait()).toBe(RETRY_FIRST_MS);
+    c.dial();
+    const waits: number[] = [];
+    while (c.clock.now() - from < 2 * RETRY_MAX_MS) {
+      c.end();
+      waits.push(c.wait());
+      c.dial();
+    }
+    expect(new Set(waits)).toEqual(new Set([RESTART_RETRY_MS]));
+    // The engine is back on its new version: this dial is let in, with nothing pressed.
+    c.welcome("start-2", "2.0.0");
+    expect(c.client.state.connection.status).toBe("connected");
+    expect(c.client.state.engineUpdate).toEqual({ phase: "updated", from: "1.0.0", to: "2.0.0" });
+    // A drop after that is an ordinary one again.
+    c.end();
+    expect(c.wait()).toBe(RETRY_FIRST_MS);
+  });
+
+  it("keeps the usual waits on an ordinary drop, with no update under way", async () => {
+    const c = await dialled();
+    c.end();
+    const waits: number[] = [];
+    for (let tries = 0; tries < 8; tries += 1) {
+      waits.push(c.wait());
+      c.dial();
+      c.end();
+    }
+    expect(waits).toEqual([0, 1, 2, 3, 4, 5, 6, 7].map(retryWait));
+    expect(waits.at(-1)).toBe(RETRY_MAX_MS);
+    expect(c.client.state.engineUpdate).toBeUndefined();
+  });
+
+  it("goes back to the usual waits once the restart's wait ends, starting afresh: the tries made in it don't count", async () => {
+    const c = await dialled();
+    const from = c.clock.now();
+    await c.restart();
+    c.dial();
+    while (c.client.state.engineUpdate?.phase === "restarting") {
+      c.end();
+      expect(c.wait()).toBe(RESTART_RETRY_MS);
+      c.dial();
+    }
+    expect(c.clock.now() - from).toBeGreaterThanOrEqual(RESTART_WAIT_MS);
+    expect(c.clock.now() - from).toBeLessThan(RESTART_WAIT_MS + RESTART_RETRY_MS);
+    expect(c.client.state.engineUpdate).toEqual({
+      phase: "failed",
+      reason: "not-running",
+      asked: true,
+    });
+    c.end();
+    expect(c.wait()).toBe(RETRY_FIRST_MS);
+    c.dial();
+    c.end();
+    expect(c.wait()).toBe(retryWait(1));
+  });
+});
+
+const said = (me: Peer, key: string) =>
+  me.client.state.transcripts[key]?.items.map((item) => [item.role, item.blocks[0]]);
+
+describe("through the session", () => {
+  it("is back by itself a second after an engine that stayed away past the usual waits' cap, with the chat, the bots and the open task current", async () => {
+    let restart = (): void => {};
+    const first = await engine([], {
+      update: async () => {
+        restart();
+        return new Promise(() => {});
+      },
+    });
+    const me = await peer(first.address);
+    const ada = await bot(me);
+    const chat = botMainConversation(ada, me.client.state.tasksByBot[ada] ?? []).key;
+    await me.apply({ type: "openSession", key: chat });
+    const { key: task } = await me.apply({ type: "newTask", botId: ada, label: "Seed order" });
+    await me.apply({ type: "openSession", key: task });
+    let closed: Promise<void> = Promise.resolve();
+    restart = () => {
+      closed = first.close();
+    };
+    await me.apply({ type: "updateEngine", now: true });
+    await until(me.client, (state) => state.engineUpdate?.phase === "restarting");
+    await closed;
+
+    // Away longer than the usual waits' cap: each try fails, a second after the one before.
+    const wait = () => me.client.state.connection.retryAt! - me.clock.now();
+    const from = me.clock.now();
+    const waits: number[] = [];
+    while (me.clock.now() - from < RETRY_MAX_MS + 10_000) {
+      const before = me.client.state.connection.retryAt;
+      me.clock.advance(wait());
+      await until(
+        me.client,
+        (state) =>
+          state.connection.status === "reconnecting" &&
+          state.connection.retryAt !== null &&
+          state.connection.retryAt !== before,
+      );
+      waits.push(wait());
+    }
+    expect(new Set(waits)).toEqual(new Set([RESTART_RETRY_MS]));
+
+    // Back, and another app changes the bots, the chat and the task before this one is in.
+    const restarted = await engine([[{ type: "say", pieces: ["Back."] }]], { home: first.home });
+    me.routeTo(restarted);
+    const other = await peer(restarted.address);
+    await bot(other, "Grace", "Keeps the seed list.");
+    for (const key of [chat, task]) {
+      await other.apply({ type: "openSession", key });
+      await other.apply({ type: "sendMessage", key, text: "Hi", mode: "auto", attachmentIds: [] });
+      await until(other.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
+    }
+
+    // In at the next try, within a second, with nothing pressed, and caught up.
+    expect(wait()).toBeLessThanOrEqual(RESTART_RETRY_MS);
+    me.clock.advance(wait());
+    await connected(me.client);
+    await until(
+      me.client,
+      (state) =>
+        state.discovery.status === "ready" &&
+        [chat, task].every(
+          (key) =>
+            state.transcripts[key]?.behind === undefined &&
+            state.transcripts[key]?.runs[0]?.state === "completed",
+        ),
+    );
+    expect(me.client.state.bots.map(({ name }) => name).sort()).toEqual(["Ada", "Grace"]);
+    expect(me.sockets.at(-1)!.requested).toBe(first.address);
+    expect(said(me, chat)).toEqual(said(other, chat));
+    expect(said(me, task)).toEqual(said(other, task));
+    expect(said(me, task)).toHaveLength(2);
+    expect(me.client.state.engineUpdate?.phase).toBe("rolled-back");
+  });
+
+  it("checks, then reads the restart's drop as restarting and the engine back on its version as rolled back", async () => {
+    let restart = (): void => {};
+    const first = await engine([], {
+      update: async (args) => {
+        if (args[0] === "--check") return '{"available":"2.0.0","current":"1.0.0"}';
+        restart();
+        return new Promise(() => {});
+      },
+    });
+    const me = await peer(first.address);
+    await connected(me.client);
+    await me.apply({ type: "checkEngineUpdate" });
+    expect(
+      await until(
+        me.client,
+        (state) => state.engineUpdate?.phase === "available" && state.engineUpdate,
+      ),
+    ).toEqual({
+      phase: "available",
+      current: "1.0.0",
+      newest: "2.0.0",
+    });
+    let back = Promise.resolve();
+    restart = () => {
+      back = first.close().then(async () => {
+        me.routeTo(await engine([], { home: first.home }));
+      });
+    };
+    const version = me.client.state.connection.serverVersion;
+    await me.apply({ type: "updateEngine" });
+    await until(me.client, (state) => state.engineUpdate?.phase === "restarting");
+    await back;
+    me.clock.advance(RETRY_MAX_MS);
+    expect(
+      await until(
+        me.client,
+        (state) => state.engineUpdate?.phase === "rolled-back" && state.engineUpdate,
+      ),
+    ).toEqual({
+      phase: "rolled-back",
+      version,
+    });
+    expect(me.sockets.at(-1)!.requested).toBe(first.address);
+    await me.apply({ type: "dismissEngineUpdate" });
+    expect(me.client.state.engineUpdate).toBeUndefined();
+  });
+
+  it("joins the update still running after a drop that was not the restart", async () => {
+    const answers: ((printed: string) => void)[] = [];
+    const first = await engine([], {
+      update: () => new Promise((resolve) => answers.push(resolve)),
+    });
+    const me = await peer(first.address);
+    await connected(me.client);
+    await me.apply({ type: "updateEngine", now: true });
+    await expect.poll(() => answers.length).toBe(1);
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.engineUpdate?.phase === "restarting");
+    me.clock.advance(RETRY_MAX_MS);
+    await until(me.client, (state) => state.engineUpdate?.phase === "updating");
+    // A read sent after it is answered after the engine took the call: frames are taken in order.
+    await me.client.read("checkins.list", {});
+    answers[0]!('{"updated":false,"current":"1.0.0"}\n');
+    expect(
+      await until(
+        me.client,
+        (state) => state.engineUpdate?.phase === "current" && state.engineUpdate,
+      ),
+    ).toEqual({
+      phase: "current",
+      current: "1.0.0",
+      asked: true,
+    });
+    // One program, which the second call joined; both calls asked to update now.
+    expect(answers).toHaveLength(1);
+    const sent = me.sockets
+      .flatMap((socket) => socket.sent)
+      .filter((frame) => frame.kind === "engine.update");
+    expect(sent.map((frame) => frame.payload)).toEqual([{ now: true }, { now: true }]);
+  });
+});

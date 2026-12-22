@@ -5,7 +5,13 @@
 // gateway has named itself there are none to show or send. They go with their task: when it is
 // deleted here, and, by the gateway's id of its session, when another task takes its key later.
 
-import { MAX_QUOTED_DRAFTS, MAX_QUOTES, splitQuotes, type Quote } from "@clawtrate/core";
+import {
+  MAX_QUOTED_DRAFTS,
+  MAX_QUOTES,
+  splitQuotes,
+  type Quote,
+  type ReplyQuote,
+} from "@clawtrate/core";
 import { useCallback, useSyncExternalStore } from "react";
 
 /**
@@ -18,7 +24,8 @@ export type QuotePlace = {
   taskKey: string;
   sessionId?: string | undefined;
 };
-export type HeldQuote = Quote & { id: string };
+type DraftQuote = Quote & { reply?: Pick<ReplyQuote, "at" | "messageId" | "comment"> };
+export type HeldQuote = DraftQuote & { id: string };
 
 const NONE: readonly HeldQuote[] = [];
 /** At most `MAX_QUOTED_DRAFTS` places, each with its session's id, when known, and its passages. */
@@ -92,11 +99,31 @@ export function dropQuotes(gatewayId: string | null, taskKey: string): void {
   for (const listener of [...listeners]) listener(null);
 }
 
+/** Whether passages wait under `taskKey`, for whichever session: a draft holds them there. */
+export const quotesKeptAt = (gatewayId: string | null, taskKey: string): boolean => {
+  const key = keyOf({ gatewayId, taskKey });
+  return key !== null && held.has(key);
+};
+
+/**
+ * A draft that follows its conversation to another key (`followDraft`): the passages waiting at
+ * `from` go to `to`, for whatever session `to` turns out to be, unless passages wait there already
+ * or a send of them is on its way. Nothing is told: a composer reads them at its own key as it draws.
+ */
+export function moveQuotes(gatewayId: string | null, from: string, to: string): void {
+  const fromKey = keyOf({ gatewayId, taskKey: from });
+  const toKey = keyOf({ gatewayId, taskKey: to });
+  const entry = fromKey ? held.get(fromKey) : undefined;
+  if (!toKey || !entry || held.has(toKey) || sending.has(fromKey!)) return;
+  held.delete(fromKey!);
+  held.set(toKey, { session: undefined, quotes: entry.quotes });
+}
+
 /**
  * Add a passage to `place`: "added", "full" when it already holds `MAX_QUOTES`, or "nowhere" while
  * the gateway hasn't named itself.
  */
-export function addQuote(place: QuotePlace, quote: Quote): "added" | "full" | "nowhere" {
+export function addQuote(place: QuotePlace, quote: DraftQuote): "added" | "full" | "nowhere" {
   // Nor while another session's passages are kept under the key and this one's isn't known yet:
   // they would be written over.
   if (!keyOf(place) || (keptForAnother(place) && !place.sessionId)) return "nowhere";
@@ -105,6 +132,16 @@ export function addQuote(place: QuotePlace, quote: Quote): "added" | "full" | "n
   made += 1;
   store(place, [...now, { ...quote, id: `quote-${made}` }], true);
   return "added";
+}
+
+export function editQuote(place: QuotePlace, id: string, comment: string) {
+  store(
+    place,
+    quotesAt(place).map((q) =>
+      q.id === id && q.reply ? { ...q, reply: { ...q.reply, comment } } : q,
+    ),
+    false,
+  );
 }
 
 export function removeQuote(place: QuotePlace, id: string): void {
@@ -180,7 +217,21 @@ export function recalled(text: string): { words: string; quotes: Quote[] } {
 }
 
 /** A recalled message's passages, back in `place` ahead of any there, as a failed send's are. */
-export function bringBack(place: QuotePlace, quotes: readonly Quote[]): void {
+export function bringBack(
+  place: QuotePlace,
+  work: readonly Quote[],
+  replies: readonly ReplyQuote[] = [],
+): void {
+  const quotes: DraftQuote[] = [
+    ...replies.map(({ from, text, cut, ...reply }) => ({
+      title: from ?? "Bot",
+      text,
+      where: null,
+      cut: !!cut,
+      reply,
+    })),
+    ...work,
+  ];
   putQuotesBack(
     place,
     quotes.map((quote) => {

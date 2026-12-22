@@ -49,7 +49,7 @@ async function openPip(page: Page) {
   await page.goto(own.url);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Pip\b/ })
+    .getByRole("button", { name: /^Pip(,|$)/ })
     .click();
   await expect(page.getByTestId("composer-input")).toBeVisible();
 }
@@ -57,9 +57,7 @@ async function openPip(page: Page) {
 test("F-033: messages and files come from the engine", async ({ page }) => {
   await openPip(page);
   // A task of its own, named by its first message, whose words the engine then finds.
-  // New task is the open bot's, at the head of its tasks.
-  await expect(page.getByTestId("new-task-row")).toHaveAttribute("title", /^New task for Pip /);
-  await page.getByTestId("new-task-row").click();
+  await page.getByRole("button", { name: "New task with Pip", exact: true }).click();
   // Typed only once the new task is open: words typed before it opens stay with the main chat.
   await expect(
     page
@@ -97,6 +95,5 @@ test("F-033: a message from the engine's search opens in its conversation, scrol
   await expect(page.locator(".title-pill-task")).toHaveText(MESSAGE);
   const unit = page.locator(".transcript .msg-unit").filter({ hasText: MESSAGE });
   await expect(unit).toBeInViewport();
-  await expect(unit.locator(".bubble")).toHaveClass(/search-hit/);
-  await expect(page.locator(".turn[data-search-focus]")).toBeFocused();
+  await expect(unit).toHaveAttribute("data-found", "ring");
 });

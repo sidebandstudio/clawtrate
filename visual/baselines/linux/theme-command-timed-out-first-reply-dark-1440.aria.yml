@@ -1,0 +1,3 @@
+- group "You": /theme midnight blue with soft gold accents
+- group "Studio":
+  - alert: The model didn't start a reply within 10 minutes. Your prompt and theme are unchanged.

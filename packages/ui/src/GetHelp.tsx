@@ -7,9 +7,10 @@
 // account, Connect an account (the gateway's own sign-in), or reading the accounts again. Its
 // AI prompt (#1756, F-677) shows exactly what it would copy, then copies it. The recent failed
 // attempts to connect (F-688) are one step away, with their codes.
+// On an engine its checks are the engine's own facts (`help.check`), with Check again alone.
 
 import type { HelpCheck, HelpFix, HelpState, HelpSubject } from "@clawtrate/core";
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { selectContents } from "./clipboard.ts";
@@ -17,6 +18,7 @@ import { CopyFace, useCopied } from "./copied.tsx";
 import {
   ATTEMPT_WORDS,
   attemptDetails,
+  HELP_WORDS,
   helpPrompt,
   OUTCOME_WORDS,
   REPAIR_WORDS,
@@ -27,52 +29,7 @@ import { requestBotSettings } from "./bots/settings-request.ts";
 import { stampTime } from "./format.ts";
 import { ChevronIcon, CloseIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
-
-/** Opens Get help, about a bot's failure when given one; null outside the app (a page that can't). */
-type OpenHelpFn = (subject?: HelpSubject) => void;
-const OpenHelp = createContext<OpenHelpFn | null>(null);
-
-export function HelpProvider({
-  open,
-  children,
-}: {
-  /** Null where the app offers no Get help. */
-  open: OpenHelpFn | null;
-  children: ReactNode;
-}) {
-  return <OpenHelp.Provider value={open}>{children}</OpenHelp.Provider>;
-}
-
-/** The function that opens Get help, or null where the app offers none. */
-export const useOpenHelp = () => useContext(OpenHelp);
-
-/** "Get help", beside a failure's own Try again. Nothing where the app offers no Help. */
-export function GetHelpButton({
-  size = "sm",
-  subject,
-  quiet = true,
-}: {
-  size?: "sm" | "lg";
-  /** The bot whose failure this button is under, with that run or routine. */
-  subject?: HelpSubject;
-  /** False where it sits on a card: there it is an ordinary button, with its fill. */
-  quiet?: boolean;
-}) {
-  const open = useOpenHelp();
-  if (!open) return null;
-  return (
-    <button
-      type="button"
-      className="button"
-      data-size={size}
-      data-variant={quiet ? "quiet" : undefined}
-      data-testid="get-help"
-      onClick={() => open(subject)}
-    >
-      Get help
-    </button>
-  );
-}
+export { GetHelpButton, HelpProvider, useOpenHelp } from "./help-context.tsx";
 
 /** Whether the repair has something to do: the connection, or a restart, isn't fine. */
 export function repairOffered(help: HelpState): boolean {
@@ -85,7 +42,7 @@ export function repairOffered(help: HelpState): boolean {
 
 /** What the panel says it is doing, or how the repair ended. */
 function statusWords(help: HelpState | null): string {
-  if (!help || help.status === "checking") return "Checking…";
+  if (!help || help.status === "checking") return HELP_WORDS.checking;
   if (help.status === "repairing") return "Reconnecting to your gateway…";
   return help.repair ? REPAIR_WORDS[help.repair] : "";
 }
@@ -134,7 +91,7 @@ function CheckRow({
         {check.causes && (
           <p className="help-causes">Possible causes, not confirmed: {check.causes}</p>
         )}
-        <p className="help-source">From: {check.source}</p>
+        <p className="help-source">{HELP_WORDS.from(check.source)}</p>
         {check.words !== null && (
           <p className="help-words" data-testid={`${id}-words`}>
             What the gateway said: “{check.words}”
@@ -198,6 +155,7 @@ export function HelpSheet({
   const busy = !help || help.status !== "ready";
   const said = statusWords(help);
   const botId = help?.subject?.botId ?? null;
+  const onEngine = info.engine === true || state.connection.engine === true;
   // A picker opens in the bot's settings, once the panel is out of the way; reading again reads
   // the bot's accounts with the app's own read, then checks.
   const onFix = (fix: HelpFix) => {
@@ -239,7 +197,7 @@ export function HelpSheet({
       <header className="b-head">
         <span />
         <h2 id="help-title" tabIndex={-1}>
-          Get help
+          {HELP_WORDS.title}
         </h2>
         <button
           type="button"
@@ -253,15 +211,18 @@ export function HelpSheet({
       </header>
       <div className="b-body">
         <p className="help-lead">
-          {botId === null || help?.subject?.desktop
-            ? "These checks look at this device and your gateway. They use no bot and no account, and send nothing anywhere else."
-            : "These checks look at this device, your gateway and this bot's settings. They send nothing to the bot's provider, and nothing anywhere else."}
+          {onEngine
+            ? HELP_WORDS.engineLead
+            : botId === null || help?.subject?.desktop
+              ? "These checks look at this device and your gateway. They use no bot and no account, and send nothing anywhere else."
+              : "These checks look at this device, your gateway and this bot's settings. They send nothing to the bot's provider, and nothing anywhere else."}
         </p>
         {help && help.checks.length > 0 && (
           <ul className="help-checks" data-testid="help-checks">
-            {help.checks.map((check) => (
+            {help.checks.map((check, index) => (
               <CheckRow
-                key={check.id}
+                // An engine checks each of its programs under one id.
+                key={`${check.id}:${index}`}
                 check={check}
                 onFix={botId === null && check.fix !== "read-again" ? undefined : onFix}
               />
@@ -314,18 +275,21 @@ export function HelpSheet({
             if (!busy) void send({ type: "helpCheck" }).catch(() => {});
           }}
         >
-          Check again
+          {HELP_WORDS.checkAgain}
         </button>
-        <button
-          type="button"
-          className="button"
-          aria-disabled={busy || undefined}
-          data-testid="help-prompt"
-          ref={promptButton}
-          onClick={openPrompt}
-        >
-          Copy AI prompt…
-        </button>
+        {/* Its prompt describes a gateway's connection, which an engine has none of. */}
+        {!onEngine && (
+          <button
+            type="button"
+            className="button"
+            aria-disabled={busy || undefined}
+            data-testid="help-prompt"
+            ref={promptButton}
+            onClick={openPrompt}
+          >
+            Copy AI prompt…
+          </button>
+        )}
       </footer>
     </div>
   );

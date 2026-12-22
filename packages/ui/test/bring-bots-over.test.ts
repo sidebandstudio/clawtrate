@@ -98,8 +98,10 @@ const idle: BringOver = {
   undo: async () => ({ kept: 0, changed: 0 }),
   clear: () => {},
   retry: () => {},
-  startUnsure: false,
-  dismissStartUnsure: () => {},
+  starts: [],
+  prevent: async () => {},
+  closeStart: () => {},
+  retryStart: () => {},
   checkAgain: () => {},
   dismissNotice: () => {},
 };
@@ -319,6 +321,11 @@ describe("what came over", () => {
       expect.objectContaining({ title: "The oldest messages of very long chats", count: 7 }),
       expect.objectContaining({ title: "Files not found", count: 2 }),
     ]);
+    // An older line a correction here replaced is kept out on purpose, not left behind (#3736).
+    expect(leftGroups({ memoryCorrected: 2, filesKept: 1 }, "hermes")).toEqual({
+      groups: [],
+      total: 0,
+    });
   });
 });
 
@@ -556,13 +563,13 @@ describe("the desk's round 2", () => {
   });
 
   it("the door on a machine's page: its name, for a person who can manage it", () => {
-    const row = (canAdmin: boolean) =>
+    const row = (canManage: boolean) =>
       text(
         renderToStaticMarkup(
           createElement(BridgeProvider, {
             bridge: {
               ...bridge,
-              getState: () => ({ connection: { canAdmin } }),
+              getState: () => ({ connection: { canManage } }),
             } as unknown as ClawtrateBridge,
             children: createElement(BringOverRow, { name: "this Mac", onClose: () => {} }),
           }),
@@ -1056,21 +1063,43 @@ describe("the desk's round 3", () => {
     );
   });
 
-  it("a start that wasn't confirmed has its own notice, with Close only", () => {
-    const html = renderToStaticMarkup(
-      createElement(BringNotice, {
-        run: null,
-        onShow: () => {},
-        onRetry: () => {},
-        onClose: () => {},
-        startUnsureOn: "homelab",
-      }),
+  it("F-782: a start that wasn't confirmed has its own notice, with only what it can do now", () => {
+    const notice = (state: "unknown" | "preventable" | "refused" | "settled", canRetry = false) =>
+      renderToStaticMarkup(
+        createElement(BringNotice, {
+          run: null,
+          onShow: () => {},
+          onRetry: () => {},
+          onClose: () => {},
+          where: "homelab",
+          starts: {
+            starts: [{ press: 1, state, canRetry }],
+            prevent: async () => {},
+            closeStart: () => {},
+            retryStart: () => {},
+          },
+        }),
+      );
+    const unsure =
+      "We couldn't confirm whether the import started on homelab. It may still be running.";
+    // Nothing known yet: its words and Close only.
+    expect(text(notice("unknown"))).toContain(unsure);
+    expect(text(notice("unknown"))).not.toMatch(/Try again|Prevent a late start/);
+    expect(notice("unknown")).toContain('aria-label="Close"');
+    // No start yet, read on this connection: the same words, and Prevent a late start.
+    expect(text(notice("preventable"))).toContain(unsure);
+    expect(text(notice("preventable"))).toContain("Prevent a late start");
+    expect(text(notice("preventable"))).not.toContain("Prevent a late start…");
+    expect(text(notice("preventable"))).not.toContain("Try again");
+    // Known: its own words, Try again only for the bringing over still held.
+    expect(text(notice("refused"))).toContain("This import didn't start on homelab.");
+    expect(text(notice("settled"))).toContain(
+      "This import didn't start on homelab and won't start later.",
     );
-    expect(text(html)).toContain(
-      "We couldn't confirm whether the import started on homelab. It may still be running.",
-    );
-    expect(text(html)).not.toContain("Try again");
-    expect(html).toContain('aria-label="Close"');
+    expect(text(notice("refused"))).not.toContain("Try again");
+    expect(text(notice("refused", true))).toContain("Try again");
+    expect(text(notice("settled", true))).toContain("Try again");
+    expect(text(notice("settled", true))).not.toContain("Prevent a late start");
   });
 
   it("Choose folder only where the app can choose one: under the sources, and on an empty OpenClaw", () => {

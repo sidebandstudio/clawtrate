@@ -90,6 +90,8 @@ export async function loadSentPicture(
     const stamp = await screenStamp(source, drawnOn);
     const read = await send({ type: "readSentPicture", ...picture, stamp });
     if (read.status === "failed") return failedWith(read.message, "other", read.answered);
+    // Over 5 MB, read a piece at a time: this iPhone doesn't draw one, so it is its file row.
+    if (read.status === "piece") return { status: "not-a-picture" };
     if (read.status !== "content") return { status: read.status };
     const bytes = await collectPicture(send, read.transfer, read.bytes);
     if (!bytes) return { status: "failed", reason: "parts-missing" };

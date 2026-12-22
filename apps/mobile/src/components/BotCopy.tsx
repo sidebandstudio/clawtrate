@@ -26,7 +26,7 @@ import {
   type ImportModelCheck,
   type ReadStamp,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Image, Modal, Pressable, ScrollView, TextInput, View } from "react-native";
 import {
   copyOffer,
@@ -62,6 +62,7 @@ import { BotJobInput } from "./BotJobInput.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { ScreenFrame } from "./ScreenFrame.tsx";
+import { HoldStackBack } from "./SwipeBack.tsx";
 import { SheetHeader } from "./SheetHeader.tsx";
 import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
 
@@ -103,6 +104,7 @@ function Sheet({
   done = false,
   action,
   onCancel,
+  onStack = false,
   children,
 }: {
   id: string;
@@ -114,13 +116,46 @@ function Sheet({
   /** The filled button, disabled until there is something to do. */
   action: { label: string; disabled: boolean; onPress: () => void };
   onCancel: () => void;
+  /** A sheet screen on the app's stack, not a modal of its own. */
+  onStack?: boolean;
   children: ReactNode;
 }) {
   const { c } = useTheme();
   const sheet = useSheetAnimation();
+  const holdSwipe = useContext(HoldStackBack);
+  // Working, it can't be swiped away either.
+  useLayoutEffect(() => (busy && holdSwipe ? holdSwipe() : undefined), [busy, holdSwipe]);
   const cancel = () => {
     if (!busy) onCancel();
   };
+  const body = (
+    <ScreenFrame top={false} testID={id} style={{ flex: 1, backgroundColor: c.bg }}>
+      <SheetHeader
+        id={id}
+        bodyID={`${id}-body`}
+        title={title}
+        cancel={{
+          testID: `${id}-cancel`,
+          label: done ? "Close" : "Cancel",
+          disabled: busy,
+          onPress: cancel,
+        }}
+        action={{ testID: `${id}-send`, busy, ...action }}
+      />
+      <ScrollView
+        testID={`${id}-body`}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{
+          paddingHorizontal: S["space-4"],
+          paddingBottom: S["space-6"],
+          gap: S["space-3"],
+        }}
+      >
+        {children}
+      </ScrollView>
+    </ScreenFrame>
+  );
+  if (onStack) return body;
   return (
     <Modal
       supportedOrientations={SHEET_TURNS}
@@ -129,31 +164,7 @@ function Sheet({
       presentationStyle="pageSheet"
       onRequestClose={cancel}
     >
-      <ScreenFrame top={false} testID={id} style={{ flex: 1, backgroundColor: c.bg }}>
-        <SheetHeader
-          id={id}
-          bodyID={`${id}-body`}
-          title={title}
-          cancel={{
-            testID: `${id}-cancel`,
-            label: done ? "Close" : "Cancel",
-            disabled: busy,
-            onPress: cancel,
-          }}
-          action={{ testID: `${id}-send`, busy, ...action }}
-        />
-        <ScrollView
-          testID={`${id}-body`}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{
-            paddingHorizontal: S["space-4"],
-            paddingBottom: S["space-6"],
-            gap: S["space-3"],
-          }}
-        >
-          {children}
-        </ScrollView>
-      </ScreenFrame>
+      {body}
     </Modal>
   );
 }
@@ -240,10 +251,15 @@ export function DuplicateSheet({
     },
     [],
   );
+  // The copy can be made after a fold: open it with the posture of the render it ends in.
+  const close = useRef(onClose);
+  useLayoutEffect(() => {
+    close.current = onClose;
+  });
   const named = copyName(name);
   const ended = (outcome: BotCopyOutcome) => {
     if (!live.current) return;
-    if (outcome.kind === "made") return onClose(outcome.plan.botId);
+    if (outcome.kind === "made") return close.current(outcome.plan.botId);
     if (outcome.kind === "unconfirmed") {
       setPhase("unconfirmed");
       return setError({
@@ -350,8 +366,10 @@ function Unfold({ id, title, lines }: { id: string; title: string; lines: readon
 export function ImportSheet({
   state,
   onClose,
+  onStack = false,
 }: {
   state: ClawtrateState;
+  onStack?: boolean;
   /** `open`: the new bot, once it is made. */
   onClose: (open: string | null) => void;
 }) {
@@ -367,7 +385,7 @@ export function ImportSheet({
     },
     [],
   );
-  const offer = copyOffer(state.connection, { readOnly: false });
+  const offer = copyOffer(state.connection);
 
   // The file read in core's order; nothing of a refused file is used or shown but its reason.
   const choose = async () => {
@@ -593,6 +611,7 @@ export function ImportSheet({
       done={phase.at === "unconfirmed"}
       action={action}
       onCancel={() => onClose(null)}
+      onStack={onStack}
     >
       {body}
     </Sheet>

@@ -5,53 +5,102 @@
   - list:
     - listitem:
       - heading "Bots" [level=2]
+      - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
       - button "Add a bot"
     - listitem:
       - list "Bot list":
         - listitem:
+          - button "Otto's chats" [expanded]
           - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
           - button "More for Otto"
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+              - button "More for Main"
+            - listitem:
+              - button "Weekly backup check, pinned, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+              - button "More for Weekly backup check"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+              - button "More for Rotate the logs on every machine in the rack before the disks fill up again"
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+              - button "More for Disk almost full on the media box"
+            - listitem:
+              - button "Certificate renewal warning"
+              - button "Settle Certificate renewal warning"
+              - button "More for Certificate renewal warning"
+            - listitem:
+              - button "Router firmware"
+              - button "Settle Router firmware"
+              - button "More for Router firmware"
+            - listitem:
+              - button "Printer offline again"
+              - button "Settle Printer offline again"
+              - button "More for Printer offline again"
+            - listitem:
+              - button "NAS scrub schedule"
+              - button "Settle NAS scrub schedule"
+              - button "More for NAS scrub schedule"
+            - listitem:
+              - button "Why does the garage camera drop off the network every night around two"
+              - button "Settle Why does the garage camera drop off the network every night around two"
+              - button "More for Why does the garage camera drop off the network every night around two"
+            - listitem:
+              - button "UPS battery report"
+              - button "Settle UPS battery report"
+              - button "More for UPS battery report"
+            - listitem:
+              - button "Guest Wi-Fi password"
+              - button "Settle Guest Wi-Fi password"
+              - button "More for Guest Wi-Fi password"
+            - listitem:
+              - button "Media server update"
+              - button "Settle Media server update"
+              - button "More for Media server update"
+            - listitem:
+              - button "Thermostat schedule"
+              - button "Settle Thermostat schedule"
+              - button "More for Thermostat schedule"
+            - listitem:
+              - button "DNS blocklist review"
+              - button "Settle DNS blocklist review"
+              - button "More for DNS blocklist review"
+            - listitem:
+              - button "Old tickets cleanup"
+              - button "Settle Old tickets cleanup"
+              - button "More for Old tickets cleanup"
+            - listitem:
+              - button "Show less" [expanded]
+            - listitem:
+              - button "Settled"
         - listitem:
+          - button "Juniper's chats"
           - button "Juniper, 3 tasks, unread, research": Juniper research
           - button "More for Juniper"
+          - button "New task with Juniper"
         - listitem:
+          - button "Marlow's chats"
           - button "Marlow, editing": Marlow editing
           - button "More for Marlow"
+          - button "New task with Marlow"
         - listitem:
+          - button "Pip's chats"
           - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
           - button "More for Pip"
+          - button "New task with Pip"
         - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
           - button "More for Quartermaster of the Family Calendar and Errands"
+          - button "New task with Quartermaster of the Family Calendar and Errands"
     - listitem:
       - button "Show all 5 bots": All 5 bots
-    - listitem:
-      - heading "Tasks" [level=2]
-      - button "New task"
-      - list "Otto's tasks":
-        - listitem:
-          - button "Weekly backup check, pinned, unread": Weekly backup check
-          - button "More for Weekly backup check"
-        - listitem:
-          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
-          - button "More for Rotate the logs on every machine in the rack before the disks fill up again"
-        - listitem:
-          - button "Disk almost full on the media box"
-          - button "More for Disk almost full on the media box"
-        - listitem:
-          - button "Certificate renewal warning"
-          - button "More for Certificate renewal warning"
-        - listitem:
-          - button "Router firmware"
-          - button "More for Router firmware"
-        - listitem:
-          - button "Printer offline again"
-          - button "More for Printer offline again"
-        - listitem:
-          - button "Show all 15"
-        - listitem:
-          - button "Archived"
   - status
   - button "Routines"
   - button "This Mac, running."

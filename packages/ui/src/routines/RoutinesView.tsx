@@ -6,14 +6,17 @@
 // 9 and 10); without it nothing that writes is offered.
 
 import { BRING_WORDS } from "../import/words.ts";
-import { GetHelpButton } from "../GetHelp.tsx";
+import { GetHelpButton } from "../help-context.tsx";
+import type { RoutinesMode, RoutinesNav } from "./nav.ts";
+export { ROUTINES_HOME, type RoutinesMode, type RoutinesNav } from "./nav.ts";
 import {
   listedBots,
   type Bot,
   type ClawtrateState,
-  type HostInfo,
   type Routine,
   type RoutineRun,
+  type RoutineRemove,
+  type RoutineRestore,
   type RoutineRuns,
   type Task,
   MAX_SHOWN_RUNS,
@@ -32,8 +35,9 @@ import { flushSync } from "react-dom";
 import { Menu, type MenuEntry } from "../Menu.tsx";
 import { GrantedBar, useAnnouncer, useGranted } from "../bots/parts.tsx";
 import {
-  canAdmin,
+  canManage,
   DeleteRoutine,
+  deletesAtOnce,
   routineEntries,
   RunNoteLine,
   useRoutineActions,
@@ -64,7 +68,7 @@ import { ScheduleList, Templates } from "./Schedule.tsx";
 import { templateDraft, type RoutineTemplate } from "./templates.ts";
 import { runTask, useRunRefresh } from "./runHistory.ts";
 import { useKeyedRead, type Read } from "./read.ts";
-import { shownStamp } from "../stamp.ts";
+import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
 import {
   ownerOf,
   routineZone,
@@ -79,33 +83,21 @@ import {
   nextRunWords,
   nextRunZoneWords,
   omittedWords,
+  ROUTINE_SAID,
   ROUTINES_EMPTY,
   scheduleLine,
+  UNDO,
   zoneOf,
 } from "./words.ts";
 import { atStart, machineName } from "../format.ts";
+import { haptic } from "../haptics.ts";
+import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
+import { notSentDelete, restoreNote } from "./refusals.ts";
 import "./routines.css";
-
-/** Schedule is `list`, Calendar one of its three spans, and History `history`. */
-export type RoutinesMode = "list" | "day" | "3day" | "week" | "history";
-
-/** Where the view is: its mode and bot, and the routine and run open in it. */
-export type RoutinesNav = {
-  mode: RoutinesMode;
-  bot: string | null;
-  routine: string | null;
-  /**
-   * A run of the open routine: the one chosen on its page, or the one a row in
-   * the rail names by its start, until its read finds it and it is bound.
-   */
-  run: RoutineRun | { runAt: number } | null;
-};
 
 const isRun = (run: RoutinesNav["run"]): run is RoutineRun => run !== null && "jobId" in run;
 
 const capital = (text: string) => text[0]!.toUpperCase() + text.slice(1);
-
-export const ROUTINES_HOME: RoutinesNav = { mode: "list", bot: null, routine: null, run: null };
 
 function useNow(): number {
   const [now, setNow] = useState(() => Date.now());
@@ -706,7 +698,6 @@ function RunView({
 
 export function RoutinesView({
   state,
-  info,
   owner,
   nav,
   onNav,
@@ -715,9 +706,10 @@ export function RoutinesView({
   workLinks,
   narrow,
   phone,
+  openBot = null,
+  onUnsaved,
 }: {
   state: ClawtrateState;
-  info: HostInfo;
   /** The verified id of the engine or gateway these routines are on; null until it is known. */
   owner: string | null;
   nav: RoutinesNav;
@@ -729,6 +721,10 @@ export function RoutinesView({
   narrow: boolean;
   /** One pane: the view switch offers List and Day, and Back goes to the bots. */
   phone: boolean;
+  /** The bot open beside Routines, which a new routine starts on when no bot is chosen here. */
+  openBot?: string | null;
+  /** Told whether the open editor holds changes that aren't saved. */
+  onUnsaved?: (unsaved: boolean) => void;
 }) {
   const now = useNow();
   const bridge = useBridge();
@@ -848,14 +844,105 @@ export function RoutinesView({
     if (filteredBotMissing) onNav({ ...nav, bot: null });
   }, [filteredBotMissing, nav, onNav]);
   // Every way into a write passes here: below admin nothing opens.
-  const admin = canAdmin(state.connection, info);
+  const admin = canManage(state.connection);
   const granted = useGranted(state.connection);
+  // A pause, a resume or a delete is said in the view's notice, with Undo, as Settle is.
+  const notices = useActionRunner(announce);
   const actions = useRoutineActions(
     announce,
     store.routines,
     store.listedOn,
     shownStamp(state.connection),
+    notices.tell,
   );
+  // What is on screen now, for a reply that lands after the person moved on or reconnected.
+  const latest = useRef({ nav, listedOn: store.listedOn, connection: state.connection });
+  latest.current = { nav, listedOn: store.listedOn, connection: state.connection };
+  /** Leaves a deleted routine's page, only if the view still shows it. */
+  const leaveDeleted = (id: string) => {
+    const now = latest.current.nav;
+    if (now.routine === id) onNav({ ...now, routine: null, run: null });
+  };
+  /** A delete with no confirmation, on an engine that keeps the routine for Undo. */
+  const removeNow = async (routine: Routine) => {
+    let result: RoutineRemove;
+    const shown = shownStamp(state.connection);
+    try {
+      result = await bridge.invoke({
+        type: "removeRoutine",
+        id: routine.id,
+        listedOn: store.listedOn,
+        stamp: await screenStamp(bridge, shown),
+      });
+    } catch (failure) {
+      const why = failure instanceof Error ? failure.message : String(failure);
+      return notices.tell({ tone: "danger", text: `Couldn't delete “${routine.name}”: ${why}` });
+    }
+    if (!mounted.current) return;
+    if (result.status !== "removed")
+      return notices.tell({
+        tone: "danger",
+        text:
+          result.status === "unknown"
+            ? `Not confirmed. ${result.error}`
+            : result.status === "not-sent"
+              ? notSentDelete(result.reason)
+              : `Couldn't delete “${routine.name}”: ${result.error}`,
+      });
+    haptic("confirm");
+    notices.tell({
+      tone: "info",
+      text: ROUTINE_SAID.deleted(routine.name),
+      action: {
+        label: UNDO,
+        undo: true,
+        onSelect: () => void restore(routine, shown, result.change),
+      },
+    });
+    leaveDeleted(routine.id);
+  };
+  /**
+   * Undo of a delete: the engine puts it back as it was, with its runs, within the hour, unless it
+   * was put back and deleted again since (`ifChange`, the delete this Undo is for). It goes to the
+   * engine the delete was on (`shown`), with the list shown now. One that wasn't sent can be tried
+   * again, there; on another engine it is said, and not offered again.
+   */
+  const restore = async (routine: Routine, shown: ShownStamp, ifChange?: string) => {
+    const now = latest.current;
+    const elsewhere =
+      now.connection.target !== shown.target ||
+      (shown.gatewayId !== null && now.connection.gatewayId !== shown.gatewayId);
+    let result: RoutineRestore | null = null;
+    let note: string | null;
+    if (elsewhere) note = restoreNote(routine.name, { status: "not-sent", reason: "gateway" });
+    else
+      try {
+        result = await bridge.invoke({
+          type: "restoreRoutine",
+          id: routine.id,
+          ...(ifChange === undefined ? {} : { ifChange }),
+          listedOn: now.listedOn,
+          stamp: await screenStamp(bridge, shown),
+        });
+        note = restoreNote(routine.name, result);
+      } catch (failure) {
+        note = `Couldn't put back “${routine.name}”: ${failure instanceof Error ? failure.message : String(failure)}`;
+      }
+    const again =
+      result?.status === "not-sent" && result.reason !== "admin"
+        ? {
+            action: {
+              label: UNDO,
+              undo: true,
+              onSelect: () => void restore(routine, shown, ifChange),
+            },
+          }
+        : {};
+    if (note !== null) return notices.tell({ tone: "danger", text: note, ...again });
+    // Put back: the trackpad says so only once the engine has.
+    haptic("return");
+    announce(ROUTINE_SAID.putBack(routine.name));
+  };
   const [editor, setEditor] = useState<EditorTarget | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
@@ -873,7 +960,13 @@ export function RoutinesView({
     trigger?: HTMLElement;
   } | null>(null);
   const edit = (target: EditorTarget) => admin && setEditor(target);
-  const remove = (routine: Routine) => admin && setDeleting(routine);
+  // On an engine that keeps a deleted routine to put back, Delete goes at once and says so with
+  // Undo; anywhere else it asks first, since nothing can bring it back.
+  const remove = (routine: Routine) => {
+    if (!admin) return;
+    if (deletesAtOnce(state.connection)) void removeNow(routine);
+    else setDeleting(routine);
+  };
   // A row pressed opens the editor; as it closes, focus goes back to that row, wherever its
   // routine is listed now (a new time moves it to another day).
   const pressed = useRef<string | null>(null);
@@ -920,9 +1013,21 @@ export function RoutinesView({
   const live = shown && !deleted ? shown.routine : null;
   // The list is complete for a bot's usual zone only when nothing of the engine's is left out.
   const complete = store.omitted === 0;
+  // A new routine is for the bot chosen here; with All bots, the bot that is open, if the rail
+  // lists it; else the default bot, else the first.
+  const startingBot = () => {
+    const listed = listedBots(state);
+    return (
+      nav.bot ??
+      (
+        listed.find((each) => each.id === openBot) ??
+        listed.find((each) => each.isDefault) ??
+        listed[0]
+      )?.id
+    );
+  };
   const startFrom = (template: RoutineTemplate) => {
-    const botId =
-      nav.bot ?? (listedBots(state).find((each) => each.isDefault) ?? listedBots(state)[0])?.id;
+    const botId = startingBot();
     if (botId)
       edit({
         mode: "new",
@@ -941,8 +1046,7 @@ export function RoutinesView({
   };
   /** A new routine that runs once, at nine on `day`, or in an hour when that has passed. */
   const onDay = (day: number) => {
-    const botId =
-      nav.bot ?? (listedBots(state).find((each) => each.isDefault) ?? listedBots(state)[0])?.id;
+    const botId = startingBot();
     if (!botId) return;
     const nine = day + 9 * 3_600_000;
     const at = nine > now ? nine : Math.ceil((now + 1) / 3_600_000) * 3_600_000;
@@ -1049,7 +1153,20 @@ export function RoutinesView({
                 : undefined
             }
             data-testid="new-routine"
-            onClick={() => edit({ mode: "new", botId: nav.bot })}
+            onClick={() => {
+              // With All bots the bot isn't fixed: one that leaves while the form is open gives
+              // way to another, as with no bot open.
+              const botId = startingBot();
+              edit(
+                nav.bot === null && botId
+                  ? {
+                      mode: "new",
+                      botId: null,
+                      from: newDraft(botId, store.routines, now, complete),
+                    }
+                  : { mode: "new", botId: nav.bot },
+              );
+            }}
           >
             <PlusIcon />
             <span>New routine</span>
@@ -1062,10 +1179,20 @@ export function RoutinesView({
             narrow={narrow}
             onEdit={() => edit({ mode: "edit", routine: live })}
             onDelete={() => remove(live)}
+            removesNow={deletesAtOnce(state.connection)}
           />
         )}
       </header>
       <div className="r-body">
+        {notices.notice && (
+          <div className="r-notice-band" data-testid="routine-notice-band">
+            <RailNoticeLine
+              notice={notices.notice}
+              dismiss={notices.dismiss}
+              onHold={notices.hold}
+            />
+          </div>
+        )}
         {deleted && (
           <Note tone="warn" testId="routine-deleted">
             <p role="status">
@@ -1323,11 +1450,12 @@ export function RoutinesView({
       {editor && (
         <Editor
           state={state}
-          info={info}
           target={editor}
           onClose={closeEditor}
+          {...(onUnsaved ? { onUnsaved } : {})}
           onSaved={(routine, created) => {
             setEditor(null);
+            haptic("confirm");
             announce(created ? "Routine created" : "Saved");
             if (created) onNav({ ...nav, routine: routine.id, run: null });
             else backToRow();
@@ -1350,13 +1478,27 @@ export function RoutinesView({
           listedOn={store.listedOn}
           shown={shownStamp(state.connection)}
           onCancel={() => setDeleting(null)}
-          onDeleted={() => {
+          onDeleted={(restorable, change) => {
+            const shown = shownStamp(state.connection);
             // A reply that comes back once this view is gone (closed, covered, another machine)
             // is said, focused and followed nowhere.
             if (!mounted.current) return;
-            announce(`Deleted ${deleting.name}`);
+            haptic("confirm");
+            // Undo only where the engine keeps it to put back.
+            const gone = deleting;
+            if (restorable)
+              notices.tell({
+                tone: "info",
+                text: ROUTINE_SAID.deleted(gone.name),
+                action: {
+                  label: UNDO,
+                  undo: true,
+                  onSelect: () => void restore(gone, shown, change),
+                },
+              });
+            else announce(`Deleted ${gone.name}`);
             setDeleting(null);
-            onNav({ ...nav, routine: null, run: null });
+            leaveDeleted(gone.id);
           }}
         />
       )}
@@ -1371,12 +1513,15 @@ function PageActions({
   narrow,
   onEdit,
   onDelete,
+  removesNow,
 }: {
   routine: Routine;
   actions: RoutineActions;
   narrow: boolean;
   onEdit: () => void;
   onDelete: () => void;
+  /** Delete goes at once, with Undo after (`ConnectionState.routineRestore`). */
+  removesNow: boolean;
 }) {
   const [more, setMore] = useState<HTMLElement | null>(null);
   const starting = actions.runs[routine.id]?.status === "starting";
@@ -1430,7 +1575,7 @@ function PageActions({
           entries={routineEntries(
             routine,
             actions,
-            { edit: onEdit, remove: onDelete },
+            { edit: onEdit, remove: onDelete, removesNow },
             () => setMore(null),
             narrow ? ["pause", "edit", "delete"] : ["delete"],
           )}

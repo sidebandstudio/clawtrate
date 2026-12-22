@@ -1,0 +1,746 @@
+/* A call with a task's bot: its row in the chat's history, with the exchange under it once opened;
+   and while it is on, Call in the composer, the Calling card, the strip at the top of the chat and
+   the transcript sheet. Theme colors only. Only the chevron, the meter and the Clawling move, on
+   transform, and they hold still under reduced motion. */
+
+/* The row: one quiet pill, centred in the chat, with the exchange under it once opened. */
+.call-row {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+}
+
+.call-row-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  min-height: 40px;
+  padding: 4px 6px 4px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+.call-row-toggle {
+  cursor: pointer;
+}
+
+.call-row-toggle:hover {
+  background: var(--bg-hover);
+}
+
+.call-row-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 8px 0 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.call-row-glyph {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.call-row-glyph .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.call-row-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.call-row-subject {
+  color: var(--text-muted);
+}
+
+.call-row-wave {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--text-faint);
+}
+
+.call-row-time {
+  flex: none;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.call-row-chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--text-faint);
+  transform: rotate(90deg);
+  transition: transform var(--dur-base) var(--ease-out);
+}
+
+.call-row[data-open] .call-row-chevron {
+  transform: rotate(-90deg);
+}
+
+.call-row-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.call-row-rule {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--border-strong);
+}
+
+.call-row-rate.icon-button {
+  width: 32px;
+  height: 32px;
+  color: var(--text-muted);
+}
+
+.call-row-rate[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.call-row-body {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  text-align: left;
+}
+
+.call-lines {
+  display: grid;
+  grid-template-columns: fit-content(35%) minmax(0, 1fr);
+  overflow-wrap: anywhere;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Each line is a row of the list's grid, with a box of its own: a jump lands on it, and a reading
+   place is held by it. */
+.call-line {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
+/* A line opened from a search result: the ring a message's bubble takes. */
+.call-line-words.search-hit {
+  border-radius: 4px;
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+  animation: s-hit 2.4s linear forwards;
+}
+
+:root[data-motion="reduce"] .call-line-words.search-hit {
+  animation: none;
+}
+
+.call-line-who {
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+  line-height: 22px;
+}
+
+.call-line[data-who="bot"] .call-line-who {
+  color: var(--accent);
+}
+
+.call-line-words {
+  font-size: var(--text-base);
+  line-height: 22px;
+  text-wrap: pretty;
+}
+
+.call-line-cut {
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  font-style: italic;
+}
+
+.call-row-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.call-lines:empty + .call-row-foot,
+.call-row-body > .call-row-foot:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.call-row-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+}
+
+.call-row-note {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.call-row-fold > summary {
+  display: none;
+}
+
+.call-row-fold {
+  width: min(100%, 620px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .call-row-chevron {
+    transition: none;
+  }
+
+  .call-line-words.search-hit {
+    animation: none;
+  }
+}
+
+/* A call still on: the words alone, with the dot of something live. */
+.call-row[data-live] .call-row-pill {
+  gap: var(--space-2);
+  padding: 4px 14px 4px 12px;
+}
+
+/* This window's own call: its row is a button that opens the live transcript. */
+button.call-row-pill {
+  cursor: pointer;
+}
+
+button.call-row-pill:hover {
+  background: var(--bg-hover);
+}
+
+.call-row[data-live] .call-row-chevron {
+  transform: none;
+}
+
+/* Call again: at the foot's end, after its facts and notes. */
+.call-row-facts {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.call-row-again {
+  margin-left: auto;
+}
+
+/* Words still being heard, under the sheet's lines, not yet a message. */
+.call-line-pending {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-4);
+  margin: var(--space-2) 0 0;
+}
+
+.call-line-pending .call-line-words {
+  color: var(--text-muted);
+}
+
+/* Call in the composer: a secondary pill beside Dictate and before the filled Send. During a call
+   it says so, in the accent. */
+.call-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px 0 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--button-fill);
+  box-shadow: inset 0 0 0 1px var(--button-line);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.call-button:hover {
+  background: var(--button-fill-hover);
+}
+
+.call-button:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+
+.call-button[aria-disabled="true"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text-faint);
+  cursor: default;
+}
+
+/* On a light surface grey is what disabled looks like (the standard, rule 9). */
+:root[data-theme="light"] .call-button[aria-disabled="true"] {
+  background: var(--bg-bubble);
+  box-shadow: none;
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] .call-button[aria-disabled="true"] {
+    background: var(--bg-bubble);
+    box-shadow: none;
+  }
+}
+
+.call-button[data-on] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+  color: var(--accent);
+}
+
+.call-button .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.call-button-dot,
+.call-hears-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.composer-box .icon-button[data-variant="quiet"][aria-disabled="true"] {
+  color: var(--text-faint);
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* The strip: floating at the top of the chat, over the messages, with who hears under it. */
+.call-top,
+.transcript-wrap:has(> .call-top) > :is(.transcript, .way-back) {
+  --call-top: calc((var(--header-height) + var(--title-pill-height)) / 2 + 8px);
+}
+
+/* Leave the same space below the microphone line as above the strip. The mask and
+   scroll padding both follow this edge. */
+.transcript-wrap:has(> .call-top) > .transcript {
+  --under-pill: calc(var(--call-top) + var(--call-height) + 8px);
+}
+
+/* Scroll padding alone cannot bring the first message below the strip at scrollTop zero.
+   Give it room there too, and keep Find and the reading line at the same clear edge. */
+.transcript-wrap:has(> .call-top) > .transcript > .transcript-inner {
+  padding-top: var(--clear);
+}
+
+.call-top {
+  position: absolute;
+  top: var(--call-top);
+  left: 50%;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.call-top > * {
+  pointer-events: auto;
+}
+
+.call-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  max-width: 100%;
+  padding: 5px 6px 5px 5px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+}
+
+.call-strip[data-nudged] {
+  animation: call-nudge 420ms var(--ease-out);
+}
+
+@keyframes call-nudge {
+  0%,
+  100% {
+    transform: none;
+  }
+  30% {
+    transform: scale(1.04);
+  }
+  60% {
+    transform: scale(0.99);
+  }
+}
+
+.call-face {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--bg-inset);
+  box-shadow: inset 0 0 0 1.5px var(--accent-line);
+  transition: transform 90ms linear;
+}
+
+.call-face .avatar {
+  width: 32px;
+  height: 32px;
+}
+
+.call-strip[data-muted] .call-face {
+  box-shadow: inset 0 0 0 1.5px var(--border-strong);
+}
+
+/* The meter gives way before the controls. The name and microphone line each get two lines. */
+.call-who {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.call-name {
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.call-name,
+.call-hears-text {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.call-state {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.call-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.call-word {
+  color: var(--accent);
+}
+
+.call-word[data-tone="working"] {
+  color: var(--text-muted);
+}
+
+.call-word[data-tone="muted"] {
+  color: var(--warn);
+}
+
+.call-meter {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+}
+
+.call-meter > span {
+  flex: none;
+  width: 2.5px;
+  height: 26px;
+  border-radius: 2px;
+  background: var(--accent);
+  transform-origin: center;
+}
+
+.call-meter[data-rest] > span {
+  background: var(--text-faint);
+}
+
+.call-strip[data-muted] .call-meter > span {
+  background: var(--text-faint);
+}
+
+.call-controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.call-controls .icon-button {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--button-fill);
+  color: var(--text);
+}
+
+.call-controls .icon-button:hover {
+  background: var(--button-fill-hover);
+}
+
+.call-controls .icon-button[aria-pressed="true"] {
+  background: var(--bg-inverse);
+  color: var(--text-inverse);
+}
+
+.call-mute-slash {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 18px;
+  height: 1.6px;
+  border-radius: 1px;
+  background: currentColor;
+  transform: translate(-50%, -50%) rotate(-45deg);
+}
+
+.call-hang-up.icon-button,
+.call-controls .call-hang-up.icon-button {
+  width: 56px;
+  border-radius: var(--radius-pill);
+  background: var(--danger);
+  color: var(--text-inverse);
+}
+
+.call-hang-up.icon-button:hover,
+.call-controls .call-hang-up.icon-button:hover {
+  background: color-mix(in srgb, var(--danger) 88%, var(--text));
+}
+
+.call-hears {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 3px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  box-shadow: inset 0 0 0 1px var(--border);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.call-hears[data-muted] {
+  background: var(--warn-soft);
+  box-shadow: inset 0 0 0 1px var(--warn-line);
+  color: var(--warn);
+}
+
+/* Calling: a card in the middle of the chat until the call is on. */
+.call-calling {
+  position: absolute;
+  top: calc((var(--header-height) + var(--title-pill-height)) / 2 + 24px);
+  left: 50%;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: min(300px, calc(100% - 32px));
+  padding: var(--space-6) var(--space-4) var(--space-5);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+  transform: translateX(-50%);
+  text-align: center;
+}
+
+.call-calling-face {
+  display: grid;
+  place-items: center;
+  width: 104px;
+  height: 104px;
+  margin-bottom: var(--space-2);
+  border-radius: 50%;
+  background: var(--bg-inset);
+  box-shadow:
+    inset 0 0 0 1.5px var(--accent-line),
+    0 0 0 10px var(--accent-soft);
+}
+
+.call-calling-face .avatar {
+  width: 72px;
+  height: 72px;
+}
+
+.call-calling-name,
+.call-hears,
+.call-line-pending {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.call-calling-name {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-strong);
+}
+
+.call-calling-state {
+  font-size: var(--text-md);
+  color: var(--text-muted);
+}
+
+.call-calling .call-hang-up {
+  height: 40px;
+  margin-top: var(--space-3);
+}
+
+/* The live transcript: a sheet over the lower chat, above the composer. */
+.call-sheet {
+  position: absolute;
+  right: 16px;
+  bottom: 8px;
+  left: 16px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  max-width: var(--transcript-max);
+  max-height: min(360px, 55%);
+  margin: 0 auto;
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+}
+
+.call-sheet-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 8px 8px 8px 18px;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-md);
+}
+
+.call-sheet-head .call-time {
+  color: var(--text-muted);
+}
+
+.call-sheet-head .icon-button {
+  margin-left: auto;
+}
+
+.call-sheet-body {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-3) 18px;
+  overflow-y: auto;
+}
+
+.call-sheet-foot {
+  flex: none;
+  margin: 0;
+  padding: 10px 18px;
+  border-top: 1px solid var(--border);
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+
+/* In reading view the chat is inert. Keep the call above the file with its composer. */
+.artifact-reader > :is(.call-top, .call-calling, .call-sheet) {
+  position: fixed;
+  z-index: 14;
+}
+.artifact-reader > .call-sheet {
+  bottom: 100px;
+}
+
+/* A narrow chat keeps the face, the state, Mute and Hang up; the meter gives way. */
+@container main (max-width: 560px) {
+  .call-meter {
+    display: none;
+  }
+
+  .call-strip {
+    gap: var(--space-2);
+  }
+
+  /* A single long word can otherwise leave only the microphone prefix on
+     the first line and push the end of the sentence off the second. */
+  .call-hears[data-unbroken] {
+    word-break: break-all;
+  }
+
+  .call-button span:last-child {
+    display: none;
+  }
+
+  .call-button {
+    width: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .call-button[data-on] {
+    width: auto;
+    padding: 0 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .call-strip[data-nudged] {
+    animation: none;
+  }
+
+  .call-face {
+    transition: none;
+  }
+}

@@ -20,15 +20,22 @@ import { ASK_COMMANDS } from "./commands/ask.ts";
 import { BOT_ADMIN_COMMANDS } from "./commands/bot-admin.ts";
 import { BOT_COPY_COMMANDS } from "./commands/bot-copy.ts";
 import { BOT_COMMANDS } from "./commands/bots.ts";
+import { CALL_COMMANDS } from "./commands/calls.ts";
+import { CONNECTION_COMMANDS } from "./commands/connections.ts";
+import { ENGINE_UPDATE_COMMANDS } from "./commands/engine-update.ts";
 import { LINE_COMMANDS } from "./commands/lines.ts";
 import { FILE_COMMANDS } from "./commands/files.ts";
 import { EXTRA_COMMANDS } from "./commands/extras.ts";
+import { EXCHANGE_COMMANDS } from "./commands/exchange.ts";
 import { HANDED_COMMANDS } from "./commands/handed.ts";
+import { HELP_COMMANDS } from "./commands/help.ts";
+import { WORK_MACHINE_COMMANDS } from "./commands/work-machines.ts";
 import { IMPORT_COMMANDS } from "./commands/imports.ts";
 import { RETRY_COMMANDS } from "./commands/retry.ts";
 import { LINK_COMMANDS } from "./commands/links.ts";
 import { MENU_COMMANDS } from "./commands/menus.ts";
 import { MODEL_COMMANDS } from "./commands/models.ts";
+import { MOVE_COMMANDS } from "./commands/move-bots.ts";
 import { ROUTINE_COMMANDS } from "./commands/routines.ts";
 import { TASK_LIST_COMMANDS } from "./commands/task-list.ts";
 import { TASK_COMMANDS } from "./commands/tasks.ts";
@@ -36,6 +43,7 @@ import { USAGE_COMMANDS } from "./commands/usage.ts";
 import { WORK_FILE_COMMANDS } from "./commands/work-files.ts";
 import { SYSTEM_CLOCK, type EngineClock } from "./clock.ts";
 import { NotAvailable } from "./errors.ts";
+import type { StartRecovery } from "./start-recovery.ts";
 
 const BUSY = "Too many requests are waiting; try again when they finish.";
 
@@ -45,11 +53,25 @@ type Of<K extends Kind> = Extract<BridgeCommand, { type: K }>;
 /** What a command's handler may use of its viewer. */
 export interface Viewer {
   client: EngineClient;
+  /** A renderer may disappear before its dialog gets a close event. */
+  mac?: { key: string; view: string; leave(): void };
+  /** This viewer's call, from the moment the start goes to the engine. */
+  call?: {
+    key: string;
+    leave(): void;
+    end(id: string, incomplete?: boolean): Promise<void> | undefined;
+  };
+  /** Only subscriptions that offered image input on this connection. */
+  imageOffers: Map<string, { agent: string; illustration?: true; connectedAt: number | null }>;
   policy: BridgePolicy;
   /** The key of a task this viewer has open; any other throws. */
   mine(key: string): string;
-  /** Opens a task for this viewer, within its limit. */
-  open(key: string): void;
+  /**
+   * Opens a task for this viewer, within its limit. A `preview` only holds it, and counts as no
+   * one reading it until the viewer opens it as its own. A `spare` one is closed when another needs
+   * room.
+   */
+  open(key: string, preview?: boolean, spare?: boolean): void;
   close(key: string): void;
   /** A task this viewer creates counts against its limit from the start, and is open once made. */
   created(make: () => Promise<string>): Promise<{ key: string }>;
@@ -68,6 +90,11 @@ export interface Viewer {
   signal: AbortSignal;
   /** What times this viewer's waits. */
   clock: EngineClock;
+  /**
+   * The starts of bringing bots over whose answer never came, as the host keeps them for this
+   * viewer's window; none where the host keeps none.
+   */
+  recovery?: StartRecovery;
 }
 
 export type Handlers = {
@@ -80,6 +107,7 @@ export const ANSWERED: Handlers = {
   ...TASK_COMMANDS,
   ...FILE_COMMANDS,
   ...HANDED_COMMANDS,
+  ...EXCHANGE_COMMANDS,
   ...EXTRA_COMMANDS,
   ...RETRY_COMMANDS,
   ...LINK_COMMANDS,
@@ -91,11 +119,17 @@ export const ANSWERED: Handlers = {
   ...LINE_COMMANDS,
   ...ACCOUNT_COMMANDS,
   ...AGENT_COMMANDS,
+  ...ENGINE_UPDATE_COMMANDS,
   ...ASK_COMMANDS,
   ...IMPORT_COMMANDS,
   ...MODEL_COMMANDS,
   ...MENU_COMMANDS,
   ...ROUTINE_COMMANDS,
+  ...CALL_COMMANDS,
+  ...HELP_COMMANDS,
+  ...CONNECTION_COMMANDS,
+  ...WORK_MACHINE_COMMANDS,
+  ...MOVE_COMMANDS,
 };
 
 export function createEngineSession(
@@ -103,8 +137,14 @@ export function createEngineSession(
   policy: BridgePolicy = {},
   /** What times this viewer's waits (a search's turn and its answer); the system's by default. */
   clock: EngineClock = SYSTEM_CLOCK,
+  /** The host's starts for this viewer's window, kept across the sessions the window is given. */
+  recovery?: StartRecovery,
 ): BridgeSession {
   const opened = new Set<string>();
+  /** Of the tasks opened, those only a preview holds. */
+  const previews = new Set<string>();
+  /** The open tasks held only while there is room, the oldest first. */
+  const spares = new Set<string>();
   const limit = Math.min(policy.maxOpenTasks ?? MAX_VIEWER_OPEN_TASKS, MAX_VIEWER_OPEN_TASKS);
   let creating = 0;
   let inFlight = 0;
@@ -112,27 +152,46 @@ export function createEngineSession(
   const gone = new AbortController();
 
   const checkRoom = () => {
+    const [spare] = spares;
+    if (spare !== undefined && opened.size + creating >= limit) viewer.close(spare);
     if (opened.size + creating >= limit) {
       throw new Error(`A view can hold ${limit} tasks open at once.`);
     }
   };
   const viewer: Viewer = {
     client,
+    imageOffers: new Map(),
     policy,
     clock,
     mine(key) {
       if (!opened.has(key)) throw new Error(NOT_OPEN_IN_VIEW);
       return key;
     },
-    open(key) {
-      if (opened.has(key)) return;
-      checkRoom();
-      opened.add(key);
-      client.follow(key);
+    open(key, preview = false, spare = false) {
+      if (!opened.has(key)) {
+        checkRoom();
+        opened.add(key);
+        if (preview) previews.add(key);
+        client.follow(key, preview);
+      } else if (!preview && previews.delete(key)) {
+        // The preview's follow becomes the viewer's own: it reads the task from now on.
+        client.follow(key);
+        client.unfollow(key, true);
+      } else if (preview && spare && !previews.has(key)) {
+        // Left, and kept only for the way back: no one reads it from now on.
+        previews.add(key);
+        client.follow(key, true);
+        client.unfollow(key);
+      }
+      if (spare) spares.add(key);
+      else spares.delete(key);
     },
     close(key) {
+      spares.delete(key);
       if (!opened.delete(key)) return;
-      client.unfollow(key);
+      if (viewer.call?.key === key) viewer.call.leave();
+      if (viewer.mac?.key === key) viewer.mac.leave();
+      client.unfollow(key, previews.delete(key));
     },
     async created(make) {
       checkRoom();
@@ -154,13 +213,15 @@ export function createEngineSession(
     transfers: new FileTransfers(() => Date.now()),
     pages: { stamp: null, marks: new Map() },
     signal: gone.signal,
+    ...(recovery === undefined ? {} : { recovery }),
   };
 
   return {
     apply<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> {
       if (disposed) return Promise.reject(new Error("this viewer has disconnected"));
       const handler = ANSWERED[command.type] as
-        ((command: C, viewer: Viewer) => Promise<BridgeResultFor<C>>) | undefined;
+        | ((command: C, viewer: Viewer) => Promise<BridgeResultFor<C>>)
+        | undefined;
       if (handler === undefined) return Promise.reject(new NotAvailable());
       if (inFlight >= MAX_VIEWER_PENDING_COMMANDS) return Promise.reject(new Error(BUSY));
       inFlight += 1;
@@ -175,8 +236,12 @@ export function createEngineSession(
     dispose() {
       if (disposed) return;
       disposed = true;
-      for (const key of opened) client.unfollow(key);
+      viewer.call?.leave();
+      viewer.mac?.leave();
+      for (const key of opened) client.unfollow(key, previews.has(key));
       opened.clear();
+      previews.clear();
+      spares.clear();
       viewer.transfers.release(viewer);
       viewer.pages.marks.clear();
       gone.abort();

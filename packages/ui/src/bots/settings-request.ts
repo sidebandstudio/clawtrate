@@ -1,29 +1,45 @@
 // A request to show part of a bot's settings from outside the Work pane: "Change model",
-// "Change account" and "Connect an account" under a message the gateway couldn't run (#663), and
-// "Set what it's for" under a bot with no job (#1444), open the pane's Settings tab on that part.
+// "Change account" and "Connect an account" under a message the gateway couldn't run (#663),
+// "Set what it's for" under a bot with no job (#1444), Rules after "Always allow" (#3705), and a file
+// an answer read (#3867), open the pane's Settings tab on that part.
 // The shell registers how it opens the pane; the tab shows the newest request it has not shown
 // yet, as `usage/navigation.ts` does for the Usage page. One press and the part is open (#1647):
 // the job's field, the model menu or the Change account page, not only the focus moved to it.
 
 import { useSyncExternalStore } from "react";
 
-export type BotSettingsPart = "model" | "account" | "connect" | "job";
-export type BotSettingsRequest = { botId: string; part: BotSettingsPart; seq: number };
+export type BotSettingsPart =
+  | "model"
+  | "account"
+  | "connect"
+  | "job"
+  | "rules"
+  | "runs-on"
+  | "knowledge";
+export type BotSettingsRequest = {
+  botId: string;
+  part: BotSettingsPart;
+  /** For `knowledge`: the file to open on its page. */
+  file?: string;
+  seq: number;
+};
 
 let request: BotSettingsRequest | null = null;
 let seq = 0;
 let opener: ((botId: string) => void) | null = null;
 const listeners = new Set<() => void>();
 
-export function requestBotSettings(botId: string, part: BotSettingsPart): void {
+export function requestBotSettings(botId: string, part: BotSettingsPart, file?: string): void {
   seq += 1;
-  request = { botId, part, seq };
+  request = { botId, part, ...(file === undefined ? {} : { file }), seq };
   opener?.(botId);
   for (const listener of listeners) listener();
 }
 
 /** The job's field, open (`JobRow.tsx`). */
 export const JOB_FIELD = '[data-testid="bot-job-field"] textarea';
+/** "View personality", the row's one control when the job is a full personality (`JobRow.tsx`). */
+export const PERSONALITY_BUTTON = '[data-bs-job="personality"]';
 
 /** What a control on the settings page is, for a request: there and usable, there and disabled. */
 export type ControlState = "usable" | "disabled" | null;
@@ -51,10 +67,26 @@ export function settlement(
     if (field) return { focus: field, press: false };
     const row = control("[data-bs-job]");
     if (row === null) return null;
+    // A full personality's row has only "View personality", which leaves the first page for the
+    // Personality page: the request lands on it and never presses it, so the page stays put.
+    if (control(PERSONALITY_BUTTON) !== null) return { focus: PERSONALITY_BUTTON, press: false };
     return row === "usable"
       ? { focus: "[data-bs-job]", press: true }
       : { focus: null, press: false };
   }
+  // The Rules page, from the chat's line after "Always allow": its heading.
+  if (request.part === "rules") {
+    const heading = usable("[data-bs-focus]");
+    return heading ? { focus: heading, press: false } : null;
+  }
+  // Choose… for a bot that needs a subscription: its Runs on sheet, open.
+  if (request.part === "runs-on") {
+    const row = usable("[data-bs='subscription']");
+    return row ? { focus: row, press: true } : null;
+  }
+  // The Knowledge page, from a file under an answer: the page puts focus on the file it opens.
+  if (request.part === "knowledge")
+    return control("[data-bs-focus]") === null ? null : { focus: null, press: false };
   if (request.part === "connect") {
     const focus = usable("[data-bs-connect]");
     return focus ? { focus, press: false } : null;

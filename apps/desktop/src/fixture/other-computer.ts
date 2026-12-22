@@ -9,6 +9,7 @@ import type {
   OtherComputerPhoneCode,
   OtherComputerRead,
 } from "@clawtrate/core";
+import { withEngineTier } from "./engine-connection.ts";
 
 /** The other computer the pictures show. */
 export const OTHER_HOST = "studio.example.net";
@@ -21,8 +22,7 @@ export function onOtherComputer(state: ClawtrateState, current: boolean): Clawtr
   return {
     ...state,
     connection: {
-      ...state.connection,
-      engine: true,
+      ...withEngineTier(state.connection, current ? "manage" : "owner"),
       computer: current ? OTHER_NAME : here,
       otherComputer: { name: OTHER_NAME, host: OTHER_HOST, current, here },
     },
@@ -41,7 +41,7 @@ export function otherComputerAnswer(
       const host = /^clawtrate:\/\/pair\?host=([^&]+)&code=[A-Z2-7]{20}$/.exec(command.text)?.[1];
       const read: OtherComputerRead = host
         ? { kind: "read", host: decodeURIComponent(host), here: false }
-        : { kind: "invalid" };
+        : { kind: command.text.startsWith("clawtrate://enroll?") ? "newer" : "invalid" };
       return { value: read };
     }
     case "otherComputerConnect": {
@@ -63,7 +63,7 @@ export function otherComputerAnswer(
         ...state(),
         connection: { ...connection, computer: otherComputer?.here ?? "this Mac" },
       });
-      return { value: undefined };
+      return { value: { state: "removed" } };
     }
     case "otherComputerPhoneCode": {
       const made: OtherComputerPhoneCode = {

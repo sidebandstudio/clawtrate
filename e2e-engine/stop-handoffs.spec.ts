@@ -379,7 +379,7 @@ async function reopen(page: Page, bot: string) {
   await page.reload();
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .getByRole("button", { name: new RegExp(`^${bot}(,|$)`) })
     .click();
   await expect(page.getByTestId("composer-input")).toBeVisible();
 }

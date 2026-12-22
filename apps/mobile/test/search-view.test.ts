@@ -201,6 +201,37 @@ describe("the rows", () => {
     ]);
   });
 
+  it("#4355: name the bot that sent a message to another bot, shown, heard and on opening", () => {
+    const fromPip = hit(1, { role: "user", fromBot: "pip", snippet: "Clear the cache" });
+    const messages = view({ messages: done({ hits: [fromPip] }) });
+    const [row] = rows(messages.groups.find((g) => g.id === "messages")!);
+    const at = dayAndTime(NOW - 60_000);
+    expect(row!.sender).toBe("Pip to Otto");
+    expect(row!.spoken).toBe(
+      `Message in Disk almost full on the media box, from Pip to Otto, ${at}: Clear the cache`,
+    );
+    expect(row!.open).toMatchObject({
+      said: `Opened Disk almost full on the media box, at Pip's message of ${at}`,
+    });
+  });
+
+  it("#3234: show a message's table as its words, and VoiceOver hears the same words", () => {
+    const snippet = "At 61%. | What | Before | After | | --- | --- | --- | | Disk | 94% | 61% |";
+    const messages = view({ messages: done({ hits: [hit(1, { snippet })] }) });
+    const [row] = rows(messages.groups.find((g) => g.id === "messages")!);
+    expect(row!.second).toBe("At 61%. What Before After Disk 94% 61%");
+    expect(row!.spoken).toMatch(/: At 61%\. What Before After Disk 94% 61%$/);
+  });
+
+  it("#3234: keep a command's pipes, shown and heard", () => {
+    for (const snippet of ["cat - | sort", "git log | grep fix | sort | uniq"]) {
+      const messages = view({ messages: done({ hits: [hit(1, { snippet })] }) });
+      const [row] = rows(messages.groups.find((g) => g.id === "messages")!);
+      expect(row!.second).toBe(snippet);
+      expect(row!.spoken.endsWith(`: ${snippet}`)).toBe(true);
+    }
+  });
+
   it("are read whole: what each is and where it leads", () => {
     const shown = view({
       query: "o",

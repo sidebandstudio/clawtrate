@@ -1,6 +1,4 @@
-// The fixture made the engine's, for the Routines view and a bot's memory: its one flag, the
-// engine inside this app on this Mac with its owner, and no check-ins of a bot's own, since the
-// engine's check-ins are its routines. What the screens read is folded as the engine's client
+// The engine's check-ins are its routines. The screens read the same shape as the client
 // folds its check-ins and runs (packages/engine-client/src/commands/routines.ts): every routine an
 // instruction that runs in a task of its own or in one task, delivered nowhere else, never gated
 // or running on the routine itself, a cron in a zone and a one-time run at an instant; every run
@@ -77,12 +75,6 @@ export async function onEngine(page: Page): Promise<void> {
       const routines = state.routines as unknown as Any;
       const next = {
         ...rest,
-        connection: {
-          ...state.connection,
-          engine: true,
-          computer: "this Mac",
-          scopes: [...new Set([...state.connection.scopes, "owner"])],
-        },
         routines: {
           ...routines,
           error: words(routines.error),
