@@ -87,12 +87,13 @@
     "readBotInstructions",
     "readBotJob",
     "readBotSkill",
+    "readGoogleActivity",
     "readMemory",
     "readTurnContext",
     "readWorkCounts",
     "stopAskingAgent"
   ],
-  "person": ["sendAgentSignInCode", "undoBotName"],
+  "person": ["sendAgentSignInCode", "setGoogleAccess", "undoBotName"],
   "gateway": [
     "allowBotModel",
     "answerSignIn",
@@ -144,6 +145,7 @@
     "make_bot",
     "start_brief",
     "publish_brief",
+    "propose_brief",
     "remember",
     "forget",
     "replace_memory"
