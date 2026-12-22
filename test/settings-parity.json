@@ -97,6 +97,7 @@
   ],
   "person": [
     "addBotReference",
+    "moveBot",
     "removeBotReference",
     "sendAgentSignInCode",
     "setGoogleAccess",
