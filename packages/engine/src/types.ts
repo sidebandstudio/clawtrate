@@ -188,8 +188,9 @@ export interface StateView
   speakerOf(id: string): Speaker;
   /**
    * Who a turn's words are from, one for each: its own message, every person's message in the turns
-   * `turnIds`, given or still waiting, and all given late with it (`lateReplies`), each of
-   * those `late`. Reads only who each is from, never the task's messages themselves.
+   * `turnIds`, given or still waiting, and all its bot was given late there: with its message
+   * (`lateReplies`), to a call that waited, or to a retry's call. Those are `late`. Reads only who
+   * each is from, never the task's messages themselves.
    */
   wordsOf(
     turn: Pick<Turn, "taskId" | "messageId">,
@@ -197,6 +198,14 @@ export interface StateView
   ): (Speaker & { late: boolean })[];
   /** The original owner's reference (`local_person`), or null before anything made it. */
   ownerPerson(): string | null;
+  /** Whether this engine has a team: it does from the first person added, also once they are gone. */
+  team(): boolean;
+  /**
+   * With a team, each person whose words the task holds, once: of its messages, of the replies and
+   * results that came back to it, and of the replies its waiting calls were given. Null among them
+   * when words came since the team began from no person the engine knows, a routine's among them.
+   */
+  peopleIn(taskId: string): (string | null)[];
   /**
    * What a person's message in the bot's task `taskId` that links the task `linkedId` lets its bot
    * read now, by the rule `linkStateOf` holds: unlinked only when every such message's link is;
@@ -253,8 +262,6 @@ export interface StateView
   turnsOfMessage(messageId: string): Turn[];
   /** How many calls the turn holds: its work items but its thinking. */
   callCount(turnId: string): number;
-  /** The turns of other bots whose answers these turns' own `message_bot` calls were given. */
-  answersGiven(turnIds: readonly string[]): string[];
   /** The tasks the turn's tools started, as each was bound when made, in the order made. */
   handoffsOf(turnId: string): Handoff[];
   /** A whole job handed to a task, and which call still needs a receipt, if any. */

@@ -487,7 +487,10 @@ export function briefMaterial(
   if (reads.includes("tasks")) {
     out.tasks = all(
       `SELECT tasks.id, tasks.title, tasks.bot_id, bots.name, tasks.status,
-         (SELECT prompt FROM requests WHERE task_id = tasks.id AND status = 'open'
+         -- With a team, an email's names no address: a brief can be read by someone else.
+         (SELECT CASE WHEN json_extract(action_json, '$.mail') IS NOT NULL
+             AND EXISTS (SELECT 1 FROM people) THEN 'Send this email?' ELSE prompt END
+           FROM requests WHERE task_id = tasks.id AND status = 'open'
            AND kind = 'approval' ORDER BY rowid LIMIT 1) AS prompt,
          (SELECT failure_message FROM turns WHERE task_id = tasks.id
            ORDER BY rowid DESC LIMIT 1) AS failure

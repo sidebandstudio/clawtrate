@@ -1726,6 +1726,42 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE messages ADD COLUMN handed_to_json TEXT;
     `,
   },
+  {
+    version: 97,
+    // The people of a team besides the original owner (`local_person`): with no row there is no
+    // team, and one removed keeps their row. Whose each device is; whose words the reply a waiting
+    // call was given holds; who made each chat, null for the original owner's; who answered a
+    // request, null for no person the engine knows and for an answer of its own; and who put each
+    // file, or was given it back.
+    sql: `
+      CREATE TABLE people (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('owner', 'manager', 'member')),
+        added_at INTEGER NOT NULL,
+        removed_at INTEGER
+      );
+      ALTER TABLE devices ADD COLUMN person_id TEXT;
+      ALTER TABLE handoffs ADD COLUMN person_id TEXT;
+      ALTER TABLE handoffs ADD COLUMN allowed TEXT CHECK (allowed IN ('owner', 'manage', 'operate'));
+      -- What an answer given before this holds isn't known here in full. It counts as the least
+      -- where anyone allowed no more spoke in its task or in one whose answer that task was given,
+      -- and where any of these tasks is gone.
+      WITH RECURSIVE low (task_id) AS (
+        SELECT task_id FROM messages WHERE allowed = 'operate'
+        UNION SELECT task_id FROM handoffs
+          WHERE reply_back = 4 AND task_id NOT IN (SELECT id FROM tasks)
+        UNION SELECT handoffs.source_task_id FROM handoffs JOIN low USING (task_id)
+          WHERE handoffs.reply_back = 4
+      )
+      UPDATE handoffs SET allowed = 'operate' WHERE reply_back = 4
+        AND task_id IN (SELECT task_id FROM low);
+      ALTER TABLE tasks ADD COLUMN person_id TEXT;
+      CREATE INDEX tasks_by_person ON tasks (person_id) WHERE person_id IS NOT NULL;
+      ALTER TABLE requests ADD COLUMN answered_by TEXT;
+      ALTER TABLE files ADD COLUMN person_id TEXT;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
