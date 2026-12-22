@@ -31,6 +31,7 @@ import { createSlack, record, SLACK_SCOPES, stableId } from "./slack.ts";
 
 /** What the host remembers with a socket, also while the room rests. */
 export interface SocketState {
+  id: string;
   nonce: string;
   signed: boolean;
   at: number;
@@ -120,12 +121,12 @@ export class EngineRoom implements EnginePort {
 
   opened(socket: RoomSocket): void {
     const now = this.#parts.now();
-    const unsigned = this.#host.sockets().filter((one) => one !== socket && !one.state?.signed);
+    const unsigned = this.#host.sockets().filter((one) => one.state && !one.state.signed);
     for (const one of unsigned)
       if (now - (one.state?.at ?? 0) > SIGN_IN_MS) one.close(CLOSED.refused, "no sign-in");
     if (unsigned.length >= MAX_UNSIGNED) return socket.close(CLOSED.busy, "busy");
     const nonce = randomToken();
-    socket.state = { nonce, signed: false, at: now };
+    socket.state = { id: randomToken(12), nonce, signed: false, at: now };
     this.#frame(socket, {
       t: "hello",
       protocol: CHAT_PROTOCOL,
@@ -184,11 +185,11 @@ export class EngineRoom implements EnginePort {
       ));
     if (!known) return socket.close(CLOSED.refused, "sign-in");
     for (const one of this.#host.sockets())
-      if (one !== socket && one.state?.signed) {
+      if (one.state?.signed && one.state.id !== state.id) {
         one.state = { ...one.state, signed: false };
         one.close(CLOSED.replaced, "replaced");
       }
-    socket.state = { nonce: "", signed: true, at: this.#parts.now() };
+    socket.state = { id: state.id, nonce: "", signed: true, at: this.#parts.now() };
     this.#tidy();
     const ended = this.#host.kept.list<{ why: ChatEnded }>("ended:");
     this.#frame(socket, {

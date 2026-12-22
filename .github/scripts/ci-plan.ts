@@ -358,6 +358,7 @@ const NO_BROWSER_PATHS = [
   "tools/lint.ts",
   "tools/typecheck.ts",
   "tools/check-changed.ts",
+  "packages/chat-service/**",
   "packages/push-sender/**",
   "apps/desktop/packaging/**",
   "apps/desktop/test/**",

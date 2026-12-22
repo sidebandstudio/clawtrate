@@ -376,6 +376,10 @@ describe("the plan", () => {
       "windows-package": true,
       engine: true,
     });
+    expect(pr(["packages/chat-service/src/handler.ts"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+    });
     expect(pr(["packages/push-sender/src/handler.ts"])).toEqual({
       ...UNIT_ONLY,
       code: true,

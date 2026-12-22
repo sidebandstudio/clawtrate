@@ -30,11 +30,95 @@ export type Turn =
   /** Taken, and the connection is gone before the answer. */
   | { drop: true };
 
-export function createSlackStandIn() {
+export interface Carried {
+  method: string;
+  path: string;
+  authorization: string | null;
+  size: number;
+}
+/** Reads a body piece by piece and keeps none of it. */
+async function count(body: unknown): Promise<number> {
+  let size = 0;
+  for await (const piece of body as AsyncIterable<Uint8Array>) size += piece.byteLength;
+  return size;
+}
+
+export function createDiscordStandIn() {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const calls: { call: string; body: Record<string, unknown>; at: number }[] = [];
+  const next: Response[] = [];
+  const people = new Map<string, { id: string; global_name: string }>();
+  const bearers = new Map<string, string>();
+  const files: { name: string; size: number }[] = [];
+  const fetch = async (url: URL, init: RequestInit): Promise<Response> => {
+    const { method = "GET" } = init;
+    if (url.origin === "https://cdn.discordapp.com") return new Response("a picture");
+    const path = url.pathname
+      .replace("/api/v10", "")
+      .replace(/^(\/webhooks\/[^/]+)\/[^/]+/, "$1/T");
+    const call = `${method} ${path}`;
+    const headers = new Headers(init.headers);
+    const type = headers.get("content-type") ?? "";
+    let body: Record<string, unknown> = {};
+    if (type.startsWith("application/json")) body = JSON.parse(String(init.body));
+    else if (type.startsWith("application/x-www-form-urlencoded"))
+      body = Object.fromEntries(new URLSearchParams(String(init.body)));
+    else if (type.startsWith("multipart/form-data")) {
+      const form = await new Response(init.body as ReadableStream, { headers }).formData();
+      body = JSON.parse(String(form.get("payload_json")));
+      const file = form.get("files[0]") as File;
+      files.push({ name: file.name, size: file.size });
+    }
+    calls.push({ call, body, at: performance.now() });
+    const turn = next.shift();
+    if (turn) return turn;
+    if (call === "POST /oauth2/token") {
+      const code = String(body.code);
+      if (!people.has(code)) return new Response("{}", { status: 400 });
+      bearers.set(`bearer-${code}`, code);
+      return Response.json({ access_token: `bearer-${code}`, scope: "identify" });
+    }
+    if (call === "GET /users/@me")
+      return Response.json(
+        people.get(bearers.get(headers.get("authorization")!.replace("Bearer ", ""))!),
+      );
+    if (call === "POST /oauth2/token/revoke") return Response.json({});
+    if (/^(PATCH|DELETE) \/webhooks\/[^/]+\/T\/messages\/@original$/.test(call))
+      return method === "DELETE" ? new Response(null, { status: 204 }) : Response.json({ id: "1" });
+    if (/^POST \/webhooks\/[^/]+\/T$/.test(call)) return Response.json({ id: "2" });
+    throw new TypeError("Nothing else may be called.");
+  };
+  return {
+    publicKey: Buffer.from(publicKey.export({ format: "jwk" }).x!, "base64url").toString("hex"),
+    calls,
+    next,
+    people,
+    files,
+    fetch,
+    request(path: string, value: object, now: number, key = privateKey) {
+      const body = JSON.stringify(value);
+      const timestamp = String(Math.floor(now / 1000));
+      const signature = sign(null, Buffer.from(timestamp + body), key).toString("hex");
+      return {
+        path,
+        init: {
+          method: "POST",
+          body,
+          headers: { "x-signature-ed25519": signature, "x-signature-timestamp": timestamp },
+        },
+      };
+    },
+  };
+}
+
+export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Promise<Response>) {
   const calls: Posted[] = [];
   const turns = new Map<string, Turn[]>();
   const codes = new Map<string, { team: string; name: string; user: string; token: string }>();
   const unknown: string[] = [];
+  const carried: Carried[] = [];
+  const served = new Map<string, () => Response>();
+  let uploads = 0;
   let ts = 1_800_000_000;
 
   const answers: Record<string, (call: Posted) => Record<string, unknown>> = {
@@ -61,6 +145,24 @@ export function createSlackStandIn() {
     "chat.postEphemeral": () => ({ ok: true, message_ts: `${(ts += 1)}.000100` }),
     "chat.delete": () => ({ ok: true }),
     "agents.sessions.setStatus": ({ body }) => ({ ok: true, status: body.status }),
+    "chat.update": () => ({ ok: true }),
+    "files.info": ({ body }) => {
+      const id = String(body.file);
+      return {
+        ok: true,
+        file: {
+          id,
+          name: `${id}.pdf`,
+          permalink: `https://team.slack.com/files/U0BOT/${id}/${id}.pdf`,
+          url_private_download: `https://files.slack.com/files-pri/T-${id}/download/${id}.pdf`,
+        },
+      };
+    },
+    "files.getUploadURLExternal": () => {
+      const id = `F0UP${(uploads += 1)}`;
+      return { ok: true, file_id: id, upload_url: `https://files.slack.com/upload/v1/${id}` };
+    },
+    "files.completeUploadExternal": ({ body }) => ({ ok: true, files: body.files }),
     respond: () => ({ ok: true }),
   };
 
@@ -96,6 +198,9 @@ export function createSlackStandIn() {
     calls,
     unknown,
     codes,
+    /** Every file that came or went, and what is served in place of the usual five bytes. */
+    carried,
+    served,
     next: (method: string, ...given: Turn[]) =>
       void turns.set(method, [...(turns.get(method) ?? []), ...given]),
     of: (method: string) => calls.filter((call) => call.method === method),
@@ -104,6 +209,15 @@ export function createSlackStandIn() {
       if (url.origin === "https://slack.com" && url.pathname.startsWith("/api/"))
         return take(url.pathname.slice("/api/".length), init);
       if (url.origin === "https://hooks.slack.com") return take("respond", init);
+      if (url.origin === "https://files.slack.com") {
+        const authorization = new Headers(init.headers).get("authorization");
+        const { method = "GET" } = init;
+        const size = method === "POST" ? await count(init.body) : 0;
+        carried.push({ method, path: url.pathname, authorization, size });
+        return served.get(method)?.() ?? new Response(method === "GET" ? "hello" : "OK");
+      }
+      if (discord && ["https://discord.com", "https://cdn.discordapp.com"].includes(url.origin))
+        return discord(url, init);
       unknown.push(url.origin);
       throw new TypeError("Nothing else may be called.");
     }) as typeof fetch,

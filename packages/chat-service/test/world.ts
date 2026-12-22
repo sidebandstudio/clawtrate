@@ -2,11 +2,13 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ChatFinished, ChatStarted } from "@clawtrate/core";
+import { sign } from "node:crypto";
+import { chatFileText, type ChatFinished, type ChatStarted } from "@clawtrate/core";
 import { expect } from "vitest";
 import { startNodeHost, type NodeHost } from "./node-host.ts";
 import {
   connectEngine,
+  createDiscordStandIn,
   createSlackStandIn,
   engineKey,
   SIGNING_SECRET,
@@ -20,12 +22,14 @@ export const FACE = {
   name: "Otto",
   picture: "https://clawtrate.dev/assets/bots/otto.png",
 };
+export const APP = "900000000000000001";
 export const TEAM = "T0TEAM";
 export const ANA = "U0ANA";
 
 export async function createWorld() {
   const folder = mkdtempSync(join(tmpdir(), "chat-service-"));
-  const slack = createSlackStandIn();
+  const discord = createDiscordStandIn();
+  const slack = createSlackStandIn(discord.fetch);
   const lines: string[] = [];
   let shift = 0;
   const now = () => Date.now() + shift;
@@ -41,6 +45,11 @@ export async function createWorld() {
           clientSecret: "stand-in-client-secret",
           signingSecret: SIGNING_SECRET,
         },
+        discord: {
+          applicationId: APP,
+          publicKey: discord.publicKey,
+          clientSecret: "stand-in-discord-secret",
+        },
       },
       fetch: slack.fetch,
       now,
@@ -54,6 +63,7 @@ export async function createWorld() {
 
   const world = {
     slack,
+    discord,
     lines,
     now,
     /** Moves the clock; nothing waits. */
@@ -148,6 +158,30 @@ export async function createWorld() {
         { team: { id: TEAM }, user: { id: user, name: "canary-7f3a" }, ...payload },
         now(),
       ),
+    /** A file's own request, signed with the engine's key as the contract says. */
+    file(
+      own: EngineKey,
+      method: "GET" | "POST",
+      path: string,
+      given: { name?: string; size?: string; send?: string } = {},
+      body?: BodyInit,
+      at = now(),
+    ) {
+      const text = chatFileText({ origin: ORIGIN, method, path, at, ...given });
+      const headers: Record<string, string> = {
+        "x-clawtrate-key": own.key,
+        "x-clawtrate-at": String(at),
+        "x-clawtrate-signature": sign(null, Buffer.from(text), own.privateKey).toString(
+          "base64url",
+        ),
+      };
+      for (const [name, value] of Object.entries(given)) headers[`x-clawtrate-${name}`] = value;
+      return fetch(`http://127.0.0.1:${host.port}${path}`, {
+        method,
+        headers,
+        ...(body !== undefined && { body, duplex: "half" }),
+      } as RequestInit);
+    },
     stamp: () => `${(stamp += 1)}.000200`,
     /** A message to the app in the person's private conversation. */
     direct: (text: string, more: object = {}, user = ANA) => ({
