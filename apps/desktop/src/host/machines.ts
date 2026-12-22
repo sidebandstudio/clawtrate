@@ -58,18 +58,16 @@ import {
   type StepId,
   type Transport,
 } from "@clawtrate/machines";
-import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { windowSession } from "./engine-runtime.ts";
 import { throughSocket } from "./machine-socket.ts";
 import { keep as keepLatest } from "./phone-wifi.ts";
 import {
   botHome,
   BUSY,
-  entriesOf,
   JOIN_WAIT_MS,
   REMOVED,
   REVOKE_WAIT_MS,
-  savedOf,
+  sealedListStore,
   type OtherComputerRuntime,
 } from "./other-computer.ts";
 import { pairingId, type Pairing, type SavedView, type SavedViews } from "./saved-view.ts";
@@ -128,7 +126,8 @@ export type KeptMachines = KeptMachine & { others?: KeptMachine[] };
 /** Where the kept machines live between starts. */
 export interface MachineStore {
   load(): Promise<KeptMachines | null>;
-  save(kept: KeptMachines | null): Promise<void>;
+  /** Whether it is kept as this store keeps anything, as `ComputerStore.save` says it. */
+  save(kept: KeptMachines | null): Promise<boolean>;
 }
 
 const isKept = (value: unknown): value is KeptMachine => {
@@ -152,62 +151,15 @@ const keptFields = ({ name, device, current, id }: KeptMachine): KeptMachine => 
 });
 
 /**
- * The kept machines sealed by the system's secure storage in one file of the app's data folder,
- * never in plain text, as the other computers' are. Without secure storage they are kept only while
- * the app runs.
+ * The kept machines, sealed as the other computers' are. Two entries are the same machine by their
+ * id or by their pairing: a name alone doesn't say so, as two may have the same one.
  */
-export function sealedMachineStore(path: string, box: SecretBox | null): MachineStore {
-  let held: KeptMachines | null = null;
-  let writes: Promise<void> = Promise.resolve();
-  // Bound: the entries the file held that couldn't be used, read once at load.
-  let aside: unknown[] = [];
-  const sealed = async () => box !== null && (await box.available().catch(() => false));
-  return {
-    async load() {
-      // With no secure storage there is nothing to unseal: kept only while the app runs.
-      if (box === null) return held;
-      // Nothing held and no file saved: nothing to unseal, so secure storage is not asked, as it
-      // can wait on the person. A file there, or one that cannot be looked at, is read as before.
-      if (held === null) {
-        // Only "not found" says no file is there; any other error is no answer, and is read on.
-        const missing = await stat(path).then(
-          () => false,
-          (error: NodeJS.ErrnoException) => error.code === "ENOENT",
-        );
-        if (missing) return null;
-      }
-      if (!(await sealed())) return held;
-      try {
-        // Each entry on its own: one that can't be used is set aside, and the others load.
-        const read = entriesOf(JSON.parse(await box!.decrypt(await readFile(path))), isKept);
-        aside = read.aside;
-        const [first, ...others] = read.kept;
-        if (first === undefined) return null;
-        return { ...first, ...(others.length === 0 ? {} : { others }) };
-      } catch {
-        return null;
-      }
-    },
-    // One write at a time, in the order asked; only the kept fields, whatever else came along,
-    // then the entries set aside at load, as they were.
-    save(kept) {
-      held = kept;
-      const write = async () => {
-        if (!(await sealed())) return;
-        const entries = kept === null ? [] : [kept, ...(kept.others ?? [])].map(keptFields);
-        const saved = savedOf(entries, aside);
-        if (saved === null) return rm(path, { force: true });
-        const text = JSON.stringify(saved);
-        const next = `${path}.next`;
-        await writeFile(next, await box!.encrypt(text), { mode: 0o600 });
-        await rename(next, path);
-      };
-      const written = writes.then(write);
-      writes = written.catch(() => {});
-      return written;
-    },
-  };
-}
+export const sealedMachineStore = (path: string, box: SecretBox | null): MachineStore =>
+  sealedListStore<KeptMachine>(path, box, {
+    usable: isKept,
+    marks: (kept) => [`id ${idOf(kept)}`, `device ${kept.device.id}`],
+    fields: keptFields,
+  });
 
 export type MachinesOptions = {
   /** The other computer's runtime, over this computer's engine. */
@@ -901,6 +853,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   /**
    * The list as the store holds it, and its one write chain: each change is made to that list in
    * its turn, never to one read before it, and the list is the new one only once its write landed.
+   * One the store couldn't keep now (`MachineStore.save`) is the list for this run all the same.
    */
   // Bound: one entry per machine kept, as `machines`.
   let listed: KeptMachine[] = machines.map((each) => each.kept!);
@@ -1376,6 +1329,31 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   };
 
   /**
+   * An add's own switch, as the Switch button does it. A computer still shown as it was last read
+   * can't be switched to until its bots are read: this waits for that first, within the join's wait.
+   * `signal`: ends the wait, with no switch.
+   */
+  const openAdded = async (homeId: string, signal?: AbortSignal) => {
+    if (sidebars.has(homeId))
+      await new Promise<void>((resolve) => {
+        let stop = () => {};
+        const end = () => {
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", end);
+          stop();
+          resolve();
+        };
+        const timer = setTimeout(end, joinWaitMs);
+        stop = store.subscribe(() => {
+          if (!sidebars.has(homeId)) end();
+        });
+        signal?.addEventListener("abort", end, { once: true });
+        if (signal?.aborted) end();
+      });
+    return !signal?.aborted && switchTo(homeId);
+  };
+
+  /**
    * Adds `name`, in the setup it holds. Once its one write landed, the machine is switched to as the
    * Switch button does; one that couldn't be is still kept, its run saying so.
    */
@@ -1423,7 +1401,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             note("connect", failed);
             return false;
           }
-          if (!switchTo(added.id) && run !== null) run = { ...run, opened: false };
+          if (!(await openAdded(added.id, signal)) && run !== null) run = { ...run, opened: false };
           // Done once the switch's own write has landed too.
           await written();
           return true;
@@ -1759,7 +1737,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       // One setup at a time across the app, of either kind: a press while one runs changes nothing.
       return (
         computers.setup.run(by, async () => {
-          const answer = await computers.addCode(text, switchTo);
+          const answer = await computers.addCode(
+            text,
+            openAdded,
+            (homeId) => focusedId() === homeId,
+          );
           // The machines' part of the switch, written before it answers.
           await written();
           return answer;
