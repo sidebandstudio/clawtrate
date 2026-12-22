@@ -22,6 +22,7 @@ import type {
   WorkItem,
 } from "../types.ts";
 import { askedOfCall, keptInput, type Asked } from "./call-asked.ts";
+import { subscriptionOf } from "./made-on.ts";
 import { conversationUsage, keepBegun, keepUsed } from "./usage.ts";
 import {
   recoveryOf,
@@ -1051,7 +1052,13 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       `UPDATE tasks SET agent_session_id = ?, agent_subscription = ?,
          agent_home = CASE WHEN ? THEN (SELECT home_identity FROM subscriptions WHERE id = ?) END
        WHERE id = ?`,
-    ).run(value(event, "agentSessionId"), named, inFolder === true ? 1 : 0, named, event.taskId);
+    ).run(
+      value(event, "agentSessionId"),
+      named,
+      inFolder === true ? 1 : 0,
+      named === null ? null : subscriptionOf(named),
+      event.taskId,
+    );
     if (event.payload.begun === true)
       keepBegun(db, String(event.taskId), value(event, "agentSessionId"));
   },

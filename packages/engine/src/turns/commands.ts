@@ -20,6 +20,7 @@ import { messageQuotes } from "./quotes.ts";
 import { askedOfCall, keptInput, type Asked } from "./call-asked.ts";
 import { taskResult } from "./task-result.ts";
 import { runUsed, type RunUsed } from "./usage.ts";
+import { subscriptionOf } from "./made-on.ts";
 import { firstMessageOf } from "./first-message.ts";
 import { carried } from "./speaker.ts";
 import { cancelRetriesForMessage, deleteAttempts, folderHolds } from "./retry.ts";
@@ -1999,7 +2000,9 @@ const RUNNER: Record<string, Decider> = {
     const opened = home === null || typeof home === "string" ? home : undefined;
     if (opened !== undefined) {
       const now =
-        subscription === undefined ? null : state.subscription(subscription)?.homeIdentity;
+        subscription === undefined
+          ? null
+          : state.subscription(subscriptionOf(subscription))?.homeIdentity;
       if (opened !== (now ?? null)) return NOTHING;
     }
     // What the program said the session runs on, each kept only as an id is: as given or not at all.

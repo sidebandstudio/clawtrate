@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
+import { ownSettingsOnly } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
 import type { DirectCall } from "../server.ts";
 import type { BotSetup, TurnRunner } from "../turns/runner.ts";
@@ -362,7 +363,7 @@ export function botSettingsOf(state: StateView, botId: string): BotSettings | un
  * The agents whose program reads the bot's `AGENTS.md` from its folder itself: Claude Code through
  * the engine's `CLAUDE.md`, which imports it, and Codex, Kiro and GitHub Copilot in the folder
  * they work in. OpenCode reads no setup from its folder, so the engine hands it the file with the
- * bot's instructions.
+ * bot's instructions, and hands it to Codex for a bot with rules (`loadsOf`).
  */
 const READS_OWN_INSTRUCTIONS: readonly string[] = ["claude", "codex", "kiro", "copilot"];
 
@@ -373,6 +374,10 @@ const PROGRAM_LOADS: Readonly<Record<string, readonly string[]>> = Object.fromEn
     agent === "claude" ? ["CLAUDE.md", "AGENTS.md"] : ["AGENTS.md"],
   ]),
 );
+
+/** Those its program loads for this bot: none when it runs with the person's own settings alone. */
+const loadsOf = ({ agent, botRules }: Pick<BotSettings, "agent" | "botRules">) =>
+  ownSettingsOnly(agent, botRules) ? [] : (PROGRAM_LOADS[agent] ?? []);
 
 /**
  * A bot resolver, for a turn of the task `taskId` when given; with `current`, the record's settings
@@ -426,7 +431,7 @@ export function createBotResolver(options: {
       const files = referenceFiles(join(botsRoot, botId), record.referencesGiven(botId));
       parts = turnParts(botsRoot, botId, {
         // A folder on another machine has no copy of it yet (#2531), so its program is given it.
-        agentsMd: elsewhere || !READS_OWN_INSTRUCTIONS.includes(settings.agent),
+        agentsMd: elsewhere || !loadsOf(settings).includes("AGENTS.md"),
         references: { files, ever: record.everGivenReferences(botId) },
         ...(taskId !== undefined && { taskId }),
         ...(row.usesProfile && shared),
@@ -706,7 +711,7 @@ export function botReaders(options: {
       const seen = await options.preview?.(task.id, unnamed ? NAME_PLACEHOLDER : undefined);
       if (seen === undefined) return { refused: NO_SUCH_BOT };
       const folder = join(botsRoot, botId);
-      const loads = (PROGRAM_LOADS[seen.bot.agent] ?? []).flatMap((name) => {
+      const loads = loadsOf(seen.bot).flatMap((name) => {
         const stat = lstatSync(join(folder, name), { throwIfNoEntry: false });
         return stat?.isFile() === true ? [{ name, size: stat.size }] : [];
       });

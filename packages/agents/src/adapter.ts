@@ -125,6 +125,8 @@ export interface NameTaskInput {
   readonly home?: string;
   /** The folder the program runs in. */
   readonly cwd: string;
+  /** The bot's rules: they decide which settings the program runs with, as in a session. */
+  readonly rules?: BotRules;
   /** How long the program has to answer; `NAME_DEADLINE_MS` when not given. */
   readonly deadlineMs?: number;
   /** Ends the program the call started and rejects. */

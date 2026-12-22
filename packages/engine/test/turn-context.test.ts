@@ -232,6 +232,20 @@ describe("previewing a task's next turn", () => {
     expect(agent.started[0]?.context).toBe(context.note);
   });
 
+  it("#4320: has the instructions of a bot on Codex with rules in its text, once, and names no file its program loads", async () => {
+    const { home, agent, peer, botId, taskId } = await setUp();
+    writeFileSync(join(home, "bots", botId, "AGENTS.md"), "Sign every reply as Pip.");
+    await command(peer, "bot.update", { botId, rules: { deny: ["web"] } });
+    const context = (await read(peer, { botId, taskId })) as TurnContext;
+    expect(context.loads).toEqual([]);
+    expect(context.parts[0]?.kind).toBe("instructions");
+    expect(context.parts[0]?.text.trim()).toBe("Sign every reply as Pip.");
+
+    await turn(peer, taskId, "Plan my week");
+    expect(agent.opened[0]?.instructions).toBe(textOf(context));
+    expect(agent.opened[0]?.instructions.split("Sign every reply as Pip.")).toHaveLength(2);
+  });
+
   it("#3561: after a restart, has the note of the conversation the next turn resumes", async () => {
     const { home, engine, peer, botId, taskId } = await setUp(true);
     await turn(peer, taskId, "Hello");

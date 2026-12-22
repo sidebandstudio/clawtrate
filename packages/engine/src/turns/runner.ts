@@ -61,6 +61,7 @@ import {
 } from "../worker.ts";
 import { checkInText, fromBotText, fromOwnTaskText } from "../tools/record.ts";
 import { ownWritten } from "../tools/written.ts";
+import { madeOn } from "./made-on.ts";
 import { ruledOutAccess } from "../tools/google.ts";
 import { briefRunText, freezeBrief, handedBrief } from "../briefs/state.ts";
 import { worksElsewhere } from "../bots/bot.ts";
@@ -313,13 +314,6 @@ export interface TurnRunnerOptions {
   /** A machine's name now, which the line of a turn it was cut off from says. */
   machineName?(machineId: string): string | undefined;
 }
-
-/**
- * Where a task's conversation was made, as the record keeps it with its id: the subscription, and
- * for one on a machine bots work on, that machine. A conversation goes on only where it was made.
- */
-const madeOn = (subscription: string, machine: string | undefined): string =>
-  machine === undefined ? subscription : `${subscription}@${machine}`;
 
 /** Why a turn bound to a machine doesn't run: it was queued with no subscription to run on there. */
 export const NO_SUBSCRIPTION_THERE =
@@ -655,6 +649,8 @@ interface Held {
    * own: its limits are kept nowhere here, and its usage marks none here.
    */
   readonly machine: string | undefined;
+  /** Where its conversation is made, as the record keeps it (`madeOn`). */
+  readonly madeOn: string;
   /**
    * Steers and answers given to its machine and not yet confirmed: while any is, the session goes
    * on with no other turn, and a close ends its turn as not confirmed.
@@ -1642,7 +1638,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     commitAs(taskId, key, "turn.session", {
       taskId,
       agentSessionId: id,
-      subscriptionId: madeOn(held.subscription, held.machine),
+      subscriptionId: held.madeOn,
       // The folder this session was opened in, kept with the id only while it is still the one
       // confirmed (the decider's check). It goes no further than this engine's own command.
       home: held.home,
@@ -2001,7 +1997,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // A conversation made under one home cannot be carried on under another, nor in another folder.
     const moved =
       earlier !== null &&
-      (saved.subscription !== madeOn(subscription, machine) ||
+      (saved.subscription !== madeOn(subscription, machine, bot) ||
         !conversationGoesOn(bot.home !== undefined, saved.made, openedIn));
     return { saved, subscription, moved, resume: moved ? null : earlier };
   };
@@ -2138,6 +2134,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           realFolder: realFolderOf(bot.folder),
           subscription,
           machine,
+          madeOn: madeOn(subscription, machine, bot),
           unconfirmed: 0,
           moved,
           fresh: resume === null,

@@ -354,7 +354,7 @@ export class CodexAdapter implements AgentAdapter {
    * each one Codex has; none if unread.
    */
   async #toolServers(
-    input: Pick<NameTaskInput, "env" | "home" | "cwd">,
+    input: Pick<NameTaskInput, "env" | "home" | "cwd" | "rules">,
     signal: AbortSignal,
     required = false,
     every = false,

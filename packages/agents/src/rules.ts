@@ -95,6 +95,14 @@ export const heldByEngine = (pattern: string): boolean =>
   pattern.startsWith("mcp__") && serverOf(pattern).server === TOOL_SERVER_NAME;
 
 /**
+ * Whether the program of a bot on `agent` runs with the person's own settings alone, and none of the
+ * bot's folder: Codex, with any rule the engine doesn't hold itself. Codex then doesn't load the
+ * folder's `AGENTS.md` either, so the engine gives the bot its text.
+ */
+export const ownSettingsOnly = (agent: string, rules: BotRules | undefined): boolean =>
+  agent === "codex" && rules?.deny.some((pattern) => !heldByEngine(pattern)) === true;
+
+/**
  * The one form a tool server's name, a rule about one or a tool of one is compared in: as Codex
  * starts the names of its tools, with each character but a letter, a digit or `_` as `_`, and in
  * one case.
