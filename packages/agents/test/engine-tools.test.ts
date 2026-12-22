@@ -12,12 +12,16 @@ import {
   engineToolPrompt,
   ordinal,
   OWN_TOOLS,
+  ROUTINE_DAYS,
   TOOL_SERVER_NAME,
 } from "../src/engine-tools.ts";
 import { loadRecording } from "./recordings.ts";
 import { closed, playCodex, recordedText } from "./codex/replay.ts";
 
-/** The engine's tools that start work elsewhere, each with an input and its card's words. */
+/**
+ * The engine's tools that start work elsewhere, or change what a routine does later, each with an
+ * input and its card's words.
+ */
 const ASKING: readonly (readonly [string, Record<string, unknown>, string])[] = [
   [
     "message_bot",
@@ -38,6 +42,22 @@ const ASKING: readonly (readonly [string, Record<string, unknown>, string])[] = 
     "set_bot_model",
     { bot: "Bo", subscription: "codex", model: "gpt-b" },
     'Change what "Bo" runs on: gpt-b on codex',
+  ],
+  ["resume_routine", { routine_id: "routine-1" }, "Turn a routine back on"],
+  [
+    "change_routine_schedule",
+    {
+      routine_id: "routine-1",
+      days: ["friday", "monday", "monday"],
+      time: "08:00",
+      time_zone: "Europe/Berlin",
+    },
+    "Change when a routine runs: on Monday and Friday at 08:00 (Europe/Berlin)",
+  ],
+  [
+    "change_routine_message",
+    { routine_id: "routine-1", message: "Check the tide tables." },
+    "Change the message of a routine: Check the tide tables.",
   ],
 ];
 
@@ -73,6 +93,34 @@ describe("a card for one of the engine's tools", () => {
       "Schedule a routine: Standup notes, on 0 8 * * 1-5 (Europe/Berlin)",
     );
     expect(engineToolPrompt("tidy_folder", { folder: "out", depth: 2 })).toBe("Tidy folder: out");
+  });
+
+  it("#4118: names the routine a change is for, and says when it would run or its new message", () => {
+    const known = { routineName: "Morning\ntide" };
+    const card = (tool: string, input: Record<string, unknown>) =>
+      engineToolPrompt(tool, { routine_id: "routine-1", ...input }, known);
+    expect(card("resume_routine", {})).toBe('Turn the routine "Morning tide" back on');
+    const runs = (days: unknown, more: Record<string, unknown> = {}) =>
+      card("change_routine_schedule", { days, time: "08:30", time_zone: "Europe/Berlin", ...more });
+    const changed = 'Change when the routine "Morning tide" runs';
+    const at = "at 08:30 (Europe/Berlin)";
+    expect(runs(ROUTINE_DAYS)).toBe(`${changed}: every day ${at}`);
+    expect(runs(ROUTINE_DAYS.slice(1, 6))).toBe(`${changed}: on weekdays ${at}`);
+    expect(runs(["friday", "monday", "wednesday"])).toBe(
+      `${changed}: on Monday, Wednesday and Friday ${at}`,
+    );
+    expect(runs(["sunday"])).toBe(`${changed}: on Sunday ${at}`);
+    // Times the tool refuses are not put in words.
+    for (const refused of [
+      runs([]),
+      runs(["today"]),
+      runs("monday"),
+      runs(["monday"], { time: 8 }),
+    ])
+      expect(refused).toBe(changed);
+    expect(card("change_routine_message", { message: "Check the wind.\nThen the tide." })).toBe(
+      'Change the message of the routine "Morning tide": Check the wind. Then the tide.',
+    );
   });
 
   it("says which task of its own a turn's later start_task is", () => {
@@ -154,6 +202,9 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   set_job: { job: "Plans the garden." },
   set_instructions: { text: "Water the beds on Mondays." },
   set_asking: { on: true },
+  list_routines: {},
+  pause_routine: { routine_id: "routine-1" },
+  remove_routine: { routine_id: "routine-1" },
 };
 
 /** Asking, with the engine's server given at launch; the events it raises. */
@@ -211,7 +262,7 @@ describe("in ask, Claude Code's permission callback", () => {
     expect(stand.events).toEqual([]);
   });
 
-  it("asks for the three that start work elsewhere, saying what each wants to do", async () => {
+  it("asks for each that starts work elsewhere or changes what a routine does later, saying what it wants to do", async () => {
     for (const [tool, input, words] of ASKING) {
       const raised = await decided(asking(), named(tool), input, { title: title(tool) });
       expect(raised).toMatchObject({ kind: "approval", prompt: words });
@@ -514,7 +565,7 @@ describe("in ask, the Codex adapter", () => {
     }
   });
 
-  it("asks for the three that start work elsewhere, saying what each wants to do", async () => {
+  it("asks for each that starts work elsewhere or changes what a routine does later, saying what it wants to do", async () => {
     for (const [tool, input, words] of ASKING) {
       const shown = await played(elicitation(tool, input), DECLINED);
       expect(shown).toMatchObject([{ kind: "approval", prompt: words }]);

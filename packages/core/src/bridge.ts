@@ -1154,6 +1154,11 @@ export type BridgeCommand =
    * the setting changed again.
    */
   | { type: "undoBotSetting"; botId: string; changeId: string; stamp: GatewayStamp }
+  /**
+   * On the engine: undo a bot's own change to its routine, its `routine-changed` line's message
+   * `messageId`. Refused once the routine changed again, or a removed one is no longer kept.
+   */
+  | { type: "undoRoutineChange"; messageId: string; stamp: GatewayStamp }
   /** On the engine: the bot's own skills, from its folder, and its agent's, as last reported. */
   | { type: "listBotSkills"; botId: string }
   /** On the engine: one of the bot's own skills, its description and instructions apart. */
@@ -1773,6 +1778,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   undoLearnedSkill: void;
   undoRunsOn: void;
   undoBotSetting: void;
+  undoRoutineChange: void;
   listBotSkills: BotSkills;
   readBotSkill: BotSkillRead;
   addBotSkill: void;
@@ -3671,6 +3677,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "undoRunsOn",
         botId: botId(command.botId),
         changeId: id(command.changeId, "change"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "undoRoutineChange":
+      return {
+        type: "undoRoutineChange",
+        messageId: id(command.messageId, "message"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "listBotSkills":

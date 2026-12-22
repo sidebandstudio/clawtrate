@@ -2037,6 +2037,12 @@ if (process.argv[2] === "serve") {
       "message_bot",
       "read_task",
       "schedule_check_in",
+      "list_routines",
+      "pause_routine",
+      "resume_routine",
+      "change_routine_schedule",
+      "change_routine_message",
+      "remove_routine",
       "make_bot",
       "start_brief",
       "publish_brief",
@@ -2057,12 +2063,15 @@ if (process.argv[2] === "serve") {
     }
   });
 
-  it("asks first only for the tools that start work elsewhere, each card in its own words", () => {
+  it("asks first only for the tools that start work elsewhere or change what a routine does later, each card in its own words", () => {
     const names = TOOLS.map((tool) => tool.name);
     for (const kept of OWN_TOOLS) expect(names).toContain(kept);
     expect(names.filter((name) => !OWN_TOOLS.has(name))).toEqual([
       "message_bot",
       "schedule_check_in",
+      "resume_routine",
+      "change_routine_schedule",
+      "change_routine_message",
       "make_bot",
       "set_bot_model",
     ]);

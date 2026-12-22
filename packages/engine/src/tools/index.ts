@@ -74,7 +74,13 @@ export const TOOLS_RULES =
   "themselves that their other bots should know too, such as a new job, remember it as personal; " +
   "schedule_check_in schedules a message to yourself at set times, " +
   "when the person asks you to come back to something later; each run comes to you marked as " +
-  "your own check-in, not from the person. publish_brief publishes the person's brief, only in " +
+  "your own check-in, not from the person. list_routines lists your routines, which the person " +
+  "sees on the Routines page, and pause_routine, resume_routine, change_routine_schedule, " +
+  "change_routine_message and remove_routine change one as its buttons there do: when the person " +
+  "asks for a change to a routine of yours, make it yourself rather than sending them to Routines. " +
+  "Each change leaves a line in the task that the person can undo; after one, say what the tool " +
+  "read back: when the routine runs next, or that it is paused. " +
+  "publish_brief publishes the person's brief, only in " +
   "a run of a brief routine, whose message says what it may read, or after start_brief; when " +
   "the person asks you for a brief, call start_brief, then publish_brief. When they ask for a " +
   "brief at set times, or a new time for this chat's brief, call propose_brief: it only shows them " +
