@@ -90,11 +90,15 @@ export interface Message {
    * so, which a client takes as given.
    */
   handed?: boolean;
-  /** The bot whose agent sent it with `message_bot`; null for anyone else's. */
+  /**
+   * The bot whose agent sent it with `message_bot`, or the task's own bot for one it sent with
+   * `message_task`; null for anyone else's.
+   */
   fromBot: string | null;
   /**
    * The task where a returned reply or file was written, for both another bot's reply and
-   * a result this bot handed to a task of its own.
+   * a result this bot handed to a task of its own; and the task of its own a bot sent a message
+   * from with `message_task`.
    */
   fromTask?: string;
   /** A file a bot's agent handed over with it, read with `task.file`. */

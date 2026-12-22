@@ -30,7 +30,7 @@ export interface Turn {
   readonly messages: Map<string, string>;
   /** The paths each file change names, moves' new paths included, by Codex's item id. */
   readonly changes: Map<string, readonly string[]>;
-  /** The engine's `start_task` calls this turn made, let through or asked. */
+  /** The engine's `start_task` and `message_task` calls this turn made, let through or asked. */
   startedTasks: number;
   /** Its conversation's running total before it, once Codex said one under its id. */
   usedBefore: TokensUsed | undefined;

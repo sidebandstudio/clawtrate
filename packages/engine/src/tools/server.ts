@@ -13,6 +13,7 @@ import {
   ENGINE_RECEIPT,
   ENGINE_TICKET,
   ENGINE_TICKET_ARGUMENT,
+  OWN_TASK_TOOLS,
   proofIn,
   refusalText,
   STARTED_TASK_ADDRESS,
@@ -55,6 +56,8 @@ import { publishBrief } from "./publish-brief.ts";
 import { sendFile } from "./send-file.ts";
 import { setBotPicture } from "./set-bot-picture.ts";
 import { readTask } from "./read-task.ts";
+import { listTasks } from "./list-tasks.ts";
+import { messageTask } from "./message-task.ts";
 import { renameBot } from "./rename-bot.ts";
 import { setAsking, setInstructions, setJob } from "./own-settings.ts";
 import { RUN_SETTING_TOOLS } from "./run-settings.ts";
@@ -100,6 +103,8 @@ export const TOOLS: readonly Tool[] = [
   startTask,
   messageBot,
   readTask,
+  listTasks,
+  messageTask,
   scheduleCheckIn,
   ...ROUTINE_TOOLS,
   makeBot,
@@ -528,7 +533,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       throw new ToolRefusal(NOT_MANAGING);
   };
 
-  /** Which of the turn's `start_task` calls this one is, let through or asked, for a card. */
+  /** Which `OWN_TASK_TOOLS` call of the turn this one is, let through or asked. */
   const startsNow = (grant: Grant, turnId: string | undefined): number | undefined => {
     if (turnId === undefined) return undefined;
     if (grant.starts?.turnId !== turnId) grant.starts = { turnId, count: 0 };
@@ -612,16 +617,18 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           // Before any card, and again after a yes: words can join the turn while it waits.
           heldToWords(tool, turnId);
           if (grant.asks) {
-            const count = tool === startTask ? startsNow(grant, turnId) : undefined;
+            const done = tool.doneBefore?.(input, call) === true;
+            const count =
+              !done && OWN_TASK_TOOLS.has(tool.name) ? startsNow(grant, turnId) : undefined;
             // The bot's setting as it is at this call: turned on in the middle of a run, it holds.
             const asking = record.view((state) => state.bot(grant.botId)?.permissions) === "ask";
-            if (asking && asksFirst(tool, count)) {
+            if (!done && asking && asksFirst(tool, count)) {
               const held = () => {
                 notHandedOff();
                 heldToRules(grant.botId, tool.name);
                 heldToWords(tool, turnId);
               };
-              await askPerson(tool, input, call, held, count);
+              await askPerson(tool, input, call, held);
             }
           }
           const result: ToolResult = await tool.run(input as never, call);

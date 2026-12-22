@@ -34,6 +34,7 @@ import { fromFolder, OWN_SETTINGS_REFUSAL, OwnSettings } from "../settings-files
 import {
   cardDetails,
   engineCard,
+  OWN_TASK_TOOLS,
   ownServer,
   runsWithNoCard,
   type EngineServer,
@@ -95,7 +96,10 @@ export class Asks {
   readonly #blocked = new Map<string, Blocked>();
   /** The turn the listed places were last looked up for. */
   #ownTurn: string | null | undefined;
-  /** The running turn's `start_task` calls, let through or asked; a new turn starts again. */
+  /**
+   * The running turn's `start_task` and `message_task` calls, let through or asked; a new turn
+   * starts again.
+   */
   #tasks: { turnId: string; count: number } | undefined;
   readonly #waiting = new Map<string, Waiting>();
 
@@ -238,7 +242,10 @@ export class Asks {
     }
     const unchecked = found === "unchecked";
     const engineTool = this.#engineTool(toolName, options);
-    const count = engineTool === "start_task" ? this.#startedTask(turnId) : undefined;
+    const count =
+      engineTool !== undefined && OWN_TASK_TOOLS.has(engineTool)
+        ? this.#startedTask(turnId)
+        : undefined;
     // The engine asks about the tools it named itself, as the call comes to it.
     if (
       engineTool !== undefined &&
@@ -269,7 +276,7 @@ export class Asks {
             turnId,
             toolUseID,
             "approval",
-            engineCard(this.#engine!, engineTool, input, count),
+            engineCard(this.#engine!, engineTool, input),
             choices,
             { itemId: toolUseID, ...cardDetails(engineTool, input) },
           );
@@ -312,7 +319,7 @@ export class Asks {
     return toolName.slice(prefix.length);
   }
 
-  /** Counts one more `start_task` call of the turn `turnId`; the count with it. */
+  /** Counts one more call of `OWN_TASK_TOOLS` in the turn `turnId`; the count with it. */
   #startedTask(turnId: string): number {
     if (this.#tasks?.turnId !== turnId) this.#tasks = { turnId, count: 0 };
     return ++this.#tasks.count;

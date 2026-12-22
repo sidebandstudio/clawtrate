@@ -40,7 +40,13 @@ import type { TurnStartResponse } from "./protocol/v2/TurnStartResponse.ts";
 import { APPROVE_TOOL_CALL, describeAsk, engineToolCall, ownSettingsRefusal } from "./requests.ts";
 import { handshake, NoAnswerError, Rpc, SYSTEM_CLOCK, type RpcId } from "./rpc.ts";
 import { Secrets } from "./scrub.ts";
-import { engineServer, ownServer, runsWithNoCard, type EngineServer } from "../engine-tools.ts";
+import {
+  engineServer,
+  OWN_TASK_TOOLS,
+  ownServer,
+  runsWithNoCard,
+  type EngineServer,
+} from "../engine-tools.ts";
 import { OwnSettings } from "../settings-files.ts";
 import { notificationEffect, type ConversationUsed } from "./notifications.ts";
 import type { CodexProcess } from "./transport.ts";
@@ -476,7 +482,7 @@ export class CodexSession implements AgentSession {
     const own = this.#own;
     const changed = (itemId: string) => this.#turn?.changes.get(itemId);
     const engine = ownServer(this.#engine);
-    const ask = describeAsk(method, params, own, engine, undefined, changed);
+    const ask = describeAsk(method, params, own, engine, changed);
     if (!ask) return this.#rpc.respondError(rpcId, -32601, `${method} is not supported`);
     const turn = this.#turn;
     const elsewhere = ask.codexTurnId && turn?.codexId && ask.codexTurnId !== turn.codexId;
@@ -494,9 +500,10 @@ export class CodexSession implements AgentSession {
     if (refused !== undefined) return this.#rpc.respond(rpcId, refused);
     // In ask, the engine's own tools that reach only the person or the bot run with no card, and so
     // does each one the engine asks about itself, as the call comes to it; else a turn's tasks of
-    // its own past the first ask, saying which one each is.
+    // its own past the first ask.
     const call = own === undefined ? undefined : engineToolCall(method, params, engine?.name);
-    const count = call?.tool === "start_task" ? ++turn.startedTasks : undefined;
+    const count =
+      call !== undefined && OWN_TASK_TOOLS.has(call.tool) ? ++turn.startedTasks : undefined;
     if (
       call !== undefined &&
       (engine?.asks?.tools.includes(call.tool) || runsWithNoCard(call.tool, count))
@@ -504,9 +511,7 @@ export class CodexSession implements AgentSession {
       const result = refusalNow(this.#input) === undefined ? APPROVE_TOOL_CALL : ask.reply([null]);
       return this.#rpc.respond(rpcId, result);
     }
-    const shown =
-      count === undefined ? ask : describeAsk(method, params, own, engine, count, changed);
-    for (const event of this.#asks.add(rpcId, shown ?? ask, turn)) this.#emit(event);
+    for (const event of this.#asks.add(rpcId, ask, turn)) this.#emit(event);
   }
 
   #onExit(exit: ProgramExit) {

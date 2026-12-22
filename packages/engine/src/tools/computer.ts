@@ -14,6 +14,7 @@ import {
   type ComputerResult,
 } from "../computer.ts";
 import { defineTool, refuse, ToolRefusal, type Tool, type ToolContext } from "./tool.ts";
+import { startedByOwn } from "./written.ts";
 
 const stopped = "Computer use stopped.";
 const noHost = "Computer use is unavailable on this Mac.";
@@ -215,6 +216,21 @@ async function confirmApp(
 type Permission = "accessibility" | "recording";
 type Waiting = { turnId: string; requestId: string; open: boolean };
 
+/**
+ * Whether the run may use the Mac now. A run that a message from the bot itself started asks in its
+ * task even while that is allowed (`asks`), and the owner's yes there holds for the rest of the run.
+ * "Always allow" covers it as any other.
+ */
+const mayUse = (
+  { record }: Pick<ToolContext, "record">,
+  run: { botId: string; taskId: string; asks: boolean },
+): boolean =>
+  record.view(
+    (state) =>
+      state.canUseMac(run.botId, run.taskId) &&
+      (!run.asks || state.bot(run.botId)?.canUseMac === true),
+  );
+
 /** A single turn owns the display. A second call cannot queue input behind a pending approval. */
 export function computerTool(host: ComputerHost | null) {
   let owner:
@@ -222,6 +238,8 @@ export function computerTool(host: ComputerHost | null) {
         botId: string;
         taskId: string;
         turnId: string;
+        /** The bot's own message started it, and the owner has said no yes in it yet (`mayUse`). */
+        asks: boolean;
         stop: AbortController;
         busy: boolean;
         inspected?: true;
@@ -320,6 +338,7 @@ export function computerTool(host: ComputerHost | null) {
           botId,
           taskId,
           turnId: turn.id,
+          asks: record.view((state) => startedByOwn(state, turn)),
           stop,
           busy: false,
           needsPicture: view.held() ? "control" : undefined,
@@ -333,7 +352,7 @@ export function computerTool(host: ComputerHost | null) {
       run.busy = true;
       const signal = AbortSignal.any([context.signal, run.stop.signal]);
       try {
-        const allowed = () => record.view((state) => state.canUseMac(botId, taskId));
+        const allowed = () => mayUse(context, run);
         let missing: Permission | undefined;
         let result: ComputerResult = { status: "ready" };
         const installation = !run.inspected ? host.installation : undefined;
@@ -392,6 +411,7 @@ export function computerTool(host: ComputerHost | null) {
             run.stop.abort();
             return refuse(stopped);
           }
+          run.asks = false;
           // A Mac grant can change while the bot's own consent card is still open.
           if (
             host.prepareCapture &&
@@ -489,11 +509,7 @@ export function computerTool(host: ComputerHost | null) {
         ...(host?.preview &&
           view.callers(record, (taskId) => {
             const run = owner;
-            return (
-              run?.taskId === taskId &&
-              !run.stop.signal.aborted &&
-              record.view((state) => state.canUseMac(run.botId, taskId))
-            );
+            return run?.taskId === taskId && !run.stop.signal.aborted && mayUse({ record }, run);
           })),
         "computer.set"({ botId, on }: Payload) {
           const { receipt } = commit("computer.permission", { botId, on });

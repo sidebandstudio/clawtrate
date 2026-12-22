@@ -50,7 +50,8 @@ import {
   type EffectHandler,
   type WorkerOptions,
 } from "../worker.ts";
-import { checkInText, fromBotText } from "../tools/record.ts";
+import { checkInText, fromBotText, fromOwnTaskText } from "../tools/record.ts";
+import { ownWritten } from "../tools/written.ts";
 import { briefRunText, freezeBrief, handedBrief } from "../briefs/state.ts";
 import { worksElsewhere } from "../bots/bot.ts";
 import { missingFolderLine, toolsReported } from "../bots/record.ts";
@@ -2230,6 +2231,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         command ? quoted : record.view((state) => withRepliedPage(state, message, quoted)),
       );
       const ownCheckIn = message.checkInId !== null && message.fromBot === task.botId;
+      // A message the bot sent itself from another task of its own names that task.
+      const sentFrom = record.view((state) =>
+        ownWritten(state, message) && message.fromTask !== undefined
+          ? { taskId: message.fromTask, title: state.task(message.fromTask)?.title }
+          : undefined,
+      );
       const checkIn = ownCheckIn
         ? record.view((state) => state.checkIn(message.checkInId as string))
         : undefined;
@@ -2322,9 +2329,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ? checkInText(checkIn?.name, body)
           : brief !== undefined
             ? brief.text
-            : message.fromBot
-              ? fromBotText(from?.name, body)
-              : body,
+            : sentFrom !== undefined
+              ? fromOwnTaskText(sentFrom.title, sentFrom.taskId, body)
+              : message.fromBot
+                ? fromBotText(from?.name, body)
+                : body,
         files: given(turn, message),
         ...(links.length > 0 && { links }),
         ...(context.length === 0 ? {} : { context: context.join("\n\n") }),

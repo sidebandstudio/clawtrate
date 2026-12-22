@@ -19,7 +19,7 @@ export const startTask = defineTool({
     "go with the brief and this turn ends on success. Only use 'background' for independent " +
     "work when you still have a different job here. Returns the new task's id, " +
     `which read_task reads. One turn can start at most ${MAX_TASKS_PER_TURN} tasks, with ` +
-    `start_task and message_bot together, and tasks started from tasks go at most ` +
+    `start_task, message_bot and message_task together, and tasks started from tasks go at most ` +
     `${MAX_TASK_CHAIN} deep.`,
   input: {
     handoff: z

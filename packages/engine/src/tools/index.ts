@@ -80,7 +80,8 @@ const toolsRules = (elsewhere: boolean) =>
   (elsewhere ? "" : "send_file hands the person a file from your folder in this task; ") +
   "ask_question asks the person something and waits for the answer; start_task starts a new " +
   "task of yours; message_bot sends a message to another bot; read_task reads one of your tasks, " +
-  "including earlier messages and long replies; " +
+  "including earlier messages and long replies; list_tasks lists your tasks and their states; " +
+  "message_task sends to one you started; " +
   (elsewhere
     ? "remember saves something to your own memory (bot) or this task's notes (task), and forget " +
       "removes one; "
