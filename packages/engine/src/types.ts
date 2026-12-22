@@ -192,13 +192,14 @@ export interface StateView
   /**
    * Who a turn's words are from, one for each: its own message, every person's message in the turns
    * `turnIds`, given or still waiting, and all its bot was given late there: with its message
-   * (`lateReplies`), to a call that waited, or to a retry's call. Those are `late`. Reads only who
-   * each is from, never the task's messages themselves.
+   * (`lateReplies`), to a call that waited, or to a retry's call. Those are `late`. Oldest first,
+   * each with its message's id (the giving task's for one a call waited for) and whether an app
+   * sent it. Reads only who each is from, never the task's messages themselves.
    */
   wordsOf(
     turn: Pick<Turn, "taskId" | "messageId">,
     turnIds: readonly string[],
-  ): (Speaker & { late: boolean })[];
+  ): (Speaker & { id: string; byClient: boolean; late: boolean })[];
   /** The original owner's reference (`local_person`), or null before anything made it. */
   ownerPerson(): string | null;
   /** Whether this engine has a team: it does from the first person added, also once they are gone. */

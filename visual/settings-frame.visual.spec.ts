@@ -11,6 +11,7 @@ import {
   settingsPage,
   SIZES,
 } from "./fixture.ts";
+import type { Fixture } from "./link-chips-helpers.ts";
 
 const WIDE = { ...SIZES.find((size) => size.name === "1440")!, height: 1300 };
 const PHONE = SIZES.find((size) => size.name === "phone")!;
@@ -19,12 +20,20 @@ const ENGINE = `scene=main&${OTTO_DISK}&access=admin&panel=closed&engine=on&conn
 const GROUPS = [
   ["Preferences", ["General", "Appearance", "Notifications", "Voice"]],
   ["Bots", ["Providers", "Usage"]],
-  ["Access", ["Connections", "Allowed without asking"]],
+  ["Access", ["Connections", "Computer use", "Allowed without asking"]],
   ["System", ["Computers", "Updates", "Advanced"]],
 ] as const;
 
 async function open(page: Page, theme: "dark" | "light") {
   await openFixture(page, ENGINE, theme);
+  // The bots may be let use the Mac they live on.
+  await page.evaluate(() => {
+    const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+    fixture.setState((state) => ({
+      ...state,
+      bots: state.bots.map((bot) => ({ ...bot, canUseMac: bot.id === "otto" })),
+    }));
+  });
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await expect(settings.first()).toBeVisible();
@@ -93,6 +102,7 @@ test.describe("settings frame, from the keyboard", () => {
     await expect(settings.locator("#b-section-title")).toBeFocused();
     await find("dictate", "Voice");
     await expect(settings.getByTestId("dictate-switch")).toBeFocused();
+    await find("mac access", "Computer use");
     await find("your phone", "Computers");
     await expect(settings.getByTestId("settings-your-phone")).toBeFocused();
   });

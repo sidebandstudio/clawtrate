@@ -29,6 +29,7 @@ import {
   type BotAgent,
   type BotPurged,
   type ClientFrame,
+  type ComputersRequest,
   type DevicePaired,
   type Payload,
   type ShellBot,
@@ -312,6 +313,15 @@ export interface EngineClient extends HostClient {
    * it returns stops that.
    */
   onBotPurged(listener: (purged: BotPurged) => void): () => void;
+  /**
+   * Tells the engine, on this connection and each later one, that this app carries out a change to
+   * the person's computers (#3873), and hands `listener` each request it sends, with what answers
+   * it: an answer goes only on the connection the request came on. What it returns stops it; a
+   * request that comes after is refused.
+   */
+  carryComputers(
+    listener: (request: ComputersRequest, answer: (value: unknown) => void) => void,
+  ): () => void;
   /** The engine's own update from the app, as `engineUpdate` in the state shows it. */
   readonly engineUpdate: EngineUpdates;
 }
@@ -319,6 +329,9 @@ export interface EngineClient extends HostClient {
 /** Sent, in the chat or still on its way: never given back (`unansweredSend`). */
 /** The id of the call that names the agent kinds this app reads; its answer is not waited for. */
 const KINDS_CALL_ID = "kinds-read";
+/** The ids of the calls that carry a change to the person's computers; their answers aren't waited for. */
+const CARRY_CALL_ID = "computers-carry";
+const ANSWER_CALL_ID = "computers-answer";
 /** The id of each `task.unseen` call; its answer is not waited for. */
 const UNSEEN_CALL_ID = "task-unseen";
 /** The id of each `device.here` call; its answer is not waited for. */
@@ -391,6 +404,16 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const shellListeners = new Set<() => void>();
   const pairedListeners = new Set<(paired: DevicePaired) => void>();
   const purgedListeners = new Set<(purged: BotPurged) => void>();
+  /** Who carries a change to the person's computers, while one does (`carryComputers`). */
+  let carrier: {
+    listener: (request: ComputersRequest, answer: (value: unknown) => void) => void;
+  } | null = null;
+  /** Says on the connection open now that this app carries. */
+  const sayCarries = () => {
+    if (carrier === null || socket === null || !ready) return;
+    const payload = { computers: true };
+    send({ t: "call", id: CARRY_CALL_ID, kind: "connection.understands", payload });
+  };
   const reaching = new Set<{ sequence: number; done(): void; fail(error: Error): void }>();
   let address: string | null = null;
   /** The engine this client last spoke to: what it holds is that engine's. */
@@ -640,6 +663,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         });
         if (device && !saidHere) sayHere(frame.engineId);
         joinWaiting = false;
+        sayCarries();
         send({ t: "follow", stream: "shell" });
         toldUnseen.clear();
         for (const taskId of follows.keys()) {
@@ -797,6 +821,25 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       case "device.paired": {
         const { codeId, deviceId, name, pairedAt } = frame;
         for (const listener of [...pairedListeners]) listener({ codeId, deviceId, name, pairedAt });
+        return;
+      }
+      case "computers.request": {
+        // All of it, so the app refuses a request with a field it doesn't expect.
+        const { t: _, ...request } = frame;
+        const { requestId } = request;
+        const on = socket;
+        const answer = (value: unknown) => {
+          // Only on the connection it came on: the engine takes it from no other.
+          if (socket !== on || !ready) return;
+          send({
+            t: "call",
+            id: ANSWER_CALL_ID,
+            kind: "computers.answer",
+            payload: { requestId, answer: value as Payload },
+          });
+        };
+        if (carrier === null) return answer({ refused: "not-allowed" });
+        carrier.listener(request, answer);
         return;
       }
       case "bot.purged": {
@@ -1426,6 +1469,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     onBotPurged(listener) {
       purgedListeners.add(listener);
       return () => purgedListeners.delete(listener);
+    },
+    carryComputers(listener) {
+      const own = { listener };
+      carrier = own;
+      sayCarries();
+      return () => {
+        if (carrier === own) carrier = null;
+      };
     },
     engineUpdate: updates,
   };

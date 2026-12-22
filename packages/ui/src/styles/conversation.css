@@ -2831,7 +2831,7 @@ button.reaction {
   z-index: 60;
 }
 
-/* The files you sent, under your message and on its side (#451). */
+/* The files you sent, above your words and on their side (#451). */
 .sent-files {
   display: flex;
   flex-direction: column;
