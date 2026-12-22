@@ -468,8 +468,9 @@ export interface AgentWork {
   close(): Promise<void>;
   /**
    * Ends the sign-in the engine started for subscription `id`, if one runs, and waits up to
-   * `SIGN_IN_END_WAIT_MS` for its program to end: true once it has, or when none ran; false when it
-   * had not by then. Nothing is looked at after. For a subscription being removed.
+   * `SIGN_IN_END_WAIT_MS` for its program to exit, also when that sign-in was ended before this:
+   * true once it has, or when none runs; false when it had not by then. Nothing is looked at after.
+   * For a subscription being removed.
    */
   endSignInOf(id: string): Promise<boolean>;
   /**
@@ -480,8 +481,9 @@ export interface AgentWork {
   /**
    * The sign-in `agent.sign-in` starts for the subscription `id` (an agent's own has the agent's
    * id), waited for until it has really ended. One already under way for it, whoever started it, is
-   * waited for instead of a second; while one of the agent's others runs, `line` says which, and
-   * a refused one (its folder moved or changed, the subscription gone) gives the refusal as `line`.
+   * waited for instead of a second; while one of the agent's others runs, or the program of an
+   * ended one is still exiting, `line` says which, and a refused one (its folder moved or changed,
+   * the subscription gone) gives the refusal as `line`.
    * Aborting `signal` ends the sign-in this call started, also while it is still starting; for one
    * it only waits for, it ends the wait alone.
    */
@@ -567,6 +569,14 @@ interface SignIn {
   /** Settles once, with what became of it, for `signInUntilEnded`; the first `tell` counts. */
   readonly ended: Promise<SignInOutcome | { line: string }>;
   readonly tell: (outcome: SignInOutcome | { line: string }) => void;
+}
+
+/** The program of a sign-in that is over, while it may still run. */
+interface Leaving {
+  /** Settles once it has exited. */
+  readonly exited: Promise<unknown>;
+  /** Then once no look from before that runs: such a look can't say how it left things. */
+  readonly clear: Promise<void>;
 }
 
 /**
@@ -753,6 +763,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     for (const cancel of signIn.cancel) cancel();
     signIn.cancel = [];
     if (signIns.get(target.id) === signIn) signIns.delete(target.id);
+    leave(target, signIn);
     void signIn.child?.end();
     changed();
   };
@@ -794,8 +805,35 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   /** Installs whose installer has started: only they show `installing`. */
   const installersRunning = new Set<BotAgent>();
   const signIns = new Map<string, SignIn>();
-  /** By subscription, a sign-in ended with its device: settles once its program has exited. */
-  const leaving = new Map<string, Promise<void>>();
+  /** By subscription, its last sign-in to end, until that one's program has exited. */
+  const leaving = new Map<string, Leaving>();
+  const leave = (target: Target, { child }: SignIn): void => {
+    if (child === undefined) return;
+    const exited = child.gone ?? child.exited;
+    const clear = exited
+      .then(() => looks.get(lookKey(target)))
+      .then(() => {
+        if (leaving.get(target.id) === left) leaving.delete(target.id);
+      });
+    const left: Leaving = { exited, clear };
+    leaving.set(target.id, left);
+  };
+  /** Whether `done` settles before `SIGN_IN_END_WAIT_MS` is up. */
+  const inTime = async (done: Promise<unknown>): Promise<boolean> => {
+    let cancel = (): void => {};
+    const late = new Promise<false>((resolve) => {
+      cancel = clock.after(SIGN_IN_END_WAIT_MS, () => resolve(false));
+    });
+    const settled = await Promise.race([done.then(() => true), late]);
+    cancel();
+    return settled;
+  };
+  /** Why another sign-in is refused while the one for `target` runs or its program still exits. */
+  const heldLine = ({ agent, id, home }: Target): string =>
+    signingInLine(
+      agent,
+      home === undefined ? undefined : record.view((state) => state.subscription(id)?.name),
+    );
   /** How each subscription's last sign-in ended, with the folder it was of (null for a default). */
   const lastSignIns = new Map<string, { end: SignInEnd; identity: string | null; id: string }>();
   const listeners = new Set<() => void>();
@@ -1253,6 +1291,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       lastSignIns.set(target.id, { end, identity: target.identity ?? null, id: signIn.id });
     }
     changed();
+    leave(target, signIn);
     void signIn.child?.end().then(() => {
       // Never a look of a folder other than the one it signed in.
       if (!looked && !closed && !replaced(target)) void look(target);
@@ -1367,14 +1406,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         dropStale(other.target, other);
         continue;
       }
-      const { id, home } = other.target;
-      const name =
-        home === undefined ? undefined : record.view((state) => state.subscription(id)?.name);
       return {
         result: "failed",
         reason: "signing-in",
-        line: signingInLine(target.agent, name),
-        subscription: id,
+        line: heldLine(other.target),
+        subscription: other.target.id,
       };
     }
     // Held from now, before any wait: a second call finds it. It shows once its program starts.
@@ -1397,24 +1433,24 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     }
     const stopped = new Promise<"stopped">((resolve) => (going.stop = () => resolve("stopped")));
     signIns.set(target.id, going);
-    const release = (outcome: SignInOutcome = "could-not-start"): void => {
+    const release = (outcome: SignInOutcome | { line: string } = "could-not-start"): void => {
       going.over = true;
       tell(outcome);
       if (signIns.get(target.id) === going) signIns.delete(target.id);
     };
-    // One ended with its device may still be ending: this one waits for that, never for long.
+    // The program of the one before may still be exiting: this one waits for that, never for long.
     const before = leaving.get(target.id);
     if (before !== undefined) {
-      let cancel = (): void => {};
-      const late = new Promise<"late">((resolve) => {
-        cancel = clock.after(SIGN_IN_END_WAIT_MS, () => resolve("late"));
-      });
-      const left = await Promise.race([before, stopped, late]);
-      cancel();
-      if (left === "late") {
-        tell({ line: signingInLine(target.agent, undefined) });
-        release();
+      const left = await inTime(Promise.race([before.clear, stopped]));
+      if (going.over || closed) return { result: "failed", reason: "could-not-start" };
+      if (!left) {
+        release({ line: heldLine(target) });
         return { result: "failed", reason: "signing-in" };
+      }
+      // Its folder replaced while it waited: nothing is looked at or started on the one now there.
+      if (stale(target)) {
+        release();
+        return { result: "failed", reason: "could-not-start" };
       }
     }
     // Started only when a look just before, that finished, says the program is there and not
@@ -1637,30 +1673,19 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     signInUntilEnded,
     async endSignInOf(id) {
       const going = signIns.get(id);
-      if (going === undefined) return true;
-      endSignIn(going.target, going, "not-finished", true, "stopped");
-      if (going.child === undefined) return true;
-      let cancel = (): void => {};
-      const late = new Promise<false>((resolve) => {
-        cancel = clock.after(SIGN_IN_END_WAIT_MS, () => resolve(false));
-      });
-      const ended = await Promise.race([going.child.exited.then(() => true), late]);
-      cancel();
-      return ended;
+      if (going !== undefined) endSignIn(going.target, going, "not-finished", true, "stopped");
+      const left = leaving.get(id);
+      return left === undefined || inTime(left.exited);
     },
     endSignInsBy(ids) {
       for (const going of signIns.values()) {
-        const { target, child, away } = going;
+        const { target, away } = going;
         if (going.over || typeof away?.by !== "string" || !ids.includes(away.by)) continue;
         endSignIn(target, going, "not-finished", true);
-        if (child === undefined) continue;
-        const left = Promise.all([child.exited, child.gone])
-          // A look from before its program exited can't say how it left things.
-          .then(() => looks.get(lookKey(target)))
-          .then(() => {
-            if (!closed && !replaced(target)) void look(target);
-          });
-        leaving.set(target.id, left);
+        if (going.child === undefined) continue;
+        void leaving.get(target.id)!.clear.then(() => {
+          if (!closed && !replaced(target)) void look(target);
+        });
       }
     },
     subscribe(listener) {

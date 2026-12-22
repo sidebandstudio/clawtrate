@@ -1403,8 +1403,105 @@ describe("a sign-in", () => {
     clock.advance(1);
     await waiting;
     expect(answer).toBe(false);
-    // The sign-in is over for the engine, and nothing waits on it any more.
+    // Once its program has exited, nothing waits on it any more.
+    child.exit(0);
     expect(await work.endSignInOf(stuck.id)).toBe(true);
+  });
+
+  /** A named Codex sign-in stopped while its program goes on running, until the test's `exit`. */
+  async function stillExiting() {
+    const e = setUpWork();
+    placeProgram(e.folder, "codex");
+    const { id, home } = e.addSubscription("codex");
+    const signIn = () => e.call("agent.sign-in", { subscription: id });
+    const stop = () => e.call("agent.sign-in.stop", { subscription: id });
+    expect(await signIn()).toMatchObject({ value: { result: "started" } });
+    const child = e.stand.children[0]!;
+    child.end = async () => void (child.ends += 1);
+    expect(await stop()).toEqual({ value: { result: "stopped" } });
+    await settle();
+    expect(child.ends).toBe(1);
+    /** How many times Codex was started to be looked at. */
+    const looks = () => e.codex.state.launches.length;
+    return { ...e, id, home, signIn, stop, exit: () => child.exit(0), looks };
+  }
+  const NOT_STARTED = { value: { result: "failed", reason: "could-not-start" } };
+
+  it("#4119: a sign-in waits for the one before to exit, then starts", async () => {
+    const e = await stillExiting();
+    const next = e.signIn();
+    await settle();
+    expect(e.stand.launches).toHaveLength(1);
+    e.exit();
+    expect(await next).toMatchObject({ value: { result: "started" } });
+    expect(e.stand.launches).toHaveLength(2);
+  });
+
+  it("#4119: a sign-in never starts, and never looks, on a folder replaced while it waited", async () => {
+    const e = await stillExiting();
+    const looks = e.looks();
+    const next = e.signIn();
+    await settle();
+    renameSync(e.home, `${e.home}-before`);
+    mkdirSync(e.home);
+    e.exit();
+    expect(await next).toEqual(NOT_STARTED);
+    await settle();
+    expect([e.looks(), e.stand.launches.length]).toEqual([looks, 1]);
+    // Its place is given back: once the person confirms the folder, it can be signed in.
+    const payload = { subscriptionId: e.id };
+    e.record.commit({ id: "confirm", kind: "subscription.home.confirm", payload, at: 2 });
+    expect(await e.signIn()).toMatchObject({ value: { result: "started" } });
+  });
+
+  it("#4119: a sign-in stopped while it waits, or as the engine closes, looks at nothing and starts nothing", async () => {
+    const e = await stillExiting();
+    const looks = e.looks();
+    const stopped = e.signIn();
+    await settle();
+    expect(await e.stop()).toEqual({ value: { result: "stopped" } });
+    expect(await stopped).toEqual(NOT_STARTED);
+    const closing = e.signIn();
+    await settle();
+    await e.work.close();
+    expect(await closing).toHaveProperty("refused");
+    await settle();
+    expect([e.looks(), e.stand.launches.length]).toEqual([looks, 1]);
+  });
+
+  it("#4119: removing a subscription waits for the program of a sign-in stopped before it", async () => {
+    const e = await stillExiting();
+    let answer: boolean | undefined;
+    const waiting = e.work.endSignInOf(e.id).then((ended) => (answer = ended));
+    await settle();
+    expect(answer).toBeUndefined();
+    e.exit();
+    await waiting;
+    expect(answer).toBe(true);
+
+    // One that does not exit in time is said not to have, so its folder is kept.
+    const stuck = await stillExiting();
+    const late = stuck.work.endSignInOf(stuck.id);
+    await settle();
+    stuck.clock.advance(SIGN_IN_END_WAIT_MS);
+    expect(await late).toBe(false);
+  });
+
+  it("#4119: a bot that asks while the one before is still exiting is told it is signing in, never that it couldn't start", async () => {
+    const e = await stillExiting();
+    const asked = e.work.signInUntilEnded(e.id, new AbortController().signal);
+    await settle();
+    e.clock.advance(SIGN_IN_END_WAIT_MS);
+    expect(await asked).toEqual({
+      line: "Codex is already signing in for Work. Finish that first.",
+    });
+    // A call gets what a second sign-in gets, and either may be asked for again.
+    const called = e.signIn();
+    await settle();
+    e.clock.advance(SIGN_IN_END_WAIT_MS);
+    expect(await called).toEqual({ value: { result: "failed", reason: "signing-in" } });
+    e.exit();
+    expect(await e.signIn()).toMatchObject({ value: { result: "started" } });
   });
 });
 

@@ -353,6 +353,21 @@ describe("removing a device also ends a sign-in it started, then looks at its su
   });
 });
 
+it("#4119: removing a subscription waits for the program of a sign-in that ended with its device", async () => {
+  const e = await engine();
+  const phone = await e.device();
+  await ask(phone.peer, AWAY, { agent: "codex" });
+  await e.remove(phone.id);
+  let answer: boolean | undefined;
+  const waiting = e.work.endSignInOf("codex").then((ended) => (answer = ended));
+  await until(() => expect(e.codex.stops).toBe(1));
+  await settle();
+  expect(answer).toBeUndefined();
+  e.codex.exit();
+  await waiting;
+  expect(answer).toBe(true);
+});
+
 describe("a new sign-in after a removed device's", () => {
   it("starts once the program before it has exited", async () => {
     const e = await engine();
