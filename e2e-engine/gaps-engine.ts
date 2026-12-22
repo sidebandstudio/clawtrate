@@ -103,6 +103,29 @@ export function gapScript(text: string): ScriptStep[] {
       ]),
       say("The barrel is empty."),
     ];
+  // Words before each of its actions, as a bot says what it is about to do.
+  if (/\bsay it first\b/i.test(text))
+    return [
+      say("First I look at the barrel."),
+      approval("barrel", "Empty the rain barrel?", [
+        { id: "accept", label: "Allow" },
+        { id: "decline", label: "Decline" },
+      ]),
+      {
+        type: "work",
+        id: "empty",
+        kind: "command",
+        title: "barrel --empty",
+        status: "completed",
+      },
+      say("Now I write it down."),
+      tool("start-note", "start_task", {
+        handoff: "background",
+        message: "note the barrel",
+        title: "note the barrel",
+      }),
+      say("The barrel is empty and noted."),
+    ];
   if (/\bstanding approval\b/i.test(text))
     return [
       approval(

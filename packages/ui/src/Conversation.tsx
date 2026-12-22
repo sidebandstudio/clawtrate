@@ -1410,7 +1410,12 @@ const TranscriptView = memo(function TranscriptView({
 
   return (
     <>
-      <CardScope taskKey={task.key} transcript={transcript} onTarget={drawWhole}>
+      <CardScope
+        taskKey={task.key}
+        transcript={transcript}
+        notesShown={commandsShown || thinkingShown}
+        onTarget={drawWhole}
+      >
         <ActionScope
           taskKey={task.key}
           transcript={transcript}
