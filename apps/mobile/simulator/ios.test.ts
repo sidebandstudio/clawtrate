@@ -56,7 +56,7 @@ import {
 } from "../../../tools/scripted-files.ts";
 import { JOB_ROW, MADE_SETUP_ASK, NOT_SET_YET } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { conversationLine, MESSAGED_STATES } from "../../../packages/ui/src/cards/model.ts";
-import { rowTime } from "../../../packages/ui/src/format.ts";
+import { computerLabel, rowTime } from "../../../packages/ui/src/format.ts";
 import { usesProfileLine } from "../../../packages/ui/src/memory/memory-groups.ts";
 import { reactionName } from "../../../packages/ui/src/message-words.ts";
 import { MACHINE_WORDS, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
@@ -164,6 +164,9 @@ import { endInView, readSheet, sheetNumbers } from "./forget-sheet.ts";
 import { PROFILE_SECTION_IDS, sectionOrderProblems } from "./profile-sections.ts";
 import { USAGE_PLAN } from "./usage-plan.ts";
 import { MODEL_REFUSED_LINE } from "../../../packages/engine/src/turns/runner.ts";
+import { cutOffLine } from "../../../packages/engine/src/remote.ts";
+import { RUNS_ON_WORDS } from "../../../packages/ui/src/bots/runs-on-words.ts";
+import { WORKS_ON_WORDS } from "../../../packages/ui/src/bots/works-on-words.ts";
 import { EngineProxy } from "./engine-proxy.ts";
 import {
   ENGINE_CHANGER,
@@ -171,6 +174,10 @@ import {
   ENGINE_COMPUTER,
   ENGINE_NEWEST,
   serveBehindEngine,
+  serveMachineEngine,
+  ENGINE_MACHINE,
+  MACHINE_SAYS,
+  engineWorksOn,
   ENGINE_DRAFTER,
   ENGINE_DRAFT_REPLY,
   ENGINE_FILED,
@@ -4431,6 +4438,169 @@ describe("the iOS app", () => {
         tap({ id: "engine-update-close" }),
         waitGone({ id: "engine-update-open" }, 20_000),
       ]);
+    },
+  );
+
+  it(
+    "on the engine: F-046: on iPhone, a bot moves to a machine from Where it works, its chat says while that machine is away and a run cut off there, and back from a removed machine it chooses a subscription here",
+    { tags: ["engine"] },
+    async () => {
+      const shared = env.engine;
+      if (!shared) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      // An engine of this check's own with a machine joined: the shared one runs no turns on another.
+      const at = await serveMachineEngine();
+      onTestFinished(() => at.close());
+      const [pip] = (await engineBots(at.url, at.credential, ["Pip"])) as [string];
+      const [main] = await engineTasks(at.url, at.credential, pip);
+      const kept = () => engineWorksOn(at.url, at.credential, pip);
+      const W = WORKS_ON_WORDS;
+      // The engine runs on the Simulator's own Mac, and the app is its owner there.
+      const here = "this Mac";
+      const open = (fresh: boolean) => {
+        process.env.CLAWTRATE_IOS_ENGINE = at.url;
+        process.env.CLAWTRATE_IOS_ENGINE_CREDENTIAL = at.credential;
+        try {
+          launch({ fresh, engine: true });
+        } finally {
+          process.env.CLAWTRATE_IOS_ENGINE = shared.url;
+          process.env.CLAWTRATE_IOS_ENGINE_CREDENTIAL = shared.credential;
+        }
+      };
+      // The system's menu reads as one button: its name, then where the bot works.
+      const worksOn = (machine: string) => ({ id: "works-on", text: `${W.row}, ${lit(machine)}` });
+      const sheetChoice = (agent: string, name: string, where: string) => ({
+        id: `move-bot-choice-${agent}`,
+        text: `${name}${lit(`, ${W.signedInOn(where)}, Selected`)}`,
+      });
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        open(true);
+        await picturedSteps("engine-works-on-move", [
+          waitFor({ id: "home" }, 120_000),
+          homeRow({ id: `bot-${pip}` }),
+          ...openBotTasks(pip),
+          tap({ id: "bot-name", text: "Pip" }),
+          waitFor({ id: "bot-profile" }, 20_000),
+          // Runs on is the section's last row: both of its rows are in view once it is.
+          scrollTo({ id: "profile-runs-on" }, "DOWN", SETTINGS_SCROLL_MS),
+          see(worksOn(computerLabel(here))),
+          // On this engine's computer it runs on a subscription here, by its name.
+          see({ id: "profile-runs-on", text: `${lit(`${RUNS_ON_WORDS.row}, `)}[^,]+` }),
+          tap({ id: "works-on" }),
+          // The menu's items carry no id: each is a machine's name over its note, which iOS may
+          // read with the name or on its own.
+          waitFor({ text: `${lit(ENGINE_MACHINE)}[\\s\\S]*` }),
+          see({ text: `(?:${lit(ENGINE_MACHINE)}[\\s\\S]*)?${lit(W.connected)}` }),
+          see({ text: `(?:${lit(computerLabel(here))}[\\s\\S]*)?${lit(W.home)}` }),
+          still,
+          capture("engine-works-on-menu", "dark"),
+          tap({ text: `${lit(ENGINE_MACHINE)}[\\s\\S]*` }),
+          // Only Claude Code is signed in there, so it is chosen already; Codex here never is.
+          waitFor({ id: "move-bot-title", text: lit(W.moveTitle("Pip", ENGINE_MACHINE)) }, 20_000),
+          see(sheetChoice("claude", lit("Claude Code"), ENGINE_MACHINE)),
+          notSee({ id: "move-bot-choice-codex" }),
+          see({ id: "move-bot-confirm", text: lit(W.moveTo(ENGINE_MACHINE)), enabled: true }),
+          still,
+          capture("engine-works-on-sheet", "dark"),
+        ]);
+        expect(await kept()).toEqual({ worksOn: null, needsSubscription: false });
+        await picturedSteps("engine-works-on-moved", [
+          tap({ id: "move-bot-confirm" }),
+          waitGone({ id: "move-bot" }, 30_000),
+          waitFor(worksOn(ENGINE_MACHINE), 30_000),
+          // The note is under Runs on, past the folded Duo's edge.
+          scrollTo({ id: "moved-note", text: lit(W.movedNote("Pip", ENGINE_MACHINE)) }, "DOWN"),
+          see({
+            id: "profile-runs-on",
+            text: lit(`${RUNS_ON_WORDS.row}, Claude Code, ${W.signedInOn(ENGINE_MACHINE)}`),
+          }),
+          still,
+          capture("engine-works-on-moved", "dark"),
+        ]);
+        expect(await kept()).toEqual({ worksOn: at.machineId, needsSubscription: false });
+
+        // A run there, cut off by its machine going: the engine's line, and nothing to press.
+        open(false);
+        await steps("engine-works-on-running", [
+          waitFor({ id: "home" }, 120_000),
+          homeRow({ id: `bot-${pip}` }),
+          still,
+          tap({ id: `bot-${pip}` }),
+          waitFor({ id: "composer-field" }, 60_000),
+          typeInto("composer-field", "Water the beds"),
+          tap({ id: "send" }),
+          waitFor(lit(MACHINE_SAYS), 120_000),
+          waitFor({ id: "stop" }, 60_000),
+        ]);
+        await at.drop();
+        await picturedSteps("engine-works-on-away", [
+          waitFor({ id: "stop-note", text: lit(cutOffLine(ENGINE_MACHINE)) }, 120_000),
+          notSee({ id: "stop" }),
+          waitFor(
+            {
+              id: "status-strip-text",
+              text: `${lit(`${W.notConnected(ENGINE_MACHINE)} · ${W.seen("")}`)}.+`,
+            },
+            60_000,
+          ),
+          notSee({ id: "status-strip-action" }),
+          still,
+          capture("engine-works-on-cut-off", "dark"),
+          // A message sent now waits for the machine, and Home says the task waits.
+          typeInto("composer-field", "And the roses?"),
+          tap({ id: "send" }),
+          // The message is read whole, its caption after its words.
+          waitFor(
+            {
+              id: "outgoing-waiting",
+              text: lit(`And the roses?, ${W.waitingFor(ENGINE_MACHINE)}`),
+            },
+            60_000,
+          ),
+          still,
+          capture("engine-works-on-waiting", "dark"),
+          navBack("Home"),
+          homeRow({ id: `recent-${main!.key}`, text: `${lit(`Pip, ${W.waiting}`)}.*` }),
+          still,
+          capture("engine-works-on-home", "dark"),
+        ]);
+
+        // Its machine removed, the bot is back here with no subscription chosen: Send waits for one.
+        await at.remove();
+        await until("the bot back from its machine", async () => (await kept()).needsSubscription);
+        await picturedSteps("engine-works-on-choose", [
+          still,
+          tap({ id: `recent-${main!.key}` }),
+          waitFor({ text: lit(W.needsSubscription("Pip", here)) }, 60_000),
+          waitFor({
+            id: "outgoing-waiting",
+            text: lit(
+              "And the roses?, That computer is no longer in your list. Edit this message to send it where the bot works now, or cancel it.",
+            ),
+          }),
+          typeInto("composer-field", "Now the beans"),
+          see({ id: "send", enabled: false }),
+          still,
+          capture("engine-works-on-needs", "dark"),
+          tap({ id: "needs-subscription-choose" }),
+          waitFor({ id: "move-bot-title", text: lit(RUNS_ON_WORDS.sheetTitle("Pip")) }, 20_000),
+          // Several subscriptions here, and the one it ran on there is none of them: nothing is
+          // chosen until one is picked.
+          see({ id: "move-bot-choice-codex", text: `[^,]+${lit(`, ${W.signedInOn(here)}`)}` }),
+          see({ id: "move-bot-confirm", enabled: false }),
+          still,
+          capture("engine-works-on-choose-sheet", "dark"),
+          tap({ id: "move-bot-choice-codex" }),
+          waitFor(sheetChoice("codex", "[^,]+", here), 10_000),
+          tap({ id: "move-bot-confirm", enabled: true }),
+          waitGone({ id: "move-bot" }, 30_000),
+          waitGone({ id: "needs-subscription-line" }, 30_000),
+          see({ id: "send", enabled: true }),
+        ]);
+        expect(await kept()).toEqual({ worksOn: null, needsSubscription: false });
+      } finally {
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
+      }
     },
   );
 

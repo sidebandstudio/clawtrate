@@ -279,7 +279,11 @@ export function ReplyThread({
           )}
           {thread?.replies.map((row) => line(row, "thread-reply"))}
           {thread?.pending.map((message) => {
-            const row = outgoingRow(message, connected, true, false, false, machine);
+            const shown = chatRows.find((row) => row.kind === "outgoing" && row.id === message.id);
+            const row =
+              shown?.kind === "outgoing"
+                ? shown
+                : outgoingRow(message, connected, true, false, false, machine);
             return (
               <Message
                 key={message.id}

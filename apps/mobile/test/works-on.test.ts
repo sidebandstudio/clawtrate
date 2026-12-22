@@ -1,0 +1,447 @@
+// Where a bot works, on the iPhone (F-046), in the Mac's words and by its rule: the profile's Works
+// on menu and Runs on, the sheet that moves a bot, the line of a bot that needs a subscription
+// here, and what a chat and Home say while its machine isn't connected. The machines, accounts and
+// bots are made up, as the engine's client folds them; a move's answer is the test's.
+import {
+  initialState,
+  MAX_WORK_MACHINES,
+  type Bot,
+  type BotBinding,
+  type BridgeCommand,
+  type ClawtrateState,
+  type GatewayAccount,
+  type OutgoingMessage,
+  type Run,
+  type Task,
+  type Transcript,
+  type WorkMachine,
+} from "@clawtrate/core";
+import { createElement, Fragment } from "react";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { RUNS_ON_WORDS } from "../../../packages/ui/src/bots/runs-on-words.ts";
+import {
+  moveSheet,
+  seenWords,
+  WORKS_ON_WORDS as W,
+} from "../../../packages/ui/src/bots/works-on-words.ts";
+import {
+  MoveSheet,
+  NeedsSubscriptionLine,
+  useWhereItWorks,
+} from "../src/components/WhereItWorks.tsx";
+import { homeWork } from "../src/lists.ts";
+import { endingRows } from "../src/presentation/endings.ts";
+import { OUTBOX_WORDS, spokenState, withOutgoing } from "../src/presentation/outbox.ts";
+import { stripFor } from "../src/presentation/strip.ts";
+import { ThemeContext, themeFor } from "../src/theme/index.ts";
+import { run as runOf, transcript as transcriptOf } from "./fixtures/run-model.ts";
+
+vi.mock("react-native", async () => ({
+  ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+  View: "View",
+  Text: "Text",
+  ScrollView: "ScrollView",
+  Pressable: "Pressable",
+  Modal: "Modal",
+  AccessibilityInfo: {
+    addEventListener: () => ({ remove: () => {} }),
+    announceForAccessibilityWithOptions: vi.fn(),
+    isReduceMotionEnabled: async () => true,
+  },
+  AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+  Keyboard: { addListener: () => ({ remove: () => {} }), dismiss: vi.fn() },
+  Easing: { linear: (value: number) => value, bezier: () => (value: number) => value },
+  useWindowDimensions: () => ({ fontScale: 1, width: 390, height: 844 }),
+}));
+vi.mock("react-native-safe-area-context", () => ({
+  SafeAreaView: "SafeAreaView",
+  useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }),
+}));
+vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
+vi.mock("../src/runtime.ts", () => ({
+  useRuntime: () => ({
+    send,
+    redact: (text: string) => text,
+    redactExcerpt: (text: string) => text,
+  }),
+}));
+
+const send = vi.fn<(command: BridgeCommand) => Promise<unknown>>(async () => undefined);
+const NOW = Date.UTC(2026, 11, 22, 17, 40);
+const SEEN = NOW - 9 * 60_000;
+
+const MACHINES: WorkMachine[] = [
+  {
+    id: "m-air",
+    name: "Spare laptop",
+    connected: true,
+    lastSeenAt: NOW,
+    agents: [
+      { agent: "claude", state: "ready" },
+      { agent: "codex", state: "not-signed-in" },
+    ],
+  },
+  {
+    id: "m-mini",
+    name: "Mac mini",
+    connected: true,
+    lastSeenAt: NOW,
+    agents: [
+      { agent: "claude", state: "ready" },
+      { agent: "codex", state: "ready" },
+    ],
+  },
+  // On an older build: linked, and it hasn't said what is signed in there.
+  { id: "m-old", name: "Old laptop", connected: true, lastSeenAt: NOW },
+  { id: "m-pro", name: "Studio", connected: false, lastSeenAt: SEEN },
+];
+
+const account = (id: string, label: string | null = null) =>
+  ({
+    id,
+    provider: id.split(":")[0]!,
+    label,
+    status: "ok",
+    kind: "subscription",
+  }) as GatewayAccount;
+const bound = (provider: string, account: string) =>
+  ({ botId: "pip", provider, account }) as BotBinding;
+
+/** Pip at home on Codex; this engine's computer has Codex and a named Claude Code sign-in. */
+function stateWith(change: Partial<ClawtrateState> = {}): ClawtrateState {
+  return {
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      status: "connected",
+      engine: true,
+      computer: "Garden Mac",
+      canManage: true,
+      gatewayId: "engine-a",
+      target: 3,
+    },
+    bots: [
+      {
+        id: "pip",
+        name: "Pip",
+        emoji: null,
+        avatarUrl: null,
+        theme: null,
+        model: null,
+        isDefault: false,
+      },
+    ],
+    workMachines: MACHINES,
+    accounts: {
+      ...initialState.accounts,
+      status: "ready",
+      // "claude" here shares its kind's name with the machines' own: it never chooses there.
+      accounts: [account("codex:codex"), account("claude:work", "Work")],
+      bindings: [bound("codex", "codex:codex")],
+    },
+    ...change,
+  };
+}
+
+let view: ReactTestRenderer | undefined;
+afterEach(async () => {
+  await act(async () => view?.unmount());
+  view = undefined;
+  send.mockClear();
+});
+
+async function draw(element: ReturnType<typeof createElement>) {
+  await act(async () => {
+    view = create(createElement(ThemeContext.Provider, { value: themeFor("dark") }, element));
+  });
+}
+
+const textOf = (node: ReactTestInstance): string =>
+  node.children.map((child) => (typeof child === "string" ? child : textOf(child))).join("");
+const found = (testID: string) =>
+  view!.root.findAll((node) => typeof node.type === "string" && node.props.testID === testID);
+const byId = (testID: string) => found(testID)[0]!;
+const header = (testID: string) =>
+  view!.root.find(
+    (node) =>
+      node.type === ("Pressable" as ReactTestInstance["type"]) && node.props.testID === testID,
+  );
+const labelOf = (node: ReactTestInstance) =>
+  (node.props.modifiers as { modifier: string; args: unknown[] }[]).find(
+    (each) => each.modifier === "accessibilityLabel",
+  )?.args[0];
+/** Where it works as the profile places it: its section in the form, its sheet beside it. */
+function WhereItWorks({ bot, state }: { bot: Bot; state: ClawtrateState }) {
+  const { section, sheet } = useWhereItWorks(bot, state, { header: null, modifiers: [] });
+  return createElement(Fragment, null, section, sheet);
+}
+const moves = () => send.mock.calls.filter(([command]) => command.type === "moveBot");
+
+describe("F-046: the move sheet's rule", () => {
+  const pip = stateWith().bots[0]!;
+  const sheet = (to: string | null, picked?: string | null, change: Partial<ClawtrateState> = {}) =>
+    moveSheet({
+      bot: { ...pip, ...change.bots?.[0] },
+      to,
+      machines: change.workMachines ?? MACHINES,
+      accounts: stateWith().accounts,
+      connection: stateWith().connection,
+      picked,
+    });
+
+  it("F-046: on iPhone, one sign-in there is chosen already, several wait for a pick, and a sign-in here with a matching name never chooses one there", () => {
+    const one = sheet("m-air");
+    expect(one.choices).toEqual([
+      { account: "claude:claude", agent: "claude", name: "Claude Code" },
+    ]);
+    expect(one).toMatchObject({ chosen: "claude:claude", canMove: true, states: [] });
+    expect(one.title).toBe(W.moveTitle("Pip", "Spare laptop"));
+    expect(one.confirm).toBe(W.moveTo("Spare laptop"));
+    const several = sheet("m-mini");
+    expect(several.choices.map(({ account }) => account)).toEqual(["claude:claude", "codex:codex"]);
+    expect(several).toMatchObject({ chosen: null, canMove: false });
+    expect(sheet("m-mini", "codex:codex")).toMatchObject({ chosen: "codex:codex", canMove: true });
+  });
+
+  it("F-046: on iPhone, a choice that goes away before Move leaves the move uncommitted and says why; a machine away or that hasn't said takes none", () => {
+    const signedOut = MACHINES.map((each) =>
+      each.id === "m-mini"
+        ? { ...each, agents: [{ agent: "claude", state: "ready" as const }] }
+        : each,
+    );
+    const gone = sheet("m-mini", "codex:codex", { workMachines: signedOut });
+    expect(gone).toMatchObject({
+      chosen: null,
+      canMove: false,
+      states: [W.notSignedIn("Codex", "Mac mini")],
+    });
+    expect(sheet("m-old")).toMatchObject({
+      choices: [],
+      canMove: false,
+      states: [W.notReported("Old laptop")],
+    });
+    expect(W.notReported("Old laptop")).toBe("Old laptop hasn't said what is signed in there");
+    expect(sheet("m-pro")).toMatchObject({
+      choices: [],
+      canMove: false,
+      states: [`Studio isn't connected · last seen ${seenWords(SEEN)}`],
+    });
+  });
+});
+
+describe("F-046: on iPhone, a bot's profile", () => {
+  it("F-046: on iPhone, only a connection that manages sees Where it works, once a machine works for the engine", async () => {
+    const pip = stateWith().bots[0]!;
+    for (const state of [
+      stateWith({ connection: { ...stateWith().connection, canManage: false } }),
+      stateWith({ workMachines: [] }),
+    ]) {
+      await draw(createElement(WhereItWorks, { bot: pip, state }));
+      expect(view!.toJSON()).toBeNull();
+    }
+    await draw(createElement(WhereItWorks, { bot: pip, state: stateWith() }));
+    expect(found("works-on")).toHaveLength(1);
+  });
+
+  it("F-046: on iPhone, Works on is the system's menu of this engine's computer and each machine, never the iPhone; choosing one opens the move sheet, and only Move moves the bot", async () => {
+    const state = stateWith();
+    const pip = state.bots[0]!;
+    await draw(createElement(WhereItWorks, { bot: pip, state }));
+    expect(labelOf(byId("works-on"))).toBe("Works on, Garden Mac");
+    const items = () => view!.root.findAll((node) => node.type === ("Toggle" as never));
+    expect(items().map((item) => item.props.isOn)).toEqual([true, false, false, false, false]);
+    expect(items().map((item) => textOf(item))).toEqual([
+      `Garden Mac${W.home}`,
+      `Spare laptop${W.connected}`,
+      `Mac mini${W.connected}`,
+      `Old laptop${W.connected}`,
+      `Studio${W.lastSeen(seenWords(SEEN))}`,
+    ]);
+    // Runs on, at home: its subscription here.
+    expect(labelOf(byId("profile-runs-on"))).toBe("Runs on, Your ChatGPT plan");
+
+    await act(async () => items()[1]!.props.onIsOnChange(true));
+    expect(textOf(byId("move-bot-title"))).toBe("Move Pip to Spare laptop?");
+    expect(textOf(byId("move-bot-lead"))).toBe(W.moveLead("Pip", "Spare laptop", "Garden Mac"));
+    expect(labelOf(byId("move-bot-choice-claude"))).toBe(
+      "Claude Code, Signed in on Spare laptop, Selected",
+    );
+    expect(moves()).toEqual([]);
+    // Cancel moves nothing, and the menu marks where it works again.
+    await act(async () => header("move-bot-cancel").props.onPress({ nativeEvent: {} }));
+    expect(found("move-bot")).toHaveLength(0);
+    expect(items().map((item) => item.props.isOn)).toEqual([true, false, false, false, false]);
+    expect(moves()).toEqual([]);
+
+    await act(async () => items()[1]!.props.onIsOnChange(true));
+    await act(async () => header("move-bot-confirm").props.onPress({ nativeEvent: {} }));
+    expect(moves()).toEqual([
+      [
+        {
+          type: "moveBot",
+          botId: "pip",
+          worksOn: "m-air",
+          account: "claude:claude",
+          stamp: { gatewayId: "engine-a", target: 3 },
+        },
+      ],
+    ]);
+    expect(textOf(byId("moved-note"))).toBe(W.movedNote("Pip", "Spare laptop"));
+  });
+
+  it("F-046: on iPhone, Runs on of a bot on a machine names that machine's own sign-in, and with several there Move stays off until one is picked; the engine's refusal is said", async () => {
+    const state = stateWith({
+      bots: [{ ...stateWith().bots[0]!, worksOn: "m-mini" }],
+      accounts: { ...stateWith().accounts, bindings: [bound("claude", "claude:claude")] },
+    });
+    await draw(createElement(WhereItWorks, { bot: state.bots[0]!, state }));
+    expect(labelOf(byId("works-on"))).toBe("Works on, Mac mini");
+    expect(labelOf(byId("profile-runs-on"))).toBe(
+      `Runs on, Claude Code, ${W.signedInOn("Mac mini")}`,
+    );
+    await act(async () => byId("profile-runs-on").props.onPress({ nativeEvent: {} }));
+    expect(textOf(byId("move-bot-title"))).toBe(RUNS_ON_WORDS.sheetTitle("Pip"));
+    expect(header("move-bot-confirm").props.disabled).toBe(true);
+    send.mockRejectedValueOnce(
+      new Error("Codex isn't signed in on Mac mini now, so Pip stayed where it was."),
+    );
+    await act(async () => byId("move-bot-choice-codex").props.onPress({ nativeEvent: {} }));
+    expect(header("move-bot-confirm").props.disabled).toBe(false);
+    await act(async () => header("move-bot-confirm").props.onPress({ nativeEvent: {} }));
+    expect(textOf(byId("move-bot-error"))).toBe(
+      "Codex isn't signed in on Mac mini now, so Pip stayed where it was.",
+    );
+    expect(found("move-bot")).toHaveLength(1);
+  });
+});
+
+describe("F-046: on iPhone, a chat", () => {
+  it("F-046: on iPhone, a bot with no subscription confirmed here says so above the composer, and Choose… opens its Runs on with none kept as chosen", async () => {
+    const state = stateWith({
+      bots: [{ ...stateWith().bots[0]!, needsSubscription: true }],
+    });
+    await draw(createElement(NeedsSubscriptionLine, { bot: state.bots[0]!, state }));
+    expect(textOf(byId("needs-subscription-line"))).toContain(
+      "Pip needs a subscription on Garden Mac before it can work there",
+    );
+    await act(async () => header("needs-subscription-choose").props.onPress({ nativeEvent: {} }));
+    expect(textOf(byId("move-bot-title"))).toBe(RUNS_ON_WORDS.sheetTitle("Pip"));
+    // What it was left on is no choice: naming it chooses it.
+    await act(async () => byId("move-bot-choice-codex").props.onPress({ nativeEvent: {} }));
+    await act(async () => header("move-bot-confirm").props.onPress({ nativeEvent: {} }));
+    expect(moves()).toEqual([[expect.objectContaining({ worksOn: null, account: "codex:codex" })]]);
+    // Only a connection that manages chooses.
+    const reads = stateWith({
+      bots: state.bots,
+      connection: { ...state.connection, canManage: false },
+    });
+    await draw(createElement(NeedsSubscriptionLine, { bot: reads.bots[0]!, state: reads }));
+    expect(found("needs-subscription-choose")).toHaveLength(0);
+    // A bot with one chosen here moves only onto another.
+    await draw(
+      createElement(MoveSheet, {
+        bot: stateWith().bots[0]!,
+        to: null,
+        state: stateWith(),
+        onClose: () => {},
+      }),
+    );
+    expect(header("move-bot-confirm").props.disabled).toBe(true);
+  });
+
+  it("F-046: on iPhone, while its machine isn't connected, its chat's strip says so with nothing to press, Home's Recent row says Waiting, and a run cut off says only the engine's line", () => {
+    const task: Task = {
+      key: "task-1",
+      botId: "pip",
+      sessionId: null,
+      title: "Plan the launch",
+      preview: "Plan the launch",
+      updatedAt: NOW,
+      status: "queued",
+      unread: false,
+      waitsFor: "m-pro",
+    };
+    const state = stateWith({
+      bots: [{ ...stateWith().bots[0]!, worksOn: "m-pro" }],
+      tasksByBot: { pip: [task] },
+      discovery: { ...initialState.discovery, status: "ready" },
+    });
+    expect(stripFor(state, "none", "task-1")).toEqual({
+      tone: "off",
+      text: "Studio isn't connected",
+      more: `last seen ${seenWords(SEEN)}`,
+      action: null,
+      countdown: false,
+    });
+    expect(stripFor(state, "none", null)).toBeNull();
+
+    const recent = homeWork(state, {}, new Map()).recent;
+    expect(recent.map(({ badge }) => badge)).toEqual([W.waiting]);
+    const back = stateWith({
+      ...state,
+      workMachines: MACHINES.map((each) => ({ ...each, connected: true })),
+    });
+    expect(homeWork(back, {}, new Map()).recent.map(({ badge }) => badge)).toEqual([null]);
+
+    const cut: Run = runOf("r1", {
+      state: "failed",
+      startedAt: SEEN - 60_000,
+      endedAt: SEEN,
+      error: {
+        kind: "machine-away",
+        message: "Studio disconnected. We couldn't confirm how this run ended.",
+      },
+    } as Partial<Run>);
+    const transcript: Transcript = transcriptOf("task-1", [], { runs: [cut] });
+    const ended = endingRows(cut, transcript, "Pip", true, [], "Garden Mac");
+    expect(ended.map((row) => row.kind)).not.toContain("turn-error");
+    expect(ended[0]).toMatchObject({
+      kind: "ending",
+      text: "Studio disconnected. We couldn't confirm how this run ended.",
+    });
+  });
+
+  it("#4485 F-046: on iPhone, a queued message says its computer was removed only when the engine's list confirms it", () => {
+    const queued: OutgoingMessage = {
+      id: "m1",
+      text: "Plan the launch",
+      status: "queued",
+      mode: "queue",
+      runId: null,
+      messageSeq: null,
+      leftAt: null,
+      createdAt: NOW,
+      error: null,
+      attachments: [],
+      waitsFor: "m-pro",
+    };
+    const transcript = transcriptOf("task-1", [], { outbox: [queued] });
+    const message = (machines?: WorkMachine[]) =>
+      withOutgoing([], transcript, true, "Pip", true, false, [], "Garden Mac", true, machines).find(
+        (row) => row.kind === "outgoing",
+      );
+    const removed =
+      "That computer is no longer in your list. Edit this message to send it where the bot works now, or cancel it.";
+    expect(message([])).toMatchObject({
+      caption: removed,
+      status: removed,
+      actions: [{ command: "takeBackMessage" }, { command: "cancelQueued" }],
+    });
+    expect(spokenState(queued, true, null, true, false, "Garden Mac", [])).toBe(removed);
+    expect(
+      spokenState({ ...queued, replyToId: "prior" }, true, null, true, false, "Garden Mac", []),
+    ).toBe(
+      "That computer is no longer in your list, so this can't be sent. Cancel it and write it again.",
+    );
+    expect(message([MACHINES[0]!])).toMatchObject({ caption: removed });
+    expect(message(MACHINES)).toMatchObject({ caption: W.waitingFor("Studio") });
+    expect(message(MACHINES.map((each) => ({ ...each, connected: true })))).toMatchObject({
+      caption: OUTBOX_WORDS.queued,
+    });
+    expect(message()).toMatchObject({ caption: OUTBOX_WORDS.queued });
+    expect(message(Array(MAX_WORK_MACHINES).fill(MACHINES[0]))).toMatchObject({
+      caption: OUTBOX_WORDS.queued,
+    });
+  });
+});

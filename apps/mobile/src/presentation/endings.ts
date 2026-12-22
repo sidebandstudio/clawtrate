@@ -396,7 +396,19 @@ export function endingRows(
   ];
   return keptRows(run, null, deps, () => {
     const rows: EndingRow[] = [];
-    if (ending) {
+    // On the engine, its machine dropped before its end was known: the engine's own line, and
+    // nothing offered, since it never restarts by itself.
+    if (on !== undefined && run.error?.kind === "machine-away")
+      rows.push({
+        kind: "ending",
+        id: `ending:${run.id}`,
+        runId: run.id,
+        mark: "stopped",
+        lead: "",
+        text: run.error.message,
+        lines: "",
+      });
+    else if (ending) {
       const said =
         stopNote(run, ending, transcript, bot, bots, on) ??
         turnError(run, ending, transcript, bot, bots, writes, on);

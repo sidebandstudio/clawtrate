@@ -9,6 +9,7 @@ import { WebSocket } from "ws";
 import {
   ScriptedAgent,
   STARTED_TASK_ADDRESS,
+  type AgentAdapter,
   type AgentCommand,
   type AgentEvent,
   type AgentLook,
@@ -29,6 +30,13 @@ import {
 import { startEngine } from "../../../packages/engine/src/index.ts";
 import type { StartUpdate } from "../../../packages/engine/src/update-calls.ts";
 import { pairLink } from "../../../packages/engine/src/serve.ts";
+import {
+  joinHome,
+  readWork,
+  setWork,
+  startWork,
+  type Work,
+} from "../../../packages/engine/src/work.ts";
 import {
   ATTACH_NOTE,
   ATTACH_PDF_PATH,
@@ -1182,6 +1190,101 @@ export async function serveBehindEngine() {
   }
 }
 
+/** The machine `serveMachineEngine` joins to its engine, and what a bot's run there says first. */
+export const ENGINE_MACHINE = "Spare laptop";
+export const MACHINE_SAYS = "Watering the beds on the spare laptop";
+
+/**
+ * An engine of a check's own that runs turns on another machine, which the shared one doesn't
+ * (`remoteTurns` is off by default), with `ENGINE_MACHINE` joined to it as a person joins one with
+ * a work code. There Claude Code is signed in and Codex isn't; here only Codex is. A run there says
+ * `MACHINE_SAYS`, then holds until its machine goes. `drop` ends the machine's link, as a lost
+ * network would, and `remove` takes the machine away, as its owner does from Settings.
+ */
+export async function serveMachineEngine() {
+  const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-machine-"));
+  const credential = randomBytes(32).toString("base64url");
+  const work = join(home, "work");
+  const link = new AbortController();
+  let linked: Work | undefined;
+  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
+  const there = (agent: string, signedIn: boolean): AgentAdapter => ({
+    kind: agent,
+    // A machine runs a bot only at a mode its program offers: these offer every one.
+    capabilities: () =>
+      new ScriptedAgent({
+        turns: [],
+        capabilities: { permissionModes: ["read-only", "ask", "auto-edit", "full-access"] },
+      }).capabilities(),
+    look: async () => ({ found: true, signedIn }),
+    openSession: (input) =>
+      new ScriptedAgent({
+        clock: { sleep },
+        turns: [
+          [
+            { type: "say", pieces: [MACHINE_SAYS] },
+            { type: "pause", ms: WAIT_MS },
+          ],
+        ],
+      }).openSession(input),
+  });
+  try {
+    const engine = await startEngine({
+      home: join(home, "engine"),
+      remoteTurns: true,
+      ownerSecret: credential,
+      agents: new Map([["codex", new LookedAgent({ turns: [] })]]),
+      env: {},
+      computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
+    });
+    const url = `ws://127.0.0.1:${engine.port}/ws`;
+    const { code } = (await asOwner(url, credential, (client) =>
+      client.call("machine.code.create", {}),
+    )) as { code: string };
+    setWork(work, { on: true });
+    const address = `ws://127.0.0.1:${engine.port}`;
+    await joinHome(work, { address, engineId: engine.engineId }, code, ENGINE_MACHINE);
+    const machineId = readWork(work).home!.id;
+    linked = startWork({
+      home: work,
+      agents: new Map([
+        ["claude", there("claude", true)],
+        ["codex", there("codex", false)],
+      ]),
+      env: {},
+      signal: link.signal,
+    });
+    // Linked, with what is signed in there said.
+    await asOwner(url, credential, (client) =>
+      settled(client, "the machine, linked", (state) =>
+        state.workMachines?.some((each) => each.connected && each.agents !== undefined),
+      ),
+    );
+    const drop = async () => {
+      link.abort();
+      await linked?.done;
+    };
+    return {
+      url,
+      credential,
+      machineId,
+      drop,
+      remove: () =>
+        asOwner(url, credential, (client) => client.call("machine.remove", { machineId })),
+      close: async () => {
+        await drop();
+        await engine.close();
+        rmSync(home, { recursive: true, force: true });
+      },
+    };
+  } catch (error) {
+    link.abort();
+    await linked?.done;
+    rmSync(home, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 /** Runs `work` as the engine's owner, once let in, and lets go after. */
 function asOwner<T>(
   url: string,
@@ -1819,6 +1922,18 @@ export function engineBotName(url: string, credential: string, botId: string) {
   return asOwner(url, credential, async (client) => {
     await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
     return client.state.bots.find((bot) => bot.id === botId)?.name ?? null;
+  });
+}
+
+/**
+ * Where the bot works as the engine keeps it, a machine's id or null for the engine's computer, and
+ * whether it still needs a subscription chosen there.
+ */
+export function engineWorksOn(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client) => {
+    await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
+    const bot = client.bot(botId);
+    return { worksOn: bot?.worksOn ?? null, needsSubscription: bot?.needsSubscription === true };
   });
 }
 
