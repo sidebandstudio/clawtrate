@@ -5,6 +5,7 @@
 // kinds neither is offered for. The scene is apps/desktop/src/fixture/bot-files.ts, all made up.
 import { test, type Page } from "@playwright/test";
 import { READ_NOTES, READ_SCRIPT, LIMITS_NOTES } from "../apps/desktop/src/fixture/bot-files.ts";
+import { readClipboardText } from "./clipboard-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -261,7 +262,7 @@ test.describe("reader find behaviour", () => {
         .map((line) => line.trimEnd()),
     );
     await reader(page).getByRole("button", { name: "Copy the text of trail_stats.py" }).click();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(READ_SCRIPT);
+    expect(await readClipboardText(page)).toBe(READ_SCRIPT);
   });
 
   test("F-629: coloured code keeps every one of its colouring nodes with marks on", async ({

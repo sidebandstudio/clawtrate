@@ -12,6 +12,7 @@ import { test, type Locator, type Page } from "@playwright/test";
 import { KINDS_TABLE } from "../apps/desktop/src/fixture/bot-kinds.ts";
 import { TRAIL_LOG } from "../apps/desktop/src/fixture/bot-tables.ts";
 import { tableOf } from "../packages/ui/src/work/table.ts";
+import { readClipboardText as clipboard } from "./clipboard-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -41,7 +42,6 @@ const pill = (page: Page) => reader(page).getByTestId("table-selection");
 const said = (page: Page) => reader(page).locator(".table-reader > .visually-hidden");
 const copyTable = (page: Page) => reader(page).getByRole("button", { name: "Copy table" });
 const filter = (page: Page) => reader(page).getByRole("textbox", { name: "Filter rows" });
-const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
 const ask = (page: Page) => pill(page).getByRole("button", { name: "Ask about this" });
 const chips = (page: Page) => page.getByTestId("quote-chip");
 const field = (page: Page) => page.getByTestId("composer-input");

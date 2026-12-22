@@ -2,6 +2,7 @@
 import { test, type Locator, type Page } from "@playwright/test";
 import { newRun } from "../packages/core/src/runs.ts";
 import type { TranscriptItem } from "../packages/core/src/index.ts";
+import { readClipboardText } from "./clipboard-helpers.ts";
 import { contextFor, expect, NOW, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 import { type Fixture, onEngine, TASK } from "./link-chips-helpers.ts";
 
@@ -423,7 +424,7 @@ test.describe("Using rich replies", () => {
     await expect(expand).toBeFocused();
     await expect(hide).toBeChecked();
     await card.getByRole("button", { name: "Copy the code" }).click();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(route);
+    expect(await readClipboardText(page)).toBe(route);
     await card.getByRole("button", { name: "Save source" }).click();
     const saved = () =>
       page.evaluate(

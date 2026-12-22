@@ -5,6 +5,7 @@
 // that a page's text can be selected. Dark, at 1440 and phone
 // width. The guide is made up (apps/desktop/src/fixture/bot-guide.ts).
 import { test, type Page } from "@playwright/test";
+import { readClipboardText } from "./clipboard-helpers.ts";
 import { contextFor, expect, keepWidth, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -869,7 +870,7 @@ test.describe("pdf viewer behaviour", () => {
     await expect(item(29)).toHaveAttribute("data-drawn", "true", { timeout: 20_000 });
     expect(await page.evaluate(() => getSelection()!.toString())).toBe(passage);
     await page.keyboard.press("ControlOrMeta+c");
-    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(passage);
+    await expect.poll(() => readClipboardText(page)).toBe(passage);
     // Once the selection goes, so does their text.
     await page.evaluate(() => getSelection()!.removeAllRanges());
     await expect(item(0).locator(".pdf-text span")).toHaveCount(0);
