@@ -1,19 +1,30 @@
 // `pair` run by the computer's administrator: a code that never waits for a yes. Only root can own
 // the proof for real, which a hosted runner shows; here the engine is told to take this user's own.
-import { chmodSync, existsSync, linkSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { ScriptedAgent } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { administratorCommand, administratorProofs, writeProof } from "../src/administrator.ts";
+import { administratorProofs, writeProof } from "../src/administrator.ts";
+import { launcherFile } from "../src/control-client.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { Refusal } from "../src/refusal.ts";
-import { runPair, SERVE_FILE } from "../src/serve.ts";
+import { runPair, SERVE_FILE, servedCommand } from "../src/serve.ts";
 import { startEngine } from "../src/start.ts";
 import { connect, manualClock, SECRET } from "./socket.ts";
 
 const me = process.getuid!();
+const TYPED = "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine";
 
 /** An engine whose devices wait for a yes, taking `owner`'s proof in `folder`. */
 async function engine(folder: string, owner: number) {
@@ -25,26 +36,20 @@ async function engine(folder: string, owner: number) {
     env: {},
     control: { platform: process.platform, proof: { folder, owner } },
     waitForYes: "always",
-    administratorCommand: administratorCommand("/opt/clawtrate-engine", home),
+    administratorCommand: TYPED,
   });
   onTestFinished(() => started.close());
   return { home, port: started.port };
 }
 
-/** `pair --here --json`, as root (`euid` 0) or not, with its proof in `folder`. */
-async function pair(home: string, folder: string, euid: number) {
+/** `pair --json`, `--here` unless told, as root (`euid` 0) or not, with its proof in `folder`. */
+async function pair(home: string, folder: string, euid: number, flags = ["--here"]) {
   let text = "";
   const stdout = new Writable({ write: (chunk, _, done) => done(void (text += String(chunk))) });
-  const argv = ["--home", home, "--here", "--json"];
-  await runPair({
-    argv,
-    personHome: home,
-    platform: process.platform,
-    stdout,
-    euid,
-    proofFolder: folder,
-  });
-  return JSON.parse(text) as { code: string };
+  const argv = ["--home", home, ...flags, "--json"];
+  const platform = process.platform;
+  await runPair({ argv, personHome: home, platform, stdout, euid, proofFolder: folder });
+  return JSON.parse(text) as { code: string; host?: string };
 }
 
 /** What a device that gives `code` is sent first. */
@@ -80,7 +85,7 @@ describe("#4124: pair by the administrator", () => {
     expect((await give(port, (await pair(home, folder, 1)).code)).frame).toEqual({
       t: "join.waiting",
       expiresAt: expect.any(Number),
-      command: `sudo /opt/clawtrate-engine pair --home ${home}`,
+      command: TYPED,
     });
     // The proof is gone, and nothing was written in the home by it.
     expect(readdirSync(folder)).toEqual([]);
@@ -137,27 +142,32 @@ describe("#4124: pair by the administrator", () => {
   it("#4124: root writes nothing in the person's home", async () => {
     const folder = tempDir("proof-");
     const { home } = await hadOne(folder, me);
-    let text = "";
-    const stdout = new Writable({ write: (chunk, _, done) => done(void (text += String(chunk))) });
-    const argv = ["--home", home, "--host", "box.example.com", "--json"];
-    await runPair({
-      argv,
-      personHome: home,
-      platform: process.platform,
-      stdout,
-      euid: 0,
-      proofFolder: folder,
-    });
-    expect(JSON.parse(text)).toMatchObject({ host: "box.example.com" });
+    const made = await pair(home, folder, 0, ["--host", "box.example.com"]);
+    expect(made.host).toBe("box.example.com");
     expect(existsSync(join(home, SERVE_FILE))).toBe(false);
   });
 
-  it("#4124: the command names the program and the engine's home, quoted for a shell", () => {
-    expect(administratorCommand("/opt/clawtrate-engine", "/srv/engine")).toBe(
-      "sudo /opt/clawtrate-engine pair --home /srv/engine",
+  it("#4124: the command is written from ~, quoted for a shell, and only for a packaged engine in the person's home", () => {
+    const person = tempDir("person-");
+    const home = join(person, ".clawtrate-engine");
+    const root = join(home, "program");
+    mkdirSync(join(root, "1.0.0", "bin"), { recursive: true });
+    writeFileSync(join(root, "1.0.0", "bin", "clawtrate-engine"), "");
+    symlinkSync("1.0.0", join(root, "current"));
+    // A launcher that doesn't lead to it: the program is named.
+    mkdirSync(join(person, ".local", "bin"), { recursive: true });
+    writeFileSync(launcherFile(person), "");
+    expect(servedCommand(root, join(person, "my engine"), person)).toBe(
+      "sudo ~/.clawtrate-engine/program/current/bin/clawtrate-engine pair --home ~/'my engine'",
     );
-    expect(administratorCommand("/opt/a b/clawtrate-engine", "/srv/o'neil")).toBe(
-      `sudo '/opt/a b/clawtrate-engine' pair --home '/srv/o'\\''neil'`,
-    );
+    expect(servedCommand(root, join(person, "o'neil"), person)).toMatch(/--home ~\/'o'\\''neil'$/);
+    rmSync(launcherFile(person));
+    symlinkSync(join(root, "current", "bin", "clawtrate-engine"), launcherFile(person));
+    expect(servedCommand(root, home, person)).toBe(TYPED);
+    // Not packaged, or outside the person's home: no command.
+    expect(servedCommand(undefined, home, person)).toBeUndefined();
+    expect(servedCommand(root, "/srv/engine", person)).toBeUndefined();
+    expect(servedCommand(root, `${person}-other/h`, person)).toBeUndefined();
+    expect(servedCommand(root, person, person)).toBeUndefined();
   });
 });

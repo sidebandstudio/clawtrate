@@ -112,7 +112,7 @@ export interface StartEngineOptions {
    * already connected (`WaitForYes`); "never" without it.
    */
   waitForYes?: WaitForYes;
-  /** What the administrator types to let a device in with no yes (`administratorCommand`). */
+  /** What the administrator types to let a device in with no yes (`servedCommand`). */
   administratorCommand?: string;
   /** This engine's version; `ENGINE_VERSION`, but for tests. */
   version?: string;

@@ -11,7 +11,7 @@ import {
   fchmodSync,
   fstatSync,
   openSync,
-  readSync,
+  readFileSync,
   unlinkSync,
   writeSync,
 } from "node:fs";
@@ -33,36 +33,23 @@ const MAX_CHALLENGES = 4;
 const proofFile = (folder: string, challenge: string): string =>
   join(folder, `clawtrate-pair-${challenge}`);
 
-/** The command a person types on the engine's computer to let a device in with no yes. */
-export function administratorCommand(program: string, home: string): string {
-  const quoted = (text: string) =>
-    /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`;
-  // `sudo` gives the command root's home on Linux, so the engine's home is always named.
-  return `sudo ${quoted(program)} pair --home ${quoted(home)}`;
-}
-
 /** The engine's side: challenges made, and whether a proof of one holds. */
 export function administratorProofs(
   clock: { after(ms: number, fn: () => void): () => void },
   place: ProofPlace = ROOT_PROOF,
 ) {
-  const live: string[] = [];
-  const drop = (challenge: string): boolean => {
-    const at = live.indexOf(challenge);
-    if (at !== -1) live.splice(at, 1);
-    return at !== -1;
-  };
+  const live = new Set<string>();
   return {
     challenge(): string {
       const challenge = randomBytes(16).toString("hex");
-      live.push(challenge);
-      if (live.length > MAX_CHALLENGES) live.shift();
-      clock.after(CHALLENGE_MS, () => drop(challenge));
+      live.add(challenge);
+      if (live.size > MAX_CHALLENGES) live.delete(live.values().next().value!);
+      clock.after(CHALLENGE_MS, () => live.delete(challenge));
       return challenge;
     },
     /** Uses the challenge up, then reads its proof without following a link. */
     proven(challenge: unknown): boolean {
-      if (typeof challenge !== "string" || !drop(challenge)) return false;
+      if (typeof challenge !== "string" || !live.delete(challenge)) return false;
       let fd: number;
       try {
         fd = openSync(
@@ -80,10 +67,7 @@ export function administratorProofs(
           found.nlink === 1 &&
           (found.mode & 0o022) === 0 &&
           found.size === challenge.length;
-        if (!kept) return false;
-        const text = Buffer.alloc(found.size);
-        readSync(fd, text, 0, found.size, 0);
-        return text.toString("utf8") === challenge;
+        return kept && readFileSync(fd, "utf8") === challenge;
       } finally {
         closeSync(fd);
       }

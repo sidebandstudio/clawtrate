@@ -2,17 +2,17 @@
 // sits at. `serve` runs it in the foreground; the others reach it through its control socket.
 // `status` and `pair` take `--json`: one JSON object on standard output in place of the sentences.
 import { randomBytes } from "node:crypto";
-import { chmodSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
-import { join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import type { Writable } from "node:stream";
 import { parseArgs } from "node:util";
 import type { AgentAdapter } from "@clawtrate/agents";
 import type { AgentSetUp } from "./agents/setup.ts";
 import type { GoogleOptions } from "./connections/accounts.ts";
 import { askControl, NoEngineError, type ControlAnswer, type ControlRequest } from "./control.ts";
-import { defaultServeHome } from "./control-client.ts";
-import { administratorCommand, writeProof } from "./administrator.ts";
+import { defaultServeHome, launcherFile } from "./control-client.ts";
+import { writeProof } from "./administrator.ts";
 import { hostName } from "./devices/devices.ts";
 import { Refusal } from "./refusal.ts";
 import {
@@ -195,6 +195,37 @@ export interface Serving {
   closed: Promise<void>;
 }
 
+/**
+ * The command a packaged engine tells a waiting device the computer's administrator types: the
+ * person's launcher when it leads to this program, else the program. Paths are written from `~`,
+ * which the person's shell fills in before `sudo` runs, so the text names no user; `--home` is
+ * always given, as `sudo` gives root's home on Linux. None outside the person's home.
+ */
+export function servedCommand(
+  programRoot: string | undefined,
+  home: string,
+  personHome: string,
+): string | undefined {
+  if (programRoot === undefined) return undefined;
+  const typed = (path: string) => {
+    const rest = relative(personHome, path);
+    if (rest === "" || isAbsolute(rest) || rest.split(sep)[0] === "..") return undefined;
+    return /^[\w@%+=:,./-]+$/.test(rest) ? `~/${rest}` : `~/'${rest.replaceAll("'", `'\\''`)}'`;
+  };
+  const program = join(programRoot, CURRENT_LINK, "bin", "clawtrate-engine");
+  const launcher = launcherFile(personHome);
+  const leads = () => {
+    try {
+      const [a, b] = [statSync(launcher), statSync(program)];
+      return a.dev === b.dev && a.ino === b.ino;
+    } catch {
+      return false;
+    }
+  };
+  const [typedProgram, typedHome] = [typed(leads() ? launcher : program), typed(home)];
+  return typedProgram && typedHome && `sudo ${typedProgram} pair --home ${typedHome}`;
+}
+
 /** Starts the engine in its home and keeps it running until `stop` aborts. */
 export async function runServe(options: RunServeOptions): Promise<Serving> {
   if (options.euid === 0) throw rootRefused();
@@ -212,17 +243,13 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
   const { agents, env, setUp, importFrom, computer, pushUrl, makeSecret = runSecret } = options;
   // The port is the engine's to keep, in its record: the one given, else the last one, else the
   // default. A taken one fails the start with the engine's own line, never moving to another.
+  const command = servedCommand(options.programRoot, home, options.personHome);
   const engine = await startEngine({
     home,
     ...(options.google && { google: options.google }),
     ownerSecret: makeSecret(),
     waitForYes: "never",
-    administratorCommand: administratorCommand(
-      options.programRoot === undefined
-        ? "clawtrate-engine"
-        : join(options.programRoot, CURRENT_LINK, "bin", "clawtrate-engine"),
-      home,
-    ),
+    ...(command !== undefined && { administratorCommand: command }),
     // Its own unit's variable: the one thing that says no app holds this engine up.
     runsOnItsOwn: options.env[SERVICE_ENV] === "1",
     ...(port === undefined ? {} : { port }),
