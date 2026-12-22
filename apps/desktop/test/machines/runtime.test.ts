@@ -430,6 +430,8 @@ describe("a machine reached over SSH", () => {
 
   it("#4268: after the forward drops, a reply in a task a window only previews is still left unread, and one in the chat it shows is read", async () => {
     const { fake, runtime } = await inUse({}, 20);
+    // Connected comes first, the machine's bots after it.
+    await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
     const window = runtime.session({});
     onTestFinished(() => window.dispose());
     const ada = runtime.client.state.bots[0]!.id;
