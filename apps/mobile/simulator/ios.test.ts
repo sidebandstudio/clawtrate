@@ -7427,20 +7427,23 @@ describe("the iOS app", () => {
       const job = "Keeps my reading list.";
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
-        launch({ fresh: true, engine: true });
-        // At the largest size: the job field above the keyboard, and the accounts clear of Create.
-        textSize("accessibility-extra-extra-extra-large");
-        await steps("engine-new-bot-job-ax5", [
-          waitFor({ id: "home" }, 120_000),
-          waitFor({ id: "new-bot-open" }, 60_000),
-          tap({ id: "new-bot-open" }),
-          typeInto("new-bot-name", name),
-          // The name's Return goes on to the job field, as a person does.
-          { pressKey: "Enter" },
-          { inputText: job },
-          see({ id: "new-bot-job", text: lit(job) }),
-        ]);
-        await shoot("engine-new-bot-job-ax5", "dark");
+        const typeJob = async (size: "default" | "ax5") => {
+          launch({ fresh: true, engine: true });
+          textSize(size === "default" ? "large" : "accessibility-extra-extra-extra-large");
+          await steps(`engine-new-bot-job-${size}`, [
+            waitFor({ id: "home" }, 120_000),
+            waitFor({ id: "new-bot-open" }, 60_000),
+            tap({ id: "new-bot-open" }),
+            typeInto("new-bot-name", name),
+            // The name's Return goes on to the job field, as a person does.
+            { pressKey: "Enter" },
+            { inputText: job },
+            see({ id: "new-bot-job", text: lit(job) }),
+          ]);
+          await shoot(`engine-new-bot-job-${size}`, "dark");
+        };
+        if (await shoot()) await typeJob("default");
+        await typeJob("ax5");
         const typing = await layout();
         const [field] = typing.get("new-bot-job")!;
         const [typingFoot] = typing.get("new-bot-foot")!;
@@ -7531,7 +7534,9 @@ describe("the iOS app", () => {
               commands: [tap({ id: "jump-to-latest" })],
             },
           },
-          scrollTo({ text: `(?s).*${lit(MADE_SETUP_ASK)}.*` }, "UP", 60_000),
+          // The first message can be taller than the folded Duo's whole chat at this size.
+          scrollTo({ id: "transcript-start" }, "UP", LARGEST_TEXT_SCROLL_MS),
+          see({ id: "turn-user", text: said(MADE_SETUP_ASK) }),
           notSee({ text: `(?s).*${lit("What you're for")}.*` }),
         ]);
         await shoot("engine-new-bot-setup-ask-ax5", "dark");
@@ -7657,7 +7662,16 @@ describe("the iOS app", () => {
         tap({ id: "new-bot-picture" }),
         scrollTo({ id: "creature-shellfolk" }, "DOWN"),
         tap({ id: "creature-shellfolk" }),
-        scrollTo({ id: "creature-black" }, "DOWN"),
+        // On the folded Duo the colour can be behind Next while Maestro still sees it.
+        {
+          scrollUntilVisible: {
+            element: { id: "creature-black" },
+            direction: "DOWN",
+            centerElement: true,
+            timeout: SETTINGS_SCROLL_MS,
+          },
+        },
+        still,
         tap({ id: "creature-black" }),
         tap({ id: "new-bot-next" }),
         waitFor({ id: "new-bot-create", text: "Create and set up" }, 60_000),
@@ -7707,8 +7721,10 @@ describe("the iOS app", () => {
         tap({ id: "bot-name", text: lit(name) }),
         // The job is below the profile header. Scrolling while it loads can carry it offscreen.
         waitFor({ id: "bot-job-value", text: lit(job) }, 30_000),
+        scrollTo({ id: "bot-job-change" }, "DOWN", SETTINGS_SCROLL_MS),
         tap({ id: "bot-job-change" }),
         typeInto("bot-job-field", draft),
+        { pressKey: "Enter" },
       ]);
       // The connection drops while the draft is open, and the bot gets a label the phone can't
       // hear of then: once the profile shows it, the phone has read the engine again, and the
@@ -7721,7 +7737,9 @@ describe("the iOS app", () => {
         await reset(() => link.restore());
       }
       await steps("engine-new-bot-job-restored", [
+        scrollTo({ text: lit(label) }, "UP", SETTINGS_SCROLL_MS),
         waitFor({ text: lit(label) }, 120_000),
+        scrollTo({ id: "bot-job-field" }, "DOWN", SETTINGS_SCROLL_MS),
         waitFor({ id: "bot-job-field", text: lit(draft) }, 60_000),
       ]);
       expect((await engineBotNamed(url, credential, name)).job).toBe(job);
@@ -7729,6 +7747,7 @@ describe("the iOS app", () => {
       await steps("engine-new-bot-job-save", [
         typeInto("bot-job-field", changed),
         { pressKey: "Enter" },
+        scrollTo({ id: "bot-job-save" }, "DOWN", SETTINGS_SCROLL_MS),
         tap({ id: "bot-job-save" }),
         waitFor({ id: "bot-job-value", text: lit(changed) }, 30_000),
       ]);
