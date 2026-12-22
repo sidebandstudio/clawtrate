@@ -14,7 +14,6 @@ import type {
 import {
   useEffect,
   useId,
-  useRef,
   useState,
   type KeyboardEvent,
   type ReactNode,
@@ -25,14 +24,25 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { CheckIcon, CloseIcon } from "../icons.tsx";
 import { ServiceMark } from "./service-marks.tsx";
-import { placeName, placeWords, SERVICE_NAMES, SERVICE_WORDS } from "./service-words.ts";
+import {
+  noBotsLine,
+  placeName,
+  placeWords,
+  SERVICE_NAMES,
+  SERVICE_WORDS,
+  workspaceTitle,
+} from "./service-words.ts";
 
-/** A card over the page: the service's mark, a title, one grey line, what it holds and its buttons. */
+/**
+ * A card over the page: the service's mark, a title, one grey line, what it holds, what an action
+ * on it was refused with, and its buttons.
+ */
 function Card({
   service,
   title,
   line,
   children,
+  answer,
   actions,
   onClose,
   testId,
@@ -41,6 +51,7 @@ function Card({
   service: ChatServiceName;
   title: string;
   line?: string | undefined;
+  answer?: string | null;
   children?: ReactNode;
   actions: ReactNode;
   onClose: () => void;
@@ -66,6 +77,7 @@ function Card({
         </header>
         {line && <p id={`${id}-line`}>{line}</p>}
         {children}
+        {answer && <p role="alert">{answer}</p>}
         <div className="b-actions">{actions}</div>
       </div>
     </Dialog>
@@ -93,8 +105,8 @@ function cannotWords(state: ServiceLinksState, botId: string): string | undefine
 }
 
 /**
- * The bots to choose from, one chosen: the arrow keys move between those that can be chosen, and
- * one that can't stays in the list with why under its name.
+ * The bots to choose from, one chosen: the arrow keys move between those that can be chosen, Enter
+ * or Space chooses, and one that can't be stays in the list with why under its name.
  */
 function BotChoices({
   label,
@@ -112,13 +124,20 @@ function BotChoices({
   onChoose: (botId: string) => void;
 }) {
   const choosable = bots.filter((bot) => !cannotWords(state, bot.id));
+  // Where the arrow keys went; Tab comes to it, else to the one chosen, else to the first.
+  const [reached, setReached] = useState<string | null>(null);
+  const stop = (
+    choosable.find((bot) => bot.id === reached) ??
+    choosable.find((bot) => bot.id === chosen) ??
+    choosable[0]
+  )?.id;
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
     if (!step || choosable.length === 0) return;
     event.preventDefault();
-    const at = choosable.findIndex((bot) => bot.id === chosen);
+    const at = choosable.findIndex((bot) => bot.id === stop);
     const next = choosable[(at + step + choosable.length) % choosable.length]!;
-    onChoose(next.id);
+    setReached(next.id);
     event.currentTarget.querySelector<HTMLElement>(`[data-pick="${CSS.escape(next.id)}"]`)?.focus();
   };
   return (
@@ -133,7 +152,7 @@ function BotChoices({
             role="radio"
             aria-checked={on}
             aria-disabled={cannot ? true : undefined}
-            tabIndex={on || (chosen === null && bot === choosable[0]) ? 0 : -1}
+            tabIndex={bot.id === stop ? 0 : -1}
             data-pick={bot.id}
             className="cx-choice"
             onClick={() => !cannot && onChoose(bot.id)}
@@ -204,6 +223,7 @@ export function LinkingDialog({
   bots,
   chosen,
   busy,
+  answer,
   onChoose,
   onCancel,
   onConfirm,
@@ -214,7 +234,10 @@ export function LinkingDialog({
   bots: readonly Bot[];
   chosen: Bot | undefined;
   busy: boolean;
+  /** What the last press on this card was refused with. */
+  answer: string | null;
   onChoose: (botId: string) => void;
+  /** Closes the card here at once, whatever the engine answers. */
   onCancel: () => void;
   onConfirm: (botId: string, replaces: string | null) => void;
   /** The person is done with a card that says how linking ended. */
@@ -263,15 +286,9 @@ export function LinkingDialog({
     );
   }
 
-  const name = chosen?.name ?? "";
+  const name = chosen?.name ?? SERVICE_WORDS.aBot;
   const cancel = (
-    <button
-      type="button"
-      className="button"
-      data-variant="quiet"
-      disabled={busy && linking.step === "linking"}
-      onClick={onCancel}
-    >
+    <button type="button" className="button" data-variant="quiet" onClick={onCancel}>
       {SERVICE_WORDS.cancel}
     </button>
   );
@@ -281,7 +298,8 @@ export function LinkingDialog({
       <Card
         service={service}
         title={SERVICE_WORDS.commandTitle}
-        line={chosen ? SERVICE_WORDS.commandLine(name) : undefined}
+        line={chosen ? SERVICE_WORDS.commandLine(name) : (noBotsLine(state, bots) ?? undefined)}
+        answer={answer}
         onClose={onCancel}
         testId="link-command"
         actions={cancel}
@@ -319,14 +337,26 @@ export function LinkingDialog({
           : SERVICE_WORDS.linkHere(name);
   const facts: [string, ReactNode][] = [];
   if (confirm && !(service === "slack" && confirm.direct)) {
-    facts.push([SERVICE_WORDS.place, placeName(confirm)]);
+    if (confirm.workspace !== null || !confirm.direct)
+      facts.push([SERVICE_WORDS.workspace[service], workspaceTitle(confirm)]);
+    facts.push([
+      SERVICE_WORDS.place,
+      service === "slack" && confirm.place === null ? (
+        <a href={slackAddress(confirm)} target="_blank" rel="noreferrer noopener">
+          {SERVICE_WORDS.openInSlack}
+        </a>
+      ) : (
+        placeName(confirm)
+      ),
+    ]);
     if (time !== null)
       facts.push([service === "slack" ? SERVICE_WORDS.mentionedAt : SERVICE_WORDS.usedAt, time]);
   }
   if (confirm)
     facts.push([
       SERVICE_WORDS.whoSees,
-      !confirm.direct
+      // Only what the service guarantees: any other answer waits to be posted.
+      !confirm.direct || confirm.audience !== "private"
         ? SERVICE_WORDS.onlyPosted
         : service === "slack"
           ? SERVICE_WORDS.onlyYouSlack
@@ -337,8 +367,15 @@ export function LinkingDialog({
     <Card
       service={service}
       title={title}
-      line={moving ? SERVICE_WORDS.moveLine(from!) : undefined}
-      onClose={making ? () => {} : onCancel}
+      line={
+        moving
+          ? SERVICE_WORDS.moveLine(from!)
+          : confirm && !chosen
+            ? (noBotsLine(state, bots) ?? undefined)
+            : undefined
+      }
+      answer={answer}
+      onClose={onCancel}
       testId="link-confirm"
       actions={
         <>
@@ -356,7 +393,7 @@ export function LinkingDialog({
         </>
       }
     >
-      {service === "slack" && confirm && (
+      {confirm && (
         <ChosenBot
           service={service}
           bots={bots}
@@ -366,10 +403,15 @@ export function LinkingDialog({
         />
       )}
       {facts.length > 0 && <Facts rows={facts} />}
+      {confirm?.laterIgnored && <p className="cx-can-use">{SERVICE_WORDS.laterIgnored}</p>}
       {chosen && <p className="cx-can-use">{SERVICE_WORDS.canUse(name, service)}</p>}
     </Card>
   );
 }
+
+/** A channel's address in Slack, by its ids alone, as Slack documents it. */
+const slackAddress = ({ workspaceId, placeId }: ServiceLinkPlace) =>
+  `https://slack.com/app_redirect?${new URLSearchParams({ team: workspaceId, channel: placeId })}`;
 
 /** The person's own link in a place, whatever became of it, unless it is already unlinked. */
 export const ownLinkAt = (state: ServiceLinksState, at: ServiceLinkPlace) =>

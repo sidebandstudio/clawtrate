@@ -7,6 +7,7 @@ import {
   type ServiceLink,
   type ServiceLinking,
   type ServiceLinkPlace,
+  type ServiceLinksState,
 } from "@clawtrate/core";
 
 export const SERVICE_NAMES: Record<ChatServiceName, string> = {
@@ -32,6 +33,7 @@ export const SERVICE_WORDS = {
   more: (service: ChatServiceName) => `Manage ${SERVICE_NAMES[service]}`,
   workspace: { slack: "Slack workspace", discord: "Discord server" },
   unnamedWorkspace: { slack: "A Slack workspace", discord: "A Discord server" },
+  directDiscord: "Direct messages in Discord",
   links: "Links",
   canDo: "What a linked bot can do",
   answerName: "Answer from its own files",
@@ -57,7 +59,7 @@ export const SERVICE_WORDS = {
     `Up to ${CHAT_FILE_MAX_BYTES[service] / 1024 / 1024} MB each, both ways.`,
   faceName: "Use its own name",
   faceLine: {
-    slack: "Answers in Slack carry the bot's own name and picture.",
+    slack: "Answers in Slack carry the bot's name and one of Clawtrate's pictures.",
     discord: "Answers in Discord come from Clawtrate and say the bot's name.",
   },
   /** How a channel in Slack is linked: there, by mentioning the app, and then here. */
@@ -90,14 +92,14 @@ export const SERVICE_WORDS = {
     slack: [
       "It asks on your own device before a change, a command, a web address or an email.",
       "The first use of a connected account in a request asks too.",
-      "After a command or a web page, accounts stay closed for the rest of that chat.",
+      "After a command, a web page, a forwarded message or someone else's file, accounts stay closed for the rest of that chat.",
       "Settings, other bots, saved logins and the computer's screen are never used from there.",
       "Whoever runs your Slack workspace may be able to read this chat.",
     ],
     discord: [
       "It asks on your own device before a change, a command, a web address or an email.",
       "The first use of a connected account in a request asks too.",
-      "After a command or a web page, accounts stay closed for the rest of that chat.",
+      "After a command, a web page, a forwarded message or someone else's file, accounts stay closed for the rest of that chat.",
       "Settings, other bots, saved logins and the computer's screen are never used from there.",
     ],
   },
@@ -130,12 +132,11 @@ export const SERVICE_WORDS = {
     "place-gone": (service: ChatServiceName, bot: string) =>
       `This place is gone in ${SERVICE_NAMES[service]}, so ${bot} no longer answers there.`,
   },
-  /** The one button that repairs it. */
+  /** The button that repairs it, beside Unlink. A place that's gone can only be unlinked. */
   repair: {
     "app-removed": (service: ChatServiceName) => `Add to ${SERVICE_NAMES[service]}`,
     "sign-in-ended": () => "Sign in again",
     "permission-missing": (service: ChatServiceName) => `Allow in ${SERVICE_NAMES[service]}`,
-    "place-gone": () => "Remove",
   },
   /** The same on the list, in a few words. */
   needs: {
@@ -146,11 +147,13 @@ export const SERVICE_WORDS = {
     unreachable: "Can't be reached",
   },
   unreachable: (service: ChatServiceName) => `${SERVICE_NAMES[service]} can't reach your bots`,
-  unreachableLine: "The computer they run on can't be reached right now, so they can't answer.",
+  unreachableLine:
+    "Clawtrate's server and your computer can't reach each other right now, so your bots can't answer.",
   tryAgain: "Try again",
-  removedPlace: "Removed",
   cleanup: (service: ChatServiceName) =>
     `Unlinked. Still removing Clawtrate from ${SERVICE_NAMES[service]}.`,
+  /** Over a waiting line, or how it ended, on a page that already has a link. */
+  linkingName: "Linking a bot",
   waitBrowser: (service: ChatServiceName) =>
     `Waiting for ${SERVICE_NAMES[service]} in your browser`,
   waitCommand: "Waiting for /clawtrate link in Discord",
@@ -177,6 +180,8 @@ export const SERVICE_WORDS = {
     workspace === null
       ? `Link ${bot} to your Slack messages?`
       : `Link ${bot} to your Slack messages in ${workspace}?`,
+  /** In a title, while no bot can be linked. */
+  aBot: "a bot",
   linkHere: (bot: string) => `Link ${bot} here?`,
   linkChannelTitle: (bot: string, place: string) => `Link ${bot} to ${place}?`,
   linkMentioned: (bot: string, time: string) =>
@@ -190,6 +195,8 @@ export const SERVICE_WORDS = {
   place: "Place",
   usedAt: "Where you used /clawtrate link",
   mentionedAt: "Where you mentioned Clawtrate",
+  openInSlack: "Open in Slack",
+  laterIgnored: "A later mention was ignored.",
   linkedTitle: (bot: string) => `${bot} is linked`,
   linkedSlack: (bot: string) => `Message Clawtrate in Slack to ask ${bot}.`,
   linkedChannel: (bot: string, place: string) => `Mention Clawtrate in ${place} to ask ${bot}.`,
@@ -201,9 +208,26 @@ export const SERVICE_WORDS = {
     `${from} stops answering there, and anything it hasn't answered yet stops.`,
   unlinkTitle: (bot: string, where: string) => `Unlink ${bot} from ${where}?`,
   unlinkLine: "New requests and pending replies will stop.",
-  unlinkDone: (service: ChatServiceName) => `${SERVICE_NAMES[service]} unlinked`,
+  unlinkDone: (bot: string, where: string) => `${bot} unlinked from ${where}`,
   removedBot: "A removed bot",
 } as const;
+
+/** Where a page's links are: the workspace or server by name, or the person's own Discord messages. */
+export function workspaceTitle(link: ServiceLinkPlace): string {
+  if (link.workspace !== null) return link.workspace;
+  return link.service === "discord" && link.direct
+    ? SERVICE_WORDS.directDiscord
+    : SERVICE_WORDS.unnamedWorkspace[link.service];
+}
+
+/** Why no bot can be linked, or null when one can. */
+export function noBotsLine(state: ServiceLinksState, bots: readonly { id: string }[]) {
+  const why = bots.map((bot) => state.cannotLink.find((each) => each.botId === bot.id)?.why);
+  if (why.some((each) => each === undefined)) return null;
+  return why.length > 0 && why.every((each) => each === "codex")
+    ? SERVICE_WORDS.noBots
+    : SERVICE_WORDS.noBotsNow;
+}
 
 /** A place whose name the service didn't give, in a sentence. */
 const unnamed = (link: Pick<ServiceLinkPlace, "direct">) =>

@@ -5,9 +5,11 @@ import { groupNeeds, serviceGroups } from "../src/connections/ServiceLinks.tsx";
 import {
   endedNote,
   movedWords,
+  noBotsLine,
   placeTitle,
   placeWords,
   SERVICE_WORDS,
+  workspaceTitle,
 } from "../src/connections/service-words.ts";
 
 const link = (over: Partial<ServiceLink>): ServiceLink => ({
@@ -93,20 +95,45 @@ describe("#4187: Slack and Discord in Connections", () => {
     expect(endedNote({ step: "browser", service: "slack" }, "slack")).toBeNull();
   });
 
-  it("#4187: every end has its own sentence and one button that repairs it, and never a code", () => {
-    const troubles = ["app-removed", "sign-in-ended", "permission-missing", "place-gone"] as const;
-    const said = troubles.map((each) => SERVICE_WORDS.trouble[each]("slack", "Otto"));
+  it("#4187: names the place a page is for, and calls Discord's direct messages no server", () => {
+    expect(workspaceTitle(link({}))).toBe("Harbour Press");
+    expect(workspaceTitle(link({ workspace: null }))).toBe("A Slack workspace");
+    expect(workspaceTitle(link({ service: "discord", workspace: null }))).toBe(
+      "Direct messages in Discord",
+    );
+    expect(workspaceTitle(link({ service: "discord", workspace: null, direct: false }))).toBe(
+      "A Discord server",
+    );
+  });
+
+  it("#4187: says why no bot can be linked, and nothing while one can", () => {
+    const bots = [{ id: "otto" }, { id: "marlow" }];
+    const codex = { botId: "marlow", why: "codex" } as const;
+    expect(noBotsLine(state({ cannotLink: [codex] }), bots)).toBeNull();
+    expect(noBotsLine(state({ cannotLink: [codex] }), [{ id: "marlow" }])).toBe(
+      "Your bots run on Codex. Not available here yet.",
+    );
+    expect(noBotsLine(state({ cannotLink: [codex, { botId: "otto", why: "other" }] }), bots)).toBe(
+      "None of your bots can be linked right now.",
+    );
+    expect(noBotsLine(state({}), [])).toBe("None of your bots can be linked right now.");
+  });
+
+  it("#4187: every end has its own sentence, and a button for what can be repaired, and never a code", () => {
+    const repaired = ["app-removed", "sign-in-ended", "permission-missing"] as const;
+    const said = [...repaired, "place-gone" as const].map((each) =>
+      SERVICE_WORDS.trouble[each]("slack", "Otto"),
+    );
     expect(said).toEqual([
       "Clawtrate was removed in Slack, so Otto no longer answers there.",
       "Clawtrate's sign-in to Slack ended, so Otto no longer answers there.",
       "Clawtrate is missing a permission in Slack, so Otto can't answer there.",
       "This place is gone in Slack, so Otto no longer answers there.",
     ]);
-    expect(troubles.map((each) => SERVICE_WORDS.repair[each]("slack"))).toEqual([
+    expect(repaired.map((each) => SERVICE_WORDS.repair[each]("slack"))).toEqual([
       "Add to Slack",
       "Sign in again",
       "Allow in Slack",
-      "Remove",
     ]);
   });
 

@@ -83,7 +83,7 @@ export function useConnectionsSection({
   const sendOffered = useContext(SendAskOffered);
 
   const [page, setPage] = useState<Page>({ page: "list" });
-  const services = useServiceLinks({ bots, announce });
+  const services = useServiceLinks({ bots, announce, shown });
   // The account a page was opened on stays its account while it is listed; while it isn't, the
   // page shows another, and comes back to it when it is listed again.
   const account =
@@ -301,7 +301,8 @@ export function useConnectionsSection({
   );
 
   if (services.page) return services.page;
-  if (page.page === "activity") {
+  // Activity is the Google accounts': with none it has nothing to read, and the list shows.
+  if (page.page === "activity" && state.connections?.accounts.length !== 0) {
     // A bot removed since it was chosen is no choice any more: every bot's attempts show.
     const of = bots.some((each) => each.id === filter) ? filter : null;
     return {
@@ -400,7 +401,7 @@ export function useConnectionsSection({
   return {
     title: ACCESS_WORDS.section,
     back,
-    actions: (
+    actions: accounts.length > 0 && (
       <button
         type="button"
         className="button cx-activity-button"

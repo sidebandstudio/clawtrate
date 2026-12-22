@@ -63,20 +63,30 @@
     padding-left: 48px;
   }
 
-  /* What a service will ask for is a long sentence: its button goes under it. */
-  .sp-row:has(> .sp-value > [data-add]) {
+  /* What a service will ask for is a long sentence: its buttons go under it. */
+  .sp-row:has([data-add], [data-repair]) {
     flex-wrap: wrap;
   }
 
-  .sp-row:has(> .sp-value > [data-add]) > .sp-words {
+  .sp-row:has([data-add], [data-repair]) > .sp-words {
     flex: 1 1 0;
     min-width: 60%;
   }
 
-  .sp-row:has(> .sp-value > [data-add]) > .sp-value {
+  .sp-row:has([data-add], [data-repair]) .cx-link-actions {
+    flex-direction: row;
+  }
+
+  .sp-row:has([data-add], [data-repair]) > .sp-value {
     flex: 1 0 100%;
     max-width: 100%;
   }
+}
+
+/* A second sentence under a row's title, on a line of its own. */
+.cx-second {
+  display: block;
+  margin-top: 4px;
 }
 
 .cx-lock-line {
@@ -97,6 +107,8 @@
   display: grid;
   gap: 14px;
   width: min(460px, 100%);
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .cx-link-card > p,
@@ -168,8 +180,10 @@
   height: 28px;
 }
 
+/* A long list scrolls by itself, so the card's buttons stay in reach. */
 .cx-choices {
-  overflow: hidden;
+  max-height: min(420px, 45dvh);
+  overflow-y: auto;
   border-radius: 12px;
   background: var(--bg-inset);
 }

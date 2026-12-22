@@ -67,7 +67,7 @@ import { callScene } from "./call-scene.ts";
 import { fixtureCallSpeech } from "./call-speech.ts";
 import { fixtureSpeech } from "./speech.ts";
 import { connectionsScene, isConnectionsScene } from "./connections.ts";
-import { isServicesScene, servicesScene } from "./service-links.ts";
+import { isServicesScene, servicesSay, servicesScene, servicesStep } from "./service-links.ts";
 import { keepCaptionColor } from "../renderer/caption-color.ts";
 import { followComputerKeys } from "../renderer/computer-keys.ts";
 import { dispatchMenuShortcut } from "../renderer/menu-shortcut.ts";
@@ -311,7 +311,9 @@ if (isConnectionsScene(connectionsName))
   bridge.setState((state) =>
     connectionsScene(connectionsName, state, params.get("sendchoice") === "on"),
   );
-// Slack and Discord there (`services=`), offered by the fixture's engine.
+// Slack and Discord there (`services=`), offered by the fixture's engine, which answers as
+// `servicesay=` says.
+servicesSay(params.get("servicesay"));
 const servicesName = params.get("services");
 if (isServicesScene(servicesName)) bridge.setState((state) => servicesScene(servicesName, state));
 // Past calls with the open task's bot (`calls=`), on an engine that keeps them.
@@ -325,6 +327,9 @@ if (params.get("uview") === "usage")
 // For tests and manual checks: change the state from the console.
 Object.assign(window, {
   clawtrateFixture: bridge,
+  // The next step of the engine that links Slack and Discord (service-links.ts).
+  clawtrateServices: (step: Parameters<typeof servicesStep>[0]) =>
+    bridge.setState((state) => servicesStep(step, state)),
   // The bot's answer to edits sent on `page-budget`'s page (bot-pages.ts).
   clawtrateBudgetEdits: (answer: BudgetAnswer) =>
     bridge.setState((state) => answerBudgetEdits(state, answer, Date.now())),

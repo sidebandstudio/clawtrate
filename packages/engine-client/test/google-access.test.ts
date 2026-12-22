@@ -552,6 +552,28 @@ describe("#3881 review: a grant write goes on one connection, once", () => {
       ).toEqual([]);
     });
 
+  it("#4187: a deliberate reattach drops the links to Slack and Discord with the accounts", async () => {
+    const { viewer } = await desk();
+    viewer.client.store.update((state) => ({
+      ...state,
+      serviceLinks: {
+        reviewed: 1,
+        offered: ["slack"],
+        reachable: true,
+        links: [],
+        cannotLink: [],
+        linking: null,
+      },
+    }));
+    expect(viewer.client.state.serviceLinks).toBeDefined();
+    viewer.hold.when = (frame) => frame.t === "welcome" || frame.t === "shell";
+    await viewer.client.connect({ url: viewer.sockets[0]!.requested });
+    await expect.poll(() => viewer.hold.frames.length).toBeGreaterThan(0);
+    expect(viewer.client.state.connection.status).toBe("connecting");
+    expect(viewer.client.state.serviceLinks).toBeUndefined();
+    expect(viewer.client.state.connections).toBeUndefined();
+  });
+
   it("a shell still on its way from the last connection brings no account back while the next one's welcome is held", async () => {
     const { viewer, payload } = await desk();
     const { stamp: _stamp, ...grant } = payload();

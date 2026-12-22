@@ -2230,7 +2230,10 @@ export interface ServiceLinksState {
    * answering; `other`, it isn't ready or works on another computer. Any other bot can be.
    */
   cannotLink: { botId: string; why: "codex" | "other" }[];
-  /** The one linking under way for this person, or how the last one ended; null for none. */
+  /**
+   * The one linking under way that this device started, or how it ended; null for none. The engine
+   * sends it to that device alone: no other device of the person can finish it.
+   */
   linking: ServiceLinking | null;
 }
 
@@ -2292,6 +2295,8 @@ export type ServiceLinking =
       request: string;
       /** When the command or mention that chose the place was used; null where none chose it. */
       chosenAt: number | null;
+      /** The person mentioned the app somewhere else since: the place stays the first. */
+      laterIgnored: boolean;
     } & ServiceLinkPlace)
   /** Confirmed: the engine is making the link. */
   | { step: "linking"; service: ChatServiceName; botId: string }

@@ -24,9 +24,14 @@
 //   move       as linked, and back from Slack in Harbour Press again: linking moves Otto's link
 //   command    offered, and Discord allowed: waiting for /clawtrate link
 //   place      offered, and /clawtrate link used in #rota, to confirm
-//   made       Otto just linked to your Slack messages
-//   admin      offered, and Slack said its admin has to approve the app first
+//   made       Otto linked to your Slack messages, before this window opened
+//   admin      offered, and Slack said before then that its admin has to approve the app first
 //   codex      offered, and every bot runs on Codex
+//   elsewhere  offered, and the person linking Slack on another device: nothing of it comes here
+// `servicesay=` says how it answers: `refuse`, every command is refused; `wait`, Slack stays open in
+// the browser. `clawtrateServices(step)` in the page has it take the next step: the person comes
+// `back` from Slack; the wait `expired`, was `refused` or needs the `admin`; a link was `made` on
+// another device; or, from now on, it does `answer` or `refuse`.
 
 import type {
   BridgeCommand,
@@ -63,6 +68,7 @@ const SCENES = [
   "made",
   "admin",
   "codex",
+  "elsewhere",
 ] as const;
 export type ServicesScene = (typeof SCENES)[number];
 
@@ -155,18 +161,21 @@ const BACK_FROM_SLACK: Confirming = {
   request: "request-slack",
   ...placeOf(SLACK),
   chosenAt: null,
+  laterIgnored: false,
 };
 const MENTIONED: Confirming = {
   step: "confirm",
   request: "request-desk",
   ...placeOf(DESK),
   chosenAt: LINKED_AT,
+  laterIgnored: false,
 };
 const USED_IN_ROTA: Confirming = {
   step: "confirm",
   request: "request-rota",
   ...placeOf(DISCORD),
   chosenAt: LINKED_AT,
+  laterIgnored: false,
 };
 
 function sceneState(scene: ServicesScene, bots: readonly { id: string }[]): ServiceLinksState {
@@ -180,6 +189,7 @@ function sceneState(scene: ServicesScene, bots: readonly { id: string }[]): Serv
   };
   switch (scene) {
     case "offered":
+    case "elsewhere":
       return base;
     case "linked":
       return { ...base, links: [SLACK, DISCORD] };
@@ -208,7 +218,11 @@ function sceneState(scene: ServicesScene, bots: readonly { id: string }[]): Serv
     case "mention":
       return { ...base, links: [SLACK, DISCORD], linking: MENTIONED };
     case "unnamed":
-      return { ...base, links: [SLACK, DISCORD], linking: { ...MENTIONED, place: null } };
+      return {
+        ...base,
+        links: [SLACK, DISCORD],
+        linking: { ...MENTIONED, place: null, laterIgnored: true },
+      };
     case "cleanup":
       return { ...base, links: [{ ...SLACK, trouble: "cleanup" }, DISCORD] };
     case "browser":
@@ -244,6 +258,36 @@ export function servicesScene(scene: ServicesScene, state: ClawtrateState): Claw
   return { ...state, serviceLinks: sceneState(scene, state.bots) };
 }
 
+const SAYS = ["refuse", "wait"] as const;
+let says: (typeof SAYS)[number] | null = null;
+/** How the engine answers link commands from now on (`servicesay=`): at once, unless named. */
+export const servicesSay = (value: string | null) => {
+  says = SAYS.find((each) => each === value) ?? null;
+};
+
+/** The engine's next step by itself, with no command from this device (`clawtrateServices`). */
+export function servicesStep(
+  step: "back" | "expired" | "refused" | "admin" | "made" | "answer" | "refuse",
+  state: ClawtrateState,
+): ClawtrateState {
+  const links = state.serviceLinks;
+  if (step === "answer" || step === "refuse") servicesSay(step);
+  if (!links || step === "answer" || step === "refuse") return state;
+  const next: Partial<ServiceLinksState> =
+    step === "back"
+      ? { linking: BACK_FROM_SLACK }
+      : step === "made"
+        ? { links: [...links.links, SLACK] }
+        : {
+            linking: links.linking && {
+              step: "ended",
+              service: links.linking.service,
+              why: step,
+            },
+          };
+  return { ...state, serviceLinks: { ...links, ...next, reviewed: links.reviewed + 1 } };
+}
+
 /**
  * The link commands, answered as an engine would: Slack opens in the browser and comes back with
  * its workspace; Discord waits for its command; a link is made, moved or ended at once.
@@ -255,6 +299,8 @@ export function servicesCommand(
 ): Promise<unknown> | undefined {
   const links = get().serviceLinks;
   if (!links) return undefined;
+  if (says === "refuse" && /ServiceLink|ServiceChannels|unlinkService/.test(command.type))
+    return Promise.reject(new Error("The engine refused that. Nothing changed."));
   const put = (next: Partial<ServiceLinksState>) =>
     set({ ...get(), serviceLinks: { ...links, ...next, reviewed: links.reviewed + 1 } });
   switch (command.type) {
@@ -262,7 +308,9 @@ export function servicesCommand(
       put({
         linking:
           command.service === "slack"
-            ? BACK_FROM_SLACK
+            ? says === "wait"
+              ? { step: "browser", service: "slack" }
+              : BACK_FROM_SLACK
             : { step: "command", service: "discord", person: "sam.rows" },
       });
       return Promise.resolve();
