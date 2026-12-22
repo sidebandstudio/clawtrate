@@ -122,6 +122,8 @@ export {
   type TurnContext,
   type MemoryItems,
   type MemoryUnread,
+  type BotReferences,
+  type ReferenceOrigin,
 } from "./memory.ts";
 export * from "./start-tasks.ts";
 export * from "./guides.ts";

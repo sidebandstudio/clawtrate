@@ -23,6 +23,8 @@ export interface MemoryRows {
     fileTime: number,
     by?: { source: MemorySource; at: number },
   ): void;
+  /** `file`'s item `text`, as last looked at, is `source`'s now, saved at `at`. */
+  label(file: string, text: string, source: MemorySource, at: number): void;
   /** Who saved each item of `file` and when, by its text, as last looked at. */
   kept(file: string): Map<string, KeptItem>;
   /** The key of every file looked at. */
@@ -57,6 +59,11 @@ export function memoryRows(db: DatabaseSync): MemoryRows {
            ON CONFLICT (file) DO UPDATE SET hash = excluded.hash`,
         ).run(file, hash);
       });
+    },
+    label(file, text, source, at) {
+      db.prepare(
+        "UPDATE memory_items SET source_json = ?, updated_at = ? WHERE file = ? AND text = ?",
+      ).run(JSON.stringify(source), Math.floor(at), file, text);
     },
     kept(file) {
       const rows = db

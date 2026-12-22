@@ -201,6 +201,17 @@ Withdrawing the only published beta leaves the site as it was: with no beta to f
 
 The site also serves the engine's update feed at `https://clawtrate.dev/updates/engine/feed.json`, with its signature beside it at `feed.json.sig`. The Site workflow takes them from the newest published beta that carries `engine-feed.json`, `engine-feed.json.sig` and the four engine tarballs. It refuses to deploy unless the signature over the feed's exact bytes verifies against a key in `packages/engine/src/update-keys.ts`, the feed is that release's version, and each tarball's address, size and SHA-256 are that release's, as GitHub lists them. It writes both files byte for byte. With no beta that carries the engine, the site has no engine feed and deploys as before. The deploy job checks that beta is still published, as it does the Beta feeds' betas.
 
+### The Windows feed
+
+A Windows beta build reads its feed at `https://clawtrate.dev/updates/channel/beta/windows/feed.json`, with its signature beside it at `feed.json.sig`. The feed names one x64 installer, with its product, platform, track, version, address, length and SHA-512. The signature is one base64 Ed25519 signature over the feed's exact bytes, by a key in `packages/engine/src/update-keys.ts`, the same scheme as the engine's feed. A beta that ships for Windows carries three more files: the installer `Clawtrate-<version>-win-x64.exe`, `windows-feed.json` and `windows-feed.json.sig`. `apps/desktop/packaging/windows-feed.ts` writes the feed for an installer, signs it with a key file, and checks a feed and its signature as the app would:
+
+```sh
+node apps/desktop/packaging/windows-feed.ts write Clawtrate-0.3.0-win-x64.exe 0.3.0 > windows-feed.json
+node apps/desktop/packaging/windows-feed.ts check windows-feed.json windows-feed.json.sig --version 0.3.0 --installer Clawtrate-0.3.0-win-x64.exe
+```
+
+Only the release keys sign a feed the site serves, and only away from the hosted Windows build. The Site workflow serves the Windows files of the newest published beta whose three files all check out: GitHub's digest of each, the signature, the feed for that release's version, and the installer's release address, size and SHA-512 against the bytes it serves. A beta whose Windows files are missing or fail a check is passed over for the one before it. The Windows feed never stops a deploy and never moves because of a partial upload. With no such beta the site has no Windows feed. The deploy job checks that beta is still published, as it does the other feeds' betas.
+
 ### What's new on the download page
 
 The same lists reach the app: the site also writes them to `whats-new.json` beside each Beta feed, which Settings → Updates reads when someone checks for an update, to show what the offered build and any skipped ones add.

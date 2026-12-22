@@ -20,6 +20,7 @@
       - text: Garden club budget
       - status
       - button "Save Garden club budget.html"
+      - button "Mark an edit"
       - button "Restart page"
       - button "Close expanded page"
       - iframe

@@ -153,6 +153,17 @@ function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
       const { botId, changeId, name, change, undone } = line;
       return { kind: line.kind, botId, changeId, name, change, undone };
     }
+    case "brief-proposed": {
+      const { botId, proposalId, routineId, change, days, time, timeZone, phone } = line;
+      const kind = line.kind;
+      // What a press on its card wrote, as the engine keeps it: absent on a line from before.
+      const kept = line.receipt ?? null;
+      const receipt =
+        kept === null
+          ? null
+          : { did: kept.did, days: kept.days, time: kept.time, timeZone: kept.timeZone };
+      return { kind, botId, proposalId, routineId, change, days, time, timeZone, phone, receipt };
+    }
     default:
       return null;
   }
