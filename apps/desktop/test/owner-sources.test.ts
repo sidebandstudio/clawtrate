@@ -138,7 +138,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/types.ts:initialScopeUpgrade.scopes": "static, an empty list copied on write",
   "packages/core/src/types.ts:initialConnectionState.scopes":
     "static, an empty list copied on write",
-  "packages/core/src/types.ts:initialConnectionState.requestedScopes":
+  "packages/core/src/types.ts:initialConnectionState.gatewayRequestedScopes":
     "static, an empty list copied on write",
   "packages/core/src/types.ts:initialState.bots": "static, an empty list copied on write",
   "packages/core/src/types.ts:GOOGLE_ABILITIES":

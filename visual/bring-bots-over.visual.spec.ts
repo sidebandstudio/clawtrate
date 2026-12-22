@@ -814,7 +814,7 @@ for (const theme of ["dark", "light"] as const) {
           const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
           clawtrateFixture.setState((state) => ({
             ...state,
-            connection: { ...state.connection, hello: state.connection.hello + 1, canAdmin: true },
+            connection: { ...state.connection, hello: state.connection.hello + 1, canManage: true },
           }));
         });
       }

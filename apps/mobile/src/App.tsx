@@ -26,7 +26,7 @@ import {
   type NativeStackNavigationProp,
 } from "@react-navigation/native-stack";
 import { rowTime } from "../../../packages/ui/src/format.ts";
-import { canWrite } from "../../../packages/ui/src/access.ts";
+import { canOperate } from "../../../packages/ui/src/access.ts";
 import { createSetupAsks } from "./setup-asks.ts";
 import { setSetupAskHandler } from "../../../packages/ui/src/bots/setup-ask.ts";
 import {
@@ -867,7 +867,7 @@ function Screens({
     if (!multiple) return nav.dispatch(StackActions.push("newBot"));
     const available = (each: Runtime) => {
       const { connection } = each.client.state;
-      return connection.status === "connected" && canWrite(connection);
+      return connection.status === "connected" && canOperate(connection);
     };
     const choices = machines.filter(available);
     if (!choices.length) return;
@@ -978,7 +978,7 @@ function Screens({
       }
       onTaskGone={taskGone}
       onOpenBeside={openBeside}
-      onNewTask={canWrite(state.connection) ? () => newForBot(listed.id) : undefined}
+      onNewTask={canOperate(state.connection) ? () => newForBot(listed.id) : undefined}
     />
   );
   const backTo = (below: StackRoute | undefined, bot: Bot | undefined): string | undefined => {
@@ -1155,7 +1155,7 @@ function Screens({
       onBack={workFirst ? popLeft : undefined}
       onSearch={() => (split ? setPaneSearching(true) : nav.dispatch(StackActions.push("search")))}
       onNew={
-        canWrite(state.connection) && state.bots.length
+        canOperate(state.connection) && state.bots.length
           ? () => newForBot(listBot?.id ?? state.bots[0]!.id)
           : undefined
       }
@@ -1617,7 +1617,7 @@ function Screens({
                           seen,
                           now,
                           onOpen: (key) => selectTask({ botId: profile.botId, key }),
-                          onNew: canWrite(state.connection)
+                          onNew: canOperate(state.connection)
                             ? () => newForBot(profile.botId)
                             : undefined,
                           onAll: () =>

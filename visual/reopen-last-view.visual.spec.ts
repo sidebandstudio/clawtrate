@@ -99,7 +99,7 @@ async function reopen(
           connection: {
             ...state.connection,
             status: "connecting" as const,
-            canWrite: false,
+            canOperate: false,
             engine: true,
             computer: "studio",
             otherComputer: {

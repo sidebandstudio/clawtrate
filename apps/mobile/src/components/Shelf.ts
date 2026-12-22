@@ -23,7 +23,7 @@ import {
 import * as Haptics from "expo-haptics";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AccessibilityInfo, AppState } from "react-native";
-import { canWrite } from "../../../../packages/ui/src/access.ts";
+import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { scrubText } from "../presentation/action-details.ts";
 import { elsewhere, refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
 import { useCurrent } from "../presentation/kept.ts";
@@ -125,7 +125,7 @@ export function useShelf(chat: {
       !mounted.current ||
       AppState.currentState !== "active" ||
       waits ||
-      !canWrite(state.connection)
+      !canOperate(state.connection)
     ) {
       copies.discard();
       if (waits) return note(messageId, waitWords(waits, state.connection));
@@ -176,7 +176,7 @@ export function useShelf(chat: {
         ? "elsewhere"
         : null;
     if (waits) return note(messageId, waitWords(waits, state.connection));
-    if (sends && !canWrite(state.connection))
+    if (sends && !canOperate(state.connection))
       return note(messageId, TASK_ACTION_WORDS.connectionChanged);
     note(messageId, null);
     busy.current.add(messageId);

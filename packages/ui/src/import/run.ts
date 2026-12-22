@@ -1228,7 +1228,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     async (press: number) => {
       const hold = startHolds.current.get(press);
       const now = bridge.getState().connection;
-      if (hold?.ref == null || hold.settling || !now.canAdmin) return;
+      if (hold?.ref == null || hold.settling || !now.canManage) return;
       if (engineOf(now) !== hold.on || hold.readOn !== connectionKey(now)) return;
       hold.settling = true;
       hold.readOn = null;

@@ -24,7 +24,7 @@ import {
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AccessibilityInfo, AppState, Modal } from "react-native";
 import { SHEET_TURNS } from "./ui.tsx";
-import { canWrite } from "../../../../packages/ui/src/access.ts";
+import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { NOTICE_MS } from "../../../../packages/ui/src/task-menu.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { homeArrangement } from "../lists.ts";
@@ -103,7 +103,7 @@ export function useBotActions({
 }) {
   const { send, redact, arrangements, client, shareFile } = useRuntime();
   const { scheme } = useTheme();
-  const writes = canWrite(state.connection);
+  const writes = canOperate(state.connection);
   const gatewayId = state.connection.gatewayId;
   const stamp = gatewayStamp(state.connection);
   const local = useSyncExternalStore(arrangements.subscribe, () => arrangements.get(gatewayId));
@@ -214,7 +214,7 @@ export function useBotActions({
     const now = client.store.get();
     const at = gatewayStamp(now.connection);
     if (!sameStamp(offer.at, at)) return tell(TASK_ACTION_WORDS.connectionChanged);
-    const writes = canWrite(now.connection);
+    const writes = canOperate(now.connection);
     const onEngine = now.connection.engine === true;
     const where = arrangementPlace(now.sidebar, writes, at.gatewayId, onEngine);
     const local = arrangements.get(at.gatewayId);
@@ -312,7 +312,7 @@ export function useBotActions({
   const orderContext = (offer: Offer) => {
     const now = client.store.get();
     const at = gatewayStamp(now.connection);
-    const writes = canWrite(now.connection);
+    const writes = canOperate(now.connection);
     const where = arrangementPlace(
       now.sidebar,
       writes,

@@ -250,7 +250,7 @@ describe("Paired devices on a client without manage, whose connection changes, o
       target: 1,
       hello: 1,
       connectedAt: 100,
-      canAdmin: true,
+      canManage: true,
     };
     const client = {
       state: { connection },
@@ -283,7 +283,7 @@ describe("Paired devices on a client without manage, whose connection changes, o
 
   it("manage lost after the list was read: checked again for the write, nothing sent", async () => {
     const { host, read, writes, connection } = await listedOnce();
-    connection.canAdmin = false;
+    connection.canManage = false;
     expect(await host.remove(read.stamp, device.id, page)).toEqual({
       kind: "failed",
       reason: "not-allowed",
@@ -300,7 +300,7 @@ describe("Paired devices on a client without manage, whose connection changes, o
     const fake = fakeClient({
       read: () => (reads.push("devices.list"), Promise.resolve([device])),
     });
-    fake.connection.canAdmin = false;
+    fake.connection.canManage = false;
     const host = pairedDevicesHost(() => ({ client: fake.client, self: null }));
     expect(await host.list(page)).toEqual({ kind: "failed", notAllowed: true });
     expect(reads).toEqual([]);
@@ -373,7 +373,7 @@ describe("Paired devices on a client without manage, whose connection changes, o
       target: 1,
       hello: 1,
       connectedAt: 100,
-      canAdmin: true,
+      canManage: true,
     };
     const client = {
       state: { connection },

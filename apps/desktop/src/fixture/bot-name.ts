@@ -321,10 +321,10 @@ export function botNameScene(
       ? {
           ...base.connection,
           scopes: [...ADMIN_SCOPES],
-          canWrite: true,
+          canOperate: true,
           canAnswer: true,
           canApprove: true,
-          canAdmin: true,
+          canManage: true,
         }
       : base.connection,
     bots: [

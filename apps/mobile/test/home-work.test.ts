@@ -48,7 +48,7 @@ const state: ClawtrateState = {
     engine: true,
     status: "connected",
     gatewayId: "garden",
-    canWrite: true,
+    canOperate: true,
   },
   discovery: { ...initialState.discovery, status: "ready" },
   bots: [pip, otto],

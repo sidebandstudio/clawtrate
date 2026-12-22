@@ -15,7 +15,7 @@ import { useLayoutEffect, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
-import { canWrite } from "../../../../packages/ui/src/access.ts";
+import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { Access } from "../components/Access.tsx";
 import { Avatar } from "../components/Avatar.tsx";
 import { Composer } from "../components/Composer.tsx";
@@ -68,7 +68,7 @@ export function NewTask({
   const field = drafts.place(state.connection, draft).key;
   useLayoutEffect(() => () => drafts.closeNew(field), [drafts, field]);
   const back = backLabel ?? redact(`Back to ${bot.name}'s tasks`);
-  const writes = canWrite(state.connection);
+  const writes = canOperate(state.connection);
   const connected = state.connection.status === "connected";
   // The gateway this screen was opened on: its bot's new task goes only there.
   const opened = useOpenedOn(state.connection);

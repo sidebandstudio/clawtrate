@@ -56,7 +56,7 @@ const state: ClawtrateState = {
     status: "connected",
     engine: true,
     computer: "this Mac",
-    canAdmin: true,
+    canManage: true,
     ...stamp,
   },
 };

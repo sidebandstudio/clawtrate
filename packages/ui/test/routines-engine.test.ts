@@ -94,8 +94,8 @@ function stateOf(
     connection: {
       ...initialState.connection,
       status: "connected",
-      canWrite: true,
-      canAdmin: true,
+      canOperate: true,
+      canManage: true,
       engine: true,
       scopes: ["owner"],
       computer: "this Mac",

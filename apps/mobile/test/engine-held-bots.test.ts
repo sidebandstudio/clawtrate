@@ -508,7 +508,7 @@ describe("Home on the engine", () => {
 
   it("F-034: Home shows New bot on the engine, whose phone writes", async () => {
     const drawn = await home();
-    expect(drawn.chat.me.client.state.connection.canWrite).toBe(true);
+    expect(drawn.chat.me.client.state.connection.canOperate).toBe(true);
     expect(has(drawn, "new-bot-open")).toBe(true);
   });
 });

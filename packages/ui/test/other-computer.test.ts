@@ -67,8 +67,8 @@ const base: ConnectionState = {
   target: 1,
   connectedAt: 9,
   serverVersion: "1.0.0",
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
 };
 const thisMac: ConnectionState = { ...base, engine: true, computer: "this Mac" };
 const studio = (change: Partial<ConnectionState>): ConnectionState => ({

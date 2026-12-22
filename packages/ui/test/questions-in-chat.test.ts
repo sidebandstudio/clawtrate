@@ -129,7 +129,7 @@ function render(transcript: Transcript, switches = { commands: false, thinking: 
     connection: {
       ...initialState.connection,
       status: "connected",
-      canWrite: true,
+      canOperate: true,
       engine: true,
       computer: "this Mac",
     },

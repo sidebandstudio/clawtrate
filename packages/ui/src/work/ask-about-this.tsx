@@ -15,7 +15,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { canWrite } from "../access.ts";
+import { canOperate } from "../access.ts";
 import { command } from "../Composer.tsx";
 import { addQuote, type QuotePlace } from "../quotes.ts";
 import { pdfQuote, type PagePiece } from "./pdf-quote.ts";
@@ -176,7 +176,7 @@ export function useAskAboutThis({
   const anchorRef = useRef<HTMLSpanElement>(null);
   const writes = useSyncExternalStore(
     useCallback((listener: () => void) => bridge.subscribe(listener), [bridge]),
-    () => canWrite(bridge.getState().connection),
+    () => canOperate(bridge.getState().connection),
   );
 
   const read = useCallback(() => {

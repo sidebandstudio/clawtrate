@@ -27,7 +27,7 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
             ...state,
             connection: {
               ...state.connection,
-              canWrite: false,
+              canOperate: false,
               upgrade: {
                 ...state.connection.upgrade,
                 status: "pending",

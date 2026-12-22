@@ -51,7 +51,7 @@ import {
 } from "react-native";
 import { ScreenFrame } from "./ScreenFrame.tsx";
 import { SheetHeader } from "./SheetHeader.tsx";
-import { canWrite } from "../../../../packages/ui/src/access.ts";
+import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { engineMachine, rowTime } from "../../../../packages/ui/src/format.ts";
 import {
   deleteQuestion,
@@ -229,8 +229,8 @@ export function useTaskActions({
   const { send, redact, drafts, questions, attached, client } = useRuntime();
   const { scheme } = useTheme();
   const engine = state.connection.engine === true;
-  const writes = canWrite(state.connection);
-  const liveWrite = state.connection.status === "connected" && state.connection.canWrite;
+  const writes = canOperate(state.connection);
+  const liveWrite = state.connection.status === "connected" && state.connection.canOperate;
   // The gateway this list was opened on: its sheets act there and nowhere else.
   const opened = useOpenedOn(state.connection);
   // The list shown came from that gateway, which is the one named now.
@@ -417,7 +417,7 @@ export function useTaskActions({
       AppState.currentState === "active" &&
       sameStamp(at, latest.current.opened) &&
       sendWait(at, state) === null &&
-      (!needsWrite || canWrite(state.connection));
+      (!needsWrite || canOperate(state.connection));
     return fine ? null : W.connectionChanged;
   };
   /** Why a choice on `held` sends nothing now: as `notHere`, or the task isn't that one any more. */
@@ -550,7 +550,7 @@ export function useTaskActions({
     const connection = client.store.get().connection;
     if (
       connection.status !== "connected" ||
-      !connection.canWrite ||
+      !connection.canOperate ||
       !sameStamp(at, gatewayStamp(connection))
     )
       return tell({ text: W.connectionChanged, tone: "danger" });
@@ -687,7 +687,7 @@ export function useTaskActions({
       holds.current.delete(task.key);
       const connection = client.store.get().connection;
       const why = leaving
-        ? stillOn(at, connection) && canWrite(connection) && sameTask(held, listedNow(), null)
+        ? stillOn(at, connection) && canOperate(connection) && sameTask(held, listedNow(), null)
           ? null
           : W.taskChanged
         : changed(at, held);

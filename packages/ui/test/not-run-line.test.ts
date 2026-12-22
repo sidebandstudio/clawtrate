@@ -573,14 +573,14 @@ describe("#686: a not-run line sits only under the message its run is known to h
 
   it.each([true, false])(
     "F-480: a missing account links to provider sign-in when this connection can manage accounts (%s)",
-    (canAdmin) => {
+    (canManage) => {
       const { transcript, run } = reloaded([userRow("run-a", "Hi", 1), failedRow("run-a", 2)]);
       const html = renderToStaticMarkup(
         createElement(BridgeProvider, {
           bridge: {
             getState: () => ({
               ...initialState,
-              connection: { ...initialState.connection, status: "connected", canAdmin },
+              connection: { ...initialState.connection, status: "connected", canManage },
             }),
           } as unknown as ClawtrateBridge,
           children: createElement(RunEndingCard, {
@@ -591,7 +591,7 @@ describe("#686: a not-run line sits only under the message its run is known to h
           }),
         }),
       );
-      expect(html.includes("Connect an account")).toBe(canAdmin);
+      expect(html.includes("Connect an account")).toBe(canManage);
     },
   );
 
@@ -602,7 +602,7 @@ describe("#686: a not-run line sits only under the message its run is known to h
         bridge: {
           getState: () => ({
             ...initialState,
-            connection: { ...initialState.connection, status: "connected", canAdmin: true },
+            connection: { ...initialState.connection, status: "connected", canManage: true },
           }),
         } as unknown as ClawtrateBridge,
         children: createElement(RunEndingCard, {

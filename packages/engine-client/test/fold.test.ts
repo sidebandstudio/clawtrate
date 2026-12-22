@@ -1157,8 +1157,8 @@ describe("the shell and the connection", () => {
     expect(connection).toMatchObject({
       status: "connected",
       gatewayId: "engine",
-      canWrite: true,
-      canAdmin: false,
+      canOperate: true,
+      canManage: false,
       connectedAt: 9,
       hello: 1,
       pushKinds: false,

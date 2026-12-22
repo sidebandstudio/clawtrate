@@ -216,7 +216,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         };
         clawtrateFixture.setState((state) => ({
           ...state,
-          connection: { ...state.connection, canAdmin: false },
+          connection: { ...state.connection, canManage: false },
         }));
       });
       await expect(dialog.getByRole("group", { name: "Add starter bots too" })).toHaveCount(0);

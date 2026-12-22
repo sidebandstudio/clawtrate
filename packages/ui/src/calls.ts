@@ -233,19 +233,19 @@ export type CallOffer =
 /**
  * Whether Call is offered, and why it can't be pressed when it can't. Only on the engine, to a
  * connection that may operate the task: the engine takes every call command on the `operate`
- * scope (`canWrite`). On an engine from before calls it shows disabled with the update it needs;
+ * scope (`canOperate`). On an engine from before calls it shows disabled with the update it needs;
  * offline, disabled with no words; while the task is on a call this window didn't make (another
  * window's), disabled with that.
  */
 export function callOffer(
-  connection: Pick<ConnectionState, "engine" | "calls" | "canWrite" | "status"> & {
+  connection: Pick<ConnectionState, "engine" | "calls" | "canOperate" | "status"> & {
     computer?: string | null;
   },
   { interactive, elsewhere }: { interactive: boolean; elsewhere: boolean },
 ): CallOffer {
   if (connection.engine !== true || !interactive) return { shown: false };
   if (connection.status !== "connected") return { shown: true, disabled: true, reason: null };
-  if (!connection.canWrite) return { shown: false };
+  if (!connection.canOperate) return { shown: false };
   if (connection.calls !== true)
     return {
       shown: true,

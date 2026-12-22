@@ -110,7 +110,7 @@ const connectedTo = (n: number, since = 1) => ({
     target: n,
     connectedAt: since,
     hello: since,
-    canAdmin: true,
+    canManage: true,
   },
 });
 
@@ -725,7 +725,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
       /** The connection the bot list was read on, when not the one live now. */
       listedAt: undefined as number | undefined,
       /** Whether this connection may manage the engine. */
-      canAdmin: true,
+      canManage: true,
     };
     const calls: string[] = [];
     const state = () => {
@@ -734,7 +734,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
         ...connection,
         ...(on.at === 0 ? { status: "reconnecting" } : {}),
         ...(on.target === undefined ? {} : { target: on.target }),
-        canAdmin: on.canAdmin,
+        canManage: on.canManage,
         clientId: on.clientId,
       };
       return {
@@ -1782,12 +1782,12 @@ describe("where a bringing over is shown, and what it says it did", () => {
       run.hold.start("home", "openclaw", [BOT]);
       await settle();
       // Not allowed to manage: nothing goes.
-      run.on.canAdmin = false;
+      run.on.canManage = false;
       run.move(1, 2);
       await settle();
       await run.hold.prevent(run.hold.starts[0]!.press);
       expect(steps.filter((step) => step.type === "importSettle")).toEqual([]);
-      run.on.canAdmin = true;
+      run.on.canManage = true;
       run.move(1, 3);
       await settle();
       const press = run.hold.starts[0]!.press;

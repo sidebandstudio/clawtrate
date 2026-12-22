@@ -16,9 +16,9 @@ import { EFFORT_LABEL } from "./words.ts";
 /** Whether this connection can duplicate: offline and below admin are said, never offered. */
 export type CopyOffer = "offline" | "needs-admin" | "ready";
 
-export function copyOffer(connection: Pick<ConnectionState, "status" | "canAdmin">): CopyOffer {
+export function copyOffer(connection: Pick<ConnectionState, "status" | "canManage">): CopyOffer {
   if (connection.status !== "connected") return "offline";
-  if (!connection.canAdmin) return "needs-admin";
+  if (!connection.canManage) return "needs-admin";
   return "ready";
 }
 

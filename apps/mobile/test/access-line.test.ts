@@ -35,7 +35,7 @@ describe("the access line's states", () => {
     status: "connected",
     paired: true,
     scopes: [...READ_SCOPES],
-    requestedScopes: [...READ_SCOPES],
+    gatewayRequestedScopes: [...READ_SCOPES],
     upgrade: {
       status,
       scopes: INTERACTIVE,
@@ -107,7 +107,7 @@ describe("the access line's states", () => {
   it("approved, says it connects again until the connection that asks for write is in; connected without write, says what was granted and offers Request again", () => {
     expect(phoneAccess(at("approved"))).toBe("approved");
     const less = at("approved", {
-      requestedScopes: INTERACTIVE,
+      gatewayRequestedScopes: INTERACTIVE,
       scopes: ["operator.read", "operator.approvals"],
     });
     expect(phoneAccess(less)).toBe("granted-less");
@@ -122,12 +122,12 @@ describe("the access line's states", () => {
     const asked = { status: "approved" as const, scopes: [...ADMIN_SCOPES] };
     const waiting = at("approved", {
       scopes: INTERACTIVE,
-      requestedScopes: INTERACTIVE,
-      canWrite: true,
+      gatewayRequestedScopes: INTERACTIVE,
+      canOperate: true,
       upgrade: { ...at("approved").upgrade, ...asked },
     });
     expect(phoneAccess(waiting, "admin")).toBe("approved");
-    const less = { ...waiting, requestedScopes: [...ADMIN_SCOPES] };
+    const less = { ...waiting, gatewayRequestedScopes: [...ADMIN_SCOPES] };
     expect(phoneAccess(less, "admin")).toBe("granted-less");
     expect(accessWords(less, undefined, "admin")).toEqual({
       lead: "OpenClaw granted reading, sending and stopping, deciding approvals and answering questions.",
@@ -137,9 +137,9 @@ describe("the access line's states", () => {
   });
 
   it("writes once the connection holds write, offline too while it means to hold it", () => {
-    const writes = { scopes: INTERACTIVE, requestedScopes: INTERACTIVE, canWrite: true };
+    const writes = { scopes: INTERACTIVE, gatewayRequestedScopes: INTERACTIVE, canOperate: true };
     expect(phoneAccess(at("idle", writes))).toBe("writes");
-    expect(phoneAccess(at("idle", { ...writes, status: "reconnecting", canWrite: false }))).toBe(
+    expect(phoneAccess(at("idle", { ...writes, status: "reconnecting", canOperate: false }))).toBe(
       "writes",
     );
   });
@@ -187,8 +187,8 @@ describe("unread on iPhone", () => {
       status: "connected",
       gatewayUrl: PROTECTED,
       scopes,
-      requestedScopes: scopes,
-      canWrite: scopes.includes("operator.write"),
+      gatewayRequestedScopes: scopes,
+      canOperate: scopes.includes("operator.write"),
     },
     discovery: { status: "ready", error: null, detail: null, partial: false, tasksRead: null },
     bots: [otto],
@@ -211,7 +211,7 @@ describe("unread on iPhone", () => {
 
   it("is the phone's own reads offline too, whatever it means to hold: the gateway's count only as granted", () => {
     const offline = state(INTERACTIVE);
-    offline.connection = { ...offline.connection, status: "reconnecting", canWrite: false };
+    offline.connection = { ...offline.connection, status: "reconnecting", canOperate: false };
     expect(unreadSeenOnPhone(offline, seen)).toBe(seen);
   });
 });

@@ -253,7 +253,7 @@ function BotSwitch({
   const [failure, setFailure] = useState<string>();
   const change = async (next: boolean) => {
     const now = client.store.get();
-    if (!shown || !now.connection.canAdmin || pending !== null) return;
+    if (!shown || !now.connection.canManage || pending !== null) return;
     setPending(next);
     setFailure(undefined);
     try {
@@ -646,10 +646,10 @@ export function BotProfile({
     sameRoutineGateway(stamp, connection) &&
     (connection.status === "reconnecting" ||
       connection.status === "connecting" ||
-      (connection.status === "connected" && connection.canAdmin));
+      (connection.status === "connected" && connection.canManage));
   const agent = state.accounts.bindings.find((each) => each.botId === bot.id)?.provider ?? null;
   const identityStamp =
-    visible && detail === null && scope !== null && connection.canAdmin ? roster : null;
+    visible && detail === null && scope !== null && connection.canManage ? roster : null;
   const configuredModel =
     settings.status === "ready" && settings.value.hasOwnModel && !settings.value.model.cut
       ? parseModelRef(settings.value.model.text)
@@ -1143,7 +1143,7 @@ export function BotProfile({
                     </RowResult>
                   </FormSection>
                 )}
-                {engine && !offline && connection.canAdmin && (
+                {engine && !offline && connection.canManage && (
                   <FormSection modifiers={[surface]}>
                     <UIButton
                       testID="profile-delete"
@@ -1188,7 +1188,7 @@ export function BotProfile({
                     items={pageItems!}
                     bot={name}
                     usesProfile={usesProfile}
-                    canEdit={connection.canAdmin && roster !== null}
+                    canEdit={connection.canManage && roster !== null}
                     missingFolder={folderWords(bot)}
                     inRail={foldedBar || left > 0}
                     clean={clean}
@@ -1243,7 +1243,7 @@ export function BotProfile({
                         agent={agent}
                         name={name}
                         // The profile's own rows take no edits while a page covers them; this is that page.
-                        shown={visible && scope !== null && connection.canAdmin ? roster : null}
+                        shown={visible && scope !== null && connection.canManage ? roster : null}
                       />
                     )}
                   </>
