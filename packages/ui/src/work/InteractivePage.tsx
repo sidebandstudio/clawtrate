@@ -18,9 +18,11 @@ import { useLiveFrame } from "./live-frame.ts";
 import { useOnScreen } from "./PageFrame.tsx";
 import { forgetPageValues, keepPageValues, pageResult, pageValues } from "./page-values.ts";
 import {
-  addEdit,
+  addDraft,
   clearEdits,
+  dropDraft,
   dropEditRun,
+  dropEmptyDraft,
   editOutcomeOf,
   editRequest,
   editRunOf,
@@ -28,18 +30,21 @@ import {
   firstVersion,
   PAGE_EDIT_WORDS,
   pageFiles,
+  pickPart,
   removeEdit,
   settleEditRun,
   startEditRun,
   startVersion,
+  usePageDraft,
   usePageEdits,
   useEditsTick,
   versionFailed,
   versionsOf,
   versionStarted,
+  writeDraft,
   type PagePart,
 } from "./page-edits.ts";
-import { PageEditsBar, PageMarks, type Box } from "./PageEdits.tsx";
+import { PageEditsBar, PageMarks, PageNote, type Box } from "./PageEdits.tsx";
 
 /**
  * Sends one message to the bot of the conversation the page is in, as its composer sends one, as a
@@ -415,18 +420,30 @@ function PageSheet({
   const editable = request !== null && version !== null && first !== null && !tools.onStop;
   const [marking, setMarking] = useState(false);
   const [hover, setHover] = useState<Box | null>(null);
-  const [draft, setDraft] = useState<{ part: PagePart; box: Box } | null>(null);
   const [pinned, setPinned] = useState<ReadonlyMap<number, Box>>(new Map());
   const edits = usePageEdits(version ?? "");
+  const note = usePageDraft(version ?? "");
+  // A pick puts the person in the note field, also when it changes nothing: what they type next
+  // goes on in the note they were writing.
+  const field = useRef<HTMLTextAreaElement>(null);
+  const [picks, setPicks] = useState(0);
+  useEffect(() => {
+    if (picks > 0) field.current?.focus({ preventScroll: true });
+  }, [picks]);
+  // An empty field closes with the version it was opened on, and with the view.
+  useEffect(() => {
+    if (version !== null) return () => dropEmptyDraft(version);
+  }, [version]);
   const run = first === null ? null : editRunOf(first);
   const outcome = first === null ? null : editOutcomeOf(first);
   useEffect(() => {
     if (first !== null) settleEditRun(first, items, working);
   }, [first, items, working]);
+  // Marking ends. A note with words in it stays in its field.
   const markOff = () => {
     setMarking(false);
     setHover(null);
-    setDraft(null);
+    if (version !== null) dropEmptyDraft(version);
   };
   const apply = async () => {
     const send = request?.current;
@@ -472,6 +489,7 @@ function PageSheet({
     const box = pinned.get(edit.part.id);
     return box ? [{ n: at + 1, part: edit.part, box }] : [];
   });
+  const chosen = note ? (pinned.get(note.part.id) ?? null) : null;
   return (
     <div
       ref={watch}
@@ -562,58 +580,70 @@ function PageSheet({
                 {expanded ? <CloseIcon aria-hidden="true" /> : <ExpandIcon aria-hidden="true" />}
               </button>
             </div>
-            {drawn !== null || read.status === "waiting" || read.status === "loading" ? (
-              <div className="interactive-content" style={{ height }}>
-                {live && drawn !== null ? (
-                  <>
-                    <PageSurface
-                      key={`${version}:${revision}`}
-                      title={title}
-                      source={drawn.text}
-                      {...(result === undefined ? {} : { result })}
-                      {...(from === undefined ? {} : { from })}
-                      marking={marking}
-                      pins={edits.map((edit) => edit.part.id)}
-                      onClose={() => (marking ? markOff() : setExpanded(false))}
-                      onHeight={setHeight}
-                      onMark={(report) => {
-                        if ("hover" in report) setHover(report.hover);
-                        else if ("pinned" in report) setPinned(report.pinned);
-                        else {
-                          setHover(null);
-                          setDraft({ part: report.pointed, box: report.pointed.box });
-                        }
-                      }}
-                      onStarted={() => {
-                        if (version !== null) startVersion(version);
-                      }}
-                      onFailed={() => {
-                        if (version !== null && first !== null && version !== first)
-                          failVersion(version, first);
-                      }}
-                    />
-                    {editable && (marking || pins.length > 0 || draft) && (
-                      <PageMarks
-                        hover={marking ? hover : null}
-                        pins={pins}
-                        draft={draft}
-                        onAdd={(text) => {
-                          if (version !== null && draft) addEdit(version, draft.part, text);
-                          setDraft(null);
+            <div className="interactive-stage">
+              {drawn !== null || read.status === "waiting" || read.status === "loading" ? (
+                <div className="interactive-content" style={{ height }}>
+                  {live && drawn !== null ? (
+                    <>
+                      <PageSurface
+                        key={`${version}:${revision}`}
+                        title={title}
+                        source={drawn.text}
+                        {...(result === undefined ? {} : { result })}
+                        {...(from === undefined ? {} : { from })}
+                        marking={marking}
+                        pins={[...edits, ...(note ? [note] : [])].map((edit) => edit.part.id)}
+                        onClose={() => {
+                          // While marking, Escape closes the note first, as it does in its field.
+                          if (!marking) setExpanded(false);
+                          else if (note && version !== null) dropDraft(version);
+                          else markOff();
                         }}
-                        onCancel={() => setDraft(null)}
+                        onHeight={setHeight}
+                        onMark={(report) => {
+                          if ("hover" in report) setHover(report.hover);
+                          else if ("pinned" in report) setPinned(report.pinned);
+                          else if (version !== null) {
+                            const { box, ...part } = report.pointed;
+                            setHover(null);
+                            // Where it is until the frame says so itself, as it does for each pin.
+                            setPinned((known) => new Map(known).set(part.id, box));
+                            pickPart(version, part);
+                            setPicks((n) => n + 1);
+                          }
+                        }}
+                        onStarted={() => {
+                          if (version !== null) startVersion(version);
+                        }}
+                        onFailed={() => {
+                          if (version !== null && first !== null && version !== first)
+                            failVersion(version, first);
+                        }}
                       />
-                    )}
-                  </>
-                ) : (
-                  <span className="interactive-wait">
-                    {drawn !== null ? "Expand to use this page." : "Loading page…"}
-                  </span>
-                )}
-              </div>
-            ) : (
-              <HandedNote name={file.name} read={read} kind="page" onRetry={retry} />
-            )}
+                      {editable && (marking || pins.length > 0 || chosen) && (
+                        <PageMarks hover={marking ? hover : null} chosen={chosen} pins={pins} />
+                      )}
+                    </>
+                  ) : (
+                    <span className="interactive-wait">
+                      {drawn !== null ? "Expand to use this page." : "Loading page…"}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <HandedNote name={file.name} read={read} kind="page" onRetry={retry} />
+              )}
+              {note && version !== null && (
+                <PageNote
+                  note={note}
+                  field={field}
+                  held={run !== null || !editable}
+                  onWrite={(text) => writeDraft(version, text)}
+                  onAdd={() => addDraft(version)}
+                  onCancel={() => dropDraft(version)}
+                />
+              )}
+            </div>
             {editable &&
               live &&
               drawn !== null &&

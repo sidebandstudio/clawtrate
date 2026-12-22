@@ -1,7 +1,8 @@
 // Edits a person marks on an interactive page (#3866): each a note on a part of the page they
 // pointed at, listed and counted before anything is sent, then applied together as one message to
-// the bot, sent as a reply to the version on screen. The notes are kept per version for this
-// window, as a draft is, so a view that changes keeps them; nothing starts until Apply. What became
+// the bot, sent as a reply to the version on screen. The notes, and the one still being written, are
+// kept per version for this window, as a draft is, so a view that changes keeps them: they go only
+// when the person removes or sends them. Nothing starts until Apply. What became
 // of a request is read from the conversation's record: a page that names the version as the one it
 // revises, or the bot's turn ending with none.
 
@@ -12,14 +13,12 @@ import { useSyncExternalStore } from "react";
 export type PagePart = { id: number; kind: "heading" | "figure" | "row" | "part"; label: string };
 export type PageEdit = { part: PagePart; text: string };
 
-/** Edits one page holds; past it, Add edit waits until one is applied or removed. */
+/** Edits one page holds; past it, no part can be picked until one is applied or removed. */
 export const MAX_PAGE_EDITS = 12;
 /** Characters of one edit's note. */
 export const MAX_PAGE_EDIT_CHARS = 1000;
 /** Characters of a part's words that the list and the request name it by. */
 export const MAX_PART_LABEL_CHARS = 80;
-/** Versions whose edits one window keeps; past it, the one changed longest ago goes. */
-const MAX_EDITED_PAGES = 16;
 
 export const PAGE_EDIT_WORDS = {
   mark: "Mark an edit",
@@ -31,6 +30,7 @@ export const PAGE_EDIT_WORDS = {
   pending: (count: number) => `Pending edits · ${count}`,
   remove: (n: number) => `Remove edit ${n}`,
   removeAll: "Remove all",
+  full: `This page has ${MAX_PAGE_EDITS} edits, the most it can hold. Remove one to add another.`,
   apply: (count: number) => `Apply ${count} ${count === 1 ? "edit" : "edits"}`,
   applying: (count: number) => `Applying ${count} ${count === 1 ? "edit" : "edits"} to this page…`,
   applied: (count: number) => `${count} ${count === 1 ? "edit" : "edits"} applied.`,
@@ -76,15 +76,14 @@ export function editRequest(title: string, edits: readonly PageEdit[]): string {
   ].join("\n");
 }
 
-// The edits waiting on each version, in the order each was last changed.
+// The edits waiting on each version.
 const held = new Map<string, readonly PageEdit[]>();
 const listeners = new Set<() => void>();
 const NONE: readonly PageEdit[] = [];
 
 function store(version: string, edits: readonly PageEdit[]) {
-  held.delete(version);
   if (edits.length > 0) held.set(version, edits);
-  while (held.size > MAX_EDITED_PAGES) held.delete(held.keys().next().value!);
+  else held.delete(version);
   for (const listener of [...listeners]) listener();
 }
 
@@ -118,6 +117,51 @@ export const usePageEdits = (version: string) =>
     subscribe,
     () => editsOf(version),
     () => NONE,
+  );
+
+// The note being written on each version: the part it is on and its words so far.
+const drafts = new Map<string, PageEdit>();
+
+export const draftOf = (version: string): PageEdit | null => drafts.get(version) ?? null;
+
+/**
+ * Opens the note field on a part just picked. A note with words in it stays as it is, and a page
+ * that holds the most edits it can opens none.
+ */
+export function pickPart(version: string, part: PagePart) {
+  if (draftOf(version)?.text.trim() || editsOf(version).length >= MAX_PAGE_EDITS) return;
+  drafts.set(version, { part: { ...part, label: partLabel(part.label) }, text: "" });
+  tell();
+}
+
+export function writeDraft(version: string, text: string) {
+  const draft = drafts.get(version);
+  if (!draft) return;
+  drafts.set(version, { ...draft, text });
+  tell();
+}
+
+/** Adds the note being written to the list. One the list doesn't take stays in its field. */
+export function addDraft(version: string) {
+  const draft = drafts.get(version);
+  if (draft && addEdit(version, draft.part, draft.text)) dropDraft(version);
+}
+
+export function dropDraft(version: string) {
+  if (drafts.delete(version)) tell();
+}
+
+/** Closes the note field when nothing is written in it. */
+export function dropEmptyDraft(version: string) {
+  if (!draftOf(version)?.text.trim()) dropDraft(version);
+}
+
+/** The note being written on `version`, kept up to date. */
+export const usePageDraft = (version: string) =>
+  useSyncExternalStore(
+    subscribe,
+    () => draftOf(version),
+    () => null,
   );
 
 /** The page files of a conversation, in its order. */
@@ -184,7 +228,6 @@ export function dropEditRun(first: string) {
 export function startEditRun(first: string, run: EditRun) {
   outcomes.delete(first);
   runs.set(first, run);
-  while (runs.size > MAX_EDITED_PAGES) runs.delete(runs.keys().next().value!);
   tell();
 }
 
@@ -229,8 +272,12 @@ export function startVersion(version: string) {
   add(started, version);
   tell();
 }
-/** A revision that stopped before it started: never drawn again in this window. */
+/**
+ * A revision that stopped before it started: never drawn again in this window. One that started
+ * here before stays, with the edits marked on it, and its frame offers to try again.
+ */
 export function failVersion(version: string, first: string) {
+  if (started.has(version)) return;
   add(failed, version);
   const before = outcomes.get(first);
   outcomes.set(first, { kind: "not-started", count: before?.count ?? 0, from: before?.from ?? "" });

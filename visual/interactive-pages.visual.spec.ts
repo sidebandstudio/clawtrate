@@ -179,6 +179,36 @@ for (const size of SIZES.filter((size) => size.phone || size.name === "1440"))
         await expect(page).toHaveScreenshot(`page-edits-revised-${theme}-${size.name}.png`);
       });
 
+      test("#3866 a page holding 12 edits says so, and a pick there opens nothing", async ({
+        page,
+      }) => {
+        await openFixture(page, `scene=page-budget&${OTTO_DISK}&access=admin&panel=closed`, theme);
+        const sheet = page.getByTestId("interactive-page");
+        const surface = sheet.frameLocator("iframe");
+        await expect(surface.locator("#left")).toHaveText(BUDGET.left.off);
+        await sheet.getByRole("button", { name: "Mark an edit" }).click();
+        const note = sheet.getByRole("textbox", { name: /^Describe the edit: / });
+        const parts = [
+          surface.locator("#title"),
+          surface.locator("figure").filter({ hasText: "Spent" }),
+          surface.locator("li").filter({ hasText: "Club funds" }),
+        ];
+        for (let n = 0; n < 12; n++) {
+          await parts[n % 3]!.click();
+          await note.fill(`Shorter words here, ${n + 1}.`);
+          await sheet.getByRole("button", { name: "Add edit" }).click();
+        }
+        await parts[0]!.click();
+        const full = sheet.getByRole("region", { name: "Pending edits · 12" }).getByRole("status");
+        await expect(full).toBeVisible();
+        await expect(note).toHaveCount(0);
+        await page.mouse.move(0, 0);
+        await expect(sheet.locator(".page-mark-outline")).toHaveCount(0);
+        await full.scrollIntoViewIfNeeded();
+        await settle(page);
+        await expect(page).toHaveScreenshot(`page-edits-full-${theme}-${size.name}.png`);
+      });
+
       test("#3866 no revised page came back, and a revision that didn't start", async ({
         page,
       }) => {
