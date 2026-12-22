@@ -178,6 +178,7 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
       toolName: null,
     },
     ...(request.action === undefined ? {} : { action: request.action }),
+    ...(request.ownerOnly === true && { ownerOnly: true }),
     systemAgent: null,
     scope: null,
     decisionDigest: "",

@@ -115,6 +115,19 @@ export const engineMachine = (connection: {
   computer?: string | undefined;
 }): string | undefined => (connection.engine === true ? machineName(connection) : undefined);
 
+/**
+ * On a device that isn't the owner's, the computer where what only the owner may allow is allowed:
+ * the one the bots live on, as the sidebar names it. Undefined on the owner's own app.
+ */
+export const allowedOn = (connection: {
+  scopes: readonly string[];
+  computer?: string | undefined;
+}): string | undefined => {
+  if (connection.scopes.includes("owner")) return undefined;
+  const { computer } = connection;
+  return computer === undefined || computer === "this computer" ? "the bot's computer" : computer;
+};
+
 /** This Mac to its owner. A paired manager needs the engine to offer its own screen. */
 export function availableMac(connection: ConnectionState): string | undefined {
   if (connection.scopes.includes("owner")) return "this Mac";
