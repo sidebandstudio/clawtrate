@@ -32,5 +32,6 @@
   - paragraph: Paste the setup code from the computer your bots run on.
   - textbox "Setup code"
   - button "Paste"
+  - status
   - button "Where do I get one?"
   - button "Connect" [disabled]

@@ -6,6 +6,7 @@ import {
   createEngineSession,
   createStartRecovery,
   engineLink,
+  NOT_CONNECTED,
   RETRY_FIRST_MS,
   START_ELSEWHERE,
   DEVICE_SESSION_ENDED,
@@ -1380,4 +1381,249 @@ it("#3971: the chat a window has open stays open when the computer in use is add
   expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
   await expect.poll(() => [...window.openTasks()]).toEqual([key]);
   await until(runtime.client.store, read);
+});
+
+/**
+ * This Mac with the garden computer in use, its chat open in a window. `silence` makes the
+ * connection it uses now one that is gone and not yet shown so: it reads open, and what is sent on
+ * it from then on goes to `lost`, with nothing coming back; `deliver` first lets a frame through.
+ */
+async function silentlyGone() {
+  const other = await otherComputer(undefined, undefined, [
+    [{ type: "say", pieces: ["Done"] }],
+    [{ type: "say", pieces: ["Done"] }],
+    [{ type: "say", pieces: ["Done"] }],
+  ]);
+  await seedOther(other.owner);
+  const sealed = sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox());
+  /** The next write waits for `go`, once `asked`. */
+  let write: { asked(): void; go: Promise<void> } | null = null;
+  const store: ComputerStore = {
+    load: () => sealed.load(),
+    async save(kept) {
+      const waits = write;
+      write = null;
+      waits?.asked();
+      await waits?.go;
+      return sealed.save(kept);
+    },
+  };
+  const lost: Record<string, unknown>[] = [];
+  let heard = () => {};
+  let latest = { silent: false };
+  const held: { hello: boolean; go: (() => void)[] } = { hello: false, go: [] };
+  let deliver = (_frame: Record<string, unknown>) => false;
+  const { runtime } = await app(await thisMac(), store, undefined, (url) => {
+    const socket = new WebSocket(url);
+    const state = { silent: false };
+    latest = state;
+    const send = socket.send.bind(socket);
+    socket.send = ((data: string) => {
+      const frame = JSON.parse(data) as Record<string, unknown>;
+      if (state.silent) {
+        lost.push(frame);
+        if (deliver(frame)) send(data);
+        return heard();
+      }
+      // A new session's hello waits for the test; a code's goes.
+      if (held.hello && frame.t === "hello" && !("pair" in frame))
+        return void held.go.push(() => send(data));
+      send(data);
+    }) as typeof socket.send;
+    return new Proxy(socket, {
+      get: (target, key) => {
+        const value = Reflect.get(target, key, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+      set: (target, key, value) => {
+        const handler = value as ((event: unknown) => void) | null;
+        const given =
+          key === "onmessage" && handler
+            ? (event: unknown) => (state.silent ? undefined : handler(event))
+            : value;
+        return Reflect.set(target, key, given, target);
+      },
+    }) as unknown as EngineSocket;
+  });
+  const window = runtime.session({});
+  onTestFinished(() => window.dispose());
+  expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+  const key = await until(
+    runtime.client.store,
+    (state) =>
+      Object.values(state.tasksByBot)
+        .flat()
+        .find((task) => task.title === "Water the roses")?.key,
+  );
+  await window.apply({ type: "openSession", key });
+  await until(runtime.client.store, (state) => state.transcripts[key]?.status === "ready");
+  return {
+    other,
+    runtime,
+    store,
+    window,
+    key,
+    lost,
+    held,
+    holdWrite() {
+      const asked = Promise.withResolvers<void>();
+      const go = Promise.withResolvers<void>();
+      write = { asked: asked.resolve, go: go.promise };
+      return { asked: asked.promise, release: go.resolve };
+    },
+    silence(through: (frame: Record<string, unknown>) => boolean = () => false) {
+      deliver = through;
+      latest.silent = true;
+    },
+    /** Sends `text`, and says what becomes of it, once its frame went into the gone connection. */
+    async send(text: string, taskKey = key) {
+      const went = new Promise<void>((resolve) => {
+        heard = () => {
+          if (lost.some((frame) => JSON.stringify(frame).includes(text))) resolve();
+        };
+      });
+      const outcome = window
+        .apply({ type: "sendMessage", key: taskKey, text, mode: "auto", attachmentIds: [] })
+        .then(
+          () => "sent",
+          (error: Error & { unanswered?: true }) =>
+            error.unanswered === true ? "unanswered" : error.message,
+        );
+      await went;
+      return { outcome };
+    },
+    /** How many messages with `text` the other computer's engine holds in a task. */
+    async holds(text: string, taskKey = key) {
+      other.owner.follow(taskKey);
+      other.owner.reload(taskKey);
+      await until(
+        other.owner.store,
+        (state) => state.transcripts[taskKey]?.status === "ready" || undefined,
+      );
+      const { messages } = other.owner.record(taskKey)!;
+      other.owner.unfollow(taskKey);
+      return messages.filter((message) => JSON.stringify(message).includes(text)).length;
+    },
+  };
+}
+
+describe("a computer added again while its connection was already gone", () => {
+  it("#4401: a message that never reached it comes back as one that couldn't be sent, and is never sent", async () => {
+    const at = await silentlyGone();
+    at.silence();
+    const { outcome } = await at.send("Prune the hedge");
+    expect(await at.runtime.connect(await at.other.link())).toEqual({ kind: "connected" });
+    expect(await outcome).toBe(NOT_CONNECTED);
+    expect(await at.holds("Prune the hedge")).toBe(0);
+    await expect.poll(async () => (await at.other.devices()).length).toBe(1);
+  });
+
+  it("#4401: a message it did get, whose answer was lost, is never given back", async () => {
+    const at = await silentlyGone();
+    at.silence((frame) => frame.kind === "message.send");
+    const { outcome } = await at.send("Prune the hedge");
+    await expect.poll(() => at.holds("Prune the hedge")).toBe(1);
+    expect(await at.runtime.connect(await at.other.link())).toEqual({ kind: "connected" });
+    expect(await outcome).toBe("unanswered");
+    expect(await at.holds("Prune the hedge")).toBe(1);
+  });
+
+  it("#4401: of two tasks' messages, only the one it never got comes back", async () => {
+    const at = await silentlyGone();
+    const botId = at.runtime.client.state.bots[0]!.id;
+    const { key: second } = await at.window.apply({
+      type: "createTask",
+      botId,
+      text: "Order seeds",
+      label: null,
+    });
+    await at.window.apply({ type: "openSession", key: second });
+    await until(
+      at.runtime.client.store,
+      (state) => state.transcripts[second]?.status === "ready" && state.transcripts[second],
+    );
+    at.silence((frame) => JSON.stringify(frame).includes("Which seeds came?"));
+    const lost = await at.send("Prune the hedge");
+    const got = await at.send("Which seeds came?", second);
+    expect(await at.runtime.connect(await at.other.link())).toEqual({ kind: "connected" });
+    expect(await lost.outcome).toBe(NOT_CONNECTED);
+    expect(await got.outcome).toBe("unanswered");
+    expect(await at.holds("Prune the hedge")).toBe(0);
+    expect(await at.holds("Which seeds came?", second)).toBe(1);
+  });
+
+  it("#4401: nothing is said of the message until the new session is in and the old one is ended", async () => {
+    const at = await silentlyGone();
+    at.silence();
+    const { outcome } = await at.send("Prune the hedge");
+    let said = false;
+    void outcome.then(() => (said = true));
+    at.held.hello = true;
+    const adding = at.runtime.connect(await at.other.link());
+    await expect.poll(() => at.held.go.length).toBeGreaterThan(0);
+    expect(said).toBe(false);
+    at.held.hello = false;
+    for (const go of at.held.go) go();
+    expect(await adding).toEqual({ kind: "connected" });
+    expect(await outcome).toBe(NOT_CONNECTED);
+  });
+
+  it("#4401: a message still comes back when its connection is found gone while the new pairing is being written", async () => {
+    const at = await silentlyGone();
+    const id = at.runtime.client.state.botHomeId!;
+    const before = at.runtime.pairings().get(id)!;
+    at.silence();
+    const { outcome } = await at.send("Prune the hedge");
+    const write = at.holdWrite();
+    const adding = at.runtime.connect(await at.other.link());
+    await write.asked;
+    // The earlier session is over before the new one takes its place: its client gives up on it.
+    await at.other.owner.call("device.revoke", { deviceId: before });
+    await until(
+      at.runtime.client.store,
+      (state) => state.connection.error?.code === DEVICE_SESSION_ENDED,
+    );
+    write.release();
+    expect(await adding).toEqual({ kind: "connected" });
+    expect(await outcome).toBe(NOT_CONNECTED);
+    expect(await at.holds("Prune the hedge")).toBe(0);
+  });
+
+  it("#4401: its earlier pairing is ended there the next time the two connect, after a quit too", async () => {
+    const at = await silentlyGone();
+    const id = at.runtime.client.state.botHomeId!;
+    const before = at.runtime.pairings().get(id)!;
+    at.silence();
+    // The app quits with the new session kept and never let in.
+    at.held.hello = true;
+    void at.runtime.connect(await at.other.link());
+    await expect.poll(() => at.held.go.length).toBeGreaterThan(0);
+    await at.runtime.written();
+    at.runtime.client.stop();
+    expect(await at.store.load()).toMatchObject({ id, toEnd: [before] });
+    expect((await at.other.devices()).map((device) => device.id)).toContain(before);
+
+    const { runtime: next } = await app(await thisMac(), at.store);
+    await expect
+      .poll(async () => (await at.other.devices()).map((device) => device.id))
+      .toEqual([next.pairings().get(id)]);
+    await expect.poll(async () => (await at.store.load())?.toEnd).toBeUndefined();
+  });
+
+  it("#4401: removed before its new session is in: both pairings are ended there", async () => {
+    const at = await silentlyGone();
+    const id = at.runtime.client.state.botHomeId!;
+    at.silence();
+    const { outcome } = await at.send("Prune the hedge");
+    at.held.hello = true;
+    expect(await at.runtime.connect(await at.other.link())).toEqual({ kind: "connected" });
+    await expect.poll(() => at.held.go.length).toBeGreaterThan(0);
+    const removing = at.runtime.forget(id);
+    // The message can't be asked about any more: it is never said to be unsent.
+    expect(await outcome).toBe("unanswered");
+    at.held.hello = false;
+    for (const go of at.held.go) go();
+    expect(await removing).toEqual({ state: "removed" });
+    await expect.poll(async () => (await at.other.devices()).length).toBe(0);
+  });
 });

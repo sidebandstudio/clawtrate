@@ -1,23 +1,40 @@
 // An agent's program on the engine's computer, from the first-run page: its maker's installer,
 // and the program's own sign-in, started and stopped by the engine; from another computer, the
-// sign-in by code. What each did reaches the page with the next shell.
+// sign-in by code; each for a named subscription too. What each did reaches the page with the next
+// shell.
 import type { AgentInstallEnd, AgentSignInStart } from "@clawtrate/core";
+import type { EngineClient } from "../client.ts";
 import type { Handlers } from "../session.ts";
+import { ACCOUNT_GONE } from "./bots.ts";
+
+/**
+ * Whose sign-in a command is of: the agent's own, or the named subscription its account names, by
+ * the subscription's id as last folded.
+ */
+function signInOf(client: EngineClient, agent: string, profileId: string | undefined) {
+  if (profileId === undefined) return { agent };
+  const found = client.state.accounts.accounts.find((each) => each.id === profileId);
+  if (found === undefined) throw new Error(ACCOUNT_GONE);
+  return { subscription: profileId.slice(found.provider.length + 1) };
+}
 
 export const AGENT_COMMANDS = {
   async installAgent({ agent }, { client }) {
     return (await client.call("agent.install", { agent })) as AgentInstallEnd;
   },
   // Away, for a person at another computer: what the answer holds goes to the screen alone.
-  async signInAgent({ agent, away }, { client }) {
+  async signInAgent({ agent, away, profileId }, { client }) {
     const kind = away === true ? "agent.sign-in.away" : "agent.sign-in";
-    return (await client.call(kind, { agent })) as AgentSignInStart;
+    return (await client.call(kind, signInOf(client, agent, profileId))) as AgentSignInStart;
   },
-  async stopAgentSignIn({ agent, away }, { client }) {
-    await client.call(away === true ? "agent.sign-in.away.stop" : "agent.sign-in.stop", { agent });
+  async stopAgentSignIn({ agent, away, profileId }, { client }) {
+    await client.call(
+      away === true ? "agent.sign-in.away.stop" : "agent.sign-in.stop",
+      signInOf(client, agent, profileId),
+    );
   },
   // A call is never sent twice: the code goes in one frame, once.
-  async sendAgentSignInCode({ agent, code }, { client }) {
-    await client.call("agent.sign-in.code", { agent, code });
+  async sendAgentSignInCode({ agent, code, profileId }, { client }) {
+    await client.call("agent.sign-in.code", { ...signInOf(client, agent, profileId), code });
   },
 } satisfies Handlers;

@@ -5,7 +5,7 @@
 // read, and once it let this Mac go. The host is the desktop app on its engine (`?other=`, the fixture's
 // `other-computer.ts`); every address and code is made up.
 import { test, type Page } from "@playwright/test";
-import type { ClawtrateState } from "../packages/core/src/index.ts";
+import type { BotHome, ClawtrateState } from "../packages/core/src/index.ts";
 import {
   contextFor,
   expect,
@@ -149,6 +149,118 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page.getByTestId("add-machine")).toHaveCount(0);
       await expect(settings.locator('[data-machine="code"]')).toContainText("studioYour bots");
       await expect(settings.getByRole("button", { name: /^Add a computer/ })).toBeFocused();
+    });
+
+    test("#4401: added, with its bots still on their way: the sheet says so and never that it failed, offers Retry once it is offline, and closes once they are here", async ({
+      page,
+    }) => {
+      await open(page);
+      /** `studio` listed beside this Mac, as the host says it goes on. */
+      const studio = (now: Partial<BotHome>) =>
+        page.evaluate((now) => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            botHomeId: "home-here",
+            botHomes: [
+              {
+                id: "home-here",
+                name: "This Mac",
+                kind: "here",
+                current: true,
+                connected: true,
+                gatewayId: state.connection.gatewayId,
+                bots: state.bots,
+                tasksByBot: state.tasksByBot,
+              },
+              {
+                id: "home-studio",
+                name: "studio",
+                kind: "code",
+                current: false,
+                connected: false,
+                bots: [],
+                tasksByBot: {},
+                ...now,
+              },
+            ],
+          }));
+        }, now);
+      await studio({ connecting: true });
+      await pasteSheet(page);
+      await page.evaluate(() => {
+        const host = window as unknown as {
+          pressed: { type: string }[];
+          clawtrateFixture: {
+            invoke(command: { type: string }): Promise<unknown>;
+            send(command: { type: string }): unknown;
+          };
+        };
+        const { invoke, send } = host.clawtrateFixture;
+        host.pressed = [];
+        host.clawtrateFixture.invoke = (command) => {
+          if (command.type !== "otherComputerConnect") return invoke(command);
+          host.pressed.push({ type: command.type });
+          return Promise.resolve({ kind: "added", name: "studio", homeId: "home-studio" });
+        };
+        host.clawtrateFixture.send = (command) => {
+          if (command.type !== "retryBotHome") return send(command);
+          host.pressed.push(command);
+        };
+      });
+      const pressed = () =>
+        page.evaluate(() => (window as unknown as { pressed: unknown[] }).pressed);
+      const sheet = page.getByTestId("other-computer");
+      const code = sheet.getByRole("textbox", { name: "Setup code" });
+      const connect = sheet.getByRole("button", { name: "Connect", exact: true });
+      const retry = sheet.getByRole("button", { name: "Retry studio" });
+      await code.fill(LINK);
+      await connect.click();
+      await expect(sheet.getByRole("status")).toHaveText(
+        "studio was added. Its bots are still loading.",
+      );
+      await expect(sheet.getByRole("alert")).toHaveCount(0);
+      await expect(retry).toHaveCount(0);
+      // Its code is used up: Connect waits for another.
+      await expect(connect).toHaveAttribute("aria-disabled", "true");
+      await code.press("Enter");
+      expect(await pressed()).toEqual([{ type: "otherComputerConnect" }]);
+      await picture(page, `other-computer-added-dark-${size.name}.png`);
+
+      await studio({});
+      await expect(sheet.getByRole("status")).toHaveText("studio was added, but it's offline now.");
+      await expect(sheet.getByRole("alert")).toHaveCount(0);
+      await picture(page, `other-computer-added-offline-dark-${size.name}.png`);
+      await retry.click();
+      expect(await pressed()).toEqual([
+        { type: "otherComputerConnect" },
+        { type: "retryBotHome", homeId: "home-studio" },
+      ]);
+
+      // That computer ended the session: the way on is a new code, pasted here.
+      await studio({ ended: true });
+      await expect(sheet.getByRole("status")).toHaveText(
+        "studio was added, but it's no longer connected. To use it again, paste a new setup code.",
+      );
+      await expect(retry).toHaveCount(0);
+      await picture(page, `other-computer-added-ended-dark-${size.name}.png`);
+      await sheet.getByRole("button", { name: "Paste a setup code" }).click();
+      await expect(code).toHaveValue("");
+      await expect(code).toBeFocused();
+      await expect(sheet.getByRole("status")).toBeEmpty();
+
+      // Its bots are here: the sheet closes, and Add a computer under it, as after any code.
+      await studio({ connecting: true });
+      await code.fill(LINK);
+      await connect.click();
+      await expect(sheet.getByRole("status")).toHaveText(
+        "studio was added. Its bots are still loading.",
+      );
+      await studio({ connected: true });
+      await expect(sheet).toHaveCount(0);
+      await expect(page.getByTestId("add-machine")).toHaveCount(0);
     });
 
     test("4: its page, connected, with a phone's code there", async ({ page }) => {

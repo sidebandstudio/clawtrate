@@ -565,6 +565,73 @@ describe("Settings › Providers", () => {
     expect(signIns(providersOf(otherOnly))).toEqual([null, null, null, null]);
   });
 
+  it("#4119: a named one signed out has Sign in on its row, and its page opens on its sign-in, until it is signed in", () => {
+    const owner = { ...connection, scopes: ["read", "operate", "manage", "owner"] };
+    /**
+     * Codex's "Side" as its own look found it, Codex's own signed in, and both agents' sign-ins
+     * startable unless said.
+     */
+    const side = (change: Partial<GatewayAccount>, canSignIn = true) => {
+      const state = folded();
+      const accounts = state.accounts.accounts.map((each) =>
+        each.id === "codex:side"
+          ? { ...each, ...change }
+          : each.id === "codex:codex"
+            ? { ...each, status: "ok" as const }
+            : each,
+      );
+      const rows = agentRows([
+        ["claude", "ready"],
+        ["codex", "ready"],
+      ]).map((each) => (each.agent === "codex" ? { ...each, canSignIn } : each));
+      return { ...state, accounts: { ...state.accounts, accounts }, engineAgents: rows };
+    };
+    const pageOf = (state: ClawtrateState, on: ConnectionState = owner) =>
+      draw(
+        state,
+        createElement(Settings, {
+          connection: on,
+          info,
+          accounts: state.accounts,
+          bots: BOTS,
+          waitingMessages: "",
+          initialSection: "accounts",
+          initialAccount: "codex:side",
+          updateReading: {} as never,
+          onClose: () => {},
+        }),
+      );
+    const card = 'data-testid="subscription-sign-in"';
+    const out = side({ ownSignIn: "not-signed-in" });
+    // Its row's Sign in opens its page, where the card is, first and alone.
+    expect(signIns(providersOf(out, owner))).toEqual([null, null, null, "filled"]);
+    const html = pageOf(out);
+    expect(html).toMatch(
+      /data-testid="subscription"[^>]*>\s*<div[^>]*data-testid="subscription-sign-in"/,
+    );
+    expect(html).toContain("Sign in with the account for Side.");
+    expect(html).toContain("Codex opens its sign-in page in your browser.");
+    // On another computer, by code, as first run signs in there.
+    expect(pageOf(out, { ...owner, scopes: ["read", "operate", "manage"] })).toContain(
+      "Sign in with a code on OpenAI's page.",
+    );
+    // Not checked yet: on its page, not on its row.
+    const unchecked = side({ ownSignIn: "unchecked" });
+    expect(signIns(providersOf(unchecked, owner))).toEqual([null, null, null, null]);
+    expect(pageOf(unchecked)).toContain(card);
+    // Signed in, its folder moved, its agent's sign-in the engine can't start, or a connection
+    // that may not: no card and no Sign in.
+    for (const [state, on] of [
+      [side({ ownSignIn: "ready" }), owner],
+      [side({ ownSignIn: "not-signed-in", homeChanged: true }), owner],
+      [side({ ownSignIn: "not-signed-in" }, false), owner],
+      [out, { ...owner, canManage: false }],
+    ] as const) {
+      expect(pageOf(state, on)).not.toContain(card);
+      expect(signIns(providersOf(state, on))).toEqual([null, null, null, null]);
+    }
+  });
+
   it("draws nothing the engine doesn't give yet", () => {
     const html = settings();
     for (const missing of [
@@ -766,7 +833,7 @@ describe("a subscription whose folder moved or changed", () => {
   });
 
   const line =
-    "Work's folder has moved or changed, so this didn't run. Confirm it under Providers.";
+    "Work's folder has moved or changed, so this didn't run. Confirm it under Subscriptions.";
   /** Juniper's chat with one run that failed as `error` says. */
   const failedCard = (state: ClawtrateState, error: Run["error"]) => {
     const run = {

@@ -1,0 +1,20 @@
+- status
+- region "Your ChatGPT plan · Side project":
+  - button "Back to Subscriptions"
+  - heading "Your ChatGPT plan · Side project" [level=3]
+  - paragraph: Sign in with the account for Side project.
+  - list:
+    - listitem:
+      - paragraph: Codex is signing you in
+      - paragraph: Finish there. This page shows Signed in when you're done.
+      - status: Waiting for Codex
+      - button "Cancel"
+  - button "Name Side project"
+  - term: New bots start here
+  - definition:
+    - switch "New bots start here"
+  - term: Bots on it
+  - definition: None yet
+  - button "Remove…"
+  - status
+- status

@@ -39,6 +39,7 @@
   - button "Close"
   - paragraph: Paste the setup code from the computer your bots run on.
   - textbox "Setup code": clawtrate://pair?host=studio.example.net&code=PICTURESONLYABCDEFGH
+  - status
   - alert:
     - paragraph: This code couldn't be used. It may have been used already. Make a new one on that computer.
   - button "Where do I get one?"

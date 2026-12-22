@@ -455,6 +455,42 @@ describe("the app started again on a machine it was using", () => {
     expect(again.client.state.botHomes).toBeUndefined();
   });
 
+  it("#4401: a computer added again whose bots aren't read in time is said to be added, still loading, and then connected with nothing pressed", async () => {
+    const local = await thisMac();
+    const kept = profile();
+    const other = await computerWith("Alder");
+    const first = await host(local, kept, nowhere);
+    await first.connect(await other.link());
+    await until(first.client.store, (state) => state.bots.length > 0);
+    const homeId = first.client.state.botHomeId!;
+    await first.use("this");
+    await first.close();
+
+    const bots = Promise.withResolvers<void>();
+    const again = await host(
+      local,
+      kept,
+      nowhere,
+      staggered({ bots: bots.promise }),
+      undefined,
+      undefined,
+      undefined,
+      0,
+    );
+    const home = () => again.client.state.botHomes?.find((each) => each.id === homeId);
+    await until(again.client.store, () => home()?.bots.length);
+    expect(await again.connect(await other.link())).toEqual({
+      kind: "added",
+      name: "alder",
+      homeId,
+    });
+    await until(again.client.store, () => home()?.connecting);
+    expect(home()).toMatchObject({ connected: false, connecting: true });
+    bots.resolve();
+    await until(again.client.store, () => home()?.connected);
+    expect(home()).not.toHaveProperty("connecting");
+  });
+
   describe("setting up a computer that's already listed, still shown as it was last read", () => {
     const runEnded = (runtime: Host) =>
       until(runtime.client.store, (state) => {

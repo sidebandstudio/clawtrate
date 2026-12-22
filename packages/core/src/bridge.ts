@@ -831,12 +831,13 @@ export type BridgeCommand =
   | { type: "dismissEngineUpdate" }
   /**
    * `away`: for a person at another computer, the sign-in that opens nothing there: its address,
-   * and the device way's code, come in the answer alone, for the screen that asked.
+   * and the device way's code, come in the answer alone, for the screen that asked. `profileId`:
+   * the named subscription of `agent` to sign in, as its account; absent, the agent's own.
    */
-  | { type: "signInAgent"; agent: EngineAgentKind; away?: true }
-  | { type: "stopAgentSignIn"; agent: EngineAgentKind; away?: true }
+  | { type: "signInAgent"; agent: EngineAgentKind; away?: true; profileId?: string }
+  | { type: "stopAgentSignIn"; agent: EngineAgentKind; away?: true; profileId?: string }
   /** The code an away sign-in's page showed, for that sign-in alone: kept nowhere. */
-  | { type: "sendAgentSignInCode"; agent: EngineAgentKind; code: string }
+  | { type: "sendAgentSignInCode"; agent: EngineAgentKind; code: string; profileId?: string }
   /**
    * On the engine, one question asked of a subscription's own agent outside any bot or task, on
    * the model named, with the shape its answer must have when one is given; no task is made and
@@ -3486,11 +3487,16 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "sendAgentSignInCode": {
       if (command.agent !== "claude" && command.agent !== "codex") throw new Error("invalid agent");
       const { agent } = command;
+      if (command.type === "installAgent") return { type: command.type, agent };
+      // A named subscription of that agent only.
+      const account = command.profileId === undefined ? undefined : profileId(command.profileId);
+      if (account !== undefined && !account.startsWith(`${agent}:`))
+        throw new Error("invalid account");
+      const named = account === undefined ? {} : { profileId: account };
       if (command.type === "sendAgentSignInCode")
-        return { type: command.type, agent, code: secretText(command.code) };
-      if (command.type === "installAgent" || command.away !== true)
-        return { type: command.type, agent };
-      return { type: command.type, agent, away: true };
+        return { type: command.type, agent, code: secretText(command.code), ...named };
+      if (command.away !== true) return { type: command.type, agent, ...named };
+      return { type: command.type, agent, away: true, ...named };
     }
     case "checkEngineUpdate":
     case "dismissEngineUpdate":

@@ -31,6 +31,7 @@
   - button "Close"
   - paragraph: Paste the setup code from the computer your bots run on.
   - textbox "Setup code": made-up-code
+  - status
   - alert:
     - paragraph: A computer is being set up in another window.
   - button "Where do I get one?"

@@ -718,6 +718,74 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("added"));
       });
 
+      test("#4401: one added over SSH whose bots are still on their way says so and never that it failed, offers Retry once it is offline, and closes once they are here", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, ["homelab"]);
+        const list = settings.getByTestId("machines");
+        await list.getByRole("button", { name: /^Add a computer/ }).click();
+        const sheet = page.getByTestId("add-machine");
+        await sheet.getByRole("textbox").fill("mac-mini");
+        await sheet.getByRole("button", { name: "Add", exact: true }).click();
+        const run = page.getByTestId("machine-run");
+        await expect(run.getByText("Installing Clawtrate on mac-mini…")).toBeVisible();
+        /** The run is done, not switched to; `mac-mini`'s home is as the host says it goes on. */
+        const macMini = (now: Partial<BotHome>) =>
+          page.evaluate((now) => {
+            const fixture = (window as unknown as Fixture).clawtrateFixture;
+            fixture.setState((state) => ({
+              ...state,
+              botHomes: [
+                ...state.botHomes!.filter((home) => home.id !== "home-mac-mini"),
+                {
+                  id: "home-mac-mini",
+                  name: "mac-mini",
+                  ownName: "mac-mini",
+                  kind: "ssh",
+                  current: false,
+                  connected: false,
+                  bots: [],
+                  tasksByBot: {},
+                  ...now,
+                },
+              ],
+              connection: {
+                ...state.connection,
+                machine: {
+                  ...state.connection.machine!,
+                  run: {
+                    name: "mac-mini",
+                    step: "connect",
+                    status: "done",
+                    results: {},
+                    opened: false,
+                  },
+                },
+              },
+            }));
+          }, now);
+        const note = run.getByTestId("added-note");
+        await macMini({ connecting: true });
+        await expect(note).toHaveText("mac-mini was added. Its bots are still loading.");
+        await expect(run.getByRole("alert")).toHaveCount(0);
+        await picture(page, name("ssh-added-loading"));
+
+        await macMini({});
+        await expect(note.getByRole("status")).toHaveText(
+          "mac-mini was added, but it's offline now.",
+        );
+        await picture(page, name("ssh-added-offline"));
+        await note.getByRole("button", { name: "Retry mac-mini" }).click();
+        expect(await calls(page)).toEqual([
+          { type: "machineAdd", name: "mac-mini", by: expect.any(String) },
+          { type: "retryBotHome", homeId: "home-mac-mini" },
+        ]);
+
+        await macMini({ connected: true });
+        await expect(run).toHaveCount(0);
+        await expect(list).toBeVisible();
+      });
+
       test("#4082: This Mac's line has no full stop where its state follows it, and keeps it where the state is at the row's end", async ({
         page,
       }) => {

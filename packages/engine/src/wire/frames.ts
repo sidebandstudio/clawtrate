@@ -1885,6 +1885,8 @@ export interface SubscriptionSignIn {
   signedOutBecause?: "unreachable";
   signingIn: boolean;
   lastSignIn: SignInEnd | null;
+  /** With `lastSignIn`, that sign-in's own mark, as its start gave it (#4119). */
+  lastSignInId?: string | null;
 }
 
 /**

@@ -37,12 +37,13 @@ export const DEFAULT_SUBSCRIPTION_NAME = "Default";
 /**
  * Why nothing started on a subscription whose home is no longer the folder it was, and what to do,
  * naming it as kept, made one line as names in a line are: for a turn, that it did not run; for a
- * look or a sign-in, the refusal. Shown to the person only, never given to an agent.
+ * look or a sign-in, the refusal. Never given to an agent's program, but sign_in_agent tells its
+ * bot a refused sign-in in these words.
  */
 export function homeChangedLine(name: string, turn = false): string {
   const named = cleanText(name, SUBSCRIPTION_NAME_MAX_CHARS);
   const what = turn ? ", so this didn't run" : "";
-  return `${named}'s folder has moved or changed${what}. Confirm it under Providers.`;
+  return `${named}'s folder has moved or changed${what}. Confirm it under Subscriptions.`;
 }
 
 /**

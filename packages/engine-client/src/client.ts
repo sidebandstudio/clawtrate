@@ -184,6 +184,21 @@ export interface EngineClient extends HostClient {
    * not connected, and the composer gives it back.
    */
   sendingNew(kind: string, payload: Payload): Promise<Committed>;
+  /**
+   * Another session takes this one's place with the same engine. From now on a send (`sending`)
+   * that went and whose answer never came ends by what `took` finds for its task and command:
+   * `true`, the engine holds it, so it is in the chat; `false`, the engine never took it and never
+   * will, so it says it was not connected and the composer gives it back; `null`, it can't be
+   * known, so it stays `unanswered`.
+   */
+  replacedBy(took: Took): void;
+  /**
+   * Whether a task holds the message the command `id` sent, read from the engine again once this
+   * client is connected. `after`: the newest message it held before that send. Null when what the
+   * engine sends can't say: it names no commands, or its newest messages don't reach back to
+   * `after`; or when this client stops first.
+   */
+  holds(taskId: string, id: string, after?: string): Promise<boolean | null>;
   /** A message of the task still on its way, by its row's id, as it shows. */
   going(taskId: string, rowId: string): Shown | undefined;
   read(kind: string, payload: Payload): Promise<unknown>;
@@ -263,6 +278,9 @@ export interface EngineClient extends HostClient {
 const KINDS_CALL_ID = "kinds-read";
 /** The id of each `task.unseen` call; its answer is not waited for. */
 const UNSEEN_CALL_ID = "task-unseen";
+
+/** What became of a send whose answer never came (`EngineClient.replacedBy`). */
+export type Took = (taskId: string, id: string, after?: string) => Promise<boolean | null>;
 
 const markUnanswered = (error: unknown) => Object.assign(error as Error, { unanswered: true });
 
@@ -354,6 +372,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     sendings.clear();
     sendingsNew.clear();
   };
+  /** Set once another session took this one's place (`replacedBy`). */
+  let took: Took | null = null;
+  /** Settles once this client stops: nothing more is read (`holds`). */
+  let ended = () => {};
+  const stopped = new Promise<null>((resolve) => (ended = () => resolve(null)));
+  /** Whether each snapshot so far said which command sent a message (`holds`). */
+  let namesCommands = true;
 
   /** Requests still waiting for their answer, and what waits for none of them (`idle`). */
   let waiting = 0;
@@ -653,6 +678,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       }
       case "task.snapshot": {
         const caughtUp = answered(frame.taskId);
+        // An engine before that field sends none; one that has it says null for a bot's message.
+        if (frame.messages.some((message) => message.commandId === undefined))
+          namesCommands = false;
         if (follows.has(frame.taskId))
           setRecord(frame.taskId, fromSnapshot(frame, records.get(frame.taskId)), caughtUp);
         return;
@@ -997,6 +1025,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       close();
       verified = false;
       address = null;
+      ended();
     },
     command(kind, payload, outgoing) {
       if (kind === "message.send" && Array.isArray(payload.quotes)) {
@@ -1027,6 +1056,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       // Where the engine will put it, by what the record holds now: into the running turn, after
       // the turns waiting, or a turn of its own.
       const turns = records.get(taskId)?.turns ?? [];
+      const after = records.get(taskId)?.messages.at(-1)?.id;
       const running = runningTurn(records.get(taskId));
       const steer = running?.steers ? running.turn : undefined;
       const busy = turns.some((turn) => turn.status === "running" || turn.status === "queued");
@@ -1053,12 +1083,19 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const going: Going = { taskId, shown, row, went, messageId: null, arrived: false };
       sendings.set(id, going);
       show(taskId);
-      return send({ id }).catch((error: unknown) => {
+      return send({ id }).catch(async (error: unknown) => {
+        const lost = went.sends > 0 && error instanceof OutcomeUnknownError;
+        const found =
+          lost && took !== null && !going.arrived ? await took(taskId, id, after) : null;
+        if (found === true) {
+          going.arrived = true;
+          sendings.delete(id);
+        }
         // The engine's own message is in the chat: nothing is given back.
         if (going.arrived) throw Object.assign(markUnanswered(error), { arrived: true });
         const kept = sendings.get(id) === going;
         // It went, and its answer was lost: it stays, and the engine's own message replaces it.
-        if (kept && went.sends > 0 && error instanceof OutcomeUnknownError) {
+        if (kept && lost && found === null) {
           going.row = { ...row, unanswered: true };
           show(taskId);
           throw markUnanswered(error);
@@ -1067,8 +1104,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           sendings.delete(id);
           show(taskId);
         }
-        // It never went, or its engine was forgotten, left or changed with it: the composer gives
-        // it back, and the person sends it again or not.
+        // It never went or never came, or its engine was forgotten, left or changed with it: the
+        // composer gives it back, and the person sends it again or not.
         throw error instanceof OutcomeUnknownError ? new Error(NOT_CONNECTED) : error;
       });
     },
@@ -1092,6 +1129,32 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           },
         ),
       );
+    },
+    replacedBy(by) {
+      took = by;
+    },
+    async holds(taskId, id, after) {
+      const open = follows.has(taskId);
+      client.follow(taskId, true);
+      // One already open may have been read before: it is read again.
+      if (open) client.reload(taskId);
+      let stop = () => {};
+      const read = new Promise<TaskRecord>((resolve) => {
+        const check = () => {
+          const held = records.get(taskId);
+          if (held !== undefined) resolve(held);
+        };
+        stop = store.subscribe(check);
+        check();
+      });
+      const record = await Promise.race([read, stopped]);
+      stop();
+      client.unfollow(taskId, true);
+      if (record === null) return null;
+      const { messages, earlier } = record;
+      if (messages.some((message) => message.commandId === id)) return true;
+      const whole = !earlier || messages.some((message) => message.id === after);
+      return namesCommands && whole ? false : null;
     },
     going(taskId, rowId) {
       const going = sendings.get(rowId);

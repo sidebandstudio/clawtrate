@@ -1340,8 +1340,11 @@ export type AgentSignInStart =
   | { result: "started" | "already"; id?: string }
   | { result: "started"; id?: string; way: "paste"; url: string; expiresAt: number }
   | { result: "started"; id?: string; way: "device"; url: string; code: string; expiresAt: number }
-  /** `line`: the engine's sentence for why, where it gives one, shown as it is. */
-  | { result: "failed"; reason: string; line?: string };
+  /**
+   * `line`: the engine's sentence for why, where it gives one, shown as it is. `subscription`,
+   * with `signing-in`: the id of the subscription whose sign-in is under way, for the app to name.
+   */
+  | { result: "failed"; reason: string; line?: string; subscription?: string };
 
 /**
  * A routine's kind of schedule, as its line names a change of it: `once`, `every` so many minutes,
@@ -1698,7 +1701,11 @@ export type BotHome = {
   ended?: true;
   /** That session ended because another engine answers there now: the app saw that engine's id. */
   replaced?: true;
-  /** A setup code just made its session, and the host still tries that session's first connection. */
+  /**
+   * Not `connected` yet, and nothing for the person to do: a setup code just made its session, and
+   * the host still tries that session's first connection; or its engine is connected, and its bots,
+   * shown as they were last read, are still being read.
+   */
   connecting?: true;
   gatewayId?: string | null;
   bots: Bot[];
