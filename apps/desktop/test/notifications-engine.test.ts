@@ -31,13 +31,22 @@ function gate() {
   };
 }
 
-/** An engine in this process, its bots' `codex` playing `turns`, one script a turn. */
-async function engineAt(home: string, turns: (readonly ScriptStep[])[], clock = gate().clock) {
-  const agent = new ScriptedAgent({ turns, clock });
+/**
+ * An engine in this process, its bots' `codex` playing `turns`, one script a turn of each task, and
+ * its `claude`, when given, playing `claude`.
+ */
+async function engineAt(
+  home: string,
+  turns: (readonly ScriptStep[])[],
+  clock = gate().clock,
+  claude?: (readonly ScriptStep[])[],
+) {
+  const agents = new Map([["codex", new ScriptedAgent({ turns, clock })]]);
+  if (claude) agents.set("claude", new ScriptedAgent({ turns: claude, clock }));
   const engine = await startEngine({
     home,
     ownerSecret: SECRET,
-    agents: new Map([["codex", agent]]),
+    agents,
     env: {},
   });
   onTestFinished(() => engine.close());
@@ -131,7 +140,7 @@ async function notificationsOn(
     chosen() {},
   });
   await notifications.ready;
-  onTestFinished(() => notifications.stop());
+  onTestFinished(() => void notifications.stop());
   followEngine(notifications, runtime.client);
   return {
     notifications,
@@ -310,28 +319,44 @@ describe("system notifications on the engine", () => {
   it("#3938: on this Mac's own engine a question still waits after the app quits and opens again, and an approval doesn't", async () => {
     const home = join(tempDir("notify-engine-"), "home");
     const center = notificationCenter();
-    const engine = await engineAt(home, [
+    const engine = await engineAt(
+      home,
       [
-        {
-          type: "ask",
-          id: "q",
-          kind: "question",
-          prompt: "Which notes?",
-          options: [{ id: "all", label: "All of them" }],
-        },
+        [
+          {
+            type: "ask",
+            id: "q",
+            kind: "question",
+            prompt: "Which notes?",
+            options: [{ id: "all", label: "All of them" }],
+          },
+        ],
       ],
-      [{ type: "ask", id: "a", kind: "approval", prompt: "Delete them?" }],
-    ]);
+      undefined,
+      [[{ type: "ask", id: "a", kind: "approval", prompt: "Delete them?" }]],
+    );
     const runtime = await runtimeOn(engine);
     const app = await notificationsOn(runtime, {
       system: electronNotifier(center.launch(), center.asked),
       ownEngine: engine.engineId,
     });
-    const { session, botId, key } = await startTask(runtime);
+    const { session, key } = await startTask(runtime);
     const asked = await until(runtime, (state) => rowOf(state, key)?.asking);
+    // Another bot's, on the other agent: each task plays its agent's scripts from the first.
+    const { botId: other } = await session.apply({
+      type: "createBot",
+      name: "Tansy",
+      avatar: null,
+      account: null,
+      provider: "claude",
+      model: "",
+      effort: null,
+      job: "Files the notes.",
+      stamp: stamp(runtime),
+    });
     const { key: filing } = await session.apply({
       type: "createTask",
-      botId,
+      botId: other,
       text: "File",
       label: "Filing",
     });
@@ -347,7 +372,7 @@ describe("system notifications on the engine", () => {
 
     // It opens again. The engine stopped both runs: the question is still open, by the same id, and
     // the approval is closed.
-    const again = await engineAt(home, [[{ type: "say", pieces: ["Tidied."] }]]);
+    const again = await engineAt(home, [[{ type: "say", pieces: ["Tidied."] }]], undefined, []);
     const reopened = await runtimeOn(again);
     await notificationsOn(reopened, {
       system: electronNotifier(center.launch(), center.asked),

@@ -34,7 +34,6 @@ import {
   type TaskNotice,
   type TaskNotifyChoice,
 } from "@clawtrate/core";
-import type { AddedOnce } from "./login-item.ts";
 
 /**
  * One system notification: shown at once; the events say what became of it. Null when the
@@ -93,6 +92,18 @@ const notificationIdOf = (notice: RequestNotice): string | undefined =>
     ? undefined
     : REQUEST_ID + JSON.stringify([...partsOf(notice), notice.card, randomUUID()]);
 
+/** What a notification's id is made of, in the order `notificationIdOf` puts it. */
+type IdParts = [
+  homeId: string,
+  gatewayId: string,
+  botId: string,
+  taskKey: string,
+  sessionId: string,
+  requestId: string,
+  card: string,
+  own: string,
+];
+
 /** The request a notification's id names (`notificationIdOf`); null for any other notification. */
 function requestIn(id: string): RequestNotice | null {
   if (!id.startsWith(REQUEST_ID)) return null;
@@ -104,7 +115,7 @@ function requestIn(id: string): RequestNotice | null {
   }
   if (!Array.isArray(parts) || parts.length !== 8) return null;
   if (!parts.every((part) => typeof part === "string")) return null;
-  const [homeId, gatewayId, botId, taskKey, sessionId, requestId, card] = parts;
+  const [homeId, gatewayId, botId, taskKey, sessionId, requestId, card] = parts as IdParts;
   if (card !== "question" && card !== "approval") return null;
   return { homeId, gatewayId, botId, taskKey, sessionId, requestId, card };
 }
@@ -151,7 +162,7 @@ export function systemNotifierFor(launch: string, system: () => SystemNotifier):
  */
 export function electronNotifier(
   Notification: typeof ElectronNotification,
-  asked: Pick<AddedOnce, "added" | "mark">,
+  asked: { added(): boolean; mark(): boolean },
 ): SystemNotifier {
   let marked = false;
   return {
@@ -441,7 +452,7 @@ export function startNotifications(options: {
     }
   };
   // Whether a notice counts toward the bound: all but a question's or an approval's on macOS.
-  const bounded = (notice: HomeNotice) => !mac || requestIdOf(notice) === undefined;
+  const bounded = (notice: RequestOf) => !mac || requestIdOf(notice) === undefined;
   // A new one fits once one kept is up: that one is closed for it.
   const room = (notice: HomeNotice) => {
     if (!bounded(notice)) return true;
