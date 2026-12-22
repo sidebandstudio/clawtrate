@@ -329,6 +329,16 @@ function answerAsMessage(
       ...event,
       payload: { ...event.payload, forwardedAnswer: body, ordinal },
     }));
+    // An archived task runs nothing: the answer is set aside at once, as its archive sets aside
+    // one about to run.
+    if (state.task(request.taskId)?.archivedAt !== null) {
+      const turn = {
+        id: String(queued.events[0]?.payload.turnId),
+        taskId: request.taskId,
+        messageId: inTurn.id,
+      };
+      return { events: [...events, setAside(turn)], effects: [] };
+    }
     return {
       events: [...cancelRetriesForMessage(state, request.taskId), ...events],
       effects: queued.effects,
@@ -964,6 +974,16 @@ function saidIn(state: StateView, task: Task, given: unknown): MessageCall | und
   if (call.ended !== null) return CALL_OVER;
   return { id: call.id };
 }
+
+/**
+ * An answer's turn not begun, ended by an archive: the turn goes, and the answer stays in the chat
+ * with its question answered, given to no turn yet. The task's next turn gives it (`lateReplies`).
+ */
+export const setAside = (turn: Pick<Turn, "id" | "taskId" | "messageId">): NewEvent => ({
+  kind: "turn.cancelled",
+  taskId: turn.taskId,
+  payload: { turnId: turn.id, messageId: turn.messageId, answerKept: true },
+});
 
 /** A message's turn, message, files and links removed in one write, as a cancel removes them. */
 const removed = (turn: Turn): NewEvent => ({
@@ -1815,13 +1835,11 @@ const RUNNER: Record<string, Decider> = {
     const request = requestOf(state, command);
     const answer = request?.answer as Answer | null | undefined;
     if (request?.status !== "answered" || answer == null) return NOTHING;
-    // The answer stays as it was taken; a bot that can't run now, or an archived task, is given no
-    // turn for it, and nothing is sent again.
+    // The answer stays as it was taken; a bot that can't run now is given no turn for it, and
+    // nothing is sent again. An archived task's is set aside for its next turn (`answerAsMessage`).
     if (
       request.kind === "question" &&
-      (state.task(request.taskId)?.archivedAt !== null ||
-        whyTaskNotRunnable(state, request) !== undefined ||
-        leftItsMachine(state, request.turnId))
+      (whyTaskNotRunnable(state, request) !== undefined || leftItsMachine(state, request.turnId))
     ) {
       return NOTHING;
     }

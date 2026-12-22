@@ -363,21 +363,25 @@ describe("archiving and deleting", () => {
         status: "open",
       });
       run(record, "request.answer", { turnId, requestId: "q1", answer: { text: "The blue one" } });
-      // Archived with Stop before the agent took the answer: the turn ends, and the answer has
-      // nowhere to go.
+      // Archived with Stop before the agent took the answer: the turn ends, and the answer is set
+      // aside for the task's next turn (#4331).
       run(record, "task.archive", { taskId, stop: true });
       run(record, "turn.end", { turnId, status: "stopped" });
       if (restarts) {
         record.close();
-        record = testRecord(path);
+        // Ids of its own: the forward writes events after the restart.
+        record = testRecord(path, { newId: () => `reopened-${++commands}` });
       }
-      expect(run(record, "request.forward", { turnId, requestId: "q1" }).events).toEqual([]);
+      run(record, "request.forward", { turnId, requestId: "q1" });
       run(record, "task.restore", { taskId });
       const shown = record.snapshot(taskId);
       expect(shown.turns.map((turn) => turn.status)).toEqual(["stopped"]);
-      // The answer stays where it was given, on its question and in the chat, once.
+      // The answer stays on its question and in the chat, once.
       expect(shown.requests).toMatchObject([{ id: "q1", status: "answered" }]);
-      expect(shown.messages.map((message) => message.text)).toEqual(["Hi", "The blue one"]);
+      expect(shown.messages.map((message) => message.text)).toEqual([
+        "Hi",
+        'Answer to "Which one?": The blue one',
+      ]);
     },
   );
 
@@ -584,6 +588,133 @@ describe("archiving and deleting", () => {
     peer.send({ t: "ping" });
     expect(await peer.next()).toEqual({ t: "pong" });
   });
+});
+
+describe("an answer given just before archiving with Stop (#4331)", () => {
+  const ANSWER = "The blue one";
+  const QUESTION = [{ type: "ask", id: "q1", kind: "question", prompt: "Which one?" }] as const;
+  const DONE = [{ type: "say", pieces: ["Done"] }] as const;
+
+  /** A record at `path` with a turn runner on `agent` and its worker, as an engine starts them. */
+  function engine(path: string, agent: AgentAdapter) {
+    const record = testRecord(path, { newId: () => `id-${++commands}` });
+    const clock = manualClock();
+    clock.advance(10_000);
+    const runner = createTurnRunner({
+      record,
+      agents: new Map([["scripted", agent]]),
+      resolveBot: async () => ({ folder: "/bots/ada", agent: "scripted", instructions: "" }),
+      live: new Live(),
+      clock,
+    });
+    onTestFinished(() => runner.close());
+    const worker = record.startWorker({ handlers: runner.handlers, now: clock.now });
+    return { record, worker };
+  }
+
+  /** The task's first message sent, and the turn that asked, once it asks. */
+  async function asking(record: EngineRecord, taskId: string): Promise<string> {
+    const asked = new Promise<string>((resolve) => {
+      const stop = record.subscribe((event: StoredEvent) => {
+        if (event.kind !== "request.changed" || event.taskId !== taskId) return;
+        stop();
+        resolve(String(event.payload.turnId));
+      });
+    });
+    say(record, taskId, "Do it");
+    return asked;
+  }
+
+  /**
+   * After the archive, the engine restarting first when `restarts`: the answer stays in the chat
+   * with its question, which isn't open, and after a restore the next message's turn alone gives it.
+   */
+  async function keptAndGivenOnce(
+    at: { path: string; taskId: string; turnId: string },
+    running: ReturnType<typeof engine>,
+    before: ScriptedAgent,
+    restarts: boolean,
+  ) {
+    const { path, taskId, turnId } = at;
+    let e = running;
+    let after = before;
+    if (restarts) {
+      e.record.close();
+      after = new ScriptedAgent({ turns: [DONE, DONE] });
+      e = engine(path, after);
+    }
+    await e.worker.drain();
+    const kept = () => {
+      const shown = e.record.snapshot(taskId);
+      expect(shown.requests).toMatchObject([
+        { id: "q1", status: "answered", answer: { text: ANSWER } },
+      ]);
+      expect(shown.messages.filter((message) => message.answers !== undefined)).toMatchObject([
+        { role: "person", answers: { turnId, requestId: "q1" } },
+      ]);
+    };
+    kept();
+    run(e.record, "task.restore", { taskId });
+    say(e.record, taskId, "Next");
+    await e.worker.drain();
+    say(e.record, taskId, "Again");
+    await e.worker.drain();
+    kept();
+    const given = [...new Set([before, after])]
+      .flatMap((agent) => agent.started)
+      .filter((input) =>
+        [input.text, input.context, input.history].some((part) => part?.includes(ANSWER)),
+      );
+    expect(given.map((input) => input.text)).toEqual(["Next"]);
+    expect(given[0]?.context).toContain('Answer to "Which one?": The blue one');
+  }
+
+  it.each([
+    ["", false],
+    [", the engine restarting in between", true],
+  ])(
+    "#4331: an answer about to start a run of its own stays, and the next message after a restore gives it once%s",
+    async (_, restarts) => {
+      const path = recordPath();
+      const agent = new ScriptedAgent({ turns: [QUESTION, DONE, DONE] });
+      const e = engine(path, agent);
+      const taskId = newTask(e.record);
+      const turnId = await asking(e.record, taskId);
+      // The bot stopped waiting: the answer starts a run of its own, which the archive stops.
+      run(e.record, "turn.stop", { turnId });
+      await e.worker.drain();
+      run(e.record, "request.answer", { turnId, requestId: "q1", answer: { text: ANSWER } });
+      run(e.record, "task.archive", { taskId, stop: true });
+      await keptAndGivenOnce({ path, taskId, turnId }, e, agent, restarts);
+    },
+  );
+
+  it.each([
+    ["", false],
+    [", the engine restarting in between", true],
+  ])(
+    "#4331: an answer the stopped run never took stays, and the next message after a restore gives it once%s",
+    async (_, restarts) => {
+      const path = recordPath();
+      const agent = new ScriptedAgent({ turns: [QUESTION, DONE, DONE] });
+      // The program stopped waiting before the answer reached it.
+      const deaf: AgentAdapter = {
+        kind: agent.kind,
+        capabilities: () => agent.capabilities(),
+        async openSession(input) {
+          const session = await agent.openSession(input);
+          vi.spyOn(session, "respond").mockRejectedValue(new Error("Not waiting."));
+          return session;
+        },
+      };
+      const e = engine(path, deaf);
+      const taskId = newTask(e.record);
+      const turnId = await asking(e.record, taskId);
+      run(e.record, "request.answer", { turnId, requestId: "q1", answer: { text: ANSWER } });
+      run(e.record, "task.archive", { taskId, stop: true });
+      await keptAndGivenOnce({ path, taskId, turnId }, e, agent, restarts);
+    },
+  );
 });
 
 describe("a long task", () => {
