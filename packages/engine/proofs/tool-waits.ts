@@ -13,8 +13,8 @@
 // - `today`: the program started as its adapter starts it, and the tool answers in one reply at the
 //   end, as the engine's tools do.
 // - `longer`: the same, with the program's own setting for a longer tool call.
-// - `stream`: the tool server answers the call at once with an open event stream, sends progress
-//   while it waits, and gives the result at the end.
+// - `stream`: as the engine answers. A call that asks for its progress gets an open event stream at
+//   once, progress while it waits, and the result at the end.
 //
 // It prints one line: the program and its version, the case, how long the call stayed open, who
 // ended it, and what reached the model. A call cut early is a result: the run passes. It fails
@@ -165,12 +165,17 @@ async function toolServer(stream: boolean, marker: string) {
         return { content: [{ type: "text", text: `The wait is over: ${marker}` }] };
       },
     );
-    const transport = new StreamableHTTPServerTransport({
-      enableJsonResponse: !stream,
-    });
-    void mcp
-      .connect(transport)
-      .then(() => transport.handleRequest(req, res))
+    // In `stream`, as the engine: an event stream for a call that asks for its progress, else JSON.
+    void bodyOf(req)
+      .then(async (text) => {
+        const body = JSON.parse(text) as { params?: { _meta?: { progressToken?: unknown } } };
+        const asks = body.params?._meta?.progressToken !== undefined;
+        const transport = new StreamableHTTPServerTransport({
+          enableJsonResponse: !(stream && asks),
+        });
+        await mcp.connect(transport);
+        await transport.handleRequest(req, res, body);
+      })
       .catch(() => {
         if (!res.headersSent) res.writeHead(500).end();
       });
