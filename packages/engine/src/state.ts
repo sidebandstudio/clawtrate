@@ -30,6 +30,7 @@ import {
 import { RETRY_PROJECTORS, retryView } from "./turns/retry.ts";
 import { runLimitView } from "./turns/run-limit.ts";
 import { speakerColumns, speakerFrom } from "./turns/speaker.ts";
+import { REPLY_GIVEN } from "./turns/task-result.ts";
 import type {
   LinkState,
   Message,
@@ -300,13 +301,18 @@ const SQL_HELD_FILE = `SELECT files.* FROM files
            WHERE files.id = ? AND files.task_id = ? AND messages.by_client = 1 AND ${PERSON_WROTE}`;
 const SQL_SENT_BY_CLIENT = "SELECT by_client FROM messages WHERE id = ?";
 const SQL_SPEAKER = "SELECT person_id, allowed FROM messages WHERE id = ?";
-// The turn's own message, every person's message in the turns given, and all that was given late
-// with it, by the mark they share (`SQL_LATE_REPLIES`).
+// The turn's own message, every person's message in the turns given, and all its bot was given late:
+// with its message, by the mark they share (`SQL_LATE_REPLIES`); an answer that came back to a call
+// of these turns and was given to a retry's call (`handoff.take`); and one a call waited for.
 const SQL_WORDS_OF = `SELECT person_id, allowed, id <> ?2 AND turn_id IS NULL AS late FROM messages
            WHERE task_id = ?1 AND (id = ?2
              OR (role = 'person' AND turn_id IN (SELECT value FROM json_each(?3)))
-             OR (handed_at = (SELECT handed_at FROM messages WHERE id = ?2)
-               AND ${givenLate("messages")}))`;
+             OR (${givenLate("messages")} AND handed_at IS NOT NULL
+               AND (handed_at = (SELECT handed_at FROM messages WHERE id = ?2)
+                 OR from_task IN (SELECT task_id FROM handoffs WHERE tool = 'message_bot'
+                   AND source_turn_id IN (SELECT value FROM json_each(?3))))))
+           UNION ALL SELECT person_id, allowed, 1 FROM handoffs
+           WHERE reply_back = ${REPLY_GIVEN} AND source_turn_id IN (SELECT value FROM json_each(?3))`;
 // A message sent into a turn stays `steered` in it once given; an answer given in one never is.
 const SQL_FIRST_MESSAGE = `SELECT COALESCE(first_message_id, id) AS first FROM messages
            WHERE task_id = ?1 AND (id = ?2
@@ -314,6 +320,16 @@ const SQL_FIRST_MESSAGE = `SELECT COALESCE(first_message_id, id) AS first FROM m
                AND turn_id IN (SELECT value FROM json_each(?3))))
            ORDER BY id = ?2, ordinal DESC LIMIT 1`;
 const SQL_TASKS_STARTED = "SELECT tasks FROM message_starts WHERE first_message_id = ?";
+const SQL_TEAM = "SELECT 1 FROM people LIMIT 1";
+const SQL_PEOPLE_IN = `WITH team AS (SELECT MIN(added_at) AS began FROM people)
+           SELECT messages.person_id FROM messages, team
+           WHERE task_id = ?1 AND (role = 'person' OR from_task IS NOT NULL)
+             AND (person_id IS NOT NULL
+               OR (created_at >= began AND source IS NULL))
+           UNION SELECT handoffs.person_id FROM handoffs
+             LEFT JOIN tasks ON tasks.id = handoffs.task_id, team
+           WHERE handoffs.source_task_id = ?1 AND handoffs.reply_back = ${REPLY_GIVEN}
+             AND (handoffs.person_id IS NOT NULL OR COALESCE(tasks.created_at, began) >= began)`;
 // The copy a task keeps of a person's message handed to another bot shows its links, and reaches
 // nothing: they were that bot's to read.
 const SQL_LINK_REACH = `SELECT link.value AS link FROM tasks
@@ -417,6 +433,11 @@ export function stateView(
     ownerPerson() {
       return readMeta(db, LOCAL_PERSON) ?? null;
     },
+    team: () => stmt(db, SQL_TEAM).get() !== undefined,
+    peopleIn: (taskId) =>
+      stmt(db, SQL_PEOPLE_IN)
+        .all(taskId)
+        .map((row) => speakerFrom(row).person),
     linkReach(botId, taskId, linkedId) {
       const links = stmt(db, SQL_LINK_REACH)
         .all(taskId, botId, linkedId)
@@ -524,8 +545,8 @@ export const PROJECTORS: Record<string, Projector> = {
   "task.created"(db, event) {
     db.prepare(
       `INSERT INTO tasks (id, bot_id, title, title_source, status, created_at, updated_at,
-         last_sequence, main)
-       VALUES (?, ?, ?, ?, 'idle', ?, ?, ?, ?)`,
+         last_sequence, main, person_id)
+       VALUES (?, ?, ?, ?, 'idle', ?, ?, ?, ?, ?)`,
     ).run(
       event.taskId,
       text(event, "botId"),
@@ -535,6 +556,7 @@ export const PROJECTORS: Record<string, Projector> = {
       event.occurredAt,
       event.sequence,
       event.payload.main === true ? 1 : 0,
+      speakerColumns(db, event.payload.speaker)[0],
     );
   },
   "message.sent"(db, event) {
