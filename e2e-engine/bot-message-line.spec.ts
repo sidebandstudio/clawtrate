@@ -184,7 +184,7 @@ test("#4355: search names Pip as the sender of its message to June and of the br
   const found = palette.getByTestId("search-group-messages").getByRole("option");
   const row = (name: RegExp) => found.and(page.getByRole("option", { name }));
   await expect(found).toHaveCount(3);
-  await expect(row(/^Message in .+, from Pip, .+: the kestrel nest count$/)).toHaveCount(1);
+  await expect(row(/^Message in .+, from Pip to June, .+: the kestrel nest count$/)).toHaveCount(1);
   await expect(row(/^Message in .+, from Pip, .+: the kestrel feeder$/)).toHaveCount(1);
   await expect(row(/^Message in Main, from you to Pip, .+: Steps: message June/)).toHaveCount(1);
 });

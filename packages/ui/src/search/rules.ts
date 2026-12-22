@@ -346,10 +346,16 @@ export const hitSender = (
       ? { bot: name(hit.fromBot) }
       : hit.role;
 
-/** Who a message row says sent it: a bot by name, the person as "You" with the bot it went to. */
+/** Another bot with the bot it wrote to; alone when both have one name, as for its own task. */
+const botTo = (from: string, bot: string) => (from === bot ? bot : `${from} to ${bot}`);
+
+/**
+ * Who a message row says sent it: a bot by name, and the person, as "You", or another bot with the
+ * bot it went to.
+ */
 export const messageSender = (sender: HitSender, bot: string) =>
   typeof sender === "object"
-    ? sender.bot
+    ? botTo(sender.bot, bot)
     : sender === "routine"
       ? "Routine"
       : sender === "user"
@@ -364,7 +370,7 @@ export const messageRowName = (
   timestamp: number | null,
   snippet: string,
 ) =>
-  `Message in ${title}, from ${typeof sender === "object" ? sender.bot : sender === "routine" ? "a routine" : sender === "user" ? `you to ${bot}` : bot}${timestamp !== null ? `, ${dayAndTime(timestamp)}` : ""}: ${snippet}`;
+  `Message in ${title}, from ${typeof sender === "object" ? botTo(sender.bot, bot) : sender === "routine" ? "a routine" : sender === "user" ? `you to ${bot}` : bot}${timestamp !== null ? `, ${dayAndTime(timestamp)}` : ""}: ${snippet}`;
 
 /** A link row's accessible name, and why it can't be handed over when it can't. */
 export const linkRowName = (link: Pick<IndexedLink, "address" | "refused">, title: string) =>

@@ -16,7 +16,14 @@ import { createElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { senderOf } from "../src/cards/model.ts";
 import { clockTime } from "../src/format.ts";
-import { dayAndTime, hitSender, openedSaid, PAUSE_MS } from "../src/search/rules.ts";
+import {
+  dayAndTime,
+  hitSender,
+  messageRowName,
+  messageSender,
+  openedSaid,
+  PAUSE_MS,
+} from "../src/search/rules.ts";
 import type { SearchTarget } from "../src/search/SearchPalette.tsx";
 
 type Instance = {
@@ -200,8 +207,14 @@ it("#4355: a message another bot sent names that bot by the name it has now, a g
   };
   await search("water", [fromOtto, fromGone, hit("ada", "user", 3)], loaded);
   expect(messageRows()).toEqual([
-    [`${TITLE} · Otto${SENT}Go to message`, `Message in ${TITLE}, from Otto: ${SENT}`],
-    [`${TITLE} · gone-bot${SENT}Go to message`, `Message in ${TITLE}, from gone-bot: ${SENT}`],
+    [
+      `${TITLE} · Otto to Ada${SENT}Go to message`,
+      `Message in ${TITLE}, from Otto to Ada: ${SENT}`,
+    ],
+    [
+      `${TITLE} · gone-bot to Ada${SENT}Go to message`,
+      `Message in ${TITLE}, from gone-bot to Ada: ${SENT}`,
+    ],
     [`${TITLE} · You to Ada${SENT}Go to message`, `Message in ${TITLE}, from you to Ada: ${SENT}`],
   ]);
 
@@ -212,12 +225,14 @@ it("#4355: a message another bot sent names that bot by the name it has now, a g
   };
   await act(async () => tree!.update(palette(renamed)));
   expect(messageRows()[0]).toEqual([
-    `${TITLE} · Otis${SENT}Go to message`,
-    `Message in ${TITLE}, from Otis: ${SENT}`,
+    `${TITLE} · Otis to Ada${SENT}Go to message`,
+    `Message in ${TITLE}, from Otis to Ada: ${SENT}`,
   ]);
   // Opened, it is said to be Otis's message.
   const [group] = tree!.root.findAllByProps({ "data-testid": "search-group-messages" });
-  const [row] = group!.findAllByProps({ "aria-label": `Message in ${TITLE}, from Otis: ${SENT}` });
+  const [row] = group!.findAllByProps({
+    "aria-label": `Message in ${TITLE}, from Otis to Ada: ${SENT}`,
+  });
   await act(async () => (row!.props.onClick as () => void)());
   expect(opened.length).toBeGreaterThan(0);
   for (const each of opened)
@@ -244,6 +259,14 @@ it("#4355: a message another bot sent names that bot by the name it has now, a g
       `Opened ${TITLE}, at ${chat}'s message`,
     );
   }
+});
+
+it("#4355: a reply a bot got from its own task names that bot once, not as sent to itself", () => {
+  const sender = hitSender({ role: "user", fromBot: "ada" }, () => "Ada");
+  expect(messageSender(sender, "Ada")).toBe("Ada");
+  expect(messageRowName(TITLE, sender, "Ada", null, SENT)).toBe(
+    `Message in ${TITLE}, from Ada: ${SENT}`,
+  );
 });
 
 it("task results age in place and keep the full activity time in their name", async () => {
