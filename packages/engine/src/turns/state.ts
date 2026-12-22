@@ -155,6 +155,7 @@ const toHandoff = (row: Row): Handoff => ({
   stop: orNull(row.stop, String) as HandoffStop | null,
   replyBack: row.reply_back === 1,
   replyLate: row.reply_back === 2,
+  taskOnly: row.reply_back === TASK_ONLY,
 });
 
 function destination(row: Row): Partial<WorkItem> {
@@ -246,8 +247,10 @@ type TurnView = Pick<
   | "pendingHandoffsTo"
   | "handoffOf"
   | "itemInput"
+  | "startingCalls"
   | "itemStartedTask"
   | "request"
+  | "personSpokeIn"
   | "openRequests"
   | "sendingMail"
   | "unfinishedTurns"
@@ -342,6 +345,21 @@ export function turnView(db: DatabaseSync): TurnView {
         .get(turnId, itemId);
       return keptInput(row?.input_json);
     },
+    startingCalls: (turnId) =>
+      db
+        .prepare(
+          `SELECT id, title, detail_json, started_task_id FROM items WHERE turn_id = ?
+             AND (started_task_id IS NOT NULL
+               OR (engine_tool = 'message_bot' AND status <> 'completed'))
+           ORDER BY status = 'failed', ordinal`,
+        )
+        .all(turnId)
+        .map((row) => ({
+          id: String(row.id),
+          title: String(row.title),
+          detail: JSON.parse(String(row.detail_json)) as unknown,
+          startedTaskId: orNull(row.started_task_id, String),
+        })),
     itemStartedTask(turnId, itemId) {
       const row = db
         .prepare("SELECT started_task_id FROM items WHERE turn_id = ? AND id = ?")
@@ -352,6 +370,17 @@ export function turnView(db: DatabaseSync): TurnView {
       const row = db.prepare("SELECT * FROM requests WHERE turn_id = ? AND id = ?").get(turnId, id);
       return row === undefined ? undefined : toRequest(row);
     },
+    personSpokeIn: (turnId) =>
+      db
+        .prepare(
+          `SELECT 1 FROM turns WHERE id = ? AND (
+             EXISTS (SELECT 1 FROM messages WHERE messages.task_id = turns.task_id
+               AND messages.turn_id = turns.id AND messages.status = 'steered'
+               AND messages.by_client = 1 AND messages.handed_at IS NOT NULL)
+             OR EXISTS (SELECT 1 FROM requests WHERE requests.turn_id = turns.id
+               AND requests.kind = 'question' AND requests.status = 'answered'))`,
+        )
+        .get(turnId) !== undefined,
     openRequests: (taskId) =>
       db
         .prepare("SELECT * FROM requests WHERE task_id = ? AND status = 'open' ORDER BY rowid")
@@ -796,6 +825,29 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       db.prepare(
         `UPDATE effects SET status = 'cancelled', payload_json = '{}', completed_at = ?,
            updated_at = ?, last_error = 'Moved behind a message sent now.'
+         WHERE kind = 'turn.start' AND status = 'pending'
+           AND json_extract(payload_json, '$.turnId') = ?`,
+      ).run(event.occurredAt, event.occurredAt, turnId);
+    }
+  },
+  "turn.requeued"(db, event) {
+    const turnId = value(event, "turnId");
+    db.prepare(
+      "UPDATE turns SET status = 'queued', started_at = NULL, can_steer = 0 WHERE id = ?",
+    ).run(turnId);
+    // Its attempt gave nothing, so it doesn't count as begun: the time limit counts from the begin
+    // whose input goes. Kept, ended, so the next attempt is a new one with ids of its own.
+    db.prepare(
+      `UPDATE turn_attempts SET phase = 'ended', started_at = NULL, updated_at = ?
+       WHERE turn_id = ? AND generation = (SELECT MAX(generation) FROM turn_attempts WHERE turn_id = ?)`,
+    ).run(event.occurredAt, turnId, turnId);
+  },
+  "turns.woken"(db, event) {
+    // Their starts are made anew behind this, in the order the turns were sent.
+    for (const turnId of event.payload.turnIds as string[]) {
+      db.prepare(
+        `UPDATE effects SET status = 'cancelled', payload_json = '{}', completed_at = ?,
+           updated_at = ?, last_error = 'Started again with its machine.'
          WHERE kind = 'turn.start' AND status = 'pending'
            AND json_extract(payload_json, '$.turnId') = ?`,
       ).run(event.occurredAt, event.occurredAt, turnId);

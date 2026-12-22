@@ -38,6 +38,7 @@ import {
   type Stats,
   unlinkSync,
   writeFileSync,
+  type BigIntStats,
 } from "node:fs";
 import { join } from "node:path";
 import type { BotErrorCode } from "../wire/frames.ts";
@@ -119,6 +120,19 @@ function confirm(folders: readonly Folder[]): void {
 
 /** Throws unless every folder is still the real folder first seen at its path. */
 export const confirmFolders = (folders: readonly Folder[]): void => confirm(folders);
+
+/**
+ * Which write a file is from: every write here makes a new file, so a later write of the same text
+ * is another file, and an edit in place moves the time it last changed. Moving it into place moves
+ * neither.
+ */
+const writeOf = (file: BigIntStats): string => `${file.ino}:${file.mtimeNs}`;
+
+/** The write (`writeOf`) the plain file at `path` is from; undefined when none is there. */
+export function writeAt(path: string): string | undefined {
+  const entry = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  return entry?.isFile() === true ? writeOf(entry) : undefined;
+}
 
 const randomName = (name: string): string => `.${name}.${randomUUID()}.tmp`;
 
@@ -332,14 +346,15 @@ export function readFile(
 
 /**
  * Replaces the file `name` in the last of `folders` with `data`: a new file beside it, flushed,
- * renamed over it, then the folder flushed. `beforeRename` runs just before the rename and can
- * refuse by throwing. Something there that is not a plain file is refused.
+ * renamed over it, then the folder flushed. `beforeRename` runs just before the rename, with the
+ * write (`writeOf`) the file will be from, and can refuse by throwing. Something there that is not
+ * a plain file is refused.
  */
 export function writeFile(
   folders: readonly Folder[],
   name: string,
   data: string | Uint8Array,
-  beforeRename?: () => void,
+  beforeRename?: (write: string) => void,
 ): void {
   const parent = lastOf(folders).path;
   const target = join(parent, name);
@@ -347,6 +362,7 @@ export function writeFile(
   if (entry !== undefined && !entry.isFile()) throw new BotError("invalid", "not a plain file");
   const temp = join(parent, randomName(name));
   let made: Stats | undefined;
+  let write: string;
   try {
     const fd = openSync(
       temp,
@@ -359,10 +375,11 @@ export function writeFile(
       if (!same(made, entryAt(temp))) throw new BotError("invalid", "a folder changed");
       writeFileSync(fd, data);
       fsyncSync(fd);
+      write = writeOf(fstatSync(fd, { bigint: true }));
     } finally {
       closeSync(fd);
     }
-    beforeRename?.();
+    beforeRename?.(write);
     confirm(folders);
     try {
       renameSync(temp, target);

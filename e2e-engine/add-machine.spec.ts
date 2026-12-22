@@ -284,6 +284,58 @@ test("#4082: Remove from the page of a computer that isn't in use removes it, an
   }
 });
 
+test("#4082: Connect again from the page of a computer that isn't in use connects it, and This Mac stays in use", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const dir = mkdtempSync(join(tmpdir(), "cm-"));
+  const stops: (() => Promise<unknown>)[] = [];
+  try {
+    const made = await openHost(page, dir, stops);
+    made.install.open();
+    await addBox(page);
+    const first = page.getByTestId("first-run");
+    await expect(first.getByText("On box", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await page.keyboard.press("Escape");
+    await expect(first).toHaveCount(0);
+
+    // Settings › Computers: back to This Mac, so box isn't in use.
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = settingsPage(page);
+    const computers = settings.getByRole("button", { name: /^Computers/ }).first();
+    await computers.click();
+    const here = settings.locator('[data-machine="here"]');
+    await here.getByRole("button", { name: /^Switch/ }).click();
+    await expect
+      .poll(() => made.machines.client.state.botHomes?.find((home) => home.current)?.kind)
+      .toBe("here");
+    if ((await settings.count()) === 0) await page.keyboard.press("ControlOrMeta+,");
+    if (!(await here.isVisible())) await computers.click();
+    await expect(here).toContainText("Your bots");
+
+    // box's engine lets this Mac go: box reads Not connected, on its row and its page.
+    const devices = (await made.owner.read("devices.list", {})) as { id: string }[];
+    for (const device of devices) await made.owner.call("device.revoke", { deviceId: device.id });
+    const row = settings.locator('[data-machine="ssh"]');
+    await expect(row).toContainText("Not connected", { timeout: 30_000 });
+    await row.locator(".mh-open").click();
+    const away = settings.getByTestId("machine-away");
+    await expect(away.getByTestId("machine-state")).toHaveText("Not connected");
+    await away.getByRole("button", { name: "Connect again" }).click();
+    // Paired there again: connected, still not in use.
+    await expect(away.getByTestId("machine-state")).toHaveText("Connected", { timeout: 30_000 });
+    await expect(away.getByRole("button")).toHaveText(["Switch"]);
+    expect(made.machines.client.state.botHomes?.find((home) => home.current)?.kind).toBe("here");
+    expect(made.machines.client.state.connection.machine?.list).toEqual([
+      expect.objectContaining({ target: "box", current: false, revoked: false }),
+    ]);
+    expect(await made.owner.read("devices.list", {})).toHaveLength(1);
+  } finally {
+    for (const stop of stops) await stop().catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("#2627: a setup code that connects from Settings › Add a machine closes both sheets itself, and the keyboard is back on Add a machine", async ({
   page,
 }) => {

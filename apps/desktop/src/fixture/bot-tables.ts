@@ -40,6 +40,22 @@ export function tableRows(start: number): Exchange[] {
   ];
 }
 
+/** The words of the cited scene's answer: they name the log's row 5, Ridge top. */
+export const CITED_ANSWER = "Row 5 has the hardest climb, up to Ridge top.";
+
+/** After the log: a question that quotes it, and an answer that names one of its rows (#3880). */
+export function citedRows(start: number): Exchange[] {
+  return [
+    {
+      ask: `> Quoting "trail-log.csv", row 5:\n> L3\tRidge top\t6.0\t410\n\nWhere is the hardest climb?`,
+      at: start + 180 * SECOND,
+      turn: "run-files-4",
+      reply: CITED_ANSWER,
+      repliedAt: start + 182 * SECOND,
+    },
+  ];
+}
+
 /** The log's bytes as the host hands them over. */
 export function tableAnswer(artifactId: string): ChatFileRead | null {
   if (artifactId !== LOG) return null;

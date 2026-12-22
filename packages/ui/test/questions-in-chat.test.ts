@@ -67,8 +67,8 @@ const BENCH = "Where should the bench go?";
 const person = (messageId: string, text: string, ordinal: number, more = {}) =>
   event("message.sent", { messageId, role: "person", text, ordinal, ...more });
 /** A steer of the turn, given to the agent's program as it came (`message.handed`). */
-const steer = (messageId: string, text: string, ordinal: number) => [
-  person(messageId, text, ordinal, { status: "steered", turnId: "u1" }),
+const steer = (messageId: string, text: string, ordinal: number, more = {}) => [
+  person(messageId, text, ordinal, { status: "steered", turnId: "u1", ...more }),
   event("message.handed", { messageId }),
 ];
 const said = (messageId: string, text: string, ordinal: number) =>
@@ -238,6 +238,37 @@ function answered(asks: boolean): Transcript {
   return { ...transcriptOf(KEY, record, 5), loadedAt: 5 };
 }
 
+/** A turn that ran two calls, was steered, thought on the steer and replied. */
+function steered(): Transcript {
+  const ran = (itemId: string, title: string) =>
+    event("item.changed", { turnId: "u1", itemId, kind: "command", status: "completed", title });
+  const record = applyEvents(empty(), [
+    person("m1", "Plan the garden", 1, { startsTurn: "u1" }),
+    event("turn.began", { turnId: "u1", canSteer: true }),
+    ran("i1", "cat beds.md"),
+    ran("i2", "cat seeds.md"),
+    ...steer("s1", "Only the back yard", 2, { callsBefore: 2 }),
+    event("item.changed", {
+      turnId: "u1",
+      itemId: "r1",
+      kind: "thinking",
+      status: "completed",
+      title: "Thinking",
+      detail: "Only the back bed, then.",
+    }),
+    event("bot.message", {
+      messageId: "b1",
+      turnId: "u1",
+      text: "The back yard gets roses.",
+      status: "whole",
+      ordinal: 3,
+      callsBefore: 2,
+    }),
+    event("turn.ended", { turnId: "u1", status: "finished" }),
+  ]);
+  return { ...transcriptOf(KEY, record, 5), loadedAt: 5 };
+}
+
 describe("a bot's questions in a long turn on the engine", () => {
   it("draws everything in time order, the answer under its question, and the open question last", () => {
     const html = render(asking());
@@ -396,4 +427,33 @@ describe("a bot's questions in a long turn on the engine", () => {
       for (const call of calls) expect(html.split(call)).toHaveLength(2);
       expect(html).toContain(`<span class="run-count">${calls.length} actions</span>`);
     });
+
+  it("#4237: a steer comes after the calls made before it, and the thinking on it after the steer", () => {
+    const html = render(steered(), { commands: true, thinking: true });
+    const calls = ['data-call="i1"', 'data-call="i2"'];
+    const at = places(html, [
+      "Plan the garden",
+      ...calls,
+      "Only the back yard",
+      // What the bot thought on the steer, after it, even right after the call before it.
+      `data-thought="reasoning:r1"`,
+      "The back yard gets roses.",
+    ]);
+    expect(at.every((place) => place >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    for (const call of calls) expect(html.split(call)).toHaveLength(2);
+    expect(html).toContain(`<span class="run-count">2 actions</span>`);
+  });
+
+  it("#4237: with commands hidden, the calls before a steer stay in the run line, counted", () => {
+    const html = render(steered());
+    const line = html.indexOf(`data-testid="run-line"`);
+    expect(html.indexOf("Only the back yard")).toBeLessThan(line);
+    for (const call of ['data-call="i1"', 'data-call="i2"']) {
+      expect(html.split(call)).toHaveLength(2);
+      expect(html.indexOf(call)).toBeGreaterThan(line);
+    }
+    expect(html).toContain(`<span class="run-count">2 actions</span>`);
+    expect(html).not.toContain("run-shown");
+  });
 });

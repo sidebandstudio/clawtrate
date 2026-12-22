@@ -34,6 +34,10 @@ export const toEvent = (row: Record<string, unknown>): StoredEvent => ({
   payload: JSON.parse(String(row.payload_json)) as StoredEvent["payload"],
 });
 
+/** The last sequence whose events were pruned: any after it is still kept. */
+export const prunedThrough = (db: DatabaseSync): number =>
+  Number(readMeta(db, PRUNED_THROUGH) ?? 0);
+
 /** The last sequence ever given out, including events since pruned. */
 export function headSequence(db: DatabaseSync): number {
   const row = db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'events'").get();
@@ -196,9 +200,8 @@ export function snapshot(db: DatabaseSync, taskId: string, limit?: number): Snap
  * is a snapshot too: a bot's purge takes its tasks without an event that names each.
  */
 export function follow(db: DatabaseSync, cursor: FollowCursor): FollowResult {
-  const prunedThrough = Number(readMeta(db, PRUNED_THROUGH) ?? 0);
   const gone = db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(cursor.taskId) === undefined;
-  if (gone || cursor.after < prunedThrough || cursor.after > headSequence(db)) {
+  if (gone || cursor.after < prunedThrough(db) || cursor.after > headSequence(db)) {
     return { mode: "snapshot", snapshot: snapshot(db, cursor.taskId, cursor.limit) };
   }
   const gap = db
@@ -229,7 +232,7 @@ export function prune(db: DatabaseSync, now: number): number {
     .get(now - EVENT_RETENTION_MS);
   const through =
     keep?.sequence === null || keep === undefined ? headSequence(db) : Number(keep.sequence) - 1;
-  if (through <= Number(readMeta(db, PRUNED_THROUGH) ?? 0)) return 0;
+  if (through <= prunedThrough(db)) return 0;
   writeMeta(db, PRUNED_THROUGH, through);
   return Number(db.prepare("DELETE FROM events WHERE sequence <= ?").run(through).changes);
 }

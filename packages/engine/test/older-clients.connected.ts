@@ -1300,6 +1300,67 @@ describe.each(ROWS)(
   },
 );
 
+// A bot's own change to how hard it thinks, or its fast mode turned off, leaves a line no released
+// app draws: each leaves it out, in a snapshot and live, as its Undo marks it, and draws the rest
+// of the conversation as before.
+describe.each(ROWS)(
+  "$tag, given the line of a bot's own change to its effort or fast mode",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3873: leaves the effort and fast mode lines out in a snapshot and live, throws nothing, and draws the rest as before", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const db = new DatabaseSync(e.path);
+      const listed = { isDefault: true, efforts: ["low", "medium", "high"], defaultEffort: null };
+      db.prepare(
+        "INSERT INTO subscription_state (subscription_id, models_json, models_at) VALUES (?, ?, 1)",
+      ).run("codex", JSON.stringify([{ id: "gpt", name: "GPT", fast: true, ...listed }]));
+      db.close();
+      e.ok("bot.update", { botId: "ada", model: "gpt", effort: "medium", fast: true });
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      /** A turn in which the bot makes one change to its own effort or fast mode. */
+      const turn = (text: string, change: Record<string, unknown>) => {
+        e.ok("message.send", { taskId, text });
+        const { id } = e.turns(taskId).at(-1)!;
+        e.ok("turn.begin", { turnId: id, subscriptionId: "codex" });
+        const made = e.ok("bot.run-setting.change", { botId: "ada", taskId, ...change });
+        e.ok("turn.end", { turnId: id, status: "finished" });
+        return made.receipt.commandId;
+      };
+      /** The task's messages as the engine holds them: the lines, and every other. */
+      const held = () => {
+        const messages = e.record().snapshot(taskId).messages;
+        const line = (each: (typeof messages)[number]) => each.line?.kind === "run-setting-changed";
+        return {
+          lines: messages.filter(line).map((each) => each.id),
+          rest: messages.filter((each) => !line(each)).map((each) => each.id),
+        };
+      };
+      const harder = turn("Think harder", { setting: "effort", effort: "high" });
+      expect(held().lines).toHaveLength(1);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const kept = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(kept.history).toEqual(held().rest);
+
+      // Live, as Undo marks the first line and the bot leaves another.
+      e.ok("bot.run-setting.undo", { botId: "ada", changeId: harder });
+      turn("Not so fast", { setting: "fast" });
+      expect(held().lines).toHaveLength(2);
+      // An ordinary message after it: once the app has that one, it has been sent the line too.
+      e.ok("message.send", { taskId, text: "Thanks" });
+      e.ok("turn.begin", { turnId: e.turns(taskId).at(-1)!.id, subscriptionId: "codex" });
+      const live = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(live.history).toEqual(held().rest);
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
 // A bot's own change to its routine leaves a line no released app draws: each leaves it out, in a
 // snapshot and live, as its Undo marks it, and draws the rest of the conversation as before.
 describe.each(ROWS)(
@@ -1347,6 +1408,92 @@ describe.each(ROWS)(
       expect(held().lines).toHaveLength(2);
       const live = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
       expect(live.history).toEqual(held().rest);
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+
+    it("#4168: leaves out a routine line that names a change of its kind of schedule, in a snapshot and live, draws the rest as before, and reads a refused Undo's words", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const schedule = { kind: "every", ms: 30 * 60_000, anchor: 0 };
+      const routine = String(
+        e.ok("checkin.create", { botId: "ada", name: "Tides", text: "Check the tides.", schedule })
+          .receipt.made[0],
+      );
+      e.ok("message.send", { taskId, text: "Run my tides on Mondays" });
+      const { id } = e.turns(taskId).at(-1)!;
+      e.ok("turn.begin", { turnId: id, subscriptionId: "codex" });
+      const days = { kind: "cron", expression: "0 8 * * 1", timeZone: "Europe/Berlin" };
+      const changed = e.ok("checkin.bot.change", {
+        botId: "ada",
+        taskId,
+        checkInId: routine,
+        change: "schedule",
+        schedule: days,
+      });
+      e.ok("turn.end", { turnId: id, status: "finished" });
+      const sent = changed.events.find((event) => event.kind === "message.sent");
+      expect((sent?.payload as { line: unknown }).line).toMatchObject({
+        change: "schedule",
+        kinds: { from: "every", to: "days" },
+      });
+      const messages = () => e.record().snapshot(taskId).messages;
+      const rest = () =>
+        messages()
+          .filter((each) => each.line?.kind !== "routine-changed")
+          .map((each) => each.id);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const kept = await older.look((seen) => rest().every((each) => seen.history.includes(each)));
+      expect(kept.history).toEqual(rest());
+
+      // Live: another change of kind, then an ordinary message, held once the line was sent.
+      const cron = { ...days, expression: "0 8 1 * *" };
+      const bot = { botId: "ada", taskId };
+      e.ok("checkin.bot.change", {
+        ...bot,
+        checkInId: routine,
+        change: "schedule",
+        schedule: cron,
+      });
+      e.ok("message.send", { taskId, text: "Thanks" });
+      e.ok("turn.begin", { turnId: e.turns(taskId).at(-1)!.id, subscriptionId: "codex" });
+      const live = await older.look((seen) => rest().every((each) => seen.history.includes(each)));
+      expect(live.history).toEqual(rest());
+
+      // A refusal with a kind this app doesn't know is read as any other: by its words.
+      const brief = (name: string) =>
+        String(
+          e.ok("checkin.create", {
+            botId: "ada",
+            name,
+            text: "Write the brief.",
+            schedule: days,
+            purpose: "brief",
+            reads: [{ kind: "tasks" }],
+            deliver: { chat: true, phone: false },
+            target: "one-task",
+            taskId,
+          }).receipt.made[0],
+        );
+      // Removed now by the server's clock, which the app's Undo is timed by: within its hour.
+      const removed = e.ok(
+        "checkin.bot.change",
+        { ...bot, checkInId: brief("Morning brief"), change: "removed" },
+        Date.now(),
+      );
+      brief("Evening brief");
+      const line = removed.events.find((event) => event.kind === "message.sent");
+      const messageId = String((line?.payload as { messageId: unknown }).messageId);
+      expect(await older.ask(`undo ${messageId}`)).toEqual({
+        error:
+          "The chat its briefs go to has another brief routine now, “Evening brief”. Delete that " +
+          "one, and Undo works again. A removed routine can be put back for an hour.",
+      });
       const { state } = (await older.ask("state")) as { state: Held };
       expect(state.thrown).toEqual([]);
       expect(older.errors()).not.toMatch(/TypeError|is not a function/);

@@ -7,6 +7,7 @@ import { askPrompt } from "../ask.ts";
 import { isProgram, programOnPath } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
 import { type BotRules, ruleKind, serverOf } from "../rules.ts";
+import { TOOL_CALL_LIMIT_MS } from "../engine-tools.ts";
 import { CODEX_STANDARD_TIER } from "./models.ts";
 import type { PlanType } from "./protocol/PlanType.ts";
 
@@ -152,6 +153,9 @@ export function codexLaunch(
       `mcp_servers.clawtrate.url=${JSON.stringify(input.toolServer.url)}`,
       "-c",
       `mcp_servers.clawtrate.bearer_token_env_var=${JSON.stringify(TOOL_SERVER_TOKEN_VARIABLE)}`,
+      // This server's limit alone: a call that waits for a person outlasts Codex's own.
+      "-c",
+      `mcp_servers.clawtrate.tool_timeout_sec=${TOOL_CALL_LIMIT_MS / 1000}`,
       // Commands the agent runs inherit Codex's environment; this empties the token for them.
       // Codex adds a `-c` key to its table (`set`), so the person's own settings stay as they
       // are; an `exclude` list would replace theirs, and `filters` cannot sit beside one.

@@ -16,6 +16,7 @@ import {
   pressRowSettled,
   release,
   settle,
+  settleRow,
   SIZES,
 } from "./fixture.ts";
 
@@ -85,6 +86,7 @@ for (const size of [WIDE, PHONE]) {
       page,
     }) => {
       await open(page);
+      await settleRow(opener(page, "reviews.txt"));
       await hold(page);
       await show(page, "reviews.txt", "loading");
       await expect(page).toHaveScreenshot(`artifact-loading-dark-${size.name}.png`);

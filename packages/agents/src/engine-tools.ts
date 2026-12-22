@@ -7,6 +7,12 @@ import { cleanText } from "./text.ts";
 
 /** The name each program knows the engine's own tool server by. */
 export const TOOL_SERVER_NAME = "clawtrate";
+/**
+ * How long a program is told to wait for an answer from the engine's tool server, where it takes a
+ * limit for one server: a day. A person's answer can take that long, and a program's own limit is
+ * minutes.
+ */
+export const TOOL_CALL_LIMIT_MS = 24 * 60 * 60_000;
 
 /**
  * How a call of the engine's tool that started a task names it: a `resource_link` in its result
@@ -117,6 +123,9 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   // back on, and changing when it runs or what it is sent, ask as making one does.
   "pause_routine",
   "remove_routine",
+  // Turns the bot's own fast mode off, with a line in the task the person can undo: it only uses
+  // less of the person's plan. It never turns it on, and changing its effort asks.
+  "set_fast_mode",
 ]);
 
 /** A turn's first task of the bot's own runs with no card; any more in that same turn ask. */
@@ -150,11 +159,13 @@ export function ordinal(n: number): string {
 
 /** A card names a bot, a routine's time or a field at most this many characters long. */
 export const CARD_NAME_MAX_CHARS = 80;
+/** An effort level in full: as long as a model's list may name one. */
+export const CARD_LEVEL_MAX_CHARS = 100;
 /** And the first words of a message, a job or a routine's text up to this many. */
 export const CARD_WORDS_MAX_CHARS = 120;
 
-const named = (value: unknown): string | undefined => {
-  const text = typeof value === "string" ? cleanText(value, CARD_NAME_MAX_CHARS) : "";
+const named = (value: unknown, most = CARD_NAME_MAX_CHARS): string | undefined => {
+  const text = typeof value === "string" ? cleanText(value, most) : "";
   return text === "" ? undefined : text;
 };
 
@@ -228,6 +239,9 @@ function newTimes(input: Record<string, unknown>): string | undefined {
   return time === undefined || zone === undefined ? undefined : runsOnDays(days, time, zone);
 }
 
+/** An effort level as the effort menu names it: "high" is "High". */
+export const levelName = (level: string): string => level.charAt(0).toUpperCase() + level.slice(1);
+
 /** "send_file" as a person would read it: "Send file". */
 const readable = (tool: string) => {
   const words = cleanText(tool.replace(/[_-]+/gu, " "), CARD_NAME_MAX_CHARS);
@@ -237,7 +251,8 @@ const readable = (tool: string) => {
 /**
  * What a card says the bot wants to do with one of the engine's tools, built from the call's own
  * input, cleaned and bounded: never the tool's bare title. `known.botName`: the current name of
- * the bot a message goes to, as the engine resolves it; without it the bot is named as typed.
+ * the bot a message goes to, as the engine resolves it, or of the bot whose effort `set_effort`
+ * changes; without it the bot is named as typed, or as "it".
  * `known.routineName`: the current name of the routine a change is for, which the input gives only
  * by id. `known.count`: which `start_task` of its turn this one is.
  */
@@ -285,6 +300,14 @@ export function engineToolPrompt(
       return [joined(head, firstWords(input.text)), when(input), each]
         .filter((part) => part !== undefined)
         .join(", ");
+    }
+    case "set_effort": {
+      // The bot's own: `known.botName` is its name as it is now.
+      const level = named(input.effort, CARD_LEVEL_MAX_CHARS);
+      const who = named(known.botName);
+      const head =
+        who === undefined ? "Change how hard it thinks" : `Change how hard ${who} thinks`;
+      return joined(head, level === undefined ? undefined : levelName(level));
     }
     case "resume_routine":
       return `Turn ${routine} back on`;

@@ -434,6 +434,21 @@ describe("pushKindOf", () => {
     expect(routineEnd(reply, brief(false), "failed")).toBe("failed");
     expect(routineEnd(reply, { deliver: { chat: true, phone: false } })).toBe("routine");
   });
+
+  it("#2532: a run its machine cut off notifies as disconnected, never as failed, and goes off with failures", () => {
+    const ended = (failureKind: string) =>
+      pushKindOf(
+        {
+          kind: "turn.ended",
+          payload: { turnId: "turn", status: "failed", failureKind },
+        } as unknown as StoredEvent,
+        {} as StateView,
+      );
+    expect(ended("machine-away")).toBe("disconnected");
+    expect(ended("process-ended")).toBe("failed");
+    expect(pushAllowed({ offKinds: ["failed"] }, "disconnected", "bot", "task", 0)).toBe(false);
+    expect(pushAllowed({ offKinds: ["finished"] }, "disconnected", "bot", "task", 0)).toBe(true);
+  });
 });
 
 describe("sealBrief", () => {

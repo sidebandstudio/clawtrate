@@ -211,13 +211,20 @@ const editRequest = (
 });
 
 /** The line the event says is undone, marked so, as the engine's projector marks its row. */
-function lineUndone(record: TaskRecord, match: (line: NonNullable<Message["line"]>) => boolean) {
+function lineUndone(
+  record: TaskRecord,
+  match: (line: NonNullable<Message["line"]>) => boolean,
+  more: object = {},
+) {
   return {
     ...record,
     messages: change(
       record.messages,
       (message) => message.line !== null && match(message.line),
-      (message) => ({ ...message, line: { ...message.line!, undone: true } as Message["line"] }),
+      (message) => ({
+        ...message,
+        line: { ...message.line!, ...more, undone: true } as Message["line"],
+      }),
     ),
   };
 }
@@ -457,6 +464,17 @@ export const PROJECT: Record<string, Projector> = {
       (line) =>
         line.kind === "bot-setting-changed" && line.changeId === text(event.payload, "changeId"),
     ),
+  // With the level that applies from the Undo, as the projector keeps it; an engine from before it
+  // says none, and the line keeps the one it named.
+  "bot.run-setting.undone": (record, event) => {
+    const { fromShown } = event.payload;
+    return lineUndone(
+      record,
+      (line) =>
+        line.kind === "run-setting-changed" && line.changeId === text(event.payload, "changeId"),
+      typeof fromShown === "string" || fromShown === null ? { fromShown } : {},
+    );
+  },
   "turn.queued": (record, event) =>
     queue(record, event, text(event.payload, "turnId"), text(event.payload, "messageId")),
   "turn.began": (record, event) =>

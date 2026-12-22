@@ -157,6 +157,8 @@ const failed = (kind: FailureKind, name: string): string =>
     "home-changed": "This run didn't start because its subscription's folder had changed.",
     "auth-required": "The model this run tried needs you to sign in to its provider.",
     "choice-needed": "This run didn't start because its subscription needs a model chosen.",
+    "machine-away":
+      "This run's machine disconnected, and the engine couldn't confirm how it ended.",
     other: `This run failed, and ${name} didn't say why.`,
   })[kind];
 

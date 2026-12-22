@@ -2,7 +2,7 @@
 // React and no DOM, so the phone takes them too. A path is given apart, for the code face.
 import type { EngineLine, RunsOnSide } from "@clawtrate/core";
 import { blockedWords } from "./bots/rule-words.ts";
-import { ENGINE_AGENT_NAMES } from "./bots/words.ts";
+import { ENGINE_AGENT_NAMES, levelWord } from "./bots/words.ts";
 
 /** A line's words: `path`, when it has one, goes between `before` and `after`. */
 export type EngineLineWords = { before: string; path: string | null; after: string };
@@ -70,9 +70,18 @@ type RoutineLine = Extract<EngineLine, { kind: "routine-changed" }>;
 /** A routine's name as a line says it, in quotes, apart so a screen can isolate it. */
 export type RoutineLineParts = { before: string; name: string; after: string };
 
+/** A kind of schedule, as a routine's line says it runs. */
+const ROUTINE_KIND_WORDS: Record<NonNullable<RoutineLine["kinds"]>["to"], string> = {
+  once: "once",
+  every: "at a set interval",
+  days: "on set days each week",
+  cron: "on a custom schedule",
+};
+
 /**
  * A bot's own change to its routine, the same on every screen: what the bot did, what Undo is
- * doing, or what it did once the record says so. `bot` is the task's bot's name.
+ * doing, or what it did once the record says so. `bot` is the task's bot's name. A change of its
+ * schedule that changed its kind names both kinds.
  */
 export function routineLineParts(
   line: RoutineLine,
@@ -100,8 +109,12 @@ export function routineLineParts(
       return at(`${bot} paused the routine “`, "”.");
     case "resumed":
       return at(`${bot} resumed the routine “`, "”.");
-    case "schedule":
-      return at(`${bot} changed when the routine “`, "” runs.");
+    case "schedule": {
+      const { kinds } = line;
+      if (kinds === undefined) return at(`${bot} changed when the routine “`, "” runs.");
+      const [to, from] = [ROUTINE_KIND_WORDS[kinds.to], ROUTINE_KIND_WORDS[kinds.from]];
+      return at(`${bot} changed when the routine “`, `” runs: now ${to}, instead of ${from}.`);
+    }
     case "message":
       return at(`${bot} changed the message of the routine “`, "”.");
     case "removed":
@@ -139,6 +152,27 @@ export const settingJobWords = (line: SettingChanged): string | null =>
   line.setting === "job" && line.job !== undefined
     ? `“${line.job}${line.jobCut ? "…" : ""}”`
     : null;
+
+type RunSettingChanged = Extract<EngineLine, { kind: "run-setting-changed" }>;
+
+/**
+ * A bot's change to how hard it thinks, or its fast mode turned off, the same on every screen: what
+ * changed, what Undo is doing, or what it did once the record says so. The levels are the effort
+ * menu's names (`levelWord`); `bot` is the task's bot's name.
+ */
+export function runSettingLineWords(line: RunSettingChanged, bot: string, working = false): string {
+  if (line.setting === "fast") {
+    if (line.undone) return "Fast mode is on again.";
+    if (working) return "Turning fast mode back on…";
+    return `${bot} turned off fast mode.`;
+  }
+  // None was set before, and its model offers no level to name now.
+  if (line.undone && line.from === undefined) return `How hard ${bot} thinks is back as it was.`;
+  const from = levelWord(line.from ?? null);
+  if (line.undone) return `${bot} thinks at ${from} again.`;
+  if (working) return `Putting back how hard ${bot} thinks…`;
+  return `${bot} changed how hard it thinks from ${from} to ${levelWord(line.to ?? null)}.`;
+}
 
 /**
  * A bot's move to another agent, subscription or model, the same on every screen: what the task's
@@ -240,6 +274,8 @@ export function engineLineWords(
       return plain(subscriptionLineWords(line, bot));
     case "bot-setting-changed":
       return plain(settingLineWords(line, bot, working));
+    case "run-setting-changed":
+      return plain(runSettingLineWords(line, bot, working));
     case "routine-changed":
       return plain(routineLineWords(line, bot, working));
     default:

@@ -9,6 +9,7 @@ import {
 import { usableTimeZone } from "../situation.ts";
 import { askedFrom } from "./asked.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
+import { BRIEF_KEPT, publishedBefore } from "./publish-brief.ts";
 import { defineTool, refuse, runningTurn } from "./tool.ts";
 
 /** Said to a bot that calls `start_brief` in a task another bot's call started. */
@@ -35,6 +36,7 @@ export const startBrief = defineTool({
     // Held to the turn this call was made in: a call of a turn that has ended starts nothing.
     const turnId = runningTurn(context);
     if (context.turnId !== undefined && context.turnId !== turnId) refuse(TURN_OVER);
+    if (publishedBefore(context, turnId)) return { text: BRIEF_KEPT, existed: true };
     const ids = { botId, taskId, turnId };
     // A turn keeps the first list it is handed: a brief routine's run its own, already handed.
     if (record.view((state) => state.briefHandoff(turnId)) === undefined) {
