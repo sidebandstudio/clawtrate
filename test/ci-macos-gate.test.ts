@@ -84,6 +84,10 @@ const STEPS: { step: string; uses: string[] }[] = [
       "apps/mobile/test/fixtures/vertical-bar.swift",
     ],
   },
+  {
+    step: "vitest run packages/engine/test/lan-certificate.test.ts",
+    uses: ["vitest.config.ts"],
+  },
   { step: "actions/cache", uses: [] },
   { step: "require('electron')", uses: ["apps/desktop/package.json"] },
   {

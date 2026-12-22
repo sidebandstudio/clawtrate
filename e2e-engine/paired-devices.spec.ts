@@ -254,7 +254,6 @@ test("F-157: a phone paired here that went away, its code sheet closed and the a
         },
       },
       lan: {
-        openssl: () => undefined,
         bonjour: {
           publish: () => Promise.reject(new Error("nothing is published here")),
           close: async () => {},

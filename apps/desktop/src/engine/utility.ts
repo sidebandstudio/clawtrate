@@ -9,7 +9,6 @@ import {
   ciaoBonjour,
   defaultWorkHome,
   FILE_NOT_REMOVED_LINE,
-  findOpenssl,
   ownEnvironment,
   realAgents,
   realEngineOptions,
@@ -147,12 +146,8 @@ export type FromThisComputer = Pick<
   | "clock"
 >;
 
-/**
- * The local network, listened on only once the person turns it on from the app: `openssl` looked
- * for on `path`, and run, only when a certificate must be made then; Bonjour loaded only then.
- */
-export const realLan = (path: string, platform: NodeJS.Platform): LanSetUp => ({
-  openssl: () => findOpenssl(path, platform),
+/** The local network, listened on, and Bonjour loaded, only once the person turns it on from the app. */
+export const realLan = (platform: NodeJS.Platform): LanSetUp => ({
   bonjour: ciaoBonjour(),
   platform,
 });
@@ -182,7 +177,7 @@ export function fromThisComputer(
     // `work` runs on macOS and Linux.
     ...(platform !== "win32" && {
       workHome: defaultWorkHome(importFrom.home),
-      lan: real.realLan(programs.PATH ?? "", platform),
+      lan: real.realLan(platform),
     }),
   };
 }

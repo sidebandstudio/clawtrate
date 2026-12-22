@@ -247,7 +247,7 @@ describe("what the engine gets of the person's computer", () => {
     tailscaleStarter: vi.fn(() => ({ run: vi.fn() })),
     thisComputer: vi.fn(() => computer),
     // Stands in for the local network's set-up: nothing listens until the person turns it on.
-    realLan: vi.fn(() => ({ openssl: () => undefined, bonjour: {} as never })),
+    realLan: vi.fn(() => ({ bonjour: {} as never })),
   });
   /** The environment the engine's programs get, the login shell's PATH in it. */
   const programs = { PATH: "/login/bin:/usr/bin" };
@@ -281,8 +281,7 @@ describe("what the engine gets of the person's computer", () => {
     const given = fromThisComputer(engineReachesHome("production"), env, programs, real, "darwin");
     expect(real.realEngineOptions).toHaveBeenCalledWith(env);
     expect(real.tailscaleStarter.mock.calls).toEqual([[programs]]);
-    // `openssl` is looked for on the login shell's PATH, as the engine's other programs are.
-    expect(real.realLan.mock.calls).toEqual([[programs.PATH, "darwin"]]);
+    expect(real.realLan.mock.calls).toEqual([["darwin"]]);
     expect(given).toEqual({
       computer,
       importFrom: { home: "/the-person", env: {} },

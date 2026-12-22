@@ -2,17 +2,13 @@ import { randomBytes } from "node:crypto";
 import type { TLSSocket } from "node:tls";
 import { beforeAll, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { makeLanMaterial, findOpenssl, type LanMaterial } from "../src/lan/key.ts";
+import { lanMaterial, type LanMaterial } from "../src/lan/key.ts";
 import { testRelay } from "./device-relay.ts";
 import { authorizeDevice, connectToEngine } from "./device-transport.ts";
 import { manualClock } from "./socket.ts";
 
-async function identity() {
-  const made = await makeLanMaterial({
-    home: tempDir("device-transport-"),
-    openssl: () => findOpenssl(process.env.PATH ?? "", process.platform),
-    signal: new AbortController().signal,
-  });
+function identity() {
+  const made = lanMaterial(tempDir("device-transport-"), true);
   if ("refused" in made) throw new Error(made.refused);
   return made;
 }
@@ -20,10 +16,10 @@ async function identity() {
 let engine: LanMaterial;
 let phone: LanMaterial;
 let other: LanMaterial;
-beforeAll(async () => {
-  engine = await identity();
-  phone = await identity();
-  other = await identity();
+beforeAll(() => {
+  engine = identity();
+  phone = identity();
+  other = identity();
 });
 
 /** Read exactly one test frame, across as many TCP chunks as it takes. */

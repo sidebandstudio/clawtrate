@@ -48,7 +48,6 @@ import type { TrashPlace } from "./bots/trash.ts";
 import type { Computer } from "./situation.ts";
 import { tailscaleStarter } from "./tunnel/tunnel.ts";
 import { ciaoBonjour } from "./lan/ciao.ts";
-import { findOpenssl } from "./lan/key.ts";
 import type { LanSetUp } from "./lan/lan.ts";
 import { PORT_TAKEN_EXIT, PortTakenError, startEngine, type Engine } from "./start.ts";
 import { runUpdate, UPDATE_FEED } from "./update.ts";
@@ -203,12 +202,8 @@ const failFor =
     process.exit(exitCodeOf(error));
   };
 
-/**
- * The local network, listened on and published only once a person turns it on; `openssl` is looked
- * for, and run, only when a certificate must be made then.
- */
+/** The local network, listened on and published only once a person turns it on. */
 const realLan = (platform: NodeJS.Platform): LanSetUp => ({
-  openssl: () => findOpenssl(process.env.PATH ?? "", platform),
   bonjour: ciaoBonjour(),
   platform,
 });

@@ -1,17 +1,13 @@
 import { execFile, execFileSync } from "node:child_process";
+import { createPrivateKey } from "node:crypto";
 import { once } from "node:events";
-import { readFileSync, unlinkSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:https";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { WebSocketServer } from "ws";
-import {
-  LAN_CERT_FILE,
-  LAN_FOLDER,
-  makeLanMaterial,
-} from "../../../packages/engine/src/lan/key.ts";
+import { certificateOf, lanMaterial } from "../../../packages/engine/src/lan/key.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 
 // Compile the app's source and its fixture together. Only the PDF fixture
@@ -31,20 +27,13 @@ function swift(source: string, fixture: string, argument?: string, timeout = 30_
 describe.runIf(process.platform === "darwin")("the iPhone app's Swift", () => {
   it("#4216: the phone checks the Wi-Fi key, refuses redirects, reads large tasks and delivers refusals before close", async () => {
     const home = tempDir("iphone-wifi-");
-    const material = async () => {
-      const result = await makeLanMaterial({
-        home,
-        openssl: () => "/usr/bin/openssl",
-        signal: new AbortController().signal,
-      });
-      if ("refused" in result) throw new Error(result.refused);
-      return result;
+    const first = lanMaterial(home, true);
+    if ("refused" in first) throw new Error(first.refused);
+    // The same key's certificate made again, and one that has run out: the phone's clock is past it.
+    const renewed = {
+      key: first.key,
+      cert: certificateOf(createPrivateKey(first.key), "150101000000Z", "160101000000Z"),
     };
-    const first = await material();
-    unlinkSync(join(home, LAN_FOLDER, LAN_CERT_FILE));
-    const renewed = await material();
-    expect(renewed.pin).toBe(first.pin);
-    expect(renewed.cert).not.toBe(first.cert);
 
     // A fresh connection for each hello, including two with the wrong pin at this same address.
     const server = createServer({ ...first, minVersion: "TLSv1.3" });

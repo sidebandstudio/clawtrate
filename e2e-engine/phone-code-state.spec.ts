@@ -288,7 +288,6 @@ test.beforeAll(async ({ browser }) => {
     agents: lookingAgents(),
     env: {},
     lan: {
-      openssl: () => undefined,
       bonjour: {
         publish: () => Promise.reject(new Error("nothing is published here")),
         close: async () => {},
