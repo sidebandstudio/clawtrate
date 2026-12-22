@@ -11,7 +11,7 @@ import {
   type EngineSocket,
 } from "../packages/engine-client/src/index.ts";
 import { startEngine } from "../packages/engine/src/index.ts";
-import type { Shell } from "../packages/engine/src/wire/frames.ts";
+import type { GoogleGroup, ServerFrame, Shell } from "../packages/engine/src/wire/frames.ts";
 import { googleServer } from "../packages/engine/test/google-server.ts";
 
 test("#3633: an owner connects on another machine, allows one bot to read, then disconnects", async () => {
@@ -90,7 +90,9 @@ test("#3633: an owner connects on another machine, allows one bot to read, then 
     await expect
       .poll(row)
       .toMatchObject({ grants: [{ botId, mode: "allow", capability: "calendar-read" }] });
-    expect(await host.disconnect(connectionId, async () => true)).toBe(true);
+    expect(await host.disconnect(connectionId, shell!.sequence, async () => true)).toEqual({
+      kind: "disconnected",
+    });
     await expect.poll(row).toMatchObject({ state: "disconnected", grants: [] });
     expect(endpoint.fake.revocations).toBe(1);
     expect(await endpoint.google.keychain.get(connectionId)).toBeUndefined();
@@ -102,6 +104,129 @@ test("#3633: an owner connects on another machine, allows one bot to read, then 
       expect(logs.join("").includes(secret)).toBe(false);
   } finally {
     owner.stop();
+    await engine?.close();
+    await endpoint.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("#3683: a saved account can lose access after an update without taking new permissions from a disabled group", async () => {
+  const home = mkdtempSync(join(tmpdir(), "account-upgrade-"));
+  const endpoint = await googleServer();
+  const ownerSecret = randomBytes(48).toString("base64url");
+  let engine: Awaited<ReturnType<typeof startEngine>> | undefined;
+  let owner: EngineClient | undefined;
+  const open = async (groups: readonly GoogleGroup[], clientId = endpoint.google.clientId) => {
+    owner?.stop();
+    await engine?.close();
+    let welcome: Extract<ServerFrame, { t: "welcome" }> | undefined;
+    let shell: Shell | undefined;
+    engine = await startEngine({
+      home,
+      ownerSecret,
+      env: {},
+      google: { ...endpoint.google, groups, clientId },
+      agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),
+    });
+    const client = createEngineClient({
+      credential: ownerSecret,
+      open(url) {
+        const socket = new WebSocket(url);
+        socket.addEventListener("message", ({ data }) => {
+          const frame = JSON.parse(String(data)) as ServerFrame;
+          if (frame.t === "welcome") welcome = frame;
+          if (frame.t === "shell") shell = frame;
+        });
+        return socket as unknown as EngineSocket;
+      },
+    }) as EngineClient;
+    owner = client;
+    await client.connect({ url: "ws://127.0.0.1:" + engine.port + "/ws" });
+    await expect.poll(() => client.state.connection.status).toBe("connected");
+    await expect.poll(() => shell).toBeDefined();
+    expect(welcome).toMatchObject({ google: { groups: clientId ? groups : [], disconnect: true } });
+    return {
+      client,
+      host: googleHost(client, endpoint.browser),
+      reviewed: () => shell!.sequence,
+      account: () => shell!.connections?.[0],
+    };
+  };
+  try {
+    const initial = await open(["mail", "calendar"]);
+    expect(initial.account()).toBeUndefined();
+    expect(endpoint.fake.paths).toEqual([]);
+    const made = await initial.client.command("bot.create", {
+      name: "Forest",
+      job: "Plan walks.",
+      agent: "codex",
+    });
+    const botId = made.made[0]!;
+    await expect.poll(() => initial.client.bot(botId)?.status).toBe("ready");
+    const result = await initial.host.signIn(
+      { kind: "connection.connect", groups: ["mail", "calendar"] },
+      { remote: false },
+      new AbortController().signal,
+    );
+    if (result.kind !== "connected") throw new Error("Expected the stand-in account.");
+    const { connectionId } = result;
+    await expect
+      .poll(initial.account)
+      .toMatchObject({ id: connectionId, grants: [], confirmed: true });
+    const grant = (on: typeof initial, capability: string, mode: string) =>
+      on.client.command("grant.set", {
+        connectionId,
+        botId,
+        reviewed: on.reviewed(),
+        capability,
+        mode,
+      });
+    await grant(initial, "read", "allow");
+    await expect.poll(() => initial.account()?.grants).toHaveLength(1);
+
+    const calendar = await open(["calendar"]);
+    expect(calendar.account()?.scopes).toContain("gmail.compose");
+    for (const [ability, mode] of [
+      ["read", "allow"],
+      ["draft", "allow"],
+      ["send", "ask"],
+    ] as const) {
+      await expect(grant(calendar, ability, mode)).rejects.toMatchObject({
+        kind: "group-unavailable",
+      });
+    }
+    await grant(calendar, "calendar-read", "allow");
+    await expect.poll(() => calendar.account()?.grants).toHaveLength(2);
+    await grant(calendar, "read", "off");
+    await expect
+      .poll(() => calendar.account()?.grants)
+      .toMatchObject([{ capability: "calendar-read" }]);
+
+    const mail = await open(["mail"]);
+    expect(mail.account()?.scopes).toContain("calendar.events.readonly");
+    await expect(grant(mail, "calendar-read", "allow")).rejects.toMatchObject({
+      kind: "group-unavailable",
+    });
+    await grant(mail, "read", "allow");
+    await expect.poll(() => mail.account()?.grants).toHaveLength(2);
+
+    const off = await open(["mail", "calendar"], "");
+    expect(off.account()?.id).toBe(connectionId);
+    await expect(grant(off, "send", "ask")).rejects.toMatchObject({ kind: "group-unavailable" });
+    const before = off.reviewed();
+    await grant(off, "read", "off");
+    await expect.poll(() => off.account()?.grants).toHaveLength(1);
+    await expect(off.host.disconnect(connectionId, before, async () => true)).rejects.toThrow();
+    expect(endpoint.fake.revocations).toBe(0);
+    await expect(
+      off.host.disconnect(connectionId, off.reviewed(), async () => true),
+    ).resolves.toEqual({ kind: "disconnected" });
+    await expect.poll(off.account).toMatchObject({ state: "disconnected", grants: [] });
+    expect(endpoint.fake.revocations).toBe(1);
+    expect(await endpoint.google.keychain.get(connectionId)).toBeUndefined();
+    expect(endpoint.fake.authorizations).toHaveLength(1);
+  } finally {
+    owner?.stop();
     await engine?.close();
     await endpoint.close();
     rmSync(home, { recursive: true, force: true });

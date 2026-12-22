@@ -75,6 +75,21 @@ async function setup(groups: readonly GoogleGroup[] = ["mail", "calendar"]) {
       at: 1000,
       payload: { connectionId, botId, capability, mode, reviewed: record.shell().sequence },
     }).receipt.status;
+  /** The owner's confirmed Disconnect: the question, then its answer, on the owner's socket. */
+  const disconnect = async (connectionId: string) => {
+    const reviewed = record.shell().sequence;
+    const { confirmation } = (await engine.call("connection.disconnect.ask", {
+      connectionId,
+      reviewed,
+      action: "disconnect",
+    })) as { confirmation: string };
+    return engine.call("connection.disconnect", {
+      connectionId,
+      reviewed,
+      confirmation,
+      confirmed: true,
+    });
+  };
   const tools = Object.fromEntries(googleTools(accounts.use).map((tool) => [tool.name, tool]));
   const call = async (botId: string, name: string, input: Frame) => {
     const context = { botId, taskId: "task", record, signal: new AbortController().signal };
@@ -111,6 +126,7 @@ async function setup(groups: readonly GoogleGroup[] = ["mail", "calendar"]) {
     record,
     accounts,
     engine,
+    disconnect,
     connect,
     idOf,
     grant,
@@ -797,7 +813,7 @@ it("#3668 review: old response after disconnect, reconnect and new access stays 
   let connectedAgain = false;
   s.fake.beforeApi = async () => {
     s.fake.beforeApi = async () => {};
-    await s.engine.call("connection.disconnect", { connectionId: desk, confirmed: true });
+    await s.disconnect(desk);
     await signInGoogle(
       s.engine,
       { kind: "connection.reconnect", connectionId: desk, groups: ["calendar"] },
@@ -831,8 +847,7 @@ for (const disconnect of [false, true]) {
       let replaced = false;
       s.fake.beforeApi = async () => {
         s.fake.beforeApi = async () => {};
-        if (disconnect)
-          await s.engine.call("connection.disconnect", { connectionId: desk, confirmed: true });
+        if (disconnect) await s.disconnect(desk);
         await signInGoogle(
           s.engine,
           { kind: "connection.reconnect", connectionId: desk, groups: ["mail", "calendar"] },
@@ -984,10 +999,7 @@ for (const fails of [false, true])
     s.fake.beforeRefresh = async () => {
       s.fake.beforeRefresh = async () => {};
       // The owner stops access while the refresh is out with Google.
-      disconnected = await s.engine.call("connection.disconnect", {
-        connectionId: desk,
-        confirmed: true,
-      });
+      disconnected = await s.disconnect(desk);
       if (fails) s.fake.refreshStatus = 400;
     };
     const read = await s.call("bot-1", "read_calendar", { account: DESK });
@@ -1013,10 +1025,7 @@ it("#3634: the owner disconnects one account while another's refresh is pending,
   let disconnected: unknown;
   s.fake.beforeRefresh = async () => {
     s.fake.beforeRefresh = async () => {};
-    disconnected = await s.engine.call("connection.disconnect", {
-      connectionId: club,
-      confirmed: true,
-    });
+    disconnected = await s.disconnect(club);
   };
   const read = await s.call("bot-1", "read_calendar", { account: DESK });
   expect(disconnected).not.toHaveProperty("refused");
@@ -1054,9 +1063,23 @@ for (const chosen of ["same", "other"] as const)
         };
         const answer = s.call("bot-1", "read_calendar", { account: DESK });
         await entered.promise;
+        const socket = new AbortController().signal;
+        const caller = { deviceId: undefined, host: "127.0.0.1", localOwner: true } as const;
+        const reviewed = s.record.shell().sequence;
+        const question = (await s.accounts.callers["connection.disconnect.ask"]!(
+          { connectionId: target, reviewed, action: "disconnect" },
+          socket,
+          caller,
+        )) as { value: { confirmation: string } };
         const stopping = s.accounts.callers["connection.disconnect"]!(
-          { connectionId: target, confirmed: true },
-          new AbortController().signal,
+          {
+            connectionId: target,
+            reviewed,
+            confirmation: question.value.confirmation,
+            confirmed: true,
+          },
+          socket,
+          caller,
         );
         release.resolve();
         const [reply, stop] = await Promise.all([answer, stopping]);
@@ -1083,7 +1106,7 @@ it("#3668 review: a pending revocation cannot start a second bot request", async
     entered.resolve();
     await finish.promise;
   };
-  const leaving = s.engine.call("connection.disconnect", { connectionId: desk, confirmed: true });
+  const leaving = s.disconnect(desk);
   await entered.promise;
   const answer = s.call("bot-1", "read_gmail", { account: DESK });
   try {
@@ -1228,7 +1251,7 @@ it("#3668: a grant removed or an account disconnected while Google answers gives
   });
   s.fake.beforeApi = async () => {
     s.fake.beforeApi = async () => {};
-    await s.engine.call("connection.disconnect", { connectionId: desk, confirmed: true });
+    await s.disconnect(desk);
   };
   expect(await s.call("bot-1", "read_calendar", { account: DESK })).toEqual({
     refused: true,
@@ -1369,4 +1392,40 @@ it("#3668: an unavailable Keychain is refused plainly, with nothing sent to Goog
     refused: false,
   });
   expect(s.history(desk).map((entry) => entry.outcome)).toEqual(["failed", "ok"]);
+});
+
+it("#3683: when a build no longer offers a group the account holds, renewal is refused and the bot is told the owner must reconnect it", async () => {
+  const s = await setup();
+  s.fake.expires = 1;
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  const held = s.record.shell().connections!.find((c) => c.id === desk)!.scopes;
+  // The same record and keychain under a build that offers Calendar alone.
+  const narrow = googleAccounts(s.record, { ...s.google, groups: ["calendar"] });
+  onTestFinished(narrow.close);
+  const tools = Object.fromEntries(googleTools(narrow.use).map((tool) => [tool.name, tool]));
+  const context = {
+    botId: "bot-1",
+    taskId: "task",
+    record: s.record,
+    signal: new AbortController().signal,
+  };
+  let refused: unknown;
+  try {
+    await tools.read_calendar!.run({ account: DESK } as never, context as unknown as ToolContext);
+  } catch (error) {
+    refused = error;
+  }
+  expect(refused).toBeInstanceOf(ToolRefusal);
+  expect((refused as ToolRefusal).message).toBe(
+    `${DESK} needs the owner to reconnect it before you can use it.`,
+  );
+  expect(s.fake.refreshes).toBe(0);
+  expect(s.fake.api).toHaveLength(0);
+  expect(s.record.shell().connections!.find((c) => c.id === desk)).toMatchObject({
+    state: "needs-reconnect",
+    scopes: held,
+    grants: [],
+  });
+  expect(await s.google.keychain.get(desk)).toBeDefined();
 });
