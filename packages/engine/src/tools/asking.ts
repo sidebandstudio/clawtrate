@@ -51,7 +51,8 @@ export const asksFirst = (tool: Tool, count?: number): boolean =>
 
 /**
  * A card's words for the call, with each name as it is now: the bot a message goes to, the bot
- * whose effort changes, or the bot's own routine a change is for; or the subscription whose sign-in opens.
+ * whose effort changes, or the bot's own routine a change is for; or the subscription whose
+ * sign-in opens.
  */
 function cardWords(
   state: StateView,

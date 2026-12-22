@@ -38,7 +38,9 @@ import {
   type SetUpEnd,
   type StartSetUpProgram,
 } from "../src/index.ts";
-import { createTurnSignIns, SIGN_IN_WORDS, signInAgent } from "../src/tools/sign-in.ts";
+import { subscriptionDeciders } from "../src/subscriptions/record.ts";
+import { CHANGED } from "../src/tools/asking.ts";
+import { createTurnSignIns, SIGN_IN_WORDS, signInAgent, signInFor } from "../src/tools/sign-in.ts";
 import { SUBSCRIPTION_REFUSALS } from "../src/tools/subscriptions.ts";
 import { ToolRefusal, type ToolContext, type ToolPrograms } from "../src/tools/tool.ts";
 import { briefTurnText } from "../src/turns/handoff.ts";
@@ -833,29 +835,62 @@ describe("#4119: a bot signs in a named subscription", () => {
     expect(e.stand.launches).toEqual([]);
   });
 
-  it("#4119: a bot that asks first has a card that names the subscription in one line, and none for an id that isn't listed", async () => {
-    const e = await engineWith({ [ASK]: [tool("ask", "ask_question", { question: "Now?" })] });
+  it("#4119: a bot that asks first has a card that names the subscription, only the owner allows it, and one renamed while it is up isn't covered", async () => {
+    const inputs: Frame[] = [{ agent: "codex", subscription: "nobody" }, { agent: "codex" }];
+    const calls = inputs.map((input, index) => tool(`sign-${index}`, "sign_in_agent", input));
+    const e = await engineWith({ [ASK]: calls }, { bot: { permissions: "ask" } });
+    const name = 'Work "A" [B] (C) <D>';
     const work = madeBy(
-      await send(e.peer, "command", "subscription.add", { agent: "codex", name: "Work" }),
+      await send(e.peer, "command", "subscription.add", { agent: "codex", name }),
     );
+    inputs[1]!.subscription = work;
+    const device = await e.pairDevice();
     await e.say(ASK);
-    await e.when((shown) => (shown.requests as Frame[]).length > 0);
-    const card = (subscription: string) =>
-      e.opened.at(-1)!.engineToolCard?.("sign_in_agent", { agent: "codex", subscription });
-    expect(card(work)).toBe("Open Codex (Work)'s sign-in page on this computer");
-    expect(card("nobody")).toEqual({ refused: SUBSCRIPTION_REFUSALS.noSubscription });
-    // A name a bot chose is one line on the card: what hides itself or turns text around is gone.
-    const odd = madeBy(
-      await send(e.peer, "command", "subscription.add", {
-        agent: "codex",
-        name: 'Work "A" [B] (C) <D> \u202egnp\u202c \u2066X\u2069',
-      }),
+    let shown = await e.when((each) => openCard(each) !== undefined);
+    // An id that isn't listed asks for nothing.
+    expect(refusal(shown, "sign-0")).toBe(SUBSCRIPTION_REFUSALS.noSubscription);
+    expect(shown.requests).toHaveLength(1);
+    const up = openCard(shown)!;
+    expect(up).toMatchObject({
+      kind: "approval",
+      prompt: `Open Codex (${name})'s sign-in page on this computer`,
+      ownerOnly: true,
+    });
+    const allow = { turnId: up.turnId, requestId: up.id, answer: { optionId: "allow_once" } };
+    expect(await send(device, "command", "request.answer", allow)).toMatchObject({
+      ok: false,
+      reason: "not allowed",
+    });
+    const renamed = { subscriptionId: work, name: "Home" };
+    expect(await send(e.peer, "command", "subscription.rename", renamed)).toMatchObject({
+      ok: true,
+    });
+    expect(await send(e.peer, "command", "request.answer", allow)).toMatchObject({ ok: true });
+    shown = await e.ended(1);
+    expect(refusal(shown, "sign-1")).toBe(CHANGED);
+    expect(e.stand.launches).toEqual([]);
+  });
+
+  it("#4119: a name kept with characters that hide or turn text is one line on the card, without them", () => {
+    const path = recordPath();
+    const record = testRecord(path, {
+      deciders: subscriptionDeciders({ engineHome: tempDir("engine-home-") }),
+    });
+    const { made } = record.commit({
+      id: "add",
+      kind: "subscription.add",
+      payload: { agent: "codex", name: "Work" },
+      at: 1,
+    }).receipt;
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    db.prepare("UPDATE subscriptions SET name = ? WHERE id = ?").run(
+      "Work\u200b \u202egnp\u202c \u2066X\u2069",
+      made[0]!,
     );
-    expect(card(odd)).toBe(
-      'Open Codex (Work "A" [B] (C) <D> gnp X)\'s sign-in page on this computer',
+    expect(record.view((state) => signInFor(state, "codex", made[0]))?.name).toBe(
+      "Codex (Work gnp X)",
     );
-    await e.stop();
-    await e.ended(1);
   });
 
   it("#4119: while the agent's own signs in, a named one waits its turn, and then signs in", async () => {
