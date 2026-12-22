@@ -499,6 +499,12 @@ export async function withOtherComputer(
    */
   // Bound: the computers kept, one entry each; a removal or a revoke takes its entry out.
   let listed: KeptComputer[] = await load();
+  /**
+   * Which of them the saved file holds, by their pairing, as the last write that was kept left it.
+   * One added while secure storage was away isn't there until a later write is kept.
+   */
+  // Bound: one per computer in the list last written.
+  let inFile: ReadonlySet<string> = new Set(listed.map((each) => each.device.id));
   let writing: Promise<void> = Promise.resolve();
   /**
    * Pairings a new code for the same engine replaced, still let in there: each is let go once a
@@ -508,24 +514,32 @@ export async function withOtherComputer(
   const replaced = new Set<Remote>();
   /**
    * Makes `change` to the list in its turn and writes it. It answers whether the write was kept as
-   * the store keeps anything (`ComputerStore.save`); either way the list is the new one, unless
-   * `landed` asks for a kept write.
+   * the store keeps anything (`ComputerStore.save`); either way the list is the new one. A removal
+   * names the pairing it takes out (`gone`) and answers whether that is done: while the file holds
+   * it, only once a write is kept, and nothing changes until then. One the file never held is gone
+   * once it is out of the list.
    */
-  const keep = (change: (list: readonly KeptComputer[]) => KeptComputer[], landed = false) => {
+  const keep = (change: (list: readonly KeptComputer[]) => KeptComputer[], gone?: string) => {
     const going = [...replaced];
     const done = writing.then(async () => {
       const next = change(listed);
       const [first, ...others] = next;
-      const kept = await kept$.save(
-        first === undefined ? null : { ...first, ...(others.length === 0 ? {} : { others }) },
-      );
-      if (kept || !landed) listed = next;
+      const needed = gone === undefined || inFile.has(gone);
+      const kept = await kept$
+        .save(first === undefined ? null : { ...first, ...(others.length === 0 ? {} : { others }) })
+        .catch((error: unknown) => {
+          if (needed) throw error;
+          return false;
+        });
+      if (gone !== undefined && needed && !kept) return false;
+      if (kept) inFile = new Set(next.map((each) => each.device.id));
+      listed = next;
       for (const each of kept ? going : []) {
         if (!replaced.delete(each)) continue;
         if (ended(each)) each.client.stop();
         else void revoke(each.client, each.kept.device.id);
       }
-      return kept;
+      return kept || gone !== undefined;
     });
     writing = done.then(
       () => {},
@@ -535,9 +549,12 @@ export async function withOtherComputer(
   };
   /** The entry kept for `remote`'s session there. */
   const isOf = (remote: Remote) => (each: KeptComputer) => each.device.id === remote.kept.device.id;
-  /** Takes the entry of `remote` out of the list; `landed`, as for `keep`. */
-  const keepWithout = (remote: Remote, landed = false) =>
-    keep((list) => list.filter((each) => !isOf(remote)(each)), landed);
+  /** Takes the entry of `remote` out of the list; `removal`: a person's, as `keep` answers one. */
+  const keepWithout = (remote: Remote, removal = false) =>
+    keep(
+      (list) => list.filter((each) => !isOf(remote)(each)),
+      removal ? remote.kept.device.id : undefined,
+    );
   /** Writes which one is in use: `next`, first in the list, or (null) none of them. */
   const keepFocus = (next: Remote | null) =>
     keep((list) => {
@@ -982,12 +999,14 @@ export async function withOtherComputer(
       });
     },
   };
+  /** The computer whose removal waits for its write: a quit leaves its client to that removal. */
+  let leaving: Remote | null = null;
   const stop = () => {
     closed = true;
     unfollow();
     for (const remote of remotes.values()) {
       remote.stop();
-      remote.client.stop();
+      if (remote !== leaving) remote.client.stop();
     }
     // Not let go: the next launch reads them as the disk has them.
     for (const remote of replaced) remote.client.stop();
@@ -1094,7 +1113,13 @@ export async function withOtherComputer(
           const remote = homeId === undefined ? last : remotes.get(homeId);
           if (!remote) return NOT_FOUND;
           // The write first: until it landed, nothing of the computer changes here or there.
-          if (!(await keepWithout(remote, true).catch(() => false))) return SAVE_FAILED;
+          leaving = remote;
+          const out = await keepWithout(remote, true).catch(() => false);
+          leaving = null;
+          if (!out) {
+            if (closed) remote.client.stop();
+            return SAVE_FAILED;
+          }
           // Written. Its session there may have ended meanwhile, which took it out already.
           remote.stop();
           if (remotes.get(remote.id) === remote) remotes.delete(remote.id);

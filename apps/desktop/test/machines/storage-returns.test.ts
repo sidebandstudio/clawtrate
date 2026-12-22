@@ -1101,7 +1101,7 @@ describe("the app's host, after a launch that couldn't use secure storage", () =
     expect(engines.sort()).toEqual([a.id, c.id].sort());
   }, 30_000);
 
-  it("#3872: a computer paired again stays while its removal can't be saved, and once removed doesn't come back", async () => {
+  it("#3872: a computer paired again and forgotten before secure storage answers doesn't come back", async () => {
     const ssh = boxTransport(await engineBox()).transport;
     const [a, b, c] = await Promise.all([
       computerWith("Ada"),
@@ -1119,12 +1119,8 @@ describe("the app's host, after a launch that couldn't use secure storage", () =
     const second = await launch(kept, ssh);
     expect(await second.runtime.connect(await a.link())).toEqual({ kind: "connected" });
     const shown = await homesOnce(second.runtime, ["here", "code"]);
-    const again = shown.find((home) => home.kind === "code")!.id;
-    // Not kept, so not done: it would be back at the next launch.
-    expect(await second.runtime.forget(again)).toEqual({ state: "save-failed" });
-    await homesOnce(second.runtime, ["here", "code"]);
+    await second.runtime.forget(shown.find((home) => home.kind === "code")!.id);
     kept.state.available = true;
-    expect(await second.runtime.forget(again)).toEqual({ state: "removed" });
     expect(await second.runtime.connect(await c.link())).toEqual({ kind: "connected" });
     await homesOnce(second.runtime, ["here", "code"]);
     await second.quit();

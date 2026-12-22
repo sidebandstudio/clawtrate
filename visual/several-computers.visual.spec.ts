@@ -926,6 +926,45 @@ test.describe("Settings › Computers, another computer, dark, at phone", () => 
     await expect(sheet.getByTestId("setup-elsewhere")).toHaveCount(0);
   });
 
+  test("#4082: set up again from another window, the sheet of its unsaved removal asks afresh, and nothing is removed without that press", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", MACHINES);
+    await writeFailsOnce(page, "mac-mini");
+    await row(settings, "mac-mini").locator(".mh-open").click();
+    await settings.getByRole("button", { name: "Remove Clawtrate from mac-mini…" }).click();
+    const sheet = page.getByTestId("machine-remove");
+    const remove = sheet.getByRole("button", { name: "Remove", exact: true });
+    await remove.click();
+    await expect(sheet.getByRole("button", { name: "Try again" })).toBeVisible();
+    // Another window set it up again: connected, and the host's failure gone.
+    await page.evaluate(() => {
+      const fixture = (window as unknown as Fixture).clawtrateFixture;
+      fixture.setState((state) => {
+        const machine = state.connection.machine!;
+        const list = machine.list!.map((each) =>
+          each.target === "mac-mini" ? { ...each, revoked: false, removal: null } : each,
+        );
+        return {
+          ...state,
+          botHomes: state.botHomes!.map((home) =>
+            home.id === "home-mac-mini" ? { ...home, connected: true } : home,
+          ),
+          connection: { ...state.connection, machine: { ...machine, kept: list[0]!, list } },
+        };
+      });
+    });
+    await expect(sheet.getByRole("button", { name: "Try again" })).toHaveCount(0);
+    await expect(sheet.getByRole("alert")).toHaveCount(0);
+    await expect(sheet.locator("#machine-remove-line")).toHaveText(
+      "Clawtrate stops there and This Mac disconnects. Your bots and their files stay on mac-mini. Install again to bring them back.",
+    );
+    expect(await calls(page)).toHaveLength(1);
+    await remove.click();
+    await expect(sheet).toHaveCount(0);
+    expect(await calls(page)).toHaveLength(2);
+  });
+
   test("#4082: Remove while this window sets a computer up says a computer is being added", async ({
     page,
   }) => {

@@ -876,21 +876,35 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   /**
    * The list as the store holds it, and its one write chain: each change is made to that list in
    * its turn, never to one read before it, and the list is the new one only once its write landed.
-   * One the store couldn't keep now (`MachineStore.save`) is the list for this run all the same,
-   * unless `landed` asks for a kept write. It answers whether the write was kept.
+   * One the store couldn't keep now (`MachineStore.save`) is the list for this run all the same. It
+   * answers whether the write was kept. A removal names the entry it takes out (`gone`) and answers
+   * whether that is done: while the file holds it, only once a write is kept, and nothing changes
+   * until then. One the file never held is gone once it is out of the list.
    */
   // Bound: one entry per machine kept, as `machines`.
   let listed: KeptMachine[] = machines.map((each) => each.kept!);
+  /**
+   * Which of them the saved file holds, by id, as the last write that was kept left it. One added
+   * while secure storage was away isn't there until a later write is kept.
+   */
+  // Bound: one per machine in the list last written.
+  let inFile: ReadonlySet<string> = new Set(listed.map(idOf));
   let writing: Promise<void> = Promise.resolve();
-  const keep = (change: (list: readonly KeptMachine[]) => KeptMachine[], landed = false) => {
+  const keep = (change: (list: readonly KeptMachine[]) => KeptMachine[], gone?: string) => {
     const done = writing.then(async () => {
       const next = change(listed);
       const [first, ...others] = next;
-      const kept = await kept$.save(
-        first === undefined ? null : { ...first, ...(others.length === 0 ? {} : { others }) },
-      );
-      if (kept || !landed) listed = next;
-      return kept;
+      const needed = gone === undefined || inFile.has(gone);
+      const kept = await kept$
+        .save(first === undefined ? null : { ...first, ...(others.length === 0 ? {} : { others }) })
+        .catch((error: unknown) => {
+          if (needed) throw error;
+          return false;
+        });
+      if (gone !== undefined && needed && !kept) return false;
+      if (kept) inFile = new Set(next.map(idOf));
+      listed = next;
+      return kept || gone !== undefined;
     });
     writing = done.then(
       () => {},
@@ -904,9 +918,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
    */
   const keepEntry = (machine: Machine, change: (kept: KeptMachine) => KeptMachine) =>
     keep((list) => list.map((each) => (idOf(each) === machine.id ? change(each) : each)));
-  /** Takes the entry of `machine` out of the list: whether that write was kept, never throwing. */
+  /** Takes the entry of `machine` out of the list: whether that is done, never throwing. */
   const keepWithout = (machine: Machine) =>
-    keep((list) => list.filter((each) => idOf(each) !== machine.id), true).catch(() => false);
+    keep((list) => list.filter((each) => idOf(each) !== machine.id), machine.id).catch(() => false);
   /** Once every write asked so far has landed or failed, those asked meanwhile too. */
   const written = async () => {
     let tail: Promise<void>;

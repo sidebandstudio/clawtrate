@@ -941,6 +941,16 @@ export function RemoveSheet({
   const [again, setAgain] = useState<"remove" | "forget">("remove");
   // A press refused while another change runs: why, and nothing else changes.
   const [refused, setRefused] = useState<string | null>(null);
+  // The host lets go of its failure once the computer is set up again, as from another window. Try
+  // again would remove that new setup: the sheet asks afresh instead.
+  const hosts = useRef(removal);
+  useEffect(() => {
+    if (hosts.current !== null && removal === null) {
+      setFailed(null);
+      setAgain("remove");
+    }
+    hosts.current = removal;
+  }, [removal]);
   const infoId = useId();
   const { name } = machine;
   const ssh = machine.kind === "ssh";
