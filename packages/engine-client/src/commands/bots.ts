@@ -20,6 +20,7 @@ import {
   type InstructionRead,
   type MemoryChange,
   type BotReferences,
+  type ReferenceNow,
   type MemoryEntry,
   type MemoryUnread,
   type MemoryFile,
@@ -371,6 +372,12 @@ export const BOT_COMMANDS = {
   // from one.
   async listBotReferences(command, { client }) {
     return (await client.read("bot.references", { botId: command.botId })) as BotReferences;
+  },
+  async checkBotReferences(command, { client }) {
+    const { botId, names } = command;
+    return (await client.read("bot.references.check", { botId, names })) as {
+      files: ReferenceNow[];
+    };
   },
   async readBotReference(command, { client }) {
     const { botId, name } = command;

@@ -75,6 +75,7 @@
   ],
   "reads": [
     "askAgent",
+    "checkBotReferences",
     "importHomes",
     "importPreview",
     "importResult",

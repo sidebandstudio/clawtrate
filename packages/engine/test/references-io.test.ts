@@ -1,13 +1,14 @@
 // A reference whose bytes the engine can't read back, on a disk that fails a read (#3868 review):
 // giving that name again is refused, and what is there stays. Reads fail only while `failing`.
-// The same stand-in counts the bytes read, and keeps every file's times still while `still` is set,
-// as a disk that keeps times in steps does within one step (#4228).
+// The same stand-in counts the bytes read and the looks at entries, and keeps every file's times
+// still while `still` is set, as a disk that keeps times in steps does within one step (#4228).
 import type * as Fs from "node:fs";
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
+  rmSync,
   statSync,
   symlinkSync,
   utimesSync,
@@ -19,10 +20,12 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { flushFolder, hashText } from "../src/bots/files.ts";
 import {
   addReferenceFile,
+  givenFilesRead,
   readReferenceFile,
   REFERENCE_CHANGED,
   REFERENCE_GONE,
   referenceFiles,
+  referencesNow,
   referenceTaken,
   removeReferenceFile,
 } from "../src/bots/references.ts";
@@ -32,6 +35,7 @@ const disk = vi.hoisted(() => ({
   failing: false,
   failNext: 0,
   bytes: 0,
+  looks: 0,
   still: undefined as bigint | undefined,
 }));
 
@@ -47,6 +51,7 @@ vi.mock("node:fs", async (original) => {
     return read;
   }) as typeof fs.readSync;
   const lstatSync = ((...args: Parameters<typeof fs.lstatSync>) => {
+    disk.looks += 1;
     const entry = fs.lstatSync(...args);
     if (disk.still !== undefined && entry !== undefined && "mtimeNs" in entry)
       Object.assign(entry, { mtimeNs: disk.still, ctimeNs: disk.still });
@@ -204,4 +209,93 @@ it("#4228: a removal whose read of the file fails says it can't be read, not tha
   expect(readFileSync(at("trip.txt"), "utf8")).toBe(TRIP);
   remove();
   expect(existsSync(at("trip.txt"))).toBe(false);
+});
+
+/** How the named files stand now, and how many bytes were read to say it. */
+function standing(folder: string, given: Parameters<typeof referencesNow>[1], ...names: string[]) {
+  disk.bytes = 0;
+  const now = referencesNow(folder, given, names).map((file) => [file.name, file.now]);
+  return { now, bytes: disk.bytes };
+}
+
+it("#3867: only the files asked about are read, each once, and what is known of the rest stays known", () => {
+  const texts = { "trip.txt": TRIP, "notes.txt": "Bring the passport.\n", "seat.txt": "14C\n" };
+  const { folder, given } = givenFiles(texts);
+  later();
+  expect(standing(folder, given, "notes.txt")).toEqual({
+    now: [["notes.txt", "here"]],
+    bytes: texts["notes.txt"].length,
+  });
+  expect(standing(folder, given, "notes.txt").bytes).toBe(0);
+  // Another line asks for another file: the first stays known, and the third was never read.
+  expect(standing(folder, given, "trip.txt").bytes).toBe(TRIP.length);
+  expect(standing(folder, given, "notes.txt", "trip.txt").bytes).toBe(0);
+  expect(listed(folder, given).bytes).toBe(texts["seat.txt"].length);
+});
+
+it("#3867: a file asked about is here, gone, changed or unread, and one never given is answered by nothing", () => {
+  const { folder, given, at } = givenFiles({
+    "here.txt": TRIP,
+    "gone.txt": TRIP,
+    "longer.txt": TRIP,
+    "same-size.txt": TRIP,
+    "locked.txt": TRIP,
+  });
+  rmSync(at("gone.txt"));
+  writeFileSync(at("longer.txt"), `${TRIP}And back at noon.\n`);
+  writeFileSync(at("same-size.txt"), TRIP.replace("9:15", "9:45"));
+  chmodSync(at("locked.txt"), 0o000);
+  onTestFinished(() => chmodSync(at("locked.txt"), 0o644));
+  writeFileSync(at("own.txt"), "The bot's own.\n");
+  const names = [...given.map((each) => each.name), "own.txt"];
+  expect(standing(folder, given, ...names).now).toEqual([
+    ["here.txt", "here"],
+    ["gone.txt", "gone"],
+    ["longer.txt", "changed"],
+    ["same-size.txt", "changed"],
+    ["locked.txt", "unread"],
+  ]);
+  // While the disk fails its reads nothing is claimed of the file, and one failed read is tried again.
+  disk.failing = true;
+  try {
+    expect(standing(folder, given, "here.txt").now).toEqual([["here.txt", "unread"]]);
+  } finally {
+    disk.failing = false;
+  }
+  disk.failNext = 1;
+  expect(standing(folder, given, "here.txt").now).toEqual([["here.txt", "here"]]);
+});
+
+/** Which given files a call of `paths` read, with the looks and the bytes it took to say so. */
+function readBy(folder: string, given: Parameters<typeof givenFilesRead>[2], ...paths: string[]) {
+  disk.bytes = 0;
+  disk.looks = 0;
+  const read = givenFilesRead({ folder, real: folder }, paths, given).map((file) => file.name);
+  return { read, looks: disk.looks, bytes: disk.bytes };
+}
+
+it("#3867: a read outside the given files' folder, or by a bot given none, never touches the disk", () => {
+  const { folder, given } = givenFiles({ "trip.txt": TRIP });
+  const nothing = { read: [], looks: 0, bytes: 0 };
+  expect(readBy(folder, given, "notes.md", "/work/trip.txt", "old/references/trip.txt")).toEqual(
+    nothing,
+  );
+  expect(readBy(folder, given, "way/../references/trip.txt")).toEqual(nothing);
+  expect(readBy(folder, [], "references/trip.txt")).toEqual(nothing);
+  expect(readBy(folder, given, "references/trip.txt").looks).toBeGreaterThan(0);
+});
+
+it("#3867: a given file read again and again is read once to know it, and once more only when it changed", () => {
+  const { folder, given, at } = givenFiles({ "trip.txt": TRIP, "seat.txt": "14C\n" });
+  later();
+  const trip = () => readBy(folder, given, "references/trip.txt");
+  expect(trip()).toMatchObject({ read: ["trip.txt"], bytes: TRIP.length });
+  expect(trip()).toMatchObject({ read: ["trip.txt"], bytes: 0 });
+  // Another file read between leaves it known, and so is it for the line that asks how it stands.
+  expect(readBy(folder, given, "references/seat.txt").bytes).toBe(4);
+  expect(trip()).toMatchObject({ read: ["trip.txt"], bytes: 0 });
+  expect(standing(folder, given, "trip.txt")).toEqual({ now: [["trip.txt", "here"]], bytes: 0 });
+  writeFileSync(at("trip.txt"), TRIP.replace("9:15", "9:45"));
+  expect(trip()).toMatchObject({ read: [], bytes: TRIP.length });
+  expect(trip()).toMatchObject({ read: [], bytes: 0 });
 });
