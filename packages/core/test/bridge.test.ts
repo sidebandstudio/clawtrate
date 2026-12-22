@@ -77,6 +77,36 @@ describe("parseBridgeCommand", () => {
     expect(parseBridgeCommand(read)).toEqual(read);
   });
 
+  it("#4026: Remove names one bot and one account, and nothing that would narrow or widen it", () => {
+    const stamp = { gatewayId: "engine", target: 1, hello: 2 };
+    const at = { connectionId: "desk", botId: "otto", reviewed: 7, stamp };
+    const remove = { type: "removeGoogleAccess", ...at };
+    expect(parseBridgeCommand(remove)).toEqual(remove);
+    for (const extra of [
+      { mode: "off" },
+      { mode: "allow" },
+      { abilities: ["read"] },
+      { abilities: [] },
+      { capability: "send" },
+      { botIds: ["otto", "pip"] },
+      { all: true },
+    ])
+      expect(() => parseBridgeCommand({ ...remove, ...extra }), JSON.stringify(extra)).toThrow(
+        "invalid access",
+      );
+    for (const wrong of [
+      { botId: ["otto", "pip"] },
+      { botId: undefined },
+      { connectionId: ["desk", "club"] },
+      { connectionId: undefined },
+      { reviewed: undefined },
+      { reviewed: -1 },
+      { stamp: undefined },
+      { stamp: { gatewayId: "engine", target: 1 } },
+    ])
+      expect(() => parseBridgeCommand({ ...remove, ...wrong }), JSON.stringify(wrong)).toThrow();
+  });
+
   it("#3348: Mac input carries only a bounded gesture with a task, a view and a frame", () => {
     const key = "agent:otto:disk-space";
     const stamp = { gatewayId: "engine", target: 1, hello: 2 };

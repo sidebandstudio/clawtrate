@@ -2041,6 +2041,9 @@ export const initialState: ClawtrateState = {
 export type GoogleAbility = "read" | "draft" | "calendar-read";
 export const GOOGLE_ABILITIES: readonly GoogleAbility[] = ["read", "draft", "calendar-read"];
 
+/** Each kind of access the engine keeps for a bot on a Google account, whatever its value. */
+export type GoogleCapability = GoogleAbility | "send" | "calendar-change";
+
 /** A Google account the engine's owner connected, as Settings shows it to the owner. */
 export interface GoogleAccount {
   id: string;

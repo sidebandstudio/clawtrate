@@ -483,9 +483,11 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
     const held = account.grants
       .filter((grant) => grant.botId === botId)
       .map((grant) => grant.capability);
+    // As with an explicit Off, one that finds nothing supersedes earlier choices too.
+    const off: ConnectionCapability[] = held.length > 0 ? held : ["draft"];
     return {
       events: [
-        ...held.map((capability) => ({
+        ...off.map((capability) => ({
           kind: "grant.changed",
           payload: { connectionId, botId, capability, mode: "off" },
         })),
