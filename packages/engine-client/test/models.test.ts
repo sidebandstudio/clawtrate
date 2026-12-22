@@ -215,7 +215,7 @@ describe("models on the engine", () => {
     });
     const patch = { model: "codex/gpt-b" };
     await me.apply({ type: "setTaskModel", task, stamp: stamp(me.client), patch });
-    expect(sent("bot.update").slice(before.bot)).toEqual([{ botId, model: "gpt-b", effort: null }]);
+    expect(sent("bot.update").slice(before.bot)).toEqual([{ botId, model: "gpt-b" }]);
     expect(sent("task.model.set").slice(before.task)).toEqual([{ taskId: key, model: null }]);
 
     await until(me.client, () => me.client.bot(botId)?.model === "gpt-b");

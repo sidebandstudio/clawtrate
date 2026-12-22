@@ -1594,6 +1594,16 @@ export type BotPermissions = (typeof PERMISSIONS)[number];
 export type BotClosedTo = "all" | readonly string[];
 /** The most runs a day a bot's limit can be set to. */
 export const RUNS_A_DAY_MAX = 1000;
+/**
+ * `bot.update`'s `edit`: what a person added to and took off a bot's lists, put on each list as it
+ * is when the command commits. Adding what is there, or removing what is gone, changes nothing.
+ * `writeOnly` is one setting, given whole, null to take it away. A bot closed to `all` stays so.
+ */
+export interface BotEdit {
+  rules?: { add?: string[]; remove?: string[]; writeOnly?: string[] | null };
+  closedTo?: { add?: string[]; remove?: string[] };
+  allowed?: { remove: AllowedAction[] };
+}
 /** A bot's `closedTo` names at most this many bots. */
 export const CLOSED_TO_MAX_BOTS = 64;
 
@@ -2898,6 +2908,11 @@ export type ServerFrame =
        * it, so an app offers marking them only after this.
        */
       pageRevisions?: true;
+      /**
+       * `bot.update` takes an `edit` (`BotEdit`). An engine without it ignores one, so an app sends
+       * it a changed list whole.
+       */
+      botEdits?: true;
       /** This connection may ask for `skills.inventory`. */
       skillInventory?: true;
       /** A paired manager can approve and revoke this Mac's computer use. */

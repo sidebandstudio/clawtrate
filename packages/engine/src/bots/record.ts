@@ -21,6 +21,7 @@ import {
 import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
 import { closedByChange } from "./stop-asking.ts";
+import { withEdit } from "./edit.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import { mainTaskCreated } from "../tasks/main.ts";
 import type {
@@ -1124,7 +1125,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   "bot.update": (state, command, newId) =>
     decide(() => {
-      const { payload } = command;
+      const payload = withEdit(state.bot(botIdOf(command)), command.payload);
       const change: Payload = {};
       if ("label" in payload) change.label = checkLabel(payload.label);
       if ("agent" in payload) change.agent = agentOf(payload.agent);

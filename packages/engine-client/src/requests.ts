@@ -75,7 +75,7 @@ type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
 
 type Support = Pick<
   ConnectionState,
-  "replyQuotes" | "briefs" | "briefRoutines" | "routineGuards" | "proposalReceipts"
+  "replyQuotes" | "briefs" | "briefRoutines" | "routineGuards" | "proposalReceipts" | "botEdits"
 >;
 
 /** A command may already have taken effect. Never try it again where its fields would be ignored. */
@@ -85,6 +85,7 @@ function canRepeat(
 ): boolean {
   if (kind === "message.send" && Array.isArray(payload.quotes) && payload.quotes.length)
     return now.replyQuotes === true;
+  if (kind === "bot.update" && payload.edit !== undefined) return now.botEdits === true;
   if (
     (kind === "checkin.update" || kind === "checkin.remove") &&
     payload.ifChange !== undefined &&
