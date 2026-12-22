@@ -83,6 +83,8 @@ export interface OpenControl {
    */
   start?: string;
   running?: () => boolean;
+  /** Whether a turn is running or queued: `update` waits, for a while, until none is. */
+  turnsRunning?: () => boolean;
   /** The engine's version; `ENGINE_VERSION`, but for an engine a test started as another. */
   version?: string;
 }
@@ -173,6 +175,7 @@ export async function answerControl(
         start: engine.start,
         running: engine.running?.() === true,
       }),
+      ...(engine.turnsRunning !== undefined && { turnsRunning: engine.turnsRunning() }),
     };
   }
   if ((kind === "tunnel-on" || kind === "tunnel-off") && keys.length === 0) {
