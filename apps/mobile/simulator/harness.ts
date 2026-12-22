@@ -710,6 +710,35 @@ export function saveScreen(
 }
 
 /**
+ * Save what is on screen as a check fails, wherever it was waiting, before its clean-up changes it:
+ * one picture, then Maestro's view of it, where `saveScreen` puts them. It only explains a failure,
+ * so it never fails, and a read that stalls is stopped after two minutes.
+ */
+export async function keepFailedScreen(
+  check: string,
+  options: {
+    output?: string;
+    takeScreenshot?: (file: string) => void;
+    read?: (signal: AbortSignal, deadline: number) => Promise<string>;
+  } = {},
+): Promise<{ png: string | null; json: string | null }> {
+  const { read = screenText, ...saving } = options;
+  // A check's title can be longer than a file's name may be; it starts with its id.
+  const name = `failed ${check.slice(0, 100)}`;
+  const { png } = saveScreen(name, null, saving);
+  const limit = 2 * 60_000;
+  let raw: string | null = null;
+  try {
+    const seen = await read(AbortSignal.timeout(limit), performance.now() + limit);
+    raw = withoutCredential(parseLayout(seen).raw);
+  } catch {
+    // The picture is what there is.
+  }
+  const { json } = saveScreen(name, raw, { ...saving, takeScreenshot: () => {} });
+  return { png, json };
+}
+
+/**
  * Wait for `pick` to find what it needs in Maestro's layout, retrying with `until`.
  * If the wait times out or a read throws, save a screenshot and the last raw hierarchy so CI
  * keeps what was on screen (#2015).
@@ -981,10 +1010,11 @@ function exited(result: SimctlResult): boolean {
 
 /** A run's output, or an error that names the command and holds what simctl said. */
 /** Keep the test engine's credential out of the failure report. */
-function scrubbed(message: string): Error {
+function withoutCredential(text: string): string {
   const credential = process.env.CLAWTRATE_IOS_ENGINE_CREDENTIAL;
-  return new Error(credential ? message.replaceAll(credential, "[redacted]") : message);
+  return credential ? text.replaceAll(credential, "[redacted]") : text;
 }
+const scrubbed = (message: string) => new Error(withoutCredential(message));
 
 function simctlOutput(args: string[], result: SimctlResult, limitMs: number): string {
   if (stoppedAtLimit(result))
