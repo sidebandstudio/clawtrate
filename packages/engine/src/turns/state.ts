@@ -320,6 +320,7 @@ type TurnView = Pick<
   | "turnsOfMessage"
   | "callCount"
   | "handoffsOf"
+  | "answersGiven"
   | "delegation"
   | "handoffTo"
   | "pendingHandoffsTo"
@@ -388,6 +389,20 @@ export function turnView(db: DatabaseSync): TurnView {
           .prepare("SELECT count(*) AS n FROM items WHERE turn_id = ? AND kind <> 'thinking'")
           .get(turnId)?.n,
       ),
+    answersGiven: (turnIds) =>
+      db
+        .prepare(
+          // Given to the call that waited; or back with no turn of its own, and then given to a
+          // retry's call (`handoff.take`), under a mark of its own.
+          `SELECT h.turn_id FROM handoffs AS h
+           WHERE h.source_turn_id IN (SELECT value FROM json_each(?1)) AND h.tool = 'message_bot'
+             AND h.turn_id IS NOT NULL
+             AND (h.reply_back = ?2 OR EXISTS (SELECT 1 FROM messages
+               WHERE messages.task_id = h.source_task_id AND messages.from_task = h.task_id
+                 AND messages.handed_at IS NOT NULL AND ${givenLate("messages")}))`,
+        )
+        .all(JSON.stringify(turnIds), REPLY_GIVEN)
+        .map((row) => String(row.turn_id)),
     handoffsOf: (turnId) =>
       db
         .prepare("SELECT * FROM handoffs WHERE source_turn_id = ? ORDER BY rowid")
@@ -881,6 +896,13 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
          AND subscriptions.home_changed = 0
          AND NOT EXISTS (SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id)`,
     ).run(value(event, "turnId"));
+    // Given again, in a new conversation that holds them too: what was given late with the turn's
+    // own message keeps the mark they share.
+    db.prepare(
+      `UPDATE messages SET handed_at = ?1 WHERE ${givenLate("messages")}
+         AND (task_id, handed_at) = (SELECT asked.task_id, asked.handed_at FROM turns
+           JOIN messages AS asked ON asked.id = turns.message_id WHERE turns.id = ?2)`,
+    ).run(event.occurredAt, value(event, "turnId"));
     db.prepare(
       "UPDATE messages SET handed_at = ? WHERE id = (SELECT message_id FROM turns WHERE id = ?)",
     ).run(event.occurredAt, value(event, "turnId"));
@@ -1214,7 +1236,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   // keeps that a call was given the reply, which nothing else says.
   "handoff.target"(db, { payload }) {
     if (payload.targetEnd !== "replied") return;
-    db.prepare("UPDATE handoffs SET reply_back = ? WHERE task_id = ? AND reply_back = 0").run(
+    db.prepare("UPDATE handoffs SET reply_back = ? WHERE task_id = ?").run(
       REPLY_GIVEN,
       String(payload.taskId),
     );
@@ -1233,6 +1255,16 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     );
   },
 };
+
+/**
+ * What a turn is given late, as a condition on the message `late`: a reply that came back, a
+ * person's message handed straight to another bot, or an answer an archive set aside, never one a
+ * turn began with. The same condition says whose words count in the turn (`turns/speaker.ts`).
+ */
+export const givenLate = (late: string) => `(${late}.from_task IS NOT NULL
+               OR ${late}.handed_to_json IS NOT NULL
+               OR (${late}.answers_json IS NOT NULL AND ${late}.turn_id IS NULL))
+             AND NOT EXISTS (SELECT 1 FROM turns AS own WHERE own.message_id = ${late}.id)`;
 
 export const TURN_PROJECTORS: Record<string, Projector> = Object.fromEntries(
   Object.entries(projectors).map(([kind, project]) => [

@@ -253,6 +253,8 @@ export interface StateView
   turnsOfMessage(messageId: string): Turn[];
   /** How many calls the turn holds: its work items but its thinking. */
   callCount(turnId: string): number;
+  /** The turns of other bots whose answers these turns' own `message_bot` calls were given. */
+  answersGiven(turnIds: readonly string[]): string[];
   /** The tasks the turn's tools started, as each was bound when made, in the order made. */
   handoffsOf(turnId: string): Handoff[];
   /** A whole job handed to a task, and which call still needs a receipt, if any. */

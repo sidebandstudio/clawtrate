@@ -7,5 +7,6 @@
     - alert: Quit Clawtrate and open it again.
     - group: Details
     - button "Try again"
-    - link "Get help":
+    - button "Get help"
+    - link "Troubleshooting":
       - /url: https://clawtrate.dev/docs/#troubleshooting

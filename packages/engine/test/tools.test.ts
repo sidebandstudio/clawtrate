@@ -5607,7 +5607,7 @@ describe("proof that a call is the engine's own", () => {
 
 describe("#3617: a bot's settings tools go by the words of its turn", () => {
   const NOT_MANAGING =
-    "Someone in this task can't change bot settings, so you can't make this change here.";
+    "Someone whose words you were given can't change bot settings, so you can't make this change here.";
 
   /** A task of Ada's with a turn running on one message sent as `from`, and its session. */
   const workingFrom = async (e: Awaited<ReturnType<typeof engine>>, from: From) => {
