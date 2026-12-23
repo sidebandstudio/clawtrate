@@ -112,28 +112,36 @@ describe("a file from the engine", () => {
 
   it("#4187: of the largest size passes through without being held", async () => {
     const { linkId } = await withFile();
-    const size = 32 * MIB;
-    let made = 0;
-    let most = 0;
-    // Slack stops reading at the start and half way, until nothing more comes from the engine.
-    // What was made and not read by then is held somewhere on the way.
-    let stop = 0;
-    world.slack.reading.each = async (read) => {
-      if (read <= stop) return;
-      stop = stop === 0 ? size / 2 : size;
-      for (let before = -1; before !== made;) {
-        before = made;
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      most = Math.max(most, made - read);
+    // Slack stops reading at the start and after some MiB, until nothing more leaves the engine.
+    // What the service took by then and Slack hasn't read, the service holds. The rest of what left
+    // the engine is in the buffers of the connection between the two.
+    const held = async (size: number) => {
+      const stops = [0, 8 * MIB];
+      const before = world.host.taken();
+      const most = { service: 0, connection: 0 };
+      let made = 0;
+      world.slack.reading.each = async (read) => {
+        if (stops[0] === undefined || read <= stops[0]) return;
+        stops.shift();
+        for (let last = -1; last !== made;) {
+          last = made;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        const taken = world.host.taken() - before;
+        most.service = Math.max(most.service, taken - read);
+        most.connection = Math.max(most.connection, made - taken);
+      };
+      const body = bytes(size, (piece) => (made += piece));
+      const handed = await world.file(own, "POST", chatFilePath(linkId), given(size), body);
+      expect(handed.status).toBe(200);
+      expect(world.slack.carried.at(-1)).toMatchObject({ method: "POST", size });
+      expect(stops).toEqual([]);
+      return most;
     };
-    const body = bytes(size, (piece) => (made += piece));
-    const handed = await world.file(own, "POST", chatFilePath(linkId), given(size), body);
-    expect(handed.status).toBe(200);
-    expect(world.slack.carried.at(-1)).toMatchObject({ method: "POST", size });
-    console.log("most held", most, "of", size);
-    expect(most).toBeGreaterThan(0);
-    expect(most).toBeLessThan(size / 4);
+    const size = 32 * MIB;
+    const [half, whole] = [await held(size / 2), await held(size)];
+    expect(half.service).toBeLessThan(MIB);
+    expect(whole.service).toBeLessThan(MIB);
     const larger = await world.file(own, "POST", chatFilePath(linkId), given(size + 1), "x");
     expect(larger.status).toBe(413);
   });
