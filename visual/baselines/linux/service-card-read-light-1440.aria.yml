@@ -1,0 +1,8 @@
+- 'region "Post this in #desk on Slack?"':
+  - 'heading "Post this in #desk on Slack?" [level=2]'
+  - paragraph: "Everyone in #desk sees it."
+  - article "The reply":
+    - paragraph: The disks on the rack are at 71% after Tuesday's cleanup. The next check is on Monday.
+  - paragraph: "Written after reading #desk."
+  - button "Post"
+  - button "Don’t post"

@@ -2809,6 +2809,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         use: ENUM,
         needsUpdate: FLAG,
         read: ENUM,
+        readEnded: ENUM,
         trouble: ENUM,
       }),
     ),

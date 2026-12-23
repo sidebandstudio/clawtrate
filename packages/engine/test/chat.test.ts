@@ -910,6 +910,25 @@ it("#4187: losing the role stops work at each step, and nothing is posted", asyn
   expect(f.links()).toEqual([link.id]);
 });
 
+it("#4187: losing the role ends reading the channel, also of messages that are on their way", async () => {
+  const f = await open();
+  const link = f.link(CHANNEL);
+  f.chat.setReads(link.id, true);
+  f.steps = [HOLD];
+  f.chat.receive(f.message(link));
+  await vi.waitFor(() => expect(f.given.length).toBe(1));
+  const turnId = f.record.snapshot(f.taskOf(link)).turns[0]!.id;
+  const allowed = f.chat.reading(turnId, "channel");
+  if (typeof allowed === "string") throw new Error(`Nothing could be read: ${allowed}.`);
+  f.role("sam", "manager");
+  expect(f.chat.reading(turnId, "channel")).toBe("off");
+  expect(f.chat.keepRead(turnId, allowed, [{ at: "1800000000.000100" }])).toBe(false);
+  expect(f.chat.readFor(allowed.seq)).toBeUndefined();
+  f.role("sam", "owner");
+  expect(f.chat.keepRead(turnId, allowed, [{ at: "1800000000.000100" }])).toBe(true);
+  expect(f.chat.readFor(allowed.seq)).toBe("channel");
+});
+
 it("#4187: the last check is made with the claim, so a right lost by then posts nothing", async () => {
   const { f, seq, digest } = await asking();
   // Read for the claim itself, and by nothing before it.
