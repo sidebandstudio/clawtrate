@@ -9,6 +9,7 @@
 // refuses to run anywhere but a GitHub-hosted runner, which is discarded afterwards:
 // `CLAWTRATE_REAL_CLAUDE=<path> pnpm exec vitest run packages/agents/test/claude/hooks-real.test.ts`
 
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -22,7 +23,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
-import { NOT_OWN_SKILL, OUTSIDE_FOLDER, SKILL_COMMAND_ASKS } from "../../src/claude/asks.ts";
+import { OUTSIDE_FOLDER, SKILL_COMMAND_ASKS } from "../../src/claude/asks.ts";
 import { ClaudeAdapter, type OpenSessionInput } from "../../src/index.ts";
 import { Heard } from "../acp/scripted.ts";
 
@@ -164,6 +165,7 @@ async function start(
     settings: string;
     folder: string;
   }) => Partial<OpenSessionInput> = () => ({}),
+  said: (root: string) => string = () => "Please do the next step.",
 ) {
   const root = realpathSync(tempDir("claude-hooks-"));
   const [home, settings, folder, temporary] = ["home", "settings", "folder", "tmp"].map((name) =>
@@ -247,7 +249,7 @@ async function start(
     await vi.waitFor(() => expect(() => process.kill(last, 0)).toThrow(), 20_000);
   });
   const heard = new Heard(session);
-  await session.startTurn({ turnId: TURN, text: "Please do the next step.", files: [] });
+  await session.startTurn({ turnId: TURN, text: said(root), files: [] });
   /** The turn's end, with what the program offered and gave back, for the run's log. */
   const end = async () => {
     const ended = await heard.ended(TURN);
@@ -465,6 +467,13 @@ async function toolServer(): Promise<string> {
 }
 
 describe.skipIf(PROGRAM === "")("what a session kept to the bot's folder loads and reads", () => {
+  const timeout = 120_000;
+  const write = (path: string, text: string) => {
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, text);
+  };
+  const skill = (name: string, description: string, text: string) =>
+    `---\nname: ${name}\ndescription: ${description}\n---\n\n${text}\n`;
   /** What stands in each place, by the word its file says. */
   const THEIRS = ["ABOVE-FILE", "ABOVE-LOCAL", "ABOVE-FOLDER", "ABOVE-RULE", "PERSON-FILE"];
 
@@ -487,23 +496,33 @@ describe.skipIf(PROGRAM === "")("what a session kept to the bot's folder loads a
                 { tool: "Read", input: { file_path: join(folder, "link.txt") } },
                 { tool: "Skill", input: { skill: "above" } },
                 { tool: "Skill", input: { skill: "theirs" } },
+                { tool: "Skill", input: { skill: "both" } },
+                { tool: "Skill", input: { skill: "tidy" } },
               ]
             : []),
         ],
         ({ root, settings, folder }) => {
-          const write = (path: string, text: string) => {
-            mkdirSync(join(path, ".."), { recursive: true });
-            writeFileSync(path, text);
-          };
+          // One repository, the bot's folder in it: its skills are looked for up to the top.
+          execFileSync("git", ["init", "-q", root]);
           write(join(root, "CLAUDE.md"), "ABOVE-FILE");
           write(join(root, "CLAUDE.local.md"), "ABOVE-LOCAL");
           write(join(root, ".claude", "CLAUDE.md"), "ABOVE-FOLDER");
           write(join(root, ".claude", "rules", "plan.md"), "ABOVE-RULE");
           write(join(settings, "CLAUDE.md"), "PERSON-FILE");
-          const skill = (name: string) =>
-            `---\nname: ${name}\ndescription: Plans.\n---\n\nSKILL-TEXT\n`;
-          write(join(root, ".claude", "skills", "above", "SKILL.md"), skill("above"));
-          write(join(settings, "skills", "theirs", "SKILL.md"), skill("theirs"));
+          for (const name of ["above", "both", "tidy"])
+            write(
+              join(root, ".claude", "skills", name, "SKILL.md"),
+              skill(name, "ABOVE-DESCRIPTION", "SKILL-TEXT"),
+            );
+          write(
+            join(settings, "skills", "theirs", "SKILL.md"),
+            skill("theirs", "THEIR-DESCRIPTION", "SKILL-TEXT"),
+          );
+          write(
+            join(folder, ".claude", "skills", "both", "SKILL.md"),
+            skill("both", "OWN-DESCRIPTION", "OWN-SKILL-TEXT"),
+          );
+          write(join(folder, ".claude", "commands", "tidy.md"), "OWN-COMMAND-TEXT");
           write(join(root, "outside.txt"), "OUTSIDE-TEXT");
           write(join(root, "files", "sent.txt"), "SENT-TEXT");
           symlinkSync(join(root, "outside.txt"), join(folder, "link.txt"));
@@ -537,15 +556,115 @@ describe.skipIf(PROGRAM === "")("what a session kept to the bot's folder loads a
         true,
         true,
         true,
+        false,
+        true,
       ]);
       const said = api.results.map((result) => JSON.stringify(result));
       expect(said[1]).toContain("SENT-TEXT");
       expect(said[2]).toContain(OUTSIDE_FOLDER);
       expect(said[3]).toContain(OUTSIDE_FOLDER);
-      expect(said[4]).toContain(NOT_OWN_SKILL);
-      expect(api.all).not.toContain("OUTSIDE-TEXT");
-      expect(api.all).not.toContain("SKILL-TEXT");
+      // The bot's own of two with one name, and no command a skill above goes before.
+      expect(api.all).toContain("OWN-SKILL-TEXT");
+      expect(api.all).toContain("OWN-DESCRIPTION");
+      expect(api.all).not.toMatch(/OUTSIDE-TEXT|(?<!OWN-)SKILL-TEXT|(?:ABOVE|THEIR)-DESCRIPTION/u);
       expect(existsSync(join(root, "server-started"))).toBe(false);
+    },
+  );
+
+  it.each([
+    { ownFolderOnly: true, what: "neither" },
+    { ownFolderOnly: false, what: "both" },
+  ])(
+    "#4187: with ownFolderOnly $ownFolderOnly, an AGENTS.md above a folder with no CLAUDE.md and the program's own memory: $what",
+    { timeout },
+    async ({ ownFolderOnly }) => {
+      const started = await start(
+        ownFolderOnly,
+        (folder) => [{ tool: "Read", input: { file_path: join(folder, "own.txt") } }],
+        ({ root, settings, folder }) => {
+          write(join(root, "AGENTS.md"), "ABOVE-AGENTS");
+          write(join(root, ".claude", "AGENTS.md"), "ABOVE-FOLDER-AGENTS");
+          write(join(folder, "AGENTS.md"), "OWN-AGENTS");
+          write(join(folder, "own.txt"), "OWN-TEXT");
+          const project = folder.replaceAll(/[^a-zA-Z0-9]/gu, "-");
+          write(join(settings, "projects", project, "memory", "MEMORY.md"), "- MEMORY-TEXT\n");
+          return { ...(ownFolderOnly && { ownFolderOnly }) };
+        },
+      );
+      expect(await started.end()).toMatchObject({ outcome: "finished" });
+      const words = ["ABOVE-AGENTS", "ABOVE-FOLDER-AGENTS", "MEMORY-TEXT"];
+      const loaded = words.filter((word) => started.api.all.includes(word));
+      expect(loaded).toEqual(ownFolderOnly ? [] : words);
+    },
+  );
+
+  for (const where of ["the person's message", "a skill's text", "a skill's arguments"]) {
+    it.each([
+      { ownFolderOnly: true, what: "isn't read" },
+      { ownFolderOnly: false, what: "is" },
+    ])(
+      `#4187: with ownFolderOnly $ownFolderOnly, a file elsewhere named with @ in ${where} $what`,
+      { timeout },
+      async ({ ownFolderOnly }) => {
+        const inMessage = where === "the person's message";
+        const inText = where === "a skill's text";
+        const started = await start(
+          ownFolderOnly,
+          (folder) =>
+            inMessage
+              ? []
+              : [
+                  {
+                    tool: "Skill",
+                    input: { skill: "look", args: inText ? "" : join(folder, "..", "outside.txt") },
+                  },
+                ],
+          ({ root, folder }) => {
+            write(join(root, "outside.txt"), "OUTSIDE-TEXT");
+            write(
+              join(folder, ".claude", "skills", "look", "SKILL.md"),
+              skill(
+                "look",
+                "Reviews.",
+                `LOOK-TEXT: review @${inText ? join(root, "outside.txt") : "$ARGUMENTS"}`,
+              ),
+            );
+            return { ...(ownFolderOnly && { ownFolderOnly }) };
+          },
+          (root) => (inMessage ? `Review @${join(root, "outside.txt")}` : "Please review it."),
+        );
+        expect(await started.end()).toMatchObject({ outcome: "finished" });
+        if (!inMessage) expect(started.api.all).toContain("LOOK-TEXT");
+        expect(started.api.all.includes("OUTSIDE-TEXT")).toBe(!ownFolderOnly);
+      },
+    );
+  }
+
+  it.each([
+    { tool: "WebFetch", input: { url: "https://example.com/menu", prompt: "What is on it?" } },
+    { tool: "WebSearch", input: { query: "lunch near the harbour" } },
+  ])(
+    "#4187: kept to the bot's folder, $tool asks first with the whole address or search, if offered",
+    { timeout },
+    async (call) => {
+      const started = await start(
+        true,
+        () => [call],
+        () => ({ ownFolderOnly: true }),
+      );
+      const card = await started.card();
+      if (card === undefined) expect(started.api.offered).not.toContain(call.tool);
+      else {
+        expect(card).toMatchObject({
+          kind: "approval",
+          prompt: `${call.tool}: ${call.input.url ?? call.input.query}`,
+          action: { kind: "tool", tool: call.tool },
+        });
+        expect(card.action).not.toHaveProperty("exact");
+        await started.session.respond({ requestId: card.id, answer: { optionId: "decline" } });
+      }
+      expect(await started.end()).toMatchObject({ outcome: "finished" });
+      expect(started.api.results).toMatchObject([{ is_error: true }]);
     },
   );
 });

@@ -14,6 +14,7 @@ import {
   Asks,
   NOT_OWN_SKILL,
   OUTSIDE_FOLDER,
+  ownSkills,
   SKILL_COMMAND_ASKS,
 } from "../../src/claude/asks.ts";
 import { OWN_SETTINGS, OWN_SETTINGS_REFUSAL, OwnSettings } from "../../src/settings-files.ts";
@@ -165,10 +166,23 @@ describe("an approval of a file", () => {
 
   it("keeps Claude Code's title when the input names no path", async () => {
     const { events, asks } = asking();
-    const title = "Fetch https://example.com";
-    const input = { url: "https://example.com", prompt: "Summarise" };
-    expect(await decided(asks, events, 1, "WebFetch", input, { title })).toMatchObject({
+    const title = "Stop the preview";
+    const input = { task_id: "b1" };
+    expect(await decided(asks, events, 1, "TaskStop", input, { title })).toMatchObject({
       prompt: title,
+    });
+  });
+
+  it("#4187: names the whole address or search a tool goes online for, never the title alone", async () => {
+    const { events, asks } = asking();
+    const url = `https://example.com/menu?${"day=monday&".repeat(400)}end`;
+    const page = { url, prompt: "Summarise" };
+    expect(
+      await decided(asks, events, 1, "WebFetch", page, { title: "Claude wants to fetch content" }),
+    ).toMatchObject({ prompt: `WebFetch: ${url}` });
+    const search = { query: "lunch near the harbour" };
+    expect(await decided(asks, events, 2, "WebSearch", search)).toMatchObject({
+      prompt: "WebSearch: lunch near the harbour",
     });
   });
 
@@ -734,8 +748,38 @@ describe("the hook before each tool is used, when asking", () => {
       const asked = asks.decide("turn-1", tool, input, { ...options(n), suggestions });
       const card = stand.events.at(-1) as RequestEvent;
       expect(card.options.map(({ id }) => id)).toEqual(["allow_once", "decline"]);
+      expect(card.prompt).toBe(`${tool}: ${"url" in input ? input.url : input.query}`);
       asks.answer(card.id, { optionId: "decline" });
       expect(await asked).toMatchObject({ behavior: "deny" });
+    }
+  });
+
+  it("#4187: a session kept to the bot's folder marks no action as one the app may allow for good, and an ordinary one does", async () => {
+    const at = folder();
+    const calls = [
+      ["Bash", { command: "git status" }, { kind: "command", command: "git status" }],
+      [
+        "Write",
+        { file_path: join(at, "notes.md"), content: "x" },
+        { kind: "file_change", paths: [join(at, "notes.md")] },
+      ],
+      ["WebFetch", { url: "https://example.com" }, { kind: "tool", tool: "WebFetch" }],
+      ["WebSearch", { query: "lunch" }, { kind: "tool", tool: "WebSearch" }],
+      ["TaskStop", { task_id: "b1" }, { kind: "tool", tool: "TaskStop" }],
+    ] as const;
+    const kept = keptToFolder(at);
+    const ordinary = askingEveryTime(at);
+    for (const [n, [tool, input, action]] of calls.entries()) {
+      for (const { asks, stand } of [kept, ordinary]) {
+        const asked = asks.decide("turn-1", tool, input, options(n));
+        const card = stand.events.at(-1) as RequestEvent;
+        expect(card.action, tool).toEqual({
+          ...action,
+          ...(asks === ordinary.asks && { exact: true }),
+        });
+        asks.answer(card.id, { optionId: "decline" });
+        await asked;
+      }
     }
   });
 
@@ -792,6 +836,8 @@ describe("the hook before each tool is used, when asking", () => {
       ["Read", {}],
       ["Read", { file_path: 7 }],
       ["Glob", { pattern: "*", path: join(at, "..") }],
+      ["Glob", { pattern: "../../../*", path: h.sent }],
+      ["Glob", { pattern: join(h.engine, "..", "*"), path: h.sent }],
       ["Glob", { pattern: "../*" }],
       ["Glob", { pattern: "{..,notes}/*" }],
       ["Glob", { pattern: join(h.engine, "..", "*") }],
@@ -871,6 +917,35 @@ describe("the hook before each tool is used, when asking", () => {
         message: NOT_OWN_SKILL,
       });
     }
+    expect(ownSkills(at).toSorted()).toEqual(["menus", "tidy", "trips"]);
+  });
+
+  it("#4187: a command of the bot's isn't its own while a folder above has a skill of that name, and a skill of the bot's is", async () => {
+    const root = tempDir("claude-above-");
+    const at = join(root, "bots", "ada");
+    const write = (path: string) => {
+      mkdirSync(join(path, ".."), { recursive: true });
+      writeFileSync(path, "Tidy up.");
+    };
+    for (const name of ["tidy", "menus"]) write(join(at, ".claude", "commands", `${name}.md`));
+    write(join(at, ".claude", "skills", "trips", "SKILL.md"));
+    for (const name of ["tidy", "trips"]) write(join(root, ".claude", "skills", name, "SKILL.md"));
+    const { asks } = keptToFolder(at);
+    const use = (skill: string) => asks.beforeTool("turn-1", hookInput(at, "Skill", { skill }));
+    expect(await use("tidy")).toEqual(refusedWith(NOT_OWN_SKILL));
+    expect(await use("menus")).toEqual({});
+    expect(await use("trips")).toEqual({});
+    expect(ownSkills(at).toSorted()).toEqual(["menus", "trips"]);
+  });
+
+  it("#4187: names the bot's own skills and commands as the program takes them, and none from a folder with none", () => {
+    const at = folder();
+    expect(ownSkills(at)).toEqual([]);
+    for (const name of ["plan a trip", "menus", "a,b", "c(d)", ".hidden", "e *"]) {
+      mkdirSync(join(at, ".claude", "skills", name), { recursive: true });
+      writeFileSync(join(at, ".claude", "skills", name, "SKILL.md"), "Plan.");
+    }
+    expect(ownSkills(at).toSorted()).toEqual(["menus", "plan a trip"]);
   });
 
   it("answers nothing with full access", async () => {

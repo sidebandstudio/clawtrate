@@ -15,8 +15,8 @@
 // list, and refuses what would run later (`#everyTimeSays`). Kept to the bot's folder as well
 // (`ownFolderOnly`), it puts the web to the person too and refuses what lies outside (`#outside`).
 
-import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, readdirSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import type {
   CanUseTool,
   HookInput,
@@ -122,6 +122,11 @@ const PLACE_READ = new Map([
   ["Grep", "path"],
 ]);
 const PLACE_OPTIONAL = new Set(["Glob", "Grep"]);
+/** What a tool that goes online is given to open or look up, as its card shows it. */
+const WEB_ASKED = new Map([
+  ["WebFetch", "url"],
+  ["WebSearch", "query"],
+]);
 /** Told to the bot when a session kept to its folder would read elsewhere. */
 export const OUTSIDE_FOLDER = "Only files in this bot's own folder can be read here.";
 /** The same for a skill or command that isn't in the bot's folder. */
@@ -337,46 +342,27 @@ export class Asks {
       string,
       unknown
     >;
-    if (tool === "Skill") return this.#ownSkill(input.skill) ? undefined : NOT_OWN_SKILL;
+    if (tool === "Skill") {
+      const own = this.#folder !== undefined && isOwnSkill(this.#folder, input.skill);
+      return own ? undefined : NOT_OWN_SKILL;
+    }
     const field = PLACE_READ.get(tool);
     if (field === undefined) return undefined;
     const folder = this.#folder;
     const place = input[field] === undefined && PLACE_OPTIONAL.has(tool) ? "" : input[field];
     if (folder === undefined || typeof place !== "string") return OUTSIDE_FOLDER;
     const path = place.trim();
-    if (this.#filesFolder !== undefined && isFileInside(this.#filesFolder, path)) return undefined;
+    const handed = this.#filesFolder !== undefined && isFileInside(this.#filesFolder, path);
+    // A pattern leads on from any path, so for one a handed file is a place like any other.
+    if (handed && tool !== "Glob") return undefined;
     const from = cwd ?? folder;
-    if (this.#leadsOut(folder, from, path)) return OUTSIDE_FOLDER;
+    if (leadsOut(folder, from, path)) return OUTSIDE_FOLDER;
     if (tool !== "Glob") return undefined;
     const pattern = typeof input.pattern === "string" ? input.pattern.trim() : "";
     const start = pattern.split(/[*?[{\\]/u, 1)[0]!;
-    return pattern.includes("..") || this.#leadsOut(folder, resolve(from, path), start)
+    return pattern.includes("..") || leadsOut(folder, resolve(from, path), start)
       ? OUTSIDE_FOLDER
       : undefined;
-  }
-
-  /** Whether `path`, read from `from`, may lead out of `folder`. */
-  #leadsOut(folder: string, from: string, path: string): boolean {
-    const root = systemPath(folder);
-    return (
-      path.startsWith("~") ||
-      [resolve(from, path), fromFolder(from, path)].some((each) => {
-        const to = systemPath(each);
-        return to !== root && !isPathInside(root, to);
-      })
-    );
-  }
-
-  /** Whether `name` is a skill or command in the bot's folder, and its file is really there. */
-  #ownSkill(name: unknown): boolean {
-    const folder = this.#folder;
-    if (folder === undefined || typeof name !== "string") return false;
-    const own = name.trim().replace(/^\//u, "");
-    if (own === "" || /^\.|[/\\]/u.test(own)) return false;
-    return [
-      join(".claude", "skills", own, "SKILL.md"),
-      join(".claude", "commands", `${own}.md`),
-    ].some((file) => !this.#leadsOut(folder, folder, file) && existsSync(join(folder, file)));
   }
 
   /** Answers Claude Code's permission callback for a tool call of the turn `turnId`. */
@@ -451,6 +437,7 @@ export class Asks {
     const choices = always
       ? [ALLOW_ONCE, ALWAYS_ALLOW, DECLINE_OPTION]
       : [ALLOW_ONCE, DECLINE_OPTION];
+    const { exact, ...does } = approvalAction(toolName, input, this.#folder, unchecked);
     const event =
       engineTool === undefined
         ? request(
@@ -460,7 +447,8 @@ export class Asks {
             approvalPrompt(toolName, input, options),
             choices,
             {
-              action: approvalAction(toolName, input, this.#folder, unchecked),
+              // Kept to the bot's folder, nothing can be allowed for good, by the app either.
+              action: { ...does, ...(exact && !this.#kept && { exact }) },
               itemId: toolUseID,
             },
           )
@@ -636,6 +624,61 @@ export class Asks {
   }
 }
 
+/** Whether `path`, read from `from`, may lead out of `folder`. */
+function leadsOut(folder: string, from: string, path: string): boolean {
+  const root = systemPath(folder);
+  return (
+    path.startsWith("~") ||
+    [resolve(from, path), fromFolder(from, path)].some((each) => {
+      const to = systemPath(each);
+      return to !== root && !isPathInside(root, to);
+    })
+  );
+}
+
+const skillFile = (name: string) => join(".claude", "skills", name, "SKILL.md");
+
+/**
+ * Whether `name` is a skill or command in the bot's folder, and its file is really there. A skill
+ * of a folder above goes before a command of the same name, so such a command isn't the bot's.
+ */
+function isOwnSkill(folder: string, name: unknown): boolean {
+  if (typeof name !== "string") return false;
+  const own = name.trim().replace(/^\//u, "");
+  if (own === "" || /^\.|[/\\]/u.test(own)) return false;
+  const has = (file: string) => !leadsOut(folder, folder, file) && existsSync(join(folder, file));
+  return (
+    has(skillFile(own)) ||
+    (has(join(".claude", "commands", `${own}.md`)) &&
+      !foldersAbove(folder).some((above) => existsSync(join(above, skillFile(own)))))
+  );
+}
+
+/** Every folder `folder` is in, by its path as given and by where it leads. */
+export function foldersAbove(folder: string): string[] {
+  const above = new Set<string>();
+  for (const start of [folder, systemPath(folder)])
+    for (let at = start; dirname(at) !== at;) above.add((at = dirname(at)));
+  return [...above];
+}
+
+/** The names of the bot's own skills and commands: all that a session kept to its folder is given. */
+export function ownSkills(folder: string): string[] {
+  const listed = (kind: string) => {
+    try {
+      return readdirSync(join(folder, ".claude", kind));
+    } catch {
+      return [];
+    }
+  };
+  const commands = listed("commands").filter((file) => file.endsWith(".md"));
+  const names = [...listed("skills"), ...commands.map((file) => basename(file, ".md"))];
+  // One name the SDK doesn't take would keep the session from opening.
+  return [...new Set(names)].filter(
+    (name) => /^[\p{L}\p{N}_-]+(?:[ .][\p{L}\p{N}_-]+)*$/u.test(name) && isOwnSkill(folder, name),
+  );
+}
+
 const declined = (answer: RequestAnswer) => "optionId" in answer && answer.optionId === DECLINE;
 
 function request(
@@ -665,9 +708,10 @@ function readQuestions(input: Record<string, unknown>): Question[] {
 }
 
 /**
- * The command itself when there is one, and the tool and the file's full path for one that reads,
- * writes or edits a file (see `shownPath`): the person approves what runs or what is opened, not a
- * summary of it. Claude Code's own title when the input names neither, or a path it cannot show.
+ * The command itself when there is one, the tool and the file's full path for one that reads,
+ * writes or edits a file (see `shownPath`), and the tool and the whole address or search for one
+ * that goes online: the person approves what runs or what is opened, not a summary of it. Claude
+ * Code's own title when the input names none of them, or a path it cannot show.
  */
 function approvalPrompt(
   toolName: string,
@@ -677,6 +721,8 @@ function approvalPrompt(
   if (typeof input.command === "string" && input.command.trim() !== "") return input.command;
   const path = shownPath(input.file_path);
   if (path !== undefined) return `${toolName}: ${path}`;
+  const web = input[WEB_ASKED.get(toolName) ?? ""];
+  if (typeof web === "string" && web.trim() !== "") return `${toolName}: ${web}`;
   if (options.title) return options.title;
   const named = [options.displayName, options.description].filter(Boolean).join(": ");
   return named || toolName;

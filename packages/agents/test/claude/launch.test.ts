@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -116,15 +116,20 @@ describe("how Claude Code is started", () => {
       filesFolder: "/tmp/claude-files",
       toolServer,
     } as const;
-    const kept = queryOptions({ ...input, ownFolderOnly: true }, "/bin/claude", callbacks);
+    const cwd = tempDir("claude-kept-");
+    mkdirSync(join(cwd, ".claude", "skills", "menus"), { recursive: true });
+    writeFileSync(join(cwd, ".claude", "skills", "menus", "SKILL.md"), "Plan a menu.");
+    const kept = queryOptions({ ...input, cwd, ownFolderOnly: true }, "/bin/claude", callbacks);
     expect(kept).toMatchObject({
       permissionMode: "default",
       settingSources: ["project", "local"],
       verbatimPrompts: true,
       strictMcpConfig: true,
+      skills: ["menus"],
       env: {
         CLAUDE_CODE_DISABLE_CRON: "1",
         CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+        CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
         CLAUDE_CODE_AUTO_CONNECT_IDE: "0",
         ENABLE_CLAUDEAI_MCP_SERVERS: "false",
       },
@@ -135,7 +140,7 @@ describe("how Claude Code is started", () => {
       disableAllHooks: true,
       autoMemoryEnabled: false,
       disableClaudeAiConnectors: true,
-      claudeMdExcludes: instructionsAbove(INPUT.cwd),
+      claudeMdExcludes: instructionsAbove(cwd),
       permissions: {
         blockReadsOutsideWorkingDirectories: true,
         blockReadsExemptPaths: ["/tmp/claude-files"],
@@ -146,6 +151,7 @@ describe("how Claude Code is started", () => {
     expect(asking.settings).toEqual({ fastMode: false, disableAllHooks: true });
     expect(asking).not.toHaveProperty("verbatimPrompts");
     expect(asking).not.toHaveProperty("strictMcpConfig");
+    expect(asking).not.toHaveProperty("skills");
     expect(Object.keys(asking.env!).toSorted()).toEqual([
       "CLAUDE_CODE_DISABLE_CRON",
       "CLAUDE_CODE_STARTUP_FAILURE_RESULTS",
@@ -166,6 +172,8 @@ describe("how Claude Code is started", () => {
           `${at}/CLAUDE.md`,
           `${at}/CLAUDE.local.md`,
           `${at}/.claude/CLAUDE.md`,
+          `${at}/AGENTS.md`,
+          `${at}/.claude/AGENTS.md`,
           `${at}/.claude/rules/**`,
         ]),
       );

@@ -40,9 +40,11 @@
 //   scheduler was given earlier in the conversation comes due there.
 // - A session kept to the bot's folder (`ownFolderOnly`) has more left out: the person's settings,
 //   the instructions of the folders above, Claude Code's own memory, connectors, every tool server
-//   but the bot's (`strictMcpConfig`) and a running editor. Prompts go as written, so an `@path` in
-//   one is never read, nor a `/command` run. Claude Code itself refuses a file outside the folder
-//   (`blockReadsOutsideWorkingDirectories`), beside the hook above.
+//   but the bot's (`strictMcpConfig`), a running editor and every skill but the bot's own
+//   (`ownSkills`). Prompts go as written, so an `@path` in one is never read, nor a `/command` run;
+//   one in a skill's text or arguments is only named (`CLAUDE_CODE_DISABLE_FILE_MENTIONS`). Claude
+//   Code itself refuses a file outside the folder (`blockReadsOutsideWorkingDirectories`), beside
+//   the hook above.
 // - mcpServers with mcpServersDelivery "initialize": the bot's tool server, sent in the start
 //   request over Claude Code's standard input, so its token is never in the program's arguments
 //   or environment, and the first prompt waits until Claude Code has taken the server. Its
@@ -61,7 +63,7 @@
 // refuses it), JSON output, the prompt on stdin.
 
 import { access } from "node:fs/promises";
-import { dirname, isAbsolute, sep } from "node:path";
+import { isAbsolute, sep } from "node:path";
 import type {
   CanUseTool,
   EffortLevel,
@@ -90,8 +92,8 @@ import type {
 import { askPrompt } from "../ask.ts";
 import { isProgram, programOnPath, ProgramNotFoundError } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
-import { systemPath } from "../paths.ts";
 import { ENGINE_TICKET_ARGUMENT, TOOL_CALL_LIMIT_MS, TOOL_SERVER_NAME } from "../engine-tools.ts";
+import { foldersAbove, ownSkills } from "./asks.ts";
 
 /**
  * Whether each call of the engine's own tool carries the engine's ticket from Claude Code, put in
@@ -312,21 +314,26 @@ function hooksOf(asking: HookCallback | undefined, ticket: HookCallback | undefi
   };
 }
 
+/** Claude Code reads an `AGENTS.md` too, up the folders, where no `CLAUDE.md` counts. */
+const ABOVE = [
+  "CLAUDE.md",
+  "CLAUDE.local.md",
+  ".claude/CLAUDE.md",
+  "AGENTS.md",
+  ".claude/AGENTS.md",
+  ".claude/rules/**",
+];
+
 /**
  * The instructions Claude Code would load from the folders above `folder`, as `claudeMdExcludes`
  * takes them: by the folder's path as given and by where it leads.
  */
 export function instructionsAbove(folder: string): string[] {
-  const above = new Set<string>();
-  for (const start of [folder, systemPath(folder)])
-    for (let at = start; dirname(at) !== at;) above.add((at = dirname(at)));
-  return [...above].flatMap((path) => {
+  return foldersAbove(folder).flatMap((path) => {
     const at = (sep === "\\" ? path.replaceAll(sep, "/") : path)
       .replace(/\/$/u, "")
       .replaceAll(/[\\*?[\]{}()!+@|^$]/gu, "\\$&");
-    return ["CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", ".claude/rules/**"].map(
-      (name) => `${at}/${name}`,
-    );
+    return ABOVE.map((name) => `${at}/${name}`);
   });
 }
 
@@ -347,6 +354,7 @@ export function queryOptions(
       ...(input.asksEveryTime === true && { CLAUDE_CODE_DISABLE_CRON: "1" }),
       ...(input.ownFolderOnly === true && {
         CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+        CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
         CLAUDE_CODE_AUTO_CONNECT_IDE: "0",
         ENABLE_CLAUDEAI_MCP_SERVERS: "false",
       }),
@@ -358,7 +366,11 @@ export function queryOptions(
     },
     settingSources:
       input.ownFolderOnly === true ? ["project", "local"] : ["user", "project", "local"],
-    ...(input.ownFolderOnly === true && { verbatimPrompts: true, strictMcpConfig: true }),
+    ...(input.ownFolderOnly === true && {
+      verbatimPrompts: true,
+      strictMcpConfig: true,
+      skills: ownSkills(input.cwd),
+    }),
     permissionMode,
     ...(permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
     canUseTool: callbacks.canUseTool,
