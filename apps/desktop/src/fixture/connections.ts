@@ -4,7 +4,7 @@
 //   on            desk@example.com connected and confirmed, every bot off; club@example.com waiting
 //                 to be confirmed; two attempts on desk today, one allowed and one refused
 //   granted       as on, with every bot allowed something on desk, Otto to read the calendar
-//   reconnect     as granted, with desk needing to sign in again
+//   reconnect     as on, with desk needing to sign in again
 //   disconnected  as on, with desk disconnected
 //   failing       as granted, and every change is refused
 //   stale         as on, with Otto's Read calendar allowed before Otto last changed
@@ -16,6 +16,13 @@
 //   alone         desk alone, with only Otto allowed something on it
 //   asking        as on, with Pip allowed to save drafts and set to ask before sending on desk, and
 //                 a third attempt today: Pip's email, refused
+//   asked         as on, with Pip set to ask before sending before Pip last changed
+//   mixed         both connected, club for the calendar alone: Pip allowed on each, Otto on desk,
+//                 Marlow's access turned off as it changed, and the other bots with none
+//   partly        as mixed, and every change on club is refused
+//   botless       as on, with no bots
+// `&sendchoice=on` offers the choice of Off or Ask for sending email, as the engine does to its owner
+// on its own computer; `&sendchoice=elsewhere` as the engine does to anyone else.
 
 import type {
   BridgeCommand,
@@ -40,6 +47,10 @@ const SCENES = [
   "unreadable",
   "alone",
   "asking",
+  "asked",
+  "mixed",
+  "partly",
+  "botless",
 ] as const;
 export type ConnectionsScene = (typeof SCENES)[number];
 
@@ -69,6 +80,8 @@ const CLUB: GoogleAccount = {
 const LONG_NAME = "The allotment society's newsletter helper";
 
 let failing = false;
+/** Every change on club is refused (`partly`). */
+let clubFails = false;
 /** What today's attempts read as: two on desk, none at all, or club's unreadable. */
 let reads: "two" | "none" | "unreadable" | "sending" = "two";
 
@@ -81,8 +94,23 @@ const EVERY_BOT: GoogleAccount["bots"] = [
   { botId: "quartermaster", allowed: ["calendar-read"], renew: [], stored: true },
 ];
 
-export function connectionsScene(scene: ConnectionsScene, state: ClawtrateState): ClawtrateState {
+/** Pip, Otto and Marlow each their own on desk, and Pip the calendar on club (`mixed`). */
+const SOME_ON_DESK: GoogleAccount["bots"] = [
+  { botId: "marlow", allowed: [], renew: ["read"], stored: true },
+  { botId: "otto", allowed: ["calendar-read"], renew: [], stored: true },
+  { botId: "pip", allowed: ["read", "draft"], renew: [], stored: true },
+];
+const PIP_ON_CLUB: GoogleAccount["bots"] = [
+  { botId: "pip", allowed: ["calendar-read"], renew: [], stored: true },
+];
+
+export function connectionsScene(
+  scene: ConnectionsScene,
+  state: ClawtrateState,
+  googleMail: boolean,
+): ClawtrateState {
   failing = scene === "failing";
+  clubFails = scene === "partly";
   reads =
     scene === "quiet"
       ? "none"
@@ -97,38 +125,58 @@ export function connectionsScene(scene: ConnectionsScene, state: ClawtrateState)
       : scene === "granted" || scene === "failing" || scene === "unreadable"
         ? { ...DESK, bots: EVERY_BOT }
         : scene === "reconnect"
-          ? { ...DESK, state: "needs-reconnect", bots: EVERY_BOT }
+          ? { ...DESK, state: "needs-reconnect", offered: [] }
           : scene === "asking"
             ? {
                 ...DESK,
                 bots: [{ botId: "pip", allowed: ["draft"], renew: [], send: "ask", stored: true }],
               }
-            : scene === "alone"
+            : scene === "asked"
               ? {
                   ...DESK,
-                  bots: [{ botId: "otto", allowed: ["calendar-read"], renew: [], stored: true }],
+                  bots: [{ botId: "pip", allowed: [], renew: [], send: "stale", stored: true }],
                 }
-              : scene === "stale"
+              : scene === "alone"
                 ? {
                     ...DESK,
-                    bots: [{ botId: "otto", allowed: [], renew: ["calendar-read"], stored: true }],
+                    bots: [{ botId: "otto", allowed: ["calendar-read"], renew: [], stored: true }],
                   }
-                : DESK;
+                : scene === "stale"
+                  ? {
+                      ...DESK,
+                      bots: [
+                        { botId: "otto", allowed: [], renew: ["calendar-read"], stored: true },
+                      ],
+                    }
+                  : scene === "mixed" || scene === "partly"
+                    ? { ...DESK, bots: SOME_ON_DESK }
+                    : DESK;
   const accounts =
     scene === "older"
       ? [desk, CLUB].map((each) => ({ ...each, confirmed: false, grantsKnown: false }))
       : scene === "calendar"
         ? [desk, { ...CLUB, confirmed: true, offered: ["calendar-read" as const] }]
-        : scene === "alone"
-          ? [desk]
-          : [desk, CLUB];
+        : scene === "mixed" || scene === "partly"
+          ? [
+              desk,
+              { ...CLUB, confirmed: true, offered: ["calendar-read" as const], bots: PIP_ON_CLUB },
+            ]
+          : scene === "alone"
+            ? [desk]
+            : [desk, CLUB];
   const connections: ConnectionsState = { reviewed: 1, accounts };
   return {
     ...state,
     ...(scene === "calendar" && {
       bots: state.bots.map((bot) => (bot.id === "pip" ? { ...bot, name: LONG_NAME } : bot)),
     }),
-    connection: { ...state.connection, engine: true, computer: "Devbox" },
+    ...(scene === "botless" && { bots: [] }),
+    connection: {
+      ...state.connection,
+      engine: true,
+      computer: "Devbox",
+      ...(googleMail && { google: { groups: ["mail"], disconnect: false } }),
+    },
     connections,
   };
 }
@@ -171,6 +219,7 @@ export function connectionsCommand(
 ): Promise<unknown> | undefined {
   if (
     command.type !== "setGoogleAccess" &&
+    command.type !== "setGoogleSend" &&
     command.type !== "removeGoogleAccess" &&
     command.type !== "readGoogleActivity" &&
     command.type !== "readGoogleSendActivity"
@@ -186,7 +235,8 @@ export function connectionsCommand(
       : Promise.resolve(
           command.type === "readGoogleActivity" ? activity(account.id) : sends(account.id),
         );
-  if (failing) return Promise.reject(new Error("The bot or account has changed."));
+  if (failing || (clubFails && account.id === CLUB.id))
+    return Promise.reject(new Error("The bot or account has changed."));
   const change = (next: GoogleAccount) =>
     set({
       ...state,
@@ -202,15 +252,27 @@ export function connectionsCommand(
     change({ ...account, bots: others });
     return Promise.resolve([]);
   }
-  // As the engine keeps them: an Off drops the grant, an Allow is current.
-  const { abilities, mode } = command;
+  // As the engine keeps them: an Off drops the grant, an Allow is current, and drafts turned off
+  // take sending with them.
   const was = account.bots.find((each) => each.botId === botId);
+  if (command.type === "setGoogleSend") {
+    const { send: _was, ...rest } = was ?? { botId, allowed: [], renew: [], stored: false };
+    const asks = command.mode === "ask";
+    const stored = asks || rest.allowed.length > 0 || rest.renew.length > 0;
+    change({
+      ...account,
+      bots: stored
+        ? [...others, { ...rest, ...(asks && { send: "ask" as const }), stored }]
+        : others,
+    });
+    return Promise.resolve();
+  }
+  const { abilities, mode } = command;
+  const send = mode === "off" && abilities.includes("draft") ? undefined : was?.send;
   const left = (list: readonly GoogleAbility[]) =>
     list.filter((ability) => !abilities.includes(ability));
   const allowed = [...left(was?.allowed ?? []), ...(mode === "allow" ? abilities : [])];
   const renew = left(was?.renew ?? []);
-  // Drafts turned off take sending with them.
-  const send = mode === "off" && abilities.includes("draft") ? undefined : was?.send;
   const stored = allowed.length > 0 || renew.length > 0 || send !== undefined;
   change({
     ...account,

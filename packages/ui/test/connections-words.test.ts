@@ -12,7 +12,10 @@ import {
   haveAccess,
   holds,
   outcomeWord,
+  mayAsk,
   renewFor,
+  SEND_ASK_OFFERED,
+  sendWords,
   sendOf,
   startOfDay,
   todays,
@@ -142,6 +145,51 @@ describe("Connections words", () => {
     expect(startOfDay(now)).toBe(new Date(2026, 11, 20).getTime());
     expect(todays([at(-10, 1), at(-2, 2), at(-1, 3), at(-1, 4)], now).map((row) => row.id)).toEqual(
       [4, 3, 2],
+    );
+  });
+});
+
+describe("Send email's words", () => {
+  const pip = { id: "pip", name: "Pip" };
+  const holding = (send?: "ask" | "stale"): GoogleAccount => ({
+    ...desk,
+    bots: [{ botId: "pip", allowed: [], renew: [], ...(send && { send }), stored: true }],
+  });
+
+  it("#4244: the choice is out of the app until its constant is turned on", () => {
+    expect(SEND_ASK_OFFERED).toBe(false);
+  });
+
+  it("#4244: says what is recorded, and where Ask can't be set, why", () => {
+    const line = (account: GoogleAccount, canAsk = true) => sendWords(account, pip, canAsk);
+    expect(line(holding())).toEqual({ text: "Requires your approval every time.", renew: false });
+    expect(line({ ...desk, bots: [] })).toEqual({
+      text: "Requires your approval every time.",
+      renew: false,
+    });
+    expect(line(holding("ask"))).toEqual({
+      text: "Requires your approval every time.",
+      renew: false,
+    });
+    expect(line(holding("stale"))).toEqual({
+      text: "Turned off when Pip's setup changed. Choose Ask to turn it on again.",
+      renew: true,
+    });
+    // The sign-in holds no permission to send, whoever asks.
+    const calendar: GoogleAccount = { ...holding(), offered: ["calendar-read"] };
+    expect(line(calendar)).toEqual({ text: "Connected without this permission.", renew: false });
+    expect(mayAsk(calendar, true)).toBe(false);
+    // The engine takes no Ask from this app: Off says so, and a recorded Ask still shows.
+    expect(line(holding(), false).text).toBe("This can't be turned on from here.");
+    expect(line(holding("stale"), false).text).toBe("This can't be turned on from here.");
+    expect(line(holding("ask"), false).text).toBe("Requires your approval every time.");
+    expect(mayAsk(holding(), false)).toBe(false);
+    expect(mayAsk(holding(), true)).toBe(true);
+  });
+
+  it("#4244: no words here say that no bot can send, and drafts are said never to send", () => {
+    expect(ACCESS_WORDS.whyNote).toBe(
+      "Google words its draft permission as managing drafts and sending mail. Save drafts never sends. An email goes only when Send email is on Ask and you approve that email.",
     );
   });
 });

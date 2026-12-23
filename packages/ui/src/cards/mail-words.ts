@@ -59,7 +59,8 @@ export function mailWords(
     case "declined":
       return { title: "Not sent", line: "It was declined." };
     case "refused":
-      return { title: "Not sent", line: `${bot} may no longer send from ${from}.` };
+      // What closed the card, never whether the bot may ask now: that may have been set again since.
+      return { title: "Not sent", line: "Sending was stopped before this email went." };
     case "ended":
       return { title: "Not sent", line: "The request ended before anyone approved it." };
   }

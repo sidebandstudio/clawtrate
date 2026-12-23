@@ -1,6 +1,7 @@
 // The words of Settings › Connections: each Google account, what each bot may do on it, and
 // today's attempts. Few and plain; a person is named "the owner".
 import type {
+  Bot,
   GoogleAbility,
   GoogleAccount,
   GoogleActivity,
@@ -27,7 +28,14 @@ export const ACCESS_WORDS = {
   sendLine: "Not available yet.",
   off: "Off",
   ask: "Ask",
-  sendAsks: "Asks you before each email.",
+  sendApproval: "Requires your approval every time.",
+  sendNotHere: "This can't be turned on from here.",
+  sendRenew: (bot: string) =>
+    `Turned off when ${bot}'s setup changed. Choose Ask to turn it on again.`,
+  draftsOffTitle: "Turn off drafts and sending?",
+  draftsOffBody: (bot: string, address: string) =>
+    `Turning off Save drafts turns off Send email too. ${bot} can't do either from ${address}, and an email still waiting for you won't be sent.`,
+  draftsOffAction: "Turn off both",
   notHeld: "Connected without this permission.",
   renew: (bot: string) => `Turned off when ${bot}'s setup changed. Turn it on to allow it again.`,
   whyNote:
@@ -72,6 +80,28 @@ export const ACCESS_WORDS = {
  */
 export const SEND_ASK_OFFERED = false;
 
+/** Whether the bot asks to send from the account, as the engine recorded it: `stale` is off. */
+export const sendOf = (account: GoogleAccount, botId: string): "ask" | "stale" | undefined =>
+  accessOf(account, botId)?.send;
+
+/** Whether the owner can set Ask there: the engine takes it, and the sign-in may send. */
+export const mayAsk = (account: GoogleAccount, canAsk: boolean): boolean =>
+  canAsk && account.offered.includes("draft");
+
+/** Send email's line: what is recorded, or else why it can't be set, or how. */
+export function sendWords(
+  account: GoogleAccount,
+  bot: Pick<Bot, "id" | "name">,
+  canAsk: boolean,
+): { text: string; renew: boolean } {
+  const send = sendOf(account, bot.id);
+  if (send === "ask") return { text: ACCESS_WORDS.sendApproval, renew: false };
+  if (!account.offered.includes("draft")) return { text: ACCESS_WORDS.notHeld, renew: false };
+  if (!canAsk) return { text: ACCESS_WORDS.sendNotHere, renew: false };
+  if (send === "stale") return { text: ACCESS_WORDS.sendRenew(bot.name), renew: true };
+  return { text: ACCESS_WORDS.sendApproval, renew: false };
+}
+
 /** The abilities in the order Settings lists them. */
 export const ABILITY_ORDER: readonly GoogleAbility[] = ["read", "draft", "calendar-read"];
 
@@ -103,6 +133,25 @@ export function accountNeeds(account: GoogleAccount): { word: string; amber: boo
   return null;
 }
 
+/**
+ * What an account that no bot can use says in the permissions' place; none when their switches can
+ * be shown. An engine from before can't say which grants still work, nor truly whether the account
+ * is confirmed: no switch, count or state word could be true, so a line alone.
+ */
+export function accountState(
+  account: GoogleAccount,
+): { title: string | null; line: string } | null {
+  const { address } = account;
+  if (!account.grantsKnown) return { title: null, line: ACCESS_WORDS.chooseNeedsUpdate };
+  if (account.state === "disconnected")
+    return { title: ACCESS_WORDS.disconnected, line: ACCESS_WORDS.disconnectedLine(address) };
+  if (!account.confirmed)
+    return { title: ACCESS_WORDS.waiting, line: ACCESS_WORDS.waitingLine(address) };
+  if (account.state === "needs-reconnect")
+    return { title: ACCESS_WORDS.signInAgain, line: ACCESS_WORDS.signInAgainLine(address) };
+  return null;
+}
+
 /** What the bot holds on the account: its one entry, or none. */
 const accessOf = (account: GoogleAccount, botId: string) =>
   account.bots.find((each) => each.botId === botId);
@@ -114,10 +163,6 @@ export const allowedFor = (account: GoogleAccount, botId: string): GoogleAbility
 /** The abilities a bot was allowed before it last changed, turned off until turned on again. */
 export const renewFor = (account: GoogleAccount, botId: string): GoogleAbility[] =>
   ABILITY_ORDER.filter((ability) => accessOf(account, botId)?.renew.includes(ability));
-
-/** Whether the bot asks to send from the account, as the engine recorded it: `stale` is off. */
-export const sendOf = (account: GoogleAccount, botId: string): "ask" | "stale" | undefined =>
-  accessOf(account, botId)?.send;
 
 /** The bot has access on the account that is in effect: something allowed, or sending on Ask. */
 export const hasAccess = (account: GoogleAccount, botId: string): boolean =>
