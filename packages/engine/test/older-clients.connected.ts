@@ -11,7 +11,7 @@
 // The first line reads only the four packages each pinned commit needs (older-releases.json) into
 // that folder, from this checkout's remote; nothing is written into the checkout.
 import { execFileSync, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   cpSync,
   copyFileSync,
@@ -41,7 +41,13 @@ import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
 import { startEngine } from "../src/start.ts";
 import { createFileStore } from "../src/tools/files.ts";
 import { createUploads } from "../src/tools/uploads.ts";
-import { BEFORE_LAST_MIGRATION, recordPath, testConnection, testRecord } from "./helpers.ts";
+import {
+  addPerson,
+  BEFORE_LAST_MIGRATION,
+  recordPath,
+  testConnection,
+  testRecord,
+} from "./helpers.ts";
 import type { ToolEndpoint } from "../src/tools/server.ts";
 import { manualClock, owner, SECRET, serve } from "./socket.ts";
 
@@ -129,10 +135,22 @@ type Look = {
 };
 
 /** The release's client, connected to the engine on `port`, following `taskId`. */
-async function app(dir: string, port: number, taskId: string, mode?: "manual") {
+async function app(
+  dir: string,
+  port: number,
+  taskId: string,
+  mode?: "manual",
+  credential = SECRET,
+) {
   const child = spawn(
     process.execPath,
-    [join(dir, "driver.mjs"), `ws://127.0.0.1:${port}/ws`, SECRET, taskId, ...(mode ? [mode] : [])],
+    [
+      join(dir, "driver.mjs"),
+      `ws://127.0.0.1:${port}/ws`,
+      credential,
+      taskId,
+      ...(mode ? [mode] : []),
+    ],
     { cwd: dir, stdio: ["pipe", "pipe", "pipe"] },
   );
   let errors = "";
@@ -2190,6 +2208,101 @@ describe.each(ROWS)(
         expect(answered(requestId)).toEqual({ optionId });
       }
       expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A person's role narrows what their device may do. An app from before still shows Allow to a Member:
+// the engine refuses it in words the app shows, and with no team the same device's Allow works.
+describe.each(ROWS)(
+  "$tag, on a device that belongs to a Member of a team",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3617: its Allow works with no team and on one is refused in plain words, as its Deny is but in a turn its own message started, and its leaving is taken, with nothing thrown", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      e.ok("message.send", { taskId, text: "Tidy the notes" });
+      const { id: turnId } = e.turns(taskId).at(-1)!;
+      e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+      const ask = (requestId: string, turn = turnId) =>
+        e.ok("turn.request", {
+          turnId: turn,
+          requestId,
+          kind: "approval",
+          prompt: "Tidy the notes?",
+          options: [
+            { id: "allow_once", label: "Allow" },
+            { id: "decline", label: "Decline" },
+          ],
+          status: "open",
+        });
+      const answered = (requestId: string, turn = turnId) =>
+        e.record().view((state) => state.request(turn, requestId)?.answer ?? null);
+      const token = randomUUID() + randomUUID();
+      const rows = e.record().deviceRows();
+      rows.setSharing(true);
+      rows.insert({
+        id: "sams",
+        name: "Phone",
+        scopes: ["read", "operate", "manage"],
+        tokenHash: createHash("sha256").update(token).digest("hex"),
+        host: null,
+        createdAt: Date.now(),
+        lastSeenAt: Date.now(),
+        claimed: true,
+        pushAddress: null,
+        pushChoices: null,
+        pushKey: null,
+      });
+      const db = new DatabaseSync(e.path);
+      onTestFinished(() => db.close());
+      db.exec("UPDATE devices SET person_id = 'sam'");
+      const { port } = await serve(e.record());
+
+      ask("alone");
+      const before = await app(dir, port, taskId, undefined, token);
+      const works = { pressed: "allow", refused: null, thrown: [] };
+      expect(await before.ask("press allow")).toEqual(works);
+      expect(answered("alone")).toEqual({ optionId: "allow_once" });
+
+      addPerson(db);
+      ask("shared");
+      const older = await app(dir, port, taskId, undefined, token);
+      expect(await older.ask("press allow")).toEqual({
+        pressed: "allow",
+        refused: expect.stringContaining("Only a Manager or the owner can allow this."),
+        thrown: [],
+      });
+      expect(answered("shared")).toBeNull();
+      expect(await older.ask("press deny")).toEqual({
+        pressed: "deny",
+        refused: expect.stringContaining("Only a Manager or the owner can answer this."),
+        thrown: [],
+      });
+      expect(answered("shared")).toBeNull();
+
+      // In a chat of their own, whose turn their message started.
+      const sams = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const sent = e.record().commit({
+        id: randomUUID(),
+        kind: "message.send",
+        payload: { taskId: sams, text: "Tidy the notes" },
+        at: 2000,
+        from: { allowed: "operate", owner: false, person: "sam" },
+      });
+      expect(sent.receipt.status).toBe("accepted");
+      const own = e.turns(sams).at(-1)!.id;
+      e.ok("turn.begin", { turnId: own, subscriptionId: "codex" });
+      ask("own", own);
+      const there = await app(dir, port, sams, undefined, token);
+      expect(await there.ask("press deny")).toEqual({ ...works, pressed: "deny" });
+      expect(answered("own", own)).toEqual({ optionId: "decline" });
+      // As it leaves the machine, it takes its own device away there.
+      expect(await older.ask("leave sams")).toEqual({ left: true, refused: null, thrown: [] });
+      expect(rows.all()).toEqual([]);
+      for (const each of [before, older, there])
+        expect(each.errors()).not.toMatch(/TypeError|is not a function/);
     });
   },
 );

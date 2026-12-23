@@ -1,6 +1,7 @@
 import {
   ALLOW_ALWAYS,
   ALLOW_LASTING,
+  ALLOW_ON,
   ALLOW_ONCE,
   DECLINES,
   ALLOWED_LIST_CHARS,
@@ -25,7 +26,14 @@ import { askedOfCall, keptInput, type Asked } from "./call-asked.ts";
 import { taskResult } from "./task-result.ts";
 import { runUsed, type RunUsed } from "./usage.ts";
 import { firstMessageOf } from "./first-message.ts";
-import { accountsClosedBy, carried, waitsForStart, workIn } from "./speaker.ts";
+import {
+  accountsClosedBy,
+  asksForWords,
+  carried,
+  waitsForStart,
+  wordsMayJoin,
+  workIn,
+} from "./speaker.ts";
 import { personPastWeek } from "./week-limit.ts";
 import {
   cancelRetriesForMessage,
@@ -216,8 +224,6 @@ export function noticeLineText(line: NoticeLine, bot: string): string {
 
 /** The option id the agents take as declining a request. */
 export const DECLINE = "decline";
-/** Codex's "Decline and stop", or its Cancel. */
-export const DECLINE_AND_STOP = "cancel";
 
 type Answer = { optionId: string } | { text: string };
 type Decided = { events: NewEvent[]; effects: NewEffect[] };
@@ -506,9 +512,14 @@ function answerOf(command: Command, request: AgentRequest): Answer | undefined {
       ? { optionId }
       : undefined;
   }
+  const offered = (id: unknown) => request.options.some((option) => option.id === id);
   // An older app can show the two Allow buttons without disclosing the installation.
   // Require the acknowledgement on this answer, never on the bot's stored permission.
   if (request.action?.installClawtrate) {
+    // The card for one turn alone offers no "Always allow", and a no that installs nothing.
+    const once = request.action.reinstallFor === undefined && !offered("always_allow");
+    if (once && optionId === DECLINE && offered(DECLINE)) return { optionId };
+    if (once && optionId === "always_allow") return undefined;
     if (
       request.action.computer !== "consent" ||
       command.payload.installClawtrate !== true ||
@@ -516,7 +527,7 @@ function answerOf(command: Command, request: AgentRequest): Answer | undefined {
     )
       return undefined;
   } else if (command.payload.installClawtrate !== undefined) return undefined;
-  if (typeof optionId === "string" && request.options.some((option) => option.id === optionId)) {
+  if (typeof optionId === "string" && offered(optionId)) {
     if (!keepsItsOwn(request, optionId)) return { optionId };
     const once = request.options.find((option) => ALLOW_ONCE.has(option.id));
     return once && { optionId: once.id };
@@ -615,14 +626,16 @@ function allowingForGood(
 /**
  * An approval its bot's list already allows, answered by the engine with the option that allows
  * it once: no card, and the request kept as answered by that standing answer. None when the action
- * isn't exact, isn't on the list, or the bot's rules hold it back.
+ * isn't exact, isn't on the list, or the bot's rules hold it back, nor in a turn that asks for its
+ * words (`asksForWords`).
  */
 function standingAnswer(
   state: StateView,
-  taskId: string,
+  { id, taskId }: Pick<Turn, "id" | "taskId">,
   payload: Readonly<Record<string, unknown>>,
 ): Answer | undefined {
   if (payload.kind !== "approval" || payload.status !== "open") return undefined;
+  if (asksForWords(state, id)) return undefined;
   const allowed = allowedOf(payload.action as Parameters<typeof allowedOf>[0]);
   const bot = state.bot(state.task(taskId)?.botId ?? "");
   const options = Array.isArray(payload.options) ? (payload.options as { id?: unknown }[]) : [];
@@ -1364,7 +1377,8 @@ const PERSON: Record<string, Decider> = {
       command.payload.queue === true ||
       !running.canSteer ||
       running.stopRequested ||
-      !mayJoin(state, running, command, { spoken: call !== undefined })
+      !mayJoin(state, running, command, { spoken: call !== undefined }) ||
+      !wordsMayJoin(state, running.id, command.from)
     ) {
       // New work: refused at the bot's weekly limit, last, before anything is kept.
       const bot = state.bot(task.botId);
@@ -1557,7 +1571,9 @@ const PERSON: Record<string, Decider> = {
       return { refused: "This message waits for the machine it was sent for." };
     }
     if (running !== undefined) {
-      const joins = mayJoin(state, running, command, { queued: message.id });
+      const joins =
+        mayJoin(state, running, command, { queued: message.id }) &&
+        wordsMayJoin(state, running.id, { turnId: turn.id });
       if (!running.canSteer || running.stopRequested || !joins) {
         return { refused: "The running turn can't take a message now. This one waits for it." };
       }
@@ -1634,6 +1650,13 @@ const PERSON: Record<string, Decider> = {
     const answer = answerOf(command, request);
     if (answer === undefined) return { refused: "That is not an answer to the question." };
     const given = command.payload.answer as { optionId?: unknown; always?: unknown };
+    // With a Member's words in the turn, or in real work, never one its program would go on using.
+    if (
+      ALLOW_ON.has(given.optionId as string) &&
+      request.action?.computer === undefined &&
+      asksForWords(state, request.turnId)
+    )
+      return { refused: NOT_FOR_GOOD };
     // An older app's "always" goes on the bot's list where it can, and counts as once where not.
     // "For this session" always counts as once: it was never a yes for good.
     const older = given.always !== true && keepsItsOwn(request, given.optionId);
@@ -2142,9 +2165,16 @@ const RUNNER: Record<string, Decider> = {
     }
     const person = workIn(state, turn.id)?.person;
     const work = person !== undefined;
-    const standing = work ? undefined : standingAnswer(state, turn.taskId, command.payload);
-    // An email's files are the engine's own copies, in the record before its card opens.
+    const standing = standingAnswer(state, turn, command.payload);
     const asked = action as RequestAction | undefined;
+    // With a Member's words in the turn, and in real work, no yes is offered that its program would go
+    // on using: its session can be kept for the next. This Mac's is the engine's own.
+    const once =
+      kind === "approval" &&
+      Array.isArray(options) &&
+      asked?.computer === undefined &&
+      asksForWords(state, turn.id);
+    // An email's files are the engine's own copies, in the record before its card opens.
     let kept: NewEvent[] = [];
     let shown = asked;
     const had = state.request(turn.id, String(requestId))?.action?.mail?.files;
@@ -2171,11 +2201,7 @@ const RUNNER: Record<string, Decider> = {
       state.usesOwnersAccounts(state.task(turn.taskId)?.botId ?? "")
     )
       shown = { ...asked, closesAccounts: true };
-    // Real work is asked about each time: no yes is offered or kept that would go on counting.
-    const offered =
-      work && kind === "approval" && Array.isArray(options)
-        ? options.filter(({ id }) => !ALLOW_LASTING.has(String(id)))
-        : options;
+    const offered = once ? options.filter((each) => !ALLOW_ON.has(each?.id)) : options;
     // The whole text an approval's words cut, kept as given within its bound, or not at all.
     const whole =
       kind === "approval" && typeof given === "string" && given.length <= CARD_TEXT_MAX_CHARS

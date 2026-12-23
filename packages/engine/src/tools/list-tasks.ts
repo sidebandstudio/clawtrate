@@ -12,9 +12,9 @@ const NOT_A_MARK =
   "That mark isn't one list_tasks gave. Call it again without before to start from the newest.";
 
 /**
- * What a turn that isn't given every task is told beside its list: once a message came from Slack or
- * Discord, one with words that aren't known to be the owner's gets only the tasks it is in, started
- * or was linked. It narrows the list alone: `read_task` goes by its own rule.
+ * What a turn that isn't given every task is told beside its list: with a team, or once a message
+ * came from Slack or Discord, one with words that aren't known to be the owner's gets only the tasks
+ * it is in, started or was linked. It narrows the list alone: `read_task` goes by its own rule.
  */
 const NOT_ALL = "Only this task, those it started and those linked in it are listed here.";
 
@@ -46,7 +46,7 @@ export const listTasks = defineTool({
     const after = mark && { at: Number(mark[1]), row: Number(mark[2]) };
     const listed = context.record.view((state) => {
       // Every task's title goes by the rule of the owner's accounts and profile.
-      const every = !state.heardService() || wordsMayUseProfile(state, turnId);
+      const every = wordsMayUseProfile(state, turnId);
       const { tasks, more } = state.ownTasks(botId, after, LIST_TASKS, every ? undefined : taskId);
       const shown = tasks.flatMap((each) => {
         const task = state.task(each.id);

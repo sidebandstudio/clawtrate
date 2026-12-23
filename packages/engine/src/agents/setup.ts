@@ -23,6 +23,7 @@ import {
   type AgentAdapter,
   type AgentLook,
   type LookInput,
+  type ProgramInput,
   type ProgramLaunch,
 } from "@clawtrate/agents";
 import type { Caller } from "../devices/devices.ts";
@@ -734,6 +735,31 @@ export const canAskFirst = (agents: ReadonlyMap<string, AgentAdapter>, agent: un
   // A stand-in with no capabilities says nothing of its own asks.
   agents.get(agent)?.capabilities?.().ownPermissions !== true &&
   !ASK_FIRST_UNCHECKED.includes(agent);
+
+/**
+ * Whether the engine can hold a bot on `agent` to ask before every change, whatever its program's
+ * own settings say: what a turn with a Member's words needs (`asksForWords`).
+ */
+export const canAskEveryTime = (
+  agents: ReadonlyMap<string, AgentAdapter>,
+  agent: unknown,
+): boolean =>
+  canAskFirst(agents, agent) &&
+  agents.get(agent as string)?.capabilities?.().asksEveryTime === true;
+
+/**
+ * `canAskEveryTime` of the agent's program as it is now: one whose answer goes by its version is
+ * asked it again when it isn't the one last looked at, and an older or unknown one can't.
+ */
+export async function canAskEveryTimeNow(
+  agents: ReadonlyMap<string, AgentAdapter>,
+  agent: unknown,
+  program: ProgramInput,
+): Promise<boolean> {
+  if (!canAskFirst(agents, agent)) return false;
+  const adapter = agents.get(agent as string);
+  return adapter?.asksEveryTimeNow?.(program) ?? canAskEveryTime(agents, agent);
+}
 
 export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const { record, agents, env, cwd, clock, setUp } = options;

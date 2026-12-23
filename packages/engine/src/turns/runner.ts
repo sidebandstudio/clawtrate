@@ -107,10 +107,11 @@ import {
 } from "../wire/frames.ts";
 import type { LimitReads } from "../subscriptions/limit-reads.ts";
 import { signedInBy } from "../agents/installers.ts";
-import { canAskFirst } from "../agents/setup.ts";
 import { withQuotes, withRepliedPage } from "./quotes.ts";
+import { canAskEveryTime, canAskEveryTimeNow, canAskFirst } from "../agents/setup.ts";
+import { CANT_ASK_REFUSED } from "../devices/roles.ts";
 import { whyNotRunnable } from "./commands.ts";
-import { accountsLeftOut } from "./speaker.ts";
+import { accountsLeftOut, repliesGiven, willAskForWords } from "./speaker.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
 import type { ReplyFiles } from "../tools/reply-files.ts";
@@ -290,6 +291,11 @@ export interface BotSetup {
    * that asks every time, keeps to the bot's folder and has the engine's tools for that alone.
    */
   readonly forWork?: ChatService;
+  /**
+   * The runner's, for a turn that asks for its words (`asksForWords`): a session of its own, as one
+   * the bot's other turns use may go on with what was allowed there for the session.
+   */
+  readonly forWords?: true;
   /** What the engine stops it from doing: its rules, held by its agent's adapter or not run. */
   readonly botRules?: BotRules;
   /** The bot's own text. */
@@ -361,7 +367,7 @@ export interface TurnRunnerOptions {
    */
   onlyAnswers?(turn: LimitedTurn): LimitedInput;
   /** Runs a turn on the machine it was sent for. Without it such a turn fails. */
-  machines?: Pick<MachineHub, "adapter" | "linked" | "dropped">;
+  machines?: Pick<MachineHub, "adapter" | "linked" | "dropped" | "canAskEveryTimeNow">;
   /** A machine's name now, which the line of a turn it was cut off from says. */
   machineName?(machineId: string): string | undefined;
 }
@@ -708,6 +714,8 @@ interface Held {
    * machine, which gets no skills from the engine, or when they could not be read.
    */
   readonly skills: SkillMarks | undefined;
+  /** Opened for a turn that asks for its words (`BotSetup.forWords`). */
+  readonly forWords: boolean;
   readonly botId: string;
   /** The bot's agent it runs, which what it offers by name is about. */
   readonly agent: string;
@@ -2327,7 +2335,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(bot.permissions === undefined || ownPermissions
         ? {}
         : { permissionMode: bot.permissions }),
-      ...(bot.forWork !== undefined && { asksEveryTime: true, ownFolderOnly: true }),
+      ...((bot.forWords === true || bot.forWork !== undefined) && { asksEveryTime: true }),
+      ...(bot.forWork !== undefined && { ownFolderOnly: true }),
       ...(bot.botRules === undefined ? {} : { rules: bot.botRules }),
       ...(files === undefined ? {} : { filesFolder: files.folder(task.id) }),
       ...(granted === undefined ? {} : { toolServer: granted.toolServer }),
@@ -2378,6 +2387,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           home: openedIn,
           key,
           skills: openedWith,
+          forWords: bot.forWords === true,
           botId,
           agent: bot.agent,
           folder: bot.folder,
@@ -2423,7 +2433,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     await opened.catch((error: unknown) => {
       // Its program changed since it was asked: nothing of it was started for the turn.
       if (error instanceof CantAnswerOnlyError) throw new LineError(CANT_ONLY_ANSWER);
-      if (error instanceof CantAskEveryTimeError) throw new LineError(CANT_WORK);
+      if (error instanceof CantAskEveryTimeError)
+        throw new LineError(bot.forWork === undefined ? CANT_ASK_REFUSED : CANT_WORK);
       // Refused for want of a sign-in the person runs: the line says what to run.
       const line =
         error instanceof SignInNeededError
@@ -2496,6 +2507,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         return finish(turn, "failed", { kind: "other" }, line);
       }
       const resolved = bot;
+      // Asked here, as nothing waits after this: what a program can be held to goes by its version.
+      // Real work looks as its session opens.
+      if (message.via === undefined && record.view((state) => willAskForWords(state, turn.id))) {
+        const { agent, folder: cwd, home } = bot;
+        if (machine !== undefined) await machines?.canAskEveryTimeNow(machine, agent);
+        else await canAskEveryTimeNow(agents, agent, { env, cwd, ...(home && { home }) });
+      }
       const fresh = record.view((state) => ({
         task: state.task(task.id),
         same: settingsOf(state, task.id, botId) === before,
@@ -2572,6 +2590,20 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       inText = attached;
       const { permissions: _permissions, parts: _parts, rules: _rules, ...setup } = bot;
       bot = { ...setup, instructions, onlyAnswers: turn.id };
+    }
+    // With a team, a turn with a Member's words asks before every change, whatever its bot's own
+    // setting, and is not run where its program can't. A message from Slack or Discord only
+    // gets an answer, which makes none, or starts real work, held to this above.
+    if (message.via === undefined && record.view((state) => willAskForWords(state, turn.id))) {
+      // A machine says it of its own program; one that doesn't tell it to can't (`asksWhenTold`).
+      const can =
+        machine === undefined
+          ? canAskEveryTime(agents, bot.agent)
+          : canAskFirst(agents, bot.agent) && adapter.capabilities().asksEveryTime === true;
+      if (!can) {
+        return finish(turn, "failed", { kind: "other" }, CANT_ASK_REFUSED);
+      }
+      bot = { ...bot, permissions: "ask", forWords: true };
     }
     const canSteer = adapter.capabilities().canSteer && message.via === undefined;
     const subscription = bot.subscription ?? bot.agent;
@@ -2749,7 +2781,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const late =
         command || message.via !== undefined
           ? []
-          : record.view((state) => state.lateReplies(turn.id));
+          : record.view((state) => repliesGiven(state, turn.id, held.forWords));
       const replies = late.map((each) => each.id);
       const givenBefore = late.some((each) => record.view((state) => state.given(each.id)));
       // Its files are there before that commit: a restart half-way through them runs it again, and

@@ -227,7 +227,7 @@ export const workIn = (state: StateView, turnId: string | undefined) => {
 };
 
 /** The words of the turn, or none when there is no such turn. */
-const wordsIn = (state: StateView, turnId: string | undefined): Speaker[] => {
+const wordsIn = (state: StateView, turnId: string | undefined): ReturnType<typeof wordsOf> => {
   const turn = turnId === undefined ? undefined : state.turn(turnId);
   return turn === undefined ? [] : wordsOf(state, turn);
 };
@@ -472,16 +472,104 @@ export function wordsMayManage(state: StateView, turnId: string | undefined): bo
   return wordsIn(state, turnId).every((words) => words.allowed !== "operate");
 }
 
-/** Whether a turn of the bot's asks before changes: as its bot is set, and real work always. */
+/**
+ * Whether the turn asks before every change, whatever its bot's own setting: real work from a private
+ * chat (`workIn`), and with a team one that holds words said with less than `manage`, a Member's.
+ */
+export const asksForWords = (state: StateView, turnId: string | undefined): boolean =>
+  workIn(state, turnId) !== undefined || (state.team() && !wordsMayManage(state, turnId));
+
+/** Whether a turn of the bot's asks before changes: as its bot is set, or for its words. */
 export const turnAsks = (state: StateView, botId: string, turnId: string | undefined): boolean =>
-  state.bot(botId)?.permissions === "ask" || workIn(state, turnId) !== undefined;
+  state.bot(botId)?.permissions === "ask" || asksForWords(state, turnId);
+
+/** Whether a message holds a Member's words, with a team. */
+const saidAsMember = (state: StateView, { id }: Pick<Message, "id">): boolean =>
+  state.team() && state.speakerOf(id).allowed === "operate";
+
+/** `asksForWords` of a turn about to begin: the late replies its bot is given with it count too. */
+export const willAskForWords = (state: StateView, turnId: string): boolean =>
+  asksForWords(state, turnId) ||
+  state.lateReplies(turnId).some((reply) => saidAsMember(state, reply));
 
 /**
- * Whether the turn's words can be the original owner's own, for what is theirs alone to ask for:
- * none came from Slack or Discord, or from more than one person once such a message came here.
+ * The late replies the turn gives its bot, in a session that asks for such words or not (`asks`).
+ * One with a Member's words that came since a session that doesn't was opened waits for the next turn.
  */
-export const ownersTurn = (state: StateView, turnId: string): boolean =>
-  !state.heardService() || wordsIn(state, turnId).every((each) => each.person !== SEVERAL);
+export const repliesGiven = (state: StateView, turnId: string, asks: boolean): Message[] =>
+  state.lateReplies(turnId).filter((reply) => asks || !saidAsMember(state, reply));
+
+/**
+ * Whether the person's own words started the turn, said as a Member, so that it asks before every
+ * change (`asksForWords`): also one a bot started from theirs. A Member answers in no other.
+ */
+export function startedAsMember(state: StateView, turnId: string, person: string | null): boolean {
+  const from = state.speakerOf(state.turn(turnId)?.messageId ?? "");
+  return person !== null && from.person === person && from.allowed === "operate";
+}
+
+/**
+ * Whether the turn's words can be the original owner's own, for what is theirs alone to ask for or
+ * to allow: with a team, every one is theirs; with none, no word came from Slack or Discord, or from
+ * more than one person once such a message came here. A message that starts real work (`workIn`) is
+ * its sender's here too. It goes by the turn alone: what its bot may be given goes by its chat too
+ * (`wordsMayUse`).
+ */
+export function ownersTurn(state: StateView, turnId: string): boolean {
+  if (!wordsCount(state)) return true;
+  const words = wordsIn(state, turnId);
+  if (!state.team()) return words.every((each) => each.person !== SEVERAL);
+  const owner = state.ownerPerson();
+  return owner !== null && words.length > 0 && words.every((each) => each.person === owner);
+}
+
+/**
+ * Whose message or routine a turn is for, as a card says it to the owner: "Sam's message".
+ * Undefined when no one but the owner is known to have a word in it.
+ */
+export function askedBy(state: StateView, turnId: string): string | undefined {
+  const others = new Set(written(wordsIn(state, turnId)).map((each) => each.person));
+  others.delete(null);
+  others.delete(state.ownerPerson());
+  if (others.size === 0) return undefined;
+  const name = others.size === 1 ? state.person([...others][0]!)?.name : undefined;
+  const message = state.message(state.turn(turnId)?.messageId ?? "");
+  const what = message?.checkInId == null ? "message" : "routine";
+  return `${name ?? "someone else"}'s ${what}`;
+}
+
+/** The turn's own words, without the replies and results its bot was given there. */
+const saidIn = (state: StateView, turnId: string): Speaker[] =>
+  wordsIn(state, turnId).filter((each) => !each.late);
+
+/**
+ * Whether a person's message may join the running turn, else it waits for a turn of its own. With
+ * a team, only a turn all of that person's own words, and one of a person allowed less now than when
+ * they started it waits too. `said` is who sent the message, or the turn it waits in; the engine's
+ * own command has none.
+ */
+export function wordsMayJoin(
+  state: StateView,
+  running: string,
+  said: From | { turnId: string } | undefined,
+): boolean {
+  if (!state.team()) return true;
+  const own: Speaker[] =
+    said === undefined
+      ? [{ person: null, allowed: null }]
+      : "turnId" in said
+        ? saidIn(state, said.turnId)
+        : [
+            {
+              person: said.owner ? state.ownerPerson() : (said.person ?? null),
+              allowed: said.allowed,
+            },
+          ];
+  const there = saidIn(state, running);
+  const [mine, theirs] = [own, there].map((words) => personOf(words.map((each) => each.person)));
+  const less = (words: Speaker[]) => words.some((each) => each.allowed === "operate");
+  return mine !== SEVERAL && mine === theirs && (!less(own) || less(there));
+}
 
 /**
  * Who the words the engine carries from a turn are from, as an event keeps it: the person behind

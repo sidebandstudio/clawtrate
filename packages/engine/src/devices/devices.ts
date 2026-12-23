@@ -772,7 +772,7 @@ export interface DevicesLan {
  * what brings a client to its loopback, SSH among them, has told the computer already.
  * `phone: true`, from a device on this computer, asks for one a phone can use: made as the owner's
  * with no host, or refused with none. `mark` is how a device is marked as the owner's own: with
- * none, no device may ask.
+ * none, no device may ask. `nameOf` names a person of the team.
  */
 export function deviceCalls(
   devices: Devices,
@@ -782,6 +782,7 @@ export function deviceCalls(
   lan?: DevicesLan,
   key?: EngineKey,
   mark?: MarkWays,
+  nameOf?: (person: string) => string | undefined,
 ): Readonly<Record<string, DeviceCall>> {
   const deviceId = (payload: Payload): string | undefined =>
     typeof payload.deviceId === "string" ? payload.deviceId : undefined;
@@ -915,6 +916,11 @@ export function deviceCalls(
       }
       if (id === undefined) return { refused: NO_SUCH_DEVICE };
       if (payload.ownerDevice) {
+        // A person's device stays theirs: the mark would say it is the owner's as well.
+        const person = devices.person(id);
+        if (person !== null) {
+          return { refused: `This device belongs to ${nameOf?.(person) ?? "someone else"}.` };
+        }
         if (!withCode) return { refused: MARK_WORDS.needsCode };
         if (mark === undefined || devices.markable(id) === undefined)
           return { refused: NO_SUCH_DEVICE };

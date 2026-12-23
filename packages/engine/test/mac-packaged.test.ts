@@ -179,6 +179,7 @@ it.each([
       bot: () => ({ name: "Ada", canUseMac: true }),
       canUseMac: () => true,
       message: () => undefined,
+      team: () => false,
     };
     const context = {
       record: {

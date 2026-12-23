@@ -43,6 +43,10 @@
 //   resend       the app's send of what it took back, its files with it; answered with its id
 //   search <words>  the app's search of every bot's messages for the words: each hit's message, the
 //                bot it is under and who the app takes to have sent it (its role)
+//   press <allow|deny>  the same on this very copy, joined as a device; answered with the refusal
+//                it shows, null for none
+//   leave <id>   what the app sends as it leaves the machine: this copy's own device <id> is
+//                removed there; answered with the refusal, null for none
 import { createInterface } from "node:readline";
 import { WebSocket } from "ws";
 import { NOT_TO_RETRY } from "./packages/engine-client/src/commands/retry.ts";
@@ -192,6 +196,24 @@ for await (const line of createInterface({ input: process.stdin })) {
       } finally {
         phone.stop();
       }
+    } else if (what === "press") {
+      const waiting = () =>
+        client.state.transcripts[taskId]?.approvals?.find((card) => card.status === "pending");
+      for (let tries = 0; waiting() === undefined; tries++) {
+        if (tries > 400) throw new Error("No approval card waits.");
+        await new Promise((done) => setTimeout(done, 25));
+      }
+      const pressed = { type: "resolveApproval", key: taskId, approvalId: waiting().id };
+      const decision = arg === "allow" ? "allow-once" : "deny";
+      const refused = await session
+        .apply({ ...pressed, decision, expiresInDays: null })
+        .then(() => null, String);
+      out({ pressed: arg, refused, thrown });
+    } else if (what === "leave") {
+      const refused = await client
+        .call("device.revoke", { deviceId: arg })
+        .then(() => null, String);
+      out({ left: refused === null, refused, thrown });
     } else if (what === "connection") {
       const { status, retryAt } = client.state.connection;
       out({ connection: { status, retryAt: retryAt ?? null, now: time }, thrown });
