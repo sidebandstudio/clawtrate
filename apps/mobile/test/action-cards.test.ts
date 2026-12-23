@@ -1048,6 +1048,17 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     }
   });
 
+  it("#1755: a thought's Raw names the machine its bot runs on, not the gateway", async () => {
+    const { client, task } = opened(thoughtOnly("Check the date first."));
+    const drawn = await draw(client, { task });
+    await press(one(drawn, "thought-line"));
+    await press(one(drawn, "thought-raw-toggle"));
+    await settle(() => all(drawn, "action-raw-block").length === 1);
+    const raw = textOf(one(drawn, "action-raw"));
+    expect(raw).toContain(`Reasoning as ${MACHINE}'s history returned it`);
+    expect(raw).not.toContain("gateway");
+  });
+
   it("F-429 F-423: a Thought stays open through scrolling, task navigation and a reconnect, on the engine it was opened on", async () => {
     const other = "task-forecast-other";
     const text = "Read the date first.";
