@@ -1696,7 +1696,8 @@ export type BotChanger = { name: string; role: "owner" | "manager" };
  * A line the engine wrote in a task: `skill-left`, something in a place of the bot's skills left as
  * it was (`in-the-way` at a skill's name, or the `place` itself), with the path in the bot's
  * folder; `skills-left`, how many more a turn left than it named; `bot-made`, the task's bot made
- * the bot `botId`, given the job `job` (cut, `jobCut`), which `makeId` undoes; `bot-renamed`, the
+ * the bot `botId`, given the job `job` (cut, `jobCut`), or as a copy of the bot then named
+ * `copyOf`, which `makeId` undoes; `bot-renamed`, the
  * task's bot renamed itself, which `renameId` undoes. `undone` once the record says so.
  */
 export type EngineLine =
@@ -1721,6 +1722,7 @@ export type EngineLine =
       makeId: string;
       job: string;
       jobCut: boolean;
+      copyOf?: string;
       undone: boolean;
     }
   | {

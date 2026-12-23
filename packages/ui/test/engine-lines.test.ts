@@ -53,6 +53,12 @@ describe("the words of the engine's lines", () => {
     expect(said({ ...made, undone: true })).toBe("Scout was removed.");
   });
 
+  it("#3873: says of which bot a bot made a copy", () => {
+    const copy = { ...made, name: "Kit copy", job: "A copy of Kit", copyOf: "Kit" };
+    expect(said(copy)).toBe("Ada made a copy of Kit, called Kit copy.");
+    expect(said({ ...copy, undone: true })).toBe("Kit copy was removed.");
+  });
+
   it("says a bot renamed itself, while its name is put back, and once it is", () => {
     expect(said(renamed)).toBe("Ada renamed itself to Bea.");
     expect(said(renamed, true)).toBe("Putting back Ada…");

@@ -186,8 +186,9 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
     case "blocked":
       return { kind: line.kind, what: line.what, rule: line.rule };
     case "bot-made": {
-      const { botId, name, makeId, job, jobCut, undone } = line;
-      return { kind: line.kind, botId, name, makeId, job, jobCut, undone };
+      const { kind, botId, name, makeId, job, jobCut, copyOf, undone } = line;
+      const copy = typeof copyOf === "string" ? { copyOf } : {};
+      return { kind, botId, name, makeId, job, jobCut, ...copy, undone };
     }
     case "bot-renamed": {
       const { botId, renameId, from, to, undone } = line;

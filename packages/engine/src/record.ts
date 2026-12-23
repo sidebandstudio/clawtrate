@@ -99,6 +99,7 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
   refusedKind:
     row.refused_kind === "active-run" ||
     row.refused_kind === "undo-blocked" ||
+    row.refused_kind === "undo-unfinished" ||
     row.refused_kind === "group-unavailable" ||
     row.refused_kind === "week-limit"
       ? row.refused_kind
@@ -653,18 +654,16 @@ export class EngineRecord {
       )
       .all();
     for (const effect of running) {
-      const {
-        botId,
-        at: when,
-        removedBy,
-        makeId,
-      } = JSON.parse(String(effect.payload_json)) as Payload;
+      const { botId, at: when, ...asked } = JSON.parse(String(effect.payload_json)) as Payload;
       const bot = this.view((state) => state.bot(String(botId)));
       if (!bot) continue;
       const result = movedBefore(root, bot.id, Number(when), bot.createdAt);
       if (!result) continue;
       const id = String(effect.effect_id);
-      const payload = { botId, work: "remove", ...result, removedBy, makeId };
+      // As the work's own report carries them (`report` in `bots/work.ts`).
+      const { removedBy, makeId, requestId, deletedBy } = asked;
+      const said = { removedBy, makeId, requestId, deletedBy };
+      const payload = { botId, work: "remove", ...result, ...said };
       this.#commit({ id: reportCommandId(id), kind: "bot.settle", payload, at }, () => {
         settle(this.#db, id, result.ok ? "succeeded" : "failed", at, result.failure);
       });

@@ -7,13 +7,15 @@
 // named subscription it added, removed (`subscription.add.undo`).
 // The first two resolve once their line says it is undone, or once the work failed, when the line
 // keeps its Undo; a skill's resolves once the engine has archived it. A refusal is the engine's,
-// in its words; a skill's and a setting's carry `undo-unfinished` when pressing Undo again may work.
+// in its words; a skill's, a setting's and a deleted bot's carry `undo-unfinished` when pressing Undo
+// again may work.
 import type { EngineLine } from "@clawtrate/core";
 import { SETTING_UNDO_UNFINISHED, type ShellBot } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable } from "../errors.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
+import { whyNotBack } from "./bot-admin.ts";
 import { heldTo, untilBot } from "./bots.ts";
 
 /** The line `match` finds in a task this client shows; undefined when none shows it. */
@@ -138,10 +140,22 @@ export const LINE_COMMANDS = {
     await client.command("bot.run-setting.undo", { botId, changeId });
   },
   // One write in the engine: the setting is the record's from that commit, and its line says it is
-  // undone in the same one.
+  // undone in the same one. A bot a bot deleted is named instead, as the engine puts its folder back
+  // first: this resolves once it is back, and throws why when it isn't.
   async undoSetting(command, { client }) {
     heldTo(client, command.stamp);
-    await client.command("setting.undo", { changeId: command.changeId });
+    const { made } = await client.command("setting.undo", { changeId: command.changeId });
+    const botId = made[0];
+    // Any other change's Undo names no bot.
+    if (botId === undefined || client.bot(botId) === undefined) return;
+    const bot = await untilBot(
+      client,
+      botId,
+      (now) => now?.status !== "removed" || now.failure !== null,
+    );
+    if (bot !== undefined && bot.status !== "removed") return;
+    const { message, again } = whyNotBack(bot);
+    throw new EngineRefusal(message, undefined, undefined, again ? "undo-unfinished" : undefined);
   },
   // Resolves once the engine has put the routine back; its line says so as the record does.
   async undoRoutineChange(command, { client }) {

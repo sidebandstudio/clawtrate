@@ -34,6 +34,8 @@ export const ENGINE_INSIDE = [
   "change_routine_schedule",
   "check_for_update",
   "connect_computer_again",
+  "copy_bot",
+  "delete_bot",
   "forget",
   "install_agent",
   "list_bot_teams",

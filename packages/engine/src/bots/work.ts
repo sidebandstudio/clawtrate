@@ -128,13 +128,15 @@ function report(
 ): EffectHandler {
   return async (effect): Promise<EffectReport> => {
     const botId = text(effect.payload, "botId");
-    const { requestId, makeId, copyOf } = effect.payload;
+    const { requestId, makeId, copyOf, deletedBy } = effect.payload;
     const before = settingsBefore(effect.payload);
     const asked = {
       ...(work === "remove" && { removedBy: effect.payload.removedBy }),
       ...(typeof requestId === "string" ? { requestId } : {}),
       // An undo's removal: its report marks the make's line undone.
       ...(typeof makeId === "string" ? { makeId } : {}),
+      // A bot's own delete: its report says so in that bot's chat.
+      ...(deletedBy === undefined ? {} : { deletedBy }),
       ...(before === undefined ? {} : { set: before }),
     };
     try {
@@ -208,6 +210,7 @@ export function botEffectHandlers(
         fast: payload.fast === true,
         permissions: payload.permissions as Bot["permissions"],
         at: payload.createdAt as number,
+        closedTo: (payload.closedTo ?? null) as NonNullable<Bot["closedTo"]> | null,
       };
       if (copyOf === undefined) return { bot: before ?? createBot(botsRoot, input) };
       // A copy gets the files the person gave the source, as the record has them, that the source
