@@ -229,6 +229,7 @@ describe("the owner's card", () => {
 
   it.each([
     ["switch", undefined, "Not now", "Not now", "Not now. Nothing was done."],
+    ["owner's own", undefined, "Don't allow", "Not allowed", "Not allowed. Nothing was done."],
     ["send", "send", "Don't allow", "Not allowed", "Not allowed. Nothing was sent."],
     ["start", "start", "Don't allow", "Not allowed", "Not allowed. Nothing was started."],
   ] as const)(
