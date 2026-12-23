@@ -203,7 +203,7 @@ it("#4187: where the service doesn't take the sign-in the waits grow to ten minu
     socket.on("message", () => {
       if (!taken) return socket.close(4401);
       const { engineId } = key;
-      socket.send(JSON.stringify({ t: "ready", engineId, links: [], ended: [] }));
+      socket.send(JSON.stringify({ t: "ready", engineId, links: [], ended: [], stopped: [] }));
       socket.close();
     });
   });
@@ -279,6 +279,15 @@ it("#4187: a service that says it is another address, or takes the engine for an
   await soon(() => expect(service.tried).toBeGreaterThan(0));
   engine.clock.advance(11_000);
   await expect(refused).rejects.toThrow("can't reach");
+  expect(service.signedIn).toEqual([]);
+
+  // One of before what the two say to each other changed would be misread.
+  service.hello = { protocol: 1 };
+  const older = engine.call("start", { service: "slack" });
+  const tried = service.tried;
+  await soon(() => expect(service.tried).toBeGreaterThan(tried));
+  engine.clock.advance(11_000);
+  await expect(older).rejects.toThrow("can't reach");
   expect(service.signedIn).toEqual([]);
 
   service.hello = {};

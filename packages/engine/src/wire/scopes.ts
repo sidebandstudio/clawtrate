@@ -195,6 +195,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // Slack and Discord (`chat/service.ts`), which also asks whose device it is: the original owner's
   // or an Owner's, and for a link that is there, the person's who made it.
   "serviceLinks.start": "manage",
+  "serviceLinks.channel": "manage",
   "serviceLinks.finish": "manage",
   "serviceLinks.confirm": "manage",
   "serviceLinks.cancel": "manage",

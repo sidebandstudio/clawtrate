@@ -23,6 +23,8 @@ export const WEEK_LIMIT_MIGRATION = 104;
 export const UNKNOWN_ACCOUNT_MIGRATION = 105;
 /** The migration that keeps a taken-back or refused message's files with it (`tools/put.ts`). */
 export const KEPT_FILES_MIGRATION = 106;
+/** That of the signs a thread there still shows (`chat/service.ts`). */
+export const CHAT_SIGNS_MIGRATION = 107;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -1951,12 +1953,12 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // each link the service may still have (`held`), its place as the service named it, and, once
     // the service ended it, why (`ended`), until its person takes it off the list. `gone_at`: when
     // the last one in a Slack workspace was unlinked and the app's sign-in there hadn't ended yet.
-    // `chat_posts`: each post of a reply, under the id it is sent with, written before it is sent; `digest` is of
-    // its words, which are the task's. `chat_cards`: each reply shown to its person for a yes, and
-    // when a copy they asked to see runs out (`until`). A
-    // message keeps who sees the reply to it (`audience`), its link's own when null, and whether its
-    // words or files are someone else's (`others`). `chat_files`: the files a message came with, as
-    // the service names them, and whether they wait (0), are being fetched (1) or came (2).
+    // `chat_posts`: each post of a reply, under the id it is sent with, written before it is sent;
+    // `digest` is of its words, which are the task's. `chat_cards`: each reply shown to its person for
+    // a yes, and when a copy they asked to see runs out (`until`). A message keeps who sees the reply
+    // to it (`audience`), its link's own when null, and whether its words or files are someone else's
+    // (`others`). `chat_files`: the files a message came with, as the service names them, and whether
+    // they wait (0), are being fetched (1) or came (2).
     // `chat_offers`: each line that offered a new chat, or began one, by the id its button names.
     sql: `
       ALTER TABLE chat_events ADD COLUMN audience TEXT
@@ -2088,6 +2090,17 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       UPDATE files SET kept_at = created_at WHERE message_id IS NULL AND EXISTS (
         SELECT 1 FROM events WHERE events.task_id = files.task_id
           AND kind = 'files.returned' AND occurred_at = files.created_at);
+    `,
+  },
+  {
+    version: CHAT_SIGNS_MIGRATION,
+    // Each message whose thread may still show that its bot works or waits, until the service has
+    // word that it is over: so an engine that starts again can end what the one before it left.
+    sql: `
+      CREATE TABLE chat_signs (
+        seq INTEGER PRIMARY KEY REFERENCES chat_events (seq) ON DELETE CASCADE
+      );
+      INSERT INTO chat_signs SELECT seq FROM chat_events WHERE state <> 'settled';
     `,
   },
 ];

@@ -1,0 +1,196 @@
+// What the service is told of a run that ends with no answer in its place (#4187): why, in one of a
+// few words of the engine's own, so the person reads there what they can do. Stand-ins only.
+import type { ScriptStep } from "@clawtrate/agents";
+import type { ChatFailed, ChatSend } from "@clawtrate/core/chat-service";
+import { expect, it } from "vitest";
+import {
+  chatEngine,
+  chatService,
+  CHANNEL,
+  DIRECT,
+  soon,
+  steppedClock,
+} from "./chat-service-stand-in.ts";
+
+type Failure = Extract<ScriptStep, { type: "end"; outcome: "failed" }>["failure"];
+/** What a program may say as it fails. None of it is for the service. */
+const PRIVATE = `canary ${["", "Users", "someone"].join("/")} someone@example.com`;
+const fails = (failure: Failure): ScriptStep[] => [{ type: "end", outcome: "failed", failure }];
+const HOUR = 60 * 60_000;
+/** On a whole second, as a program gives it. */
+const RESETS = Math.ceil((Date.now() + 2 * HOUR) / 1000) * 1000;
+
+const endings = (sends: readonly ChatSend[]) =>
+  sends.flatMap(({ what }) => (what.as === "status" ? [what] : []));
+const failed = (why: ChatFailed["why"], until?: number) => ({
+  as: "status",
+  status: "failed",
+  why,
+  ...(until !== undefined && { until }),
+});
+
+/** One message whose run ends as `steps` say, and what the service then was asked to show. */
+async function asked(steps: readonly ScriptStep[], placeId = DIRECT.placeId, over: object = {}) {
+  const service = await chatService();
+  const engine = await chatEngine(service, { answer: () => steps });
+  const linkId = await engine.link(placeId);
+  service.deliver(linkId, { threadId: "100.1", ...over });
+  await soon(() => expect(endings(service.sends)).toHaveLength(1));
+  return { engine, linkId, service, said: () => endings(service.sends) };
+}
+
+it.each<[string, Failure, object]>([
+  [
+    "a usage limit whose end is known",
+    { kind: "usage_limit", resetsAt: new Date(RESETS).toISOString(), message: PRIVATE },
+    failed("limit", RESETS),
+  ],
+  ["a usage limit with no time", { kind: "usage_limit", message: PRIVATE }, failed("limit")],
+  [
+    "a usage limit that is over by now",
+    { kind: "usage_limit", resetsAt: new Date(RESETS - 3 * HOUR).toISOString() },
+    failed("again"),
+  ],
+  ["a sign-out", { kind: "not_signed_in", message: PRIVATE }, failed("signed-out")],
+  ["a model that isn't there", { kind: "model_refused", message: PRIVATE }, failed("model")],
+  ["a program that isn't there", { kind: "not_found", message: PRIVATE }, failed("look")],
+  [
+    "a rule its program can't keep",
+    { kind: "other", rulesNotHeld: true, message: PRIVATE },
+    failed("look"),
+  ],
+  ["anything else", { kind: "other", message: PRIVATE }, failed("again")],
+])("#4187: a run that fails is told of once, with what to do: %s", async (_, failure, told) => {
+  const { said, service } = await asked(fails(failure));
+  expect(said()).toEqual([told]);
+  expect(JSON.stringify(service.calls)).not.toContain("canary");
+  expect(service.texts()).toEqual([]);
+});
+
+it("#4187: a run that fails in a channel is told of the same way", async () => {
+  const { said, service } = await asked(
+    fails({ kind: "not_signed_in", message: PRIVATE }),
+    CHANNEL.placeId,
+  );
+  expect(said()).toEqual([failed("signed-out")]);
+  expect(service.cards()).toEqual([]);
+});
+
+it("#4187: a run that ends without a word is told of too", async () => {
+  const { said } = await asked([{ type: "pause", ms: 1 }]);
+  expect(said()).toEqual([failed("again")]);
+});
+
+it("#4187: an answer that couldn't be posted is said to be in Clawtrate", async () => {
+  const service = await chatService();
+  service.sending = ({ what }) =>
+    what.as === "post" ? { outcome: "failed", why: "slow-down" } : { outcome: "posted" };
+  const engine = await chatEngine(service);
+  service.deliver(await engine.link());
+  await soon(() => expect(endings(service.sends)).toEqual([failed("kept")]));
+});
+
+it.each(["there", "in Clawtrate"])(
+  "#4187: a run its person stops says nothing more, also when its program doesn't take that (%s)",
+  async (where) => {
+    const service = await chatService();
+    const engine = await chatEngine(service, {
+      stoppable: false,
+      answer: () => [{ type: "pause", ms: 60_000 }],
+    });
+    const linkId = await engine.link();
+    service.deliver(linkId, { threadId: "100.1" });
+
+    const turn = async () => (await engine.snapshot(engine.tasks()[0]!.id)).turns[0];
+    await soon(async () => expect((await turn())?.status).toBe("running"));
+    if (where === "there") service.deliver(linkId, { kind: "stop", threadId: "100.1" } as never);
+    else await engine.ask("command", "turn.stop", { turnId: (await turn())!.id });
+    await soon(async () => expect((await turn())?.status).toBe("failed"));
+    await soon(() => expect(endings(service.sends)).toEqual([{ as: "status", status: "done" }]));
+  },
+);
+
+/** A run that fails while the service is away, so nothing of it is said yet. */
+async function unsaid() {
+  const service = await chatService();
+  let first = true;
+  const engine = await chatEngine(service, {
+    answer: () => {
+      if (!first) return "The light is on.";
+      first = false;
+      service.away = true;
+      service.cut();
+      return [
+        { type: "pause", ms: 300 },
+        { type: "end", outcome: "failed", failure: { kind: "not_signed_in" } },
+      ];
+    },
+  });
+  const linkId = await engine.link();
+  service.deliver(linkId, { threadId: "100.1" });
+  await soon(async () => {
+    const [task] = engine.tasks();
+    expect((await engine.snapshot(task!.id)).turns).toMatchObject([{ status: "failed" }]);
+  });
+  await soon(() => expect(engine.links()?.reachable).toBe(false));
+  service.away = false;
+  const said = () => endings(service.sends.filter(({ threadId }) => threadId === "100.1"));
+  expect(said()).toEqual([]);
+  return { engine, linkId, said, service };
+}
+
+it("#4187: a run is not told of once another bot answers there", async () => {
+  const { engine, linkId, said } = await unsaid();
+  await engine.call("bot", { linkId, botId: "cedar", was: "maple" });
+  engine.clock.advance(60_000);
+  await soon(() => expect(said()).toEqual([{ as: "status", status: "done" }]));
+});
+
+it("#4187: a run that failed while the service was away is told of once, however often the engine starts", async () => {
+  const { engine, linkId, said, service } = await unsaid();
+  await engine.close();
+  for (const starts of [1, 2]) {
+    const next = await chatEngine(service, { home: engine.home });
+    await soon(() => expect(next.links()?.reachable).toBe(true));
+    // Once a new message is answered, whatever was to be said before it has been.
+    service.deliver(linkId, { threadId: "200.1" });
+    await soon(() => expect(service.texts()).toHaveLength(starts));
+    expect(said()).toEqual([failed("signed-out")]);
+    await next.close();
+  }
+});
+
+it("#4187: why there is no answer, said on a line that is cut, is said again as the same one", async () => {
+  const { engine, said, service } = await unsaid();
+  let lost = false;
+  service.sending = () => {
+    if (lost) return { outcome: "posted" };
+    lost = true;
+    return "lost";
+  };
+  engine.clock.advance(60_000);
+  await soon(() => expect(said()).toHaveLength(1));
+  await soon(() => expect(engine.links()?.reachable).toBe(false));
+  engine.clock.advance(60_000);
+  await soon(() => expect(said()).toEqual([failed("signed-out"), failed("signed-out")]));
+  // The service takes an id once, so the person reads it once.
+  expect(new Set(service.sends.map(({ sendId }) => sendId)).size).toBe(1);
+});
+
+it("#4187: the engine after it says that again too, as the same one and of its own time", async () => {
+  const { engine, said, service } = await unsaid();
+  service.sending = () => "lost";
+  engine.clock.advance(60_000);
+  await soon(() => expect(said()).toHaveLength(1));
+  await soon(() => expect(engine.links()?.reachable).toBe(false));
+  await engine.close();
+  service.sending = () => ({ outcome: "posted" });
+  // The service takes nothing said more than half a day before.
+  const clock = steppedClock();
+  clock.advance(13 * HOUR);
+  await chatEngine(service, { home: engine.home, clock });
+  await soon(() => expect(said()).toEqual([failed("signed-out"), failed("signed-out")]));
+  const [first, again] = service.sends;
+  expect(again!.sendId).toBe(first!.sendId);
+  expect(again!.at - first!.at).toBeGreaterThan(12 * HOUR);
+});

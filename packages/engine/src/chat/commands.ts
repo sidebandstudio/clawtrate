@@ -8,6 +8,7 @@ import { messageFiles } from "../tools/put.ts";
 import { carriedRoutine, chatOfRoutine, SERVICE_NAMES, waitsForStart } from "../turns/speaker.ts";
 import { pausedBy, reachedText } from "../turns/week-limit.ts";
 import type { ChatService } from "../wire/frames.ts";
+import { saidNames } from "./file-names.ts";
 
 /** Removes a message that has no turn. */
 const goes = ({ id, taskId }: { id: string; taskId: string }) => ({
@@ -17,7 +18,7 @@ const goes = ({ id, taskId }: { id: string; taskId: string }) => ({
 });
 
 const missingLine = (names: readonly string[], via: ChatService): string =>
-  `[Clawtrate couldn't get ${names.join(", ")} from ${SERVICE_NAMES[via]}.]`;
+  `[Clawtrate couldn't get ${saidNames(names)} from ${SERVICE_NAMES[via]}.]`;
 
 /** The words of a message without that line. */
 export const withoutMissing = (text: string): string =>

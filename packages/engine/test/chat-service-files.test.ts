@@ -132,7 +132,9 @@ it("#4187: a file that isn't taken posts nothing twice, and goes when the person
   service.filing = () => 503;
   service.deliver(linkId);
   await soon(() => expect(service.texts()).toEqual(["Here it is."]));
-  await soon(() => expect(service.posted.at(-1)?.what).toEqual({ as: "status", status: "done" }));
+  await soon(() =>
+    expect(service.posted.at(-1)?.what).toEqual({ as: "status", status: "failed", why: "kept" }),
+  );
   service.filing = () => undefined;
   expect(await engine.call("again", { seq: 1 })).toEqual({ outcome: "posted" });
   expect(service.texts()).toEqual(["Here it is."]);

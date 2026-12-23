@@ -1,5 +1,5 @@
 // Puts the engine together in its home: the record, the bots, the turns, the worker and the socket.
-import { limitedText } from "./chat/limited.ts";
+import { limitedInput } from "./chat/limited.ts";
 import type { ChatServiceConfig } from "./chat/service-config.ts";
 import { chatCallers, ChatServices } from "./chat/service.ts";
 import { randomUUID } from "node:crypto";
@@ -722,6 +722,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       computerName: names.own,
     });
     const held = record;
+    /** The bytes of a file in a task. */
+    const fileBytes = (taskId: string, fileId: string): Uint8Array | undefined => {
+      const found = held.readers()["file.stored"]!({ taskId, fileId });
+      const row = "value" in found ? (found.value as { hash: string } | null) : null;
+      return row === null ? undefined : readFileSync(files.path(row.hash));
+    };
     uploads = createUploads({
       record,
       files,
@@ -1013,7 +1019,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           read: (botId) => readSkills(botsRoot, botId),
           place: shared.place,
         },
-        onlyAnswers: (turn) => limitedText(made.record, botsRoot, turn),
+        onlyAnswers: (turn) => limitedInput(made.record, botsRoot, turn, fileBytes),
         ...(machines && { machines, machineName: names.machine }),
       });
       const turns = runner;
@@ -1072,11 +1078,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           clock,
           onlyAnswers: (agent) => agents.get(agent)?.capabilities().answersOnly === true,
           uploads: uploads!,
-          bytes: (taskId, fileId) => {
-            const found = held.readers()["file.stored"]!({ taskId, fileId });
-            const row = "value" in found ? (found.value as { hash: string } | null) : null;
-            return row === null ? undefined : readFileSync(files.path(row.hash));
-          },
+          bytes: fileBytes,
           // What waits for a yes, or an answer that is in Clawtrate alone.
           notify: ({ taskId, what }, personId) => {
             if (personId !== undefined)

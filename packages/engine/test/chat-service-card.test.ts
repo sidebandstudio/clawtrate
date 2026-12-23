@@ -55,6 +55,39 @@ it("#4187: nothing goes to a channel before its person posts it, and then exactl
   expect(signs.map(({ what }) => what)).toEqual([{ as: "status", status: "done" }]);
 });
 
+it("#4187: an answer's formatting is on the card, in Clawtrate and in the post, each the same", async () => {
+  const words = [
+    "**Open** at `06:00`.",
+    "- [Tides](https://example.com/tides?day=1)\n- *Low* at noon",
+    "```sh\ntide --now\n```",
+  ].join("\n\n");
+  const { card, engine, linkId, service } = await asked({ answer: () => words });
+  expect(service.cards()).toEqual([{ as: "card", card, text: words }]);
+  expect(await engine.waiting()).toMatchObject([{ reply: { text: words, digest: card } }]);
+  expect(await service.got(press(service, linkId, card, "post"))).toBe("running");
+  await soon(() => expect(service.texts()).toEqual([words]));
+});
+
+it("#4187: a table is given as lines, on the card and in the post alike", async () => {
+  const answer = () => "| Lamp | On |\n|---|---|\n| Hall | yes |\n| Attic | no |";
+  const { card, linkId, service } = await asked({ answer });
+  const lines = "- Lamp: Hall · On: yes\n- Lamp: Attic · On: no";
+  expect(service.cards()).toEqual([{ as: "card", card, text: lines }]);
+  expect(await service.got(press(service, linkId, card, "post"))).toBe("running");
+  await soon(() => expect(service.texts()).toEqual([lines]));
+});
+
+it("#4187: a card shows an answer whole that goes as more than one post", async () => {
+  const text = Array.from({ length: 80 }, (_, i) =>
+    `${i}. ${"The light is on. ".repeat(5)}`.trim(),
+  ).join("\n\n");
+  const { card, linkId, service } = await asked({ answer: () => text });
+  expect(service.cards()).toEqual([{ as: "card", card, text }]);
+  expect(await service.got(press(service, linkId, card, "post"))).toBe("running");
+  await soon(() => expect(service.texts().join("\n\n")).toBe(text));
+  expect(service.texts().length).toBeGreaterThan(1);
+});
+
 it("#4187: Post pressed there and in Clawtrate at once posts once", async () => {
   const { card, engine, linkId, seq, service } = await asked();
   const there = press(service, linkId, card, "post");

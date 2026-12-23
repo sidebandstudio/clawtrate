@@ -65,6 +65,7 @@ const ENGINE_CALLS = [
 ] as const satisfies (keyof EnginePort)[];
 const LISTENER_CALLS = ["call"] as const satisfies (keyof ListenerPort)[];
 const INSTALLATION_CALLS = [
+  "away",
   "discordFile",
   "discordHeard",
   "discordInteraction",
@@ -76,6 +77,7 @@ const INSTALLATION_CALLS = [
   "heardFile",
   "heardFileSent",
   "install",
+  "hold",
   "link",
   "release",
   "removed",

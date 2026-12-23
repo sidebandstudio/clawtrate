@@ -227,7 +227,12 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
     }
     calls.push(call);
     if (turn && "drop" in turn) throw new TypeError("fetch failed");
-    if (method === "chat.postMessage") await held.get(String(body.thread_ts));
+    const holding = method === "chat.postMessage" && held.get(String(body.thread_ts));
+    if (holding) {
+      const given = Promise.withResolvers<never>();
+      init.signal?.addEventListener("abort", () => given.reject(new Error("Given up.")));
+      await Promise.race([holding, given.promise]);
+    }
     call.answer = turn && "answer" in turn ? turn.answer : known(call);
     return Response.json(call.answer);
   };
@@ -242,7 +247,10 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
     carried,
     served,
     reading,
-    /** Takes posts in this thread and answers none of them until the function it returns is called. */
+    /**
+     * Takes posts in this thread, or with "undefined" those in none, and answers none of them until
+     * the function it returns is called.
+     */
     hold(thread: string): () => void {
       let release = () => {};
       held.set(thread, new Promise((resolve) => (release = resolve)));
@@ -326,12 +334,16 @@ export function connectEngine(
   options: {
     /** What it says to a delivery, or nothing at all. */
     got?: (delivery: ChatDelivery) => ChatGot["result"] | null;
+    /** Its computer fell asleep: the connection stays, and nothing answers on it. */
+    asleep?: () => boolean;
     /** The address it connects to, when that isn't its own. */
     as?: string;
     signature?: (text: string) => string;
+    /** The version it speaks, when that isn't the service's. */
+    protocol?: number;
   } = {},
 ): Promise<StandInEngine> {
-  const { got = () => "running" as const } = options;
+  const { asleep = () => false, got = () => "running" as const } = options;
   const socket = new WebSocket(`ws://127.0.0.1:${port}${chatEnginePath(options.as ?? own.id)}`);
   const frames: ChatFromService[] = [];
   const waiting = new Set<() => void>();
@@ -367,14 +379,17 @@ export function connectEngine(
     socket.on("error", reject);
     void closed.then((code) => reject(new Error(`closed ${code}`)));
     socket.on("message", (data) => {
+      if (asleep()) return;
       const frame = JSON.parse(data.toString()) as ChatFromService;
       frames.push(frame);
+      if (frame.t === "here") engine.send({ t: "here" });
       if (frame.t === "hello") {
-        const text = chatSignInText(frame);
+        const { protocol = frame.protocol } = options;
+        const text = chatSignInText(frame).replace(/\d+/, String(protocol));
         const signature =
           options.signature?.(text) ??
           sign(null, Buffer.from(text), own.privateKey).toString("base64url");
-        engine.send({ t: "engine", protocol: frame.protocol, key: own.key, signature });
+        engine.send({ t: "engine", protocol, key: own.key, signature });
       }
       if (frame.t === "ready") resolve(Object.assign(engine, { ready: frame }) as StandInEngine);
       if (frame.t === "event") {

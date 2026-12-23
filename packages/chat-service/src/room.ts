@@ -79,6 +79,21 @@ export interface LinkRequest {
   cookie: string;
 }
 
+/** Whether something runs once the engine took it. */
+export const begins = (delivery: ChatDelivery): boolean =>
+  "text" in delivery || (delivery.kind === "press" && delivery.press === "new-chat");
+/** Something an engine is at work on: ids, and where its sign stands. Never a word of it. */
+export interface Run {
+  linkId: string;
+  eventId: string;
+  threadId: string;
+  at: number;
+  /** Its sign and its answer are at the address that came with it, and nowhere else. */
+  alone?: true;
+  /** Its person has read that the computer can't be reached. */
+  told?: true;
+}
+
 export interface EnginePort {
   deliver(delivery: ChatDelivery): Promise<Delivered>;
   /** The link is over at its installation. */
@@ -117,6 +132,13 @@ export interface InstallationPort {
     request: string;
     until: number;
   }): Promise<ChatServicePlace | null>;
+  /** Holds it for one more request of someone whose own link here is this engine's; else false. */
+  hold(given: {
+    linkId: string;
+    engineId: string;
+    request: string;
+    until: number;
+  }): Promise<boolean>;
   link(given: {
     linkId: string;
     engineId: string;
@@ -125,10 +147,15 @@ export interface InstallationPort {
     face: ChatFace;
   }): Promise<boolean>;
   face(engineId: string, linkId: string, face: ChatFace): Promise<boolean>;
-  /** The workspace whose sign-in went with this link, while its service hasn't confirmed that. */
-  end(engineId: string, linkId: string): Promise<{ revoking: string } | null>;
+  /**
+   * The workspace whose sign-in went with this link, while its service hasn't confirmed that. The
+   * signs of what still ran end too.
+   */
+  end(engineId: string, linkId: string, runs: Run[]): Promise<{ revoking: string } | null>;
   release(engineId: string, request: string): Promise<void>;
   send(engineId: string, send: ChatSend): Promise<ChatSendOutcome>;
+  /** The engine can't be reached: a line in the place of this one's sign. */
+  away(engineId: string, run: Run): Promise<void>;
   /** Taken once it returns; the work goes on after. `full`: everybody's day is used up. */
   slackEvent(envelope: unknown, full: boolean): Promise<void>;
   slackAction(payload: unknown, full: boolean): Promise<void>;

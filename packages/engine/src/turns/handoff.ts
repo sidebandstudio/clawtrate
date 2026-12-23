@@ -137,7 +137,9 @@ function stamp(at: number, zone: string): string {
 function rendered(entry: HandoffEntry, zone: string): string {
   // Cut once its marks are guarded, which can lengthen it.
   const text = cutUnits(guardMarks(entry.text.trim()), HANDOFF_MESSAGE_CHARS);
-  const files = entry.files.length === 0 ? [] : [`Files: ${entry.files.map(named).join(", ")}`];
+  // In quotes, as whoever sent a file chose its name.
+  const names = entry.files.map((name) => JSON.stringify(named(name))).join(", ");
+  const files = names === "" ? [] : [`Files: ${names}`];
   return [
     `[${named(entry.who)}, ${entry.attempt ? "in an earlier attempt, " : ""}${stamp(entry.at, zone)}]`,
     ...(text ? [text] : []),

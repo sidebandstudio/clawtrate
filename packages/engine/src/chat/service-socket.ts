@@ -10,6 +10,7 @@ import {
   type ChatCall,
   type ChatDelivery,
   type ChatGot,
+  type ChatHere,
   type ChatLate,
   type ChatPlaceSeen,
   type ChatReady,
@@ -57,7 +58,7 @@ export interface ChatSocketOptions {
   /** Whether there is a link, one being made or ended, or word of an ended one to wait for. */
   wanted: () => boolean;
   /** What the service has of this engine, before anything else on a new connection. */
-  ready: (ready: Pick<ChatReady, "links" | "ended">) => void;
+  ready: (ready: Pick<ChatReady, "links" | "ended" | "stopped">) => void;
   heard: (frame: ChatHeard) => void;
   /** It can be reached now, or no longer. */
   changed: () => void;
@@ -252,6 +253,8 @@ export class ChatSocket {
       if (this.#on) {
         // A service keeps to what it knows of this engine's version, so another frame is newer.
         if (HEARD.has(frame.t)) this.#options.heard(frame as unknown as ChatHeard);
+        // Whether this engine is still there: answered with the same.
+        else if (frame.t === "here") socket.send(JSON.stringify({ t: "here" } satisfies ChatHere));
         else if (frame.t === "answer")
           this.#answered(String(frame.id), frame as unknown as ChatAnswer);
         return;
@@ -271,7 +274,7 @@ export class ChatSocket {
         const answer = { t: "engine", protocol: CHAT_PROTOCOL, key: key.key, signature };
         return socket.send(JSON.stringify(answer));
       }
-      const { ended, links } = frame;
+      const { ended, links, stopped } = frame;
       if (
         frame.t !== "ready" ||
         frame.engineId !== key.engineId ||
@@ -279,7 +282,8 @@ export class ChatSocket {
         links.length > LINKS_MAX ||
         !links.every(stable) ||
         !Array.isArray(ended) ||
-        ended.length > LINKS_MAX
+        ended.length > LINKS_MAX ||
+        !Array.isArray(stopped)
       )
         return this.#cut(socket);
       late();
@@ -287,7 +291,10 @@ export class ChatSocket {
       this.#refused = false;
       if (this.#wait > CHAT_RETRY_MAX_MS) this.#wait = CHAT_RETRY_FIRST_MS;
       this.#since = this.#pinged = clock.now();
-      this.#options.ready({ links, ended } as Pick<ChatReady, "links" | "ended">);
+      this.#options.ready({ links, ended, stopped } as Pick<
+        ChatReady,
+        "links" | "ended" | "stopped"
+      >);
       for (const wait of this.#waiting) wait(true);
       this.#options.changed();
     });

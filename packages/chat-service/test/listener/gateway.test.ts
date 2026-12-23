@@ -203,4 +203,9 @@ describe("What counts as said to the app", () => {
     expect(heardIn(server.direct("hi"), ME)).toMatchObject({ server: null, text: "hi" });
     expect(heardIn(server.direct("hi", { channel_type: 3 }), ME)).toBeNull();
   });
+
+  it("#4187: a message in a thread says so", () => {
+    for (const channel_type of [10, 11, 12]) expect(heard({ channel_type })?.thread).toBe(true);
+    for (const more of [{}, { channel_type: 0 }]) expect(heard(more)).not.toHaveProperty("thread");
+  });
 });

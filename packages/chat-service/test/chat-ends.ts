@@ -3,10 +3,11 @@
 // here because neither package may depend on the other. A test types and presses as a person does,
 // and reads what then stands on that person's screen.
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { connect, createServer as createRelay, type AddressInfo, type Socket } from "node:net";
 import { join } from "node:path";
 import { expect, onTestFinished, vi } from "vitest";
+import { createJournal, last } from "./journal.ts";
 import { ME } from "./listener/gateway-stand-in.ts";
 import {
   BEA,
@@ -17,8 +18,14 @@ import {
 } from "./listener/server.ts";
 import { BOT } from "./stand-ins.ts";
 import { ANA } from "./world.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { EngineRecord } from "../../engine/src/index.ts";
-import { chatEngine, soon, type ChatStandIn } from "../../engine/test/chat-service-stand-in.ts";
+import {
+  chatEngine,
+  soon,
+  steppedClock,
+  type ChatStandIn,
+} from "../../engine/test/chat-service-stand-in.ts";
 import type { ScriptStep } from "../../agents/src/index.ts";
 
 type Engine = Awaited<ReturnType<typeof chatEngine>>;
@@ -45,6 +52,8 @@ export interface Person {
   service: "slack" | "discord";
   /** Allows the app and, for a channel, uses it there: up to the step Clawtrate confirms. */
   allows(where: Where): Promise<{ request: string; placeId: string }>;
+  /** Allows the app on the service's page at `url`, and gives the code the browser brings back. */
+  opens?(url: string): Promise<string>;
   /** Uses the app in a place while a link is being made, and reads what it says. */
   chooses(where: Where): Promise<void>;
   /** Types to the app, and gives the thread that is in. `again`: the service sends it twice. */
@@ -66,11 +75,18 @@ export interface Person {
 }
 
 export async function bothEnds() {
+  const journal = createJournal();
   let port = (): number => 0;
   const open = new Set<Socket>();
+  /** The engine's computer has no network. */
+  let offline = false;
   // The service has a new port after each start. Its address stays, as a real one's does.
   const relay = createRelay((from) => {
+    if (offline) return void from.destroy();
     const to = connect(port(), "127.0.0.1");
+    const name = `connection ${from.remotePort}`;
+    journal.note(`${name} opens`);
+    from.on("close", () => journal.note(`${name} is closed`));
     for (const [one, other] of [
       [from, to],
       [to, from],
@@ -89,6 +105,11 @@ export async function bothEnds() {
   const server = await createServer({ origin });
   const { world } = server;
   port = () => world.host.port;
+  journal.also(() => [
+    ...world.slack.calls.map(({ at, method }) => ({ at, what: `Slack ${method}` })),
+    ...world.discord.calls.map(({ at, call }) => ({ at, what: `Discord ${call}` })),
+    ...world.lines.map((line) => last(`the service logged: ${line}`)),
+  ]);
   onTestFinished(async () => {
     await server.close();
     for (const one of open) one.destroy();
@@ -99,6 +120,7 @@ export async function bothEnds() {
   const ends = {
     server,
     world,
+    journal,
     get engine() {
       return engine;
     },
@@ -107,11 +129,15 @@ export async function bothEnds() {
     answer: (_given: string): string | readonly ScriptStep[] => "The light is on.",
     /** Files the bot hands over in its next runs. */
     hands: {} as Record<string, string>,
-    /** The engine starts, or starts again over the same home. */
-    async start(home?: string) {
+    /** The engine starts, or starts again over the same home, `ahead` of this computer's clock. */
+    async start(home?: string, ahead = 0) {
+      offline = false;
+      const clock = steppedClock();
+      clock.advance(ahead);
       const subscribed = vi.spyOn(EngineRecord.prototype, "subscribe");
       engine = await chatEngine({ origin } as ChatStandIn, {
         ...(home !== undefined && { home }),
+        clock,
         config: { origin, discordKey: world.discord.publicKey },
         answer: (given) => {
           ends.given.push(given);
@@ -120,7 +146,15 @@ export async function bothEnds() {
       });
       const record = subscribed.mock.contexts.at(-1) as EngineRecord;
       subscribed.mockRestore();
+      onTestFinished(async ({ task }) => {
+        if (task.result?.state !== "fail") return;
+        const quiet = new Promise((resolve) => setTimeout(resolve, 1_000, "no word"));
+        const waits = await Promise.race([engine.waiting(), quiet]).catch(String);
+        journal.note(`the engine's messages: ${JSON.stringify(waits)}`);
+        journal.note(`the service's runs: ${JSON.stringify(world.host.running())}`);
+      });
       record.subscribe(({ kind, taskId }) => {
+        journal.note(`the engine recorded ${kind}`);
         if (kind === "turn.began") setImmediate(() => hand(record, taskId!));
       });
       // It connects once there is a link, or one is being made.
@@ -128,6 +162,37 @@ export async function bothEnds() {
     },
     async away() {
       await engine.close();
+    },
+    /** Its computer can't be reached, and what ran there goes on. */
+    async offline() {
+      offline = true;
+      for (const one of open) one.destroy();
+      await soon(() => expect(engine.links()?.reachable).toBe(false));
+      await world.host.settled();
+    },
+    async online() {
+      offline = false;
+      await engine.call("retry");
+    },
+    /** The engine is there and has said the last of everything that ran. */
+    async quiet() {
+      await soon(() => expect(engine.links()?.reachable).toBe(true));
+      await soon(() => expect(world.host.running()).toEqual([]));
+      await world.host.settled();
+    },
+    /** Time passes for both ends, and the service does what it planned for it. */
+    async passes(ms: number) {
+      world.pass(ms);
+      engine.clock.advance(ms);
+      await world.host.tick();
+      await world.host.settled();
+    },
+    /** It ends with no warning: what is on the disk at that moment is all the next one has. */
+    async cutOff() {
+      const home = join(tempDir("chat-cut-off-"), "home");
+      cpSync(engine.home, home, { recursive: true });
+      await engine.close();
+      return home;
     },
     async link(person: Person, where: Where, botId = "maple", replaces: string | null = null) {
       const { request, placeId } = await person.allows(where);
@@ -161,7 +226,7 @@ export async function bothEnds() {
     }
   };
   await Promise.all([ends.start(), server.ready(server.listen())]);
-  return ends;
+  return journal.follow(ends);
 }
 export type Ends = Awaited<ReturnType<typeof bothEnds>>;
 
@@ -178,10 +243,17 @@ async function signsIn(
   return request;
 }
 /** Clawtrate asks about the place: their own conversation at first, then the channel they chose. */
-async function chosen({ engine }: Ends, request: string, placeId: string) {
+export async function chosen({ engine }: Ends, request: string, placeId: string) {
   const step = { step: "confirm", request, placeId };
   await soon(() => expect(engine.links()?.linking).toMatchObject(step));
   return { request, placeId };
+}
+
+/** Each step of the person's, and what they saw last, in the journal. */
+function told({ journal }: Ends, person: Person): Person {
+  const places = ["own", "channel", "other"] as const;
+  journal.also(() => places.map((where) => last(`${where}: ${person.sees(where).join(" / ")}`)));
+  return journal.follow(person);
 }
 
 export function atSlack(ends: Ends): Person {
@@ -269,13 +341,14 @@ export function atSlack(ends: Ends): Person {
   const person: Person = {
     service: "slack",
     async allows(where) {
-      const request = await signsIn(ends, "slack", async (url) => {
-        const { there, cookie } = await world.open(url);
-        const state = there!.searchParams.get("state")!;
-        return (await world.comeBack(state, cookie, world.approve())).code!;
-      });
+      const request = await signsIn(ends, "slack", person.opens!);
       if (where !== "own") await person.chooses(where);
       return chosen(ends, request, where === "own" ? ANA : CHANNELS[where]);
+    },
+    async opens(url) {
+      const { there, cookie } = await world.open(url);
+      const state = there!.searchParams.get("state")!;
+      return (await world.comeBack(state, cookie, world.approve())).code!;
     },
     async chooses(where) {
       await say(where, "here", {});
@@ -283,7 +356,7 @@ export function atSlack(ends: Ends): Person {
     },
     async types(text, where = "own", { thread, file, again } = {}) {
       const files = file && [
-        { id: "F0IN", name: file.name, mimetype: "text/plain", size: file.size },
+        { id: "F0IN", user: ANA, name: file.name, mimetype: "text/plain", size: file.size },
       ];
       const { ts } = await say(
         where,
@@ -330,7 +403,7 @@ export function atSlack(ends: Ends): Person {
       };
     },
   };
-  return person;
+  return told(ends, person);
 }
 interface Block {
   type: string;
@@ -534,5 +607,5 @@ export function atDiscord(ends: Ends, way: "command" | "written"): Person {
       };
     },
   };
-  return person;
+  return told(ends, person);
 }
