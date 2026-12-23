@@ -148,7 +148,8 @@ export interface ChatWaiting extends ChatPlace {
 
 /**
  * What the message's person is told of: that it waits for Start or its reply for an approval, or
- * that an answer is only in Clawtrate. Nothing of a reply that was posted: they have it there.
+ * that what came of it is only in Clawtrate, a run that finished without words too. Nothing of a
+ * reply that was posted: they have it there.
  */
 export interface ChatNotice {
   what: "start" | "approval" | "here";
@@ -834,7 +835,15 @@ export class Chat {
     for (const seq of this.#open()) {
       const live = this.#live(seq);
       if (live === undefined) this.#end(seq);
-      else if (live.state === "asking" && this.#expired(live)) this.#settle(seq, "expired");
+      else if (this.#expired(live)) {
+        if (live.state === "asking") this.#settle(seq, "expired");
+        // Its time ran out between the end of its turn and its post.
+        const turn = live.turnId === null ? undefined : this.#state.turn(live.turnId);
+        if (live.state === "running" && turn?.status === "finished") {
+          this.#settle(seq, "expired");
+          this.#tell("here", live.messageId);
+        }
+      }
     }
   }
 
@@ -904,8 +913,12 @@ export class Chat {
     const seq = Number(row.seq);
     const answer = this.#answerOf(turnId);
     const live = this.#live(seq);
-    if (turn === undefined || answer === undefined || live === undefined)
-      return this.#settle(seq, "ended");
+    if (turn === undefined || answer === undefined || live === undefined) {
+      this.#settle(seq, "ended");
+      // It finished without words: they would wait there for an answer that doesn't come.
+      if (live !== undefined && turn?.status === "finished") this.#tell("here", turn.messageId);
+      return;
+    }
     if (this.#expired(live)) {
       this.#settle(seq, "expired");
       return this.#tell("here", turn.messageId);
@@ -982,16 +995,18 @@ export class Chat {
       .run(outcome, seq);
   }
 
-  /** Ends open work: a message its bot never had goes, and a turn is stopped. */
+  /** Ends open work: a message its bot never had goes, and a turn is stopped, in the same write. */
   #end(seq: number): void {
     const row = this.#db
       .prepare(`SELECT state, message_id, turn_id FROM chat_events WHERE seq = ? AND ${OPEN}`)
       .get(seq);
     if (row === undefined) return;
-    this.#settle(seq, "ended");
+    const settle = () => this.#settle(seq, "ended");
     if (row.state === "waiting")
-      this.#commit("chat.dismiss", { messageId: String(row.message_id) });
-    if (row.state === "running") this.#commit("turn.stop", { turnId: String(row.turn_id) });
+      this.#commit("chat.dismiss", { messageId: String(row.message_id) }, settle);
+    else if (row.state === "running")
+      this.#commit("turn.stop", { turnId: String(row.turn_id) }, settle);
+    else settle();
   }
 
   /** What became of a reply that was claimed. */

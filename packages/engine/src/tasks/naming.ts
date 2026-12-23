@@ -148,7 +148,11 @@ export function createNamer(options: NamerOptions): Namer {
       // Never a bot the record has on an agent this engine doesn't offer, whatever adapter there is.
       // Nor one that needs a chosen model and has none: no model is picked for it in its place.
       // Nor from a task with a message sent for another machine: this engine's agent never reads
-      // what was meant for that machine.
+      // what was meant for that machine. A task with a message from Slack or Discord is named only by
+      // an agent that can be held to only answering, as its runs are.
+      const heard = record.view((state) =>
+        state.messages(taskId).some((message) => message.via !== undefined),
+      );
       const offered = record.view(
         (state) =>
           isOffered(state.bot(task.botId)?.agent) &&
@@ -159,6 +163,7 @@ export function createNamer(options: NamerOptions): Namer {
       );
       const adapter = bot === undefined || !offered ? undefined : agents.get(bot.agent);
       if (bot === undefined || adapter?.nameTask === undefined) return NO_MODEL;
+      if (heard && adapter.capabilities().answersOnly !== true) return NO_MODEL;
       // Under the bot's subscription, as its sessions run; never on a folder that moved or changed.
       const subscription = record.view((state) =>
         state.subscription(bot.subscription ?? bot.agent),
