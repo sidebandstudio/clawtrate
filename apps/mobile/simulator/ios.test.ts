@@ -3314,15 +3314,30 @@ describe("the iOS app", () => {
           typeInto("composer-field", text),
           waitFor({ id: "send" }),
         ]);
-        // Nothing the engine sends reaches the app until let go: its answer, its events, its run.
-        link.hold();
-        await steps(`sending-${size}`, [
-          tap({ id: "send" }),
-          waitFor({ id: "outgoing-waiting", text: `${lit(text)}, Sending` }, 30_000),
-          // Once, by what the app knows: "Sending", nothing of the bot.
-          see({ id: "running", text: "Sending" }),
-          see({ id: "running-text", text: "Sending" }),
-        ]);
+        // The message waits on its way to the engine until let go. The connection is live until it
+        // comes: the app lets go of one silent for 45 s, and a flow can take that long to start.
+        link.holdFrom("message.send");
+        const persons = async () =>
+          (await engineMessages(url, credential, key))
+            .filter((message) => message.role === "person")
+            .map((message) => message.text);
+        const notYet = async () =>
+          expect(await persons(), "The engine got the message before it was let go").toEqual(sent);
+        try {
+          await steps(`sending-${size}`, [
+            tap({ id: "send" }),
+            waitFor({ id: "outgoing-waiting", text: `${lit(text)}, Sending` }, 30_000),
+            // Once, by what the app knows: "Sending", nothing of the bot.
+            see({ id: "running", text: "Sending" }),
+            see({ id: "running-text", text: "Sending" }),
+          ]);
+        } catch (error) {
+          // A message that went through is why, and said first.
+          await notYet();
+          throw error;
+        }
+        expect(link.holding, "The message wasn't held on its way to the engine").toBe(true);
+        await notYet();
         await shoot(`sending-${size}`, "dark");
         link.release();
         await picturedSteps(`sending-answered-${size}`, [
@@ -3337,10 +3352,7 @@ describe("the iOS app", () => {
         expect(await status(), "Orache's turn ended without the check's go on").toBe("done");
         // The engine's own record holds each message once.
         sent.push(text);
-        const persons = (await engineMessages(url, credential, key)).filter(
-          (message) => message.role === "person",
-        );
-        expect(persons.map((message) => message.text)).toEqual(sent);
+        expect(await persons()).toEqual(sent);
       }
     },
   );
