@@ -124,9 +124,14 @@ it("#4187: a question that needs the channel is answered after one read of it, a
   const running: number[] = [];
   const violet = () => (running.push(service.running.size), "Violet.");
   await asks([ASKS.channel, violet], { text: "Which lamp?", sentAt });
-  // It is one working line there, which stays until the card comes.
+  // It is one working line there, which stays until the card has come.
   expect(running).toEqual([1]);
-  expect(service.sends.map(({ what }) => what.as)).toEqual(["card"]);
+  await soon(() =>
+    expect(service.sends.map(({ what }) => what)).toMatchObject([
+      { as: "card" },
+      { as: "status", status: "done" },
+    ]),
+  );
   expect(service.reads()).toMatchObject([
     { linkId, of: "channel", threadId: null, before: (Math.floor(sentAt) / 1000).toFixed(6) },
   ]);
