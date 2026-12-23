@@ -30,6 +30,8 @@ import {
   accountsClosedBy,
   asksForWords,
   carried,
+  type From,
+  stoppedBy,
   waitsForStart,
   wordsMayJoin,
   workIn,
@@ -464,6 +466,25 @@ function afterTurnEnded(
   return { events: [{ kind: "request.closed", taskId: request.taskId, payload }], effects: [] };
 }
 
+/** A line of the engine's in the task. */
+export const lineIn = (
+  state: StateView,
+  taskId: string,
+  { text, line }: { text: string; line: TaskLine },
+  messageId: string,
+): NewEvent => ({
+  kind: "message.sent",
+  taskId,
+  payload: {
+    messageId,
+    role: "system",
+    text,
+    status: "whole",
+    ordinal: nextOrdinal(state, taskId),
+    line,
+  },
+});
+
 /** Why a message meant for a turn on a machine wasn't run once its bot left that machine. */
 export const LEFT_ITS_MACHINE =
   "This bot no longer works where this message was for, so it wasn't run. Send it again to run it where the bot works now.";
@@ -705,21 +726,21 @@ function messageLinks(
 /**
  * A message a command gives for `taskId`, checked as every message is, whoever sends it: its words
  * (none only beside a file or quote), the files put for that task and the tasks it links. With `sending`
- * (`message.send`'s), a file may also be one the task holds (`messageFiles`). What it carries, or
- * why it is refused, with the link refused when it is one.
+ * (`message.send`'s: its task, and who sends it), a file may also be one the task holds
+ * (`messageFiles`). What it carries, or why it is refused, with the link refused when it is one.
  */
 export function checkedMessage(
   state: StateView,
   taskId: string,
   payload: Payload,
-  sending?: Task,
+  sending?: { task: Task; from: From | undefined },
 ):
   | { body: string; carries: { files?: NamedFile[]; links?: TaskLink[]; quotes?: MessageQuote[] } }
   | { refused: string; refusedFor?: string } {
-  const carried = messageFiles(state, taskId, payload.files, sending !== undefined);
+  const carried = messageFiles(state, taskId, payload.files, sending);
   if ("refused" in carried) return carried;
   const { files } = carried;
-  const quotes = sending ? messageQuotes(state, sending, payload.quotes) : [];
+  const quotes = sending ? messageQuotes(state, sending.task, payload.quotes) : [];
   if (typeof quotes === "string") return { refused: quotes };
   const given = payload.text;
   const words = typeof given === "string" && given.trim() !== "" ? given : undefined;
@@ -1377,7 +1398,7 @@ const PERSON: Record<string, Decider> = {
     const unsendable =
       whyNotRunnable(state, task) ?? whyCommandRefused(state, task.botId, command.payload.text);
     if (unsendable !== undefined) return { refused: unsendable };
-    const checked = checkedMessage(state, taskId, command.payload, task);
+    const checked = checkedMessage(state, taskId, command.payload, { task, from: command.from });
     if ("refused" in checked) return checked;
     const { body } = checked;
     if (checked.carries.quotes && runsCommand(state, task.botId, body))
@@ -1437,7 +1458,7 @@ const PERSON: Record<string, Decider> = {
     };
   },
 
-  "turn.stop"(state, command) {
+  "turn.stop"(state, command, newId) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn === undefined) return { refused: "That turn does not exist." };
     const stopped = stopTurn(turn);
@@ -1457,11 +1478,13 @@ const PERSON: Record<string, Decider> = {
         effects: [],
       };
     }
-    // Only a person's Stop of a turn still running, and asked once, reaches what it started.
-    if (turn.status !== "running" || turn.stopRequested) return stopped;
-    const reached = stopHandoffs(state, turn);
+    if (turn.status !== "running" || stopped.events.length === 0) return stopped;
+    // Only a person's Stop of a turn nothing was stopping yet reaches what it started.
+    const reached = turn.stopRequested ? NOTHING : stopHandoffs(state, turn);
+    const by = stoppedBy(state, turn.id, command.from);
+    const said = by === undefined ? [] : [lineIn(state, turn.taskId, by, newId())];
     return {
-      events: [...stopped.events, ...reached.events],
+      events: [...stopped.events, ...said, ...reached.events],
       effects: [...stopped.effects, ...reached.effects],
     };
   },

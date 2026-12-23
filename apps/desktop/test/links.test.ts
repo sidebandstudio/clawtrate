@@ -74,16 +74,26 @@ describe("links from the operating system", () => {
     expect(inbox.take()).toEqual({ id: 2, status: "connections", service: null });
   });
 
-  it("#4187: an address that only opens Clawtrate hands the window nothing", () => {
+  it("#4187: the address behind Open Clawtrate asks the window for what waits, once, and holds nothing else", () => {
     let told = 0;
     const inbox = new LinkInbox(() => (told += 1));
     inbox.receive("clawtrate://open");
+    expect(told).toBe(1);
+    expect(inbox.take()).toEqual({ id: 1, status: "waiting" });
     expect(inbox.take()).toBeNull();
-    expect(told).toBe(0);
-    // With anything after it, it is refused as any other link is.
-    for (const more of ["/", "?bot=marlow", "#x", "/chat?bot=marlow&text=Hi", "er"]) {
-      inbox.receive(`clawtrate://open${more}`);
-      expect(inbox.take()).toMatchObject({ status: "invalid" });
+    // With anything more or less, it is no such link.
+    for (const raw of [
+      ...["/", "?bot=marlow", "#x", "/chat?bot=marlow&text=Hi", "er"].map(
+        (more) => `clawtrate://open${more}`,
+      ),
+      "clawtrate://ope",
+      "clawtrate://",
+      "clawtrate:open",
+      "CLAWTRATE://open",
+      " clawtrate://open",
+    ]) {
+      inbox.receive(raw);
+      expect(inbox.take(), raw).toMatchObject({ status: "invalid" });
     }
   });
 

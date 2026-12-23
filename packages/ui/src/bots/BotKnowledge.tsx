@@ -699,7 +699,7 @@ export function KnowledgePage({
             ))}
           </ul>
 
-          <div className="kn-form">
+          <div className="kn-form" data-keeps-words="">
             <div className="b-actions">
               <input
                 ref={picker}

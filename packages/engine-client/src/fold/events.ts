@@ -798,7 +798,7 @@ export const PROJECT: Record<string, Projector> = {
         ? record
         : editRequest(record, { ...answers }, (request) => {
             if (request.status !== "answered") return request;
-            const { answeredAt: _, ...open } = request;
+            const { answeredAt: _, answeredBy: __, ...open } = request;
             return { ...open, status: "open", answer: null };
           });
     return {

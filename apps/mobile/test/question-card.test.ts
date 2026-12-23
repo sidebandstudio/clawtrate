@@ -114,7 +114,10 @@ vi.mock("../src/components/ChatMenuButton.tsx", async (actual) => ({
     });
   },
 }));
-vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
+vi.mock("../src/components/Markdown.tsx", () => ({
+  Markdown: "Markdown",
+  QuestionText: ({ text }: { text: string }) => text,
+}));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/Strip.tsx", async (load) => ({

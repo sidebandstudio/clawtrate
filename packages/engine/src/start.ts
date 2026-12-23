@@ -11,10 +11,10 @@ import { googleAccounts, offeredGroups, type GoogleOptions } from "./connections
 import { grantSet } from "./connections/record.ts";
 import { retryEffectHandlers } from "./turns/retry.ts";
 import {
-  canAskEveryTime,
   canAskEveryTimeNow,
   canAskFirst,
   createAgentWork,
+  knownToAskEveryTime,
   type AgentSetUp,
   type AgentWork,
 } from "./agents/setup.ts";
@@ -967,7 +967,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       live,
       tools,
       programs,
-      canAskEveryTime: (agent) => canAskEveryTime(agents, agent),
+      canAskEveryTime: (agent) => knownToAskEveryTime(agents, agent),
       canAskEveryTimeNow: (agent, botId) =>
         canAskEveryTimeNow(agents, agent, { env, cwd: join(botsRoot, botId) }),
       runsOnItsOwn: options.runsOnItsOwn === true,
