@@ -1867,6 +1867,23 @@ export type EngineLine =
       to?: string;
       back?: string;
       undone: boolean;
+    }
+  /**
+   * `accounts-ended`: with a team, words that aren't known to be the owner's came into their chat,
+   * so its bot can't use their connected accounts there any more: a message, or with `answered` an
+   * answer typed to a question. `name` is who wrote them, as they were called then; `device`, for a
+   * paired device that wasn't marked as the owner's, what it is called, with `mark` once it is
+   * (`done`) or while they can mark it (`can`). Neither for several people, or when the engine
+   * doesn't say. While it can't be marked, `works` says where a new chat has the accounts: with
+   * this device (`here`), or only with one that is marked (`marked`); without it, with none yet.
+   */
+  | {
+      kind: "accounts-ended";
+      name?: string;
+      device?: string;
+      mark?: "can" | "done";
+      works?: "here" | "marked";
+      answered?: true;
     };
 
 /**

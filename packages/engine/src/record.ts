@@ -29,7 +29,13 @@ import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
 import { shellTasks, withArchivedTasks } from "./tasks/state.ts";
 import { settingsChanged } from "./bots/changes.ts";
-import { accountsEnded, chatsStillUsing, stamped, untrueEnding } from "./turns/speaker.ts";
+import {
+  accountsEnded,
+  chatsStillUsing,
+  sentUnmarked,
+  stamped,
+  untrueEnding,
+} from "./turns/speaker.ts";
 import { withLastUse } from "./turns/week-limit.ts";
 import type {
   Command,
@@ -625,7 +631,11 @@ export class EngineRecord {
     return () => this.#listeners.delete(listener);
   }
 
-  /** Prunes expired account access and returns the number of events deleted. Receipts stay. */
+  /**
+   * Prunes expired account access and returns the number of events deleted. Receipts stay. Nothing
+   * calls this today: a chat's `accounts-ended` line learns the device of a message that waits from
+   * its event (`unknownFrom`), so whatever prunes has to keep the device elsewhere first.
+   */
   prune(now: number): number {
     return transaction(this.#db, () => {
       access.pruneAccess(this.#db, now);
@@ -790,7 +800,8 @@ export class EngineRecord {
         call ? CALL_SETTLED : SETTLED_LINE,
       );
     }
-    const using = chatsStillUsing(state, decision.events);
+    const unmarked = sentUnmarked(command, decision.events);
+    const using = chatsStillUsing(state, decision.events, unmarked);
     const changed = settingsChanged(state, command, decision.events);
     // Who sent a client's messages and routines is the server's word, never the payload's.
     const events = [...decision.events, ...changed].map((event) =>

@@ -453,6 +453,21 @@ const SQL_PEOPLE_IN = `SELECT CASE WHEN messages.via IS NULL OR ?2 = 1 THEN mess
            WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
              AND (person_id IS NOT NULL OR ${UNKNOWN_REPLY})
            UNION SELECT '${SEVERAL}' FROM tasks WHERE id = ?1 AND outside IS NOT NULL`;
+// The device of a person's message is in its event alone; one handed to another bot came with the
+// message it was, by the same command. A chat's words told to another bot are several devices'.
+const SQL_UNKNOWN_FROM = `SELECT CASE WHEN messages.line_json IS NULL THEN (
+             SELECT json_extract(events.payload_json, '$.speaker.device') FROM events
+             WHERE events.command_id = messages.command_id AND events.kind = 'message.sent'
+               AND json_extract(events.payload_json, '$.byClient') = 1 LIMIT 1) END AS device
+           FROM messages
+           WHERE task_id = ?1 AND (role = 'person' OR from_task IS NOT NULL) AND NOT ${PRESSED}
+             AND ${WHOSE} IS NULL AND ${UNKNOWN_WORDS}
+           UNION SELECT NULL FROM handoffs
+           WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
+             AND person_id IS NULL AND ${UNKNOWN_REPLY}`;
+const SQL_ENDED_BY_DEVICE = `SELECT person_id FROM messages WHERE task_id = ?
+             AND json_extract(line_json, '$.kind') = 'accounts-ended'
+             AND json_extract(line_json, '$.device') IS NOT NULL`;
 // Any words not known to be the person's: another's, nobody's, from a service, or carried for them
 // with such words behind (`unproven`; not kept for what is from before it was). One read of another
 // chat by any run of the task counts too, and a name someone else gave the task, which its bot is
@@ -617,6 +632,18 @@ export function stateView(
           name: String(row.name),
           role: row.role as Role,
         })),
+    unknownFrom: (taskId) =>
+      stmt(db, SQL_UNKNOWN_FROM)
+        .all(taskId)
+        .map(({ device }) => (device === null ? null : String(device))),
+    endedByDevice(taskId) {
+      const id = stmt(db, SQL_ENDED_BY_DEVICE).get(taskId)?.person_id;
+      return id == null ? undefined : String(id);
+    },
+    deviceName(id) {
+      const row = stmt(db, "SELECT name FROM devices WHERE id = ?").get(id);
+      return row === undefined ? undefined : String(row.name);
+    },
     ownerName: () => ownerName(db),
     peopleIn: (taskId, forWork = false) =>
       stmt(db, SQL_PEOPLE_IN)

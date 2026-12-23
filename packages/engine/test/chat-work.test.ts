@@ -1395,6 +1395,9 @@ it("#4187: someone else who wrote in the chat closes the accounts there", async 
   await f.over(next.turnId);
   expect(f.requests(next.turnId)).toEqual([]);
   expect(f.lines(first.taskId)).toContain(CLOSED.words);
+  // Said by that line alone: the chat gets none of the kind an owner's own chat does.
+  const { messages } = f.record.snapshot(first.taskId);
+  expect(messages.map(({ line }) => line?.kind)).not.toContain("accounts-ended");
 });
 
 /** The person's message from the chat straight to Cedar, whose run does `steps`: that run. */
