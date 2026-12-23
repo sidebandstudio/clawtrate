@@ -81,6 +81,7 @@ import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import type { NeedsYouRow } from "./needs-you/words.ts";
 import { leavingLoses } from "./typed-words.ts";
 import { choseElsewhere } from "./chat-link-ready.ts";
+import { canFocus, focusChat } from "./chat-focus.ts";
 import {
   liveFlags,
   refreshNoteShown,
@@ -224,17 +225,6 @@ const NOT_IN_CHAT = "This step isn't in the chat: it is not loaded here, or not 
 
 /** True on a Mac, where ⌘ is the command key; elsewhere Ctrl stands for it. */
 const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
-
-/** A control that can take focus now: in the page, shown, and not behind the drawer. */
-function canFocus(element: HTMLElement | null): element is HTMLElement {
-  return (
-    element !== null &&
-    element !== document.body &&
-    element.isConnected &&
-    !element.closest("[inert]") &&
-    element.getClientRects().length > 0
-  );
-}
 
 /** How long "Access granted" stays on the strip. */
 export const GRANTED_FOR_MS = 4000;
@@ -589,6 +579,8 @@ export function Shell({
     // Closed within the press, and focus given back in it, once the dialog is gone: never later.
     flushSync(() => setPalette(null));
     if (canFocus(opener)) opener.focus();
+    // What opened it went while it was open, as Work's controls do when Work closes.
+    else if (opener) focusChat();
   }, []);
   /** A message opened from search: scrolled into view and ringed once its conversation shows. */
   const [reveal, setReveal] = useState<{
@@ -1611,30 +1603,15 @@ export function Shell({
   useEffect(() => {
     closeSettingsNow.current = onCloseSettings;
   });
-  /** A frame later, unless something has focus: the chat. */
-  const focusChat = () =>
-    requestAnimationFrame(() => {
-      if (document.activeElement && document.activeElement !== document.body) return;
-      // The first of these on screen: in one pane the chat can be there but hidden.
-      [
-        ".composer-input",
-        ".conversation h1",
-        // The card in the chat's place: its title, so a key still being typed presses nothing.
-        ".other-screen .settings-card-title[tabindex]",
-      ]
-        .map((each) => document.querySelector<HTMLElement>(each))
-        .find(canFocus)
-        ?.focus();
-    });
   const leaveSettings = () => {
-    focusChat();
+    requestAnimationFrame(focusChat);
     closeSettingsNow.current?.();
   };
   // Asked by a chosen notification, once Work has closed.
   useEffect(() => {
     if (!chatAsked.current) return;
     chatAsked.current = false;
-    focusChat();
+    requestAnimationFrame(focusChat);
   });
 
   // Entering Routines closes Work (automation.md section 1); leaving returns focus to what opened it.

@@ -1,7 +1,7 @@
 // The dialog of bots.md section 2: New bot, Settings and confirmations. A
 // native modal <dialog>: what is behind it is inert and Tab stays inside.
 // Escape closes it, unless something inside it (a menu) handled Escape
-// first; focus returns to the control that opened it.
+// first; focus returns to the control that opened it, or to the chat once that control is gone.
 
 import {
   createContext,
@@ -13,6 +13,7 @@ import {
   type RefObject,
   type ReactNode,
 } from "react";
+import { focusChat } from "../chat-focus.ts";
 import { noteTop, onTopSince, OnTopSince, opened } from "./on-top.ts";
 
 /**
@@ -97,6 +98,8 @@ export function Dialog({
         // Behind a dialog still open, the browser does not let it take focus: nothing happens.
         if (opener?.isConnected && !opener.closest("[inert]")) opener.focus();
         else if (fallback?.isConnected) fallback.focus();
+        // It went while the dialog was open, as Work's controls do when Work closes.
+        else if (opener) focusChat();
       });
     };
   }, [opener, fallbackFocus]);
