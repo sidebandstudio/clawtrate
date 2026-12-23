@@ -62,7 +62,7 @@ describe("the studio and the Cloud waitlist", () => {
     const example = cases.match(/<section\b[^>]*id="coding"[\s\S]*?<\/section>/)![0];
     expect(integrations).toContain('href="../use-cases/#coding"');
     expect(html).toContain('href="use-cases/#coding"');
-    expect(example).toContain("T3 Code’s MCP server");
+    expect(example).toContain('href="../docs/#t3-code"');
     expect(example).toContain("The test passed.");
     expect(example).toContain("$16");
     expect(html).not.toMatch(/<audio\b|<video\b|play the band/i);

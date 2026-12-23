@@ -2989,7 +2989,8 @@ export interface ShellOpenRequest {
 
 /**
  * The longest request words a waiting task's `asking` carries, one line, cut at a word. A question
- * to the owner alone (`byOwner`) keeps its two: what is asked, then what a yes allows.
+ * to the owner alone (`byOwner`) keeps its two: what is asked, then what a yes allows. A web
+ * address a bot asks to open is cut in its middle, never in its site.
  */
 export const ASKING_PROMPT_MAX_CHARS = 240;
 /** The longest command, path or tool name an `asking` carries, one line, cut at a word. */
@@ -3949,7 +3950,8 @@ export type ServerFrame =
   /**
    * With `command`, what the computer's administrator types there to let it in with no yes
    * (`servedCommand`), from `~`; absent when the engine isn't packaged, or its home, or both its
-   * program and a launcher that leads to it, are outside the person's home.
+   * program and a launcher that leads to it, are outside the person's home, and on a Mac when its
+   * account isn't an administrator.
    */
   | { t: "join.waiting"; expiresAt: number; command?: string }
   /** `declined`: a no, or sharing turned off; `expired`: no answer came in time. */

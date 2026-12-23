@@ -3734,6 +3734,16 @@ pre.instructions-text {
   margin-left: 4px;
 }
 
+/* What is said of a skill wraps, and whose it is stays whole beside it. */
+.b-skills .b-row > dt {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.b-skills .b-row > dd {
+  flex: none;
+}
+
 .b-skills > .b-actions {
   margin-top: 8px;
 }

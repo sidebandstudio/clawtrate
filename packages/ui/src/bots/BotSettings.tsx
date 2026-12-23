@@ -563,6 +563,11 @@ export function BotSettings({
       name={name}
       agent={agentName}
       commandsRev={bot.commandsRev ?? 0}
+      runs={(state.tasksByBot[bot.id] ?? [])
+        .filter((task) => task.status === "running")
+        .map((task) => task.key)
+        .sort()
+        .join()}
       admin={admin}
       connection={connection}
       removed={removedSkill}

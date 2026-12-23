@@ -277,9 +277,11 @@ export interface LibraryRows {
    * Whether why a skill isn't as it should be is kept for the bot.
    */
   hasLeft(botId: string): boolean;
+  /** Why the bot's last run didn't bring the skill's current version; nothing once it changed. */
+  leftWhy(skillId: string, botId: string): string | undefined;
   /**
    * What the run `turnId` began with; `left` is why each skill that isn't as it should be isn't, by
-   * skill id, and without it what an earlier run left stands.
+   * the id of the version that didn't come, and without it what an earlier run left stands.
    */
   ran(botId: string, turnId: string, at: number, ran: CopyRan[], left?: Map<string, string>): void;
 }
@@ -851,6 +853,11 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
       });
     },
     hasLeft: (botId) => readMeta(db, libraryLeftKey(botId)) !== undefined,
+    leftWhy(skillId, botId) {
+      const left = readMeta(db, libraryLeftKey(botId));
+      if (left === undefined) return undefined;
+      return (JSON.parse(left) as Record<string, string>)[skillRow(skillId).versionId];
+    },
     ran(botId, turnId, at, ran, left) {
       transaction(db, () => {
         const set = db.prepare(

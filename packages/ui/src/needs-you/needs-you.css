@@ -92,6 +92,11 @@
   -webkit-line-clamp: 1;
 }
 
+/* An address or a search, already cut to fit: shown to its end, so no site's name is cut. */
+.rail-need[data-whole] :is(.rail-need-decision, .rail-need-change) {
+  -webkit-line-clamp: none;
+}
+
 .rail-needs-more {
   display: block;
   width: 100%;

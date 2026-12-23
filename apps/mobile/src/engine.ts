@@ -164,6 +164,8 @@ export function engineClient(
     showsMarkCode: true,
     // Said after each welcome: only a device on another computer may let a new one in.
     here: false,
+    // Only to say that something waits: its card is answered on the computer for now (#4898).
+    showsServiceWaits: true,
   });
   // A saved address can come to point at another machine. Never publish its welcome
   // to the session, even if it accepts the same device credential.

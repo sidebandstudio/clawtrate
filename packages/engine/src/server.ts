@@ -136,6 +136,8 @@ export const HARD_FRAME_BYTES = 4 * MAX_CLIENT_FRAME_BYTES;
 export const MIN_SECRET_CHARS = 32;
 /** And has at least this many different characters. */
 export const MIN_SECRET_DISTINCT_CHARS = 16;
+/** A device that waits for a yes is told so by then, also when the system is slow about its account. */
+export const WAIT_TOLD_MS = 2_000;
 /** A socket that has not said `hello` by then is closed. */
 export const HELLO_DEADLINE_MS = 10_000;
 /**
@@ -250,7 +252,10 @@ export interface EngineServerOptions {
   machines?: MachineHub;
   /** When a device that joins with a code from the control socket waits for a yes (`WaitForYes`). */
   waitForYes?: WaitForYes;
-  /** Sent with `join.waiting`: what the administrator types to let a device in with no yes. */
+  /**
+   * Sent with `join.waiting`: what the administrator types to let a device in with no yes. Not from
+   * an account known not to be an administrator (`markAdministrator`), whose `sudo` runs nothing.
+   */
   administratorCommand?: string;
   /**
    * Whether the administrator's Terminal can confirm a device as the owner's own here, asked anew
@@ -1735,22 +1740,41 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         welcome(connection, scopes, id, { device: { id, token } });
         paired({ codeId, deviceId: id, name, pairedAt: createdAt });
       };
+      /** Tells the device that it waits, once: with the command where `typed`. */
+      let tell: ((typed: boolean) => void) | undefined;
       const redeemed = devices.redeem(code, name, {
         ...(frame.here !== undefined && { here: frame.here }),
         ...(frame.waits && { waits: true }),
-        ended: (end) => cut(connection, { t: "join.ended", end }),
+        ended: (end) => {
+          // It knows how a wait ended only once it knows that it waits.
+          tell?.(false);
+          cut(connection, { t: "join.ended", end });
+        },
         there: () => connection.socket.readyState === WebSocket.OPEN,
         letIn,
       });
       if ("refused" in redeemed) return refuse(connection, redeemed.refused);
       if ("session" in redeemed) return letIn(redeemed.session);
-      connection.waiting = redeemed.waiting.id;
-      const { administratorCommand: command } = options;
-      return send(connection, {
-        t: "join.waiting",
-        expiresAt: redeemed.waiting.expiresAt,
-        ...(command !== undefined && { command }),
-      });
+      const { id, expiresAt } = redeemed.waiting;
+      connection.waiting = id;
+      const { administratorCommand: command, markAdministrator } = options;
+      tell = (typed) => {
+        tell = undefined;
+        // Let in while the system was asked, or gone.
+        if (connection.waiting !== id || connection.socket.readyState !== WebSocket.OPEN) return;
+        const shown = typed && command !== undefined;
+        send(connection, { t: "join.waiting", expiresAt, ...(shown && { command }) });
+      };
+      if (command === undefined || markAdministrator === undefined) return tell(true);
+      // Asked anew each time, as an account can become an administrator's.
+      const cancelLate = clock.after(WAIT_TOLD_MS, () => tell?.(true));
+      void markAdministrator()
+        .then(
+          (administrator) => tell?.(administrator !== false),
+          () => tell?.(true),
+        )
+        .finally(cancelLate);
+      return;
     }
     // The owner comes in only by the hosts it was given.
     const owned = connection.deviceHost

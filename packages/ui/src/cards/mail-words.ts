@@ -96,6 +96,9 @@ export function mailWords(
   }
 }
 
+/** A press whose answer never came: it may still have been taken. */
+export const PRESS_LOST = "This may not have gone through.";
+
 /**
  * What a press that failed says. One whose answer never came may still have been taken, as its name
  * says, or in the desktop app its words, which arrive after Electron's own.
@@ -104,7 +107,7 @@ export function pressFailed(error: unknown): string {
   const lost =
     error instanceof Error &&
     (error.name === "OutcomeUnknownError" || /didn't confirm/.test(error.message));
-  return lost ? "This may not have gone through." : "This didn't go through.";
+  return lost ? PRESS_LOST : "This didn't go through.";
 }
 
 /** The email's sender and recipients, a row each: Cc and Bcc only when it has them. */

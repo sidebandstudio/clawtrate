@@ -46,6 +46,7 @@ import {
   atMenuRows,
   isStopNow,
   parseThreadLinkMarkdown,
+  refusedWeekLimit,
   sameStamp,
   THREAD_LINK_WORDS,
   unansweredSend,
@@ -944,6 +945,16 @@ export function Composer({
               attachmentIds,
               ...linksOf(keys),
             });
+          } catch (error) {
+            // Nothing goes past the weekly limit until it changes: the task made for this message
+            // goes too, while nothing else is in it, so leaving New task leaves no empty chat.
+            const task = client.store.get().tasksByBot[bot.id]?.find((each) => each.key === key);
+            if (refusedWeekLimit(error) && task?.noMessages)
+              await send({ type: "deleteTask", key, stamp: pressedOn }).then(
+                () => madeFor.delete(madeAt),
+                () => {},
+              );
+            throw error;
           } finally {
             void send({ type: "closeSession", key }).catch(() => {});
           }
