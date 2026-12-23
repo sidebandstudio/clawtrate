@@ -219,6 +219,9 @@ export type MessagedEnv = {
 const scrub = (text: string, env: MessagedEnv, cut = false) =>
   scrubText(cut ? env.excerpt(text) : text, env.redact);
 
+/** A scrubbed text's first line, scrubbed again: without its marks a credential can read whole. */
+const firstOf = (text: string | null, env: MessagedEnv) => scrub(firstLineOf(text), env);
+
 const named = (bot: Bot, env: MessagedEnv): Bot => ({ ...bot, name: scrub(bot.name, env) });
 
 const scrubbedFiles = (files: MessageFile[] | undefined, env: MessagedEnv) =>
@@ -264,7 +267,7 @@ export function messagedView(
   // error may be the step's own, which core may have cut, so it is scrubbed as a run's ending is.
   const text = card.text === null ? null : scrub(card.text, env);
   const error = card.error === null ? null : scrub(card.error, env, true);
-  const first = firstLineOf(text);
+  const first = firstOf(text, env);
   const shown = env.lost && LIVE_STATES.has(key) ? `Last seen ${word.toLowerCase()}` : word;
   // The engine's call (`Step.messaged`) gave neither the message nor a reply, as the desktop's card.
   const engine = step?.messaged !== undefined;
@@ -422,7 +425,7 @@ export function receivedView(
     };
   const state = receivedState(run);
   const [mark, word, tone] = RECEIVED_STATES[state];
-  const first = firstLineOf(text);
+  const first = firstOf(text, env);
   const shown = env.lost && state === "working" ? "Last seen working" : word;
   const me = scrub(env.bot?.name ?? "This bot", env);
   const pending = receivedPending(state, run, env.approvals, env.questions);
@@ -476,7 +479,7 @@ export function routineView(
   // not known yet (`receivedState`), where a "Message from" line says neither.
   const [mark, word, tone] = RECEIVED_STATES[receivedState(run)];
   const state = view.state ?? { mark, word, tone };
-  const first = view.first || firstLineOf(view.sent.text);
+  const first = view.first || firstOf(view.sent.text, env);
   return {
     ...view,
     verb: ROUTINE,
