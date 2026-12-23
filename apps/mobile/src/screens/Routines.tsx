@@ -643,7 +643,7 @@ function RoutineRow({
         </Words>
         <Words
           style={hasNextTime ? "footnote" : "subheadline"}
-          color={words.status || hasNextTime ? "text-faint" : "text-muted"}
+          color={words.waits ? "warn" : words.status || hasNextTime ? "text-faint" : "text-muted"}
         >
           {words.waits ?? words.status ?? (hasNextTime ? `Next ${words.next}` : words.next)}
         </Words>
@@ -922,7 +922,7 @@ function RoutineDetail({
           )}
           {waits && (
             <>
-              <Words>{waits}</Words>
+              <Words color="warn">{waits}</Words>
               <UIButton label="Open chat" onPress={onOpenChat} modifiers={[tint(c.accent)]} />
             </>
           )}
@@ -1178,7 +1178,7 @@ function useRunNow(
   return { start, starting, line: runLine, message, failed: note?.status === "failed" };
 }
 
-type Tone = "text" | "text-muted" | "text-faint" | "danger";
+type Tone = "text" | "text-muted" | "text-faint" | "danger" | "warn";
 type TextStyle = "body" | "subheadline" | "footnote";
 
 function Words({
