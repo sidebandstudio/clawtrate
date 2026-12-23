@@ -1,10 +1,13 @@
-import { macTime, type ComputerAction } from "../computer.ts";
+import { macTime, pause, type ComputerAction } from "../computer.ts";
 import type { macPipe } from "./preview.ts";
 
 /** The person has stopped once nobody has used the keyboard or the mouse for this long. */
 const QUIET_MS = 3000;
 /** The driver's own input can still arrive this long after it answers. */
 const MARGIN_MS = 200;
+/** On a busy Mac a text's keys are counted later still. They are waited for this long, asking this often. */
+const LATE_MS = 2000;
+const LATE_STEP_MS = 50;
 /**
  * Two answers of the helper about one input can be this far apart. After a text's last key the
  * driver waits 8 ms before it answers, so nothing of its own is that close behind.
@@ -85,6 +88,8 @@ export function personWatch(read: ReadInputUse) {
   let last: InputUse | undefined;
   let owed: Partial<Counts> = {};
   let text = false;
+  /** Each of the text's letters is one key for sure, so all of them have to be counted. */
+  let plain = false;
   let pointer = false;
   /** Until then a pointer move can still be the driver's own, counted late. */
   let moves = 0;
@@ -123,15 +128,29 @@ export function personWatch(read: ReadInputUse) {
     sending(action: Sent) {
       owed = countsOf(action);
       text = action.action === "type";
+      plain = action.action === "type" && /^[ -~]*$/.test(action.text);
       pointer = !text && action.action !== "key";
     },
     /** Right after: whether the person did something meanwhile. */
     async sent(signal: AbortSignal): Promise<boolean> {
-      const person = await look(signal, true);
+      let person = await look(signal, true);
+      const answered = macTime();
+      // Until the last of its own keys is counted, a later one would look like the person's.
+      while (
+        plain &&
+        last &&
+        owed.key &&
+        !person &&
+        !signal.aborted &&
+        macTime() < answered + LATE_MS
+      ) {
+        await pause(LATE_STEP_MS, signal).catch(() => undefined);
+        person = await look(signal, true);
+      }
       // Once each key of a text has been counted, the last input is the driver's and not one after
       // it. The key of a shortcut goes up, and the pointer moves, only as the driver answers.
       const all = text && last && !owed.key;
-      own = all ? macTime() - last!.idle + SAME_MS : macTime() + MARGIN_MS;
+      own = all ? macTime() - last!.idle + SAME_MS : answered + MARGIN_MS;
       if (pointer) moves = macTime() + MARGIN_MS;
       return person;
     },

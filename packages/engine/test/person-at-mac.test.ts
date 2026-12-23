@@ -238,6 +238,94 @@ describe("#4626: a bot using the Mac waits for the person", () => {
     }
   });
 
+  /** A busy Mac: the last two keys of each piece are counted `late` ms after the driver answered. */
+  async function busyMac(late: number) {
+    const at = await looked();
+    let owed = 0;
+    let due = 0;
+    at.mac.typing = () => {
+      now += 730;
+      at.use("key", -(owed = 2));
+      due = now + late;
+    };
+    const count = () => {
+      if (owed === 0 || now < due) return;
+      at.use("key", owed);
+      owed = 0;
+    };
+    at.mac.checking = () => {
+      now += 10;
+      count();
+    };
+    return { ...at, count };
+  }
+
+  it.each([20, 199, 201, 300, 900, 1900])(
+    "#4856: keys of the bot's own, counted %i ms after the driver answered, never stop its text",
+    async (late) => {
+      const { does, landed, count } = await busyMac(late);
+      waiting(count);
+      expect(await does(type(LINE))).toEqual(sent);
+      expect(landed.map(([, text]) => text).join("")).toBe(LINE);
+      now += 30;
+      expect(await does(key)).toEqual(sent);
+    },
+  );
+
+  it.each([
+    ["key", "key"],
+    ["click", "left"],
+    ["pointer move", "move"],
+  ] as const)(
+    "#4856: the person's %s while the bot's own keys aren't all counted stops the text at that piece",
+    async (_, kind) => {
+      const { does, use, landed, count } = await busyMac(400);
+      const waits = waiting(() => {
+        if (waits.length === 3) use(kind);
+        count();
+      });
+      expect(await does(type(LINE))).toEqual({ ...person, typed: { count: 16 } });
+      expect(landed).toHaveLength(1);
+      // A press or a move is seen at the next look. A key is, once the bot's own are counted too.
+      expect(waits.length).toBe(kind === "key" ? 9 : 3);
+    },
+  );
+
+  it("#4856: the person's key stops the text at that piece also where the bot's own are never counted", async () => {
+    const { does, use, landed } = await busyMac(Infinity);
+    const waits = waiting(() => {
+      if (waits.length === 20) use("key");
+    });
+    expect(await does(type(LINE))).toEqual({ ...person, typed: { count: 16 } });
+    expect(landed).toHaveLength(1);
+  });
+
+  it("#4856: a stop while the bot's own keys aren't all counted ends the text there, with no further letter", async () => {
+    const { host, landed } = await busyMac(900);
+    const run = new AbortController();
+    const waits = waiting(() => {
+      if (waits.length === 2) run.abort();
+    });
+    expect(await host.perform(type(LINE), run.signal)).toMatchObject({
+      status: "failed",
+      typed: { count: 16 },
+    });
+    expect(landed).toHaveLength(1);
+    expect(waits).toHaveLength(2);
+  });
+
+  it("#4856: keys that are never counted hold each piece for two seconds at most, and a calm Mac holds none", async () => {
+    const { does, landed } = await busyMac(Infinity);
+    const waits = waiting();
+    expect(await does(type(LINE))).toEqual(sent);
+    expect(waits).toEqual(Array.from({ length: landed.length * 40 }, () => 50));
+    const calm = await looked();
+    waits.length = 0;
+    calm.mac.typing = () => (now += 730);
+    expect(await calm.does(type(LINE))).toEqual(sent);
+    expect(waits).toEqual([]);
+  });
+
   // As the driver types: each letter's key goes up, and 8 ms later the next goes down or it answers.
   const LONG = "The garden opens at nine, and the gate stays open until six.";
   describe.each([10, 60, 150])("#4626: %i ms between two pieces of a text", (gap) => {
@@ -268,12 +356,11 @@ describe("#4626: a bot using the Mac waits for the person", () => {
         typed(count);
         use("key", -(late = 2));
       };
-      mac.checking = () => {
+      waiting(() => {
         now += gap / 2;
         if (late > 0) use("key", late);
         late = 0;
-        now += gap / 2;
-      };
+      });
       expect(await does(type(LONG))).toEqual(sent);
     });
 
