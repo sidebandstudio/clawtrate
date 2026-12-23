@@ -9,13 +9,43 @@ import {
   requireOrdinaryBuild,
   WINDOWS_TRIAL,
 } from "../../../packages/engine/scripts/computer-build.ts";
+import { REPOSITORY } from "../packaging/beta-files.ts";
 import { builderConfig } from "../packaging/config.ts";
+import { ENGINE_TARGETS } from "../packaging/engine-pins.ts";
 import { requireUnsignedEnvironment } from "../packaging/unsigned-environment.ts";
 import { engineDefines, updateDefines } from "../packaging/update-defines.ts";
 
 const DEFINE = "__CLAWTRATE_WINDOWS_COMPUTER__";
 const ROOT = join(import.meta.dirname, "../../..");
 const now = new Date("2026-12-23T00:00:00Z");
+/** The variables a signed release sets, all made up. */
+const RELEASE = {
+  CLAWTRATE_COMMIT: "0123456789abcdef0123456789abcdef01234567",
+  CLAWTRATE_UPDATE_FEED_URL: "https://updates.example/stable",
+  CLAWTRATE_NIGHTLY_UPDATE_FEED_URL: "https://updates.example/nightly",
+  CLAWTRATE_ENGINE_VERSION: "45.7.0",
+  CLAWTRATE_ENGINE_TEAM_ID: "ABCDE12345",
+  CLAWTRATE_ENGINE_FEED: "/staged/engine-feed.json",
+  CLAWTRATE_ENGINE_CHAT_URL: "https://chat.example",
+  CLAWTRATE_ENGINE_DISCORD_KEY: "0".repeat(64),
+  CSC_NAME: "Example",
+  SOURCE_DATE_EPOCH: "1700000000",
+  WIN_CSC_LINK: "example.p12",
+};
+const ENGINE_FEED = JSON.stringify({
+  format: 1,
+  version: "45.7.0",
+  files: Object.fromEntries(
+    ENGINE_TARGETS.map((target) => [
+      target,
+      {
+        url: `https://github.com/${REPOSITORY}/releases/download/v45.7.0/clawtrate-engine-45.7.0-${target}.tar.gz`,
+        size: 1000,
+        sha256: "0".repeat(64),
+      },
+    ]),
+  ),
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -39,6 +69,17 @@ it("#2880: no build config of the desktop app or its engine sets the Windows com
   for (const team of [null, "ABCDE12345"]) expect(computerDefines(team)).not.toHaveProperty(DEFINE);
   expect(updateDefines({}, now)).not.toHaveProperty(DEFINE);
   expect(engineDefines({}, () => expect.unreachable())).not.toHaveProperty(DEFINE);
+  // With a release's variables as well, which the defines carry.
+  const updates = updateDefines(RELEASE, now);
+  expect(updates).toMatchObject({
+    __CLAWTRATE_SIGNED_WINDOWS__: "true",
+    __CLAWTRATE_UPDATE_FEED__: '"https://updates.example/stable"',
+  });
+  expect(updates).not.toHaveProperty(DEFINE);
+  const bundled = engineDefines(RELEASE, () => ENGINE_FEED);
+  expect(bundled).toMatchObject({ __CLAWTRATE_ENGINE_VERSION__: '"45.7.0"' });
+  expect(bundled.__CLAWTRATE_ENGINE_PACKAGE__).not.toBe("null");
+  expect(bundled).not.toHaveProperty(DEFINE);
   // Nothing that builds, packages or releases the app names the switch or its trial variable.
   const builders = [
     ...filesIn(join(ROOT, "apps/desktop/packaging")),
