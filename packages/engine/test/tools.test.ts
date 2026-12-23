@@ -14,6 +14,7 @@ import { duplexPair, type Duplex } from "node:stream";
 import type { ServerResponse } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import {
+  ASK_FIRST_TOOLS,
   ENGINE_PROOF_MAX_CHARS,
   ENGINE_RECEIPT,
   ENGINE_TICKET,
@@ -2686,9 +2687,10 @@ if (process.argv[2] === "serve") {
       "send_to_t3_thread",
       "start_t3_thread",
     ]);
-    // Each says before its card why its call would be refused (#4168).
+    // Each says before its card why its call would be refused (#4168), as does one a bot can be set
+    // to ask about.
     for (const tool of offered) {
-      const asks = asksFirst(tool, 2);
+      const asks = asksFirst(tool, 2) || ASK_FIRST_TOOLS.includes(tool.name);
       expect(tool.refusal !== undefined, tool.name).toBe(asks);
     }
     for (const tool of offered) {
