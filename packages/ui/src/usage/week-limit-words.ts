@@ -8,6 +8,7 @@ import {
   type BotWeek,
   type UsageHistory,
   type WeekLimit,
+  type WeekLimitRefused,
 } from "@clawtrate/core";
 import { clockTime } from "../format.ts";
 import { fullCount, shortCount } from "../settings/usage-chart.ts";
@@ -29,6 +30,11 @@ export const WEEK_LIMIT_WORDS = {
   duration: "Duration",
   every: "Every week",
   once: "This week only",
+  change: "Change limit",
+  sendOnce: "Send once anyway",
+  runOnce: "Run once anyway",
+  skipped: "Skipped at its weekly limit",
+  didntRun: "Didn't run: its bot had reached its weekly limit.",
   /** Who can, to anyone who can't. */
   managers: "Only an Owner or a Manager can change a bot's limit.",
   replaces: "This replaces its weekly limit.",
@@ -73,6 +79,22 @@ const past = (week: Pick<BotWeek, "used"> | null, tokens: number) =>
 /** Whether the bot's new work is held for its limit. */
 export const pausedNow = (limit: WeekLimit | null, week: Pick<BotWeek, "used"> | null): boolean =>
   limit !== null && limit.held && limit.pause && past(week, limit.tokens);
+
+/**
+ * Whether a refusal at a weekly limit no longer stands: the week turned, or the limit was raised,
+ * removed or set to warn since. `limit` is the bot's as the list has it now, and `first` as it had
+ * it (as JSON) when the refusal came, which may be a moment behind the refusal.
+ */
+export function refusalOver(
+  refused: WeekLimitRefused,
+  limit: WeekLimit | null | undefined,
+  first: string | undefined,
+  now: number,
+): boolean {
+  if (now >= refused.resetsAt) return true;
+  if (limit === undefined || JSON.stringify(limit) === first) return false;
+  return limit === null || !limit.pause || !limit.held || limit.tokens > refused.tokens;
+}
 
 /** Runs this week that couldn't be counted, whole or in part. */
 const uncounted = (week: Pick<BotWeek, "unreported" | "partly">) => week.unreported + week.partly;

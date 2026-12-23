@@ -151,7 +151,13 @@ import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-in
 import { memoryCommands, memoryItemCommands, turnContext } from "./memory.ts";
 import { LIBRARY_COMMANDS, SKILL_COMMANDS, skillCommands, type SkillsParam } from "./skills.ts";
 import { REFERENCE_COMMANDS, referenceCommands } from "./references.ts";
-import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
+import {
+  atWeekLimit,
+  fixtureUsage,
+  NO_USAGE_PARAMS,
+  usageCommand,
+  type UsageParams,
+} from "./usage.ts";
 import {
   fixtureGatewaySettings,
   gatewaySettingsCommand,
@@ -2104,6 +2110,11 @@ export function createFixtureBridge(
   }
 
   async function answer<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> {
+    const limited = atWeekLimit(command, state, usageParams, Date.now());
+    if (limited) {
+      sent.push(command);
+      return limited as Promise<BridgeResultFor<C>>;
+    }
     const taskModel = options.taskModel
       ? taskModelAnswer(command, options.taskModel, () => state, set)
       : null;

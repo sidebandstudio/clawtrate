@@ -16,6 +16,7 @@ import {
   WEEK_TOKENS_MAX,
   WEEK_TOKENS_MIN,
   AGENT_NAMES,
+  WEEK_SKIPPED,
   type BotAgent,
   type BotWeek,
   type Message,
@@ -228,7 +229,7 @@ export function routinePastWeek(
   const bot = state.bot(checkIn.botId);
   const limit = bot && pausedBy(state, bot, at);
   if (bot === undefined || limit === undefined) return undefined;
-  const reason = "Its bot had used its tokens for the week.";
+  const reason = WEEK_SKIPPED;
   const main = state.mainTask(bot.id);
   const once = checkIn.schedule.kind === "once";
   const { skippedAt, skippedTokens } = bot.weekTold;

@@ -1,6 +1,7 @@
 // A bot's weekly limit in tokens (#4659): what it used this week as the engine counts it, the
 // dialog that sets, changes or removes its limit, the notice after with its Undo, and the button
-// and rows Usage shows. Only what the engine says: a week not read yet has no numbers.
+// Usage shows. Only what the engine says: a week not read yet has no numbers. The chat opens the
+// dialog too, so nothing here may bring in a style sheet: it would load before the app's own.
 import {
   gatewayStamp,
   type Bot,
@@ -9,20 +10,17 @@ import {
   type WeekLimit,
   type WeekLimitAsked,
 } from "@clawtrate/core";
-import { useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { Select } from "../bots/parts.tsx";
 import { canChangeBots } from "../bots/line-words.ts";
 import { providerName, providerPlan } from "../bots/runs-on-words.ts";
-import { requestBotSettings } from "../bots/settings-request.ts";
 import { ENGINE_AGENT_NAMES } from "../bots/words.ts";
-import { CalendarIcon, CloseIcon, PauseIcon, SlidersIcon } from "../icons.tsx";
+import { CloseIcon } from "../icons.tsx";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
-import { SettingsCard, SettingsGroup, SettingsRow } from "../settings/parts.tsx";
 import { fullCount, shortCount } from "../settings/usage-chart.ts";
-import { CloseSettings } from "../settings-close.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useNow } from "./parts.tsx";
 import {
@@ -31,17 +29,14 @@ import {
   limitEnds,
   limitNow,
   limitReadout,
-  limitRow,
   limitSaved,
   notReported,
   pausedNow,
   TOKENS_REFUSED,
   tokensTyped,
   WEEK_LIMIT_WORDS as W,
-  weekRow,
 } from "./week-limit-words.ts";
 import { deviceTimeZone } from "./words.ts";
-import "./week-limit.css";
 
 /**
  * Each bot's week, on an engine that can hold a limit: read as it is first shown, and again when its
@@ -112,7 +107,11 @@ type Changed = { bot: Bot; was: WeekLimitAsked | null; to: WeekLimitAsked | null
  * dialog for a bot; `remove` takes off, at once and with no Undo, a limit its agent's program can't
  * be held to, which can't be set again there.
  */
-export function useWeekLimit(announce: (text: string) => void): {
+export function useWeekLimit(
+  announce: (text: string) => void,
+  /** Where the keyboard goes when what opened the dialog is gone as it closes. */
+  fallbackFocus?: RefObject<HTMLElement | null>,
+): {
   open: (botId: string) => void;
   remove: (bot: Bot) => void;
   dialog: ReactNode;
@@ -161,6 +160,7 @@ export function useWeekLimit(announce: (text: string) => void): {
         write={(limit) => write(bot.id, limit)}
         onClose={() => setBotId(null)}
         onChanged={told}
+        fallbackFocus={fallbackFocus}
       />
     ),
     notice: notices.notice && (
@@ -202,11 +202,13 @@ function WeekLimitDialog({
   write,
   onClose,
   onChanged,
+  fallbackFocus,
 }: {
   bot: Bot;
   write: (limit: WeekLimitAsked | null) => Promise<void>;
   onClose: () => void;
   onChanged: (changed: Changed) => void;
+  fallbackFocus: RefObject<HTMLElement | null> | undefined;
 }) {
   const { accounts } = useClawtrateState();
   const id = useId();
@@ -265,6 +267,7 @@ function WeekLimitDialog({
       labelledBy={`${id}-title`}
       onClose={() => !busy && onClose()}
       testId="week-limit"
+      fallbackFocus={fallbackFocus}
     >
       <form
         className="b-sheet wl-sheet"
@@ -419,7 +422,7 @@ function WeekLimitDialog({
 }
 
 /** What the bot's agent program is called. */
-function useAgentName(botId: string): string {
+export function useAgentName(botId: string): string {
   const { bindings } = useClawtrateState().accounts;
   const agent = bindings.find((each) => each.botId === botId)?.provider ?? "";
   return ENGINE_AGENT_NAMES[agent] ?? "Its agent";
@@ -464,76 +467,5 @@ export function WeekLimitButton({
     >
       {row && paused ? W.paused : limit === null ? W.set : W.edit}
     </button>
-  );
-}
-
-/** On a bot's own page of Usage: its limit and its week. */
-export function BotLimits({
-  bot,
-  week,
-  onOpen,
-  onRemove,
-}: {
-  bot: Bot;
-  week: BotWeek | null;
-  onOpen: (botId: string) => void;
-  onRemove: (bot: Bot) => void;
-}) {
-  const { connection } = useClawtrateState();
-  const agent = useAgentName(bot.id);
-  const now = useNow();
-  const closeSettings = useContext(CloseSettings);
-  const may = canChangeBots(connection);
-  const limit = limitNow(bot, week, now);
-  const held = week?.reports !== false;
-  const row = limitRow(bot.name, limit, week);
-  const daily = () => {
-    closeSettings?.();
-    requestBotSettings(bot.id, "run-limit");
-  };
-  return (
-    <SettingsGroup
-      heading={
-        <>
-          Limits for <bdi>{bot.name}</bdi>
-        </>
-      }
-      foot={may ? undefined : W.managers}
-    >
-      <SettingsCard testId="week-limit-rows">
-        <SettingsRow
-          icon={held && row.paused ? <PauseIcon /> : <SlidersIcon />}
-          title={row.title}
-          line={
-            held ? (
-              limit === null && !may ? undefined : (
-                row.line
-              )
-            ) : (
-              <>
-                {notReported(agent)} Use the{" "}
-                <button type="button" className="link-button" onClick={daily}>
-                  {W.dailyLimit}
-                </button>{" "}
-                instead.
-              </>
-            )
-          }
-        >
-          {!held && limit !== null && may ? (
-            <button type="button" className="button" data-size="sm" onClick={() => onRemove(bot)}>
-              {W.remove}
-            </button>
-          ) : (
-            <WeekLimitButton bot={bot} week={week} onOpen={onOpen} />
-          )}
-        </SettingsRow>
-        {held && week && (
-          <SettingsRow icon={<CalendarIcon />} title={W.week} line={weekRow(week).line}>
-            {weekRow(week).value}
-          </SettingsRow>
-        )}
-      </SettingsCard>
-    </SettingsGroup>
   );
 }

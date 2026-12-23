@@ -705,7 +705,7 @@ export function Shell({
       ).catch(() => {}),
     [send],
   );
-  const askSetup = (key: string, { ask, bot, away }: HeldAsk) => {
+  const askSetup = (key: string, { ask, bot, away }: HeldAsk, past = false) => {
     if (!stillOnSetupHome() || setupBridge.getState().botHomeId !== state.botHomeId) return;
     // Only to the bot it was made for, on its engine, as that engine made it.
     if (madeBotNow(bot, setupBridge.getState()) !== "here") return;
@@ -727,6 +727,7 @@ export function Shell({
       gatewayStamp(state.connection),
       (command) => setupBridge.invoke(command),
       state.connection.engine,
+      past,
     ).then((next) => {
       // An ask from a job's offer: the offer says when it wasn't sent, in any conversation.
       const kept = askAnswered(going, next);
@@ -2628,6 +2629,15 @@ export function Shell({
                                 ask: () => askSetup(task.key, heldAsk),
                                 drop: () => setSetupAsks((held) => askBecame(held, setupAsk, null)),
                                 refused: setupAsk.refused,
+                                ...(setupAsk.week && {
+                                  week: setupAsk.week,
+                                  askPast: () => askSetup(task.key, heldAsk, true),
+                                  over: () =>
+                                    setSetupAsks((held) => {
+                                      const { refused: _why, week: _limit, ...ask } = setupAsk;
+                                      return askBecame(held, setupAsk, ask);
+                                    }),
+                                }),
                                 ...(state.connection.engine && setupAsk.job !== undefined
                                   ? { job: setupAsk.job }
                                   : {}),

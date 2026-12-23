@@ -107,11 +107,21 @@ export function fixtureCallSpeech(
     if (command.type === "sendSpoken")
       void answer.then(
         () => answerOnCall(command.key, command.callId, command.text),
-        () => {},
+        () => dropTurn(command.key),
       );
     return answer;
   }) as ClawtrateBridge["invoke"];
   const edit = (change: (state: ClawtrateState) => ClawtrateState) => bridge.setState(change);
+  /** What was said was refused: the bot's turn never started. */
+  function dropTurn(key: string) {
+    const runId = `fixture-call-turn-${made + 1}`;
+    edit((state) => {
+      const held = state.transcripts[key];
+      if (!held) return state;
+      const runs = held.runs.filter((run) => run.id !== runId);
+      return { ...state, transcripts: { ...state.transcripts, [key]: { ...held, runs } } };
+    });
+  }
   /** The bot's turn for what is said next: running from now. */
   function startTurn(key: string) {
     const runId = `fixture-call-turn-${made + 1}`;

@@ -12,6 +12,7 @@ import type {
   TaskCall,
   Transcript,
   TranscriptItem,
+  WeekLimitRefused,
 } from "@clawtrate/core";
 import { QuoteNavigation, SentReplyQuotes } from "./ReplyQuotes.tsx";
 import { OTHER_WORDS, SavedWait, syncHold, useWait, WayInRow } from "./OtherComputer.tsx";
@@ -75,6 +76,7 @@ import {
 import { createPortal } from "react-dom";
 import { AccessBar } from "./AccessBar.tsx";
 import { onReadingSent, useReadingAsk } from "./work/reading-ask.ts";
+import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
 import { PageRequestContext, type PageRequest } from "./work/InteractivePage.tsx";
 import { NameLine } from "./bots/NameLine.tsx";
 import { JobLine } from "./bots/JobLine.tsx";
@@ -1653,7 +1655,7 @@ function EmptyState({
   /** A bot's whole job, as written, above its action: "What it's for". */
   job?: string | undefined;
   /** What became of its action, under it. */
-  note?: string | undefined;
+  note?: ReactNode;
 }) {
   const empty = (
     <div className="empty" aria-busy={busy || undefined}>
@@ -1669,7 +1671,7 @@ function EmptyState({
           </section>
         )}
         {children && <div className="empty-actions">{children}</div>}
-        {note && <p role="alert">{note}</p>}
+        {typeof note === "string" ? <p role="alert">{note}</p> : note}
       </div>
     </div>
   );
@@ -2222,6 +2224,11 @@ export function Conversation({
     state: SetupAsk["state"];
     ask: () => void;
     refused?: string | undefined;
+    /** With `refused`, at the bot's weekly limit: `askPast` sends it once anyway. */
+    week?: WeekLimitRefused;
+    askPast?: () => void;
+    /** That limit refuses it no more. */
+    over?: () => void;
     job?: string;
     /** New bot's first request (#3734), as it is sent: its line says so and shows it. */
     request?: string;
@@ -2651,6 +2658,18 @@ export function Conversation({
     },
     [stillOn, say],
   );
+  const setupAtLimit = setupAsk?.week && (
+    <WeekLimitRefusal
+      at={{ refused: setupAsk.week, reason: setupAsk.refused ?? "" }}
+      disabled={!interactive}
+      announce={onAnnounce}
+      onSend={() => {
+        if (task) setAskedAbove(task.key);
+        setupAsk.askPast?.();
+      }}
+      onOver={() => setupAsk.over?.()}
+    />
+  );
   const heard = [
     lifecycle,
     connection.status === "reconnecting"
@@ -2936,7 +2955,7 @@ export function Conversation({
         }
         body={setupAsk.request ?? null}
         job={connection.engine ? setupAsk.job : undefined}
-        note={connection.engine ? setupAsk.refused : undefined}
+        note={connection.engine ? (setupAtLimit ?? setupAsk.refused) : undefined}
       >
         <button
           type="button"
@@ -3027,7 +3046,12 @@ export function Conversation({
           <FirstRequestLine
             bot={bot.name}
             request={setupAsk.request}
-            refused={connection.engine && askedAbove === task.key ? setupAsk.refused : undefined}
+            refused={
+              connection.engine && askedAbove === task.key && !setupAtLimit
+                ? setupAsk.refused
+                : undefined
+            }
+            atLimit={askedAbove === task.key ? setupAtLimit : null}
             disabled={!interactive}
             onAsk={() => {
               setAskedAbove(task.key);
