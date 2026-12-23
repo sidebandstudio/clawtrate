@@ -5,7 +5,7 @@
 // on the record while its task waits on another, runs or is queued is never drawn as settled.
 
 import type { Bot, Task } from "@clawtrate/core";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { foldNeedsYou, needsYouRows, settledAfter, type ListedRow } from "./fold.ts";
 import { moreLine, NEEDS_YOU, needsYouWords, type NeedsYouRow } from "./words.ts";
 import "./needs-you.css";
@@ -15,6 +15,7 @@ export function NeedsYou({
   tasksByBot,
   place,
   on,
+  asked,
   onOpen,
 }: {
   bots: readonly Bot[];
@@ -23,6 +24,8 @@ export function NeedsYou({
   place: string | null;
   /** On a device that isn't the owner's, the computer the bots live on (`allowedOn`). */
   on: string | undefined;
+  /** A link asks for the list: all of it shows, with the keyboard on its first row. */
+  asked: boolean;
   onOpen: (botId: string, key: string) => void;
 }) {
   const open = useMemo(() => needsYouRows(bots, tasksByBot), [bots, tasksByBot]);
@@ -47,6 +50,11 @@ export function NeedsYou({
     });
   }
   const [unfolded, setUnfolded] = useState(false);
+  if (asked && !unfolded) setUnfolded(true);
+  const listRef = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    if (asked) listRef.current?.querySelector<HTMLElement>(".rail-need")?.focus();
+  }, [asked]);
   const rows: ListedRow[] = [
     ...open.map((row) => ({ ...row, settled: false })),
     ...held.settled.map((row) => ({ ...row, settled: true })),
@@ -71,7 +79,7 @@ export function NeedsYou({
           </span>
         )}
       </div>
-      <ul className="rail-needs-list" aria-labelledby="rail-needs-head">
+      <ul className="rail-needs-list" aria-labelledby="rail-needs-head" ref={listRef}>
         {shown.map((row) => {
           const words = needsYouWords(row, row.settled, on);
           return (

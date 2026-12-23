@@ -48,6 +48,7 @@ import { HelpProvider } from "./help-context.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton, type WindowMenu } from "./TitleBar.tsx";
 import { Restarting } from "./Restarting.tsx";
 import { useOpenOverWindow } from "./open-over-window.ts";
+import { watchTypedWords } from "./typed-words.ts";
 import { useUndoShortcut } from "./undo-shortcut.ts";
 
 /**
@@ -181,6 +182,7 @@ export function App({
     serviceShown.current = service;
   }, []);
   useInputAndMotion();
+  useEffect(() => watchTypedWords(document), []);
   const setupPage = useOpenOverWindow(!!windowMenu);
   // Cmd/Ctrl+Z runs the Undo on offer (#3355).
   useUndoShortcut();

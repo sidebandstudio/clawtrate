@@ -324,6 +324,7 @@ function Sheet({
           ref={area}
           id={id}
           className="ins-text"
+          data-keeps-words=""
           aria-label={`Edit ${read.name}`}
           value={shown}
           readOnly={saving}

@@ -419,7 +419,7 @@ export function AddSkillPage({
   };
   const ready = admin && !busy && skill.trim() !== "" && description.trim() !== "";
   return (
-    <div data-testid="skill-add">
+    <div data-testid="skill-add" data-keeps-words="">
       <SubHead title="New skill" onBack={onBack} busy={busy} />
       <label className="b-field">
         <span>Name</span>

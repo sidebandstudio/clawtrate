@@ -182,7 +182,9 @@ import { addLinkWords } from "./link-words.ts";
 import { chatLinkTarget, LINK_WORDS, type ChatDelivery } from "./chat-links.ts";
 import { dropQuotes } from "./quotes.ts";
 import { dragThread } from "./thread-links.ts";
+import { needsYouRows } from "./needs-you/fold.ts";
 import { NeedsYou } from "./needs-you/NeedsYou.tsx";
+import type { NeedsYouRow } from "./needs-you/words.ts";
 import { railTaskTitle } from "./rail-task-title.ts";
 
 /**
@@ -1085,6 +1087,7 @@ export const Rail = memo(function Rail({
   onePane,
   onOpen,
   onShowList,
+  onShowWaiting,
   onFold,
   foldKeys = "⌘B",
   top,
@@ -1140,6 +1143,11 @@ export const Rail = memo(function Rail({
   onOpen: (options?: { composer?: boolean }) => void;
   /** One pane: show the list, for a search started from a conversation. */
   onShowList: () => void;
+  /**
+   * Clears the way to the one request that waits, or with null to the list of them. False, with
+   * nothing changed, where the person would lose something by it.
+   */
+  onShowWaiting: (only: NeedsYouRow | null) => boolean;
   /** Fold the sidebar to its rail of pictures, or bring back its width, as ⌘B does. */
   onFold?: (() => void) | undefined;
   /** The fold's keys as this platform names them, for the button's tooltip. */
@@ -2994,15 +3002,40 @@ export const Rail = memo(function Rail({
     else openTask(bot.id, task.key);
     addWords(link.gateway, task.key, link.text);
   });
+  // The one thing that waits opens as a press on its row does. Of several, the list shows. With
+  // another machine's row pressed just before, that one opens and this doesn't.
+  const [needsAsked, setNeedsAsked] = useState(false);
+  const openWaiting = useEffectEvent(() => {
+    const rows = needsYouRows(bots, tasksByBot);
+    const only = rows.length === 1 ? rows[0]! : null;
+    if (rows.length === 0 || visit || !onShowWaiting(only)) return;
+    if (only) return openTask(only.botId, only.taskKey);
+    setMenu(null);
+    setQuery(null);
+    if (allBots.open) allBots.close();
+    setNeedsAsked(true);
+  });
+  // The list took it as it was drawn.
+  useEffect(() => {
+    if (needsAsked) setNeedsAsked(false);
+  }, [needsAsked]);
   // Until the machine on screen has read its bots and tasks, a link waits rather than miss them.
-  const linkReady = botsShown !== null && !!discovery.tasksRead;
+  const { tasksRead } = discovery;
+  const linkReady = botsShown !== null && !!tasksRead;
+  // Tasks read before a reconnect can name what no longer waits.
+  const waitsRead = botsShown !== null && !!tasksRead && sameShown(botsShown, tasksRead);
   useEffect(() => {
     const delivery = heldLink.link;
     // Settings' own (`ConnectionsLink`).
     if (!delivery || delivery.status === "connections" || !linkReady) return;
+    if (delivery.status === "waiting") {
+      if (!waitsRead) return;
+      heldLink.done(delivery.id);
+      return openWaiting();
+    }
     heldLink.done(delivery.id);
     openChatLink(delivery);
-  }, [heldLink, linkReady]);
+  }, [heldLink, linkReady, waitsRead]);
 
   // The state and the command reply can arrive in either order. A superseded press,
   // a different engine on that machine or a replaced task must never receive the action.
@@ -3421,6 +3454,7 @@ export const Rail = memo(function Rail({
               tasksByBot={tasksByBot}
               place={`${botHomeId ?? ""}\n${connection.gatewayId ?? ""}`}
               on={allowedOn(connection)}
+              asked={needsAsked}
               onOpen={openTask}
             />
           )}

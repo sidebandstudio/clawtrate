@@ -210,6 +210,7 @@ export function useMemoryItems({
   const form = (current: Draft, changed = false) => (
     <form
       className="b-note memory-item"
+      data-keeps-words=""
       onSubmit={(event) => {
         event.preventDefault();
         if (!locked && current.text.trim()) void save(current);

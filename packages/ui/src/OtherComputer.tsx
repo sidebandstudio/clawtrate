@@ -995,6 +995,9 @@ const HeldChatLink = createContext<{
 }>({ link: null, done: () => {} });
 export const useHeldChatLink = () => useContext(HeldChatLink);
 
+/** Held to come to the window, these do nothing in it. */
+const MODIFIERS = new Set(["Alt", "Control", "Meta", "Shift"]);
+
 /**
  * Holds the sheet for the window, and opens it for a setup link from another app. A chat link is
  * held for the sidebar (`useHeldChatLink`).
@@ -1073,6 +1076,21 @@ export function OtherComputerSheetProvider({
     [],
   );
   const held = useMemo(() => ({ link: chatLink, done }), [chatLink, done]);
+  // One that shows what waits gives way to anything the person does before it can.
+  const waitingId = chatLink?.status === "waiting" ? chatLink.id : null;
+  useEffect(() => {
+    if (waitingId === null) return;
+    const acted = (event: Event) => {
+      if (event instanceof KeyboardEvent && MODIFIERS.has(event.key)) return;
+      done(waitingId);
+    };
+    window.addEventListener("pointerdown", acted, true);
+    window.addEventListener("keydown", acted, true);
+    return () => {
+      window.removeEventListener("pointerdown", acted, true);
+      window.removeEventListener("keydown", acted, true);
+    };
+  }, [waitingId, done]);
   return (
     <SheetOpener.Provider
       value={(link = "", onConnected, again) =>
