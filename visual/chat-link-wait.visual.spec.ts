@@ -3,7 +3,16 @@
 import { test, type Page } from "@playwright/test";
 import type { BotHome, BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
 import { BUDGET } from "../tools/budget-page.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, showList, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  settingsPage,
+  settle,
+  showList,
+  SIZES,
+} from "./fixture.ts";
 import { timesSaid, watchLiveRegions } from "./live-regions.ts";
 
 const STUDIO = "0f1e2d3c-4b5a-4968-8776-655443322110";
@@ -377,6 +386,42 @@ test("#103: a link's wait and its offer are each said once", async ({ page }) =>
 
 test.describe("Beside a Work drawer", () => {
   test.use(contextFor(SIZES.find((size) => size.name === "800")!));
+
+  test("#103: a notification chosen under Settings over the Work drawer closes both, and the waiting link is offered", async ({
+    page,
+  }) => {
+    await cold(page, false, "&notify=on");
+    await page.getByRole("button", { name: "Show work panel" }).first().click();
+    const work = page.getByRole("dialog", { name: "Work" });
+    await expect(work).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(settingsPage(page).first()).toBeVisible();
+    await link(page);
+    await expect(notice(page)).toHaveText(WAITS);
+    // Pressed in the system's notifications: the page itself sees no press.
+    await page.evaluate(() => {
+      const at = window as unknown as Window;
+      const state = at.clawtrateFixture.getState();
+      const task = state.tasksByBot.pip![0]!;
+      at.clawtrateNotifications.choose({
+        gatewayId: state.connection.gatewayId!,
+        botId: "pip",
+        taskKey: task.key,
+        sessionId: task.sessionId!,
+        card: null,
+      });
+    });
+    await expect(settingsPage(page)).toHaveCount(0);
+    await expect(title(page)).toHaveAccessibleName(/^Pip/);
+    await expect(work).toBeHidden();
+    await expect(page.locator("#bots-rail")).not.toHaveAttribute("inert", "");
+    await connects(page, "studio");
+    await expect(openIt(page)).toBeVisible();
+    await settle(page);
+    await expect(title(page)).toHaveAccessibleName(/^Pip/);
+    await expect(work).toBeHidden();
+    expect(await asked(page)).toEqual([]);
+  });
 
   test("#103: a link offered under the Work drawer is said once, as the drawer closes", async ({
     page,
