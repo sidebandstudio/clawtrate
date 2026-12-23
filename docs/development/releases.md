@@ -91,7 +91,7 @@ The script then reads the client id and its client secret from the vault, togeth
 
 - Without the groups, or with blank ones, the vault isn't asked for the two.
 - With the id and the client secret in the environment beside the groups, those are used and the vault isn't asked. One of them alone stops the run.
-- Groups that name anything but `calendar` and `mail` stop the run before it reads the vault.
+- Without a client beside them, groups that name anything but `calendar` and `mail` stop the run before it reads the vault.
 - `--publish` and `--withdraw` never read them.
 
 ### If a run is killed

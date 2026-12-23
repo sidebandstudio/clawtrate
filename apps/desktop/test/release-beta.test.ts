@@ -756,8 +756,9 @@ describe("#3814: every slice of both Mac modules carries this release's sign-in 
   it.skipIf(process.platform !== "darwin")(
     "finds the settings in both slices of a real build",
     async () => {
-      const file = join(tempDir("clawtrate-connections-"), "connections.node");
-      const earlyFile = join(tempDir("clawtrate-connections-"), "connections.node");
+      // A release compiles in its state folder, whose path has a space.
+      const file = join(tempDir("clawtrate connections "), "connections.node");
+      const earlyFile = join(tempDir("clawtrate connections "), "connections.node");
       const early = {
         CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID: "early-client",
         CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_SECRET: "made-up-early",
