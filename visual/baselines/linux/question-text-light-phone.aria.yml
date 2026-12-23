@@ -1,0 +1,40 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Tidy the transcode cache. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Tidy the transcode cache" [level=1]
+    - text: Today 5:37 PM
+    - group "You":
+      - paragraph: Check that last night's backups finished, and tidy the transcode cache on media-box if it is still in /srv/media.
+    - 'region "Otto asks: I read the planting guide, and it says to wait. Should I move the pots inside before the frost on Friday?"':
+      - heading "I read the planting guide, and it says to wait. Should I move the pots inside before the frost on Friday?" [level=2]:
+        - text: I read
+        - link "the planting guide":
+          - /url: https://plants.example.com/seedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingss
+        - text: ", and it says to"
+        - strong: wait
+        - text: . Should I move the pots inside before the frost on Friday?
+      - button "Dismiss Otto's question"
+      - radiogroup "I read the planting guide, and it says to wait. Should I move the pots inside before the frost on Friday?":
+        - listitem:
+          - radio "A week Delete it next Monday"
+        - listitem:
+          - radio "A month"
+        - listitem:
+          - radio "Until I say so Keep it and remind me"
+        - listitem:
+          - radio "Delete it now"
+      - textbox "Type your own answer"
+      - button "Send this answer" [disabled]
+    - group "Otto, waiting for you.": Waiting for you
+    - status
+  - text: Otto asked you a question
+  - button "Review"
+  - button "Attach files"
+  - textbox "Type your answer, or pick one above"
+  - button "Stop Otto"
+  - button "Send answer" [disabled]
+  - status: "Otto asks: I read the planting guide, and it says to wait. Should I move the pots inside before the frost on Friday?"
+- status

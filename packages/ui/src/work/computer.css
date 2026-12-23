@@ -259,6 +259,7 @@
 .computer-banner p {
   margin: 2px 0 10px;
   color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 .computer-banner-actions {

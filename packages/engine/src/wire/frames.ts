@@ -2489,6 +2489,11 @@ export interface ShellAsking {
   live?: true;
   /** It asks to turn the bot's Ask before changes off. An app from before it ignores it. */
   stopAsking?: true;
+  /**
+   * On a question: `prompt` is its words, its Markdown read already. An engine from before it sends
+   * the Markdown, and an app from before it shows the words.
+   */
+  inWords?: true;
 }
 
 /**

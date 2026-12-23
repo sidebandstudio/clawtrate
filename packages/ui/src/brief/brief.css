@@ -346,6 +346,7 @@
 .rbrief-quote-words {
   margin: 4px 0 0;
   color: var(--text-muted);
+  overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-line-clamp: 6;
   -webkit-box-orient: vertical;
