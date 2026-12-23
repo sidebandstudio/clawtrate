@@ -272,10 +272,6 @@ test.beforeAll(async ({ browser }) => {
   stops.unshift(() => context.close());
   page = await context.newPage();
   await page.goto(url);
-  // This engine has no bots. Finish the first-run welcome before opening Settings.
-  const welcome = page.getByRole("dialog", { name: "Welcome to Clawtrate" });
-  await welcome.getByRole("button", { name: "Skip for now" }).click();
-  await expect(welcome).toHaveCount(0);
 });
 
 test.afterAll(async () => {
