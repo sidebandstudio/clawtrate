@@ -6,7 +6,8 @@
 // of them while it runs. Where a case starts the app, a stand-in program the test compiles runs
 // from that spelling of its folder and says the path Windows gives it, which is what
 // process.execPath reads; the pinned installer's own PowerShell check for a running app is then
-// asked whether it would find it, and the stand-in is stopped. The two whole launches read the
+// asked whether it finds it, with one stand-in running and again with two, as the app runs as
+// several processes, and both are stopped. The two whole launches read the
 // computer's registry at a key nobody has and change nothing there. No installer is started.
 // Elsewhere these are skipped.
 
@@ -69,9 +70,12 @@ type Case = {
   /**
    * Starts the stand-in from this path, and the guard gets the folder Windows names for it in
    * place of `app`. The case then also asks the installer's own check, with the per-user value,
-   * whether it finds the stand-in, and expects it to exactly when the guard lets the update start.
+   * whether it finds the stand-in, alone and then with a second one from the same path. It expects
+   * the two to be found exactly when the guard lets the update start.
    */
   launch?: (at: Folders) => string;
+  /** What the installer's check says of one stand-in alone, where the case asserts it. */
+  alone?: boolean;
   /** A refusal that names the quote, the one a person can act on by running the installer. */
   quoted?: true;
   /** Why the case can't show anything on this computer, or null. It then fails with that reason. */
@@ -256,6 +260,9 @@ const cases: Case[] = [
     machine: null,
     user: mine,
     launch: program((at) => at.app),
+    // The check asks the matches for their Count. Windows PowerShell 5.1 gives a single CimInstance
+    // none, so one running process reads as no running app; two or more are an array, which has one.
+    alone: false,
     allowed: true,
   },
   {
@@ -438,6 +445,21 @@ public static class StandIn {
   }
 }
 '@
+# Waits for a stand-in to say its path, and gives it.
+function Read-Said($said) {
+  $until = [DateTime]::UtcNow.AddSeconds(20)
+  while (-not [IO.File]::Exists($said) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 100 }
+  [IO.File]::ReadAllText($said)
+}
+# Whether the installer's check finds a running app.
+function Test-Found($check) {
+  $ask = New-Object Diagnostics.ProcessStartInfo($plan.shell, $check)
+  $ask.UseShellExecute = $false
+  $ask.CreateNoWindow = $true
+  $asked = [Diagnostics.Process]::Start($ask)
+  $asked.WaitForExit()
+  $asked.ExitCode -eq 0
+}
 function Put($root, $key, $value) {
   if ($null -eq $value) { return }
   $made = $root.CreateSubKey($key)
@@ -476,17 +498,16 @@ for ($i = 0; $i -lt $cases.Count; $i++) {
   $app = $c.app
   $seen = @()
   $why = $null
+  $alone = $null
   $found = $null
   $module = $null
   $failed = $null
-  $running = [IntPtr]::Zero
+  $running = @()
   try {
     if ($null -ne $c.launch) {
       $said = Join-Path $plan.root "said-$i.txt"
-      $running = [TestProgram]::Start($c.launch, $said)
-      $until = [DateTime]::UtcNow.AddSeconds(20)
-      while (-not [IO.File]::Exists($said) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 100 }
-      $module = [IO.File]::ReadAllText($said)
+      $running += [TestProgram]::Start($c.launch, $said)
+      $module = Read-Said $said
       $app = $module.Substring(0, $module.LastIndexOf('\\'))
     }
     $why = [UpdateLaunch]::Refusal($m, $u, $key, $app)
@@ -496,27 +517,25 @@ for ($i = 0; $i -lt $cases.Count; $i++) {
       $seen += $null -eq [UpdateLaunch]::Refusal($m, $u, $key, $app)
     }
     if ($null -ne $c.check) {
-      $ask = New-Object Diagnostics.ProcessStartInfo($plan.shell, $c.check)
-      $ask.UseShellExecute = $false
-      $ask.CreateNoWindow = $true
-      $asked = [Diagnostics.Process]::Start($ask)
-      $asked.WaitForExit()
-      $found = $asked.ExitCode -eq 0
+      $alone = Test-Found $c.check
+      $running += [TestProgram]::Start($c.launch, "$said.second")
+      $null = Read-Said "$said.second"
+      $found = Test-Found $c.check
     }
   } catch {
     $failed = $_.Exception.Message
   } finally {
     # A stand-in that ended early fails its own case and stops no other.
-    if ($running -ne [IntPtr]::Zero) {
+    foreach ($process in $running) {
       try {
-        if ([TestProgram]::Running($running)) { [TestProgram]::Stop($running) }
+        if ([TestProgram]::Running($process)) { [TestProgram]::Stop($process) }
         elseif ($null -eq $failed) { $failed = 'The stand-in ended before its case did' }
       } catch {
         if ($null -eq $failed) { $failed = "Stopping the stand-in: $($_.Exception.Message)" }
-      } finally { [TestProgram]::Close($running) }
+      } finally { [TestProgram]::Close($process) }
     }
   }
-  $result = @{ i = $i; answers = $seen; why = $why; found = $found; module = $module; failed = $failed }
+  $result = @{ i = $i; answers = $seen; why = $why; alone = $alone; found = $found; module = $module; failed = $failed }
   "case $(ConvertTo-Json -Compress -InputObject $result)"
 }
 `;
@@ -546,6 +565,9 @@ type Seen = {
   answers: boolean[];
   /** The guard's reason at the first look: null when it lets the update start. */
   why: "elsewhere" | "quoted" | null;
+  /** The installer's answer with one stand-in running. */
+  alone: boolean | null;
+  /** Its answer with two. */
   found: boolean | null;
   module: string | null;
   failed: string | null;
@@ -632,16 +654,23 @@ describe.runIf(process.platform === "win32")("the update helper's install guard 
     }
   });
 
-  it.each(cases)("#309: $name", ({ name, allowed, launch, quoted }) => {
+  it.each(cases)("#309: $name", ({ name, allowed, launch, alone, quoted }) => {
     const result = seen.get(name);
     const answers = Array.isArray(allowed) ? allowed : [allowed];
     // For a launch the installer must find the app exactly when the guard lets the update start.
     expect(
-      { answers: result?.answers, why: result?.why, found: result?.found, failed: result?.failed },
+      {
+        answers: result?.answers,
+        why: result?.why,
+        alone: alone === undefined ? undefined : result?.alone,
+        found: result?.found,
+        failed: result?.failed,
+      },
       JSON.stringify(result),
     ).toEqual({
       answers,
       why: answers[0] ? null : quoted ? "quoted" : "elsewhere",
+      alone,
       found: launch ? allowed === true : null,
       failed: null,
     });

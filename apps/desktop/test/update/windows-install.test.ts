@@ -119,7 +119,7 @@ it("#309: the pinned installer picks its destination from its own key, elevating
 
 it("#309: the pinned installer finds the app to close by a prefix of its folder, in single quotes", () => {
   // What the guard's spelling and quote checks stand on, in app-builder-lib 26.18.1. The guard's
-  // Windows test runs the same check against a stand-in started by each spelling.
+  // Windows test runs the same check against two stand-ins started by each spelling.
   const nsh = nsis("include/allowOnlyOneInstallerInstance.nsh");
   const filter = "? {$$_.Path -and $$_.Path.StartsWith('$INSTDIR', 'CurrentCultureIgnoreCase')}";
   expect(nsh).toContain(
