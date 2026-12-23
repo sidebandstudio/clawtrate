@@ -1,0 +1,147 @@
+// Settings › Connections' words: what an account needs, who has access on it, what a bot holds,
+// the question before Remove, an attempt's outcome, and which attempts are today's.
+import { HostReplyLost, type GoogleAccount, type GoogleActivity } from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import {
+  ACCESS_WORDS,
+  accountNeeds,
+  allowedFor,
+  attemptName,
+  changeFailed,
+  hasAccess,
+  haveAccess,
+  holds,
+  outcomeWord,
+  renewFor,
+  sendOf,
+  startOfDay,
+  todays,
+} from "../src/connections/words.ts";
+
+const desk: GoogleAccount = {
+  id: "desk",
+  address: "desk@example.com",
+  state: "connected",
+  confirmed: true,
+  offered: ["read", "draft", "calendar-read"],
+  grantsKnown: true,
+  bots: [
+    { botId: "pip", allowed: ["calendar-read", "read"], renew: [], stored: true },
+    { botId: "otto", allowed: ["draft"], renew: ["read"], stored: true },
+    // Only an Ask: nothing allowed, though Remove has a grant to take.
+    { botId: "wren", allowed: [], renew: [], stored: true },
+  ],
+};
+
+describe("Connections words", () => {
+  it("#4249: says what an account needs after its address, in amber only when the owner has something to do", () => {
+    expect(accountNeeds(desk)).toBeNull();
+    expect(accountNeeds({ ...desk, confirmed: false })).toEqual({
+      word: "Waiting to confirm",
+      amber: true,
+    });
+    expect(accountNeeds({ ...desk, state: "needs-reconnect" })).toEqual({
+      word: "Needs to sign in again",
+      amber: true,
+    });
+    expect(accountNeeds({ ...desk, state: "disconnected", confirmed: false })).toEqual({
+      word: "Disconnected",
+      amber: false,
+    });
+    // An engine from before says nothing true of the account's state.
+    expect(accountNeeds({ ...desk, confirmed: false, grantsKnown: false })).toBeNull();
+  });
+
+  it("#4249: names the bots that have access, for VoiceOver", () => {
+    expect(haveAccess(["Pip"])).toBe("Pip has access");
+    expect(haveAccess(["Pip", "June"])).toBe("Pip and June have access");
+    expect(haveAccess(["Pip", "June", "Otto"])).toBe("Pip, June and Otto have access");
+  });
+
+  it("#4249: lists a bot's abilities in Settings' order, and what Remove can take", () => {
+    expect(allowedFor(desk, "pip")).toEqual(["read", "calendar-read"]);
+    expect(allowedFor(desk, "june")).toEqual([]);
+    // A stale grant is never counted as working.
+    expect(renewFor(desk, "otto")).toEqual(["read"]);
+    expect(allowedFor(desk, "otto")).toEqual(["draft"]);
+    // A bot that holds only an Ask has nothing allowed, and something to remove.
+    expect(allowedFor(desk, "wren")).toEqual([]);
+    expect(holds(desk, "wren")).toBe(true);
+    expect(holds(desk, "june")).toBe(false);
+  });
+
+  it("#4249: a bot has access only by what is in effect: something allowed, or sending on Ask", () => {
+    const only = (entry: Partial<GoogleAccount["bots"][number]>) => ({
+      ...desk,
+      bots: [{ botId: "pip", allowed: [], renew: [], stored: true, ...entry }],
+    });
+    expect(hasAccess(only({ allowed: ["read"] }), "pip")).toBe(true);
+    expect(hasAccess(only({ send: "ask" }), "pip")).toBe(true);
+    expect(sendOf(only({ send: "ask" }), "pip")).toBe("ask");
+    // Set before the bot last changed, or an old Ask on an ability: refused, though Remove takes it.
+    for (const entry of [{ renew: ["read" as const] }, { send: "stale" as const }, {}]) {
+      expect(hasAccess(only(entry), "pip")).toBe(false);
+      expect(holds(only(entry), "pip")).toBe(true);
+    }
+    expect(hasAccess(desk, "june")).toBe(false);
+  });
+
+  it("#4249: names an attempt to send, and never says that no bot can send", () => {
+    expect(attemptName("send")).toBe("Send email");
+    expect(attemptName("draft")).toBe("Save drafts");
+    expect(ACCESS_WORDS.whyNote).toBe(
+      "Google words its draft permission as managing drafts and sending mail. Save drafts never sends. An email goes only when Send email is on Ask and you approve that email.",
+    );
+  });
+
+  it("#4249: Remove's question names the bot and the account, and that other bots keep theirs", () => {
+    expect(ACCESS_WORDS.removeTitle("Pip")).toBe("Remove Pip's access?");
+    expect(ACCESS_WORDS.removeBody("Pip", "desk@example.com")).toBe(
+      "Pip will lose access to desk@example.com. Other bots keep their access.",
+    );
+    expect(ACCESS_WORDS.chooseNeedsUpdate).toBe(
+      "Update the engine to choose which bots can use this account.",
+    );
+    expect(ACCESS_WORDS.readFailed(["club@example.com"])).toBe(
+      "Today's activity on club@example.com couldn't be read.",
+    );
+  });
+
+  it("#3950: says a change with no answer may not have gone through, and a refusal in its own words", () => {
+    const line =
+      "No answer came, so this may not have gone through. Check the access shown here before trying again.";
+    const lost = Object.assign(new Error("Lost."), { name: "OutcomeUnknownError" });
+    expect(changeFailed(lost)).toBe(line);
+    // The browser's host passes only the words, and the desktop app puts Electron's before them.
+    for (const before of ["", "Error invoking remote method 'x': OutcomeUnknownError: "])
+      expect(changeFailed(new Error(`${before}The engine didn't confirm it.`))).toBe(line);
+    // The browser lost its own host first: the change may still have gone.
+    expect(changeFailed(new HostReplyLost())).toBe(line);
+    const refused = "The bot or account has changed.";
+    expect(changeFailed(new Error(refused))).toBe(refused);
+  });
+
+  it("says an attempt was allowed or refused, Ask among the refused", () => {
+    expect(outcomeWord("ok")).toEqual({ word: "Allowed", tone: "ok" });
+    for (const outcome of ["blocked", "denied", "asked"] as const)
+      expect(outcomeWord(outcome)).toEqual({ word: "Refused", tone: "off" });
+    expect(outcomeWord("failed").word).toBe("Failed");
+    expect(outcomeWord("pending").word).toBe("Trying");
+  });
+
+  it("keeps today's attempts, newest first", () => {
+    const now = new Date(2026, 11, 20, 9, 30).getTime();
+    const at = (hours: number, id: number): GoogleActivity => ({
+      id,
+      at: now + hours * 3_600_000,
+      botId: "pip",
+      botName: "Pip",
+      ability: "read",
+      outcome: "ok",
+    });
+    expect(startOfDay(now)).toBe(new Date(2026, 11, 20).getTime());
+    expect(todays([at(-10, 1), at(-2, 2), at(-1, 3), at(-1, 4)], now).map((row) => row.id)).toEqual(
+      [4, 3, 2],
+    );
+  });
+});

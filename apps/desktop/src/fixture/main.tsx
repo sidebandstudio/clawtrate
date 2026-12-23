@@ -28,7 +28,7 @@
 //   &calls=history, &calls=on                      past calls with the task's bot (call-scene.ts)
 //   &callspeech=on, &callbot=two …                 a call on scripted listening and voice (call-speech.ts)
 //   &speech=words, &speech=refused …                Dictate on the scripted speech source (speech.ts)
-//   &connections=on, &connections=granted …         Settings' App access on the engine (connections.ts)
+//   &connections=on, &connections=granted …         Settings' Connections on the engine (connections.ts)
 
 import type { HapticKind, ThermalState } from "@clawtrate/core";
 import { App, BridgeProvider, requestUsagePage, rosterKey, rosterScope } from "@clawtrate/ui";
@@ -306,7 +306,7 @@ if (startTasks === "yes" || startTasks === "no" || startTasks === "noreason")
 const engineScene = params.get("engineupdate");
 if (isEngineUpdateScene(engineScene))
   bridge.setState((state) => engineUpdateScene(engineScene, state));
-// The engine owner's Google accounts in Settings' App access (`connections=`).
+// The engine owner's Google accounts in Settings' Connections (`connections=`).
 const connectionsName = params.get("connections");
 if (isConnectionsScene(connectionsName))
   bridge.setState((state) => connectionsScene(connectionsName, state));

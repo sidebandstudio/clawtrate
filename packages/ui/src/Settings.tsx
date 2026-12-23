@@ -30,7 +30,7 @@ import { defaultModelName } from "./bots/ModelsSection.tsx";
 import { useOpenClawPages } from "./bots/OpenClawSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
 import { useUsagePage } from "./settings/UsagePage.tsx";
-import { shownAccounts, useAppAccessSection } from "./connections/AppAccess.tsx";
+import { shownAccounts, useConnectionsSection } from "./connections/Connections.tsx";
 import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
 import { AllowedSection } from "./bots/AllowedSection.tsx";
@@ -797,7 +797,7 @@ export function Settings({
     toNav,
     onOpenAccount: (account) => setSection("accounts", false, account),
   });
-  const appAccess = useAppAccessSection({
+  const connections = useConnectionsSection({
     bots,
     back: toNav,
     announce,
@@ -912,7 +912,7 @@ export function Settings({
       case "usage":
         return engine ? usagePage : usageSection;
       case "access":
-        return appAccess;
+        return connections;
       case "computer-use":
         return {
           title: COMPUTER_USE_TITLE,
