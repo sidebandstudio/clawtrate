@@ -9,8 +9,14 @@ import {
   allowedRemoved,
   allowedRow,
   alwaysAllowedLine,
+  type AskOffer,
+  askOffer,
+  askRows,
   blockedWords,
+  cantAskNote,
+  moveLine,
   neverAskWords,
+  pageSummary,
   ruleChoices,
   ruleDetail,
   ruleRows,
@@ -18,10 +24,22 @@ import {
   rulesOffered,
   rulesSummary,
   ruleTitle,
+  stopsLine,
   statusWord,
+  takenIn,
+  toolChoices,
   withOnlyFiles,
   withRule,
 } from "../src/bots/rule-words.ts";
+
+const ROUTINES = [
+  "schedule_check_in",
+  "pause_routine",
+  "resume_routine",
+  "change_routine_schedule",
+  "change_routine_message",
+  "remove_routine",
+];
 
 const STUDY = {
   deny: ["mcp__mail__send", "mcp__course__submit_assignment", "shell"],
@@ -180,6 +198,24 @@ describe("#3548: a bot's rules in words", () => {
     ).toEqual(["shell", "web", "mcp__my", "mcp__my__docs"]);
   });
 
+  it("#4320: doesn't offer a server with two underscores in its name as a tool, and offers its tools", () => {
+    const tools = [
+      "mcp__my__docs",
+      "mcp__my__docs__read",
+      "mcp__mail__read",
+      "mcp__mail__read_all",
+    ];
+    expect(ruleChoices({ tools }).map((each) => each.pattern)).toEqual([
+      "shell",
+      "web",
+      "mcp__mail",
+      "mcp__my",
+      "mcp__mail__read",
+      "mcp__mail__read_all",
+      "mcp__my__docs__read",
+    ]);
+  });
+
   it("#4320: says a rule can be got around on each program that can't limit a bot's files", () => {
     const deny = ["mcp__clawtrate__message_bot"];
     const rules = { deny, status: { deny: { mcp__clawtrate__message_bot: "bypassable" } } };
@@ -312,5 +348,242 @@ describe("#4315: what a bot does without asking, in words", () => {
     expect(said(["Pip", "Otto"])).toBe(`Pip and Otto ${rest}`);
     expect(said(["Pip", "Otto", "Wren"])).toBe(`Pip, Otto and Wren ${rest}`);
     expect(said(["Pip", "Otto", "Wren", "Fern", "Ada"])).toBe(`Pip, Otto and 3 more ${rest}`);
+  });
+});
+
+describe("#4320: the tools a bot asks about first", () => {
+  const own = (tool: string) => `mcp__clawtrate__${tool}`;
+  const on = { claude: ["own", "connected"], codex: ["own"], opencode: ["own"] };
+  const mine = ["message_bot", "send_to_t3_thread", "pause_routine", "remove_routine"];
+  const claude = { tools: mine, connected: true, held: on.claude };
+  const codex = { tools: mine, connected: false, held: on.codex };
+  // As Claude Code names them, each server by itself too.
+  const tools = [
+    "mcp__mail",
+    "mcp__mail__read",
+    "mcp__mail__send",
+    "mcp__my__docs",
+    "mcp__my__docs__read",
+  ];
+  const set = (deny: string[], status = "enforced") => ({
+    deny,
+    status: { deny: Object.fromEntries(deny.map((each) => [each, status])) },
+  });
+  /** What the picker has for a bot with `deny` off and `askFirst` on its list: each line's name. */
+  const offered = (deny: string[], askFirst: string[]) =>
+    toolChoices({ tools, rules: set(deny), askFirst }, "claude", claude, true).map(
+      (each) => each.title,
+    );
+  const titles = (askFirst: string[], deny: string[] = []) =>
+    askRows(askFirst, deny).map((each) => [each.title, each.detail]);
+
+  it("#4320: a bot is offered Ask first only for what its engine says it can be asked about", () => {
+    const asks = (agent: string, offer: AskOffer, t3Code = false) =>
+      toolChoices({ tools }, agent, offer, t3Code).map((each) => [each.title, each.asks]);
+    expect(asks("claude", claude, true)).toEqual([
+      ["Run programs on this computer", false],
+      ["Browse the web", false],
+      ["Message another bot", true],
+      ["Change routines", true],
+      ["Send to a T3 Code thread", true],
+      ["Use mail", true],
+      // Its name is cut at two underscores: it may be another server's.
+      ["Use my", false],
+      ["Use mail to read", true],
+      ["Use mail to send", true],
+      ["Use my to docs  read", true],
+    ]);
+    const own = [
+      ["Message another bot", true],
+      ["Change routines", true],
+    ];
+    expect(asks("codex", codex).filter(([, can]) => can)).toEqual(own);
+    expect(asks("opencode", codex)).toEqual(own);
+    expect(
+      asks("claude", { ...claude, connected: "needs-update" }).filter(([, can]) => can),
+    ).toEqual(own);
+    expect(asks("kiro", { tools: [], connected: false, held: [] })).toEqual([]);
+  });
+
+  it("#4320: what a bot is offered is the engine's own tools but those it can't be asked about, and nothing to one who can't change it", () => {
+    const all = { tools: mine, on };
+    const canAsk = { without: ["send_to_t3_thread"], connected: "needs-update" } as const;
+    const some = { canAsk: { ...canAsk, without: [...canAsk.without] } };
+    expect(askOffer(some, "claude", all)).toEqual({
+      tools: ["message_bot", "pause_routine", "remove_routine"],
+      connected: "needs-update",
+      held: on.claude,
+    });
+    expect(askOffer({ canAsk: { connected: true } }, "claude", all)).toEqual(claude);
+    expect(askOffer({ askFirst: ["mcp__mail"] }, "kiro", all)).toEqual({
+      tools: [],
+      connected: false,
+      held: [],
+    });
+    expect(askOffer({}, "claude", all)).toBeUndefined();
+  });
+
+  it("#4320: a tool that is turned off isn't offered to ask about, by itself or with its whole server", () => {
+    expect(offered([own("message_bot"), "mcp__mail__send"], [])).toEqual([
+      "Run programs on this computer",
+      "Browse the web",
+      "Change routines",
+      "Send to a T3 Code thread",
+      "Use mail",
+      "Use my",
+      "Use mail to read",
+      "Use my to docs  read",
+    ]);
+    // Nothing of mail's is left to ask about, however the rule spells it.
+    for (const mail of ["mcp__mail", "mcp__Mail"])
+      expect(offered([mail], []).filter((title) => title.includes("mail"))).toEqual([]);
+  });
+
+  it("#4320: a tool that asks first isn't offered to turn off, by itself or with its whole server", () => {
+    const left = offered([], [own("pause_routine"), "mcp__mail__send"]);
+    expect(left).not.toContain("Change routines");
+    expect(left).not.toContain("Use mail to send");
+    expect(left).toContain("Use mail");
+    expect(offered([], ["mcp__mail"]).filter((title) => title.includes("mail"))).toEqual([]);
+  });
+
+  it("#4320: a tool another device left on both lists shows once, as turned off", () => {
+    const both = ["mcp__mail__send", own("message_bot"), ...ROUTINES.map(own)];
+    expect(titles(both, both)).toEqual([]);
+    expect(titles(both, ["mcp__mail", own("pause_routine")])).toEqual([
+      ["Message another bot", "Starts a task with that bot."],
+    ]);
+    expect(titles(["mcp__mail"], ["mcp__mail__send"])).toEqual([
+      ["Use mail", "mail's other tools, new ones too."],
+    ]);
+    expect(titles(["mcp__mail"])).toEqual([["Use mail", "All of mail's tools, new ones too."]]);
+    expect(pageSummary({ rules: set(both), askFirst: both })).toBe("3 rules, enforced");
+  });
+
+  it("#4320: a whole server added takes in what of it asked first", () => {
+    const [mail] = toolChoices({ tools }, "claude", claude, false).filter(
+      (each) => each.title === "Use mail",
+    );
+    expect(takenIn(mail!, ["mcp__mail__send", own("message_bot"), "mcp__my__docs__read"])).toEqual([
+      "mcp__mail__send",
+    ]);
+  });
+
+  it("#4320: why a connected tool can only be turned off says what is missing, and where", () => {
+    const note = (known: string[], title: string, offer: AskOffer, worksOn?: string) => {
+      const agent = offer === codex ? "codex" : "claude";
+      const bot = { tools: known, ...(worksOn !== undefined && { worksOn }) };
+      const line = toolChoices(bot, agent, offer, false).find((each) => each.title === title);
+      return cantAskNote(line, agent, bot, offer, "Juniper");
+    };
+    expect(note(tools, "Use mail to send", codex)).toBe(
+      "Codex can't ask before each use of a connected tool. You can turn the tool off instead.",
+    );
+    expect(note(["mcp__mail"], "Use mail", codex)).toBe(
+      "Codex can't ask before each use of a connected tool. You can turn its whole server off instead.",
+    );
+    // The line picked says which, whatever else the bot has.
+    expect(note(tools, "Use mail", codex)).toBe(
+      "Codex can't ask before each use of a connected tool. You can turn its whole server off instead.",
+    );
+    const old = { ...claude, connected: "needs-update" } as const;
+    expect(note(tools, "Use mail to send", old)).toBe(
+      "To be asked before each use of a connected tool, update Claude Code. You can turn the tool off instead.",
+    );
+    expect(note(tools, "Use mail to send", old, "far")).toBe(
+      "To be asked before each use of a connected tool, update Claude Code on the computer Juniper works on. You can turn the tool off instead.",
+    );
+    const there = { ...claude, connected: "needs-update-there" } as const;
+    expect(note(tools, "Use mail to send", there, "far")).toBe(
+      "To be asked before each use of a connected tool, update Clawtrate on the computer Juniper works on. You can turn the tool off instead.",
+    );
+    for (const offer of [claude, codex, old])
+      expect(note(tools, "Message another bot", offer)).toBeNull();
+    expect(note(tools, "Use mail to send", claude)).toBeNull();
+  });
+
+  it("#4320: a move to a program that can't be held to the list says so, and where to change it", () => {
+    const list = ["mcp__mail__send", own("pause_routine"), own("remove_routine")];
+    const to = (agent: string, deny: string[] = []) =>
+      moveLine({ askFirst: list, rules: set(deny) }, agent, on, "Juniper");
+    expect(to("claude")).toBeNull();
+    expect(to("codex")).toBe(
+      "Codex can't ask before mail's send. Juniper won't run until you change that in Rules.",
+    );
+    expect(to("kiro")).toBe(
+      "Kiro can't ask before mail's send or changing routines. Juniper won't run until you change that in Rules.",
+    );
+    // What is turned off stops nothing, by itself or with its whole server.
+    for (const mail of ["mcp__mail__send", "mcp__Mail"]) expect(to("codex", [mail])).toBeNull();
+    expect(to("kiro", ["mcp__mail", own("pause_routine")])).toBe(
+      "Kiro can't ask before changing routines. Juniper won't run until you change that in Rules.",
+    );
+    expect(moveLine({ askFirst: ["mcp__mail"], rules: set(list) }, "codex", on, "Juniper")).toBe(
+      "Codex can't ask before mail. Juniper won't run until you change that in Rules.",
+    );
+  });
+
+  it("#4320: a tool on the list its bot's program can't ask about says what stops the bot, and shows whenever it does", () => {
+    const list = ["mcp__mail__send", own("message_bot"), ...ROUTINES.map(own)];
+    const said = (agent: string, offer: AskOffer, deny: string[] = [], worksOn?: string) =>
+      askRows(list, deny, offer.held).map((row) => [
+        row.title,
+        stopsLine(row, agent, worksOn === undefined ? {} : { worksOn }, offer, "Juniper"),
+      ]);
+    const stops = (program: string) =>
+      `${program} can't ask before this. Juniper won't run until you remove it.`;
+    expect(said("claude", claude).map(([, line]) => line)).toEqual([null, null, null]);
+    expect(said("codex", codex)).toEqual([
+      ["Use mail to send", stops("Codex")],
+      ["Message another bot", null],
+      ["Change routines", null],
+    ]);
+    expect(said("codex", codex, ["mcp__mail"]).map(([title]) => title)).toEqual([
+      "Message another bot",
+      "Change routines",
+    ]);
+    const kiro = { tools: [], connected: false, held: [] };
+    // One of the routines' tools turned off leaves the others to stop it.
+    expect(said("kiro", kiro, ["mcp__mail", own("pause_routine")])).toEqual([
+      ["Message another bot", stops("Kiro")],
+      ["Change routines", stops("Kiro")],
+    ]);
+    const update = "To be asked before each use of a connected tool, update";
+    const then = "Juniper won't run until you do, or remove this rule.";
+    expect(said("claude", { ...claude, connected: "needs-update" })[0]![1]).toBe(
+      `${update} Claude Code. ${then}`,
+    );
+    expect(said("claude", { ...claude, connected: "needs-update-there" }, [], "far")[0]![1]).toBe(
+      `${update} Clawtrate on the computer Juniper works on. ${then}`,
+    );
+    // Whoever can't change the list has no word on what is missing.
+    expect(said("claude", { tools: [], connected: false, held: on.claude })[0]![1]).toBeNull();
+  });
+
+  it("#4320: the routines' tools are one row, go together and count once, in both lists", () => {
+    const deny = ROUTINES.map(own);
+    const rows = ruleRows(set(deny), "claude", "Juniper");
+    expect(rows.map((row) => [row.title, row.without])).toEqual([["Can't change routines", null]]);
+    expect(rulesSummary(set(deny))).toBe("1 rule, enforced");
+    expect(pageSummary({ rules: set(["shell"]), askFirst: deny })).toBe(
+      "1 rule, enforced · 1 ask first",
+    );
+    expect(askRows(deny)).toMatchObject([{ title: "Change routines", patterns: deny }]);
+  });
+
+  it("#4320: the chat names a blocked tool of Clawtrate's own as the Rules page does", () => {
+    const blocked = (tool: string) =>
+      blockedWords(`using clawtrate's ${tool}`, `no mcp__clawtrate__${tool}`);
+    expect(blocked("message_bot")).toBe(
+      "Blocked: messaging another bot. Rule: Can't message another bot.",
+    );
+    expect(blocked("remove_routine")).toBe(
+      "Blocked: changing routines. Rule: Can't change routines.",
+    );
+    expect(blocked("send_file")).toBe("Blocked: sending you a file. Rule: Can't send you a file.");
+    // One with no name of its own on the page is said by the engine's.
+    expect(blocked("search_memory")).toBe(
+      "Blocked: using clawtrate's search memory. Rule: Can't use clawtrate to search memory.",
+    );
   });
 });

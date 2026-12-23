@@ -207,6 +207,7 @@ export function Select({
   testId,
   labelShown = true,
   none,
+  roomy = false,
 }: {
   label: string;
   value: string;
@@ -222,6 +223,8 @@ export function Select({
   labelShown?: boolean;
   /** What the select shows when its value is none of its choices; else the value itself. */
   none?: string;
+  /** Its choices' notes stand on lines of their own, each half a row more. */
+  roomy?: boolean;
 }) {
   // Where the menu opens: the select's own box, taken when it opens.
   const [anchor, setAnchor] = useState<{ rect: DOMRect; element: HTMLButtonElement } | null>(null);
@@ -338,7 +341,7 @@ export function Select({
   // A panel of text takes about a row for each of its lines.
   const rowsTall = entries.reduce(
     (n, entry) => n + (entry.kind === "panel" ? entry.lines.length : 1),
-    0,
+    roomy ? choices.filter((each) => each.note).length / 2 : 0,
   );
   const rowHeight = anchor?.element.closest('[data-input="touch"]') ? 44 : MENU_ROW;
   const wanted = Math.min(MENU_MAX_HEIGHT, 10 + rowHeight * rowsTall);

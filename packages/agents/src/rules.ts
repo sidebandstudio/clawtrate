@@ -509,6 +509,22 @@ export function denyingRule(
   });
 }
 
+/**
+ * Those of `askFirst` that `deny` leaves the bot to use. One it turns off, by itself or with its
+ * whole server, is refused and never asked about; a server with only some of its tools off stays.
+ * A server and another one's tool can have one spelling, as `my--docs` and `docs` on `my` do:
+ * neither stands for the other.
+ */
+export const leftToAsk = (askFirst: readonly string[], deny: readonly string[]): string[] =>
+  askFirst.filter(
+    (pattern) =>
+      !deny.some((each) =>
+        ruleKind(each) === ruleKind(pattern)
+          ? serverForm(each) === serverForm(pattern)
+          : ruleKind(each) === "server" && serverForm(pattern).startsWith(`${serverForm(each)}__`),
+      ),
+  );
+
 /** What a pattern denies, in plain words: "running commands", "using mail's send". */
 export function deniedWords(pattern: string): string {
   const kind = ruleKind(pattern);

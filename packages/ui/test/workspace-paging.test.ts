@@ -322,6 +322,7 @@ beforeEach(() => {
     hasFocus: () => true,
     visibilityState: "visible",
   });
+  vi.stubGlobal("innerHeight", 900);
   vi.stubGlobal("CSS", { escape: (text: string) => text });
   vi.stubGlobal("requestAnimationFrame", (done: (at: number) => void) => setTimeout(done, 0, 0));
   vi.stubGlobal("cancelAnimationFrame", (id: number) => clearTimeout(id));

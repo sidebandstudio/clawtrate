@@ -3724,9 +3724,37 @@ pre.instructions-text {
   gap: 4px;
 }
 
-.b-rule-pick {
+.b-rule-add > .b-select {
   flex: 1;
-  min-width: 0;
+  min-height: 48px;
+  padding-left: 18px;
+  border-radius: var(--radius-pill);
+}
+
+/* With a tool picked, its choice and Add stand on a line of their own under it. */
+.b-rule-add:has([data-testid="bot-rule-kind"]) > [data-testid="bot-rule-pick"] {
+  flex-basis: 100%;
+}
+
+/* As wide as its select: a long name wraps in it, over its line. */
+.b-rule-add [data-testid="bot-rule-pick"] + .b-menu {
+  width: min-content;
+  overflow-wrap: anywhere;
+}
+
+.b-rule-add .menu-item {
+  padding-block: 6px;
+}
+
+.b-rule-ask {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 18px 2px 8px;
+}
+
+.b-rule-ask .b-group {
+  margin: 0;
 }
 
 .b-rule-files label {

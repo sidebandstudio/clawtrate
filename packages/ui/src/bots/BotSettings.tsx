@@ -25,7 +25,7 @@ import { BotMessagesRow } from "./BotMessages.tsx";
 import { BotRules, RulesRow } from "./BotRules.tsx";
 import { hasMacLevel, MAC_LEVEL_WORDS, MacLevelChoice, useMacLevel } from "./MacLevel.tsx";
 import { RunLimit } from "./RunLimit.tsx";
-import { allowedRemoved, rulesOffered, rulesSeen } from "./rule-words.ts";
+import { allowedRemoved, askOffer, rulesOffered, rulesSeen } from "./rule-words.ts";
 import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { WhereItWorks } from "./WorksOn.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
@@ -655,8 +655,11 @@ export function BotSettings({
   }
 
   const provider = binding.provider;
+  const offer = askOffer(bot, provider, connection.askFirst);
   // Only the engine keeps a bot's rules.
-  const rulesShown = connection.engine === true && rulesOffered(bot, provider);
+  const rulesShown =
+    connection.engine === true &&
+    (rulesOffered(bot, provider) || bot.askFirst !== undefined || (offer?.tools.length ?? 0) > 0);
   if (view === "rules") {
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
@@ -666,16 +669,37 @@ export function BotSettings({
           agent={provider}
           admin={admin}
           changed={{ rules: changes.by("rules"), allowed: changes.by("allowed") }}
-          save={async (rules, said) => {
+          save={async (rules, said, unask) => {
             await bridge.invoke({
               type: "setBotRules",
               botId: bot.id,
               rules,
               seen: rulesSeen(bot.rules),
+              ...(unask && unask.length > 0 && { unask }),
               stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
             });
             announce(said);
           }}
+          {...(offer && {
+            ask: {
+              offer,
+              t3Code: state.t3Code === true,
+              save: async (change, said) => {
+                await bridge.invoke({
+                  type: "setBotAskFirst",
+                  botId: bot.id,
+                  ...change,
+                  stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
+                });
+                announce(said);
+              },
+              look: async () => {
+                if (provider === null) return;
+                const stamp = await screenStamp(bridge, accounts.readOn ?? shownStamp(connection));
+                await bridge.invoke({ type: "refreshModels", provider, stamp });
+              },
+            },
+          })}
           remove={async (action) => {
             await bridge.invoke({
               type: "removeAllowedAction",
@@ -813,6 +837,7 @@ export function BotSettings({
             {rulesShown && (
               <RulesRow
                 bot={bot}
+                held={offer?.held}
                 changed={changes.by(["rules", "allowed"])}
                 onOpen={() => go("rules")}
               />

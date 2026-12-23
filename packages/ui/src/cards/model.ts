@@ -37,6 +37,7 @@ import {
   webAsk,
 } from "@clawtrate/core";
 import { BOT_MESSAGES_LABEL } from "../bots/bot-messages.ts";
+import { askedByRule } from "../bots/rule-words.ts";
 import { THREAD_STATE_WORDS } from "../thread-links.ts";
 import { firstWords } from "./first-words.ts";
 import { macControlOutcome, macControlWords } from "./mac-control-words.ts";
@@ -148,6 +149,8 @@ export type ApprovalView = {
    * cards does, a line for each thing it says.
    */
   reason: string | null;
+  /** That the person put this tool on the bot's Ask first list, when that is why it asks. */
+  ruleLine: string | null;
   /** What allowing it ends, where the engine says so. */
   ends: string | null;
   warnings: string[];
@@ -348,6 +351,7 @@ export function approvalView(
       : question
         ? allows.join("\n") || null
         : (headline && card.action?.reason) || null,
+    ruleLine: card.ruleAsked ? askedByRule(asker) : null,
     ends: card.action?.closesAccounts
       ? `If you allow this, ${own} can't use your accounts in this chat any more.`
       : null,

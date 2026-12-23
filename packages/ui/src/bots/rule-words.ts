@@ -5,9 +5,11 @@
 import {
   fileName,
   toolUse,
+  toolWords,
   type AllowedAction,
   type Bot,
   type BotRulesChange,
+  type ConnectionState,
 } from "@clawtrate/core";
 import { ENGINE_AGENT_NAMES } from "./words.ts";
 
@@ -43,9 +45,11 @@ function partsOf(pattern: string): { server: string; tool: string | null } {
 
 /**
  * A rule as a person reads it, by what the bot can't do: "Can't run programs on this computer",
- * "Can't use mail", "Can't use mail to send".
+ * "Can't use mail", "Can't use mail to send", "Can't message another bot".
  */
 export function ruleTitle(pattern: string): string {
+  const own = ownOf(pattern);
+  if (own) return `Can't ${decapital(own.title)}`;
   const kind = kindOf(pattern);
   if (kind === "shell") return "Can't run programs on this computer";
   if (kind === "web") return "Can't browse the web";
@@ -56,6 +60,8 @@ export function ruleTitle(pattern: string): string {
 
 /** What a rule's pattern stops, as a line under its title. */
 export function ruleDetail(pattern: string): string {
+  const own = ownOf(pattern);
+  if (own) return own.detail;
   const kind = kindOf(pattern);
   if (kind === "shell") return "Blocks commands and scripts.";
   if (kind === "web")
@@ -66,10 +72,13 @@ export function ruleDetail(pattern: string): string {
 }
 
 /**
- * What a denied call would have done: "running programs", "using mail's send". For the web rule it
- * is the engine's `what`: "using the web", or a tool the engine doesn't know, by its name.
+ * What a denied call would have done: "running programs", "using mail's send", "messaging another
+ * bot". For the web rule it is the engine's `what`: "using the web", or a tool the engine doesn't
+ * know, by its name.
  */
 function usedWords(pattern: string, what: string): string {
+  const own = ownOf(pattern);
+  if (own) return own.doing;
   const kind = kindOf(pattern);
   if (kind === "shell") return "running programs";
   if (kind === "web") return what;
@@ -175,7 +184,11 @@ export function ruleRows(rules: Rules | undefined, agent: string | null, name: s
   const rest = (change: BotRulesChange): BotRulesChange | null =>
     change.deny.length === 0 && change.writeOnly === undefined ? null : change;
   const files = rules.writeOnly === undefined ? {} : { writeOnly: [...rules.writeOnly] };
-  const rows: RuleRow[] = rules.deny.map((pattern) => {
+  const rows: RuleRow[] = rules.deny.flatMap((pattern) => {
+    // The routines' tools are one row, removed together.
+    const own = ownOf(pattern);
+    const together = own ? rules.deny.filter((each) => ownOf(each) === own) : [pattern];
+    if (together[0] !== pattern) return [];
     const status = rules.status.deny[pattern] ?? "not-enforced";
     return {
       key: pattern,
@@ -184,7 +197,7 @@ export function ruleRows(rules: Rules | undefined, agent: string | null, name: s
       statusWord: statusWord(status, agent),
       tone: toneOf(status),
       hint: hintOf(rules, status, kindOf(pattern), agent, name),
-      without: rest({ deny: rules.deny.filter((each) => each !== pattern), ...files }),
+      without: rest({ deny: rules.deny.filter((each) => !together.includes(each)), ...files }),
     };
   });
   if (rules.writeOnly === undefined) return rows;
@@ -214,7 +227,8 @@ const sameAs = (pattern: string): string => `${kindOf(pattern)} ${formOf(pattern
 
 /**
  * What a person can add: programs and the web always, then each tool server the bot's agent said
- * it has and each of their tools, servers first; none already set, however it was spelled.
+ * it has and each of their tools, servers first; none already set, however it was spelled. A name
+ * another one goes on from is a server with two underscores in its own, and no tool.
  */
 export function ruleChoices(bot: Pick<Bot, "rules" | "tools">): RuleChoice[] {
   const set = new Set((bot.rules?.deny ?? []).map(sameAs));
@@ -223,7 +237,10 @@ export function ruleChoices(bot: Pick<Bot, "rules" | "tools">): RuleChoice[] {
     return kind === "server" || kind === "tool";
   });
   const servers = [...new Set(named.map((each) => `mcp__${partsOf(each).server}`))].sort();
-  const tools = named.filter((each) => kindOf(each) === "tool").sort();
+  const tools = named
+    .filter((each) => kindOf(each) === "tool")
+    .filter((each) => !named.some((other) => other.startsWith(`${each}__`)))
+    .sort();
   return ["shell", "web", ...servers, ...tools]
     .filter((pattern) => !set.has(sameAs(pattern)))
     .map((pattern) => ({ pattern, title: ruleTitle(pattern), detail: ruleDetail(pattern) }));
@@ -235,9 +252,9 @@ export const rulesSeen = (rules: Rules | undefined): BotRulesChange | null =>
     ? null
     : { deny: rules.deny, ...(rules.writeOnly && { writeOnly: rules.writeOnly }) };
 
-/** The rules with `pattern` denied too. */
-export const withRule = (rules: Rules | undefined, pattern: string): BotRulesChange => ({
-  deny: [...(rules?.deny ?? []), pattern],
+/** The rules with `patterns` denied too. */
+export const withRule = (rules: Rules | undefined, ...patterns: string[]): BotRulesChange => ({
+  deny: [...(rules?.deny ?? []), ...patterns],
   ...(rules?.writeOnly === undefined ? {} : { writeOnly: [...rules.writeOnly] }),
 });
 
@@ -253,8 +270,12 @@ export const withOnlyFiles = (
 /** The Permissions row's value: "None", or how many rules and whether any can be got around. */
 export function rulesSummary(rules: Rules | undefined): string {
   if (rules === undefined) return NO_RULES;
+  // The routines' tools count once, as they are listed.
+  const deny = new Map(
+    Object.entries(rules.status.deny).map(([each, status]) => [ownOf(each)?.title ?? each, status]),
+  );
   const statuses = [
-    ...Object.values(rules.status.deny),
+    ...deny.values(),
     ...(rules.status.writeOnly === undefined ? [] : [rules.status.writeOnly]),
   ];
   const count = statuses.length === 1 ? "1 rule" : `${statuses.length} rules`;
@@ -344,3 +365,323 @@ export function neverAskWords(names: readonly string[]): {
 /** The chat's line after "Always allow". */
 export const alwaysAllowedLine = (name: string, action: AllowedAction): string =>
   `Always allowed. ${name} ${allowedDoes(action)} without asking.`;
+
+// "Ask first" (`Bot.askFirst`): the tools a bot asks about before each use, beside its rules.
+
+export const ASK_FIRST_GROUP = "Ask first";
+/** The two things a tool on the Rules page can be; one that isn't listed works as usual. */
+export const RULE_KINDS = {
+  deny: { label: "Can't use", note: "It's turned off for this bot." },
+  ask: { label: "Ask first", note: "You're asked before each use." },
+} as const;
+export type RuleChoiceKind = keyof typeof RULE_KINDS;
+
+export const askFirstLead = (name: string): string =>
+  `${name} asks each time, and your yes is for that one use. A routine waits until you answer.`;
+/** Behind the group's "i": what asking about a tool doesn't cover. */
+export const askFirstAround = (name: string): string =>
+  `If ${name} can run programs on this computer, it may do the same thing another way.`;
+/** On a card that was asked because its tool is on the list. */
+export const askedByRule = (name: string): string => `${name} asks before each use of this.`;
+
+/** What a bot can be made to ask about now: the engine's own tools by name, and connected ones. */
+export type AskOffer = {
+  tools: readonly string[];
+  connected: NonNullable<Bot["canAsk"]>["connected"];
+  /** What its program can be asked about: the engine's own tools, connected ones, both or none. */
+  held: readonly string[];
+};
+/**
+ * The engine's own tools (`all`) but those the bot can't be asked about. A list with no word on what
+ * can go on it, as for a viewer that can't change it, is only shown. Undefined where there is neither.
+ */
+export function askOffer(
+  { askFirst, canAsk }: Pick<Bot, "askFirst" | "canAsk">,
+  agent: string | null,
+  all: ConnectionState["askFirst"],
+): AskOffer | undefined {
+  const held = all === undefined || agent === null ? EITHER : (all.on[agent] ?? []);
+  if (canAsk === undefined) return askFirst && { tools: [], connected: false, held };
+  const { without = [], connected } = canAsk;
+  return { tools: (all?.tools ?? []).filter((tool) => !without.includes(tool)), connected, held };
+}
+/** A tool a bot asks about is the engine's own or a connected one (`ConnectionState.askFirst`). */
+const EITHER = ["own", "connected"];
+const askKind = (pattern: string) => (pattern.startsWith(OWN) ? "own" : "connected");
+
+type OwnTool = {
+  tools: readonly string[];
+  title: string;
+  detail: string;
+  /** "Codex can't ask before …" */
+  doing: string;
+};
+const OWN = "mcp__clawtrate__";
+const COMMANDS_APART = "Only Clawtrate's own tool for it, not commands.";
+/** The engine's own tools, as a person says them; the routines' six are one. */
+const OWN_TOOLS: readonly OwnTool[] = [
+  {
+    tools: ["message_bot"],
+    title: "Message another bot",
+    detail: "Starts a task with that bot.",
+    doing: "messaging another bot",
+  },
+  {
+    tools: ["start_task"],
+    title: "Start a task",
+    detail: "A new task of its own.",
+    doing: "starting a task",
+  },
+  {
+    tools: ["make_bot"],
+    title: "Make a bot",
+    detail: "A new bot with a job of its own.",
+    doing: "making a bot",
+  },
+  {
+    tools: [
+      "schedule_check_in",
+      "pause_routine",
+      "resume_routine",
+      "change_routine_schedule",
+      "change_routine_message",
+      "remove_routine",
+    ],
+    title: "Change routines",
+    detail: "Makes, changes, pauses, resumes or removes one.",
+    doing: "changing routines",
+  },
+  {
+    tools: ["send_file"],
+    title: "Send you a file",
+    detail: "A file from its folder, in the chat.",
+    doing: "sending you a file",
+  },
+  {
+    tools: ["send_to_t3_thread"],
+    title: "Send to a T3 Code thread",
+    detail: COMMANDS_APART,
+    doing: "sending to a T3 Code thread",
+  },
+  {
+    tools: ["start_t3_thread"],
+    title: "Start a T3 Code thread",
+    detail: COMMANDS_APART,
+    doing: "starting a T3 Code thread",
+  },
+];
+
+/** The engine's own tool `pattern` is one of, or undefined for any other. */
+const ownOf = (pattern: string): OwnTool | undefined =>
+  pattern.startsWith(OWN)
+    ? OWN_TOOLS.find((each) => each.tools.includes(pattern.slice(OWN.length)))
+    : undefined;
+
+const decapital = (text: string) => `${text.charAt(0).toLowerCase()}${text.slice(1)}`;
+
+/** What one line of the page is about: a tool, a whole server, or the routines' tools together. */
+export type ToolLine = {
+  key: string;
+  title: string;
+  /** Null where the title says it all. */
+  detail: string | null;
+  patterns: string[];
+  /** Whether this bot can be asked about it. */
+  asks: boolean;
+};
+
+/**
+ * Whether `list` has `pattern` or the whole server it is on, however either is spelled: a server
+ * takes in each of its tools.
+ */
+const covers = (list: readonly string[], pattern: string): boolean =>
+  list.some(
+    (each) =>
+      sameAs(each) === sameAs(pattern) ||
+      (kindOf(pattern) === "tool" && sameAs(each) === sameAs(`mcp__${partsOf(pattern).server}`)),
+  );
+
+/** A tool by what it does: "Message another bot", "Use mail to send"; `deny` is what is off. */
+function toolLine(pattern: string, deny: readonly string[]): Omit<ToolLine, "patterns" | "asks"> {
+  const own = ownOf(pattern);
+  if (own) return { key: own.title, title: own.title, detail: own.detail };
+  const kind = kindOf(pattern);
+  if (kind === "shell")
+    return {
+      key: pattern,
+      title: "Run programs on this computer",
+      detail: "Commands and scripts.",
+    };
+  if (kind === "web")
+    return {
+      key: pattern,
+      title: "Browse the web",
+      detail: "Searches, pages and other online tools.",
+    };
+  if (kind === "builtin") return { key: pattern, title: `Use ${pattern}`, detail: null };
+  const { server, tool } = partsOf(pattern);
+  if (tool !== null) return { key: pattern, title: `Use ${server} to ${tool}`, detail: null };
+  // One that is off is no part of it.
+  const rest = deny.some((each) => kindOf(each) === "tool" && covers([pattern], each));
+  return {
+    key: pattern,
+    title: `Use ${server}`,
+    detail: `${rest ? `${server}'s other` : `All of ${server}'s`} tools, new ones too.`,
+  };
+}
+
+/**
+ * The bot's Ask first list as lines, in the order it was set; the routines' tools are one. What its
+ * rules turn off isn't in it: the engine goes by them first, and the page shows a tool once. One a
+ * program held to `held` can't be asked about says so in `asks`, and shows whenever it stops the bot.
+ */
+export function askRows(
+  askFirst: readonly string[],
+  deny: readonly string[] = [],
+  held: readonly string[] = EITHER,
+): ToolLine[] {
+  const rows = new Map<string, ToolLine>();
+  for (const pattern of askFirst) {
+    const own = ownOf(pattern);
+    const asks = held.includes(askKind(pattern));
+    if (covers(deny, pattern)) continue;
+    if (asks && own && deny.some((each) => ownOf(each) === own)) continue;
+    const line = toolLine(pattern, deny);
+    const row = rows.get(line.key);
+    if (row) row.patterns.push(pattern);
+    else rows.set(line.key, { ...line, patterns: [pattern], asks });
+  }
+  return [...rows.values()];
+}
+
+/** Under a row of the list the bot's program can't be asked about, which keeps the bot from running. */
+export function stopsLine(
+  { asks, patterns }: ToolLine,
+  agent: string | null,
+  bot: Pick<Bot, "worksOn">,
+  { connected }: AskOffer,
+  name: string,
+): string | null {
+  if (!asks)
+    return `${programOf(agent)} can't ask before this. ${name} won't run until you remove it.`;
+  if (askKind(patterns[0]!) === "own" || typeof connected === "boolean") return null;
+  return `${updateFirst(connected, agent, bot, name)} ${name} won't run until you do, or remove this rule.`;
+}
+
+/** What to update before a connected tool can be asked about, and where. */
+function updateFirst(
+  connected: "needs-update" | "needs-update-there",
+  agent: string | null,
+  bot: Pick<Bot, "worksOn">,
+  name: string,
+): string {
+  const there = ` on the computer ${name} works on`;
+  const what =
+    connected === "needs-update-there"
+      ? `Clawtrate${there}`
+      : `${programOf(agent)}${bot.worksOn === undefined ? "" : there}`;
+  return `To be asked before each use of a connected tool, update ${what}.`;
+}
+
+/**
+ * What a person can put on the page: what `ruleChoices` offers on a program that can be held to
+ * rules, and the engine's own tools the bot is given; each with whether it can be asked about.
+ * Nothing that is on either list, by itself or with its whole server.
+ */
+export function toolChoices(
+  bot: Pick<Bot, "rules" | "tools" | "askFirst">,
+  agent: string | null,
+  offer: AskOffer,
+  t3Code: boolean,
+): ToolLine[] {
+  const deny = bot.rules?.deny ?? [];
+  const listed = [...deny, ...(bot.askFirst ?? [])];
+  const own = OWN_TOOLS.flatMap((each) => {
+    const patterns = each.tools
+      .filter((tool) => offer.tools.includes(tool) && (t3Code || !tool.includes("_t3_")))
+      .map((tool) => `${OWN}${tool}`);
+    if (patterns.length === 0 || patterns.some((pattern) => covers(listed, pattern))) return [];
+    return [{ ...toolLine(patterns[0]!, deny), patterns, asks: true }];
+  });
+  const rest =
+    agent !== null && RULES_AGENTS.includes(agent)
+      ? ruleChoices(bot)
+          .filter(({ pattern }) => !covers(listed, pattern))
+          .map(({ pattern }) => ({
+            ...toolLine(pattern, deny),
+            patterns: [pattern],
+            asks:
+              pattern.startsWith("mcp__") &&
+              offer.connected === true &&
+              nameable(pattern, bot.tools ?? []),
+          }))
+      : [];
+  const connected = rest.filter((each) => each.key.startsWith("mcp__"));
+  return [...rest.filter((each) => !connected.includes(each)), ...own, ...connected];
+}
+
+/**
+ * Whether a connected tool, or its whole server, can be named to ask about. A server is known only
+ * by its tools' names, cut at the first two underscores: one with two in its own name can't be.
+ */
+const nameable = (pattern: string, tools: readonly string[]): boolean =>
+  kindOf(pattern) === "tool" ||
+  !tools.some(
+    (each) =>
+      each.startsWith(`${pattern}__`) && each.slice(pattern.length + "__".length).includes("__"),
+  );
+
+/**
+ * What of the bot's Ask first list `line` takes in: taken off it as the line is added to either
+ * list, so no tool is on both, or twice.
+ */
+export const takenIn = (line: ToolLine, askFirst: readonly string[]): string[] =>
+  askFirst.filter((each) => covers(line.patterns, each));
+
+/** Under the choice, why a connected tool can only be turned off for this bot. */
+export function cantAskNote(
+  line: ToolLine | undefined,
+  agent: string | null,
+  bot: Pick<Bot, "worksOn">,
+  offer: AskOffer,
+  name: string,
+): string | null {
+  const pattern = line?.patterns[0];
+  if (!line || line.asks || !pattern?.startsWith("mcp__") || offer.connected === true) return null;
+  const why =
+    offer.connected === false
+      ? `${programOf(agent)} can't ask before each use of a connected tool.`
+      : updateFirst(offer.connected, agent, bot, name);
+  const what = kindOf(pattern) === "tool" ? "the tool" : "its whole server";
+  return `${why} You can turn ${what} off instead.`;
+}
+
+/**
+ * Before a bot moves to `agent`, that it can't be held to the bot's list; null when it can. `on` is
+ * what each program can be asked about (`ConnectionState.askFirst`). What the bot's rules turn off
+ * stops nothing.
+ */
+export function moveLine(
+  { askFirst, rules }: Pick<Bot, "askFirst" | "rules">,
+  agent: string | null,
+  on: Readonly<Record<string, readonly string[]>>,
+  name: string,
+): string | null {
+  const held = (agent !== null && on[agent]) || [];
+  const lost = askRows(askFirst ?? [], rules?.deny, held).filter(({ asks }) => !asks);
+  if (lost.length === 0) return null;
+  const words = lost.map(({ patterns }) => ownOf(patterns[0]!)?.doing ?? toolWords(patterns[0]!));
+  const what =
+    words.length > 2 ? `${words.length} of ${name}'s Ask first tools` : words.join(" or ");
+  return `${programOf(agent)} can't ask before ${what}. ${name} won't run until you change that in ${RULES_LABEL}.`;
+}
+
+/** The Permissions row's value with the list counted too: "2 rules, enforced · 3 ask first". */
+export function pageSummary(
+  { rules, askFirst }: Pick<Bot, "rules" | "askFirst">,
+  held?: readonly string[],
+): string {
+  const asks = askRows(askFirst ?? [], rules?.deny, held).length;
+  if (asks === 0) return rulesSummary(rules);
+  return `${rules === undefined ? "" : `${rulesSummary(rules)} · `}${asks} ask first`;
+}

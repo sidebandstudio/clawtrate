@@ -80,6 +80,29 @@ describe("Claude Code's tools, as its first frame lists them", () => {
       { type: "tools", tools: ["Bash", "Write", "mcp__mail__send", "mcp__mail", "mcp__course"] },
     ]);
   });
+
+  it("#4320: leave out a server whose name reads as another one's tool, and keep the tools of one", async () => {
+    const tools = ["Bash", "mcp__clawtrate__send_file", "mcp__my__notes__read"];
+    const servers = [
+      { name: "clawtrate", status: "connected" },
+      // It waits for a sign-in and has no tools yet.
+      { name: "my__docs", status: "needs-auth" },
+      { name: "my__notes", status: "connected" },
+      { name: "my--files", status: "needs-auth" },
+    ];
+    const played = play(withServers(servers, tools));
+    const watched = await open(played, { toolServer: TOOL_SERVER });
+    await watched.session.startTurn({
+      turnId: "t1",
+      text: prompts(played.recording)[0]!,
+      files: [],
+    });
+    await watched.ended("t1");
+    played.player.finish();
+    expect(watched.events.filter((event) => event.type === "tools")).toEqual([
+      { type: "tools", tools: ["Bash", "mcp__my__notes__read", "mcp__my--files"] },
+    ]);
+  });
 });
 
 describe("Codex's word that the server under the engine's name is ready", () => {

@@ -11,6 +11,7 @@ import { CheckIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useNow } from "../usage/parts.tsx";
 import { Dialog } from "./Dialog.tsx";
+import { moveLine } from "./rule-words.ts";
 import {
   agentName,
   limitLine,
@@ -125,6 +126,12 @@ export function RunsOnSheet({
 }) {
   const bridge = useBridge();
   const lineOf = useSubscriptionLine();
+  const bot = useClawtrateState().bots.find((each) => each.id === botId);
+  // Said before the press that moves it: the bot doesn't run where it can't ask first.
+  const cantAsk = (agent: string) =>
+    bot && connection.askFirst && agent !== binding.provider
+      ? moveLine(bot, agent, connection.askFirst.on, botName)
+      : null;
   const [moving, setMoving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Where the list shown was read: a move goes with its stamp.
@@ -176,6 +183,7 @@ export function RunsOnSheet({
                 {agentName(group.accounts[0]!)}
                 {group.agent !== binding.provider && " · Uses its default model"}
               </h4>
+              {cantAsk(group.agent) && <p className="b-hint">{cantAsk(group.agent)}</p>}
               <ul className="b-choices">
                 {group.accounts.map((account) => {
                   const plan = providerPlan(account);

@@ -435,6 +435,8 @@ export type ApprovalCard = {
    * `you` says whether this connection may.
    */
   byOwner?: true;
+  /** On the engine, it was asked because the bot asks about this tool before each use. */
+  ruleAsked?: true;
   /** On such a card, what its no is called: "Not now", "Don't allow". */
   declineLabel?: string;
   /** On the card of a message to T3 Code: whether a yes sends it or starts a thread with it. */
