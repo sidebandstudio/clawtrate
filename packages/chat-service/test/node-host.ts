@@ -143,8 +143,12 @@ export async function startNodeHost(options: {
   const handler = createHandler(parts);
 
   const server = createServer((request, response) => {
-    const work = handler(toRequest(request, settings.origin), request.socket.remoteAddress ?? "")
+    const asked = toRequest(request, settings.origin);
+    const work = handler(asked, request.socket.remoteAddress ?? "")
       .then(async (answer) => {
+        // Node cuts a connection whose request was answered unread, and the answer with it.
+        if (asked.body && !asked.bodyUsed)
+          await asked.body.pipeTo(new WritableStream()).catch(() => {});
         response.writeHead(answer.status, Object.fromEntries(answer.headers));
         if (answer.body) await pipeline(Readable.fromWeb(answer.body as never), response);
         else response.end();
