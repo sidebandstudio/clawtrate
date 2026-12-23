@@ -9,6 +9,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
   deniedWords,
+  type AgentCapabilities,
+  type BotRules,
   denyingRule,
   denyRule,
   ENGINE_RECEIPT,
@@ -190,6 +192,18 @@ export const T3_CHANGES: readonly string[] = asRules(T3_CODE_CHANGES);
  */
 export const givesT3Changes = (deny: readonly string[], known: boolean): boolean =>
   known && denyingRule(deny, "Bash") === undefined;
+/**
+ * This server's tools a session of the bot hasn't got here, or `elsewhere`, as its rules name them.
+ * `says`: what an agent's adapter here can do. `t3Code`: whether T3 Code can be reached from here.
+ */
+export const notGivenTo =
+  (says: (agent: string) => Partial<AgentCapabilities> | undefined, t3Code: boolean) =>
+  (agent: string, rules: BotRules | null | undefined, elsewhere: boolean): readonly string[] => {
+    if (elsewhere) return NOT_ELSEWHERE;
+    const can = says(agent);
+    const known = can?.engineTickets === true || can?.engineReceipts === true;
+    return t3Code && givesT3Changes(rules?.deny ?? [], known) ? [] : T3_CHANGES;
+  };
 
 /**
  * The tools that change a bot's settings or routines, or make a bot: refused to a turn with words

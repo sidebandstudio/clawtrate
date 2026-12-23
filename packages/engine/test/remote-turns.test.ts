@@ -205,6 +205,10 @@ function homeAgent(opened: OpenSessionInput[], reply: { text: string }): AgentAd
   };
 }
 
+/** Puts `askFirst` on the bots' lists, as they had it before they worked there. */
+const listed = (askFirst: string[]) => (db: DatabaseSync) =>
+  void db.prepare("UPDATE bots SET ask_first_json = ?").run(JSON.stringify(askFirst));
+
 /**
  * A home with Pip, which works on a machine that joined it, and that machine's `work` running with
  * `machineAgent` as its own Codex. `set` is written to Pip's row while the home is stopped; `before`
@@ -1036,18 +1040,25 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
 
   it("#4320: a bot that works there is told only of the tools it has there", async () => {
     const agent = scripted(...Array.from({ length: 2 }, (): ScriptStep[] => []));
-    const at = await machineAndHome(agent);
     const own = (...tools: string[]) => tools.map((tool) => `mcp__clawtrate__${tool}`);
+    const t3 = own("send_to_t3_thread", "start_t3_thread");
+    // Its list from here, where it had them all.
+    const list = [...own("make_bot", "message_bot", "send_file"), ...t3];
+    const at = await machineAndHome(agent, undefined, undefined, { record: listed(list) });
+    const { canAsk } = (await botNow(at.me, "Pip")) as { canAsk?: { without?: string[] } };
+    const without = own(...canAsk!.without!);
+    expect(list.filter((tool) => !without.includes(tool))).toEqual(own("message_bot"));
     const started = async (askFirst: string[], count: number) => {
-      await command(at.me, "bot.update", { botId: at.botId, askFirst });
+      expect(await command(at.me, "bot.update", { botId: at.botId, askFirst })).toMatchObject({
+        ok: true,
+      });
       await at.send("Hello.");
       await settle(async () =>
         expect((await at.turns()).filter((turn) => turn.status === "finished")).toHaveLength(count),
       );
       return agent.opened.at(-1)!.instructions;
     };
-    const t3 = own("send_to_t3_thread", "start_t3_thread");
-    const some = await started([...own("make_bot", "message_bot", "send_file"), ...t3], 1);
+    const some = await started(list, 1);
     expect(some).toContain("The person is asked before each use of message_bot: if they say no");
     expect(await started(own("make_bot", "send_file"), 2)).not.toContain("before each use of");
   });
@@ -1059,10 +1070,12 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     ];
     const at = await machineAndHome(
       scripted(calls.map((each, n) => ({ type: "tool" as const, id: `t${n}`, ...each }))),
+      undefined,
+      undefined,
+      { record: listed(calls.map(({ tool }) => `mcp__clawtrate__${tool}`)) },
     );
-    const askFirst = calls.map(({ tool }) => `mcp__clawtrate__${tool}`);
     expect(
-      await command(at.me, "bot.update", { botId: at.botId, permissions: "ask", askFirst }),
+      await command(at.me, "bot.update", { botId: at.botId, permissions: "ask" }),
     ).toMatchObject({ ok: true });
     await at.send("Tell T3 Code.");
     await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
@@ -1074,8 +1087,10 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
   it("#4320: a bot whose computer has a Clawtrate too old to ask before a connected tool doesn't run, and says to update it there", async () => {
     const claude = "agent = 'claude', subscription = 'claude', subscription_chosen = 1";
     const at = await machineAndHome(scripted([]), claude, undefined, {
-      record: (db) =>
-        db.prepare("UPDATE bots SET ask_first_json = ?").run(JSON.stringify(["mcp__mail__send"])),
+      record: listed(["mcp__mail__send"]),
+    });
+    expect(await botNow(at.me, "Pip")).toMatchObject({
+      canAsk: { connected: "needs-update-there" },
     });
     await at.send("Hello.");
     await settle(async () =>

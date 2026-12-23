@@ -27,6 +27,7 @@ import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
 import { closedByChange } from "./stop-asking.ts";
 import { leaveBotTeams } from "./teams.ts";
+import { askRefused, type AskingBot } from "./can-ask.ts";
 import { withEdit } from "./edit.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import { settingKey, settingWritten } from "../setting-written.ts";
@@ -85,6 +86,7 @@ import {
   type BotFailure,
   type BotPurged,
   type BotStatus,
+  type CanAsk,
   type RunsOnLine,
   type ShellBot,
 } from "../wire/frames.ts";
@@ -1100,6 +1102,28 @@ export const botCreate =
     const permissions = payload.permissions ?? (asksFirst(payload.agent) ? "ask" : "full");
     const chosen = { ...command, payload: { ...payload, permissions } };
     return createBot(state, startingOn(state, chosen), newId);
+  };
+
+/**
+ * `bot.update`, which puts on the list of what a bot asks about first only what `canAskOf` says it
+ * can be asked about as the command leaves it: what an app is offered (`ShellBot.canAsk`).
+ */
+export const botUpdate =
+  (canAskOf: () => (bot: AskingBot) => CanAsk): Decider =>
+  (state, command, newId) => {
+    const update = BOT_DECIDERS["bot.update"]!(state, command, newId);
+    const row = state.bot(botIdOf(command));
+    if ("refused" in update || row === undefined) return update;
+    const payload = withEdit(row, command.payload);
+    // Both were read as they should be, or the update would have been refused.
+    const list = "askFirst" in payload ? (payload.askFirst as string[] | null) : null;
+    const added = (list ?? []).filter((each) => !row.askFirst.includes(each));
+    if (added.length === 0) return update;
+    const agent = (payload.agent ?? row.agent) as BotAgent;
+    const rules = "rules" in payload ? (payload.rules as BotRules | null) : row.rules;
+    const can = canAskOf()({ id: row.id, agent, worksOn: row.worksOn, rules });
+    const refused = askRefused(row.name, agent, added, can);
+    return refused === undefined ? update : { refused };
   };
 
 export const BOT_DECIDERS: Record<string, Decider> = {
