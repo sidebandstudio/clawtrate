@@ -1,5 +1,5 @@
 // Connect a phone With Tailscale on this computer's own engine, from This PC's page in Settings ›
-// Machines, where the engine has no local network, and from This Mac's, beside the same Wi-Fi: each
+// Computers, where the engine has no local network, and from This Mac's, beside the same Wi-Fi: each
 // panel dark and light at 1440 and at phone width (With Tailscale as panel 4, Turning on…, the code
 // for the Tailscale name, Sharing with Tailscale's line, and Turn off Tailscale's question), each
 // failure dark at 1440 and at phone width, and the keyboard's way through the sheet. The host is the
@@ -25,7 +25,7 @@ const WIDTHS = SIZES.filter(({ name }) => name === "1440" || name === "phone");
 const PC_NAME = "desk-pc.pictures-only.ts.net";
 const MAC_NAME = "homelab.pictures-only.ts.net";
 
-/** This computer's page in Settings › Machines: This PC alone, or This Mac with `wifi`. */
+/** This computer's page in Settings › Computers: This PC alone, or This Mac with `wifi`. */
 async function computer(page: Page, tailscale: string, theme: Theme, wifi?: string) {
   const mac = wifi === undefined ? "" : `&wifi=${wifi}`;
   await openFixture(
@@ -37,7 +37,7 @@ async function computer(page: Page, tailscale: string, theme: Theme, wifi?: stri
   const settings = settingsPage(page);
   await expect(settings.first()).toBeVisible();
   await settings
-    .getByRole("button", { name: /^Machines/ })
+    .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
   await settings.locator('[data-machine="here"] .mh-open').click();
@@ -267,6 +267,24 @@ test.describe("#2112: With Tailscale, refused once and then made, and the rest o
         await expect(shown.getByTestId("phone-leads")).toHaveCount(0);
         await expect(shown.getByRole("button", { name: "Try again" })).toBeVisible();
         await picture(page, `this-pc-tailscale-new-code-failed-dark-${size.name}.png`);
+      });
+
+      test("with the engine's key gone, Turn on says so and Make a new key, then makes the code", async ({
+        page,
+      }) => {
+        const shown = await sheet(page, "no-key", "dark");
+        await shown.getByRole("button", { name: "Turn on" }).click();
+        await expect(shown.getByTestId("tailscale-problem")).toHaveText(
+          "This computer lost the key your devices check. To add a device or use the local network, make a new key. Devices that check the old one must then be connected again.",
+        );
+        await expect(shown.getByRole("button", { name: "Try again" })).toHaveCount(0);
+        await picture(page, `this-pc-tailscale-no-key-dark-${size.name}.png`);
+        await shown.getByRole("button", { name: "Make a new key" }).click();
+        const ask = page.getByTestId("new-key");
+        await expect(ask.getByRole("heading", { name: "Make a new key?" })).toBeVisible();
+        await ask.getByRole("button", { name: "Make a new key" }).click();
+        await expect(shown.getByTestId("phone-leads")).toHaveText(leads(PC_NAME));
+        expect(await sentOf(page, "phoneTailscaleCode")).toBe(2);
       });
 
       test("the phone that joined, and Remove's question", async ({ page }) => {
