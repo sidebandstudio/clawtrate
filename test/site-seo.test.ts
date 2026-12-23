@@ -222,3 +222,83 @@ it("#3641: the Mac guide, downloads and waitlist lead to the current privacy pag
     if (url.hash) expect(readFileSync(url, "utf8"), ref).toContain(`id="${url.hash.slice(1)}"`);
   }
 });
+
+const SERVICES = {
+  slack: "Slack",
+  discord: "Discord",
+  gmail: "Gmail",
+  calendar: "Google Calendar",
+};
+
+describe("#4796: services no released build has yet", () => {
+  // The rule in public.css is the one list of what is still coming.
+  const rule = /\.soon:not\(([^{]*)\)\s*\{\s*display: none;/.exec(read("public.css"))?.[1] ?? "";
+  const coming = [...rule.matchAll(/data-service="([a-z]+)"/g)].map(
+    (match) => match[1] as keyof typeof SERVICES,
+  );
+  const names = coming.map((service) => SERVICES[service]);
+  const home = read("index.html");
+  const integrations = read("integrations/index.html");
+  const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  const labels = (html: string) =>
+    [...html.matchAll(/<span class="soon" data-service="([a-z]+)">Coming soon<\/span>/g)].map(
+      (match) => match[1],
+    );
+  const chat = coming.filter((service) => service === "slack" || service === "discord");
+
+  it("#4796: each of the four names carries its own Coming soon", () => {
+    expect(names).not.toEqual([]);
+    const demo = /<section\s+id="demo"[\s\S]*?<\/section>/.exec(home)![0];
+    const channels = /<section class="channels"[\s\S]*?<\/section>/.exec(home)![0];
+    expect(labels(demo)).toEqual(expect.arrayContaining(chat));
+    expect(labels(channels)).toEqual(expect.arrayContaining(chat));
+    expect(labels(integrations)).toEqual(expect.arrayContaining(coming));
+    // What is free on a Mac today is all that Pricing lists.
+    for (const name of names) expect(text(read("pricing/index.html"))).not.toContain(name);
+  });
+
+  it("#4796: the home page's example opens on the Mac, which works today", () => {
+    const tabs = /data-switch="task"[\s\S]*?data-key="([a-z]+)"/.exec(home);
+    expect(tabs?.[1]).toBe("mac");
+  });
+
+  it("#4796: what a search result or a first line promises works today", () => {
+    expect(names).not.toEqual([]);
+    const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+    const first = [
+      metaContent(home, "name", "description")!,
+      metaContent(home, "property", "og:description")!,
+      metaContent(home, "name", "twitter:description")!,
+      JSON.stringify(jsonLdBlocks(home)),
+      text(/<p class="standfirst">[\s\S]*?<\/p>/.exec(home)![0]),
+      metaContent(integrations, "property", "og:title")!,
+      metaContent(integrations, "property", "og:image:alt")!,
+      readme.split("## Get started")[0]!,
+    ].join("\n");
+    for (const name of names) expect(first).not.toContain(name);
+  });
+
+  it("#4796: llms.txt and the integrations page say the same services are coming", () => {
+    expect(names).not.toEqual([]);
+    const list = new Intl.ListFormat("en-GB").format(names);
+    expect(read("llms.txt")).toContain(`Coming soon: ${list}. No released build has them yet.`);
+    expect(metaContent(integrations, "name", "description")).toContain(`${list} are coming soon.`);
+  });
+
+  it("#4796: the site keeps what Google's check of the app looks for", () => {
+    expect(home).not.toMatch(/http-equiv="refresh"/i);
+    expect(home).toContain('<a href="privacy/">Read about privacy</a>');
+    const privacy = text(read("privacy/index.html"));
+    expect(privacy).toContain("For Gmail and Calendar, the owner chooses what each bot can read");
+    expect(privacy).toContain("The person who connected the email account reviews each send");
+    expect(read("google880fdb09ef1dd331.html").trim()).toBe(
+      "google-site-verification: google880fdb09ef1dd331.html",
+    );
+    for (const words of [
+      "prepare Gmail drafts for one account you allow",
+      "The account holder will approve each send on their paired device.",
+      "read your calendar",
+    ])
+      expect(text(integrations)).toContain(words);
+  });
+});
