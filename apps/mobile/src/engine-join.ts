@@ -33,6 +33,10 @@ export type SetupCodeProblem =
   | "unavailable"
   /** The code went, and the connection dropped before the engine let the phone in. */
   | "join-dropped"
+  /** The engine held the code for a yes, and the wait ended without one. */
+  | `join-${NonNullable<JoinWait["ended"]>}`
+  /** The person ended that wait here: its code is used up all the same. */
+  | "join-cancelled"
   | "failed";
 
 export type SetupCodeReview = {
@@ -183,7 +187,7 @@ export function engineCodes(join: EngineJoin): SetupCodes {
       cancel = () => {
         const went = sent;
         // Closing the socket ends the wait on the engine too, and its code with it.
-        end(waited ? "code-refused" : went ? "join-dropped" : undefined);
+        end(waited ? "join-cancelled" : went ? "join-dropped" : undefined);
         return went;
       };
       const stop = client.store.subscribe(() => {
@@ -197,7 +201,13 @@ export function engineCodes(join: EngineJoin): SetupCodes {
             ),
           );
         } else if (status === "error")
-          end(error?.code === PAIR_CODE_REFUSED ? "code-refused" : "failed");
+          end(
+            wait?.ended
+              ? `join-${wait.ended}`
+              : error?.code === PAIR_CODE_REFUSED
+                ? "code-refused"
+                : "failed",
+          );
         // Not dialled again: a code works once, so a lost welcome means a new one.
         else if (status === "reconnecting") end(sent ? "join-dropped" : "unreachable");
         else if (wait && !wait.ended && !waited) {

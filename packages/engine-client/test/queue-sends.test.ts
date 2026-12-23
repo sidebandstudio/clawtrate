@@ -1,9 +1,9 @@
 // A message sent to wait for the running turn though that turn would take it (#4635): against a
 // real engine in this process whose agent can steer, and one whose welcome is from before.
 import type { ScriptStep } from "@clawtrate/agents";
-import { initialState } from "@clawtrate/core";
+import { initialState, withThreadLinks } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { OutcomeUnknownError } from "../src/errors.ts";
+import { CameBack, NotAvailable, OutcomeUnknownError, Withdrawn } from "../src/errors.ts";
 import { welcomed } from "../src/fold/connection.ts";
 import { RETRY_FIRST_MS } from "../src/index.ts";
 import { bot, engine, peer, until, type Peer } from "./engine.ts";
@@ -11,9 +11,9 @@ import { bot, engine, peer, until, type Peer } from "./engine.ts";
 /**
  * A task whose first turn runs until `release`, its agent able to take a message meanwhile. While
  * `is.lost` is set, the engine's answer to a message never arrives; with `is.older`, its welcome
- * doesn't say it takes `queue`.
+ * doesn't say it takes `queue`. `holdsQueued` is the client's, as the phone's is.
  */
-async function working(older = false) {
+async function working(older = false, holdsQueued = false) {
   const is = { lost: false, older };
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -22,6 +22,7 @@ async function working(older = false) {
     agent: { clock: { sleep: () => held }, capabilities: { canSteer: true } },
   });
   const me = await peer(address, {
+    holdsQueued,
     withhold: (frame) => is.lost && frame.kind === "message.send",
     reshape(frame) {
       if (is.older && frame.t === "welcome") delete frame.queueSends;
@@ -108,5 +109,148 @@ describe("#4635: a message sent to wait for the running turn", () => {
       expect(welcomed(initialState.connection, welcome({ queueSends: odd }), 0).queueSends).toBe(
         false,
       );
+  });
+});
+
+describe("#4719: a message asked to wait behind one still on its way from this client", () => {
+  /**
+   * A task whose turn runs, with "Water first" sent into it and nothing the engine says back, and
+   * another task of its bot, "Map", to link.
+   */
+  async function behindOne(holdsQueued = true) {
+    const task = await working(false, holdsQueued);
+    const { me, key } = task;
+    const botId = me.client.state.bots[0]!.id;
+    const other = await me.apply({ type: "newTask", botId, label: "Map" });
+    me.hold.when = () => true;
+    const first = task.send("Water first", "auto");
+    await expect.poll(() => sends(me).map((each) => each.text)).toContain("Water first");
+    /** The row of the message of `text` as the task shows it. */
+    const row = (text: string) =>
+      until(me.client, (state) => state.transcripts[key]?.outbox.find((m) => m.text === text));
+    const answer = () => {
+      me.hold.when = null;
+      for (const held of me.hold.frames.splice(0)) held.deliver();
+    };
+    return { ...task, first, row, answer, other };
+  }
+  const texts = (me: Peer) => sends(me).map((each) => each.text);
+
+  it("#4719: waits here, shown as waiting, until the one before it went, and reaches the engine after it", async () => {
+    const { me, send, release, first, row, answer } = await behindOne();
+    const second = send("Then the beds", "queue");
+    expect(await row("Then the beds")).toMatchObject({
+      status: "queued",
+      mode: "queue",
+      onItsWay: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(texts(me)).not.toContain("Then the beds");
+
+    answer();
+    await first;
+    await second;
+    expect(sends(me).slice(-2)).toMatchObject([
+      { text: "Water first" },
+      { text: "Then the beds", queue: true },
+    ]);
+    release();
+  });
+
+  it("#4719: a client that doesn't hold, as the Mac's, sends it to the engine at once with `queue`", async () => {
+    const { me, send, release, row, answer } = await behindOne(false);
+    const second = send("Then the beds", "queue");
+    expect(await row("Then the beds")).toMatchObject({ mode: "queue", onItsWay: true });
+    await expect.poll(() => sends(me).at(-1)).toMatchObject({ text: "Then the beds", queue: true });
+    answer();
+    await second;
+    release();
+  });
+
+  it("#4719: Cancel and Edit take it away before it reaches the engine, Edit with its words and tasks; Tell it now sends it at once, without `queue`", async () => {
+    const { me, key, send, release, row, answer, other } = await behindOne();
+    const outcome = (going: Promise<unknown>) =>
+      going.then(
+        () => "sent",
+        (error: unknown) => error,
+      );
+
+    const cancelled = outcome(send("Then the beds", "queue"));
+    const { id: bedsId } = await row("Then the beds");
+    await me.apply({ type: "cancelQueued", key, messageId: bedsId });
+    expect(await cancelled).toBeInstanceOf(Withdrawn);
+
+    const link = { gateway: me.client.state.connection.gatewayId!, key: other.key };
+    const words = withThreadLinks("Then the path", [{ link, title: "Map" }]);
+    const taken = outcome(
+      me.apply({
+        type: "sendMessage",
+        key,
+        text: words,
+        mode: "queue",
+        attachmentIds: [],
+        linkKeys: [other.key],
+      }),
+    );
+    const { id: pathId } = await row(words);
+    expect(await me.apply({ type: "takeBackMessage", key, messageId: pathId })).toEqual({
+      text: "Then the path",
+      attachments: [],
+      links: [other.key],
+    });
+    expect(await taken).toBeInstanceOf(Withdrawn);
+
+    const now = send("Then the gate", "queue");
+    const { id: gateId } = await row("Then the gate");
+    await me.apply({ type: "sendQueuedNow", key, messageId: gateId });
+    await expect.poll(() => texts(me)).toContain("Then the gate");
+    expect(sends(me).at(-1)).not.toHaveProperty("queue");
+    expect(texts(me)).toEqual(["Plan", "Water first", "Then the gate"]);
+
+    answer();
+    await now;
+    expect(me.client.state.transcripts[key]!.outbox.map((m) => m.text)).not.toContain(
+      "Then the beds",
+    );
+    release();
+  });
+
+  it("#4719: the one before refused, it never reaches the engine and comes back in that one's words", async () => {
+    const { me, key, send, release } = await working(false, true);
+    const first = me
+      .apply({
+        type: "sendMessage",
+        key,
+        text: "Water first",
+        mode: "auto",
+        attachmentIds: [],
+        linkKeys: ["no-such-task"],
+      })
+      .catch((error: unknown) => error);
+    const second = send("Then the beds", "queue").catch((error: unknown) => error);
+    const refused = await first;
+    const back = await second;
+    expect(back).toBeInstanceOf(CameBack);
+    expect((back as Error).message).toBe((refused as Error).message);
+    expect(texts(me)).toEqual(["Plan"]);
+    expect(me.client.state.transcripts[key]!.outbox).toEqual([]);
+    release();
+  });
+
+  it("#4719: an engine from before `queue`, met on a reconnect while it waits, never gets it: it comes back", async () => {
+    const { me, send, release, is } = await working(false, true);
+    is.lost = true;
+    const first = send("Water first", "auto");
+    await expect.poll(() => texts(me)).toContain("Water first");
+    const second = send("Then the beds", "queue").catch((error: unknown) => error);
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    is.older = true;
+    is.lost = false;
+    me.clock.advance(RETRY_FIRST_MS);
+    await first;
+    expect(await second).toBeInstanceOf(NotAvailable);
+    expect(texts(me)).not.toContain("Then the beds");
+    release();
   });
 });

@@ -17,6 +17,9 @@ export const CONNECT_WORDS = {
   retrying: "Retrying…",
 } as const;
 
+/** Under each end of a wait for a yes: the code was given, so it is used up. */
+const CODE_USED = "That code is used up. Make a new one on your computer.";
+
 export const SETUP_CODE_WORDS = {
   title: "Connect to your computer",
   scan: "Scan a setup code",
@@ -54,6 +57,10 @@ export const SETUP_CODE_WORDS = {
     unreachable: "Could not reach this computer from your iPhone.",
     "join-dropped":
       "The connection dropped while joining, and a code works only once. Make a new one in Clawtrate on your computer.",
+    "join-declined": `The request to connect was turned down.\n${CODE_USED}`,
+    "join-expired": `No one answered in time.\n${CODE_USED}`,
+    "join-closed": `The connection closed before anyone answered.\n${CODE_USED}`,
+    "join-cancelled": CODE_USED,
     unavailable: "Setup codes aren't available in this version.",
     // Also a join that threw before the engine answered: say only what it confirmed.
     failed: "Couldn't complete the setup connection.",
@@ -121,7 +128,7 @@ export const JOIN_WORDS = {
   letIn: "Let it in",
   no: "No",
   elsewhere: "To let it in, answer on another device.",
-  failed: "Couldn't send your answer.",
+  failed: "Couldn't send your answer. Try again.",
 } as const;
 
 /**

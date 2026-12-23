@@ -348,6 +348,15 @@ describe("F-790: the title bar's button and the window while it runs", () => {
     expect(updateEntry(null, null, false, false)).toBeNull();
   });
 
+  it("#4658: says that the engine's update waits, while it waits for the bots at work", () => {
+    expect(updateEntry(null, null, true, true, false, true)).toMatchObject({
+      state: "engine-waiting",
+      text: "Engine update waiting",
+      name: "Engine update waiting",
+      press: "panel",
+    });
+  });
+
   it("says Engine restarting… where the connection is lost, as a calm wait with nothing to press", () => {
     const restarting = at({ phase: "restarting" }, 0, "done", { status: "reconnecting" });
     for (const stage of ["opening", "slow", "trying"] as const)
