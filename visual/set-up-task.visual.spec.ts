@@ -150,7 +150,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await connections(page, "lost", theme, "&google=mail,calendar");
         await review(page, "Prepare email drafts");
         await expect(card(page).getByTestId("task-draft")).toContainText(
-          "This account no longer gives this permission.",
+          "This account doesn't give this permission.",
         );
         await expect(card(page).getByRole("button", { name: "Allow access" })).toHaveCount(0);
         await picture(page, name("add"));

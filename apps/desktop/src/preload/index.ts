@@ -11,6 +11,7 @@ import type {
   HandedFilesSaveResult,
   HandedSaveResult,
   HapticKind,
+  MacPermission,
   ClawtrateState,
   DesktopNotifications,
   HostInfo,
@@ -100,6 +101,8 @@ export type DesktopHostApi = {
   onThermalState(listener: (state: unknown) => void): () => void;
   /** Whether the Mac is in Low Power Mode, now and as it changes; the main process reads it. */
   onLowPower(listener: (on: unknown) => void): () => void;
+  /** Whether macOS lets the app see and use the screen, and each one's page in System Settings. */
+  macPermissions?: { read(): Promise<unknown>; open(permission: MacPermission): void };
   /**
    * System notifications: each bot's switch, quiet hours, the tasks' own settings, the system's
    * answer, and the one chosen.
@@ -348,6 +351,11 @@ const api: DesktopHostApi = {
     ? {
         haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind),
         setUnsent: (holds: boolean) => ipcRenderer.send("clawtrate:unsent", holds === true),
+        macPermissions: {
+          read: () => ipcRenderer.invoke("clawtrate:mac-permissions:get"),
+          open: (permission: MacPermission) =>
+            ipcRenderer.send("clawtrate:mac-permissions:open", permission),
+        },
       }
     : {}),
   onChatLink(listener) {

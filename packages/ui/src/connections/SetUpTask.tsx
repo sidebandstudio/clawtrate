@@ -123,10 +123,11 @@ export function SetUpTaskDialog({
   useEffect(() => {
     close.current = onClose;
   });
-  // Nothing left to set up, as when the last account needs to sign in again.
+  // Nothing left to set up, as when the last account needs to sign in again. A sign-in under way
+  // says how it ended first.
   useEffect(() => {
-    if (none && !sent) close.current();
-  }, [none, sent]);
+    if (none && !sent && !adding) close.current();
+  }, [none, sent, adding]);
 
   /** Another step, with the keyboard on its title, or on what opened the step it came from. */
   const to = (next: Step, focus = "h2") => {
@@ -368,6 +369,8 @@ export function SetUpTaskDialog({
                 : held,
             );
           }}
+          onAgain={() => setAdding(null)}
+          onShow={onClose}
           onClose={() => setAdding(null)}
         />
       )}

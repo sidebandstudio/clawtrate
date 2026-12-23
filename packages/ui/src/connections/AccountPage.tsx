@@ -46,6 +46,8 @@ import {
   ACCESS_WORDS,
   accountState,
   allowedFor,
+  googleOff,
+  googleOffWords,
   holds,
   renewFor,
   mayAsk,
@@ -63,18 +65,18 @@ export const ICONS: Record<GoogleAbility, ReactNode> = {
 
 /**
  * The keyboard, left nowhere as what held it on the page went, goes to the chosen bot's tab, or on
- * a bot's page to the account's card, or with no account to the page's title.
+ * a bot's page to the account's card. With no account, or neither there, to the page's title.
  */
 export function landOnTab(accountId: string | null) {
   const now = document.activeElement;
   if (now !== null && now !== document.body) return;
-  document
-    .querySelector<HTMLElement>(
-      accountId === null
-        ? "#b-section-title"
-        : `.cx-tabs [role="tab"][aria-selected="true"], [data-bot-account="${CSS.escape(accountId)}"]`,
-    )
-    ?.focus();
+  const place =
+    accountId === null
+      ? null
+      : document.querySelector<HTMLElement>(
+          `.cx-tabs [role="tab"][aria-selected="true"], [data-bot-account="${CSS.escape(accountId)}"]`,
+        );
+  (place ?? document.querySelector<HTMLElement>("#b-section-title"))?.focus();
 }
 
 export function AccountPage({
@@ -117,7 +119,7 @@ export function AccountPage({
   const id = useId();
   if (!account) return <div className="sp-page" data-testid="connections-account" />;
 
-  const state = accountState(account);
+  const state = accountState(account, offer);
   const step = nextStep(account, offer);
   let permissions: ReactNode;
   if (state)
@@ -172,7 +174,14 @@ export function AccountPage({
               />
             </SettingsCard>
           </div>
-          <AccessEnd account={account} bot={bot} busy={busy} send={send} onRemove={onRemove} />
+          <AccessEnd
+            account={account}
+            bot={bot}
+            busy={busy}
+            send={send}
+            offer={offer}
+            onRemove={onRemove}
+          />
         </div>
       </SettingsGroup>
     );
@@ -208,6 +217,11 @@ export function AccountPage({
             </p>
           )}
           {said && <SaidLine said={said} />}
+          {!state && googleOff(account, offer) && (
+            <p className="cx-line" data-testid="access-off">
+              {googleOffWords}
+            </p>
+          )}
         </div>
         {permissions}
       </div>
@@ -229,8 +243,8 @@ export function AbilityRows({
   bot: Bot;
   busy: boolean;
   send: SendChoice | null;
-  /** Both on the account's own page: a permission its sign-in doesn't hold can be added there. */
-  offer?: GoogleOffer | undefined;
+  offer: GoogleOffer | undefined;
+  /** On the account's own page: a permission its sign-in doesn't hold can be added there. */
   onAdd?: (group: GoogleGroup) => void;
   onToggle: (ability: GoogleAbility, on: boolean) => void;
 }) {
@@ -238,6 +252,8 @@ export function AbilityRows({
   const allowed = allowedFor(account, bot.id);
   // Allowed before the bot's setup changed: shown off, with a line, until it's turned on again.
   const renew = renewFor(account, bot.id);
+  // Then nothing can be turned on, and what is on can still go off.
+  const off = googleOff(account, offer);
   return (
     <>
       {ABILITY_ORDER.map((ability) => {
@@ -246,10 +262,6 @@ export function AbilityRows({
         const on = allowed.includes(ability);
         const why = ability === "draft" && `${id}-why`;
         const info = why && <InfoTip id={why} about={words.name} describes={false} />;
-        const removed = account.scopeLoss?.some(
-          (each) => each.ability === ability && each.reason === "removed",
-        );
-        const missing = removed ? ACCESS_WORDS.noLonger : ACCESS_WORDS.notHeld;
         const add = onAdd && groupToAdd(account, ability, offer);
         return (
           <div className="cx-ability" key={ability}>
@@ -258,7 +270,7 @@ export function AbilityRows({
                 name={words.name}
                 icon={ICONS[ability]}
                 info={info}
-                line={missing}
+                line={ACCESS_WORDS.notHeld}
                 testId={`access-${ability}`}
                 busy={busy}
                 onAdd={() => onAdd(add)}
@@ -270,8 +282,8 @@ export function AbilityRows({
                 info={info}
                 line={
                   !offered ? (
-                    missing
-                  ) : renew.includes(ability) ? (
+                    ACCESS_WORDS.notHeld
+                  ) : !off && renew.includes(ability) ? (
                     <span className="cx-renew">{ACCESS_WORDS.renew(bot.name)}</span>
                   ) : (
                     words.line
@@ -279,7 +291,7 @@ export function AbilityRows({
                 }
                 testId={`access-${ability}`}
                 on={on}
-                disabled={!offered && !on}
+                disabled={!on && (!offered || off)}
                 busy={busy}
                 onToggle={() => onToggle(ability, on)}
               />
@@ -306,12 +318,14 @@ export function AccessEnd({
   bot,
   busy,
   send,
+  offer,
   onRemove,
 }: {
   account: GoogleAccount;
   bot: Bot;
   busy: boolean;
   send: SendChoice | null;
+  offer: GoogleOffer | undefined;
   onRemove: () => void;
 }) {
   return (
@@ -326,7 +340,7 @@ export function AccessEnd({
           />
         </div>
       ) : (
-        <p className="cx-line">{ACCESS_WORDS.startsOff(bot.name)}</p>
+        !googleOff(account, offer) && <p className="cx-line">{ACCESS_WORDS.startsOff(bot.name)}</p>
       )}
       {((send && mayAsk(account, send.canAsk)) || sendOf(account, bot.id) === "ask") && (
         <p className="cx-line cx-lock">
@@ -410,8 +424,8 @@ function BotTabs({
   );
 }
 
-/** A button that goes with what it acts on: the keyboard on it goes to the bot's tab. */
-function useLandOnTab(ref: RefObject<HTMLButtonElement | null>, accountId: string | null) {
+/** A control that goes with what it acts on: the keyboard on it goes to the bot's tab. */
+export function useLandOnTab(ref: RefObject<HTMLElement | null>, accountId: string | null) {
   useLayoutEffect(() => {
     const button = ref.current;
     return () => {

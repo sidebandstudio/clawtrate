@@ -2249,6 +2249,15 @@ export type ClawtrateBridge = {
    */
   onLowPower?(listener: (on: boolean) => void): () => void;
   /**
+   * The two Mac permissions a bot needs to use this Mac (#4657): whether macOS has given each,
+   * read without asking it for anything, and that one's page in System Settings at a press.
+   * Absent where the host is no Mac app.
+   */
+  macPermissions?: {
+    read(): Promise<MacPermissions>;
+    open(permission: MacPermission): void;
+  };
+  /**
    * Speech turned into text on this device, for the composer's Dictate (`speech.ts`). Absent where
    * the host has no on-device recognition: the composer then shows no microphone.
    */
@@ -2275,6 +2284,19 @@ const THERMAL_STATES: readonly ThermalState[] = [
 
 /** Low Power Mode from the host, checked: on only when it says exactly true. */
 export const lowPowerOf = (raw: unknown): boolean => raw === true;
+
+export type MacPermission = "recording" | "accessibility";
+/** Whether macOS has given each. One the app can't tell now, or may not use, is left out. */
+export type MacPermissions = { [permission in MacPermission]?: boolean };
+
+/** The permissions from the host, checked: anything but true or false is left out. */
+export function macPermissionsOf(raw: unknown): MacPermissions {
+  const { recording, accessibility } = (raw ?? {}) as Record<string, unknown>;
+  return {
+    ...(typeof recording === "boolean" && { recording }),
+    ...(typeof accessibility === "boolean" && { accessibility }),
+  };
+}
 
 /** A thermal state from the host, checked: anything that isn't one is unknown. */
 export function thermalStateOf(raw: unknown): ThermalState {

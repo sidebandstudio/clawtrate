@@ -12,7 +12,7 @@ import type {
   GoogleSignIn,
   GoogleSignInAsk,
 } from "@clawtrate/core";
-import { ABILITY_ORDER, ABILITY_WORDS, hasAccess } from "./words.ts";
+import { ABILITY_ORDER, ABILITY_WORDS, allowedFor, hasAccess } from "./words.ts";
 
 /** The page where a Google account lists the apps that have access to it. */
 export const GOOGLE_CONNECTIONS = "https://myaccount.google.com/connections";
@@ -37,6 +37,8 @@ export const CONNECT_WORDS = {
   cancel: "Cancel",
   close: "Close",
   done: "Done",
+  showAccounts: "Show accounts",
+  listedAgain: "This account is already in your list. Sign in again to use it.",
   signIn: "Sign in again",
   signInTo: (address: string) => `Sign in to ${address} again`,
   addPermission: "Add permission",
@@ -68,16 +70,17 @@ export const groupLine = (group: GoogleGroup, sends: boolean): string =>
 export const offeredLine = (groups: readonly GoogleGroup[]): string =>
   groups.map((group) => (group === "mail" ? "Gmail" : "Google Calendar")).join(" and ");
 
-const GROUP_OF: Record<GoogleAbility, GoogleGroup> = {
+/** The group each ability is asked for with. */
+export const GROUP_OF: Record<GoogleAbility, GoogleGroup> = {
   read: "mail",
   draft: "mail",
   "calendar-read": "calendar",
 };
 
-/** The groups an account's sign-in holds something of. */
+/** The groups an account's sign-in holds something of, also while it isn't connected. */
 export const heldGroups = (account: GoogleAccount): GoogleGroup[] =>
   (["mail", "calendar"] as const).filter((group) =>
-    account.offered.some((ability) => GROUP_OF[ability] === group),
+    [...account.offered, ...(account.held ?? [])].some((ability) => GROUP_OF[ability] === group),
   );
 
 /** Signing in again is offered: the account's owner is confirmed and this build offers a sign-in. */
@@ -157,13 +160,36 @@ export function leftOut(account: GoogleAccount, offer: GoogleOffer): string | nu
 }
 
 /**
- * How a sign-in that connected nothing ended: its sentence, and whether pressing again is the next
- * step. `cancelled` never says who said no: it may have been Google.
+ * What goes when a held group that could be asked for isn't chosen for signing in again; null when
+ * every one is, or none is chosen and so nothing can be signed in to.
+ */
+export function goesWithout(
+  account: GoogleAccount,
+  offer: GoogleOffer,
+  chosen: readonly GoogleGroup[],
+): string | null {
+  const gone = heldGroups(account).filter(
+    (group) => offer.groups.includes(group) && !chosen.includes(group),
+  );
+  if (gone.length === 0 || chosen.length === 0) return null;
+  const them = gone.length === 1 ? "it" : "them";
+  const used = account.bots.some(
+    ({ botId, send }) =>
+      allowedFor(account, botId).some((ability) => gone.includes(GROUP_OF[ability])) ||
+      (send === "ask" && gone.includes("mail")),
+  );
+  return `Signing in again without ${gone.map((group) => GROUP_NAME[group]).join(" and ")} takes ${them} off this account.${used ? ` Bots lose their access to ${them}.` : ""}`;
+}
+
+/**
+ * How a sign-in that connected nothing ended: its sentence, and its one next step: pressing again,
+ * or the list the account is in already. `cancelled` never says who said no: it may have been
+ * Google.
  */
 export function signInEnded(
   kind: Exclude<GoogleSignIn["kind"], "connected" | "already-connected">,
   ask: GoogleSignInAsk,
-): { text: string; again: boolean } {
+): { text: string; again: boolean; listed?: true } {
   switch (kind) {
     case "cancelled":
       return { text: "Sign-in was cancelled.", again: true };
@@ -172,6 +198,9 @@ export function signInEnded(
     case "browser-unavailable":
       return { text: "Couldn't open your browser. Try again.", again: true };
     case "account-mismatch":
+      // A new account's address is another row's: signing in the same way can't change that.
+      if (ask.kind === "connect")
+        return { text: "This account is already in your list.", again: false, listed: true };
       return { text: "That isn't the account you chose. Try again.", again: true };
     case "identity-unavailable":
       return { text: "Couldn't confirm this Google account. Try again.", again: true };

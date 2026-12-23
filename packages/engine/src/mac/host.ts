@@ -363,6 +363,31 @@ export function macComputer(
   };
 }
 
+/** Started fresh each time: an old process can keep an earlier denial. It never asks macOS for access. */
+async function screenState(helpers: string): Promise<string> {
+  const { stdout } = await promisify(execFile)(join(helpers, "ClawtrateConsole"), [], {
+    timeout: 2000,
+  });
+  return stdout.trim();
+}
+
+/** Which of the two Mac permissions the app has, for its own Settings. One it can't tell is left out. */
+export async function macPermissions(
+  helpers: string,
+  accessible: () => boolean,
+): Promise<{ recording?: boolean; accessibility: boolean }> {
+  const state = await screenState(helpers).catch(() => "failed");
+  return {
+    ...((state === "ready" || state === "recording") && { recording: state === "ready" }),
+    accessibility: accessible(),
+  };
+}
+
+/** Where System Settings keeps one of them. */
+export const permissionPane = (permission: "recording" | "accessibility"): string =>
+  "x-apple.systempreferences:com.apple.preference.security?" +
+  (permission === "recording" ? "Privacy_ScreenCapture" : "Privacy_Accessibility");
+
 /** The desktop's driver and preview share the app's Mac permissions. */
 export function appComputer(
   appId: string,
@@ -376,20 +401,14 @@ export function appComputer(
   const helper = macPipe(join(helpers, "ClawtrateConsole"), "input");
   const host = macComputer(
     async () => {
-      const { stdout } = await promisify(execFile)(join(helpers, "ClawtrateConsole"), [], {
-        timeout: 2000,
-      });
-      const state = stdout.trim();
+      const state = await screenState(helpers);
       if (state === "locked" || state === "display") return state;
       if (state !== "ready" && state !== "recording") return "locked";
       return accessible() ? state : "accessibility";
     },
     outsideClawtrate(helper),
     (signal) => startDriver(join(helpers, "cua-driver"), signal, { appId }),
-    (permission) => {
-      const pane = permission === "recording" ? "Privacy_ScreenCapture" : "Privacy_Accessibility";
-      return open(`x-apple.systempreferences:com.apple.preference.security?${pane}`);
-    },
+    (permission) => open(permissionPane(permission)),
     false,
     keyboardOf(held, helper),
   );

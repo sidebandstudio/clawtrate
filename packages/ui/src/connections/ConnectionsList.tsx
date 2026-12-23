@@ -1,13 +1,13 @@
 // Settings › Connections' list: one row for each Google account, its address, what it needs, and
 // the faces of the bots that hold access on it. The whole row opens the account's page.
 
-import type { Bot, GoogleAccount } from "@clawtrate/core";
+import type { Bot, GoogleAccount, GoogleOffer } from "@clawtrate/core";
 import type { ReactNode } from "react";
 import { NodesIcon } from "../icons.tsx";
 import { SettingsCard, SettingsGroup, SettingsOpenRow, SettingsPage } from "../settings/parts.tsx";
 import { CONNECT_WORDS } from "./connect-words.ts";
 import { Faces, GoogleMark } from "./parts.tsx";
-import { accountNeeds, ACCESS_WORDS, hasAccess } from "./words.ts";
+import { accountNeeds, ACCESS_WORDS, googleOff, hasAccess } from "./words.ts";
 
 /** What a connection's row opens, for the way back to put the keyboard on it again. */
 export const connectionPage = (id: string) => `connection:${id}`;
@@ -15,11 +15,13 @@ export const connectionPage = (id: string) => `connection:${id}`;
 export function ConnectionsList({
   accounts,
   bots,
+  offer,
   onOpen,
   children,
 }: {
   accounts: readonly GoogleAccount[];
   bots: readonly Bot[];
+  offer: GoogleOffer | undefined;
   onOpen: (id: string) => void;
   /** Under the accounts, with what the list says of access at its end. */
   children?: ReactNode;
@@ -34,7 +36,13 @@ export function ConnectionsList({
           {/* One row for each connection, each provider's rows its own. */}
           <SettingsCard>
             {accounts.map((account) => (
-              <GoogleRow key={account.id} account={account} bots={bots} onOpen={onOpen} />
+              <GoogleRow
+                key={account.id}
+                account={account}
+                bots={bots}
+                offer={offer}
+                onOpen={onOpen}
+              />
             ))}
           </SettingsCard>
         </SettingsGroup>
@@ -64,15 +72,20 @@ export function NoConnections({ onAdd }: { onAdd: () => void }) {
 export function GoogleRow({
   account,
   bots,
+  offer,
   onOpen,
 }: {
   account: GoogleAccount;
   bots: readonly Bot[];
+  offer: GoogleOffer | undefined;
   onOpen: (id: string) => void;
 }) {
-  const needs = accountNeeds(account);
+  const needs = accountNeeds(account, offer);
   // Only from an engine that says whether each grant still works, and only those that do.
-  const holding = account.grantsKnown ? bots.filter((bot) => hasAccess(account, bot.id)) : null;
+  const holding =
+    account.grantsKnown && !googleOff(account, offer)
+      ? bots.filter((bot) => hasAccess(account, bot.id))
+      : null;
   return (
     <ConnectionRow
       id={account.id}
@@ -80,8 +93,8 @@ export function GoogleRow({
       // Two accounts are two rows: the address is in the row's name, not only its line.
       name={
         <>
-          {ACCESS_WORDS.google}
-          <span className="visually-hidden">, {account.address}</span>
+          <span aria-hidden="true">{ACCESS_WORDS.google}</span>
+          <span className="visually-hidden">{`${ACCESS_WORDS.google}, ${account.address}`}</span>
         </>
       }
       line={

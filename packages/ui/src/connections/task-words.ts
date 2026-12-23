@@ -2,7 +2,7 @@
 // accounts it can be set up on, and what a bot is still missing there. Read from what the engine
 // recorded, and nothing here ever turns sending on or off.
 import type { Bot, GoogleAbility, GoogleAccount, GoogleGroup, GoogleOffer } from "@clawtrate/core";
-import { groupToAdd } from "./connect-words.ts";
+import { GROUP_OF, groupToAdd } from "./connect-words.ts";
 import {
   ABILITY_WORDS,
   ACCESS_WORDS,
@@ -49,11 +49,16 @@ export const TASK_WORDS = {
     `${listed(names)} ${names.length === 1 ? "is" : "are"} on for ${bot}.`,
 } as const;
 
-/** The job can be set up on the account: each access it needs is held by its sign-in, or can be added. */
+/**
+ * The job can be set up on the account: each access it needs is held by its sign-in or can be
+ * added, and is one this build offers, where the engine says which it does.
+ */
 export const fits = (account: GoogleAccount, job: Job, offer: GoogleOffer | undefined): boolean =>
-  accountState(account) === null &&
+  accountState(account, offer) === null &&
   JOBS[job].needs.every(
-    (ability) => account.offered.includes(ability) || groupToAdd(account, ability, offer) !== null,
+    (ability) =>
+      (offer === undefined || offer.groups.includes(GROUP_OF[ability])) &&
+      (account.offered.includes(ability) || groupToAdd(account, ability, offer) !== null),
   );
 
 /** The jobs some account can be used for now: only these are listed. */
@@ -73,7 +78,7 @@ export const choicesFor = (
   offer: GoogleOffer | undefined,
 ): { account: GoogleAccount; needs: string | null }[] =>
   accounts.flatMap((account) => {
-    const needs = accountNeeds(account)?.word ?? null;
+    const needs = accountNeeds(account, offer)?.word ?? null;
     return needs !== null || fits(account, job, offer) ? [{ account, needs }] : [];
   });
 
@@ -97,11 +102,8 @@ export function missingFor(
   const before = renewFor(account, bot.id);
   return JOBS[job].needs.flatMap((ability): Missing[] => {
     if (!account.offered.includes(ability)) {
-      const removed = account.scopeLoss?.some(
-        (each) => each.ability === ability && each.reason === "removed",
-      );
-      const line = removed ? ACCESS_WORDS.noLonger : ACCESS_WORDS.notHeld;
-      return [{ ability, line, renew: false, add: groupToAdd(account, ability, offer) }];
+      const add = groupToAdd(account, ability, offer);
+      return [{ ability, line: ACCESS_WORDS.notHeld, renew: false, add }];
     }
     if (allowed.includes(ability)) return [];
     const renew = before.includes(ability);

@@ -74,6 +74,20 @@ export type KeptMachineEntry = KeptMachineState & {
   check?: MachineCheck;
 };
 
+/**
+ * What brings back a computer that isn't connected, as its page has it: `retry` while its session
+ * goes on, for the app keeps trying it by itself; once that ended, `connect-again` over SSH, or a new
+ * `setup-code`. Null where Clawtrate was removed there, or may have been: only Remove is left.
+ */
+export function wayBack(
+  computer: { kind: "ssh" | "code"; ended: boolean },
+  entry: Pick<KeptMachineEntry, "removal" | "unfinished"> | undefined,
+): "retry" | "connect-again" | "setup-code" | null {
+  if (entry?.unfinished || entry?.removal?.state === "save-failed") return null;
+  if (!computer.ended) return "retry";
+  return computer.kind === "ssh" ? "connect-again" : "setup-code";
+}
+
 /** The machines on the connection the window draws. */
 export type MachineState = {
   /** The machine in use, else the first kept. */

@@ -72,8 +72,8 @@ type Over =
       };
     }
   | null;
-/** A write that went wrong: for which bot, and whether it was one of all its accounts' removals. */
-type Answer = { botId?: string | undefined; text: string; ofAll?: boolean };
+/** An account Remove all didn't take from a bot, or got no answer about, and what is said of it. */
+type NotRemoved = { botId: string; accountId: string; text: string };
 /** Where an action was asked, and so where what it answered shows: an account, or a bot there. */
 type Scope = { accountId: string; botId?: string };
 
@@ -87,10 +87,15 @@ export const connectionsListed = (
   accounts: readonly GoogleAccount[] | undefined,
 ): boolean => engine && (shownAccounts(accounts) !== null || (google?.groups.length ?? 0) > 0);
 
-/** What is open needs no account to be listed: adding an app, or a sign-in for a new account. */
+/**
+ * What is open stays while no account is listed: adding an app, or a sign-in, which says how it
+ * ended when the engine's connection goes while the browser is open. Setting up a task may have
+ * such a sign-in open, and closes itself without one.
+ */
 const forNoAccount = (over: Over) =>
   over === "add-app" ||
-  (over !== null && typeof over === "object" && "signIn" in over && over.signIn.kind === "connect");
+  over === "task" ||
+  (over !== null && typeof over === "object" && "signIn" in over);
 
 /** The accounts Settings shows: only to the owner, and only once there is one. */
 const shownAccounts = (accounts: readonly GoogleAccount[] | undefined) =>
@@ -149,7 +154,13 @@ export function useConnectionsSection({
   // said through Settings' announcer): kept by account, with the bot it was for, and drawn once,
   // on that account's page, while that bot is shown. It goes only when a new write for that
   // account is sent, or the account leaves the list; moving between pages never clears it.
-  const [answers, setAnswers] = useState<Readonly<Record<string, Answer>>>({});
+  const [answers, setAnswers] = useState<
+    Readonly<Record<string, { botId?: string | undefined; text: string }>>
+  >({});
+  // What Remove all left, for the bot's page. A dropped connection takes the accounts off the list
+  // and leaves this, so it is said once they are back. It goes once the bot holds nothing on that
+  // account, or with a new write for the two.
+  const [notRemoved, setNotRemoved] = useState<readonly NotRemoved[]>([]);
   const moreButton = useRef<HTMLButtonElement>(null);
 
   // Each account's times leaving the list: a write whose account left while it was under way
@@ -166,7 +177,20 @@ export function useConnectionsSection({
       return kept.length === Object.keys(held).length ? held : Object.fromEntries(kept);
     });
   }, [accounts]);
+  useEffect(() => {
+    if (accounts.length === 0) return;
+    const kept = notRemoved.filter((each) =>
+      heldAccounts(accounts, each.botId).some((of) => of.id === each.accountId),
+    );
+    if (kept.length < notRemoved.length) setNotRemoved(kept);
+  }, [accounts, notRemoved]);
 
+  // A question that goes by itself takes with it what opened it, at times: once it has tried to
+  // give the keyboard back, on the next frame, a keyboard left nowhere goes where Remove's does.
+  const closeGone = (accountId: string | null) => {
+    setOver(null);
+    requestAnimationFrame(() => landOnTab(accountId));
+  };
   // A dialog stays only while what it acts on is there: a Remove whose bot no longer holds
   // anything on its account goes, sending nothing.
   const removeAsked =
@@ -175,7 +199,7 @@ export function useConnectionsSection({
     removeAsked !== null &&
     accounts.some((each) => each.id === removeAsked.accountId && holds(each, removeAsked.botId));
   useEffect(() => {
-    if (removeAsked && !removeHeld) setOver(null);
+    if (removeAsked && !removeHeld) closeGone(removeAsked.accountId);
   }, [removeAsked, removeHeld]);
 
   // The same for drafts and sending: only while both are still on there.
@@ -188,7 +212,7 @@ export function useConnectionsSection({
     allowedFor(draftsAccount, draftsAsked.botId).includes("draft") &&
     sendOf(draftsAccount, draftsAsked.botId) === "ask";
   useEffect(() => {
-    if (draftsAsked && !draftsHeld) setOver(null);
+    if (draftsAsked && !draftsHeld) closeGone(draftsAsked.accountId);
   }, [draftsAsked, draftsHeld]);
 
   // The same for all of a bot's access: only the accounts the question names, and only while the
@@ -200,7 +224,7 @@ export function useConnectionsSection({
     : [];
   const allGone = allAsked !== null && allHeld.length === 0;
   useEffect(() => {
-    if (allGone) setOver(null);
+    if (allGone) closeGone(null);
   }, [allGone]);
 
   // A bot that's gone takes its page with it: the list, with the keyboard on its title if the page
@@ -262,6 +286,9 @@ export function useConnectionsSection({
     setCame(null);
     // A new write for the account is sent: what it answered before goes.
     setAnswers(({ [of.accountId]: _sent, ...rest }) => rest);
+    setNotRemoved((held) =>
+      held.filter((each) => each.accountId !== of.accountId || each.botId !== of.botId),
+    );
     const left = leaves.current.get(of.accountId) ?? 0;
     try {
       await work();
@@ -274,19 +301,17 @@ export function useConnectionsSection({
       setBusy(false);
     }
   };
-  const heldAnswer = (of: GoogleAccount | undefined, on: Bot | undefined) => {
+  const answerOn = (of: GoogleAccount | undefined, on: Bot | undefined) => {
     const held = of ? answers[of.id] : undefined;
-    return held && (held.botId === undefined || held.botId === on?.id) ? held : null;
+    return held && (held.botId === undefined || held.botId === on?.id) ? held.text : null;
   };
-  const answerOn = (of: GoogleAccount | undefined, on: Bot | undefined) =>
-    heldAnswer(of, on)?.text ?? null;
 
   const toggle = (of: GoogleAccount, who: Bot, ability: GoogleAbility, on: boolean) => {
     if (busy) return;
     const { id: connectionId } = of;
     const { id: to, name } = who;
     // Off for drafts takes sending with it: ask first, on what the owner sees now.
-    if (sendOffered && ability === "draft" && on && sendOf(of, to) === "ask") {
+    if (ability === "draft" && on && sendOf(of, to) === "ask") {
       setOver({ draftsOff: { accountId: connectionId, botId: to, reviewed } });
       return;
     }
@@ -303,6 +328,9 @@ export function useConnectionsSection({
         }),
       `${ABILITY_WORDS[ability].name} ${on ? "off" : "allowed"} for ${name}`,
       { accountId: connectionId, botId: to },
+    ).then(() =>
+      // A switch that can't come back on is disabled as it goes off, and lets the keyboard go.
+      requestAnimationFrame(() => requestAnimationFrame(() => landOnTab(connectionId))),
     );
   };
   const draftsOff = () => {
@@ -372,20 +400,17 @@ export function useConnectionsSection({
     if (busy || !allAsked) return;
     const { botId: to, reviewed: seen } = allAsked;
     const name = bots.find((each) => each.id === to)?.name ?? ACCESS_WORDS.removedBot;
-    const each = allHeld.map(({ id, address }) => ({
-      id,
-      address,
-      left: leaves.current.get(id) ?? 0,
-    }));
+    const asked = allHeld.map(({ id, address }) => ({ id, address }));
     setOver(null);
     requestAnimationFrame(() => requestAnimationFrame(() => landOnTab(null)));
     setBusy(true);
     setAnswers((held) =>
-      Object.fromEntries(Object.entries(held).filter(([id]) => !each.some((of) => of.id === id))),
+      Object.fromEntries(Object.entries(held).filter(([id]) => !asked.some((of) => of.id === id))),
     );
+    setNotRemoved((held) => held.filter((each) => each.botId !== to));
     let failed = false;
     let lost = false;
-    for (const { id, address, left } of each) {
+    for (const { id, address } of asked) {
       let text: string = BY_WORDS.notRemoved(name, address);
       if (!lost)
         try {
@@ -403,10 +428,21 @@ export function useConnectionsSection({
           text = lost ? BY_WORDS.removeLost(address) : `${text} ${said}`;
         }
       failed = true;
-      if ((leaves.current.get(id) ?? 0) === left)
-        setAnswers((held) => ({ ...held, [id]: { botId: to, text, ofAll: true } }));
+      setNotRemoved((held) => [...held, { botId: to, accountId: id, text }]);
     }
-    if (!failed) announce(BY_WORDS.removedAll(name));
+    if (!failed) {
+      // "All" only when the record now says so: another window can have given the bot something
+      // meanwhile. Otherwise, and while no record is here, what was removed is named.
+      const now = bridge.getState().connections;
+      announce(
+        now && heldAccounts(now.accounts, to).length === 0
+          ? BY_WORDS.removedAll(name)
+          : BY_WORDS.removedFrom(
+              name,
+              asked.map((each) => each.address),
+            ),
+      );
+    }
     setBusy(false);
   };
   /** The choice of Off or Ask for the bot on the account, while this app offers it. */
@@ -439,6 +475,9 @@ export function useConnectionsSection({
     setBusy(true);
     setCame(null);
     setAnswers(({ [of.id]: _sent, ...rest }) => rest);
+    setNotRemoved((held) =>
+      held.filter((each) => each.accountId !== of.id || each.botId !== who.id),
+    );
     const failed = await turnOn(bridge, { job, accountId: of.id, bot: who, missing, seen, stamp });
     setBusy(false);
     if (failed !== null) {
@@ -455,6 +494,11 @@ export function useConnectionsSection({
     return null;
   };
 
+  /** A sign-in card: what the last one or a removal came to is past. */
+  const openSignIn = (signIn: SignInFor) => {
+    setCame(null);
+    setOver({ signIn });
+  };
   /** The account a sign-in ended at: its page, saying what came of it. */
   const signedIn = (id: string, text: string | null) => {
     if (page.page === "account" && account?.id === id) setOver(null);
@@ -474,6 +518,8 @@ export function useConnectionsSection({
     if (words.tone === "ok") announce(words.text);
     // That an account is disconnected, its page says itself.
     if (kind !== "disconnected") setCame({ accountId, ...words });
+    // "…" can go with the account's sign-in, while the question held the keyboard.
+    requestAnimationFrame(() => requestAnimationFrame(() => landOnTab(accountId)));
   };
   /** Asks the engine the question to show before Disconnect: nothing changes until it is answered. */
   const askDisconnect = async () => {
@@ -496,6 +542,7 @@ export function useConnectionsSection({
   };
   const signInCard = over !== null && typeof over === "object" && "signIn" in over && offer && (
     <SignInDialog
+      key={JSON.stringify(over.signIn)}
       of={over.signIn}
       offer={offer}
       accounts={accounts}
@@ -503,6 +550,15 @@ export function useConnectionsSection({
       stamp={stamp}
       fallbackFocus={moreButton}
       onDone={signedIn}
+      onAgain={(accountId, asked) => {
+        if (page.page !== "account" || account?.id !== accountId)
+          go({ page: "account", provider: "google", id: accountId });
+        openSignIn({ kind: "reconnect", accountId, asked });
+      }}
+      onShow={() => {
+        setBy("app");
+        go({ page: "list" });
+      }}
       onClose={() => setOver(null)}
     />
   );
@@ -591,12 +647,8 @@ export function useConnectionsSection({
             onRemove={() =>
               account && bot && setOver({ remove: { accountId: account.id, botId: bot.id } })
             }
-            onSignIn={() =>
-              account && setOver({ signIn: { kind: "reconnect", accountId: account.id } })
-            }
-            onAdd={(group) =>
-              account && setOver({ signIn: { kind: "add", accountId: account.id, group } })
-            }
+            onSignIn={() => account && openSignIn({ kind: "reconnect", accountId: account.id })}
+            onAdd={(group) => account && openSignIn({ kind: "add", accountId: account.id, group })}
             onDisconnect={() => void askDisconnect()}
           />
           {over === "accounts" && account && (
@@ -613,11 +665,9 @@ export function useConnectionsSection({
               accounts={accounts}
               bot={canRemove ? bot : undefined}
               keptIn={disconnects ? (state.connection.computer ?? null) : null}
-              onAdd={connects ? () => setOver({ signIn: { kind: "connect" } }) : undefined}
+              onAdd={connects ? () => openSignIn({ kind: "connect" }) : undefined}
               onSignIn={
-                signsIn
-                  ? () => setOver({ signIn: { kind: "reconnect", accountId: account.id } })
-                  : undefined
+                signsIn ? () => openSignIn({ kind: "reconnect", accountId: account.id }) : undefined
               }
               onDisconnect={disconnects ? () => void askDisconnect() : undefined}
               onChoose={(id) => go({ page: "account", provider: "google", id })}
@@ -653,8 +703,10 @@ export function useConnectionsSection({
             bot={pageBot}
             accounts={state.connections?.accounts}
             busy={busy}
-            answerOn={(of) => heldAnswer(of, pageBot)}
+            answerOn={(of) => answerOn(of, pageBot)}
+            notRemoved={notRemoved.filter((each) => each.botId === pageBot.id)}
             sendFor={(of) => sendFor(of, pageBot)}
+            offer={offer}
             onToggle={(of, ability, on) => toggle(of, pageBot, ability, on)}
             onRemove={(of) => setOver({ remove: { accountId: of.id, botId: pageBot.id } })}
             onRemoveAll={(of) =>
@@ -728,6 +780,7 @@ export function useConnectionsSection({
               <ByBot
                 accounts={state.connections?.accounts}
                 bots={bots}
+                offer={offer}
                 onOpen={(id) => go({ page: "bot", id })}
               >
                 {starts}
@@ -736,6 +789,7 @@ export function useConnectionsSection({
               <ConnectionsList
                 accounts={accounts}
                 bots={bots}
+                offer={offer}
                 onOpen={(id) => go({ page: "account", provider: "google", id })}
               >
                 {starts}
@@ -761,7 +815,7 @@ export function useConnectionsSection({
           <AddAppDialog
             offer={offer}
             connected={accounts.length > 0}
-            onGoogle={() => setOver({ signIn: { kind: "connect" } })}
+            onGoogle={() => openSignIn({ kind: "connect" })}
             onClose={() => setOver(null)}
           />
         )}

@@ -219,9 +219,14 @@ describe("the engine's process", () => {
       const back = (await third.main.ready()).port;
       third.main.emit("close");
       await third.closed;
-      // Unless a test running beside this one took the port as the first engine let it go: then
-      // start over on another port. Five in a row is the engine's doing.
-      if (back !== port && round < 5) continue;
+      if (back !== port) {
+        // Free, the engine passed it by. Taken, a test running beside this one took it as the first
+        // engine let it go: start over on another port.
+        const probe = await listenOn(port);
+        if (probe !== undefined) await new Promise<void>((resolve) => probe.close(() => resolve()));
+        else if (round < 5) continue;
+        else throw new Error(`Port ${port} stayed taken after its engine closed, five in a row.`);
+      }
       expect(back).toBe(port);
       return;
     }

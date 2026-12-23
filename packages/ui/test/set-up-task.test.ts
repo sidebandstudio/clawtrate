@@ -84,7 +84,7 @@ describe("Set up a task: what is missing", () => {
     });
     expect(missingFor(lost, PIP, "draft", OFFER)).toMatchObject([
       { ability: "read", add: null },
-      { ability: "draft", line: ACCESS_WORDS.noLonger, add: "mail" },
+      { ability: "draft", line: ACCESS_WORDS.notHeld, add: "mail" },
     ]);
   });
 });
@@ -96,6 +96,11 @@ describe("Set up a task: what it offers", () => {
     expect(jobsFor([calendar], undefined)).toEqual(["calendar"]);
     expect(jobsFor([calendar], OFFER)).toEqual(["draft", "calendar"]);
     expect(jobsFor([], OFFER)).toEqual([]);
+    // What this build doesn't offer can't be turned on, whatever the account still holds.
+    expect(jobsFor([account("desk")], { groups: ["calendar"], disconnect: true })).toEqual([
+      "calendar",
+    ]);
+    expect(jobsFor([account("desk")], { groups: [], disconnect: true })).toEqual([]);
     for (const away of [
       { state: "needs-reconnect" },
       { state: "disconnected" },

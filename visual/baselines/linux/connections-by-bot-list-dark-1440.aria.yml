@@ -1,0 +1,47 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Connections"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Connections":
+  - heading "Connections" [level=3]
+  - button "Activity"
+  - radiogroup "Show connections":
+    - radio "By app"
+    - radio "By bot" [checked]
+  - group "Bots":
+    - heading "Bots" [level=4]
+    - button "main": main No access
+    - button "Juniper": Juniper No access
+    - button "Marlow": Marlow Turned off when its setup changed
+    - button "Otto": Otto Calendar
+    - button "Pip": Pip Gmail and Calendar
+    - button "Quartermaster of the Family Calendar and Errands": Quartermaster of the Family Calendar and Errands No access
+    - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
+  - status
+- status

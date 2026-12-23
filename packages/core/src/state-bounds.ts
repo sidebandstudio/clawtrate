@@ -1459,6 +1459,7 @@ const connection = object<ConnectionState>()({
   google: object<GoogleOffer>()({ groups: list(2, ENUM), disconnect: FLAG }),
   pageRevisions: FLAG,
   botEdits: FLAG,
+  queueSends: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canManage: FLAG,
@@ -2509,6 +2510,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         state: ENUM,
         confirmed: FLAG,
         offered: list(3, ENUM),
+        held: list(3, ENUM),
         grantsKnown: FLAG,
         bots: list(
           MAX_BOTS,

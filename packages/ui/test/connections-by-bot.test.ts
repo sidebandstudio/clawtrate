@@ -41,6 +41,14 @@ describe("Connections by bot", () => {
     expect(line(account("desk", holding()))).toEqual(none);
     expect(botLine([account("desk", holding("read"))], "otto")).toEqual(none);
     expect(botLine([], "pip")).toEqual(none);
+    // Where the engine offers nothing of Google, what the bot holds there can't be used.
+    const off = { groups: [], disconnect: true };
+    expect(botLine([account("desk", holding("read"))], "pip", off)).toEqual({
+      text: "Google is off in this version",
+      google: true,
+      amber: false,
+    });
+    expect(botLine([account("desk", holding("read"))], "otto", off)).toEqual(none);
   });
 
   it("#4249: access turned off as the bot's setup changed is said, never as access", () => {
@@ -52,12 +60,10 @@ describe("Connections by bot", () => {
     expect(line(stale, account("club", holding("calendar-read")))?.text).toBe("Calendar");
   });
 
-  it("#4249: an account that needs to sign in again says so, unless another works", () => {
-    // The engine names no ability on it, only that the bot holds something there.
-    const away = account("desk", { state: "needs-reconnect", offered: [], ...holding() });
-    expect(line(away)).toEqual({ text: "Needs to sign in again", google: true, amber: true });
+  it("#4249: an account that needs to sign in again gives no access, and another still does", () => {
+    const away = account("desk", { state: "needs-reconnect", offered: [] });
+    expect(line(away)).toEqual(none);
     expect(line(away, account("club", holding("calendar-read")))?.text).toBe("Calendar");
-    expect(botLine([away], "otto")).toEqual(none);
   });
 
   it("#4249: an account that is disconnected or not confirmed gives no access", () => {

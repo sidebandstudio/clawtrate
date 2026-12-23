@@ -103,7 +103,7 @@ test("#4244: Ask in Settings lets the bot ask for one exact email and nothing le
     };
     await expect(send()).toHaveValue("off");
     await choose("ask");
-    await expect(shown.getByText("Asks you before each email.")).toBeVisible();
+    await expect(shown.getByText("Requires your approval every time.")).toBeVisible();
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
     // The draft grant the engine keeps beside it is Ask, which lets it save none.
     await expect(drafts()).toHaveAttribute("aria-checked", "false");
@@ -128,7 +128,7 @@ test("#4244: Ask in Settings lets the bot ask for one exact email and nothing le
     shown = await accountPage(page, "Wren");
     await expect(send()).toHaveValue("ask");
     await choose("off");
-    await expect(shown.getByText("Off. This bot can't send.")).toBeVisible();
+    await expect(shown.getByText("Requires your approval every time.")).toBeVisible();
     await choose("ask");
     await leaveSettings();
     await botRow(page, "Wren").click();

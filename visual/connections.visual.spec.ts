@@ -214,6 +214,12 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(
           activity.getByText("Only you can see this. It leaves out what was read or written."),
         ).toBeVisible();
+        // The line under the title is whole: nothing above it cuts it off.
+        const cut = await activity.getByText("Only you can see this.").evaluate((line) => {
+          const body = line.closest(".b-section-body")!.getBoundingClientRect();
+          return line.getBoundingClientRect().top < body.top;
+        });
+        expect(cut).toBe(false);
         const rows = activity.getByTestId("access-today").getByRole("listitem");
         await expect(rows).toHaveCount(2);
         await expect(rows.first()).toContainText("Pip · Read Gmail");
@@ -278,7 +284,7 @@ test.describe("Connections at phone width, with a long bot name", () => {
     await expect(switches[0]!).toBeDisabled();
     await expect(switches[1]!).toBeDisabled();
     await expect(switches[2]!).toBeEnabled();
-    await expect(shown.getByText("Connected without this permission.")).toHaveCount(2);
+    await expect(shown.getByText("This account doesn't give this permission.")).toHaveCount(2);
     expect(await places()).toEqual(before);
 
     // By the keyboard, the one that can be turned on.
@@ -546,7 +552,7 @@ test("#4249: sending on Ask shows as Ask, says who approves, and today's emails 
   const shown = await account(page, "desk@example.com");
   await expect(tab(page, "Pip")).toHaveAttribute("aria-selected", "true");
   await expect(shown.getByTestId("access-send")).toHaveText("Ask");
-  await expect(shown.getByText("Asks you before each email.")).toBeVisible();
+  await expect(shown.getByText("Requires your approval every time.")).toBeVisible();
   await expect(shown.getByText("Not available yet.")).toHaveCount(0);
   await expect(
     shown.getByText("Only the person who connected this account can approve an email."),

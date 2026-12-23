@@ -166,14 +166,36 @@ const wordsIn = (state: StateView, turnId: string | undefined): Speaker[] => {
 };
 
 /**
- * Whether the running turn has only the original owner's own words (`sign_in_agent`). That goes by
- * who started and joined the turn, never by what its bot reads there, a late reply included.
+ * The words that started and joined the running turn, oldest first: never what its bot only reads
+ * there, a late reply included. None when it isn't running.
+ */
+const startedBy = (state: StateView, turnId: string) => {
+  const turn = state.turn(turnId);
+  return turn?.status === "running" ? wordsOf(state, turn).filter((each) => !each.late) : [];
+};
+
+/**
+ * Whether the running turn has only the original owner's own words (`sign_in_agent`), by who
+ * started and joined it (`startedBy`).
  */
 export function ownerOnly(state: StateView, turnId: string): boolean {
-  const turn = state.turn(turnId);
-  if (turn?.status !== "running") return false;
-  const words = wordsOf(state, turn).filter((each) => !each.late);
+  const words = startedBy(state, turnId);
   return words.length > 0 && words.every((each) => each.allowed === "owner");
+}
+
+/**
+ * The message ids of the words that started and joined the running turn (`startedBy`), newest
+ * first, when the original owner sent every one themselves from an app, by their credential or on a
+ * device they marked as theirs. Undefined otherwise: a routine's run, another bot's message or
+ * reply that starts one, and a task a bot started carry the owner as their person, but no app sent
+ * them.
+ */
+export function ownersWords(state: StateView, turnId: string): string[] | undefined {
+  const owner = state.ownerPerson();
+  const words = startedBy(state, turnId);
+  if (owner === null || words.length === 0) return undefined;
+  if (words.some((each) => each.person !== owner || !each.byClient)) return undefined;
+  return words.map((each) => each.id).reverse();
 }
 
 /** The person behind all of `said`: `SEVERAL` for two or more, null when one has none. */

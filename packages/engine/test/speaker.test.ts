@@ -7,6 +7,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { ENGINE_PROTOCOL, type EngineRecord } from "../src/index.ts";
 import {
   ownerOnly,
+  ownersWords,
   SEVERAL,
   wordsMayManage,
   type From,
@@ -662,5 +663,118 @@ describe("#3617: who the engine's own words are from", () => {
       person: null,
       allowed: "operate",
     });
+  });
+});
+
+describe("#3873: words the owner wrote themselves", () => {
+  /** The owner's own words, on a device they marked as theirs. */
+  const MARKED: From = { allowed: "manage", owner: true, device: "device-1" };
+
+  /** `bots()`, with whose words a running turn has, and the turn a message starts, begun. */
+  function written() {
+    const e = bots();
+    const words = (turnId: string) => e.record().view((state) => ownersWords(state, turnId));
+    const begun = (sent: ReturnType<typeof e.commit>, taskId?: string) => {
+      const message = sent.events.find(
+        (event) =>
+          event.kind === "message.sent" && (taskId === undefined || event.taskId === taskId),
+      )!;
+      const messageId = String(message.payload.messageId);
+      const turnId = e.record().view((state) => state.turnOfMessage(messageId))!.id;
+      e.commit("turn.begin", { turnId, canSteer: true });
+      return { taskId: String(message.taskId), turnId, messageId };
+    };
+    /** Ada, in a turn the owner started, hands work to Bo with `tool`: Bo's turn, begun. */
+    const handedOn = (tool: string, more: Frame = {}) => {
+      const ada = e.running("ada", OWNERS);
+      const startedBy = { botId: "ada", taskId: ada.taskId, turnId: ada.turnId, tool };
+      return {
+        ada,
+        bo: begun(e.commit("task.start", { botId: "bo", text: "Help", ...more, startedBy })),
+      };
+    };
+    const reply = (turnId: string) => {
+      e.commit("turn.message", { turnId, messageId: "r1", text: "Here.", whole: true });
+      return e.commit("turn.end", { turnId, status: "finished" });
+    };
+    return { ...e, words, begun, handedOn, reply };
+  }
+
+  it("#3873: a device the owner marked as theirs is let through, beside their own app, newest word first", () => {
+    const e = written();
+    const own = e.running("ada", OWNERS);
+    expect(e.words(own.turnId)).toEqual([own.messageId]);
+    const joining = { taskId: own.taskId, text: "Also this" };
+    const joined = e.commit("message.send", joining, MARKED).receipt.made[0]!;
+    expect(e.words(own.turnId)).toEqual([joined, own.messageId]);
+    const marked = e.running("bo", MARKED);
+    expect(e.words(marked.turnId)).toEqual([marked.messageId]);
+  });
+
+  it("#3873: a device nobody marked isn't, whether it starts the run or joins the owner's", () => {
+    const e = written();
+    expect(e.words(e.running("bo", PHONES).turnId)).toBeUndefined();
+    const own = e.running("ada", OWNERS);
+    e.commit("message.send", { taskId: own.taskId, text: "Also this" }, PHONES);
+    expect(e.words(own.turnId)).toBeUndefined();
+  });
+
+  it("#3873: a routine's run isn't, one the owner made and ran, or one a bot made in their turn", () => {
+    const e = written();
+    const schedule = { kind: "once", at: 86_400_000 };
+    const routine = { botId: "ada", name: "Morning", text: "Plan the day", schedule };
+    const own = e.commit("checkin.create", routine, OWNERS).receipt.made[0]!;
+    const ada = e.running("ada", OWNERS);
+    const made = e
+      .commit("checkin.schedule", {
+        botId: "ada",
+        taskId: ada.taskId,
+        text: "Check again",
+        schedule,
+        target: "new-task",
+      })
+      .events.find((event) => event.kind === "checkin.created")!;
+    for (const checkInId of [own, (made.payload.checkIn as { id: string }).id]) {
+      const run = e.begun(e.commit("checkin.run", { checkInId }, OWNERS));
+      // The owner is the person behind it, and nobody wrote it.
+      expect(e.said(run.messageId).person).toBe(localPerson(e.path));
+      expect(e.words(run.turnId)).toBeUndefined();
+    }
+  });
+
+  it.each(["message_bot", "start_task"])(
+    "#3873: what another bot sent with %s in the owner's name isn't",
+    (tool) => {
+      const e = written();
+      const { ada, bo } = e.handedOn(tool);
+      expect(e.said(bo.messageId).person).toBe(localPerson(e.path));
+      expect(e.words(bo.turnId)).toBeUndefined();
+      // The turn that asked is still the owner's own.
+      expect(e.words(ada.turnId)).toEqual([ada.messageId]);
+    },
+  );
+
+  it("#3873: another bot's reply that starts a run isn't", () => {
+    const e = written();
+    const { ada, bo } = e.handedOn("message_bot", { replyBack: true });
+    e.commit("turn.end", { turnId: ada.turnId, status: "finished" });
+    const back = e.begun(e.reply(bo.turnId), ada.taskId);
+    expect(e.said(back.messageId).person).toBe(localPerson(e.path));
+    expect(e.words(back.turnId)).toBeUndefined();
+  });
+
+  it("#3873: a late reply given beside the owner's own message leaves that message theirs", () => {
+    const e = written();
+    const { ada, bo } = e.handedOn("message_bot");
+    // The wait ends before the reply, which then comes back with no turn of its own.
+    e.commit("handoff.late", { taskId: bo.taskId });
+    e.commit("turn.end", { turnId: ada.turnId, status: "finished" });
+    const late = e
+      .reply(bo.turnId)
+      .events.find((event) => event.kind === "message.sent" && event.taskId === ada.taskId)!;
+    const next = e.begun(e.commit("message.send", { taskId: ada.taskId, text: "And?" }, OWNERS));
+    const replies = [String(late.payload.messageId)];
+    e.commit("turn.hand", { turnId: next.turnId, told: [], replies });
+    expect(e.words(next.turnId)).toEqual([next.messageId]);
   });
 });

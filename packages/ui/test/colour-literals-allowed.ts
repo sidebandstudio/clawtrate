@@ -158,11 +158,69 @@ export const ALLOWED: Record<string, Partial<Record<LiteralKind, AllowedLiterals
       },
     },
   },
+  "connections/connect.css": {
+    shadow: {
+      reason: "The line of Google's own button (logos/SOURCES.md), the same in every theme.",
+      literals: {
+        "#747775": 1,
+        "#c4c7c5": 1,
+      },
+    },
+    paint: {
+      reason:
+        "Google's own button (logos/SOURCES.md): its fill and its letters, the same in every theme, since its mark goes on white alone.",
+      literals: {
+        "#1f1f1f": 1,
+        "#5f6368": 1,
+        "#f2f2f2": 1,
+        "#ffffff": 2,
+      },
+    },
+  },
   "routines/routines.css": {
     paint: {
       reason: "A switch's knob: white in every theme, over the switch's own fill.",
       literals: {
         "#fff": 1,
+      },
+    },
+  },
+  "settings/computer-use.css": {
+    shadow: {
+      reason: "The drawn Mac's own shadows and edges: a small picture, the same in every theme.",
+      literals: {
+        "#081b2422": 1,
+        "#11182747": 1,
+        "#b0b8c3cc": 1,
+        "#f1ffff33": 1,
+        "#ffffff47": 1,
+      },
+    },
+    paint: {
+      reason: "The drawn Mac on the card: a small picture, the same in every theme.",
+      literals: {
+        "#0002": 1,
+        "#0006": 1,
+        "#0c1017": 1,
+        "#0e1723ed": 1,
+        "#122831": 1,
+        "#184766": 1,
+        "#192840": 1,
+        "#194370": 1,
+        "#203c59": 1,
+        "#229790": 1,
+        "#233746ec": 1,
+        "#2c798b": 1,
+        "#3b96a6": 1,
+        "#549fc3": 1,
+        "#656e76": 1,
+        "#78efc9": 1,
+        "#797f88": 1,
+        "#949daa": 1,
+        "#d1dce7": 1,
+        "#fff": 1,
+        "#ffffff30": 1,
+        "#ffffff63": 1,
       },
     },
   },

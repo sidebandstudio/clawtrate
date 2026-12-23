@@ -4,7 +4,7 @@
 //   on            desk@example.com connected and confirmed, every bot off; club@example.com waiting
 //                 to be confirmed; two attempts on desk today, one allowed and one refused
 //   granted       as on, with every bot allowed something on desk, Otto to read the calendar
-//   reconnect     as granted, with desk needing to sign in again
+//   reconnect     as on, with desk needing to sign in again, which took every bot's access to it
 //   disconnected  as on, with desk disconnected
 //   failing       as granted, and every change is refused
 //   stale         as on, with Otto's Read calendar allowed before Otto last changed
@@ -25,9 +25,13 @@
 //   lost          as on, with desk's drafts no longer given by the account
 //   left          as on, with desk disconnected here and its removal at Google not finished
 // Connecting and taking away an account is offered with `google=`, as this Mac's own engine offers
-// it: `google=mail,calendar`, or one of them.
-//   &ends=<kind>      how the next sign-in ends: `waiting` until it is cancelled, or any of
-//                     GoogleSignIn's kinds; by default the account it asked for is connected
+// it: `google=mail,calendar`, or one of them. `google=off` offers no sign-in, and Disconnect alone.
+// A bot works while the browser is open, so the list moves on with the account as it was; and a
+// sign-in answers before the list has what it did, as the desktop app's does.
+//   &ends=<kind>      how the next sign-in ends: `waiting` until it is cancelled, `dropped` as the
+//                     engine's connection goes and comes back, or any of GoogleSignIn's kinds; by
+//                     default the account it asked for is connected
+//   &lists=never      the list never gets what a sign-in did
 //   &gives=<ability>  what Google gives of what was asked: this ability alone
 //   &removal=<kind>   what becomes of a removal: any of GoogleRemoval's kinds; by default
 //                     `disconnected`, or `removed-here` when only this computer's sign-in goes
@@ -95,6 +99,21 @@ const CLUB: GoogleAccount = {
   offered: ["read", "draft", "calendar-read"],
   grantsKnown: true,
   bots: [],
+};
+
+/**
+ * `account` once it needs signing in again, as the engine sends it: nothing can be used, no bot has
+ * access any more, and what its sign-in had permission for is only kept.
+ */
+const away = ({ held = [], ...account }: GoogleAccount): GoogleAccount => {
+  const had = account.offered.length > 0 ? account.offered : held;
+  return {
+    ...account,
+    state: "needs-reconnect",
+    offered: [],
+    ...(had.length > 0 && { held: had }),
+    bots: [],
+  };
 };
 
 /** The account a new sign-in connects. */
@@ -174,7 +193,7 @@ export function connectionsScene(
       : scene === "granted" || scene === "failing" || scene === "unreadable"
         ? { ...DESK, bots: EVERY_BOT }
         : scene === "reconnect"
-          ? { ...DESK, state: "needs-reconnect", bots: EVERY_BOT }
+          ? away(DESK)
           : scene === "asking"
             ? {
                 ...DESK,
@@ -206,7 +225,7 @@ export function connectionsScene(
                           scopeLoss: [{ ability: "draft", reason: "removed" }],
                         }
                       : scene === "left"
-                        ? { ...DESK, state: "needs-reconnect", revokePending: true }
+                        ? { ...away(DESK), revokePending: true }
                         : DESK;
   const accounts =
     scene === "older"
@@ -234,7 +253,7 @@ export function connectionsScene(
       ...state.connection,
       engine: true,
       computer: "Devbox",
-      ...(groups.length > 0 && { google: { groups, disconnect: true } }),
+      ...((groups.length > 0 || google === "off") && { google: { groups, disconnect: true } }),
     },
     connections,
   };
@@ -286,12 +305,33 @@ const withAccount = (state: ClawtrateState, account: GoogleAccount): ClawtrateSt
   };
 };
 
+const after = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+
 async function signIn(
   ask: GoogleSignInAsk,
   get: () => ClawtrateState,
   set: (state: ClawtrateState) => void,
 ): Promise<GoogleSignIn> {
   const ends = answers.get("ends");
+  const moveOn = (state: ClawtrateState): ClawtrateState =>
+    state.connections
+      ? {
+          ...state,
+          connections: { ...state.connections, reviewed: state.connections.reviewed + 1 },
+        }
+      : state;
+  set(moveOn(get()));
+  /** The answer goes first, and the list with the account as it left it comes after. */
+  const answered = (
+    kind: "connected" | "already-connected",
+    account: GoogleAccount,
+    changed = true,
+  ): GoogleSignIn => {
+    if (changed && answers.get("lists") !== "never")
+      void after(60).then(() => set(withAccount(get(), account)));
+    const now = get().connections?.reviewed ?? 0;
+    return { kind, connectionId: account.id, reviewed: changed ? now + 1 : now };
+  };
   if (ends === "waiting") {
     await new Promise<void>((end) => {
       endSignIn = end;
@@ -299,7 +339,26 @@ async function signIn(
     endSignIn = null;
     return { kind: "cancelled" };
   }
-  if (ends === "already-connected") return { kind: ends, connectionId: DESK.id };
+  if (ends === "dropped") {
+    const { connections, ...rest } = get();
+    set({ ...rest, connection: { ...rest.connection, status: "reconnecting" } });
+    await after(60);
+    void after(60).then(() =>
+      set({
+        ...get(),
+        connection: { ...get().connection, status: "connected" },
+        ...(connections && { connections }),
+      }),
+    );
+    return { kind: "failed" };
+  }
+  if (ends === "already-connected") {
+    const desk = get().connections?.accounts.find((each) => each.id === DESK.id) ?? DESK;
+    // Google lists the app again for an account disconnected here: the engine says that first.
+    return desk.state === "disconnected"
+      ? answered(ends, { ...away(desk), revokePending: true })
+      : answered(ends, desk, false);
+  }
   if (ends) return { kind: ends } as GoogleSignIn;
   const was =
     ask.kind === "connect"
@@ -309,19 +368,15 @@ async function signIn(
   const wanted = (ask.kind === "add" ? [ask.group] : ask.groups).flatMap((group) => GIVEN[group]);
   const gives = answers.get("gives");
   const given = wanted.filter((ability) => gives === null || ability === gives);
-  const { revokePending: _pending, scopeLoss: _loss, ...rest } = was;
-  set(
-    withAccount(get(), {
-      ...rest,
-      state: "connected",
-      confirmed: true,
-      offered: DESK.offered.filter(
-        (ability) =>
-          given.includes(ability) || (ask.kind === "add" && was.offered.includes(ability)),
-      ),
-    }),
-  );
-  return { kind: "connected", connectionId: was.id };
+  const { revokePending: _pending, scopeLoss: _loss, held: _held, ...rest } = was;
+  return answered("connected", {
+    ...rest,
+    state: "connected",
+    confirmed: true,
+    offered: DESK.offered.filter(
+      (ability) => given.includes(ability) || (ask.kind === "add" && was.offered.includes(ability)),
+    ),
+  });
 }
 
 function removalAsk(connectionId: string, action: GoogleRemovalAction): GoogleRemovalQuestion {
@@ -350,13 +405,13 @@ function removalAnswer(
   if (!account) return { kind: "failed" };
   const kind = (answers.get("removal") ??
     (question.action === "forget" ? "removed-here" : "disconnected")) as GoogleRemoval["kind"];
-  const { revokePending: _pending, scopeLoss: _loss, ...rest } = account;
+  const { revokePending: _pending, scopeLoss: _loss, held: _held, ...rest } = account;
+  // As for a sign-in, the answer goes before the list has it.
+  const later = (left: GoogleAccount) => void after(60).then(() => set(withAccount(get(), left)));
   if (kind === "disconnected" || kind === "removed-here")
-    set(withAccount(get(), { ...rest, state: "disconnected", offered: [], bots: [] }));
+    later({ ...rest, state: "disconnected", offered: [], bots: [] });
   else if (kind === "google-unconfirmed" || kind === "credential-kept")
-    set(
-      withAccount(get(), { ...account, state: "needs-reconnect", bots: [], revokePending: true }),
-    );
+    later({ ...away(account), revokePending: true });
   return { kind };
 }
 

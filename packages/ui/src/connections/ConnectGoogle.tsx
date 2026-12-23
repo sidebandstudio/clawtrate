@@ -31,7 +31,9 @@ import {
   againLine,
   alreadyConnected,
   CONNECT_WORDS,
+  canSignIn,
   connectedLine,
+  goesWithout,
   GROUP_NAME,
   groupLine,
   heldGroups,
@@ -51,7 +53,8 @@ const LISTED_MS = 5000;
 /** What a sign-in card is for: a new account, one account again, or one permission added to it. */
 export type SignInFor =
   | { kind: "connect" }
-  | { kind: "reconnect"; accountId: string }
+  /** `asked`: what a new connection asked for, when it turned out to be this listed account. */
+  | { kind: "reconnect"; accountId: string; asked?: readonly GoogleGroup[] }
   | { kind: "add"; accountId: string; group: GoogleGroup };
 
 const MARKS: Record<GoogleGroup, ReactNode> = { mail: <GmailMark />, calendar: <CalendarMark /> };
@@ -89,6 +92,8 @@ export function AddAppDialog({
 function GoogleButton({ ready, onPress }: { ready: boolean; onPress: () => void }) {
   return (
     <button
+      // Back from the browser's wait, whose Cancel held the keyboard and went.
+      ref={focusNow}
       type="button"
       className="button cx-google"
       aria-disabled={!ready || undefined}
@@ -108,12 +113,11 @@ type Step =
   | {
       step: "waiting";
       ask: GoogleSignInAsk;
-      /** The list, and the account it is for, as the press found them. */
-      since: number;
+      /** The account it is for, as the press found it. */
       was: GoogleAccount | undefined;
       /** Cancel was pressed: how it ended is still the sign-in's own answer. */
       ending: boolean;
-      made?: { kind: "connected" | "already-connected"; connectionId: string };
+      made?: Extract<GoogleSignIn, { connectionId: string }>;
     }
   | {
       step: "ended";
@@ -129,6 +133,8 @@ export function SignInDialog({
   stamp,
   fallbackFocus,
   onDone,
+  onAgain,
+  onShow,
   onClose,
 }: {
   of: SignInFor;
@@ -139,6 +145,10 @@ export function SignInDialog({
   fallbackFocus: RefObject<HTMLElement | null>;
   /** The account that came of it, listed, and what to say of it. */
   onDone: (accountId: string, said: string | null) => void;
+  /** It is an account listed already that needs signing in again, and what was asked for. */
+  onAgain: (accountId: string, asked: readonly GoogleGroup[]) => void;
+  /** Shows the list, for an account that is in it already. */
+  onShow: () => void;
   onClose: () => void;
 }) {
   const bridge = useBridge();
@@ -151,7 +161,9 @@ export function SignInDialog({
     offer.groups.length === 1
       ? offer.groups
       : of.kind === "reconnect" && account
-        ? heldGroups(account).filter((group) => offer.groups.includes(group))
+        ? offer.groups.filter(
+            (group) => heldGroups(account).includes(group) || of.asked?.includes(group),
+          )
         : [],
   );
 
@@ -174,7 +186,7 @@ export function SignInDialog({
   const begin = async (ask: GoogleSignInAsk) => {
     if (under.current) return;
     under.current = stamp;
-    const pressed = { step: "waiting" as const, ask, since: reviewed, was: account };
+    const pressed = { step: "waiting" as const, ask, was: account };
     setStep({ ...pressed, ending: false });
     const result = await bridge
       .invoke({ type: "googleSignIn", stamp, ask })
@@ -194,25 +206,33 @@ export function SignInDialog({
     end(under.current);
   };
 
-  // The account that came of it, once the list has it as the engine now does.
+  // The account that came of it, once the list here has reached the one that has it so. The answer
+  // comes before that list does, and a list grows with everything the engine records: one that only
+  // moved on since the press may still have the account as it was.
   const made = step.step === "waiting" ? step.made : undefined;
   const landed = made && accounts.find((each) => each.id === made.connectionId);
-  const fresh =
-    step.step === "waiting" && (made?.kind === "already-connected" || reviewed > step.since);
+  const settled = useRef(false);
   const settle = (late: boolean) => {
-    if (step.step !== "waiting" || !made) return;
-    if (!landed) {
+    if (step.step !== "waiting" || !made || settled.current) return;
+    if (!landed || reviewed < made.reviewed) {
       if (late) setStep({ step: "ended", ask: step.ask, kind: "unknown" });
       return;
     }
-    if (!fresh && !late) return;
-    onDone(landed.id, saidOf(landed, made.kind, step.ask, step.was));
+    settled.current = true;
+    if (
+      made.kind === "already-connected" &&
+      (landed.state !== "connected" || landed.revokePending) &&
+      canSignIn(landed, offer)
+    )
+      onAgain(landed.id, step.ask.kind === "add" ? [step.ask.group] : step.ask.groups);
+    else onDone(landed.id, saidOf(landed, made.kind, step.ask, step.was));
   };
   const settleNow = useRef(settle);
   useEffect(() => {
     settleNow.current = settle;
   });
-  useEffect(() => settleNow.current(false), [made, landed, fresh]);
+  // After the commit that brought the list: what it opens is drawn at once.
+  useEffect(() => queueMicrotask(() => settleNow.current(false)), [made, landed, reviewed]);
   useEffect(() => {
     if (!made) return;
     const timer = setTimeout(() => settleNow.current(true), LISTED_MS);
@@ -224,7 +244,12 @@ export function SignInDialog({
     of.kind === "connect" || !account
       ? { title: CONNECT_WORDS.connectGoogle, line: CONNECT_WORDS.startsOff }
       : of.kind === "reconnect"
-        ? { title: CONNECT_WORDS.signInTo(account.address), line: accessAfter(account) }
+        ? {
+            title: CONNECT_WORDS.signInTo(account.address),
+            line: of.asked
+              ? `${CONNECT_WORDS.listedAgain} ${accessAfter(account)}`
+              : accessAfter(account),
+          }
         : {
             title: `Add ${addingName(account, of.group)} to ${account.address}?`,
             line: againLine(account),
@@ -238,7 +263,9 @@ export function SignInDialog({
       : of.kind === "reconnect"
         ? { kind: "reconnect", connectionId: of.accountId, groups }
         : { kind: "add", connectionId: of.accountId, group: of.group };
-  const lost = of.kind === "reconnect" && account ? leftOut(account, offer) : null;
+  const again = of.kind === "reconnect" && account !== undefined;
+  const lost = again ? leftOut(account, offer) : null;
+  const goes = again ? goesWithout(account, offer, groups) : null;
 
   let body: ReactNode;
   if (step.step === "waiting")
@@ -274,8 +301,8 @@ export function SignInDialog({
           <button
             type="button"
             className="button"
-            data-variant={ended.again ? "quiet" : undefined}
-            ref={ended.again ? undefined : focusNow}
+            data-variant={ended.again || ended.listed ? "quiet" : undefined}
+            ref={ended.again || ended.listed ? undefined : focusNow}
             onClick={onClose}
           >
             {CONNECT_WORDS.close}
@@ -289,6 +316,17 @@ export function SignInDialog({
               onClick={() => void begin(step.ask)}
             >
               {CONNECT_WORDS.tryAgain}
+            </button>
+          )}
+          {ended.listed && (
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              ref={focusNow}
+              onClick={onShow}
+            >
+              {CONNECT_WORDS.showAccounts}
             </button>
           )}
         </div>
@@ -318,6 +356,7 @@ export function SignInDialog({
           </div>
         )}
         {lost && <p className="cx-card-line">{lost}</p>}
+        <div role="status">{goes && <p className="cx-card-line">{goes}</p>}</div>
         <p className="cx-card-line">{CONNECT_WORDS.privacy}</p>
         <div className="b-actions cx-foot">
           <button type="button" className="button" data-variant="quiet" onClick={onClose}>
