@@ -104,8 +104,9 @@ export function backgroundEngineAnswer(
 ): { value: Promise<unknown> } | undefined {
   if (!command.type.startsWith("backgroundEngine")) return undefined;
   // A screen's own look tells nothing more here.
-  if (command.type === "backgroundEngineCheck" || command.type === "backgroundEngineCancel")
-    return { value: Promise.resolve(undefined) };
+  if (command.type === "backgroundEngineCheck") return { value: Promise.resolve(undefined) };
+  // Its button is there only while a wait is, so there was one to end.
+  if (command.type === "backgroundEngineCancel") return { value: Promise.resolve(true) };
   const kind = ANSWERS.find((each) => each === answer) ?? "done";
   // Busy and refused say why, in the host's own words for another press under way, and for a
   // button not for what is so now.

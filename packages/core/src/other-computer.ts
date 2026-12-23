@@ -113,8 +113,11 @@ export const BACKGROUND_ENGINE_SAYS = {
 
 /** A pasted setup link, read before anything connects. */
 export type OtherComputerRead =
-  /** Where it leads; `here` when that is this computer's own address. */
-  | { kind: "read"; host: string; here: boolean }
+  /**
+   * Where it leads; `here` when that is this computer's own address, `there` when it is the address
+   * of the computer that made it on that computer itself.
+   */
+  | { kind: "read"; host: string; here: boolean; there?: true }
   /** A link only a newer Clawtrate reads. */
   | { kind: "newer" }
   | { kind: "invalid" };
@@ -133,6 +136,11 @@ export type OtherComputerAnswer =
   | { kind: "cancelled" }
   /** Nothing answered at its address. */
   | { kind: "unreachable"; name: string }
+  /**
+   * A link a computer made for itself, and no engine the app reaches showed its key, or not at its
+   * address: the code went nowhere.
+   */
+  | { kind: "not-reached" }
   /** It didn't connect for another reason: the link's computer, and the reason when there is one. */
   | { kind: "failed"; name: string; reason?: string }
   /**

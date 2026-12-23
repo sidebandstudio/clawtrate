@@ -1,8 +1,8 @@
 // This device's wait for a yes (#4124) wherever an add is shown, dark, at 1440 and at phone width:
 // the setup code's sheet, light too, an add over SSH, and this Mac's own card on the first-run page,
-// in Settings › Computers and in place of a chat; Cancel in each; and how a wait ended. Connect
-// again's cards are in `several-computers.visual.spec.ts`. The host is the fixture's (`?other=`,
-// `?background=`); every name, address and command here is made up.
+// in Settings › Computers and in place of a chat; Cancel and Enter link in each; and how a wait
+// ended. Connect again's cards are in `several-computers.visual.spec.ts`. The host is the fixture's
+// (`?other=`, `?background=`); every name, address and command here is made up.
 import { test, type Page } from "@playwright/test";
 import type {
   BridgeCommand,
@@ -26,6 +26,9 @@ import {
 const LINK = "clawtrate://pair?host=studio.example.net&code=PICTURESONLYABCDEFGH";
 const ON = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
 const FIRST = "scene=first-bot&access=admin&accounts=none";
+/** What `pair --here` prints there, and what the page says of it. */
+const HERE_LINK = `clawtrate://pair?host=127.0.0.1%3A4790&code=PICTURESONLYABCDEFGH&key=${"k".repeat(43)}`;
+const PRINTS = "It prints a link. Press Enter link and paste it here.";
 const COMMAND = "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine";
 const WAITING = "Waiting for your yes on another device.";
 const ENDS = [
@@ -58,9 +61,14 @@ const connection = (page: Page, change: Partial<ClawtrateState["connection"]>) =
     }));
   }, change);
 
-/** Presses Cancel, shown while the clock is held: in its first half second it takes none. */
-async function cancel(page: Page, within: ReturnType<Page["getByTestId"]>, type: string) {
-  const button = within.getByRole("button", { name: "Cancel" });
+/** Presses Cancel, or `name`, shown while the clock is held: in its first half second it takes none. */
+async function cancel(
+  page: Page,
+  within: ReturnType<Page["getByTestId"]>,
+  type: string,
+  name = "Cancel",
+) {
+  const button = within.getByRole("button", { name });
   await passes(page, 499);
   await button.click();
   expect(await sent(page, type)).toBe(0);
@@ -79,6 +87,13 @@ async function computers(page: Page) {
   return settings;
 }
 
+/** Another app opens `link`, as Terminal does. */
+const openLink = (page: Page, link: string) =>
+  page.evaluate(
+    (url) => (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.openLink(url),
+    link,
+  );
+
 /** Settings › Computers' setup code sheet. */
 async function codeSheet(page: Page, other: string, theme?: Theme) {
   await openFixture(page, `${ON}&other=${other}`, theme);
@@ -96,6 +111,24 @@ async function codeSheet(page: Page, other: string, theme?: Theme) {
     await field.press("Enter");
   };
   return { sheet, field, connect, open };
+}
+
+/** Presses Enter link in `card`: its wait ends and the sheet opens with the empty field ready. */
+async function enterLink(page: Page, card: ReturnType<Page["getByTestId"]>, type: string) {
+  await expect(card.getByText(PRINTS)).toBeVisible();
+  await cancel(page, card, type, "Enter link");
+  const sheet = page.getByTestId("other-computer");
+  const field = sheet.getByRole("textbox", { name: "Setup code" });
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("");
+  await expect(
+    sheet.getByText("Paste the setup code or link from the computer your bots run on."),
+  ).toBeVisible();
+  await field.fill(HERE_LINK);
+  await expect(sheet.getByTestId("other-leads")).toHaveText(
+    "It leads to the computer that made it.",
+  );
+  return sheet;
 }
 
 /** An add of studio over SSH, as the host says it, over the first run's page. */
@@ -171,6 +204,109 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(field).toBeFocused();
       await expect(field).toHaveValue("");
       await expect(sheet.getByRole("alert")).toHaveCount(0);
+    });
+
+    test("#4124: Enter link in the setup code's sheet ends its wait and brings the empty field back for the link", async ({
+      page,
+    }) => {
+      const { sheet, connect } = await codeSheet(page, "waiting");
+      await holdClock(page);
+      await connect();
+      await enterLink(page, sheet, "otherComputerCancel");
+      await picture(page, `join-wait-link-dark-${size.name}.png`);
+    });
+
+    test("#4124: the command's link, opened while the setup code's sheet waits, ends the wait and is in the field", async ({
+      page,
+    }) => {
+      const { sheet, field, connect } = await codeSheet(page, "waiting");
+      await connect();
+      await expect(sheet.getByText(PRINTS)).toBeVisible();
+      // A link for another computer's address isn't for this wait: it is there once that is over.
+      await openLink(page, LINK);
+      await expect(sheet.getByText(PRINTS)).toBeVisible();
+      expect(await sent(page, "otherComputerCancel")).toBe(0);
+      await openLink(page, HERE_LINK);
+      await expect(field).toHaveValue(HERE_LINK);
+      await expect(field).toBeFocused();
+      await expect(sheet.getByTestId("other-leads")).toHaveText(
+        "It leads to the computer that made it.",
+      );
+      expect(await sent(page, "otherComputerCancel")).toBe(1);
+    });
+
+    test("#4124: the command's link, opened while an add over SSH waits, ends the wait and opens the sheet with it", async ({
+      page,
+    }) => {
+      await firstRun(page, "other=waiting");
+      await page.getByRole("button", { name: "Use studio" }).click();
+      await adding(page, {}, true);
+      await expect(page.getByTestId("machine-run").getByText(PRINTS)).toBeVisible();
+      await openLink(page, HERE_LINK);
+      const sheet = page.getByTestId("other-computer");
+      await expect(sheet.getByRole("textbox", { name: "Setup code" })).toHaveValue(HERE_LINK);
+      expect(await sent(page, "otherComputerCancel")).toBe(1);
+    });
+
+    test("#4124: a link whose computer can't be reached says so, and that its code wasn't sent", async ({
+      page,
+    }) => {
+      const { sheet, field } = await codeSheet(page, "not-reached");
+      await field.fill(HERE_LINK);
+      await field.press("Enter");
+      await expect(sheet.getByRole("alert")).toHaveText(
+        "Clawtrate can't reach the computer that made this link.The code in it wasn't sent. Connect to that computer over SSH first. While it waits for your yes, press Enter link and paste the link.",
+      );
+      await picture(page, `join-wait-link-not-reached-dark-${size.name}.png`);
+    });
+
+    test("#4124: Enter link in an add over SSH ends its wait and opens the sheet for the link", async ({
+      page,
+    }) => {
+      await firstRun(page, "other=waiting");
+      await page.getByRole("button", { name: "Use studio" }).click();
+      await holdClock(page);
+      await adding(page, {}, true);
+      await enterLink(page, page.getByTestId("machine-run"), "otherComputerCancel");
+    });
+
+    test("#4124: Enter link pressed as a wait ended opens no sheet, and the screen says how it ended", async ({
+      page,
+    }) => {
+      await firstRun(page, "other=waiting");
+      // The host's answer when there was no wait any more: it said how that one ended before.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        const { invoke } = clawtrateFixture;
+        clawtrateFixture.invoke = (command) => {
+          if (command.type !== "otherComputerCancel") return invoke(command);
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            connection: {
+              ...state.connection,
+              machine: {
+                kept: null,
+                run: {
+                  name: "studio",
+                  step: "connect",
+                  status: "stopped",
+                  results: { connect: { state: "join-declined" } },
+                },
+              },
+            },
+          }));
+          return invoke(command).then(() => false);
+        };
+      });
+      await page.getByRole("button", { name: "Use studio" }).click();
+      await holdClock(page);
+      await adding(page, {}, true);
+      const shown = page.getByTestId("machine-run");
+      await cancel(page, shown, "otherComputerCancel", "Enter link");
+      await expect(shown.getByText("The request to connect was turned down.")).toBeVisible();
+      await expect(shown.getByRole("button", { name: "Try again" })).toBeVisible();
+      await expect(shown.getByRole("button", { name: "Enter link" })).toHaveCount(0);
+      await expect(page.getByTestId("other-computer")).toHaveCount(0);
     });
 
     test("#4124: the setup code's sheet says what to add for a computer at an address its owner gave it", async ({
@@ -259,7 +395,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       expect(line!.x).toBe(title!.x);
       expect(line!.y).toBeGreaterThanOrEqual(title!.y + title!.height);
-      await expect(card.getByRole("button")).toHaveCount(2);
+      await expect(card.getByRole("button")).toHaveText(["", "Cancel", "Enter link"]);
       await picture(page, `join-wait-first-run-dark-${size.name}.png`);
       // The wait again, from a moment the test knows.
       const was = await page.evaluate(
@@ -277,10 +413,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
 
     test("#4124: this Mac's card waits for a yes in Settings › Computers", async ({ page }) => {
-      await openFixture(page, `${ON}&background=waiting-beside`);
+      await openFixture(page, `${ON}&background=waiting-beside&other=not-reached`);
+      await holdClock(page);
       const card = (await computers(page)).getByTestId("background-engine");
       await expect(card.getByText(WAITING).first()).toBeVisible();
       await picture(page, `join-wait-computers-dark-${size.name}.png`);
+      await enterLink(page, card, "backgroundEngineCancel");
     });
 
     test("#4124: the window waits for a yes in place of a chat", async ({ page }) => {
@@ -338,11 +476,7 @@ test.describe("a wait for a yes", () => {
     await sheet.getByRole("button", { name: "Close" }).click();
     await page.evaluate(() => (window as unknown as { end: () => void }).end());
     // One opened for a link from another app is about that link: it doesn't say it, nor use it up.
-    await page.evaluate(
-      (link) =>
-        (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.openLink(link),
-      LINK,
-    );
+    await openLink(page, LINK);
     await expect(sheet.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
     await expect(sheet.getByRole("alert")).toHaveCount(0);
     await sheet.getByRole("button", { name: "Close" }).click();

@@ -139,7 +139,10 @@ export async function answerControl(
     signal: AbortSignal,
     byAdministrator: boolean,
   ): Promise<ControlAnswer> => {
-    let payload = asked;
+    const { link, ...plain } = asked;
+    const keyless = link === true ? owner.noKey() : undefined;
+    if (keyless !== undefined) return { ok: false, reason: keyless };
+    let payload = plain;
     if (asked.host === undefined && !lanAsked) {
       // The address the engine's own tunnel serves it at, which reaches it from anywhere; else the
       // local network while it listens there. A code no device could reach is never made.
@@ -172,7 +175,7 @@ export async function answerControl(
     };
   };
   const byAdministrator = kind === "administrator-code" && terminals !== undefined;
-  const codeKeys = byAdministrator ? ["host", "lan", "challenge"] : ["host", "lan"];
+  const codeKeys = ["host", "lan", "link", ...(byAdministrator ? ["challenge"] : [])];
   if ((kind === "code" || byAdministrator) && keys.every((key) => codeKeys.includes(key))) {
     if (asked.lan !== undefined && !lanAsked) return { ok: false, reason: "malformed" };
     if (!byAdministrator) return makeCode(signal, false);

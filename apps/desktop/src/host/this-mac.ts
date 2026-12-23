@@ -27,6 +27,7 @@ import {
   RETRY_FIRST_MS,
   RETRY_MAX_MS,
   type EngineClient,
+  type EngineLink,
 } from "@clawtrate/engine-client";
 import {
   askControlWithin,
@@ -498,8 +499,17 @@ export type ThisMac = {
    * It joins nothing, restarts nothing and asks for no code. Screens that ask meanwhile share it.
    */
   check(): Promise<void>;
-  /** Ends a join's wait for a yes there, if there is one: nothing is joined. */
-  cancel(): void;
+  /**
+   * Ends a join's wait for a yes there, if there is one: nothing is joined. Answers whether there
+   * was one, once that join is over.
+   */
+  cancel(): Promise<boolean>;
+  /**
+   * Joins it with `link`, which it made for this Mac itself and whose key it has shown, for the app
+   * open on it. `waits`: told of a wait for a yes, beside the card. `isPast`: whether its code has
+   * run out.
+   */
+  enter(link: EngineLink, waits: Waits, isPast: () => boolean): Promise<OtherComputerAnswer>;
   /** The app quits: a wait for a yes ends, and settles once it is over there. */
   quit(): Promise<void>;
 };
@@ -748,6 +758,13 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
           ...(was.elsewhere && { elsewhere: true }),
         });
 
+  /** A link given to join with, who else is told of its wait, and why it joined nothing. */
+  type Given = {
+    link: EngineLink;
+    waits: Waits;
+    isPast: () => boolean;
+    refused?: OtherComputerAnswer;
+  };
   /**
    * Joins the engine a look found open, once ever; what stands in the way is on `status`. `before`:
    * this device's session there for an address the engine has since left, which the new one takes
@@ -756,9 +773,13 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   const join = async (
     found: Extract<Look, { state: "open" }>,
     before: KeptComputer | null,
-    /** The person pressed Connect; `agreed`: on the button that turns sharing on. */
-    pressed?: { agreed: boolean },
+    /**
+     * The person pressed Connect; `agreed`: on the button that turns sharing on. `given`: with a
+     * link it made, whose code is used in place of one asked for; `refused`, why that joined nothing.
+     */
+    pressed?: { agreed: boolean; given?: Given },
   ): Promise<void> => {
+    const given = pressed?.given;
     const id = found.engineId;
     // Asked again, since the sealed list may have waited on the person: a code turns sharing on.
     const still = await lookAt(home, platform, lookMs);
@@ -767,9 +788,9 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     // Turned off since the press looked: what was pressed was for sharing that is on.
     if (!still.sharing && pressed?.agreed !== true)
       return void (pressed ? (status.engine = still) : (status.offer = "sharing-off"));
-    const answer = await ask(home, platform, lookMs, { request: "code", host: null }).catch(
-      () => null,
-    );
+    const answer: ControlAnswer | null = given
+      ? { ok: true, code: given.link.code, port: still.port, engineId: id }
+      : await ask(home, platform, lookMs, { request: "code", host: null }).catch(() => null);
     if (answer === null) return void (status.engine = { state: "no-answer" });
     const { code, port } = answer;
     if (!answer.ok || typeof code !== "string") {
@@ -787,23 +808,27 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     const giveBack = () => noteBack(id, was);
     const host = `127.0.0.1:${found.port}`;
     const outcome = await pairByCode({
-      open: (url) => open(url, { engineId: id }),
+      open: (url) => open(url, { engineId: id }, given?.link.key),
       deviceName,
       joinWaitMs: pairMs,
       url: engineUrl(host),
       code,
       name: deviceName,
-      expired: () => false,
+      expired: () => given?.isPast() ?? false,
       // This Mac's own background engine, by the id its control socket gave.
       here: true,
       quit: quit.signal,
-      waits,
+      waits: (wait) => {
+        waits(wait);
+        given?.waits(wait);
+      },
       way: "here",
       leaves: (left) => (endings = Promise.all([endings, left])),
       revokeWaitMs: REVOKE_WAIT_MS,
     });
     if ("refused" in outcome) {
       const { refused } = outcome;
+      if (given) given.refused = refused;
       // Cancelled by the person who pressed Connect: their reason stays as it was.
       if (refused.kind === "cancelled" && pressed && !closed) return void giveBack();
       const mismatch = outcome.error?.code === "PROTOCOL_MISMATCH";
@@ -864,8 +889,14 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
 
   /** Looks, and the person's presses, one at a time. */
   let looks: Promise<unknown> = Promise.resolve();
+  /** The one under way. */
+  let underWay: Promise<unknown> = looks;
   const inLook = <T>(work: () => Promise<T>): Promise<T> => {
-    const done = looks.then(work);
+    const done = looks.then(() => {
+      const now = work();
+      underWay = now.catch(() => {});
+      return now;
+    });
     looks = done.catch(() => {});
     return done;
   };
@@ -1281,6 +1312,30 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       }),
   };
 
+  const enter: ThisMac["enter"] = async (link, told, isPast) => {
+    const given: Given = { link, waits: told, isPast };
+    const answer = await pressed(async () => {
+      await refreshed();
+      const { engine: now, offer } = status;
+      if (now.state !== "open" || !link.host.endsWith(`:${now.port}`)) return "failed";
+      // Joined already: the code isn't needed.
+      if (status.joined && offer === null) return "done";
+      if (!(await options.secure().catch(() => false))) return "failed";
+      await inLook(async () => join(now, held ?? (await listedHere()), { agreed: true, given }));
+      if (!status.joined || !forgetWithout()) return "failed";
+      await kick?.();
+      return "done";
+    });
+    if (answer.kind === "done") return { kind: "connected" };
+    return (
+      given.refused ?? {
+        kind: "failed",
+        name: "This Mac",
+        ...("message" in answer && { reason: answer.message }),
+      }
+    );
+  };
+
   const empty = holdsNothing(options.own);
   let expire: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<void>(
@@ -1314,7 +1369,15 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       },
       press,
       check,
-      cancel: () => cancelWait?.(),
+      async cancel() {
+        if (cancelWait === null) return false;
+        // What waits, and not the looks asked for since.
+        const waits = underWay;
+        cancelWait();
+        await waits;
+        return true;
+      },
+      enter,
       quit: quitting,
     };
   };

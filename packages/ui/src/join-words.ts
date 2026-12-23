@@ -10,6 +10,9 @@ export const JOIN_WORDS = {
     "--host",
     " and that address to the command.",
   ],
+  /** Under them, what the command gives and where it goes. */
+  prints: "It prints a link. Press Enter link and paste it here.",
+  enter: "Enter link",
   cancel: "Cancel",
   ended: {
     declined: "The request to connect was turned down.",

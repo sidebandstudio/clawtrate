@@ -1,7 +1,8 @@
 // Bots on another computer in the fixture (`?other=`): the host is the desktop app on its engine and
 // answers the sheet and the cards. `other` names what Connect ends in: `connected` (the default),
-// `expired`, `used` or `unreachable`; `waiting`, a wait for a yes until Cancel, or how one ended:
-// `not-let-in-declined`, `-expired` or `-closed`. Every address and code here is made up for pictures.
+// `expired`, `used`, `unreachable` or `not-reached`; `waiting`, a wait for a yes until Cancel, or how
+// one ended: `not-let-in-declined`, `-expired` or `-closed`. Every address and code here is made up for
+// pictures.
 
 import type {
   BridgeCommand,
@@ -50,9 +51,10 @@ export function otherComputerAnswer(
 ): { value: unknown } | undefined {
   switch (command.type) {
     case "otherComputerRead": {
-      const host = /^clawtrate:\/\/pair\?host=([^&]+)&code=[A-Z2-7]{20}$/.exec(command.text)?.[1];
+      const [, host, key] =
+        /^clawtrate:\/\/pair\?host=([^&]+)&code=[A-Z2-7]{20}(&key=.+)?$/.exec(command.text) ?? [];
       const read: OtherComputerRead = host
-        ? { kind: "read", host: decodeURIComponent(host), here: false }
+        ? { kind: "read", host: decodeURIComponent(host), here: false, ...(key && { there: true }) }
         : { kind: command.text.startsWith("clawtrate://enroll?") ? "newer" : "invalid" };
       return { value: read };
     }
@@ -76,7 +78,7 @@ export function otherComputerAnswer(
       );
       const answer: OtherComputerAnswer = ended
         ? { kind: "not-let-in", ended }
-        : other === "expired" || other === "used"
+        : other === "expired" || other === "used" || other === "not-reached"
           ? { kind: other }
           : other === "unreachable"
             ? { kind: "unreachable", name: OTHER_NAME }
@@ -84,10 +86,12 @@ export function otherComputerAnswer(
       if (answer.kind === "connected") set(onOtherComputer(state(), true));
       return { value: answer };
     }
-    case "otherComputerCancel":
+    case "otherComputerCancel": {
+      const waits = state().connection.machine?.setup?.join !== undefined;
       cancel?.();
       cancel = null;
-      return { value: undefined };
+      return { value: waits };
+    }
     case "otherComputerUse":
       set(onOtherComputer(state(), command.computer === "other"));
       return { value: undefined };

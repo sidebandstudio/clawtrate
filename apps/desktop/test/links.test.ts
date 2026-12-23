@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import type { ChatLinkDelivery } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
 import { givesSwitch, LinkInbox, linkArgument, receiveLink } from "../src/main/links.ts";
+import { givenSetupLink } from "../src/main/other-computer-commands.ts";
 import { ServicePages } from "../src/main/service-pages.ts";
 import type { DesktopHostApi } from "../src/preload/index.ts";
 import { createDesktopBridge } from "../src/renderer/bridge-desktop.ts";
@@ -182,6 +183,21 @@ describe("links from the operating system", () => {
     // A spelling a URL parser would read as another address is no setup link.
     inbox.receive("clawtrate://pair?host=0x7f.1:4410&code=ABCDEFGHIJKLMNOPQRST");
     expect(inbox.take()).toEqual({ id: 3, status: "invalid" });
+  });
+
+  it("#4124: a link a computer made for itself keeps its key when it is opened, as when it is pasted, and one for an address stays as it is", () => {
+    const inbox = new LinkInbox(() => {});
+    const key = "k".repeat(43);
+    const code = "ABCDEFGHIJKLMNOPQRST";
+    for (const [host, kept] of [
+      ["127.0.0.1%3A4790", `&key=${key}`],
+      ["studio.example.net", ""],
+    ]) {
+      const link = `clawtrate://pair?host=${host}&code=${code}`;
+      inbox.receive(`${link}&key=${key}`);
+      expect(inbox.take()).toMatchObject({ status: "pair", link: `${link}${kept}` });
+      expect(givenSetupLink(`${link}&key=${key}`)).toBe(`${link}${kept}`);
+    }
   });
 
   it("#4364: hands over the start alone of a link for a newer Clawtrate, for the setup code's sheet to say so", () => {

@@ -419,7 +419,7 @@ async function cancelsWait(page: Page, card: Locator, answer: (answer: unknown) 
   await expect(card.getByTestId("join-wait")).toContainText(
     "No other device? Run this in Terminal on studio:",
   );
-  await expect(card.getByRole("button")).toHaveText(["", "Cancel"]);
+  await expect(card.getByRole("button")).toHaveText(["", "Cancel", "Enter link"]);
   // It takes no press in its first half second, meant for the button it took the place of.
   const types = async () => (await calls(page)).map(({ type }) => type);
   await passes(page, 499);
@@ -1070,7 +1070,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(away.getByTestId("join-wait")).toContainText(
           "No other device? Run this in Terminal on box:",
         );
-        await expect(away.getByRole("button")).toHaveText(["", "Cancel"]);
+        await expect(away.getByRole("button")).toHaveText(["", "Cancel", "Enter link"]);
         await picture(page, name("away-waiting"));
         await waitingForYes(page, false);
 
@@ -1220,6 +1220,85 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("code-ended-waiting"));
         await cancelsWait(page, away, answer);
       });
+
+      test("#4124: Enter link on a computer's page opens its sheet once the wait is over, and the link goes to that computer", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, ["mini"]);
+        const answer = await answerCodes(page);
+        await endStudioAway(page);
+        await row(settings, "studio").locator(".mh-open").click();
+        const away = settings.getByTestId("machine-away");
+        await codeWaits(page, away);
+        // The host answers once the wait is over.
+        await page.evaluate(() => {
+          const host = window as unknown as Fixture & { waitOver(ended: boolean): void };
+          const { invoke } = host.clawtrateFixture;
+          host.clawtrateFixture.invoke = (command) =>
+            command.type === "otherComputerCancel"
+              ? invoke(command).then(() => new Promise((resolve) => (host.waitOver = resolve)))
+              : invoke(command);
+        });
+        await passes(page, 500);
+        await away.getByRole("button", { name: "Enter link" }).click();
+        await expect
+          .poll(async () => (await calls(page)).map(({ type }) => type))
+          .toEqual(["otherComputerConnect", "otherComputerCancel"]);
+        const sheet = page.getByTestId("other-computer");
+        await expect(sheet).toHaveCount(0);
+        await waitingForYes(page, false);
+        await answer({ kind: "cancelled" });
+        await page.evaluate(() =>
+          (window as unknown as { waitOver(ended: boolean): void }).waitOver(true),
+        );
+        const field = sheet.getByRole("textbox", { name: "Setup code" });
+        await expect(field).toBeFocused();
+        await expect(field).toHaveValue("");
+        await field.fill("made-up-link");
+        await sheet.getByRole("button", { name: "Connect", exact: true }).click();
+        await expect.poll(async () => (await calls(page)).length).toBe(3);
+        expect((await calls(page))[2]).toMatchObject({
+          type: "otherComputerConnect",
+          text: "made-up-link",
+          homeId: "home-studio",
+        });
+      });
+
+      for (const [how, says] of [
+        ["let in", "Connected"],
+        ["not answered", "No one answered in time."],
+      ] as const)
+        test(`#4124: Enter link pressed on a computer's page as it was ${how} opens no sheet, and the page says so`, async ({
+          page,
+        }) => {
+          const settings = await open(page, theme, ["mini"]);
+          const answer = await answerCodes(page);
+          await endStudioAway(page);
+          await row(settings, "studio").locator(".mh-open").click();
+          const away = settings.getByTestId("machine-away");
+          await codeWaits(page, away);
+          await page.evaluate(() => {
+            const { clawtrateFixture } = window as unknown as Fixture;
+            const { invoke } = clawtrateFixture;
+            clawtrateFixture.invoke = (command) =>
+              command.type === "otherComputerCancel"
+                ? invoke(command).then(() => false)
+                : invoke(command);
+          });
+          await passes(page, 500);
+          await away.getByRole("button", { name: "Enter link" }).click();
+          await expect
+            .poll(async () => (await calls(page)).map(({ type }) => type))
+            .toEqual(["otherComputerConnect", "otherComputerCancel"]);
+          await waitingForYes(page, false);
+          if (how === "let in") {
+            await answer({ kind: "connected" });
+            await studioBack(page, "connected");
+          } else await answer({ kind: "not-let-in", ended: "expired" });
+          await expect(away.getByText(says, { exact: true })).toBeVisible();
+          await expect(away.getByRole("button", { name: "Enter link" })).toHaveCount(0);
+          await expect(page.getByTestId("other-computer")).toHaveCount(0);
+        });
 
       test("#4269: a computer where another Clawtrate answers now says so on its page", async ({
         page,
