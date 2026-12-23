@@ -101,6 +101,7 @@
     "readMemory",
     "readTurnContext",
     "readUsageHistory",
+    "readUsageLimits",
     "readWorkCounts",
     "stopAskingAgent"
   ],

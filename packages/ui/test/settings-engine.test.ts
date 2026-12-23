@@ -296,7 +296,7 @@ describe("Settings on the engine", () => {
     expect(html).toContain(
       'aria-valuenow="58" aria-label="Codex, 5 hours: 58% left, resets in 2h ',
     );
-    expect(plans[1]).toMatch(/^\|Claude Code\|Claude hasn't shared this plan's limits yet\.\|/);
+    expect(plans[1]).toMatch(/^\|Claude Code\|Claude Code hasn't given its limits yet\.\|/);
   });
 
   it("Providers: an agent that couldn't be checked says so, with Check again and nothing else to do", () => {

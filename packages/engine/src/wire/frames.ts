@@ -2101,7 +2101,12 @@ export interface LimitWindow {
   /** An ISO 8601 time. */
   resetsAt?: string;
   windowMinutes?: number;
-  /** Engine time in milliseconds of this window's last change. Absent on older records. */
+  /** What the program calls it, for a window of one model. */
+  name?: string;
+  /**
+   * Engine time in milliseconds of this window's last change, or of the program's last answer that
+   * had it when the engine asked. Absent on older records.
+   */
   recordedAt?: number;
   /** Only when a value was reported. Older apps read the same percentage from usedPercent. */
   reading?: { value: number; unit: "percent"; denominator?: number };
@@ -2111,6 +2116,13 @@ export interface LimitWindow {
 export interface SubscriptionLimits {
   windows: LimitWindow[];
   plan?: string;
+  /**
+   * The program gives no plan limits for this sign-in: an API key, or one that may not read the
+   * limits its plan has.
+   */
+  none?: true;
+  /** There were windows, and every one has reset since: `seenAt` is of a reading too old to go by. */
+  ended?: true;
   seenAt: number;
 }
 

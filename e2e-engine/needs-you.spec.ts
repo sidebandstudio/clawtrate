@@ -516,7 +516,7 @@ test("#3783: Usage shows a limit, then plainly, with no number, when it is stale
   await expect(chatgpt).not.toContainText("Read ");
   // Missing: never reported, and said so.
   await expect(claude).toHaveAttribute("data-state", "missing");
-  await expect(claude).toContainText("hasn't shared this plan's limits yet.");
+  await expect(claude).toContainText("hasn't given its limits yet.");
   await expect(claude).not.toContainText("%");
   await picture(page, "plan-fresh");
 
