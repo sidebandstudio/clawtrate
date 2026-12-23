@@ -338,6 +338,8 @@ export function LinkingDialog({
   // A place has one bot for each person: linking it again takes over from the one there.
   const replaces = confirm ? ownLinkAt(state, confirm) : undefined;
   const from = replaces && botNamed(bots, replaces.botId);
+  // One that ended stands there no more: only its bot is offered again.
+  const stands = replaces?.trouble === null || replaces?.trouble === "permission-missing";
   const moving =
     replaces !== undefined && replaces.trouble === null && replaces.botId !== chosen?.id;
   const time = confirm?.chosenAt != null ? timeOf(confirm.chosenAt) : null;
@@ -404,7 +406,7 @@ export function LinkingDialog({
             data-variant="primary"
             data-link=""
             disabled={busy || making || !chosen || !confirm}
-            onClick={() => chosen && onConfirm(chosen.id, replaces?.id ?? null)}
+            onClick={() => chosen && onConfirm(chosen.id, stands ? replaces!.id : null)}
           >
             {making ? SERVICE_WORDS.linking : action}
           </button>
@@ -439,7 +441,8 @@ export const ownLinkAt = (state: ServiceLinksState, at: ServiceLinkPlace) =>
       each.workspaceId === at.workspaceId &&
       each.placeId === at.placeId &&
       each.by === null &&
-      each.trouble !== "cleanup",
+      each.trouble !== "cleanup" &&
+      each.trouble !== "unrevoked",
   );
 
 const botNamed = (bots: readonly Bot[], id: string) =>

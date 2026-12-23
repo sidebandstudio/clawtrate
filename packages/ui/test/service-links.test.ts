@@ -1,6 +1,7 @@
 // Slack and Discord in Settings › Connections: which links show, and the words a link is named by.
 import type { ServiceLink, ServiceLinksState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { ownLinkAt } from "../src/connections/ServiceDialogs.tsx";
 import { groupNeeds, serviceGroups } from "../src/connections/ServiceLinks.tsx";
 import {
   askUseMeans,
@@ -131,6 +132,16 @@ describe("#4187: Slack and Discord in Connections", () => {
       "Clawtrate is missing a permission in Slack, so Otto can't answer there.",
       "This place is gone in Slack, so Otto no longer answers there.",
     ]);
+    expect(SERVICE_WORDS.trouble.moved("slack", "Otto")).toBe(
+      "You linked this place from another computer, so Otto no longer answers there.",
+    );
+    expect(SERVICE_WORDS.trouble.ended("discord", "Otto")).toBe(
+      "This link ended, so Otto no longer answers there. Link it again to go on.",
+    );
+    expect(SERVICE_WORDS.trouble.unrevoked("slack")).toBe(
+      "Unlinked, but Slack didn't confirm that Clawtrate's sign-in there ended. Remove Clawtrate in Slack to be sure.",
+    );
+    expect(SERVICE_WORDS.repair.ended("discord")).toBe("Add to Discord");
     expect(repaired.map((each) => SERVICE_WORDS.repair[each]("slack"))).toEqual([
       "Add to Slack",
       "Sign in again",
@@ -145,6 +156,22 @@ describe("#4187: Slack and Discord in Connections", () => {
     expect(groupNeeds(state({}), [link({}), link({ trouble: "place-gone" })])).toBe("place-gone");
     expect(groupNeeds(state({}), [link({ by: "Rae", trouble: "app-removed" })])).toBeNull();
     expect(groupNeeds(state({}), [link({ trouble: "cleanup" })])).toBeNull();
+    expect(groupNeeds(state({}), [link({ trouble: "unrevoked" })])).toBe("unrevoked");
+  });
+
+  const at = { ...link({}), placeId: "D0HARBOUR" };
+  it("#4187: a place with no bot left keeps its row while the engine keeps it, and an unlinked one is never taken over from", () => {
+    for (const trouble of ["cleanup", "unrevoked", "moved", "ended"] as const) {
+      const kept = state({ links: [link({ trouble })] });
+      expect(serviceGroups(kept)).toHaveLength(1);
+      expect(ownLinkAt(kept, at) !== undefined, trouble).toBe(
+        trouble === "moved" || trouble === "ended",
+      );
+    }
+    // Another person's link says no place, which is never the same place.
+    const { placeId: _, ...theirs } = link({ by: "Rae" });
+    expect(ownLinkAt(state({ links: [theirs] }), at)).toBeUndefined();
+    expect(ownLinkAt(state({ links: [{ ...theirs, by: null }] }), at)).toBeUndefined();
   });
 
   it("#4187: the question before a switch goes on holds what it means, and Slack's own line only for Slack", () => {

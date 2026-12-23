@@ -1,5 +1,6 @@
 // Slack and Discord in Settings › Connections (#4187): a row on the list for each workspace or
-// server where a bot is linked, and one for each service offered with none; a page for each, with
+// server while the engine keeps a link there, also one that ended or is still being removed, and
+// Add an app for a service with none; a page for each, with
 // its links, Change bot and Unlink, and what a linked bot can do there; and linking, one step at a
 // time, as the engine says it stands. Nothing shows unless the engine offers the service.
 
@@ -82,8 +83,32 @@ type Over =
   | "more"
   | null;
 
-/** A service offered, for Add an app: whether a place is linked there, and its page. */
-export type ServiceApp = { service: ChatServiceName; linked: boolean; open: () => void };
+/**
+ * A service offered, for Add an app: whether it has a row on the list, what it waits for or how
+ * linking it ended, and its page.
+ */
+export type ServiceApp = {
+  service: ChatServiceName;
+  linked: boolean;
+  note: string | null;
+  open: () => void;
+};
+/** A workspace or server on the list: the bots that answer there, and its page. */
+export type ServicePlace = {
+  key: string;
+  service: ChatServiceName;
+  workspace: string;
+  bots: readonly Bot[];
+  open: () => void;
+};
+
+/** A service's name for a row. Two workspaces are two rows, so it says which it is too. */
+export const PlaceName = ({ service, workspace }: Pick<ServicePlace, "service" | "workspace">) => (
+  <>
+    <span aria-hidden="true">{SERVICE_NAMES[service]}</span>
+    <span className="visually-hidden">{`${SERVICE_NAMES[service]}, ${workspace}`}</span>
+  </>
+);
 
 /** A link's switch on its page, or the button in its place while Slack is asked. */
 const switchAt = (which: "use" | "read", linkId: string) => {
@@ -134,8 +159,11 @@ export function useServiceLinks({
   /** Connections is the page of Settings that shows. */
   shown: boolean;
 }): {
-  /** On the list, a row for each place linked and each service with none. */
+  /** On the list, a row for each of `places`. */
   rows: ReactNode;
+  places: readonly ServicePlace[];
+  /** Under the list, what a press on a card was refused with. */
+  refused: ReactNode;
   /** Over the list, the step of linking that asks something, or how it ended. */
   card: ReactNode;
   apps: readonly ServiceApp[];
@@ -281,7 +309,8 @@ export function useServiceLinks({
     if (turnOnAt) return () => landOnTitle(turnOnAt);
   }, [turnOnAt]);
 
-  if (!links || offered.length === 0) return { rows: null, card: null, apps: [], page: null };
+  if (!links || offered.length === 0)
+    return { rows: null, places: [], refused: null, card: null, apps: [], page: null };
 
   const go = (next: ServicePage | null) => {
     const from = page && !next ? `[data-page="${CSS.escape(connectionPage(rowKey(page)))}"]` : null;
@@ -382,8 +411,6 @@ export function useServiceLinks({
   /** What a service waits for, or how linking it ended, for each place that shows the service. */
   const standing = (service: ChatServiceName): string | null => {
     if (linking?.service !== service) return null;
-    // On the list there is no other place for what a press on a card was refused with.
-    if (answer && !shownService && !dialog) return answer;
     if (step !== null && step !== closed) {
       if (linking.step === "browser") return SERVICE_WORDS.waitBrowser(service);
       if (linking.step === "command") return SERVICE_WORDS.waitCommand;
@@ -391,15 +418,20 @@ export function useServiceLinks({
     return ending && endedNote(linking, service);
   };
 
+  const places = groups.map((group): ServicePlace => ({
+    key: rowKey(group),
+    service: group.service,
+    workspace: workspaceTitle(group.links[0]!),
+    // Only the bots that still answer there.
+    bots: bots.filter((bot) =>
+      group.links.some((each) => each.botId === bot.id && each.trouble === null),
+    ),
+    open: () => go({ service: group.service, workspaceId: group.workspaceId }),
+  }));
   const rows = (
     <>
-      {groups.map((group) => {
-        const key = rowKey(group);
-        // Only the bots that still answer there.
-        const answering = bots.filter((bot) =>
-          group.links.some((each) => each.botId === bot.id && each.trouble === null),
-        );
-        const workspace = workspaceTitle(group.links[0]!);
+      {groups.map((group, at) => {
+        const { bots: answering, key, open, workspace } = places[at]!;
         const needs = groupNeeds(links, group.links);
         const stands = standing(group.service);
         return (
@@ -407,13 +439,7 @@ export function useServiceLinks({
             key={key}
             id={key}
             mark={<ServiceMark service={group.service} size={20} />}
-            // Two workspaces are two rows, so each row's name says which it is.
-            name={
-              <>
-                <span aria-hidden="true">{SERVICE_NAMES[group.service]}</span>
-                <span className="visually-hidden">{`${SERVICE_NAMES[group.service]}, ${workspace}`}</span>
-              </>
-            }
+            name={<PlaceName service={group.service} workspace={workspace} />}
             line={
               <>
                 {workspace}
@@ -428,29 +454,11 @@ export function useServiceLinks({
                 {stands && <span className="cx-second">{stands}</span>}
               </>
             }
-            bots={answering.length > 0 ? answering : null}
-            onOpen={() => go({ service: group.service, workspaceId: group.workspaceId })}
+            bots={answering}
+            onOpen={open}
           />
         );
       })}
-      {offered
-        .filter((service) => !groups.some((group) => group.service === service))
-        .map((service) => (
-          <ConnectionRow
-            key={service}
-            id={service}
-            mark={<ServiceMark service={service} size={20} />}
-            name={SERVICE_NAMES[service]}
-            line={
-              <>
-                {SERVICE_WORDS.offer[service]}
-                {standing(service) && <span className="cx-second">{standing(service)}</span>}
-              </>
-            }
-            bots={null}
-            onOpen={() => go({ service, workspaceId: null })}
-          />
-        ))}
     </>
   );
   const apps = offered.map((service) => {
@@ -458,11 +466,19 @@ export function useServiceLinks({
     return {
       service,
       linked: linked !== undefined,
+      note: standing(service),
       open: () => go({ service, workspaceId: linked?.workspaceId ?? null }),
     };
   });
 
-  if (!shownService) return { rows, card: dialog, apps, page: null };
+  // A card over the page says itself what it was refused with.
+  const answerLine = answer && !dialog && (
+    <p className="cx-line cx-answer" role="alert">
+      {answer}
+    </p>
+  );
+
+  if (!shownService) return { rows, places, refused: answerLine, card: dialog, apps, page: null };
 
   const { service } = shownService;
   // A page opened before anything was linked shows the first link made there.
@@ -536,16 +552,11 @@ export function useServiceLinks({
     </span>
   );
 
-  // A card over the page says itself what it was refused with.
-  const answerLine = answer && !dialog && (
-    <p className="cx-line cx-answer" role="alert">
-      {answer}
-    </p>
-  );
-
   if (!group)
     return {
       rows,
+      places,
+      refused: null,
       card: null,
       apps,
       page: {
@@ -582,7 +593,11 @@ export function useServiceLinks({
     const { id: linkId, botId, placeId } = link;
     const bot = botName(botId);
     if (busy) return;
-    if (on) return setOver({ turnOn: which, link: linkId, botId, placeId });
+    if (on) {
+      // Only their own links have a switch, and each of those names its place.
+      if (placeId !== undefined) setOver({ turnOn: which, link: linkId, botId, placeId });
+      return;
+    }
     void run(
       () => set(which, linkId, on),
       which === "use"
@@ -648,7 +663,17 @@ export function useServiceLinks({
             : SERVICE_WORDS.othersGoesTo(bot, link.by);
     const own = link.by === null && trouble !== "cleanup";
     const mine = own && trouble === null;
-    const repair = own && trouble !== null && trouble !== "place-gone" ? trouble : null;
+    const repair =
+      own &&
+      (trouble === "app-removed" ||
+        trouble === "sign-in-ended" ||
+        trouble === "permission-missing" ||
+        trouble === "ended")
+        ? trouble
+        : null;
+    // Over already: it is only listed still, so taking it off asks nothing.
+    const past = trouble === "moved" || trouble === "ended" || trouble === "unrevoked";
+    const away = past ? SERVICE_WORDS.takeOff : SERVICE_WORDS.unlink;
     const row = (
       <SettingsRow
         icon={face ? <Avatar bot={face} className="cx-link-face" /> : undefined}
@@ -694,11 +719,11 @@ export function useServiceLinks({
               className="button"
               data-size="sm"
               data-unlink={link.id}
-              aria-label={`${SERVICE_WORDS.unlink}, ${placeTitle(link)}`}
+              aria-label={`${away}, ${placeTitle(link)}`}
               disabled={busy}
-              onClick={() => setOver({ unlink: link.id })}
+              onClick={() => (past ? end(link, true) : setOver({ unlink: link.id }))}
             >
-              {SERVICE_WORDS.unlink}
+              {away}
             </button>
           </span>
         )}
@@ -794,17 +819,22 @@ export function useServiceLinks({
       movedWords(moving, botName(fromId), botName(to)),
     ).then(answered);
   };
-  const end = (link: ServiceLink) => {
+  /** Unlinks it, or takes one that is over already (`past`) off the list. */
+  const end = (link: ServiceLink, past = false) => {
     const { id: linkId } = link;
     const last = group.links.length === 1;
     const elsewhere = groups.some((each) => each.service === service && each !== group);
     void run(
       () => bridge.invoke({ type: "unlinkService", linkId, reviewed, stamp }),
-      SERVICE_WORDS.unlinkDone(botName(link.botId), placeWords(link, true)),
+      past
+        ? SERVICE_WORDS.takenOff
+        : SERVICE_WORDS.unlinkDone(botName(link.botId), placeWords(link, true)),
     ).then((done) => {
       answered();
+      // The button pressed went with its row.
+      if (past) landOnTitle();
       if (!done || !last) return;
-      if (!elsewhere) setUnlinked(service);
+      if (!elsewhere && !past) setUnlinked(service);
       // Only from the page it was asked on: to the offer to link again, or, with another
       // workspace linked, to the list.
       if (pageNow.current === page) go(elsewhere ? null : { service, workspaceId: null });
@@ -813,6 +843,8 @@ export function useServiceLinks({
 
   return {
     rows,
+    places,
+    refused: null,
     card: null,
     apps,
     page: {

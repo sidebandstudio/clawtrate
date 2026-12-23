@@ -119,6 +119,9 @@ export const SERVICE_WORDS = {
   changeBot: "Change bot",
   change: "Change",
   unlink: "Unlink",
+  /** In its place where the link is over already, so nothing is left to unlink. */
+  takeOff: "Take off the list",
+  takenOff: "Taken off the list",
   cancel: "Cancel",
   done: "Done",
   link: "Link",
@@ -138,12 +141,19 @@ export const SERVICE_WORDS = {
       `Clawtrate is missing a permission in ${SERVICE_NAMES[service]}, so ${bot} can't answer there.`,
     "place-gone": (service: ChatServiceName, bot: string) =>
       `This place is gone in ${SERVICE_NAMES[service]}, so ${bot} no longer answers there.`,
+    moved: (_service: ChatServiceName, bot: string) =>
+      `You linked this place from another computer, so ${bot} no longer answers there.`,
+    ended: (_service: ChatServiceName, bot: string) =>
+      `This link ended, so ${bot} no longer answers there. Link it again to go on.`,
+    unrevoked: (service: ChatServiceName) =>
+      `Unlinked, but ${SERVICE_NAMES[service]} didn't confirm that Clawtrate's sign-in there ended. Remove Clawtrate in ${SERVICE_NAMES[service]} to be sure.`,
   },
-  /** The button that repairs it, beside Unlink. A place that's gone can only be unlinked. */
+  /** The button that repairs it, beside Unlink or `takeOff`. Any other can only be taken away. */
   repair: {
     "app-removed": (service: ChatServiceName) => `Add to ${SERVICE_NAMES[service]}`,
     "sign-in-ended": () => "Sign in again",
     "permission-missing": (service: ChatServiceName) => `Allow in ${SERVICE_NAMES[service]}`,
+    ended: (service: ChatServiceName) => `Add to ${SERVICE_NAMES[service]}`,
   },
   /** The same on the list, in a few words. */
   needs: {
@@ -151,6 +161,9 @@ export const SERVICE_WORDS = {
     "sign-in-ended": "Needs to sign in again",
     "permission-missing": "Needs a permission",
     "place-gone": "A place is gone",
+    moved: "Linked from another computer",
+    ended: "Link ended",
+    unrevoked: "Remove it in Slack",
     unreachable: "Can't be reached",
   },
   unreachable: (service: ChatServiceName) => `${SERVICE_NAMES[service]} can't reach your bots`,
@@ -226,7 +239,9 @@ export const askUseMeans = (service: ChatServiceName): string[] => [
 ];
 
 /** Where a page's links are: the workspace or server by name, or the person's own Discord messages. */
-export function workspaceTitle(link: ServiceLinkPlace): string {
+export function workspaceTitle(
+  link: Pick<ServiceLinkPlace, "service" | "workspace" | "direct">,
+): string {
   if (link.workspace !== null) return link.workspace;
   return link.service === "discord" && link.direct
     ? SERVICE_WORDS.directDiscord

@@ -129,7 +129,12 @@ export function AddAppDialog({
               icon={<ServiceMark service={app.service} size={20} />}
               tile
               title={SERVICE_NAMES[app.service]}
-              line={SERVICE_WORDS.offer[app.service]}
+              line={
+                <>
+                  {SERVICE_WORDS.offer[app.service]}
+                  {app.note && <span className="cx-second">{app.note}</span>}
+                </>
+              }
               value={app.linked ? CONNECT_WORDS.manage : CONNECT_WORDS.connect}
               onOpen={() => onService(app)}
             />

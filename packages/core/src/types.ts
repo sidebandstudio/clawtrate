@@ -2350,8 +2350,10 @@ export interface ServiceLinkPlace {
 }
 
 /** One bot linked to one place at a service, by one person. */
-export interface ServiceLink extends ServiceLinkPlace {
+export interface ServiceLink extends Omit<ServiceLinkPlace, "placeId"> {
   id: string;
+  /** Only on this person's own links: of a private conversation it is the person's own id. */
+  placeId?: string;
   botId: string;
   /** Who linked it: null for the person this device is, else the name of another Owner. */
   by: string | null;
@@ -2370,10 +2372,21 @@ export interface ServiceLink extends ServiceLinkPlace {
   read: "off" | "asking" | "on" | null;
   /**
    * Why the bot no longer answers there. `app-removed`, `sign-in-ended`, `permission-missing` and
-   * `place-gone` are the channel service's own answers. `cleanup`: unlinked, and the service hasn't
-   * confirmed that the app is gone yet.
+   * `place-gone` are the channel service's own answers. `moved`: its person linked the place from
+   * another engine. `ended`: the service has the link no more and said no reason. `cleanup`:
+   * unlinked, and the service hasn't confirmed that the app is gone yet. `unrevoked`: unlinked, and
+   * Slack never confirmed the end of the app's sign-in: only removing the app there ends it.
    */
-  trouble: "app-removed" | "sign-in-ended" | "permission-missing" | "place-gone" | "cleanup" | null;
+  trouble:
+    | "app-removed"
+    | "sign-in-ended"
+    | "permission-missing"
+    | "place-gone"
+    | "moved"
+    | "ended"
+    | "cleanup"
+    | "unrevoked"
+    | null;
 }
 
 /** A public channel the app was added to, as Slack names it. */

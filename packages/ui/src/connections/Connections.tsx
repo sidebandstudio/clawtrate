@@ -172,6 +172,9 @@ export function useConnectionsSection({
   const offersServices = services.apps.length > 0;
   /** Add app has something to add: a Google account, or a service to link. */
   const adds = connects || offersServices;
+  /** Where the bot answers in Slack or Discord. */
+  const placesOf = (id: string) =>
+    services.places.filter((place) => place.bots.some((each) => each.id === id));
   // A refusal, the answer of an account's last write when it went wrong (a write that worked is
   // said through Settings' announcer): kept by account, with the bot it was for, and drawn once,
   // on that account's page, while that bot is shown. It goes only when a new write for that
@@ -489,10 +492,12 @@ export function useConnectionsSection({
     }
     if (!failed) {
       // "All" only when the record now says so: another window can have given the bot something
-      // meanwhile. Otherwise, and while no record is here, what was removed is named.
-      const now = bridge.getState().connections;
+      // meanwhile, or it still answers in Slack or Discord. Otherwise, and while no record is
+      // here, what was removed is named.
+      const { connections: now, serviceLinks } = bridge.getState();
+      const answers = serviceLinks?.links.some((each) => each.botId === to && !each.trouble);
       announce(
-        now && heldAccounts(now.accounts, to).length === 0
+        now && heldAccounts(now.accounts, to).length === 0 && !answers
           ? BY_WORDS.removedAll(name)
           : BY_WORDS.removedFrom(
               name,
@@ -587,10 +592,12 @@ export function useConnectionsSection({
     setCame({ accountId: id, text, tone: "ok" });
     announce(text);
   };
-  /** A service's page, from Add an app. */
-  const openService = (app: ServiceApp) => {
+  /** A service's page, from Add an app or a bot's page: back from there is the list. */
+  const openService = ({ open }: Pick<ServiceApp, "open">) => {
+    setPage({ page: "list" });
     setOver(null);
-    app.open();
+    setCame(null);
+    open();
     // After the card gave the keyboard back to what opened it.
     requestAnimationFrame(() => document.querySelector<HTMLElement>("#b-section-title")?.focus());
   };
@@ -792,6 +799,8 @@ export function useConnectionsSection({
             notRemoved={notRemoved.filter((each) => each.botId === pageBot.id)}
             sendFor={(of) => sendFor(of, pageBot)}
             offer={offer}
+            places={placesOf(pageBot.id)}
+            onPlace={openService}
             onToggle={(of, ability, on) => toggle(of, pageBot, ability, on)}
             onRemove={(of) => setOver({ remove: { accountId: of.id, botId: pageBot.id } })}
             onRemoveAll={(of) =>
@@ -820,10 +829,10 @@ export function useConnectionsSection({
       foot: null,
     };
 
-  // Only once the engine has said there are none, and where one can be connected.
-  const none = connects && !offersServices && state.connections?.accounts.length === 0;
-  // With services alone there is no account's access to show: neither by bot nor in Activity.
-  const onlyServices = offersServices && accounts.length === 0;
+  // Only once the engine has said there are none, and where one can be connected. An engine that
+  // offers a service has said it, also where it has nothing of Google.
+  const listedAccounts = state.connections?.accounts ?? (offersServices ? NO_ACCOUNTS : undefined);
+  const none = adds && listedAccounts?.length === 0 && services.places.length === 0;
   const starts = bots.length > 0 && jobsFor(accounts, offer).length > 0 && (
     <GetStarted onOpen={() => setOver("task")} />
   );
@@ -832,7 +841,8 @@ export function useConnectionsSection({
     back,
     actions: (
       <>
-        {!onlyServices && (
+        {/* Activity is the accounts': with services alone it has nothing to read. */}
+        {!(offersServices && accounts.length === 0) && (
           <button
             type="button"
             className="button cx-activity-button"
@@ -864,12 +874,13 @@ export function useConnectionsSection({
           <NoConnections onAdd={() => setOver("add-app")} />
         ) : (
           <div className="cx-by">
-            {!onlyServices && <ByChoice by={by} onChoose={setBy} />}
-            {!onlyServices && by === "bot" ? (
+            <ByChoice by={by} onChoose={setBy} />
+            {by === "bot" ? (
               <ByBot
-                accounts={state.connections?.accounts}
+                accounts={listedAccounts}
                 bots={bots}
                 offer={offer}
+                answersIn={(id) => [...new Set(placesOf(id).map(({ service }) => service))]}
                 onOpen={(id) => go({ page: "bot", id })}
               >
                 {starts}
@@ -913,6 +924,7 @@ export function useConnectionsSection({
           />
         )}
         {signInCard}
+        {services.refused}
         {over === null && services.card}
       </>
     ),

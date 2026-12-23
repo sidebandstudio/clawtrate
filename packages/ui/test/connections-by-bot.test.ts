@@ -76,6 +76,22 @@ describe("Connections by bot", () => {
     expect(line(account("desk", { grantsKnown: false, ...holding("read") }))).toBeNull();
   });
 
+  it("#4187: names the services a bot answers in after what it can use on the accounts", () => {
+    const both = account("desk", holding("read", "calendar-read"));
+    const answers = (of: GoogleAccount[], ...services: ("slack" | "discord")[]) =>
+      botLine(of, "pip", undefined, services);
+    expect(answers([both], "slack")).toEqual({
+      text: "Gmail, Calendar and Slack",
+      google: true,
+      amber: false,
+    });
+    const alone = { text: "Slack", google: false, amber: false };
+    expect(answers([account("desk")], "slack")).toEqual(alone);
+    expect(answers([], "slack", "discord")?.text).toBe("Slack and Discord");
+    // What can't be used of Google is never named with it.
+    expect(botLine([both], "pip", { groups: [], disconnect: true }, ["slack"])).toEqual(alone);
+  });
+
   it("#4249: removing all of a bot's access takes each account it holds something on", () => {
     const accounts = [
       account("desk", holding()),

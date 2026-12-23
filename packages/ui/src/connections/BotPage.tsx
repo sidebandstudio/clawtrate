@@ -1,15 +1,24 @@
 // A bot's page in Settings › Connections: a card for each Google account with what the bot may do
-// there, and under them removing all of its access. The switches, Send email, Remove and what each
+// there, under them removing all of its access, and then each place in Slack or Discord where it
+// answers, which opens that service's page. The switches, Send email, Remove and what each
 // of the account's other states says are the account page's own.
 
 import type { Bot, GoogleAbility, GoogleAccount, GoogleOffer } from "@clawtrate/core";
 import { useId, useLayoutEffect, useRef } from "react";
 import { Confirm } from "../bots/Dialog.tsx";
 import { ShieldIcon } from "../icons.tsx";
-import { SettingsCard, SettingsPage, SettingsRow } from "../settings/parts.tsx";
+import {
+  SettingsCard,
+  SettingsGroup,
+  SettingsOpenRow,
+  SettingsPage,
+  SettingsRow,
+} from "../settings/parts.tsx";
 import { AbilityRows, AccessEnd, useLanding, type SendChoice } from "./AccountPage.tsx";
 import { BY_WORDS, heldAccounts } from "./bot-words.ts";
 import { GoogleMark } from "./parts.tsx";
+import { PlaceName, type ServicePlace } from "./ServiceLinks.tsx";
+import { ServiceMark } from "./service-marks.tsx";
 import { ACCESS_WORDS, accountState, googleOff, googleOffWords, listed } from "./words.ts";
 
 export function BotPage({
@@ -20,9 +29,11 @@ export function BotPage({
   notRemoved,
   sendFor,
   offer,
+  places,
   onToggle,
   onRemove,
   onRemoveAll,
+  onPlace,
 }: {
   bot: Bot;
   /** None while no engine has said which there are. */
@@ -34,9 +45,12 @@ export function BotPage({
   notRemoved: readonly { accountId: string; text: string }[];
   sendFor: (account: GoogleAccount) => SendChoice | null;
   offer: GoogleOffer | undefined;
+  /** Where it answers in Slack or Discord. */
+  places: readonly ServicePlace[];
   onToggle: (account: GoogleAccount, ability: GoogleAbility, on: boolean) => void;
   onRemove: (account: GoogleAccount) => void;
   onRemoveAll: (accounts: readonly GoogleAccount[]) => void;
+  onPlace: (place: ServicePlace) => void;
 }) {
   const held = heldAccounts(accounts ?? [], bot.id);
   const left = notRemoved.filter((each) => held.some((account) => account.id === each.accountId));
@@ -78,7 +92,25 @@ export function BotPage({
             ))}
           </div>
         )}
-        {accounts?.length === 0 && <p className="cx-line">{BY_WORDS.noAccounts}</p>}
+        {places.length > 0 && (
+          <SettingsGroup>
+            <SettingsCard testId="bot-places">
+              {places.map((place) => (
+                <SettingsOpenRow
+                  key={place.key}
+                  icon={<ServiceMark service={place.service} size={20} />}
+                  tile
+                  title={<PlaceName service={place.service} workspace={place.workspace} />}
+                  line={place.workspace}
+                  onOpen={() => onPlace(place)}
+                />
+              ))}
+            </SettingsCard>
+          </SettingsGroup>
+        )}
+        {accounts?.length === 0 && places.length === 0 && (
+          <p className="cx-line">{BY_WORDS.noAccounts}</p>
+        )}
       </div>
     </SettingsPage>
   );
