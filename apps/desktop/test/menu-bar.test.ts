@@ -144,7 +144,7 @@ describe("bots on this Mac keep working with the window closed", () => {
     const main = readFileSync(new URL("../src/main/index.ts", import.meta.url), "utf8");
     const closed = main.slice(main.indexOf('app.on("window-all-closed"'));
     expect(closed.slice(0, closed.indexOf("\n});"))).toMatch(
-      /const stays = staysOnLastClose\(process\.platform, [^\n]+\n\s+if \(stays && [^\n]+\n\s+else app\.quit\(\);$/,
+      /const stays = staysOnLastClose\(process\.platform, [^\n]+\n\s+if \(!stays \|\| [^\n]+\) app\.quit\(\);$/,
     );
   });
 
