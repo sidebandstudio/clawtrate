@@ -18,19 +18,15 @@
       - text: Discord, Riverside Rowing Riverside Rowing
       - img "Pip has access"
     - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
-  - 'dialog "Link main to #desk?"':
-    - 'heading "Link main to #desk?" [level=2]'
-    - text: main
+  - 'dialog "Let Otto answer in #desk?"':
+    - 'heading "Let Otto answer in #desk?" [level=2]'
+    - text: Otto
     - button "Change"
     - term: Slack workspace
     - definition: Harbour Press
-    - term: Place
-    - definition: "#desk"
-    - term: Where you mentioned Clawtrate
-    - definition: 9:02 AM
     - term: Who sees the answers
     - definition: Only you, until you post one
-    - paragraph: main can answer from its own files. Its answers go to Slack.
+    - paragraph: Otto can answer from its own files.
     - button "Cancel"
     - button "Link"
   - status

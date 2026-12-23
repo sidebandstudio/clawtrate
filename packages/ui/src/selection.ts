@@ -7,6 +7,7 @@ import {
   pastFailures,
   routinesUnder,
   underRoutine,
+  waitsForPerson,
   type Bot,
   type BotHome,
   type ClawtrateState,
@@ -69,6 +70,7 @@ function unseen(task: Task, seen: SeenMap): boolean {
 
 /** A task's own state, as its row's mark says it. Opening a task clears done with failures. */
 export function taskState(task: Task, seen: SeenMap, onScreenKey: string | null): RunState | null {
+  if (waitsForPerson(task)) return "waiting";
   switch (task.status) {
     case "running":
       return "working";
@@ -683,6 +685,8 @@ export function useSelection(
   return useMemo(
     () => ({
       bot,
+      /** The bot on screen is the one opened last here, not the first there is. */
+      openedHere: bot !== undefined && bot.id === botId,
       listed,
       openingHome,
       setOpeningHome,
@@ -707,6 +711,7 @@ export function useSelection(
     }),
     [
       bot,
+      botId,
       listed,
       openingHome,
       setOpeningHome,

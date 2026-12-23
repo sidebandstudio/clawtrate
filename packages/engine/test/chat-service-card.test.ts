@@ -1,5 +1,6 @@
 // An answer others would read is its person's to post first (#4187): a card they alone see, there
 // and in Clawtrate, where the first press counts and only for exactly those words. Stand-ins only.
+import { CHAT_CARD_MAX } from "@clawtrate/core";
 import { expect, it } from "vitest";
 import {
   CHANNEL,
@@ -53,6 +54,39 @@ it("#4187: nothing goes to a channel before its person posts it, and then exactl
   await new Promise((resolve) => setTimeout(resolve, 100));
   const signs = service.posted.filter(({ what }) => what.as === "status");
   expect(signs.map(({ what }) => what)).toEqual([{ as: "status", status: "done" }]);
+});
+
+it("#4187: an answer's formatting is on the card, in Clawtrate and in the post, each the same", async () => {
+  const words = [
+    "**Open** at `06:00`.",
+    "- [Tides](https://example.com/tides?day=1)\n- *Low* at noon",
+    "```sh\ntide --now\n```",
+  ].join("\n\n");
+  const { card, engine, linkId, service } = await asked({ answer: () => words });
+  expect(service.cards()).toEqual([{ as: "card", card, text: words }]);
+  expect(await engine.waiting()).toMatchObject([{ reply: { text: words, digest: card } }]);
+  expect(await service.got(press(service, linkId, card, "post"))).toBe("running");
+  await soon(() => expect(service.texts()).toEqual([words]));
+});
+
+it("#4187: a table is given as lines, on the card and in the post alike", async () => {
+  const answer = () => "| Lamp | On |\n|---|---|\n| Hall | yes |\n| Attic | no |";
+  const { card, linkId, service } = await asked({ answer });
+  const lines = "- Lamp: Hall · On: yes\n- Lamp: Attic · On: no";
+  expect(service.cards()).toEqual([{ as: "card", card, text: lines }]);
+  expect(await service.got(press(service, linkId, card, "post"))).toBe("running");
+  await soon(() => expect(service.texts()).toEqual([lines]));
+});
+
+it("#4187: a card shows an answer whole that goes as more than one post", async () => {
+  const text = Array.from({ length: 80 }, (_, i) =>
+    `${i}. ${"The light is on. ".repeat(5)}`.trim(),
+  ).join("\n\n");
+  const { card, linkId, service } = await asked({ answer: () => text });
+  expect(service.cards()).toEqual([{ as: "card", card, text }]);
+  expect(await service.got(press(service, linkId, card, "post"))).toBe("running");
+  await soon(() => expect(service.texts().join("\n\n")).toBe(text));
+  expect(service.texts().length).toBeGreaterThan(1);
 });
 
 it("#4187: Post pressed there and in Clawtrate at once posts once", async () => {
@@ -112,9 +146,21 @@ it("#4187: a press for other words, from someone else or for another place posts
     expect(await service.got(press(service, linkId, card, "post", over))).toBe("duplicate");
   for (const which of ["post", "dont"] as const)
     expect(await service.got(press(service, linkId, "other-words", which))).toBe("duplicate");
-  await expect(engine.call("post", { seq: 1, digest: "other-words" })).rejects.toThrow("settled");
+  await expect(engine.call("post", { seq: 1, digest: "other-words" })).rejects.toThrow(
+    "has changed",
+  );
   expect(service.texts()).toEqual([]);
   expect(await engine.waiting()).toHaveLength(1);
+});
+
+it("#4187: an answer longer than a card holds waits in Clawtrate alone, and its thread hears why", async () => {
+  const service = await chatService();
+  const text = "Nine boats left. ".repeat(CHAT_CARD_MAX.slack / 16);
+  const engine = await chatEngine(service, { answer: () => text });
+  service.deliver(await engine.link(CHANNEL.placeId));
+  const why = { as: "status", status: "waiting", why: "too-long" };
+  await soon(() => expect(service.posted.map(({ what }) => what)).toEqual([why]));
+  expect((await engine.waiting())[0]!.reply!.text).toBe(text.trim());
 });
 
 it("#4187: a card nobody could be shown stays in Clawtrate, where it can still be posted", async () => {

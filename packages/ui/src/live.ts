@@ -317,6 +317,14 @@ export function failedCallKept(
   engine: boolean,
 ): { callId: string; reasonShown: boolean } | null {
   if (!isTerminal(run.state) || !callsClawtrateTool(run, ctx, engine)) return null;
+  return failedCallEndedOn(run, ctx);
+}
+
+/** A run's last call, when it failed (`failedCallKept`). */
+export function failedCallEndedOn(
+  run: Run,
+  ctx: ReadingContext,
+): { callId: string; reasonShown: boolean } | null {
   const last = run.steps.findLast((step) => step.kind === "tool" && step.toolCallId);
   if (last?.status !== "failed") return null;
   const reasonShown = Boolean(lineOf(callFromStep(last, run), ctx).detail);
@@ -484,6 +492,8 @@ export function statusLineFor(
     readCall?: (call: ActionCall) => ActionCall;
     /** Whole minutes the run has sent nothing (`NothingNewWatch`), null below the bound (F-642). */
     nothingNewFor?: number | null;
+    /** The bot waits while someone uses its Mac (`Task.personAtMac`). */
+    personAtMac?: boolean | undefined;
   },
 ): StatusLineView {
   let view: StatusLineView;
@@ -531,6 +541,15 @@ export function statusLineFor(
       badge: null,
       phrase: retryPhrase(run.retry),
       tone: "live",
+      startedAt: null,
+      callId: null,
+    };
+  } else if (options.personAtMac) {
+    view = {
+      state: "thinking",
+      badge: null,
+      phrase: "Waiting while you use the Mac",
+      tone: "muted",
       startedAt: null,
       callId: null,
     };
@@ -594,10 +613,11 @@ export function statusLineFor(
       callId: view.callId,
     };
   }
-  // Reconnecting and catching up keep their own lines, above; a run waiting on someone or stopping
-  // is never called quiet.
+  // Reconnecting and catching up keep their own lines, above; a run waiting on someone, also on the
+  // person at its Mac, or stopping is never called quiet.
   const minutes = options.nothingNewFor ?? null;
-  if (minutes !== null && canGoQuiet(run, transcript)) view.nothingNew = nothingNewWords(minutes);
+  if (minutes !== null && !options.personAtMac && canGoQuiet(run, transcript))
+    view.nothingNew = nothingNewWords(minutes);
   return view;
 }
 

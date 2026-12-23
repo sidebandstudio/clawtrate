@@ -127,6 +127,23 @@ const message = (change: Partial<OutgoingMessage>): OutgoingMessage => ({
 const live = { connected: true, interactive: true };
 
 describe("the status line", () => {
+  it("#4626: a run that waits while someone uses its Mac says so, until the wait is over", () => {
+    const using = run({ steps: [step("computer", { action: "click", x: 1, y: 2 })] });
+    const shown = transcript([using]);
+    const words = "Waiting while you use the Mac";
+    const at = (options: Partial<Parameters<typeof statusLineFor>[2]>, each = using) =>
+      statusLineFor(each, transcript([each]), { ...live, personAtMac: true, ...options });
+    // It isn't quiet either: it waits on the person.
+    expect(at({ nothingNewFor: 2 })).toMatchObject({ phrase: words, tone: "muted", callId: null });
+    expect(at({ nothingNewFor: 2 }).nothingNew).toBeUndefined();
+    for (const quiet of [true, false]) expect(at({ quiet }).phrase).toBe(words);
+    expect(statusLineFor(using, shown, live).phrase).not.toBe(words);
+    expect(at({}, run({ ...using, state: "stopping" })).phrase).toBe("Stopping…");
+    expect(at({ connected: false }).phrase).toBe(
+      "Reconnecting. Last seen waiting while you use the Mac",
+    );
+  });
+
   it("F-081 F-085 F-083: a run with nothing to report says Thinking, never empty and with no bot name", () => {
     const view = statusLineFor(run(), transcript([run()]), live);
     expect(view).toMatchObject({ state: "thinking", phrase: "Thinking", tone: "live" });

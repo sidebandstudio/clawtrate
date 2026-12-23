@@ -1,7 +1,8 @@
 // Settings › Connections › Activity: today's attempts on every account, newest first, for all
 // bots or one, sending email among them, without anything a bot read or wrote. Each account is
 // read as the page opens; one that can't be read is named, and the others show. A bot's try on an
-// account that isn't connected is listed too, without what the bot called it.
+// account that isn't connected is listed too, without what the bot called it. Someone's refused press
+// on an email's Send is theirs, never the bot's.
 
 import type { Bot, GoogleAccount, GoogleActivity, GoogleSendActivity } from "@clawtrate/core";
 import { useEffect, useState } from "react";
@@ -9,7 +10,7 @@ import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { useMinuteClock } from "../cards/context.tsx";
 import { clockTime } from "../format.ts";
-import { ChevronIcon } from "../icons.tsx";
+import { ChevronIcon, PersonIcon } from "../icons.tsx";
 import {
   RowState,
   SettingsCard,
@@ -17,7 +18,7 @@ import {
   SettingsPage,
   SettingsRow,
 } from "../settings/parts.tsx";
-import { ACCESS_WORDS, attemptName, outcomeWord, startOfDay, todays } from "./words.ts";
+import { ACCESS_WORDS, attemptWords, startOfDay, todays } from "./words.ts";
 
 type Attempt = GoogleActivity | GoogleSendActivity;
 /** One account's read: under way, failed, or its attempts. */
@@ -159,19 +160,23 @@ export function ActivityPage({
               {rows.map((row) => {
                 const who = bots.find((each) => each.id === row.botId);
                 const named = row.botName !== null && who ? who : null;
-                const outcome = outcomeWord(row.outcome);
+                const { title, outcome, advice } = attemptWords(row);
+                const pressed = row.ability === "send" && row.pressedBy !== undefined;
+                const place = `${row.address} · ${clockTime(row.at)}`;
                 return (
                   <li key={`${row.accountId}:${row.id}`}>
                     <SettingsRow
                       icon={
-                        named ? (
+                        pressed ? (
+                          <PersonIcon />
+                        ) : named ? (
                           <Avatar bot={named} className="cx-avatar" />
                         ) : (
                           <span className="cx-avatar cx-gone" />
                         )
                       }
-                      title={`${row.botName ?? ACCESS_WORDS.removedBot} · ${attemptName(row.ability)}`}
-                      line={`${row.address} · ${clockTime(row.at)}`}
+                      title={title}
+                      line={advice ? `${place}. ${advice}` : place}
                     >
                       <RowState tone={outcome.tone}>{outcome.word}</RowState>
                     </SettingsRow>

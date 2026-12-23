@@ -208,7 +208,7 @@ test("F-096: a message steered into a working turn is the person's message, with
   expect(engine.steers).toEqual([text]);
 });
 
-test("F-088: with a steer before the bot's first words, each action is drawn once between the words written before and after it, after the turn ends and after a reload", async ({
+test("F-088: with a steer before the bot's first words, the bot's words after it are drawn in order and each action once in the turn's line, after the turn ends and after a reload", async ({
   page,
 }) => {
   await newBot(page, "Yarrow");
@@ -221,10 +221,10 @@ test("F-088: with a steer before the bot's first words, each action is drawn onc
   await expect(caption(page, text)).toHaveCount(0);
   await expect(said(page, NARRATED.last)).toHaveCount(1);
   await expect(page.getByTestId("status-line")).toHaveCount(0);
-  /** The bot's bubbles and the action cards, in the order the conversation draws them. */
+  /** The bubbles, then the turn's actions, in the order the conversation draws them (#4730). */
   const parts = () =>
     transcript(page)
-      .locator('.msg[data-role="assistant"] .bubble, details.card.action:not(.run-line details)')
+      .locator('.msg[data-role="assistant"] .bubble, .run-line details.card.action')
       .evaluateAll((nodes) =>
         nodes.map((node) =>
           node.matches("details")
@@ -234,10 +234,10 @@ test("F-088: with a steer before the bot's first words, each action is drawn onc
       );
   const ended = [
     `${STEERED}${text}`,
-    "[Ran ls notes]",
     NARRATED.middle,
-    "[Ran cat notes/march.md]",
     NARRATED.last,
+    // `ls notes` and `cat notes/march.md`, one fold.
+    "[Commands · 2 calls]",
   ];
   await expect.poll(parts).toEqual(ended);
   await page.reload();

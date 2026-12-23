@@ -6,9 +6,12 @@
 import {
   CHAT_FILE_MAX_BYTES,
   CHAT_FRAME_MAX_BYTES,
+  CHAT_PROTOCOL,
+  CHAT_CARD_MAX,
   CHAT_PART_MAX,
   CHAT_SEND_MAX_AGE_MS,
   chatEngineId,
+  chatLength,
   chatFileText,
   chatEnginePath,
   chatSignInText,
@@ -28,6 +31,7 @@ import {
 import {
   ScriptedAgent,
   type AgentAdapter,
+  type AgentCapabilities,
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
@@ -38,6 +42,7 @@ import { expect, onTestFinished, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { ChatServiceConfig } from "../src/chat/service-config.ts";
+import type { GoogleOptions } from "../src/connections/accounts.ts";
 import { startEngine, type ServerClock } from "../src/index.ts";
 import type { Snapshot } from "../src/types.ts";
 import type { ServiceWaiting, ShellServiceLinks } from "../src/wire/frames.ts";
@@ -118,12 +123,15 @@ type Later = { place: ChatServicePlace; at: number; later?: true };
 interface Request {
   service: ChatServiceName;
   finished?: true;
+  /** The direct-message link it goes by, where nobody signed in for it. */
+  through?: string;
   shared?: Later;
 }
 /** How the event of a link's end is named. */
 const ENDED = "ended-";
 
-export async function chatService() {
+/** `atEnd` is told how to stop it: the running test, or an end-to-end test that stops it itself. */
+export async function chatService(atEnd: (stop: () => void) => unknown = onTestFinished) {
   const http = createServer((request, response) => {
     fileAsked(request, response).catch(() => response.destroy());
   });
@@ -136,12 +144,14 @@ export async function chatService() {
   /** Each delivery whose `got` hasn't come, and each that has: one may come twice. */
   const open = new Set<string>();
   const taken = new Set<string>();
+  /** The deliveries that begin something. */
+  const runs = new Set<string>();
   /** The files a delivery named, by link: no other is ever given. */
   const named = new Set<string>();
   /** The Slack cards that can still be changed: an offer it keeps, and any that was pressed. */
   const kept = new Set<string>();
   const seen = (request: string, shared: Later) =>
-    s.frame({ t: "place", request, name: "", ...shared });
+    s.frame({ t: "place", request, name: s.placeName, ...shared });
   const s = {
     origin,
     /** Says no to every connection, as while it is away. */
@@ -152,6 +162,10 @@ export async function chatService() {
     /** Every connection tried, and the engine ids that signed in, in order. */
     tried: 0,
     signedIn: [] as string[],
+    /** The app's id at Slack, as a sign-in there gives it; undefined from a service that doesn't. */
+    appId: "A0CLAWTRATE" as string | undefined,
+    /** What the place a person uses the app in is called there. */
+    placeName: "",
     socket: undefined as WebSocket | undefined,
     links: new Map<string, ChatServicePlace>(),
     faces: new Map<string, string>(),
@@ -164,6 +178,10 @@ export async function chatService() {
     slow: false,
     calls: [] as ChatCall[],
     gots: [] as ChatGot[],
+    /** What the engine took as running, by event, until it says what came of it. */
+    running: new Set<string>(),
+    /** How often it said that it is there. */
+    here: 0,
     /** Each send in the order it came, and the ones it passed on: a `sendId` once, for ever. */
     sends: [] as ChatSend[],
     posted: [] as ChatSend[],
@@ -208,6 +226,14 @@ export async function chatService() {
       const eventId = (over.eventId as string | undefined) ?? `Ev${++events}`;
       const place = s.links.get(linkId) ?? DIRECT;
       if (!s.slow) open.add(`${linkId} ${eventId}`);
+      const { press } = over as { press?: string };
+      if (
+        press === "new-chat" ||
+        !("kind" in over) ||
+        over.kind === "message" ||
+        over.kind === "ask"
+      )
+        runs.add(eventId);
       if ("files" in over) for (const { id } of over.files ?? []) named.add(`${linkId} ${id}`);
       if ("card" in over) kept.add(String(over.card));
       // What is asked about one message at Slack is answered at an address of its own.
@@ -222,6 +248,10 @@ export async function chatService() {
         // Slack's times have parts of a millisecond.
         sentAt: Date.now() + (place.service === "slack" ? 0.25 : 0),
         threadId: `100.${events}`,
+        // A plain message of a person's own conversation is written in it.
+        ...(place.service === "slack" &&
+          place.audience === "private" &&
+          !("kind" in over) && { direct: true }),
         kind: "message",
         text: "Is the light on?",
         files: [],
@@ -239,7 +269,7 @@ export async function chatService() {
     texts: () => s.posted.flatMap(({ what }) => (what.as === "post" ? [what.text] : [])),
     cards: () => s.posted.flatMap(({ what }) => (what.as === "card" ? [what] : [])),
     /** A person's files by their id, and those an engine handed over, with what each was for. */
-    files: new Map<string, string>(),
+    files: new Map<string, string | Uint8Array>(),
     handed: [] as { linkId: string; id: string; name: string; text: string; send?: ChatFileSend }[],
     /** How it answers a request for a file, or a file handed over, instead of taking it. */
     filing: (_method: string): number | undefined | Promise<undefined> => undefined,
@@ -300,7 +330,10 @@ export async function chatService() {
       case "post":
       case "card":
         if (what.as === "post" && what.text.trim() === "") return "refused";
-        return what.text.length > CHAT_PART_MAX[place.service] ? "too-long" : undefined;
+        return chatLength(place.service, what.text) >
+          (what.as === "card" ? CHAT_CARD_MAX : CHAT_PART_MAX)[place.service]
+          ? "too-long"
+          : undefined;
       case "files":
         return what.files.every((id) => s.handed.some((each) => each.id === id))
           ? undefined
@@ -333,6 +366,14 @@ export async function chatService() {
         asked.set(request, { service: call.service });
         return void say({ request, url: `${origin}/link/${request}`, until: Date.now() + 600_000 });
       }
+      case "channel": {
+        // Whose it is comes from the link: only their direct messages here prove a person.
+        const by = s.links.get(call.linkId);
+        if (by?.service !== "slack" || by.audience !== "private") return refuse("refused");
+        const request = `${s.signedIn.at(-1)}.r${++requests}`;
+        asked.set(request, { service: "slack", finished: true, through: call.linkId });
+        return void say({ request, until: Date.now() + 600_000 });
+      }
       case "finish": {
         const request = asked.get(call.request);
         if (request === undefined) return refuse("expired");
@@ -342,15 +383,23 @@ export async function chatService() {
         // The person's own conversation alone, and no name of any place. Discord names the person.
         return void say(
           request.service === "slack"
-            ? { workspace: "Harbour", person: "", places: [{ place: DIRECT, name: "" }] }
+            ? {
+                workspace: "Harbour",
+                person: "",
+                ...(s.appId !== undefined && { appId: s.appId }),
+                places: [{ place: DIRECT, name: "" }],
+              }
             : { workspace: "", person: "Ana", places: [{ place: DISCORD_DIRECT, name: "" }] },
         );
       }
       case "link": {
         const request = asked.get(call.request);
         const own = request?.service === "slack" ? DIRECT : DISCORD_DIRECT;
-        const place = [own, request?.shared?.place].find((one) => one?.placeId === call.placeId);
+        const places = [request?.through === undefined ? own : undefined, request?.shared?.place];
+        const place = places.find((one) => one?.placeId === call.placeId);
         if (request === undefined) return refuse("expired");
+        if (request.through !== undefined && !s.links.has(request.through))
+          return refuse("expired");
         if (!request.finished || place === undefined) return refuse("refused");
         if (s.links.has(call.linkId)) return refuse("used");
         // The person's place goes to its newer link, and the engine of the older one hears of it
@@ -375,6 +424,9 @@ export async function chatService() {
         return void say(null);
       case "send": {
         s.sends.push(call);
+        const { as } = call.what;
+        const over = as === "status" && call.what.status !== "working";
+        if (call.eventId !== undefined && (as === "card" || over)) s.running.delete(call.eventId);
         const before = s.consumed.get(call.sendId);
         if (before) return void say(before);
         s.consumed.set(call.sendId, { outcome: "uncertain" });
@@ -402,8 +454,10 @@ export async function chatService() {
     const { eventId, linkId, result } = got;
     if (eventId.startsWith(ENDED)) return void s.ended.delete(linkId);
     const name = `${linkId} ${eventId}`;
-    if (open.delete(name)) taken.add(name);
-    else if (result !== "duplicate" && !taken.has(name)) s.frame({ t: "late", linkId, eventId });
+    if (open.delete(name)) {
+      taken.add(name);
+      if (result === "running" && runs.has(eventId)) s.running.add(eventId);
+    } else if (result !== "duplicate" && !taken.has(name)) s.frame({ t: "late", linkId, eventId });
   };
 
   http.on("upgrade", (request, tcp, head) => {
@@ -413,11 +467,14 @@ export async function chatService() {
       const nonce = randomBytes(24).toString("base64url");
       let engineId: string | undefined;
       socket.on("error", () => {});
-      socket.send(JSON.stringify({ t: "hello", protocol: 1, origin, nonce, ...s.hello }));
+      socket.send(
+        JSON.stringify({ t: "hello", protocol: CHAT_PROTOCOL, origin, nonce, ...s.hello }),
+      );
       socket.on("message", (data) => {
         const frame = JSON.parse(String(data)) as Record<string, unknown>;
         if (engineId !== undefined) {
           if (frame.t === "got") return heard(frame as unknown as ChatGot);
+          if (frame.t === "here") return void (s.here += 1);
           return void answer(socket, frame as unknown as ChatCall);
         }
         const key = String(frame.key);
@@ -433,13 +490,15 @@ export async function chatService() {
         s.socket = socket;
         const ended = [...s.ended].map(([linkId, why]) => ({ linkId, why }));
         const links = [...s.links.keys()];
-        socket.send(JSON.stringify({ t: "ready", engineId, links, ended, ...s.ready }));
+        socket.send(
+          JSON.stringify({ t: "ready", engineId, links, ended, stopped: [], ...s.ready }),
+        );
         for (const [request, { shared }] of asked) if (shared) seen(request, shared);
         for (const word of s.revoked) s.frame(word);
       });
     });
   });
-  onTestFinished(() => {
+  atEnd(() => {
     for (const each of wss.clients) each.terminate();
     http.closeAllConnections();
     http.close();
@@ -448,6 +507,9 @@ export async function chatService() {
 }
 
 export type ChatStandIn = Awaited<ReturnType<typeof chatService>>;
+
+/** What a run says: its one message, or each step of it. */
+export type Said = string | readonly ScriptStep[];
 
 /** The real time and timers, and any step ahead of them a test takes. */
 export function steppedClock(): ServerClock & { advance(ms: number): void } {
@@ -524,13 +586,23 @@ export async function chatEngine(
     clock = steppedClock(),
     config,
     pushUrl,
+    google,
     answer = () => "The light is on.",
+    stoppable = true,
+    can = () => ({}),
   }: {
     home?: string;
     clock?: ReturnType<typeof steppedClock>;
     config?: ChatServiceConfig | null;
     pushUrl?: string;
-    answer?: (given: string) => string | readonly ScriptStep[];
+    /** A stand-in for Google, for an engine whose bots may use an account. */
+    google?: GoogleOptions;
+    /** One it has to wait for holds its run until then. */
+    answer?: (given: string) => Said | Promise<Said>;
+    /** False for a program that doesn't take a Stop: the run then ends as failed. */
+    stoppable?: boolean;
+    /** What its agent can, as its program was last looked at. */
+    can?: () => Partial<AgentCapabilities>;
   } = {},
 ) {
   const opened: OpenSessionInput[] = [];
@@ -539,6 +611,7 @@ export async function chatEngine(
     capabilities: () => ({
       ...new ScriptedAgent({ turns: [] }).capabilities(),
       answersOnly: true as const,
+      ...can(),
     }),
     async openSession(input) {
       opened.push(input);
@@ -551,11 +624,14 @@ export async function chatEngine(
       }).openSession(input);
       const start = session.startTurn.bind(session);
       return Object.assign(session, {
-        startTurn: (given: Parameters<typeof start>[0]) => {
-          const said = answer(JSON.stringify(given));
+        startTurn: async (given: Parameters<typeof start>[0]) => {
+          const said = await answer(JSON.stringify(given));
           turns.push(typeof said === "string" ? [{ type: "say", pieces: [said] }] : said);
           return start(given);
         },
+        ...(!stoppable && {
+          interruptTurn: () => Promise.reject(new Error("It can't be stopped.")),
+        }),
       });
     },
   };
@@ -566,6 +642,7 @@ export async function chatEngine(
     env: {},
     clock,
     ...(pushUrl !== undefined && { pushUrl }),
+    ...(google !== undefined && { google }),
     ...(config !== null && { chat: config ?? { origin: service.origin } }),
   });
   let closed = false;

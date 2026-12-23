@@ -6,10 +6,13 @@ import {
   emptyActivity,
   enforceState,
   initialState,
+  type ClawtrateBridge,
   type ClawtrateState,
   type Transcript,
 } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { callWorking } from "../../../packages/ui/src/calls.ts";
+import { fixtureCallSpeech, SAID, WORK_MS } from "../src/fixture/call-speech.ts";
 import {
   callCommands,
   CUT_HEARD,
@@ -59,6 +62,7 @@ function bridge(state: ClawtrateState) {
         () => held,
         (next) => (held = next),
       ),
+    edit: (change: (state: ClawtrateState) => ClawtrateState) => (held = change(held)),
     get state() {
       return held;
     },
@@ -144,6 +148,34 @@ describe("#3340: the fixture's calls", () => {
     await expect(
       fixture.apply({ type: "sendSpoken", key, callId: started.callId, text: "Late" }),
     ).rejects.toThrow("That call has ended.");
+  });
+
+  it("#4658: a turn starts from the message said in the call and comes with it, so the call takes it for its own", async () => {
+    vi.useFakeTimers();
+    const fixture = bridge(withCalls(base(), OPEN_TASK, NOW));
+    const host = {
+      invoke: fixture.apply,
+      setState: fixture.edit,
+    } as unknown as ClawtrateBridge & Pick<Parameters<typeof fixtureCallSpeech>[1], "setState">;
+    fixtureCallSpeech(new URLSearchParams("callspeech=on"), host);
+    const key = OPEN_TASK;
+    const working = (callId: string) => callWorking(fixture.state.transcripts[key]!, callId);
+    const answer = host.invoke({ type: "sendSpoken", key, callId: "call-live", text: SAID.free });
+    expect(working("call-live")).toBe(true);
+    expect(working("call-subject")).toBe(false);
+    await answer;
+    await vi.advanceTimersByTimeAsync(WORK_MS);
+    expect(working("call-live")).toBe(false);
+    expect(fixture.state.transcripts[key]!.items.at(-1)).toMatchObject({
+      role: "assistant",
+      callId: "call-live",
+    });
+    // Refused, there is nothing to answer.
+    await expect(
+      host.invoke({ type: "sendSpoken", key, callId: "call-subject", text: "Late" }),
+    ).rejects.toThrow("That call has ended.");
+    expect(fixture.state.transcripts[key]!.runs).toEqual([]);
+    vi.useRealTimers();
   });
 
   it("#3340: refuse every call command as an engine from before calls does, and change nothing", async () => {

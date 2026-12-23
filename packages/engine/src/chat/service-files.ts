@@ -15,6 +15,7 @@ import type { Uploads } from "../tools/uploads.ts";
 import type { Payload } from "../types.ts";
 import { MAX_PUT_PIECE_BYTES, type ChatService, type TaskFile } from "../wire/frames.ts";
 import { stable } from "./chat.ts";
+import { nameOf } from "./file-names.ts";
 import type { ChatKey } from "./service-key.ts";
 
 /** One of a bot's files takes at most this long to hand over. */
@@ -23,14 +24,6 @@ const CHAT_FILE_MS = 5 * 60_000;
 export const CHAT_FILES_MS = 10 * 60_000;
 /** A file that didn't come is asked for once more, after this long. */
 const AGAIN_MS = 3_000;
-
-/** The file's own name as a sent file's can be (`nameRefusal`): its end is kept, with the ending. */
-function nameOf({ name }: ChatServiceFile): string {
-  const letters = [...name.replace(/[/\\:\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim()];
-  while (Buffer.byteLength(letters.join("")) > 200) letters.shift();
-  const kept = letters.join("").trim();
-  return /^\.{0,2}$/.test(kept) ? "file" : kept;
-}
 
 /** Which of an answer's files can go to the place, and which stay in Clawtrate alone. */
 export function filesGoing(
@@ -115,9 +108,9 @@ export class ChatFiles {
     const ids: string[] = [];
     const missing: string[] = [];
     for (const file of files) {
-      const name = nameOf(file);
+      const name = nameOf(file.name);
       let id: string | undefined;
-      if (file.size <= CHAT_FILE_MAX_BYTES[service] && file.size <= room) {
+      if (!file.unreadable && file.size <= CHAT_FILE_MAX_BYTES[service] && file.size <= room) {
         room -= file.size;
         for (let tries = 0; id === undefined && tries < 2 && !signal.aborted; tries++) {
           if (tries > 0) await this.#pause(AGAIN_MS);
@@ -125,7 +118,7 @@ export class ChatFiles {
             id = await this.#one(linkId, taskId, { ...file, name }, signal).catch(() => undefined);
         }
       }
-      if (id === undefined) missing.push(name);
+      if (id === undefined) missing.push(file.name);
       else ids.push(id);
     }
     stop();

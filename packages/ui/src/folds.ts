@@ -15,6 +15,41 @@ export function openLiveFold(panel: HTMLElement): void {
   panel.hidden = false;
 }
 
+/** The run whose block a working line opens to, or null for anything else (#4730). */
+export function runOfWorkingLine(line: Element | null | undefined): string | null {
+  const panel = document.getElementById(line?.getAttribute("aria-controls") ?? "");
+  return panel?.dataset.liveRun ?? null;
+}
+
+/** A run's line: its working line while it folds the run's block, then the line it ends with. */
+export function runLine(runId: string, root: ParentNode = document): HTMLElement | null {
+  const run = CSS.escape(runId);
+  const panel = root.querySelector(`.status-panel[data-live-run="${run}"]`);
+  return root.querySelector<HTMLElement>(
+    panel
+      ? `[aria-controls="${CSS.escape(panel.id)}"]`
+      : `details.run-line[data-run="${run}"] > summary`,
+  );
+}
+
+/**
+ * The line of what a person opened in the chat, while it is drawn and open: a card's, a fold's or
+ * a row's, or a run's, known by its id, so the line it ends with stands in for its working line
+ * (#4730).
+ */
+export function openedLine(
+  opened: HTMLDetailsElement | { run: string } | null,
+  root: ParentNode,
+): HTMLElement | null {
+  if (!opened) return null;
+  if (!("run" in opened))
+    return opened.isConnected && opened.open
+      ? (opened.querySelector<HTMLElement>(":scope > summary") ?? opened)
+      : null;
+  const line = runLine(opened.run, root);
+  return line?.matches('[aria-expanded="true"], [open] > summary') ? line : null;
+}
+
 /**
  * Marks a fold a jump has just opened, until the jump's scroll has been seen: the transcript,
  * which keeps the reader's place as its content grows (`useHoldPlace`), leaves the view to the

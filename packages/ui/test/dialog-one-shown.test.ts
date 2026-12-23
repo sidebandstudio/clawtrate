@@ -20,6 +20,9 @@ const { create, act } = createRequire(import.meta.url)(
 /** What each dialog is: open or not, out of sight or not, and how often it was opened. */
 type Stand = { open: boolean; dataset: Record<string, string>; opens: number };
 let dialogs: Record<string, Stand>;
+/** Whether the pane the dialogs are in is drawn, and what in them took the keyboard. */
+let drawn = true;
+const asks = { getClientRects: () => (drawn ? [{}] : []), focus: vi.fn() };
 let tree: Renderer;
 
 const stand = (element: Element) => {
@@ -34,7 +37,8 @@ const stand = (element: Element) => {
     close() {
       dialog.open = false;
     },
-    querySelectorAll: () => [],
+    getClientRects: () => (drawn ? [{}] : []),
+    querySelectorAll: () => [{ ...asks, closest: (): unknown => dialog }],
   };
   dialogs[String(element.props["data-testid"])] = dialog;
   return dialog;
@@ -73,6 +77,7 @@ const opener = { isConnected: true, closest: () => null, focus: vi.fn() };
 
 beforeEach(async () => {
   dialogs = {};
+  drawn = true;
   opener.focus.mockClear();
   vi.stubGlobal("document", { activeElement: opener });
   vi.stubGlobal("requestAnimationFrame", (work: () => void) => work());
@@ -121,4 +126,26 @@ it("#4446: sheets that waited while Settings was shown are back with only the la
   expect(inSight()).toEqual(["second"]);
   await draw(["first"]);
   expect(inSight()).toEqual(["first"]);
+});
+
+it("#4187: a sheet opened in a pane that shows just after it takes the keyboard once it is drawn, and only while it is the one in use", async () => {
+  const frames: (() => void)[] = [];
+  vi.stubGlobal("requestAnimationFrame", (work: () => void) => frames.push(work));
+  const nextFrame = () => frames.splice(0).forEach((work) => work());
+  asks.focus.mockClear();
+  drawn = false;
+  await draw(["first", "second"]);
+  expect(asks.focus).not.toHaveBeenCalled();
+  drawn = true;
+  nextFrame();
+  expect(asks.focus).toHaveBeenCalledOnce();
+  expect(dialogs.second!.dataset).toEqual({});
+
+  // Closed before it was drawn: it takes nothing.
+  drawn = false;
+  await draw(["first", "second", "third"]);
+  await draw(["first", "second"]);
+  drawn = true;
+  nextFrame();
+  expect(asks.focus).toHaveBeenCalledOnce();
 });

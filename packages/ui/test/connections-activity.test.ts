@@ -7,11 +7,13 @@ import {
   type ClawtrateState,
   type GoogleAccount,
   type GoogleActivity,
+  type GoogleSendActivity,
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { MAIL_NOT_CONFIRMED } from "../src/cards/mail-words.ts";
 import { ActivityPage } from "../src/connections/ActivityPage.tsx";
 import { ACCESS_WORDS as W } from "../src/connections/words.ts";
 
@@ -36,7 +38,11 @@ afterEach(async () => {
 });
 
 /** The page as in a window, and the accounts it asked about; an older engine refuses to be asked. */
-async function page(unknownAccounts: boolean, accounts: GoogleAccount[]) {
+async function page(
+  unknownAccounts: boolean,
+  accounts: GoogleAccount[],
+  sends: Omit<GoogleSendActivity, "at">[] = [],
+) {
   // The one thing a face looks for: its keyframes, there already.
   vi.stubGlobal("document", { getElementById: () => ({}) });
   const connection = { ...initialState.connection, status: "connected", engine: true };
@@ -57,7 +63,8 @@ async function page(unknownAccounts: boolean, accounts: GoogleAccount[]) {
       if (command.type !== "readGoogleActivity" && command.type !== "readGoogleSendActivity")
         throw new Error(command.type);
       asked.add(command.connectionId);
-      if (command.connectionId !== null) return [];
+      if (command.connectionId !== null)
+        return command.type === "readGoogleActivity" ? [] : sends.map((each) => ({ ...each, at }));
       if (!unknownAccounts) throw new Error("This isn't available yet.");
       return command.type === "readGoogleActivity" ? [tried] : [];
     },
@@ -91,3 +98,22 @@ for (const accounts of [[DESK], []]) {
     expect(shown).not.toContain(W.noActivity);
   });
 }
+
+it("#4177: Activity says an email may have gone as its card does, and a refused press as its device's, not the bot's", async () => {
+  const email = { botId: "pip", botName: "Pip", ability: "send" as const };
+  const { shown } = await page(
+    false,
+    [DESK],
+    [
+      { ...email, id: 2, outcome: "failed", unconfirmed: true },
+      { ...email, id: 1, outcome: "blocked", pressedBy: { device: "Kitchen iPad" } },
+    ],
+  );
+  expect(shown).toContain("Pip · Send email");
+  expect(shown).toContain(MAIL_NOT_CONFIRMED.title);
+  expect(shown).toContain(MAIL_NOT_CONFIRMED.line);
+  expect(shown).not.toContain("Failed");
+  expect(shown).toContain("Kitchen iPad · Send Pip's email");
+  // The bot's own try is the one row under its name.
+  expect(shown.split("Pip · Send email")).toHaveLength(2);
+});

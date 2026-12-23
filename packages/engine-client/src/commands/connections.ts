@@ -9,7 +9,12 @@ import {
   type GoogleSendActivity,
   type HelloStamp,
 } from "@clawtrate/core";
-import type { ConnectionAccess, ConnectionCapability, UnknownAccess } from "@clawtrate/engine/wire";
+import type {
+  ConnectionAccess,
+  ConnectionCapability,
+  DeviceSummary,
+  UnknownAccess,
+} from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { monotonic } from "../clock.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
@@ -100,7 +105,11 @@ async function attempts<A extends string>(
 ) {
   // An engine from before refuses the read: it isn't asked.
   if (connectionId === null && !client.state.connection.unknownAccounts) throw new NotAvailable();
-  const found: (Omit<GoogleActivity, "ability"> & { ability: A })[] = [];
+  type Found = Omit<GoogleActivity, "ability"> &
+    Pick<GoogleSendActivity, "unconfirmed" | "pressedBy"> & { ability: A };
+  const found: Found[] = [];
+  /** Each entry that is a device's press, with that device's id. */
+  const presses: [Found, string][] = [];
   const held = () =>
     connectionId === null ? ownAccounts(client, stamp) : ownAccount(client, stamp, connectionId);
   let before: number | undefined;
@@ -112,16 +121,30 @@ async function attempts<A extends string>(
     })) as { entries: (ConnectionAccess | UnknownAccess)[]; before?: number };
     if (signal.aborted) break;
     held();
-    for (const { id, at, botId, botSequence, capability, outcome } of answer.entries) {
-      if (at < since || !takes(capability)) continue;
+    for (const entry of answer.entries) {
+      // A device's line names no bot.
+      if (entry.at < since || !("botId" in entry) || !takes(entry.capability)) continue;
+      const { id, at, botId, botSequence, capability, outcome } = entry;
       // A name only for the bot that tried: a later bot can take its id.
       const bot = client.bot(botId);
       const botName = bot && bot.botSequence === botSequence ? bot.name : null;
-      found.push({ id, at, botId, botName, ability: capability, outcome });
+      const row: Found = { id, at, botId, botName, ability: capability, outcome };
+      if ("unconfirmed" in entry && entry.unconfirmed) row.unconfirmed = true;
+      const pressedBy = "pressedBy" in entry ? entry.pressedBy : undefined;
+      if (pressedBy === "owner") row.pressedBy = "owner";
+      else if (pressedBy !== undefined) presses.push([row, pressedBy]);
+      found.push(row);
     }
     const last = answer.entries.at(-1);
     if (answer.before === undefined || last === undefined || last.at < since) break;
     before = answer.before;
+  }
+  // The log keeps a device's id alone: its name is the one it has now.
+  if (presses.length > 0 && !signal.aborted) {
+    const devices = (await client.read("devices.list", {})) as DeviceSummary[];
+    held();
+    for (const [row, id] of presses)
+      row.pressedBy = { device: devices.find((each) => each.id === id)?.name ?? null };
   }
   return found;
 }

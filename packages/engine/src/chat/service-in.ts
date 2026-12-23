@@ -25,6 +25,8 @@ export interface Delivered {
   place: ChatPlace & { threadId: string };
   sentAt: number;
   reply?: ReplyToken;
+  /** Sent in the person's own direct messages with the app, not only answered privately. */
+  direct: boolean;
   what:
     | { kind: "message"; text: string; files: ChatServiceFile[] }
     | { kind: "ask"; text: string; files: ChatServiceFile[]; own: boolean; question: string }
@@ -39,7 +41,7 @@ export const isChatEnded = (why: unknown): why is ChatEnded =>
 function filesOf(value: unknown): ChatServiceFile[] | undefined {
   if (!Array.isArray(value) || value.length > CHAT_FILES_MAX) return undefined;
   const files = value.map((each) => {
-    const { id, name, size, type } = fields(each) ?? {};
+    const { id, name, others, size, type, unreadable } = fields(each) ?? {};
     return stable(id) &&
       typeof name === "string" &&
       name.length <= 1024 &&
@@ -47,7 +49,14 @@ function filesOf(value: unknown): ChatServiceFile[] | undefined {
       type.length <= 256 &&
       Number.isSafeInteger(size) &&
       (size as number) >= 0
-      ? { id, name, type, size: size as number }
+      ? {
+          id,
+          name,
+          type,
+          size: size as number,
+          ...(others === true && { others }),
+          ...(unreadable === true && { unreadable }),
+        }
       : undefined;
   });
   return files.some((each) => each === undefined) ? undefined : (files as ChatServiceFile[]);
@@ -125,6 +134,7 @@ export function deliveredOf(delivery: ChatDelivery): Delivered | undefined {
       audience,
     },
     sentAt: sentAt as number,
+    direct: service === "slack" ? frame.direct === true : frame.unsigned === "direct",
     ...(reply && { reply: { token: String(reply.token), until: Number(reply.until) } }),
     what,
   };
@@ -135,6 +145,9 @@ const DISCORD_EPOCH = 1_420_070_400_000n;
 const SNOWFLAKE = /^\d{15,20}$/;
 const madeAt = (id: string): number => Number((BigInt(id) >> 22n) + DISCORD_EPOCH);
 const SPKI = Buffer.from("302a300506032b6570032100", "hex");
+
+/** What Discord calls the app's own direct messages, beside a server and a group of people. */
+const BOT_DM = 1;
 
 /** Whether Discord signed `body` at `timestamp` with the app's `key`. */
 export function discordSigned(
@@ -166,10 +179,13 @@ interface DiscordSays {
   /** The channel a thread is in. */
   parentId: unknown;
   guildId: string | undefined;
+  /** Sent in the app's own direct messages, as Discord names the place it was used in. */
+  direct: boolean;
   sentAt: number;
   token: string;
   data: Fields;
   type: number;
+  app: unknown;
 }
 
 function discordSays(body: string): DiscordSays | undefined {
@@ -180,7 +196,7 @@ function discordSays(body: string): DiscordSays | undefined {
     return undefined;
   }
   const user = fields(fields(frame?.member)?.user) ?? fields(frame?.user);
-  const { channel_id: placeId, guild_id: guildId, id, token, type } = frame ?? {};
+  const { channel_id: placeId, context, guild_id: guildId, id, token, type } = frame ?? {};
   const data = fields(frame?.data);
   if (
     typeof id !== "string" ||
@@ -198,10 +214,12 @@ function discordSays(body: string): DiscordSays | undefined {
     placeId,
     parentId: fields(frame?.channel)?.parent_id,
     guildId: stable(guildId) ? guildId : undefined,
+    direct: context === BOT_DM && guildId === undefined,
     sentAt: madeAt(id),
     token,
     data,
     type,
+    app: frame?.application_id,
   };
 }
 
@@ -225,11 +243,24 @@ function questionOf(data: Fields): { text: string; files: ChatServiceFile[] } | 
     : undefined;
 }
 
-/** The one message "Ask my bot" was used on, and whether the person wrote it. */
-function targetOf(data: Fields, senderId: string) {
+/**
+ * The one message "Ask my bot" was used on, and whether the person wrote it. Of the one it answers,
+ * where Discord says it too, the files are only named. The app's own its bot knows.
+ */
+function targetOf(data: Fields, senderId: string, app: unknown) {
   const target = fields(fields(fields(data.resolved)?.messages)?.[String(data.target_id)]);
   if (typeof target?.content !== "string") return undefined;
-  const files = discordFiles(Array.isArray(target.attachments) ? target.attachments : []);
+  const filesOn = (message: Fields | undefined) =>
+    discordFiles(Array.isArray(message?.attachments) ? message.attachments : []);
+  const answered = fields(target.referenced_message);
+  const by = fields(answered?.author)?.id;
+  const quoted = (by === app ? [] : filesOn(answered)).map((file) => ({
+    ...file,
+    size: 0,
+    ...(by !== senderId && { others: true as const }),
+    unreadable: true as const,
+  }));
+  const files = [...filesOn(target), ...quoted].slice(0, CHAT_FILES_MAX);
   return { text: target.content, files, own: fields(target.author)?.id === senderId };
 }
 
@@ -274,7 +305,7 @@ export function discordChecked(
   )
     return undefined;
   const reply = { token: says.token, until: says.sentAt + 15 * 60_000 };
-  const checked = { ...given, sentAt: says.sentAt, reply };
+  const checked = { ...given, sentAt: says.sentAt, reply, direct: says.direct };
   const { what } = given;
   if (what.kind === "press")
     return says.type === 3 && says.data.custom_id === `${what.press} ${what.card}`
@@ -291,7 +322,7 @@ export function discordChecked(
     return asked && { ...checked, what: { ...what, ...asked } };
   }
   if (what.kind !== "ask") return undefined;
-  const target = targetOf(says.data, says.senderId);
+  const target = targetOf(says.data, says.senderId, says.app);
   return target && { ...checked, what: { ...what, question: "", ...target } };
 }
 

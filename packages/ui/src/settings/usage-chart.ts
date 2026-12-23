@@ -29,6 +29,7 @@ export const countedFromLine = (at: number): string =>
 /** A count in a few characters: 25.2M, 840K, 912. */
 export function shortCount(n: number): string {
   const trim = (value: number, digits: number) => String(+value.toFixed(digits));
+  if (n >= 1e12) return `${trim(n / 1e12, 2)}T`;
   if (n >= 1e9) return `${trim(n / 1e9, 2)}B`;
   if (n >= 1e6) return `${trim(n / 1e6, 2)}M`;
   if (n >= 1e3) return `${trim(n / 1e3, n >= 1e5 ? 0 : 1)}K`;

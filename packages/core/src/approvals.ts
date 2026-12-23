@@ -114,6 +114,13 @@ export type ApprovalMail = {
 /** What an engine approval asks to do, as the engine recorded it from the agent's call. */
 export type ApprovalAction = {
   computer?: "consent" | "accessibility" | "recording";
+  /** With `consent`: the bot may only look at the Mac, and so may what is allowed here. */
+  macLevel?: "view";
+  /**
+   * A bot that may only look at its Mac asks to control it. `given` once the engine's record says
+   * it may: an answer alone doesn't.
+   */
+  macControl?: "asked" | "given";
   mail?: ApprovalMail;
   installClawtrate?: true;
   macAccess?: "checking" | "granted";
@@ -126,6 +133,8 @@ export type ApprovalAction = {
   reason?: string;
   /** It can be answered with "Always allow": the engine keeps this one exact action for the bot. */
   exact?: true;
+  /** Allowed, it closes the person's connected accounts, which the bot could use, for its chat. */
+  closesAccounts?: true;
 };
 
 /** A tool by its own name, as a person reads it: "Skill", "mail's send", "mail". */

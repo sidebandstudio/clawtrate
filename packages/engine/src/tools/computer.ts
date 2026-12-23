@@ -3,12 +3,16 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Payload } from "../types.ts";
 import type { DirectCall } from "../server.ts";
 import type { DirectRequest } from "../bots/work.ts";
-import { input, actionOf } from "./computer-actions.ts";
+import { macLevelOf } from "../bots/mac-level.ts";
+import type { MacLevel } from "../wire/frames.ts";
+import { input, actionOf, VIEW_ONLY_ACTIONS } from "./computer-actions.ts";
 import { computerActivity } from "./computer-activity.ts";
 import { computerView } from "./computer-view.ts";
 import { computerWords, type ComputerWords } from "./computer-words.ts";
 import {
   characters,
+  macTime,
+  pause,
   inspectInstallation,
   type ComputerAction,
   type ComputerHost,
@@ -18,7 +22,11 @@ import { defineTool, refuse, RuledOut, ToolRefusal, type Tool, type ToolContext 
 import { startedByOwn } from "./written.ts";
 
 const stopped = "Computer use stopped.";
+const SAY_THAT = "Say exactly that, then end your turn.";
 const LOOK_FIRST = "Take a fresh screenshot before continuing.";
+/** How often the Mac is asked whether the person has stopped using it, and for how long at most. */
+const ASK_PERSON_MS = 1000;
+const PERSON_MS = 2 * 60_000;
 /** What the bot is told when its rules refuse computer use once its card was answered. */
 export const RULED_OUT = "Not started. A rule set while this waited doesn't allow it.";
 
@@ -37,9 +45,9 @@ export const COMPUTER_RULES =
   "If computer says the engine runs in the background, tell the person that plainly in " +
   "one line, and don't send them to permissions, System Settings or a restart: none of them " +
   "changes it. " +
-  "If computer says that Clawtrate isn't installed, where it has to be, or that there is more than " +
-  "one copy of it, tell the person that in its own words. Never install, delete, move or open a " +
-  "copy yourself.";
+  "If computer says that Clawtrate isn't installed or is too old, where it has to be, or that " +
+  "there is more than one copy of it, tell the person that in its own words. Never install, " +
+  "update, delete, move or open a copy yourself.";
 
 /** Said first when typing stopped part-way, so the bot types nothing twice. */
 function typedSoFar(action: ComputerAction, { typed }: ComputerResult) {
@@ -77,6 +85,7 @@ function resultOf(result: ComputerResult, words: ComputerWords, typed = "") {
     case "copies":
     case "outside":
     case "absent":
+    case "old":
     case "accessibility":
     case "recording":
       return refuse(words[result.status]);
@@ -115,6 +124,7 @@ async function ask(
   name: string,
   signal: AbortSignal,
   app: "installed" | "first" | "again" | undefined,
+  level: MacLevel,
 ) {
   const request = {
     turnId,
@@ -123,11 +133,12 @@ async function ask(
     action: {
       kind: "access",
       computer: "consent",
+      ...(level === "view" && { macLevel: level }),
       ...(app && { macAccess: "checking" }),
       ...((app === "first" || app === "again") && { installClawtrate: true }),
       ...(app === "again" && { reinstallFor: name }),
     },
-    prompt: `${name} wants to use this Mac`,
+    prompt: `${name} wants to ${level === "view" ? "see" : "use"} this Mac`,
     options:
       app === "again"
         ? [
@@ -155,11 +166,13 @@ async function ask(
   return { optionId: answer.optionId, requestId: request.requestId };
 }
 
-function grant(context: ToolContext, optionId: string) {
+/** The yes its card asked for: nothing is granted once the bot's level is no longer `level`. */
+function grant(context: ToolContext, optionId: string, level: MacLevel) {
   return (
     context.commit("computer.permission", {
       botId: context.botId,
       on: true,
+      level,
       ...(optionId === "allow_once" && { taskId: context.taskId }),
     }).events.length > 0
   );
@@ -225,6 +238,24 @@ const mayUse = (
       (!run.asks || state.bot(run.botId)?.canUseMac === true),
   );
 
+/** One task, kept in memory alone, and who is told each time it changes. */
+function keptTask() {
+  let now: string | undefined;
+  const listeners = new Set<() => void>();
+  return {
+    task: () => now,
+    set(taskId: string | undefined) {
+      if (now === taskId) return;
+      now = taskId;
+      for (const listener of [...listeners]) listener();
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+}
+
 /** A single turn owns the display. A second call cannot queue input behind a pending approval. */
 export function computerTool(host: ComputerHost | null, name?: () => string | undefined) {
   let owner:
@@ -237,19 +268,26 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         stop: AbortController;
         busy: boolean;
         inspected?: true;
-        needsPicture: "control" | "setup" | undefined;
+        /** While its card for a yes is open: aborted once the level it asks about changes. */
+        card?: AbortController | undefined;
+        needsPicture: "control" | "setup" | "person" | undefined;
         stopReason?: string;
       }
     | undefined;
   let waiting: Waiting | undefined;
   let dispatch: Promise<ComputerResult> | undefined;
-  const activity = computerActivity(host, () => {
+  /** The task whose bot waits while the person uses the Mac. Never in the record. */
+  const person = keptTask();
+  /** The task whose bot has the Mac: from its first use a run may make until that is stopped. */
+  const session = keptTask();
+  const stopUse = () => {
     // Cancel the bot before releasing the pause. A local Stop is never a handback.
     owner?.stop.abort();
     view.stop();
     host?.closePreview?.();
     host?.close();
-  });
+  };
+  const activity = computerActivity(host, stopUse);
   const view = computerView(
     host,
     () => {
@@ -303,6 +341,37 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       card.finish(granted);
     }
   }
+  /**
+   * Waits here, not at the host, whose answer an added Mac's engine waits for 45 seconds at most.
+   * `person` when they never stopped for long enough, else what the Mac said once they had.
+   */
+  async function waitForPerson(
+    taskId: string,
+    name: string,
+    signal: AbortSignal,
+    runs: AbortSignal,
+  ): Promise<ComputerResult> {
+    const end = macTime() + PERSON_MS;
+    person.set(taskId);
+    activity?.bot(name, true);
+    try {
+      for (;;) {
+        await pause(ASK_PERSON_MS, signal).catch(() => undefined);
+        // Whoever took control has it now. The bot waits for them as it does at any other time.
+        if (signal.aborted || view.held() || !host) return { status: "ready" };
+        const asked = (dispatch = host.perform({ action: "quiet" }, signal));
+        const result = await asked.finally(() => {
+          if (dispatch === asked) dispatch = undefined;
+        });
+        if (view.held()) return { status: "ready" };
+        if (result.status !== "person" || macTime() >= end) return result;
+      }
+    } finally {
+      person.set(undefined);
+      // A call given up is no end of the run, whose bot still has the Mac.
+      if (!runs.aborted) activity?.bot(name);
+    }
+  }
   const endRun = () => {
     owner?.stop.abort();
     owner = undefined;
@@ -326,10 +395,23 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       if (!bot || turn.worksOn !== undefined) return refuse(words.otherBot);
       if (!host) return refuse(words.background);
       if (view.stopped(taskId, turn.id)) return refuse(stopped);
+      const level = () =>
+        record.view((state) => {
+          const now = state.bot(botId);
+          return now ? macLevelOf(now) : "control";
+        });
+      /** Its level as it is now lets the bot look and no more, and this call would do more. */
+      const tooMuch = () => level() === "view" && !VIEW_ONLY_ACTIONS.has(action.action);
+      if (tooMuch()) return refuse(words.viewOnly);
+      /** Why a call that was cut off did nothing more. */
+      const cutOff = () => (tooMuch() && !context.signal.aborted ? words.viewOnly : stopped);
       if (!owner) {
         const stop = new AbortController();
-        if (activity)
-          stop.signal.addEventListener("abort", () => activity.bot(undefined), { once: true });
+        const ended = () => {
+          activity?.bot(undefined);
+          session.set(undefined);
+        };
+        stop.signal.addEventListener("abort", ended, { once: true });
         owner = {
           botId,
           taskId,
@@ -349,90 +431,126 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       const signal = AbortSignal.any([context.signal, run.stop.signal]);
       try {
         const allowed = () => mayUse(context, run);
-        let missing: Permission | undefined;
-        let result: ComputerResult = { status: "ready" };
-        const installation = !run.inspected ? host.installation : undefined;
-        const missingApp =
-          installation && (await inspect(installation, signal, run.stop, words)) === "missing";
-        if (missingApp || !allowed()) {
-          // An installed app may already be reporting a missing Mac grant. A check on
-          // a closed link uses the passive probe and cannot launch the desktop.
-          const state =
-            !installation || (!missingApp && host.prepareCapture)
-              ? await host.perform({ action: "check" }, signal)
-              : undefined;
-          if (signal.aborted) return refuse(stopped);
-          if (
-            state?.status === "locked" ||
-            state?.status === "display" ||
-            state?.status === "copies" ||
-            state?.status === "outside" ||
-            state?.status === "absent" ||
-            state?.status === "failed"
-          ) {
-            run.stop.abort();
-            return resultOf(state, words);
-          }
-          const app = missingApp
-            ? bot.canUseMac
-              ? "again"
-              : "first"
-            : installation
-              ? "installed"
-              : undefined;
-          const answer = await ask(context, turn.id, bot.name, signal, app);
-          if (!answer || signal.aborted) {
-            run.stop.abort();
-            return refuse(stopped);
-          }
-          if (installation) {
-            let verified = false;
-            const ruledOut = () => context.ruledOut?.() === true;
-            try {
-              await confirmApp(installation, !!missingApp, signal, run.stop, words, ruledOut);
-              if (ruledOut()) return refuse(RULED_OUT);
-              verified = !signal.aborted;
-            } finally {
-              // Settle the card and the grant together, even when verification failed.
-              const result = context.commit("computer.confirm", {
-                turnId: turn.id,
-                requestId: answer.requestId,
-                verified,
-              });
-              if (!result.events.some((event) => event.kind === "request.changed"))
-                run.stop.abort();
+        const onThisMac = () =>
+          record.view((state) => {
+            const now = state.bot(botId);
+            return now?.status === "ready" && now.worksOn === null;
+          });
+        /**
+         * Returns once the run may use the Mac at the bot's level, asking the person where it may
+         * not yet, with the Mac's own permission still missing. A card asks about one level: it
+         * closes when that changes, and the call starts here again.
+         */
+        const permitted = async (): Promise<Permission | undefined> => {
+          const settle = (requestId: string, verified: boolean) =>
+            context
+              .commit("computer.confirm", { turnId: turn.id, requestId, verified })
+              .events.some((event) => event.kind === "request.changed");
+          for (;;) {
+            if (tooMuch()) return refuse(words.viewOnly);
+            const installation = !run.inspected ? host.installation : undefined;
+            const missingApp =
+              installation && (await inspect(installation, signal, run.stop, words)) === "missing";
+            if (!missingApp && allowed()) return undefined;
+            // An installed app may already be reporting a missing Mac grant. A check on
+            // a closed link uses the passive probe and cannot launch the desktop.
+            const state =
+              !installation || (!missingApp && host.prepareCapture)
+                ? await host.perform({ action: "check" }, signal)
+                : undefined;
+            if (signal.aborted) return refuse(cutOff());
+            if (
+              state?.status === "locked" ||
+              state?.status === "display" ||
+              state?.status === "copies" ||
+              state?.status === "outside" ||
+              state?.status === "absent" ||
+              state?.status === "old" ||
+              state?.status === "failed"
+            ) {
+              run.stop.abort();
+              resultOf(state, words);
             }
-            // A sleeping app can only report its presence. Focus may have changed
-            // during consent even if we could not observe the earlier Mac permission.
-            run.needsPicture = "setup";
+            const asked = level();
+            if (tooMuch()) return refuse(words.viewOnly);
+            const app = missingApp
+              ? record.view((now) => now.bot(botId))?.canUseMac
+                ? "again"
+                : "first"
+              : installation
+                ? "installed"
+                : undefined;
+            const card = (run.card = new AbortController());
+            try {
+              const until = AbortSignal.any([signal, card.signal]);
+              const answer = await ask(context, turn.id, bot.name, until, app, asked);
+              if (card.signal.aborted && !signal.aborted) {
+                // A yes that came just before is one to the level it asked about: it gives nothing.
+                if (answer) settle(answer.requestId, false);
+                continue;
+              }
+              if (!answer || signal.aborted) {
+                run.stop.abort();
+                return refuse(cutOff());
+              }
+              if (installation) {
+                let verified = false;
+                const ruledOut = () => context.ruledOut?.() === true;
+                try {
+                  await confirmApp(installation, !!missingApp, signal, run.stop, words, ruledOut);
+                  if (ruledOut()) return refuse(RULED_OUT);
+                  verified = !signal.aborted;
+                } finally {
+                  // Settle the card and the grant together, even when verification failed.
+                  const settled = settle(answer.requestId, verified && !card.signal.aborted);
+                  if (!settled && !card.signal.aborted) run.stop.abort();
+                }
+                // A sleeping app can only report its presence. Focus may have changed
+                // during consent even if we could not observe the earlier Mac permission.
+                run.needsPicture = "setup";
+              }
+              const granted =
+                !signal.aborted && (installation || grant(context, answer.optionId, asked));
+              if (card.signal.aborted && !signal.aborted) continue;
+              if (!granted || signal.aborted) {
+                run.stop.abort();
+                return refuse(cutOff());
+              }
+              run.asks = false;
+              // A Mac grant can change while the bot's own consent card is still open.
+              return host.prepareCapture &&
+                (state?.status === "accessibility" || state?.status === "recording")
+                ? state.status
+                : undefined;
+            } finally {
+              run.card = undefined;
+            }
           }
-          if (signal.aborted || (!installation && !grant(context, answer.optionId))) {
-            run.stop.abort();
-            return refuse(stopped);
-          }
-          run.asks = false;
-          // A Mac grant can change while the bot's own consent card is still open.
-          if (
-            host.prepareCapture &&
-            (state?.status === "accessibility" || state?.status === "recording")
-          ) {
-            missing = state.status;
-          }
-        }
+        };
+        let missing = await permitted();
+        let result: ComputerResult = { status: "ready" };
         run.inspected = true;
         // Until its first picture a run starts nothing on the Mac, neither the app nor its driver.
         if (run.needsPicture === "setup" && action.action !== "screenshot" && !missing) {
-          if (signal.aborted || !allowed()) return refuse(stopped);
+          if (signal.aborted || !allowed()) return refuse(cutOff());
           return LOOK_FIRST;
         }
-        if (activity && !signal.aborted && allowed()) {
-          view.start();
-          activity.bot(bot.name);
+        if (!signal.aborted && allowed()) {
+          if (activity) view.start();
+          activity?.bot(bot.name);
+          // Said last: whoever hears of it may stop it at once.
+          if (!signal.aborted) session.set(taskId);
         }
         // Only the active app can confirm the grant and take the discarded setup frame.
         if (missing && !signal.aborted && allowed())
           result = await host.perform({ action: "check" }, signal);
-        while (!signal.aborted && allowed()) {
+        while (!signal.aborted) {
+          if (!allowed()) {
+            // Its level went up while this waited: the yes it had was for looking, so it asks again.
+            if (!onThisMac()) break;
+            missing = (await permitted()) ?? missing;
+            continue;
+          }
           if (result.status === "ready") {
             const held = view.held();
             if (held) {
@@ -449,10 +567,13 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
             missing = undefined;
             if (!prepare && run.needsPicture && action.action !== "screenshot") {
               if (run.needsPicture === "setup") return LOOK_FIRST;
+              if (run.needsPicture === "person") return refuse(`${words.meanwhile} ${LOOK_FIRST}`);
               return refuse("Control returned. Take a fresh screenshot before continuing.");
             }
             // A rule can come while the person sets the Mac up, or holds it.
             if (context.ruledOut?.()) return refuse(RULED_OUT);
+            // The level as it is as this goes out: nothing is awaited between the two.
+            if (tooMuch()) return refuse(words.viewOnly);
             const sent: Promise<ComputerResult> = (dispatch = prepare
               ? prepare(signal)
               : host.perform(action, signal));
@@ -466,6 +587,26 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
               if (result.status === "ready") continue;
               break;
             }
+            if (result.status === "person") {
+              const typed = typedSoFar(action, result);
+              const waited = await waitForPerson(run.taskId, bot.name, signal, run.stop.signal);
+              if (signal.aborted) break;
+              if (waited.status === "person") {
+                run.stopReason = words.busy;
+                run.stop.abort();
+                host.close();
+                return `${words.busy} ${SAY_THAT}${typed && ` ${typed.trim()}`}`;
+              }
+              if (waited.status === "stale" || (waited.status === "ready" && result.typed)) {
+                run.needsPicture ??= "person";
+                return refuse(
+                  `${typed}${typed ? words.meanwhileRest : words.meanwhile} ${LOOK_FIRST}`,
+                );
+              }
+              result = { ...waited, typed: result.typed };
+              // All they did was before the bot's latest picture, so what it had planned still holds.
+              if (result.status === "ready") continue;
+            }
           }
           // Asking again after a grant would type the first part twice.
           if (result.typed) break;
@@ -476,8 +617,8 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         // Losing an app that never opened ends the run too, but nobody pressed Stop.
         if (result.status === "unopened" && !context.signal.aborted)
           return (run.stopReason = words.unopened);
-        if (signal.aborted) return refuse(stopped);
         const typed = typedSoFar(action, result);
+        if (signal.aborted) return refuse(tooMuch() ? typed + cutOff() : stopped);
         if (
           result.status === "capture-failed" ||
           result.status === "confirmation" ||
@@ -491,7 +632,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         if (result.status === "locked" || result.status === "display") run.stop.abort();
         return resultOf(result, words, typed);
       } catch (error) {
-        if (signal.aborted && !(error instanceof ToolRefusal)) return refuse(stopped);
+        if (signal.aborted && !(error instanceof ToolRefusal)) return refuse(cutOff());
         throw error;
       } finally {
         run.busy = false;
@@ -500,6 +641,10 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
   });
   return {
     tool,
+    /** The task whose bot waits while the person uses the Mac, and each change of it. */
+    person,
+    /** The task whose bot has the Mac, and each change of it. */
+    session,
     close() {
       activity?.clear();
       view.stop();
@@ -523,6 +668,28 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
             ? { refused: computerWords(name?.()).otherBot }
             : { value: null };
         },
+        "computer.level"({ botId, level }: Payload) {
+          const { receipt } = commit("computer.level", { botId, level });
+          return receipt.status === "refused"
+            ? { refused: computerWords(name?.()).otherBot }
+            : { value: null };
+        },
+        "computer.level.undo"({ botId, changeId }: Payload) {
+          const { receipt } = commit("computer.level.undo", { botId, changeId });
+          return receipt.status === "refused"
+            ? { refused: receipt.error ?? computerWords(name?.()).otherBot }
+            : { value: null };
+        },
+        /**
+         * The menu bar's Stop computer use, pressed for the bot of this task: the same function.
+         * Another bot may have the Mac by the time the press arrives, and that one goes on: the
+         * answer is whether anything was stopped.
+         */
+        "computer.stop"({ taskId }: Payload) {
+          const has = typeof taskId === "string" && session.task() === taskId;
+          if (has) (activity?.stop ?? stopUse)();
+          return { value: has };
+        },
         "computer.settings"({ turnId, requestId }: Payload) {
           if (!waiting || waiting.turnId !== turnId || waiting.requestId !== requestId)
             return { refused: "This request has ended." };
@@ -536,6 +703,16 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         owner.stop.abort();
         host?.close();
       }
+    },
+    /**
+     * The bot's level changed. A card open for the level before closes, and its call asks anew. Down
+     * to View only, what the bot is doing on the Mac stops at once, as when its access is turned
+     * off, and its next call starts over, so it may still look. One the person stopped stays so.
+     */
+    level(botId: unknown, level: unknown) {
+      if (!owner || owner.botId !== botId || owner.stop.signal.aborted) return;
+      if (owner.card) owner.card.abort();
+      else if (level === "view") endRun();
     },
     skip(requestId: unknown) {
       if (waiting && waiting.requestId === requestId) owner?.stop.abort();

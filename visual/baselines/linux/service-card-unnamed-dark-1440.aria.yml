@@ -1,0 +1,7 @@
+- region "Post this in Discord?":
+  - heading "Post this in Discord?" [level=2]
+  - paragraph: Everyone there sees it.
+  - article "The reply":
+    - paragraph: The disks on the rack are at 71% after Tuesday's cleanup. The next check is on Monday.
+  - button "Post"
+  - button "Don’t post"

@@ -77,13 +77,15 @@
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group "You":
       - paragraph: Is last night's backup log fine, and how full is the disk?
+    - group "Otto":
+      - paragraph: Both logs are fine. Checking how full the disk is.
+    - 'button "Otto, working: Running commands." [expanded]': Running commands · 3 actions
     - group:
       - text: Read 2 files backup-2026-11-15.log, prune-2026-11.log
       - time: 2.0s
-    - group "Otto":
-      - paragraph: Both logs are fine. Checking how full the disk is.
     - group: Running du -sh /srv/media/* 0:31
-    - 'button "Otto, working: Running commands. Show the action."': Running commands · 3 actions
+    - paragraph:
+      - button "Copy run id"
     - status
   - button "Attach files"
   - textbox "Message Otto"

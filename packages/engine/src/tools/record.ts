@@ -16,6 +16,7 @@ import { GAVE_UP, TASK_ONLY } from "../turns/task-result.ts";
 import {
   checkedMessage,
   lateReply,
+  nextOrdinal,
   replyRun,
   sendToTask,
   whyCommandRefused,
@@ -37,10 +38,12 @@ import type {
 import { MAX_MESSAGE_FILES, MAX_TASK_FILE_BYTES, reachesComputer } from "../wire/frames.ts";
 import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
 import { shownName } from "../bots/index.ts";
+import { macLevelOf } from "../bots/mac-level.ts";
 import { isClosedTo } from "../bots/bot.ts";
 import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
 import { MOVED_DURING_RUN, OTHER_COMPUTER, retriedTurns } from "./tool.ts";
 import { copyFiles, newFiles, type NamedFile } from "./put.ts";
+import { chatNoteEvents } from "../turns/chat-note.ts";
 import { firstMessageOf, MAX_TASKS_PER_MESSAGE, MESSAGE_FULL } from "../turns/first-message.ts";
 import { carried, chatOfTurn, speakerColumns } from "../turns/speaker.ts";
 import { ownWritten, turnDepth } from "./written.ts";
@@ -243,7 +246,7 @@ export function toolView(
           .prepare(
             `SELECT 1 FROM bots JOIN tasks ON tasks.bot_id = bots.id
         WHERE bots.id = ? AND tasks.id = ? AND bots.works_on IS NULL AND bots.status = 'ready'
-        AND (bots.can_use_mac = 1 OR tasks.can_use_mac = 1)`,
+        AND (bots.can_use_mac > 0 OR tasks.can_use_mac > 0)`,
           )
           .get(botId, taskId) !== undefined
       );
@@ -445,7 +448,9 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       bot?.status !== "ready" ||
       bot.worksOn !== null ||
       (option !== "allow_once" && option !== "always_allow") ||
-      (reinstall && !bot.canUseMac)
+      (reinstall && !bot.canUseMac) ||
+      // A yes covers what its card asked for: the level changed since.
+      (action.macLevel ?? "control") !== macLevelOf(bot)
     )
       return {
         events: [{ kind: "request.closed", taskId, payload: { turnId, requestId } }],
@@ -471,8 +476,11 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
   },
 
   "computer.permission"(state, { payload }) {
-    const { botId, taskId, on } = payload;
+    const { botId, taskId, on, level } = payload;
     const bot = typeof botId === "string" ? state.bot(botId) : undefined;
+    // A yes to a card covers what the card asked for (`level`), so none once that changed.
+    if (level !== undefined && bot && level !== macLevelOf(bot))
+      return { refused: "That bot's level changed." };
     if (bot?.status !== "ready" || bot.worksOn !== null || typeof on !== "boolean")
       return { refused: "This bot can't use this Mac." };
     if (
@@ -480,7 +488,15 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       (typeof taskId !== "string" || state.task(taskId)?.botId !== bot.id)
     )
       return { refused: "That task is not this bot's." };
-    return { events: [{ kind: "computer.changed", payload }], effects: [] };
+    return {
+      events: [
+        {
+          kind: "computer.changed",
+          payload: { botId, on, ...(taskId !== undefined && { taskId }) },
+        },
+      ],
+      effects: [],
+    };
   },
   /**
    * A `message_bot` call that waited, its wait ended before the reply: the reply comes back to the
@@ -686,6 +702,19 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
           },
         ]
       : [];
+    // Asked from a bot team's open chat, it is given what was said there.
+    const chatNote =
+      tool !== "message_bot"
+        ? []
+        : chatNoteEvents(
+            state,
+            {
+              ...{ source: parent, target, taskId },
+              ordinal: Number(message.payload.ordinal) + 1,
+              chatOrdinal: nextOrdinal(state, parent.id),
+            },
+            newId,
+          );
     const events: NewEvent[] = [
       {
         kind: "task.created",
@@ -718,6 +747,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       fromBot === undefined ? message : { ...message, payload: { ...message.payload, fromBot } },
       ...rest,
       ...leftLine,
+      ...chatNote,
       {
         kind: "task.titled",
         taskId,
@@ -978,11 +1008,15 @@ function firstPageVersion(messages: readonly Message[], file: TaskFile): string 
 export const TOOL_PROJECTORS: Record<string, Projector> = {
   "computer.changed"(db, { payload }) {
     const { botId, taskId, on } = payload;
+    // On View only a yes is for looking (2). One given for control before stays as it is (1).
+    const yes = `CASE WHEN ? = 0 THEN 0 WHEN can_use_mac = 1 THEN 1
+      ELSE 1 + (SELECT mac_view_only FROM bots WHERE id = ?) END`;
+    const given = [Number(on), String(botId)];
     if (typeof taskId === "string") {
-      db.prepare("UPDATE tasks SET can_use_mac = ? WHERE id = ?").run(Number(on), taskId);
+      db.prepare(`UPDATE tasks SET can_use_mac = ${yes} WHERE id = ?`).run(...given, taskId);
       return;
     }
-    db.prepare("UPDATE bots SET can_use_mac = ? WHERE id = ?").run(Number(on), String(botId));
+    db.prepare(`UPDATE bots SET can_use_mac = ${yes} WHERE id = ?`).run(...given, String(botId));
     if (!on) db.prepare("UPDATE tasks SET can_use_mac = 0 WHERE bot_id = ?").run(String(botId));
   },
   /**

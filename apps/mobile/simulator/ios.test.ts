@@ -66,6 +66,7 @@ import { WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { beforePicture, capture, picturedSteps } from "./picture-steps.ts";
 import { checkCreaturePreview } from "./creature-preview.ts";
+import { ChoiceRows, dragUntil } from "./drag-reads.ts";
 import { reset } from "./resets.ts";
 import {
   duoEntries,
@@ -11801,7 +11802,7 @@ describe("the iOS app", () => {
 
   it(
     "#3824: on the engine: on iPhone and the folded Duo, a five-choice question draws each choice the engine sent, read whole by dragging with the keyboard closed and open and at the largest text size, and a typed answer stays through unfolding",
-    // Each read is a few drags, a Maestro flow each, at up to a minute and a half a flow.
+    // At the largest text size a read takes dozens of drags, several to a Maestro flow.
     { tags: ["engine"], timeout: 90 * 60_000 },
     async () => {
       const { url, credential } = ownEngine();
@@ -11836,69 +11837,44 @@ describe("the iOS app", () => {
           bottom: below.y1,
         };
       };
-      // Even a tall row must be read in overlapping pieces. With the keyboard up on the
-      // folded Duo the only room to start a drag is a narrow strip above the composer.
-      const drag = (name: string, at: LayoutMap, toward: "above" | "below") => {
-        const { x, top, bottom } = shown(at);
-        const middle = (top + bottom) / 2;
-        const half = ((bottom - top) * (toward === "below" ? 1 : -1) * 3) / 8;
-        return steps(name, [
-          {
-            swipe: {
-              start: `${x}, ${Math.round(middle + half)}`,
-              end: `${x}, ${Math.round(middle - half)}`,
-              duration: 900,
-            },
-          },
-          still,
-        ]);
-      };
       /**
        * Drags from the card's title and Dismiss down to its Own answer, as a person reads it,
        * and gives each choice's words once every part of its row has shown; a row taller than
        * what shows is read in parts.
        */
-      const read = async (name: string) => {
-        for (let up = 0; ; up++) {
-          const at = await layout();
-          const title = at.get("question-title")?.[0];
-          const dismiss = at.get("question-dismiss")?.[0];
-          if (title && dismiss && title.y1 >= shown(at).top - 1) break;
-          if (up === 16) throw new Error(`${name}: the question's title out of reach`);
-          await drag(`${name}-up-${up}`, at, "above");
-        }
-        const seen = new Map<string, { text: string; height: number; from: number; to: number }>();
-        for (let down = 0; ; down++) {
-          const at = await layout();
-          const { top, bottom } = shown(at);
-          for (const letter of "ABCDE") {
-            const row = at.get(`question-option-${letter}`)?.[0];
-            const from = Math.max(row?.y1 ?? 0, top);
-            const to = Math.min(row?.y2 ?? 0, bottom);
-            if (!row || to <= from) continue;
-            const was = seen.get(letter);
-            if (was)
-              expect(from - row.y1, `${name}: skipped part of ${letter}`).toBeLessThanOrEqual(
-                was.to + 1,
-              );
-            seen.set(letter, {
-              text: row.text,
-              height: row.y2 - row.y1,
-              from: Math.min(was?.from ?? Infinity, from - row.y1),
-              to: Math.max(was?.to ?? -Infinity, to - row.y1),
-            });
-          }
-          const own = at.get("question-own")?.[0];
-          if (own && own.y1 >= top - 1 && own.y2 <= bottom + 1) break;
-          // At the largest size each folded row can take more than six overlapping drags.
-          if (down === 12 * sent.length)
-            throw new Error(`${name}: Own answer out of reach after ${[...seen.keys()].join("")}`);
-          await drag(`${name}-down-${down}`, at, "below");
-        }
-        return [..."ABCDE"].map((letter) => {
-          const row = seen.get(letter);
-          return row && row.from <= 1 && row.to >= row.height - 1 ? row.text : null;
+      const read = async (name: string, perFlow = 4) => {
+        const top = await dragUntil(`${name}-up`, {
+          start: await layout(),
+          toward: "above",
+          most: 16,
+          perFlow: 4,
+          shown,
+          done: (at) => {
+            const title = at.get("question-title")?.[0];
+            const dismiss = at.get("question-dismiss")?.[0];
+            return !!title && !!dismiss && title.y1 >= shown(at).top - 1;
+          },
         });
+        if (!top) throw new Error(`${name}: the question's title out of reach`);
+        // Even a tall row must be read in overlapping pieces. With the keyboard up on the
+        // folded Duo the only room to start a drag is a narrow strip above the composer.
+        const rows = new ChoiceRows(name, "ABCDE");
+        const end = await dragUntil(`${name}-down`, {
+          start: top,
+          toward: "below",
+          // At the largest size each folded row can take more than six overlapping drags.
+          most: 12 * sent.length,
+          perFlow,
+          shown,
+          done: (at) => {
+            const area = shown(at);
+            rows.add(at, area);
+            const own = at.get("question-own")?.[0];
+            return !!own && own.y1 >= area.top - 1 && own.y2 <= area.bottom + 1;
+          },
+        });
+        if (!end) throw new Error(`${name}: Own answer out of reach after ${rows.letters}`);
+        return rows.whole();
       };
 
       await steps("choices-3824-closed", [dismissKeyboard, still]);
@@ -11906,13 +11882,18 @@ describe("the iOS app", () => {
       expect(await read("choices-3824-closed")).toEqual(sent);
 
       // Back at the chat's end, where it opens, before the keyboard comes.
-      for (let down = 0; ; down++) {
-        const at = await layout();
-        const line = at.get("running")?.[0];
-        if (line && line.y2 <= shown(at).bottom + 1 && !at.has("jump-to-latest")) break;
-        if (down === 8) throw new Error("The chat's end out of reach");
-        await drag(`choices-3824-end-${down}`, at, "below");
-      }
+      const chatEnd = await dragUntil("choices-3824-end", {
+        start: await layout(),
+        toward: "below",
+        most: 8,
+        perFlow: 4,
+        shown,
+        done: (at) => {
+          const line = at.get("running")?.[0];
+          return !!line && line.y2 <= shown(at).bottom + 1 && !at.has("jump-to-latest");
+        },
+      });
+      if (!chatEnd) throw new Error("The chat's end out of reach");
 
       // Answering in your own words keeps the card, and its choices a drag away.
       const draft = { id: "composer-field", text: "Only the roses" };
@@ -11955,7 +11936,7 @@ describe("the iOS app", () => {
           scrollTo({ id: "question-dismiss" }, "UP", LARGEST_TEXT_SCROLL_MS),
           still,
         ]);
-        expect(await read("choices-3824-largest")).toEqual(sent);
+        expect(await read("choices-3824-largest", 10)).toEqual(sent);
         await steps("choices-3824-largest-draft", [see(draft)]);
       } finally {
         await reset(() => textSize("large"));

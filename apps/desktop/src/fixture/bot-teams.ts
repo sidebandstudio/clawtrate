@@ -31,6 +31,7 @@ const HOMES: BotTeam = {
   leadBotId: "pip",
   example: "Compare 14 Willow Lane with recent sales and tell me whether to book a tour.",
   revision: 1,
+  route: "lead",
   chatKey: null,
   members: [
     { botId: "pip", role: "Write one buyer brief with a recommendation." },
@@ -45,6 +46,7 @@ const RELEASE: BotTeam = {
   leadBotId: "otto",
   example: null,
   revision: 1,
+  route: "lead",
   chatKey: null,
   members: [
     { botId: "otto", role: "Decide, and say why." },
@@ -84,7 +86,8 @@ export function botTeamsScene(scene: BotTeamsScene, state: ClawtrateState): Claw
     bots,
     connection: {
       ...state.connection,
-      ...{ engine: true, computer: "Devbox", botTeams: true, botTeamProposals: true },
+      ...{ engine: true, computer: "Devbox" },
+      ...{ botTeams: true, botTeamProposals: true, botTeamOpen: true },
     },
     botTeams:
       scene === "none" || scene === "crowd" ? [] : scene === "many" ? [homes, RELEASE] : [homes],
@@ -98,6 +101,7 @@ const made = (id: string, team: BotTeamSettings, before?: BotTeam): BotTeam => (
   example: team.example || null,
   leadBotId: team.leadBotId,
   revision: (before?.revision ?? 0) + 1,
+  route: team.route,
   chatKey: null,
   // A removed bot is still removed.
   members: team.members.map((member) => ({

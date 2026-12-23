@@ -5,6 +5,7 @@ import type { BotView } from "./bots/record.ts";
 import type { BotTeamChatView } from "./bots/team-chat.ts";
 import type { BotTeamView } from "./bots/teams.ts";
 import type { BriefView } from "./briefs/state.ts";
+import type { Outside } from "./chat/tables.ts";
 import type { RunLimitView } from "./turns/run-limit.ts";
 import type { WeekLimitView } from "./turns/week-limit.ts";
 import type { CallView } from "./calls/record.ts";
@@ -12,13 +13,15 @@ import type { CheckInView } from "./checkins/state.ts";
 import type { ConnectionView } from "./connections/record.ts";
 import type { ImportView } from "./import/record.ts";
 import type { SettingsView } from "./settings.ts";
+import type { T3View } from "./t3code/record.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
 import type { StoredFile } from "./tools/put.ts";
 import type { Retry } from "./turns/retry.ts";
-import type { From, Speaker } from "./turns/speaker.ts";
+import type { From, SaidThere, Speaker } from "./turns/speaker.ts";
 import type {
   AgentRequest,
   Call,
+  ChatGiven,
   ChatService,
   HandoffStop,
   LinkState,
@@ -160,7 +163,8 @@ export interface StateView
     ConnectionView,
     ImportView,
     SubscriptionView,
-    SettingsView {
+    SettingsView,
+    T3View {
   readonly engineId: string;
   task(id: string): Task | undefined;
   /**
@@ -206,6 +210,7 @@ export interface StateView
    * sent it. Reads only who each is from, never the task's messages themselves. `pressed`: an
    * answer that only chose one of the question's options. `unknown`: said since the team began, by
    * no person the engine knows; one with no person and without it reads as the original owner's.
+   * What was said in a bot team's open chat is one of them, from everyone who spoke there.
    */
   wordsOf(
     turn: Pick<Turn, "taskId" | "messageId">,
@@ -216,6 +221,8 @@ export interface StateView
     late: boolean;
     pressed: boolean;
     unknown: boolean;
+    /** Only on what was said in a bot team's open chat (`turns/chat-note.ts`). */
+    said?: SaidThere;
   })[];
   /** The original owner's reference (`local_person`), or null before anything made it. */
   ownerPerson(): string | null;
@@ -227,10 +234,11 @@ export interface StateView
    * Each person whose words the task holds, once: of its messages, of the replies and
    * results that came back to it, and of the replies its waiting calls were given. With a team, null
    * among them when words came since it began from no person the engine knows, a routine's among
-   * them. `SEVERAL` among them for a message from Slack or Discord.
+   * them. `SEVERAL` among them for a message from Slack or Discord, but not with `forWork`, and for a
+   * chat that read someone else's words (`outside`).
    * An answer that only chose one of a question's options isn't among them.
    */
-  peopleIn(taskId: string): (string | null)[];
+  peopleIn(taskId: string, forWork?: boolean): (string | null)[];
   /**
    * Whether every word the task holds, and all its runs were given of other chats, is known to be
    * from `person`: with no person, or carried from where others spoke, it isn't. Stricter than
@@ -252,6 +260,16 @@ export interface StateView
   readService(turnId: string): boolean;
   /** Whether the turn used one of the owner's connected accounts, one under way among them. */
   usedAccount(turnId: string): boolean;
+  /**
+   * Whose real work the message `messageId` started from their private chat (`chat/work.ts`), and
+   * whether it still may go on; undefined for every other message.
+   */
+  workOf(messageId: string): { service: ChatService; person: string; holds: boolean } | undefined;
+  /**
+   * What first brought someone else's words into a chat a message came to through Slack or Discord,
+   * other than a message there; undefined while nothing did, and for any other chat.
+   */
+  outside(taskId: string): Outside | undefined;
   /** Who started the chat; null for the original owner, and for one several people's words did. */
   chatFrom(taskId: string): string | null;
   /** The people of `peopleIn` whose words there were said with less than `manage`, a Member's. */
@@ -381,8 +399,14 @@ export interface StateView
   stopAskingCard(botId: string): AgentRequest | undefined;
   /** Whether the person said no to such a card in the task and hasn't written there since. */
   stopAskingRefused(taskId: string): boolean;
+  /** The bot's open card asking for control of this Mac, in any of its tasks (`macControl`). */
+  macControlCard(botId: string): AgentRequest | undefined;
+  /** Whether the person said no to such a card in the task and hasn't written there since. */
+  macControlRefused(taskId: string): boolean;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];
+  /** Every request of the turn, in the order they came. */
+  requestsOf(turnId: string): AgentRequest[];
   /** The cards of the emails the turn's calls asked to send, oldest first. */
   mailAsked(turnId: string): AgentRequest[];
   /** Every email a bot asked to send that the record holds as sending, oldest first. */
@@ -486,6 +510,23 @@ export interface Handoff {
   /** A `start_task` that kept the work and its result in the task it started (`handoff: "task"`). */
   taskOnly: boolean;
 }
+
+/**
+ * What the line of `Message.chatGiven` keeps besides: the messages of a bot team's open chat its
+ * bot is given, as `StateView.saidInChat` names them, oldest first. No client is sent it.
+ */
+export interface ChatNote {
+  read: { id: string; at: number }[];
+  /** The team's name then. */
+  team: string;
+  /** The task of the same bot whose request was last given what was said before. */
+  before?: string;
+  said: SaidThere;
+}
+
+/** A line that says a bot is given an open chat, with the task it is in and the chat's. */
+export type KeptChatNote = ChatNote &
+  Pick<ChatGiven, "left" | "more"> & { taskId: string; chatId: string };
 
 /** A file a task's bot handed over; `updates`: the earlier delivery it takes the place of. */
 export interface HandedFile {

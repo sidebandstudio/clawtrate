@@ -465,6 +465,22 @@ export type AllowedAction =
 
 /** Each agent's option that allows a call once: Claude Code's, Codex's and Codex's older one. */
 export const ALLOW_ONCE: ReadonlySet<string> = new Set(["allow_once", "accept", "approved"]);
+/** Each agent's options that decline a call, or decline it and stop. */
+export const DECLINES: ReadonlySet<string> = new Set([
+  "decline",
+  "cancel",
+  "denied",
+  "abort",
+  "reject",
+  "reject_once",
+]);
+/** Each agent's options that its program goes on allowing by itself, past the one call. */
+export const ALLOW_ON: ReadonlySet<string> = new Set([
+  "always_allow",
+  "acceptForSession",
+  "approved_for_session",
+  "always",
+]);
 
 /** Claude Code's option that allows for good. */
 export const ALLOW_ALWAYS = "always_allow";

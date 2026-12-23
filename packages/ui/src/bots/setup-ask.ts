@@ -3,12 +3,14 @@
 
 import {
   cleanJob,
+  refusedWeekLimit,
   setupMessage,
   unansweredSend,
   type BridgeCommand,
   type ClawtrateBridge,
   type ConnectionState,
   type GatewayStamp,
+  type WeekLimitRefused,
 } from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
 
@@ -29,6 +31,8 @@ export type SetupAsk = {
   id?: string;
   /** On the engine, why its last send was refused, in the engine's words: shown under its button. */
   refused?: string;
+  /** With `refused`: that was for the bot's weekly limit, so it can go once past it. */
+  week?: WeekLimitRefused;
   /**
    * On the engine, for a bot a bot made: its whole job as read from it, shown before the ask is
    * pressed. The ask itself doesn't repeat it: the bot has it whole as its own instructions.
@@ -95,6 +99,7 @@ export function setupAskFor(
  * once sent, the line when it was refused or there was nowhere to send it. Never tried again.
  * On the engine (`engine`) a refusal is kept in its words, and the engine says why it can't send.
  * A first request that went and whose answer was lost is in the chat: it is never said to be unsent.
+ * `past`: once anyway, though its bot has used its tokens for the week.
  */
 export async function sendSetup(
   ask: SetupAsk,
@@ -102,8 +107,10 @@ export async function sendSetup(
   now: GatewayStamp | null,
   invoke: (command: Extract<BridgeCommand, { type: "sendSetupMessage" }>) => Promise<unknown>,
   engine = false,
+  past = false,
 ): Promise<SetupAsk | null> {
-  const unasked: SetupAsk = { ...ask, state: "unasked" };
+  const { week: _before, ...asked } = ask;
+  const unasked: SetupAsk = { ...asked, state: "unasked" };
   if (ask.state === "sending") return ask;
   const stamp = ask.state === "send" ? ask.stamp : now;
   if (!stamp || (stamp.gatewayId === null && !engine)) return unasked;
@@ -114,13 +121,16 @@ export async function sendSetup(
       text: ask.text,
       stamp,
       ...(ask.id ? { id: ask.id } : {}),
+      ...(past && { pastWeekLimit: true as const }),
     })) as { messageId: string; sent?: false } | undefined;
     // An offer's ask the gateway didn't take: its next press goes under the id this one ended on.
     return receipt?.sent === false ? { ...unasked, id: receipt.messageId } : null;
   } catch (error) {
     if (ask.request && unansweredSend(error)) return null;
     if (!engine) return unasked;
-    return { ...unasked, refused: error instanceof Error ? error.message : String(error) };
+    const week = refusedWeekLimit(error);
+    const reason = error instanceof Error ? error.message : String(error);
+    return { ...unasked, refused: reason, ...(week && { week }) };
   }
 }
 

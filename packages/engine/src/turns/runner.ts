@@ -13,6 +13,7 @@ import {
   isAboutServer,
   RulesNotHeldError,
   CantAnswerOnlyError,
+  CantAskEveryTimeError,
   SignInNeededError,
   TOOL_SERVER_NAME,
   unenforced,
@@ -98,6 +99,7 @@ import {
   SKILL_LINES_A_TURN,
   WARNING_LINES_A_TURN,
   type BotAgent,
+  type ChatService,
   type ContextPart,
   type FilesRefused,
 } from "../wire/frames.ts";
@@ -112,9 +114,11 @@ import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
 import type { ReplyFiles } from "../tools/reply-files.ts";
 import type { TaskFiles } from "./files.ts";
 import type { UsageReading } from "./usage.ts";
-import { briefHandoff, lateRepliesHandoff, taskHandoff } from "./handoff.ts";
+import { chatNoteText, taskHistory } from "./chat-note.ts";
+import { briefHandoff, lateRepliesHandoff } from "./handoff.ts";
 import { TaskAnswer } from "./task-result.ts";
-import type { LimitedTurn } from "../chat/limited.ts";
+import type { LimitedInput, LimitedTurn } from "../chat/limited.ts";
+import { CANT_WORK, WORK_OFF } from "../chat/work.ts";
 import type { Live } from "./live.ts";
 import {
   cutOffLine,
@@ -279,6 +283,11 @@ export interface BotSetup {
    * the turn, whose session no other turn goes on in. `instructions` are then all it is told.
    */
   readonly onlyAnswers?: string;
+  /**
+   * The runner's, for real work from a person's private chat (`chat/work.ts`): a session of its own
+   * that asks every time, keeps to the bot's folder and has the engine's tools for that alone.
+   */
+  readonly forWork?: ChatService;
   /** What the engine stops it from doing: its rules, held by its agent's adapter or not run. */
   readonly botRules?: BotRules;
   /** The bot's own text. */
@@ -345,10 +354,10 @@ export interface TurnRunnerOptions {
    */
   skills?: BotSkills;
   /**
-   * All that the turn of a message from Slack or Discord is told but the message itself
-   * (`chat/limited.ts`). Without it such a turn fails.
+   * All that the turn of a message from Slack or Discord is given but the message itself and its
+   * pictures (`chat/limited.ts`). Without it such a turn fails.
    */
-  onlyAnswers?(turn: LimitedTurn): string;
+  onlyAnswers?(turn: LimitedTurn): LimitedInput;
   /** Runs a turn on the machine it was sent for. Without it such a turn fails. */
   machines?: Pick<MachineHub, "adapter" | "linked" | "dropped">;
   /** A machine's name now, which the line of a turn it was cut off from says. */
@@ -404,6 +413,8 @@ export interface GrantCalls {
   asks?: boolean;
   /** Its program was opened to ask before changes (`ToolContext.asksChanges`). */
   asksChanges?: boolean | "never";
+  /** Real work from a person's private chat: its own few tools, for such turns alone. */
+  work?: boolean;
 }
 
 /** What the runner asks of the engine's tool endpoint. */
@@ -782,6 +793,8 @@ interface Begun {
   readonly resumedOn: string;
   /** What a brief routine's run was frozen by, and is handed by: how its session opens too. */
   readonly briefIds: RunIds;
+  /** For a turn that only answers: the text files on its message, which go with it as text. */
+  readonly attached: LimitedInput["attached"];
 }
 
 /** A turn its handler is running. */
@@ -2261,6 +2274,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // first. The session is told the tools from the grant, so one of the two always asks.
       asks: !elsewhere && !ownPermissions,
       asksChanges: opensAsking(bot),
+      ...(bot.forWork !== undefined && { work: true }),
     });
     // Held the moment it opens, so a close or a delete from then on closes it with the others.
     let held: Held | undefined;
@@ -2269,18 +2283,21 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // one holds it already, and its agent gives the program none of it.
     const history = onlyAnswers
       ? undefined
-      : taskHandoff(record, {
+      : taskHistory(record, {
           taskId: task.id,
           before: messageId,
           timeZone,
           readTask: granted !== undefined,
           elsewhere,
+          asks: opensAsking(bot) === true,
         });
     const earlier = messages.slice(
       0,
       messages.findIndex((each) => each.id === messageId),
     );
-    const afterService = earlier.findLast((each) => each.role === "person")?.via !== undefined;
+    const before = earlier.findLast((each) => each.role === "person");
+    const afterService =
+      before?.via !== undefined && record.view((state) => state.workOf(before.id)) === undefined;
     const ownFolder = onlyAnswers ? mkdtempSync(join(tmpdir(), "clawtrate-answer-")) : undefined;
     // Read last, so a change from here on, even while it opens, is one the next turn finds.
     const openedWith = onlyAnswers ? undefined : marksOf(machine, readSkills(task.botId));
@@ -2295,6 +2312,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(bot.permissions === undefined || ownPermissions
         ? {}
         : { permissionMode: bot.permissions }),
+      ...(bot.forWork !== undefined && { asksEveryTime: true, ownFolderOnly: true }),
       ...(bot.botRules === undefined ? {} : { rules: bot.botRules }),
       ...(files === undefined ? {} : { filesFolder: files.folder(task.id) }),
       ...(granted === undefined ? {} : { toolServer: granted.toolServer }),
@@ -2389,6 +2407,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     await opened.catch((error: unknown) => {
       // Its program changed since it was asked: nothing of it was started for the turn.
       if (error instanceof CantAnswerOnlyError) throw new LineError(CANT_ONLY_ANSWER);
+      if (error instanceof CantAskEveryTimeError) throw new LineError(CANT_WORK);
       // Refused for want of a sign-in the person runs: the line says what to run.
       const line =
         error instanceof SignInNeededError
@@ -2429,9 +2448,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // for, never one chosen here. While that machine isn't linked, the turn waits queued, holding
     // no running slot, until the machine is back (`machine.back`) or the person cancels it.
     const machine = queued?.worksOn;
-    // A message from Slack or Discord is only answered, by an agent here that can be held to that.
-    const onlyAnswers = message.via !== undefined;
-    if (onlyAnswers && machine !== undefined) {
+    // A message from Slack or Discord is only answered, by an agent here that can be held to that,
+    // but for one its person lets do real work, by one that can be held to what that may do.
+    const work = record.view((state) => state.workOf(message.id));
+    const onlyAnswers = message.via !== undefined && work === undefined;
+    if (message.via !== undefined && machine !== undefined) {
       return finish(turn, "failed", { kind: "other" }, ONLY_ANSWERS_HERE);
     }
     if (machine !== undefined) {
@@ -2510,20 +2531,33 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const line = rulesNotHeldLine(bot.agent, cannot);
       return finish(turn, "failed", { kind: "other", rulesNotHeld: true }, line);
     }
+    let inText: LimitedInput["attached"];
+    if (work !== undefined) {
+      if (record.view((state) => state.workOf(message.id))?.holds !== true)
+        return finish(turn, "failed", { kind: "other" }, WORK_OFF);
+      const { asksEveryTime, ownFolderOnly } = adapter.capabilities();
+      // Its program not looked at yet can be tried: opening the session looks, and refuses.
+      const can = asksEveryTime === true || asksEveryTime === "unknown";
+      if (!can || ownFolderOnly !== true || tools === undefined)
+        return finish(turn, "failed", { kind: "other" }, CANT_WORK);
+      bot = { ...bot, permissions: "ask", forWork: work.service };
+    }
     if (onlyAnswers) {
       if (adapter.capabilities().answersOnly !== true || options.onlyAnswers === undefined) {
         return finish(turn, "failed", { kind: "other" }, CANT_ONLY_ANSWER);
       }
-      const instructions = options.onlyAnswers({
+      const { attached, instructions } = options.onlyAnswers({
         id: turn.id,
         botId: task.botId,
         taskId: task.id,
         timeZone,
+        now: clock.now(),
       });
+      inText = attached;
       const { permissions: _permissions, parts: _parts, rules: _rules, ...setup } = bot;
       bot = { ...setup, instructions, onlyAnswers: turn.id };
     }
-    const canSteer = adapter.capabilities().canSteer && !onlyAnswers;
+    const canSteer = adapter.capabilities().canSteer && message.via === undefined;
     const subscription = bot.subscription ?? bot.agent;
     const { choice, fastUnavailable } =
       machine === undefined
@@ -2596,6 +2630,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       resuming,
       resumedOn,
       briefIds,
+      attached: inText,
     });
   };
 
@@ -2603,6 +2638,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const give = async (turn: Running, begun: Begun): Promise<void> => {
     const { task, messages, message, bot, adapter, choice, machine, resuming, resumedOn } = begun;
     const { briefIds } = begun;
+    const asks = briefIds.asksChanges === true;
     const { whenEnded } = turn;
     try {
       checkHome(turn, bot);
@@ -2616,7 +2652,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         turn,
         machine,
       ));
-      if (turn.stopRequested) return finish(turn, "stopped");
+      const work = record.view((state) => state.workOf(message.id));
+      if (turn.stopRequested || work?.holds === false) return finish(turn, "stopped");
       // Its machine went as the session opened, before this turn held it.
       if (held.machine !== undefined && machines?.dropped(held.session) === true) {
         return waitsAgain(turn);
@@ -2659,12 +2696,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // a check-in's run are never the person's command.
       const command = record.view((state) => isCommand(state, message, task.botId));
       const elsewhere = worksElsewhere(held.machine);
-      const onlyAnswers = message.via !== undefined;
+      const onlyAnswers = message.via !== undefined && work === undefined;
       const changed = changedText(held.given, held.text);
       const note =
         command || onlyAnswers
           ? undefined
-          : situation?.note(task, held.told, held.machine, undefined, changed);
+          : situation?.note(task, held.told, held.machine, undefined, changed, work !== undefined);
       if (note !== undefined) {
         turn.told = note.told;
         turn.tellsText = changed !== undefined;
@@ -2693,12 +2730,21 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const told = (note?.unlinked ?? []).map(({ messageId, taskId }) => ({ messageId, taskId }));
       // Replies that came back after a wait ended, with no turn of their own: an ordinary turn
       // gives them, and they count as given from then on.
-      const late = command || onlyAnswers ? [] : record.view((state) => state.lateReplies(turn.id));
+      const late =
+        command || message.via !== undefined
+          ? []
+          : record.view((state) => state.lateReplies(turn.id));
       const replies = late.map((each) => each.id);
       const givenBefore = late.some((each) => record.view((state) => state.given(each.id)));
       // Its files are there before that commit: a restart half-way through them runs it again, and
       // one that can't be put there leaves the message not given.
-      const attached = given(turn, message);
+      const inText = begun.attached;
+      const attached = given(
+        turn,
+        inText === undefined
+          ? message
+          : { ...message, files: message.files.filter(({ id }) => !inText.ids.includes(id)) },
+      );
       // The attempt is `sending` in this commit, flushed before the input goes: a restart from
       // here on never gives it again.
       mustCommit(turn.taskId, `${turn.prefix}:handed`, "turn.hand", {
@@ -2716,16 +2762,22 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const history = command
         ? undefined
         : held.history !== undefined && givenBefore
-          ? taskHandoff(record, {
+          ? taskHistory(record, {
               taskId: task.id,
               before: message.id,
               timeZone,
               readTask: held.revoke !== undefined,
               elsewhere,
+              asks,
               without: new Set(replies),
             })
           : held.history;
       const owing = history !== undefined && held.resumedOwing;
+      // What was said in the bot team's open chat it was asked from goes first, on its own.
+      const chatNote = late.find((each) => each.chatGiven !== undefined);
+      const chatText =
+        chatNote &&
+        record.view((state) => chatNoteText(state, chatNote.id, { timeZone, elsewhere, asks }));
       // Another bot's brief, or its reply that came back, goes in a handoff of its own, ahead of
       // the note: never that bot's conversation.
       const brief = briefHandoff(record, {
@@ -2734,12 +2786,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         timeZone,
         readTask: held.revoke !== undefined,
         machine: held.machine,
+        withChat: chatText !== undefined,
       });
+      const cameBack = late.filter((each) => each !== chatNote);
       const lateHandoff =
-        late.length === 0
+        cameBack.length === 0
           ? undefined
           : lateRepliesHandoff(record, {
-              replies: late,
+              replies: cameBack,
               timeZone,
               readRepliesFrom: held.revoke !== undefined ? held.machine : undefined,
             });
@@ -2773,6 +2827,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const context = [
         owing ? history : undefined,
         assignment,
+        chatText,
         brief?.handoff,
         lateHandoff,
         briefRoutine && briefRunText(briefRoutine),
@@ -2780,6 +2835,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         personRoutine ? ROUTINE_REPLY_NOTE : undefined,
         accountsNote,
         spoken,
+        inText?.text,
       ].filter((part) => part);
       await held.session.startTurn({
         turnId: turn.id,

@@ -150,7 +150,7 @@ import "./bots/bots.css";
 import { RoutinesView } from "./routines/RoutinesView.tsx";
 import { ROUTINES_HOME, type RoutinesNav } from "./routines/nav.ts";
 import { BriefShellContext, type BriefShell } from "./brief/BriefReply.tsx";
-import { shownStamp } from "./stamp.ts";
+import { botListStamp, shownStamp } from "./stamp.ts";
 import { ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
 import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
@@ -182,7 +182,7 @@ import {
 import { onComposerSent } from "./Composer.tsx";
 import { addLinkWords } from "./link-words.ts";
 import { onReadingSent } from "./work/reading-ask.ts";
-import { CoveredBot } from "./settings-close.ts";
+import { CoveredBot, openedOver, type Behind } from "./settings-close.ts";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { EngineUpdatedNotice } from "./Updates.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
@@ -241,6 +241,7 @@ export function Shell({
   inert = false,
   routinesLinkRef,
   botLinkRef,
+  watchLinkRef,
   cover: card,
   settings = null,
   onCloseSettings,
@@ -265,6 +266,8 @@ export function Shell({
   routinesLinkRef?: RefObject<((botId: string) => void) | null>;
   /** Set to what opens a bot's own conversation, for Settings. */
   botLinkRef?: RefObject<OpenBot | null>;
+  /** Set to what opens a bot's chat with its Computer tab, for Settings. */
+  watchLinkRef?: RefObject<((botId: string, key: string) => void) | null>;
   /**
    * What stands where a chat would be while there are no bots to show (another computer that
    * can't be reached, or let this one go); in one pane, under the rail's top. The app's frame
@@ -705,7 +708,7 @@ export function Shell({
       ).catch(() => {}),
     [send],
   );
-  const askSetup = (key: string, { ask, bot, away }: HeldAsk) => {
+  const askSetup = (key: string, { ask, bot, away }: HeldAsk, past = false) => {
     if (!stillOnSetupHome() || setupBridge.getState().botHomeId !== state.botHomeId) return;
     // Only to the bot it was made for, on its engine, as that engine made it.
     if (madeBotNow(bot, setupBridge.getState()) !== "here") return;
@@ -727,6 +730,7 @@ export function Shell({
       gatewayStamp(state.connection),
       (command) => setupBridge.invoke(command),
       state.connection.engine,
+      past,
     ).then((next) => {
       // An ask from a job's offer: the offer says when it wasn't sent, in any conversation.
       const kept = askAnswered(going, next);
@@ -2103,6 +2107,17 @@ export function Shell({
     setWorkTab("computer");
     requestAnimationFrame(() => document.getElementById("work-tab-computer")?.focus());
   }, [setPanel, setWorkTab]);
+  useEffect(() => {
+    if (!watchLinkRef) return;
+    watchLinkRef.current = (botId, key) => {
+      selection.selectTask(botId, key);
+      openDetail();
+      showComputer();
+    };
+    return () => {
+      watchLinkRef.current = null;
+    };
+  });
   const goBackToFile = useCallback(() => {
     setPanel(true);
     setWorkTab("files");
@@ -2405,17 +2420,26 @@ export function Shell({
   // The rail of pictures has no room for the sections' names: Settings shows it at its own width.
   const settingsWide = settingsShown && railWidth === RAIL_PICTURES;
   // A chat or Routines opened while Settings is shown (from search, a link or a shortcut) is
-  // shown: Settings closes. Only a change made while it is open counts.
-  const shownChat = `${selection.bot?.id ?? ""}\u0000${taskKey ?? ""}\u0000${routines ? "routines" : ""}`;
-  const chatAtSettings = useRef<string | null>(null);
+  // shown: Settings closes. Only a change made while it is open counts (`openedOver`).
+  const behind = useRef<Behind | null>(null);
+  const { gatewayId: behindGateway } = state.connection;
+  const behindChat = selection.bot ? `${selection.bot.id}\u0000${taskKey ?? ""}` : null;
+  const botsListed = botListStamp(state.connection, state.discovery) !== null;
+  const { openedHere } = selection;
+  const routinesShown = routines !== null;
   useEffect(() => {
-    if (!settingsShown) {
-      chatAtSettings.current = null;
-      return;
-    }
-    if (chatAtSettings.current === null) chatAtSettings.current = shownChat;
-    else if (chatAtSettings.current !== shownChat) leaveSettings();
-  }, [settingsShown, shownChat]);
+    const now = settingsShown
+      ? {
+          gatewayId: behindGateway,
+          chat: behindChat,
+          routines: routinesShown,
+          listed: botsListed,
+          opened: openedHere,
+        }
+      : null;
+    if (now && behind.current && openedOver(behind.current, now)) leaveSettings();
+    else behind.current = now;
+  }, [settingsShown, behindGateway, behindChat, routinesShown, botsListed, openedHere]);
 
   return (
     <>
@@ -2628,6 +2652,15 @@ export function Shell({
                                 ask: () => askSetup(task.key, heldAsk),
                                 drop: () => setSetupAsks((held) => askBecame(held, setupAsk, null)),
                                 refused: setupAsk.refused,
+                                ...(setupAsk.week && {
+                                  week: setupAsk.week,
+                                  askPast: () => askSetup(task.key, heldAsk, true),
+                                  over: () =>
+                                    setSetupAsks((held) => {
+                                      const { refused: _why, week: _limit, ...ask } = setupAsk;
+                                      return askBecame(held, setupAsk, ask);
+                                    }),
+                                }),
                                 ...(state.connection.engine && setupAsk.job !== undefined
                                   ? { job: setupAsk.job }
                                   : {}),

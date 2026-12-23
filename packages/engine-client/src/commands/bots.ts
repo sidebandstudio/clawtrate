@@ -21,6 +21,7 @@ import {
   type MemoryChange,
   type BotReferences,
   type BotRuns,
+  type BotWeek,
   type ReferenceNow,
   type MemoryEntry,
   type MemoryItems,
@@ -39,7 +40,7 @@ import {
 } from "@clawtrate/engine/wire";
 import { joinSkill, splitSkill } from "@clawtrate/engine/skill-file";
 import type { EngineClient } from "../client.ts";
-import { OutcomeUnknownError } from "../errors.ts";
+import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { DEFAULT_MODEL } from "../fold/accounts.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
@@ -258,6 +259,13 @@ export const BOT_COMMANDS = {
     heldTo(client, command.stamp);
     await client.call("computer.set", { botId: command.botId, on: command.on });
   },
+  async setBotMacLevel(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, level } = command;
+    // An engine from before the choice names no level, and doesn't know the call.
+    if (client.bot(botId)?.macLevel === undefined) throw new NotAvailable();
+    await client.call("computer.level", { botId, level });
+  },
   async setBotUsesProfile(command, { client }) {
     heldTo(client, command.stamp);
     await client.command("bot.update", { botId: command.botId, usesProfile: command.on });
@@ -308,6 +316,15 @@ export const BOT_COMMANDS = {
   async readBotRuns(command, { client }) {
     heldTo(client, command.stamp);
     return (await client.read("bot.runs", { botId: command.botId })) as BotRuns;
+  },
+  async setBotWeekLimit(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, limit: weekLimit } = command;
+    await client.command("bot.update", { botId, weekLimit });
+  },
+  async readBotWeek(command, { client }) {
+    heldTo(client, command.stamp);
+    return (await client.read("bot.week", { botId: command.botId })) as BotWeek;
   },
   async setBotClosedTo(command, { client }) {
     heldTo(client, command.stamp);

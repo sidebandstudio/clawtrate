@@ -10,6 +10,8 @@ import { chatEngine, chatService, soon } from "./chat-service-stand-in.ts";
 const LONG = ["First part. ".repeat(800).trim(), "Second part. ".repeat(800).trim()].join("\n\n");
 const isPost = (send: ChatSend) => send.what.as === "post";
 const posts = (sends: readonly ChatSend[]) => sends.filter(isPost);
+/** What its place is told of an answer that isn't all there. */
+const KEPT = { as: "status", status: "failed", why: "kept" };
 /** One of a kind of send, taken over once; every other goes through. */
 const once = (
   answer: ChatSendOutcome | "lost" | "silent",
@@ -61,7 +63,7 @@ it("#4187: after a part that surely failed nothing follows, and what is missing 
   );
   service.deliver(linkId);
   await soon(() => expect(posts(service.sends)).toHaveLength(2));
-  await soon(() => expect(service.posted.at(-1)?.what).toEqual({ as: "status", status: "done" }));
+  await soon(() => expect(service.posted.at(-1)?.what).toEqual(KEPT));
   expect(service.texts()).toHaveLength(1);
   expect(posts(service.sends)).toHaveLength(2);
 
@@ -198,7 +200,7 @@ it("#4187: once another bot answers there, the first one's answer can't be asked
   const linkId = await engine.link();
   service.sending = once({ outcome: "failed", why: "slow-down" });
   service.deliver(linkId);
-  await soon(() => expect(service.posted.at(-1)?.what).toEqual({ as: "status", status: "done" }));
+  await soon(() => expect(service.posted.at(-1)?.what).toEqual(KEPT));
   await engine.call("bot", { linkId, botId: "cedar", was: "maple" });
   await expect(engine.call("again", { seq: 1 })).rejects.toThrow("already settled");
   expect(service.texts()).toEqual([]);

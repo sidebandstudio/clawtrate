@@ -1,7 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Reader } from "../types.ts";
-import type { ConnectionAccess, ConnectionCapability, UnknownAccess } from "../wire/frames.ts";
+import type {
+  BotAccess,
+  ConnectionAccess,
+  ConnectionCapability,
+  DeviceMarkAccess,
+  MailState,
+  UnknownAccess,
+} from "../wire/frames.ts";
 import { isCapability } from "./record.ts";
 
 const RETENTION_MS = 30 * 86_400_000;
@@ -21,7 +28,10 @@ export class ConnectionItem {
   }
 }
 
-export type AccessTarget = Pick<ConnectionAccess, "connectionId" | "botId" | "capability">;
+export type AccessTarget = Pick<BotAccess, "connectionId" | "botId" | "capability"> & {
+  /** For a `send`: the id of the card that asks for the email, once one opens. */
+  requestId?: string;
+};
 export interface AccessReport {
   outcome: Exclude<ConnectionAccess["outcome"], "pending">;
   count: number;
@@ -31,6 +41,8 @@ export interface AccessReport {
    * one's place. One held back once under way keeps its own.
    */
   atOnce?: true;
+  /** With `failed`, for an email: Gmail didn't confirm the send, so it may have gone. */
+  unconfirmed?: true;
 }
 
 export function pruneAccess(db: DatabaseSync, now: number): void {
@@ -71,24 +83,53 @@ export function logUnknown(db: DatabaseSync, botId: string, capability: Connecti
     (SELECT id FROM unknown_account_log ORDER BY id DESC LIMIT 1 OFFSET ?)`).run(MAX_UNKNOWN);
 }
 
+/**
+ * One line in each account's log, in the same transaction as the mark: `deviceId` was marked as the
+ * owner's own, or with `marked` false no longer is. It names no bot.
+ */
+export function logMark(db: DatabaseSync, deviceId: string, marked: boolean) {
+  const now = Date.now();
+  db.prepare(`INSERT INTO connection_log
+    (connection_id, device_id, capability, outcome, occurred_at, item_count, item_ids_json)
+    SELECT id, ?, ?, 'ok', ?, 0, '[]' FROM connections ORDER BY id`).run(
+    deviceId,
+    marked ? "device.mark" : "device.unmark",
+    now,
+  );
+  trimAccess(db, now);
+}
+
+/** The devices marked as the owner's own at `at` or later, as far as the log still says. */
+export function markedSince(db: DatabaseSync, at: number): string[] {
+  return db
+    .prepare(`SELECT device_id FROM connection_log WHERE capability = 'device.mark'
+      AND occurred_at >= ? GROUP BY device_id ORDER BY MAX(id)`)
+    .all(at)
+    .map((row) => String(row.device_id));
+}
+
 /** Record the attempt before checking access or waiting for any result. */
-export function beginAccess(db: DatabaseSync, { connectionId, botId, capability }: AccessTarget) {
+export function beginAccess(
+  db: DatabaseSync,
+  { connectionId, botId, capability, requestId }: AccessTarget,
+) {
   if (typeof botId !== "string" || typeof connectionId !== "string" || !isCapability(capability))
     throw new Error("Invalid account access.");
   const now = Date.now();
   const row = db
     .prepare(`INSERT INTO connection_log
-    (connection_id, bot_id, bot_sequence, agent, capability, outcome, occurred_at, item_count, item_ids_json)
-    SELECT ?, id, bot_sequence, agent, ?, 'pending', ?, 0, '[]' FROM bots WHERE id = ?
+    (connection_id, bot_id, bot_sequence, agent, capability, outcome, occurred_at, item_count, item_ids_json, request_id)
+    SELECT ?, id, bot_sequence, agent, ?, 'pending', ?, 0, '[]', ? FROM bots WHERE id = ?
     RETURNING id, bot_sequence`)
-    .get(connectionId, capability, now, botId);
+    .get(connectionId, capability, now, requestId ?? null, botId);
   if (!row) throw new Error("Unknown bot.");
   trimAccess(db, now);
 
   // A repeated result cannot overwrite the first or recreate an expired entry.
-  return ({ outcome, count, itemIds, atOnce }: AccessReport) => {
+  return ({ outcome, count, itemIds, atOnce, unconfirmed }: AccessReport) => {
     if (
       (atOnce && outcome !== "blocked") ||
+      (unconfirmed && outcome !== "failed") ||
       !["ok", "blocked", "asked", "denied", "failed"].includes(outcome) ||
       !Number.isSafeInteger(count) ||
       count < 0 ||
@@ -100,9 +141,9 @@ export function beginAccess(db: DatabaseSync, { connectionId, botId, capability 
     const ids = Array.from(itemIds, ConnectionItem.idOf);
     const id = Number(row.id);
     const { changes } = db
-      .prepare(`UPDATE connection_log SET outcome = ?, item_count = ?, item_ids_json = ?, at_once = ?
-      WHERE id = ? AND outcome = 'pending'`)
-      .run(outcome, count, JSON.stringify(ids), atOnce ? 1 : 0, id);
+      .prepare(`UPDATE connection_log SET outcome = ?, item_count = ?, item_ids_json = ?, at_once = ?,
+        unconfirmed = ? WHERE id = ? AND outcome = 'pending'`)
+      .run(outcome, count, JSON.stringify(ids), atOnce ? 1 : 0, unconfirmed ? 1 : 0, id);
     if (!atOnce || changes === 0) return;
     db.prepare(`DELETE FROM connection_log WHERE at_once = 1 AND occurred_at > ? AND id =
       (SELECT MAX(id) FROM connection_log WHERE connection_id = ? AND bot_id = ?
@@ -115,6 +156,81 @@ export function beginAccess(db: DatabaseSync, { connectionId, botId, capability 
       id,
     );
   };
+}
+
+/** A press on Send that was refused: whose email and card it was, and who pressed. */
+export interface RefusedPress extends Pick<BotAccess, "connectionId" | "botId"> {
+  requestId: string;
+  /** The paired device, or `owner` for the owner's own app. */
+  pressedBy: string;
+}
+
+/**
+ * One finished entry for each email and device: the same press again finds it (the index
+ * `connection_log_by_press`), also after a restart or a rename of the account.
+ */
+export function logPress(
+  db: DatabaseSync,
+  { connectionId, botId, requestId, pressedBy }: RefusedPress,
+) {
+  const now = Date.now();
+  db.prepare(`INSERT INTO connection_log
+    (connection_id, bot_id, bot_sequence, agent, capability, outcome, occurred_at, item_count, item_ids_json, request_id, pressed_by)
+    SELECT ?, id, bot_sequence, agent, 'send', 'blocked', ?, 0, '[]', ?, ? FROM bots WHERE id = ?
+    ON CONFLICT DO NOTHING`).run(connectionId, now, requestId, pressedBy, botId);
+  trimAccess(db, now);
+}
+
+/** How an email's entry ends for each state its card can be in: as `send_gmail` itself ends it. */
+const ENDED: Readonly<
+  Record<MailState, Pick<AccessReport, "outcome" | "unconfirmed"> & { count?: 1 }>
+> = {
+  sent: { outcome: "ok", count: 1 },
+  "not-sent": { outcome: "failed" },
+  // One on its way when its engine stopped is never known to have gone or not.
+  unconfirmed: { outcome: "failed", unconfirmed: true },
+  sending: { outcome: "failed", unconfirmed: true },
+  refused: { outcome: "blocked" },
+  declined: { outcome: "denied" },
+  voided: { outcome: "denied" },
+  // Closed with nobody's answer.
+  waiting: { outcome: "asked" },
+};
+
+const PENDING_SENDS = `SELECT l.id, json_extract(r.action_json, '$.mail.state') AS state
+  FROM connection_log l LEFT JOIN requests r ON r.id = l.request_id
+  WHERE l.outcome = 'pending' AND l.request_id IS NOT NULL`;
+
+/** Whether an email's entry is still under way: at a start, one its process left so. */
+export const sendsPending = (db: DatabaseSync): boolean =>
+  db.prepare(`${PENDING_SENDS} LIMIT 1`).get() !== undefined;
+
+/**
+ * At a start, in the commit that settles the emails' cards (`mail.restarted`): each email's entry
+ * still under way ends as its card did. The card decides, and nothing is asked of Gmail. One with no
+ * card failed: none had opened yet, or it was deleted with its chat (`keepMayHaveGone`). An entry
+ * from before `MAIL_HISTORY_MIGRATION` names no card and stays as it is.
+ */
+export function settleSends(db: DatabaseSync) {
+  const end = db.prepare(`UPDATE connection_log SET outcome = ?, item_count = ?,
+    unconfirmed = MAX(unconfirmed, ?) WHERE id = ?`);
+  for (const row of db.prepare(PENDING_SENDS).all()) {
+    const { outcome, count, unconfirmed } =
+      row.state === null ? ENDED["not-sent"] : ENDED[row.state as MailState];
+    end.run(outcome, count ?? 0, unconfirmed ? 1 : 0, Number(row.id));
+  }
+}
+
+/**
+ * Right before a chat is deleted with its cards: an email of it that went, or was on its way, and
+ * whose entry is still under way may have gone.
+ */
+export function keepMayHaveGone(db: DatabaseSync, taskId: string) {
+  db.prepare(`UPDATE connection_log SET unconfirmed = 1 WHERE outcome = 'pending' AND request_id IN
+    (SELECT id FROM requests WHERE task_id = ?
+      AND json_extract(action_json, '$.mail.state') IN ('sending', 'sent', 'unconfirmed'))`).run(
+    taskId,
+  );
 }
 
 /** At most one timer per open record, only while there is history to expire. */
@@ -173,18 +289,26 @@ export const readAccess: Reader = (db, { connectionId, before }) => {
     .prepare(`SELECT * FROM connection_log WHERE connection_id = ? AND id < ?
     AND occurred_at >= ? ORDER BY id DESC LIMIT ?`)
     .all(connectionId, before ?? Number.MAX_SAFE_INTEGER, Date.now() - RETENTION_MS, PAGE + 1);
-  const entries: ConnectionAccess[] = rows.slice(0, PAGE).map((row) => ({
-    id: Number(row.id),
-    connectionId,
-    at: Number(row.occurred_at),
-    botId: String(row.bot_id),
-    botSequence: Number(row.bot_sequence),
-    agent: row.agent as ConnectionAccess["agent"],
-    capability: row.capability as ConnectionAccess["capability"],
-    ...(row.removed_by !== null && { removedBy: String(row.removed_by) }),
-    outcome: row.outcome as ConnectionAccess["outcome"],
-    count: Number(row.item_count),
-    itemIds: JSON.parse(String(row.item_ids_json)) as string[],
-  }));
+  const entries: ConnectionAccess[] = rows.slice(0, PAGE).map((row): ConnectionAccess => {
+    const said = { id: Number(row.id), connectionId, at: Number(row.occurred_at) };
+    if (row.device_id !== null) {
+      const capability = row.capability as DeviceMarkAccess["capability"];
+      const deviceId = String(row.device_id);
+      return { ...said, capability, deviceId, outcome: "ok", count: 0, itemIds: [] };
+    }
+    return {
+      ...said,
+      outcome: row.outcome as BotAccess["outcome"],
+      count: Number(row.item_count),
+      itemIds: JSON.parse(String(row.item_ids_json)) as string[],
+      botId: String(row.bot_id),
+      botSequence: Number(row.bot_sequence),
+      agent: row.agent as BotAccess["agent"],
+      capability: row.capability as BotAccess["capability"],
+      ...(row.removed_by !== null && { removedBy: String(row.removed_by) }),
+      ...(row.pressed_by !== null && { pressedBy: String(row.pressed_by) }),
+      ...(row.outcome === "failed" && row.unconfirmed === 1 && { unconfirmed: true as const }),
+    };
+  });
   return { value: { entries, ...(rows.length > PAGE && { before: entries.at(-1)!.id }) } };
 };

@@ -15,6 +15,7 @@ import { isPairedDeviceCommand } from "../apps/desktop/src/main/paired-device-co
 import type { BridgeCommand } from "../packages/core/src/bridge.ts";
 import { ANSWERED } from "../packages/engine-client/src/session.ts";
 import { rememberTool, replaceMemoryTool } from "../packages/engine/src/tools/memory.ts";
+import { setMacLevel } from "../packages/engine/src/tools/mac-level.ts";
 import { setAsking, setInstructions, setJob } from "../packages/engine/src/tools/own-settings.ts";
 import { RUN_SETTING_TOOLS } from "../packages/engine/src/tools/run-settings.ts";
 import { COMPUTERS_TOOLS } from "../packages/engine/src/tools/computers.ts";
@@ -30,11 +31,14 @@ const SETTINGS_TOOLS = [
   setJob,
   setInstructions,
   setAsking,
+  setMacLevel,
   ...RUN_SETTING_TOOLS,
   // What a person adds or changes in a bot's memory and in About you.
   rememberTool,
   replaceMemoryTool,
 ];
+/** What the engine offers: its own list, and what it adds on a Mac its bots may use. */
+const OFFERED = [...TOOLS, setMacLevel];
 
 const ROOT = join(import.meta.dirname, "..");
 const UI = join(ROOT, "packages/ui/src");
@@ -68,7 +72,9 @@ const NOT_YET = 50;
 interface Parity {
   // A tool may do only the half a bot is allowed: `set_asking` turns Ask before changes on, and only
   // the person turns it off; `set_fast_mode` turns fast mode off, and only the person turns it on;
-  // `set_run_limit` lowers the daily run limit, and only the person raises it or turns it off.
+  // `set_run_limit` lowers the daily run limit, and only the person raises it or turns it off, as
+  // `set_week_limit` does the weekly one; `set_mac_level` puts it on View only at once, and asks the
+  // person for more.
   readonly tools: Readonly<Record<string, string>>;
   /** The actions the Mac app carries out itself when a bot's tool asks it (#3873), and that tool. */
   readonly hostTools: Readonly<Record<string, string>>;
@@ -387,7 +393,7 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
 
   it("#4093: each action's tool is a Settings tool the engine offers, and each one is used", () => {
     const settingsTools = new Set(SETTINGS_TOOLS.map((tool) => tool.name));
-    const offered = new Set(TOOLS.map((tool) => tool.name));
+    const offered = new Set(OFFERED.map((tool) => tool.name));
     for (const tool of Object.values(parity.tools)) {
       expect(settingsTools.has(tool), tool).toBe(true);
       expect(offered.has(tool), tool).toBe(true);
@@ -397,7 +403,7 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
 
   it("#4093: every engine tool is a Settings tool or one listed as something else", () => {
     const settingsTools = SETTINGS_TOOLS.map((tool) => tool.name);
-    expect(sorted(TOOLS.map((tool) => tool.name))).toEqual(
+    expect(sorted(OFFERED.map((tool) => tool.name))).toEqual(
       sorted([...settingsTools, ...Object.values(parity.hostTools), ...parity.otherTools]),
     );
   });

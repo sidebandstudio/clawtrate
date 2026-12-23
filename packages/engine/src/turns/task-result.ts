@@ -8,6 +8,7 @@ import { SEVERAL } from "./speaker.ts";
  * 4 the reply was given to the call that waited for it, 5 return the reply of a call its program
  * gave up, while its run goes on. An earlier engine reads 4 and 5 as 0.
  */
+export const LATE = 2;
 export const TASK_ONLY = 3;
 export const REPLY_GIVEN = 4;
 export const GAVE_UP = 5;

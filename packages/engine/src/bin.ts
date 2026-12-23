@@ -57,6 +57,7 @@ import { defaultWorkHome, runWorkCommand } from "./work.ts";
 import { UPDATE_KEYS } from "./update-keys.ts";
 import { DEFAULT_FEED, ENGINE_FEED, ENGINE_TEAM_ID, ENGINE_VERSION } from "./version.ts";
 import { ENGINE_PROTOCOL } from "./wire/frames.ts";
+import { sudoTerminal } from "./devices/sudo-check.ts";
 
 /** The owner's secret is refused past this many bytes. */
 export const MAX_SECRET_BYTES = 1024;
@@ -261,6 +262,8 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
       stop: stop.signal,
       ...(ownProgramRoot() === undefined ? {} : { programRoot: ownProgramRoot()! }),
       ...(process.geteuid === undefined ? {} : { euid: process.geteuid() }),
+      // Marking a device from the administrator's Terminal: a Mac first.
+      ...(platform === "darwin" && { markTerminal: sudoTerminal() }),
     }).catch(fail);
     await closed.catch(fail);
   } else if (command === "pair") {

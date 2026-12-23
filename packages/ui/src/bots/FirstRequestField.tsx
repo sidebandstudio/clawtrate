@@ -2,7 +2,7 @@
 // the field, the example a press fills in, and the line that says what each button sends. And the
 // line in the new bot's chat while that request wasn't sent and the chat already holds messages.
 
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { useClippedText } from "../clipped-text.ts";
 import {
   FILL_EXAMPLE,
@@ -117,6 +117,7 @@ export function FirstRequestLine({
   bot,
   request,
   refused,
+  atLimit,
   disabled,
   onAsk,
   onDrop,
@@ -125,6 +126,8 @@ export function FirstRequestLine({
   request: string;
   /** Why a press of its button here was refused, in the engine's words. */
   refused: string | undefined;
+  /** That refusal, when it was at the bot's weekly limit, with what can be done about it. */
+  atLimit: ReactNode;
   disabled: boolean;
   onAsk: () => void;
   onDrop: () => void;
@@ -146,6 +149,7 @@ export function FirstRequestLine({
           <p ref={measure} className="made-line-job" title={clipped ? request : undefined}>
             {request}
           </p>
+          {atLimit}
         </div>
         <div className="name-line-actions">
           <button

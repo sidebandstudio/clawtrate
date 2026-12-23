@@ -30,6 +30,7 @@ import { ScriptedAgent, type AskOnceAnswer, type AskOnceInput } from "@clawtrate
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { botEffectHandlers, createAsker, type EngineRecord } from "../src/index.ts";
+import { MAC_LEVEL_WORDS, macControlRequest } from "../src/bots/mac-level.ts";
 import { STOP_ASKING_WORDS, stopAskingRequest } from "../src/bots/stop-asking.ts";
 import { handBrief, handPayload, type BriefMaterial } from "../src/briefs/state.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
@@ -41,7 +42,8 @@ import { startEngine } from "../src/start.ts";
 import { createFileStore } from "../src/tools/files.ts";
 import { createUploads } from "../src/tools/uploads.ts";
 import { BEFORE_LAST_MIGRATION, recordPath, testConnection, testRecord } from "./helpers.ts";
-import { manualClock, SECRET, serve } from "./socket.ts";
+import type { ToolEndpoint } from "../src/tools/server.ts";
+import { manualClock, owner, SECRET, serve } from "./socket.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const RESET = 50_000;
@@ -2387,6 +2389,88 @@ describe.each(CARDS)(
   },
 );
 
+// A bot on View only of its engine's Mac (#4657): an app from before it draws the Mac's card in the
+// words it was given, and the card for control as a question whose choices do what they say. The
+// line of the bot's own change is of a kind no such app draws: it is left out.
+describe.each(CARDS)(
+  "$tag, following a task of a bot on View only of its Mac",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4657: shows both cards with their buttons, each choice does what it says, and the line is left out", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const level = () => e.record().view((state) => state.bot("ada")?.macViewOnly);
+      let turnId = "";
+      const begin = () => {
+        // At the server's own time, which an app's answer is kept with.
+        e.ok("message.send", { taskId, text: "You may click there too" }, Date.now());
+        turnId = e.turns(taskId).at(-1)!.id;
+        e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+      };
+      begin();
+      e.ok("computer.level.own", { botId: "ada", taskId });
+      const line = e.record().snapshot(taskId).messages.at(-1)!;
+      expect(line.line?.kind).toBe("mac-view-only");
+      const looks = "Ada wants to see this Mac";
+      e.ok("turn.request", {
+        turnId,
+        requestId: "look",
+        kind: "approval",
+        prompt: looks,
+        options: [
+          { id: "allow_once", label: "Allow for this task" },
+          { id: "always_allow", label: "Always allow" },
+        ],
+        status: "open",
+        action: { kind: "access", computer: "consent", macLevel: "view" },
+      });
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      type Cards = { cards: { words: string; offers: string[] }[]; thrown: string[] };
+      /** The app draws this many cards, the last one with `words`; what that one offers. */
+      const drawn = async (count: number, words: string) => {
+        let offers: string[] = [];
+        await vi.waitFor(async () => {
+          const seen = (await older.ask("cards none")) as Cards;
+          expect(seen.thrown).toEqual([]);
+          expect(seen.cards).toHaveLength(count);
+          const card = seen.cards.find((each) => each.words === words);
+          expect(card).toBeDefined();
+          offers = card!.offers;
+        }, 5000);
+        return offers;
+      };
+      expect((await drawn(1, looks)).length).toBeGreaterThan(0);
+      e.ok("turn.end", { turnId, status: "finished" });
+
+      const { prompt } = MAC_LEVEL_WORDS;
+      begin();
+      e.ok("turn.request", macControlRequest(turnId, "control-1", "Ada"));
+      expect(await drawn(2, prompt("Ada"))).toEqual(["Allow", "Don't allow"]);
+      expect(await older.ask("choose Don't allow")).toEqual({ chosen: "Don't allow", thrown: [] });
+      e.ok("computer.level.given", { turnId, requestId: "control-1" });
+      expect(level()).toBe(true);
+      e.ok("turn.end", { turnId, status: "finished" });
+
+      begin();
+      e.ok("turn.request", macControlRequest(turnId, "control-2", "Ada"));
+      await drawn(3, prompt("Ada"));
+      expect(await older.ask("choose Allow")).toEqual({ chosen: "Allow", thrown: [] });
+      // The bot's own call raises the level once the answer is in.
+      e.ok("computer.level.given", { turnId, requestId: "control-2" });
+      expect(level()).toBe(false);
+      e.ok("turn.end", { turnId, status: "finished" });
+
+      const last = e.record().snapshot(taskId).messages.at(-1)!.id;
+      const { history } = await older.look((seen) => seen.history.includes(last));
+      expect(history).not.toContain(line.id);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
 // A brief asked for in chat has no routine. Every client must keep the whole reply, including
 // when three full briefs exceed the 48 rows a client that understands briefs keeps in history.
 describe.each(PINNED)(
@@ -2662,6 +2746,46 @@ describe.each(PINNED)(
       });
       expect(older.errors()).not.toMatch(/TypeError|is not a function/);
     });
+
+    it("#4322: shows a bot team's open chat, and a bot's task it started, as ordinary tasks, and sends there", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      addBot(e.path, "bo", "codex");
+      const members = [{ botId: "ada" }, { botId: "bo" }];
+      const team = { name: "Garden", leadBotId: "ada", members, route: "open" };
+      const teamId = e.ok("botTeam.create", team).receipt.made[0];
+      const chat = e.ok("botTeam.chat", { teamId }).receipt.made[0]!;
+      e.ok("message.send", { taskId: chat, text: "Plan the beds" });
+      const lead = e.turns(chat)[0]!.id;
+      e.ok("turn.begin", { turnId: lead, subscriptionId: "codex" });
+      const [asked] = e.ok("task.start", {
+        botId: "bo",
+        text: "Which soil?",
+        startedBy: { botId: "ada", taskId: chat, turnId: lead, tool: "message_bot" },
+        replyBack: true,
+      }).receipt.made;
+      const line = e.record().snapshot(asked!).messages.at(-1)!;
+      expect(line.chatGiven).toMatchObject({ messages: 1 });
+      const { port } = await serve(e.record());
+      for (const taskId of [chat, asked!]) {
+        const older = await app(dir, port, taskId);
+        const all = e.record().snapshot(taskId).messages;
+        const last = taskId === chat ? all[0]! : line;
+        await older.look((seen) => [...seen.history, ...seen.outbox].includes(last.id));
+        const { words } = (await older.ask("words")) as { words: { role: string; text: string }[] };
+        expect(words.at(-1)).toEqual({
+          role: last.role === "system" ? "system" : "user",
+          text: last.text,
+        });
+        const { sent } = (await older.ask("send And the beans?")) as {
+          sent?: { messageId: string };
+        };
+        expect(e.record().snapshot(taskId).messages.at(-1)).toMatchObject({
+          ...{ id: sent?.messageId, text: "And the beans?" },
+        });
+        expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+      }
+    });
   },
 );
 
@@ -2751,6 +2875,40 @@ describe.each(PINNED)(
           .snapshot(taskId)
           .messages.map((message) => message.text),
       ).toEqual(["Go"]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A task whose own yes to the engine's Mac stands (#4657) says so in its row of the list
+// (`mayUseMac`): an app from before that lists, opens and draws the task as any other.
+describe.each(PINNED)(
+  "$tag, listing a task that may use the Mac already",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4657: lists and opens it as before, holds nothing of the yes, and throws nothing", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      e.ok("message.send", { taskId, text: "Water the ferns" });
+      e.ok("computer.permission", { botId: "ada", taskId, on: true });
+      // An engine with a Mac to use, as far as the list goes.
+      const tools = { computer: {}, listening() {} } as unknown as ToolEndpoint;
+      const { port } = await serve(e.record(), { tools });
+      const now = await owner(port);
+      now.send({ t: "follow", stream: "shell" });
+      for (;;) {
+        const frame = await now.next();
+        if (frame.t !== "shell") continue;
+        expect(frame.tasks).toMatchObject([{ id: taskId, mayUseMac: true }]);
+        break;
+      }
+      const older = await app(dir, port, taskId);
+      const held = await holding(older);
+      expect(held.thrown).toEqual([]);
+      expect(held.tasks.ada).toEqual([taskId]);
+      const message = e.record().snapshot(taskId).messages[0]!.id;
+      await older.look((seen) => seen.history.concat(seen.outbox).includes(message));
       expect(older.errors()).not.toMatch(/TypeError|is not a function/);
     });
   },
