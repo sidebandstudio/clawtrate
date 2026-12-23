@@ -341,9 +341,9 @@ const sentFile = (name: string, type: string, size: number): TaskFile => ({
 
 /**
  * Your messages with files (#451): one with a picture this app sent and still holds, one with a
- * text file, and one sent from another device, whose picture this app has no copy of and can't
- * load back over the fixture's loopback address. Each message's id is the key its pictures are
- * read back by.
+ * video, a PDF and other files in the order chosen, and one sent from another device, whose
+ * picture this app has no copy of and can't load back over the fixture's loopback address. Each
+ * message's id is the key its pictures are read back by.
  */
 function sentEvents(start: number): TaskEvent[] {
   const at = (n: number) => start + n * SECOND;
@@ -366,9 +366,11 @@ function sentEvents(start: number): TaskEvent[] {
       3,
       {
         id: "sent-2:user",
-        text: "here are my notes",
+        text: "here are my notes, with the recording and the report",
         // scan.png is named as a picture, but the app found its bytes aren't one.
         files: [
+          sentFile("recording.mp4", "video/mp4", 4_718_592),
+          sentFile("report.pdf", "application/pdf", 88_064),
           sentFile("notes.txt", "text/plain", 2_310),
           sentFile("scan.png", "image/png", 3_072),
         ],
@@ -568,7 +570,7 @@ export function sentPictureAnswers(name: string) {
         return { status: "failed", message: "The gateway couldn't be reached for this picture." };
       return SENT_CONTENT;
     }
-    if (command.messageKey === "sent-2:user" && command.index === 1)
+    if (command.messageKey === "sent-2:user" && command.index === 3)
       return { status: "not-a-picture" };
     if (command.messageKey !== "sent-1:user" || command.index !== 0)
       return { status: "cannot-load" };

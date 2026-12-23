@@ -65,6 +65,8 @@ const LISTS: Readonly<Record<string, { list: string; by: "agent" | "botId" | "su
   "checkins.runs": { list: "runs", by: "botId" },
   // The runs counted by bot, routine and source, each row with its bot.
   "work.counts": { list: "rows", by: "botId" },
+  // What runs used by bucket, each row with its bot's agent: a bot deleted for good has no id left.
+  "usage.buckets": { list: "rows", by: "agent" },
   // Get help's programs, each by its agent.
   "help.check": { list: "agents", by: "agent" },
   // Which subscriptions can answer a question: only those of a kind the app reads.

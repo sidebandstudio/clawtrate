@@ -264,6 +264,17 @@ const setLowPower = (on: boolean) => {
   lowPower.on = on;
   for (const listener of lowPower.listeners) listener(on);
 };
+// What macOS has given Clawtrate, only where the address says: `mac-permissions=recording` is one of the two.
+const given = params.get("mac-permissions");
+const panesOpened: string[] = [];
+if (given !== null)
+  bridge.macPermissions = {
+    read: async () => ({
+      recording: given.includes("recording"),
+      accessibility: given.includes("accessibility"),
+    }),
+    open: (permission) => void panesOpened.push(permission),
+  };
 // Dictate's scripted speech source, only where the address asks for it: no microphone otherwise.
 const speech = fixtureSpeech(params);
 if (speech) bridge.speech = speech;
@@ -319,6 +330,7 @@ Object.assign(window, {
   clawtrateHaptics: haptics,
   clawtrateThermal: setThermal,
   clawtrateLowPower: setLowPower,
+  clawtratePanesOpened: panesOpened,
   clawtrateSpeech: speech,
   clawtrateCallSpeech: callSpeech?.speech ?? null,
   clawtrateVoice: callSpeech?.voice ?? null,

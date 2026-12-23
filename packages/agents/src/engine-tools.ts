@@ -129,6 +129,8 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   // Read the subscriptions and their models as Settings shows them, or read the models again.
   "list_subscriptions",
   "refresh_models",
+  // Reads the person's other computers as their Mac app lists them; it changes nothing.
+  "list_computers",
   // Change the bot's own job and instructions, with a line in the task the person can undo.
   "set_job",
   "set_instructions",
@@ -332,6 +334,11 @@ export function engineToolPrompt(
     case "sign_in_agent":
       // The engine says whose (`EngineServer.card`): the input's word for it is shown to no one.
       return "Open an agent's sign-in page on the bot's computer";
+    case "list_computers":
+      return "List your computers";
+    case "connect_computer_again":
+      // The engine says which (`tools/asking.ts`): its input is an id, which says nothing to a person.
+      return "Connect one of your computers again";
     case "add_subscription": {
       const agent =
         input.agent === "claude" ? "Claude Code" : input.agent === "codex" ? "Codex" : undefined;
@@ -414,6 +421,7 @@ function wholeOf(tool: string, input: Record<string, unknown>): unknown {
     case "resume_routine":
     case "change_routine_schedule":
     case "sign_in_agent":
+    case "connect_computer_again":
       return undefined;
   }
   return Object.values(input).find((value) => firstWords(value));
@@ -448,7 +456,7 @@ export function cardText(
 }
 
 /** The engine's tools whose card only the engine's owner may allow; anyone who may answer declines. */
-const OWNER_ONLY_CARDS: ReadonlySet<string> = new Set(["sign_in_agent"]);
+const OWNER_ONLY_CARDS: ReadonlySet<string> = new Set(["sign_in_agent", "connect_computer_again"]);
 
 /** What a card for a call of the engine's tool carries beside its words; undefined for nothing. */
 export function cardDetails(

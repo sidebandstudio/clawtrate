@@ -36,7 +36,7 @@ import {
   type AvatarChoice,
   type Task,
 } from "@clawtrate/core";
-import { afterAll, describe, expect, it, onTestFinished } from "vitest";
+import { afterAll, afterEach, describe, expect, it, onTestFinished } from "vitest";
 import {
   CONNECT_WORDS,
   ENGINE_CODE_WORDS,
@@ -61,6 +61,7 @@ import { usesProfileLine } from "../../../packages/ui/src/memory/memory-groups.t
 import { reactionName } from "../../../packages/ui/src/message-words.ts";
 import { MACHINE_WORDS, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
 import { MESSAGED_WORDS } from "../src/presentation/messaged.ts";
+import { panes } from "../src/presentation/panes.ts";
 import { WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { beforePicture, capture, picturedSteps } from "./picture-steps.ts";
@@ -98,6 +99,7 @@ import {
   frame,
   holdUntilShown,
   homeRow,
+  keepFailedScreen,
   launch,
   layout,
   lookWords,
@@ -597,6 +599,11 @@ afterAll(async () => {
   textSize("large");
   browser.closeAllConnections();
   await new Promise<void>((resolve) => browser.close(() => resolve()));
+});
+
+// Before the check's own `onTestFinished`, which removes its bots.
+afterEach(async ({ task }) => {
+  if (task.result?.state === "fail") await keepFailedScreen(task.name);
 });
 
 describe("the iOS app", () => {
@@ -1285,6 +1292,7 @@ describe("the iOS app", () => {
       const key = await engineTask(engine.url, engine.credential, sedge!, "Picture check");
       await engineSendFiles(engine.url, engine.credential, key, words, [
         { name: "shot.png", type: "image/png", bytes: shot },
+        { name: "plan.pdf", type: "application/pdf", bytes: Buffer.from("%PDF-1.4\n%%EOF\n") },
       ]);
       const checkLog = watchForLogTokens();
       launchThrough();
@@ -1326,14 +1334,17 @@ describe("the iOS app", () => {
         20_000,
       );
       await shoot("sent-picture-engine");
-      // #3822: one message on its side: the picture first, the words directly beneath it.
+      // #4640: one message on its side: every file above the words in the order sent, the
+      // picture and then the PDF, with the words directly beneath them.
       const drawn = await layout();
       const picture = drawn.get("sent-picture")?.find((each) => each.text === alt);
+      const pdf = drawn.get("sent-file")?.find((each) => each.text.startsWith("plan.pdf"));
       const bubble = drawn.get("turn-user")?.find((each) => each.text.includes(words));
-      expect(picture && bubble, "the sent picture and its words on screen").toBeTruthy();
-      expect(picture!.y2, "the picture's bottom against the words' top").toBeLessThanOrEqual(
-        bubble!.y1,
+      expect(picture && pdf && bubble, "the picture, the PDF and the words on screen").toBeTruthy();
+      expect(picture!.y2, "the picture's bottom against the PDF's top").toBeLessThanOrEqual(
+        pdf!.y1,
       );
+      expect(pdf!.y2, "the PDF's bottom against the words' top").toBeLessThanOrEqual(bubble!.y1);
       expect(Math.abs(picture!.x2 - bubble!.x2), "their right edges apart").toBeLessThanOrEqual(2);
 
       // Each connection the app made was its engine socket: one request, upgraded at once, that
@@ -3621,7 +3632,7 @@ describe("the iOS app", () => {
       onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Vetch"]));
       const [vetch] = await engineBots(engine.url, engine.credential, ["Vetch"], ENGINE_NOTER);
       const key = await engineTask(engine.url, engine.credential, vetch!, "Sent file");
-      // A file sent from the owner's other client, under the message that carried it.
+      // A file sent from the owner's other client, above the words of the message that carried it.
       await engineSendFiles(engine.url, engine.credential, key, "Here are the field notes.", [
         {
           name: "field-notes.md",
@@ -5452,6 +5463,180 @@ describe("the iOS app", () => {
         ]);
       } finally {
         await reset(() => duoPosture("folded"));
+      }
+    },
+  );
+
+  it(
+    "#4632: on the engine: on the open iPhone Duo, Settings keeps its list beside the plan or page chosen in it, with no blank pane and no Back over that page, through switching plans, Subscriptions, a page's Back, Close and folding mid-way, and a half-typed subscription name stays through opening and folding",
+    { tags: ["engine"] },
+    async ({ skip }) => {
+      if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Yarrow"]));
+      // Yarrow's reply reports the ChatGPT plan's limits, so Settings lists that plan and Claude's.
+      const [yarrow] = await engineBots(url, credential, ["Yarrow"]);
+      const key = await engineTask(url, credential, yarrow!, "Water the beds");
+      await until("Yarrow's reply, which reports the limits", async () =>
+        (await engineTasks(url, credential, yarrow!)).some(
+          (task) => task.key === key && task.status === "done",
+        ),
+      );
+      // An added subscription, which can be renamed, beside the agent's own.
+      const folder = mkdtempSync(join(tmpdir(), "clawtrate-ios-glasshouse-"));
+      onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+      const {
+        made: [added],
+      } = await engineSubscription(url, credential, "Cold frame", folder);
+      let kept = true;
+      onTestFinished(
+        async () => void (kept && (await engineRemoveSubscription(url, credential, added!))),
+      );
+      const renameField = { id: "provider-rename-field" };
+      const close = { id: "settings-close" };
+      const subscriptions = { id: "providers-open" };
+      const chatGpt = { id: "usage-plan-codex:codex" };
+      const computers = { id: "gateway-details-open" };
+      const machine = { id: "machine-open" };
+      // The system's Back on a stack, or Settings' own in the vertical bar.
+      const backs = async () => {
+        await pause(1000);
+        return duoEntries(/.*/).entries.filter(
+          ({ uniqueId }) => uniqueId === "BackButton" || uniqueId?.endsWith("-back"),
+        );
+      };
+      type Box = { frame: { x: number; width: number } };
+      const beside = (list: Box, page: Box) =>
+        expect(list.frame.x + list.frame.width).toBeLessThanOrEqual(page.frame.x);
+      // A row of the list keeps even margins in its pane, with no inset for the bar beyond it.
+      const even = ({ frame: { x, width } }: Box) => {
+        const seen = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1)!;
+        const split = panes({
+          ...seen,
+          hasHinge: true,
+          sizeClass: "regular",
+          verticalBarEdge: seen.bar,
+          safeArea: seen.safe,
+          regions: [],
+        });
+        if (split.kind !== "split") throw new Error(`No split in ${JSON.stringify(seen)}`);
+        expect(
+          Math.abs(x - (split.list.width - x - width)),
+          JSON.stringify(seen),
+        ).toBeLessThanOrEqual(2);
+      };
+      launch({ fresh: true, engine: true });
+      await steps("duo-settings-pane-open", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${yarrow}` }),
+        ...openSettings,
+        waitFor({ id: "usage-open" }, 20_000),
+      ]);
+      try {
+        // Opening and folding draw Subscriptions again in the other place; the typed name stays.
+        await steps("duo-settings-rename-folded", [
+          scrollTo(subscriptions, "DOWN", SETTINGS_SCROLL_MS),
+          tap(subscriptions),
+          waitFor({ id: "providers" }, 20_000),
+          scrollTo({ id: `provider-rename-codex:${added}` }, "DOWN"),
+          tap({ id: `provider-rename-codex:${added}` }),
+          waitFor(renameField, 20_000),
+          typeInto(renameField.id, "Glass"),
+        ]);
+        await duoPosture("wide");
+        await waitForDuoLabels(renameField, { id: "provider-rename-cancel" });
+        await shoot("duo-settings-rename-wide");
+        await duoPosture("folded");
+        await steps("duo-settings-rename-refolded", [
+          waitFor({ ...renameField, text: "Glass" }, 20_000),
+          tap({ id: "provider-rename-cancel" }),
+          waitGone(renameField),
+          tap({ id: "providers-back" }),
+          waitFor({ id: "usage-open" }, 20_000),
+        ]);
+        // Its plan row would push Computers past the open Duo's list.
+        await engineRemoveSubscription(url, credential, added!);
+        kept = false;
+        await steps("duo-settings-rename-removed", [
+          waitGone({ id: `usage-open-codex:${added}` }, 30_000),
+        ]);
+        await duoPosture("wide");
+        await waitForDuoLabels({ id: "usage-open" }, close);
+        tapDuo({ id: "usage-open" });
+        const plan = await waitForDuoLabels(subscriptions, chatGpt, close);
+        beside(plan.entries[0]!, plan.entries[1]!);
+        even(plan.entries[0]!);
+        expect(await backs()).toEqual([]);
+        await shoot("duo-settings-plan-wide");
+
+        tapDuo({ id: "usage-open-claude:claude" });
+        const switched = await waitForDuoLabels(subscriptions, chatGpt);
+        beside(switched.entries[0]!, switched.entries[1]!);
+        expect(await backs()).toEqual([]);
+
+        tapDuo(subscriptions);
+        const page = await waitForDuoLabels(subscriptions, { id: "provider-codex:codex" });
+        await waitForDuoGone(chatGpt);
+        beside(page.entries[0]!, page.entries[1]!);
+        expect(await backs()).toEqual([]);
+        // Without the vertical bar, Close is the page's, in its pane's own bar.
+        await duoPosture("upright");
+        const upright = await waitForDuoLabels(
+          subscriptions,
+          { id: "provider-codex:codex" },
+          close,
+        );
+        beside(upright.entries[0]!, upright.entries[2]!);
+        expect(await backs()).toEqual([]);
+        await shoot("duo-settings-subscriptions-upright");
+        await duoPosture("wide");
+
+        // A page under the chosen one has one Back, its pane's, which goes back to the chosen page.
+        tapDuo(computers);
+        await waitForDuoLabels(computers, machine);
+        tapDuo(machine);
+        await waitForDuoGone(machine);
+        const [back, ...more] = await backs();
+        expect(more).toEqual([]);
+        expect(back?.uniqueId).toBe("BackButton");
+        beside((await waitForDuoLabels(computers)).entries[0]!, back!);
+        await shoot("duo-settings-machine-wide");
+        tapDuo({ id: "BackButton" });
+        await waitForDuoLabels(computers, machine);
+        expect(await backs()).toEqual([]);
+
+        // Folded mid-way, the same pages are on Settings' one stack, with Back in the vertical bar.
+        tapDuo(machine);
+        await waitForDuoGone(machine);
+        await duoPosture("folded");
+        await steps("duo-settings-pane-folded", [waitFor({ id: "gateway-details" }, 20_000)]);
+        await shoot("duo-settings-machine-folded");
+        await steps("duo-settings-pane-folded-back", [
+          tap({ id: "gateway-details-back" }),
+          waitFor(machine),
+          tap(machine),
+          waitFor({ id: "gateway-details" }),
+        ]);
+        await duoPosture("wide");
+        await waitForDuoLabels(computers, close);
+        await waitForDuoGone(machine);
+        expect((await backs()).map(({ uniqueId }) => uniqueId)).toEqual(["BackButton"]);
+
+        tapDuo(close);
+        await waitForDuoGone(close);
+        await waitForDuoLabels({ id: `bot-${yarrow}` });
+        // Opened again, Settings starts at its list, across the window.
+        tapDuo({ id: "settings-button" });
+        await waitForDuoLabels(subscriptions, close);
+        expect(hasDuoLabel(computers)).toBe(true);
+        expect(hasDuoLabel(chatGpt)).toBe(false);
+        expect(await backs()).toEqual([]);
+        tapDuo(close);
+        await waitForDuoGone(close);
+      } finally {
+        await reset(() => duoPosture("folded"), stopDuoTouch);
       }
     },
   );

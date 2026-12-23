@@ -254,7 +254,8 @@ export class EngineRoom implements EnginePort {
     if (typeof linkId !== "string" || typeof eventId !== "string") return;
     const name = `${linkId} ${eventId}`;
     this.#host.kept.delete(`ended:${linkId}`);
-    if (this.#host.kept.get(`late:${name}`) !== undefined)
+    // The engine stops what a `late` names, and a duplicate may be of something that runs.
+    if (result !== "duplicate" && this.#host.kept.get(`late:${name}`) !== undefined)
       return void this.#frame(socket, { t: "late", linkId, eventId });
     const results = ["running", "waiting", "refused", "duplicate", "full", "gone"] as const;
     const known = results.find((one) => one === result);

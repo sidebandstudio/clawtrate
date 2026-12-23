@@ -2514,6 +2514,65 @@ export interface WorkCounts<Row extends WorkCountRow = WorkCountRow> {
   countedFrom?: number;
 }
 
+/** A span `usage.buckets` reads: the last 24 hours by hour, or the last 7, 30 or 90 days by day. */
+export type UsageRange = "24h" | "7d" | "30d" | "90d";
+
+/** What the runs of one bucket, bot, subscription and model used, as their programs reported it. */
+export interface UsageBucketRow {
+  /** Its bucket, by its place in `starts`. */
+  bucket: number;
+  /** Null for bots deleted for good since: their numbers stay, with nothing of them. */
+  botId: string | null;
+  /** The bot's agent program. */
+  agent: string;
+  /** Null for a run kept before the engine kept which. */
+  subscriptionId: string | null;
+  /** Only for a subscription removed since: its last name. */
+  subscriptionName?: string;
+  /**
+   * The model the runs asked for, else the one their program said it ran on; null when neither is
+   * known, as for a run on its agent's default whose program didn't say.
+   */
+  model: string | null;
+  /** Runs given to their program, or that reported something. */
+  runs: number;
+  /** Of `runs`, those whose program said what they used: `tokens` sums these alone. */
+  counted: number;
+  /** Of `counted`, those known to have used more than their program said. */
+  partly: number;
+  /**
+   * Of `runs`, those that ended with nothing said by themselves. A run a restart cut is not among
+   * them: what it used is in the next report on its conversation. A run stopped by a person just
+   * before a restart can't be told apart from one, and is.
+   */
+  unreported: number;
+  /** New input (cache writes among it), input read again from the cache, and output: each once. */
+  tokens: { read: number; reread: number; written: number };
+  /**
+   * Of the counted runs, those whose program gave its own cost in US dollars, as Claude Code does:
+   * the sum of their costs, each the run's own share, and their tokens. Not there when none did.
+   */
+  costed?: { usd: number; tokens: { read: number; reread: number; written: number } };
+}
+
+/** What `usage.buckets` answers. */
+export interface UsageBuckets {
+  range: UsageRange;
+  /** The time zone its hours and days are of. */
+  zone: string;
+  /** Where each bucket starts, oldest first, then where the last ends: engine times in ms. */
+  starts: number[];
+  /** When the engine began to keep what runs use: before it, use is not known. */
+  countedFrom: number | null;
+  /** Newest bucket first. */
+  rows: UsageBucketRow[];
+  /**
+   * There were more rows than one answer holds: only the buckets from this time on are in it, each
+   * whole. Those before it are unknown, never empty.
+   */
+  cut?: number;
+}
+
 /** What `bot.runs` answers. */
 export interface BotRuns {
   /** The bot's limit, null for none. */
@@ -2874,6 +2933,17 @@ export interface BotPurged {
   copy?: { failure: BotFailure; file?: string };
 }
 
+/**
+ * A change to the person's computers a bot asked for, sent to one app of the owner's that said it
+ * carries them (#3873): an action, and for one about a computer that app's own id for it. The app
+ * decides what it does, and answers with `computers.answer`.
+ */
+export interface ComputersRequest {
+  requestId: string;
+  action: string;
+  computer?: string;
+}
+
 /** The most characters of a device's name. */
 export const DEVICE_NAME_MAX_CHARS = 60;
 
@@ -3030,6 +3100,12 @@ export type ServerFrame =
        */
       botEdits?: true;
       /**
+       * `message.send` takes `queue: true`: the message waits for a turn of its own even beside a
+       * running turn that takes one. An engine without it ignores `queue` and steers, so an app
+       * offers to queue beside such a turn only after this.
+       */
+      queueSends?: true;
+      /**
        * It takes `task.handTo`: a person's message sent from a task straight to another bot, with
        * words and links. An app offers that only after this; an engine without it refuses the
        * command. What else such a message may carry is told inside, as `files: true` will be:
@@ -3134,6 +3210,8 @@ export type ServerFrame =
    * that no longer lists the bot. Not kept: a client not connected then learns only that it went.
    */
   | ({ t: "bot.purged" } & BotPurged)
+  /** Only to the one connection asked: never kept, never sent again (`computer-requests.ts`). */
+  | ({ t: "computers.request" } & ComputersRequest)
   | { t: "pong" }
   /** Only to a machine's session: what the home asks of the turns it runs there (`work.ts`). */
   | { t: "work"; body: Payload };

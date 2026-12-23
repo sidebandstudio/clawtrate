@@ -228,6 +228,9 @@ import {
   type BudgetChange,
   type BudgetRoutine,
   type ProviderLimits,
+  USAGE_RANGES,
+  type UsageHistory,
+  type UsageRange,
   type WorkCounts,
   type UsagePeriod,
 } from "./usage.ts";
@@ -1213,9 +1216,17 @@ export type BridgeCommand =
   | { type: "setBotFastMode"; botId: string; on: boolean; stamp: GatewayStamp }
   /**
    * On the engine: what it stops the bot from doing (tools denied by pattern, the only files it may
-   * change), as a whole; null clears them.
+   * change), as a whole; null clears them. `seen` is what the screen showed when they were changed:
+   * the change is worked out from it, so a rule another device changed since stays. Without it, from
+   * the host's newest.
    */
-  | { type: "setBotRules"; botId: string; rules: BotRulesChange | null; stamp: GatewayStamp }
+  | {
+      type: "setBotRules";
+      botId: string;
+      rules: BotRulesChange | null;
+      seen?: BotRulesChange | null;
+      stamp: GatewayStamp;
+    }
   /** Takes one action off the bot's list: it asks again next time. */
   | { type: "removeAllowedAction"; botId: string; action: AllowedAction; stamp: GatewayStamp }
   /** On the engine: whether the bot asks before it changes anything, held to the screen's stamp. */
@@ -1224,8 +1235,17 @@ export type BridgeCommand =
   | { type: "setBotRunLimit"; botId: string; runsADay: number | null; stamp: GatewayStamp }
   /** On the engine: the bot's runs today, counted now. */
   | { type: "readBotRuns"; botId: string; stamp: GatewayStamp }
-  /** On the engine: which other bots may not message the bot; null opens it to every bot. */
-  | { type: "setBotClosedTo"; botId: string; closedTo: BotClosedTo | null; stamp: GatewayStamp }
+  /**
+   * On the engine: which other bots may not message the bot; null opens it to every bot. `seen` is
+   * what the screen showed, as `setBotRules` has it.
+   */
+  | {
+      type: "setBotClosedTo";
+      botId: string;
+      closedTo: BotClosedTo | null;
+      seen?: BotClosedTo | null;
+      stamp: GatewayStamp;
+    }
   /**
    * "Allow <model>" (#799): the model the button names, `provider` and `model` as the refusal
    * read them, onto the model list that refuses it, while the bot still runs on it.
@@ -1495,6 +1515,8 @@ export type BridgeCommand =
   | { type: "readUsageLimits"; stamp: GatewayStamp }
   /** On the engine, the runs it started since `since`, by bot, routine and source; read now. */
   | { type: "readWorkCounts"; stamp: GatewayStamp; since: number }
+  /** On the engine, what runs used in each hour or day of `range` in `timeZone`; read now. */
+  | { type: "readUsageHistory"; stamp: GatewayStamp; range: UsageRange; timeZone: string }
   /**
    * The owner sets a bot's abilities on a Google account to Allow (one) or Off (any), on the
    * engine's state at `reviewed`.
@@ -2022,6 +2044,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readGoogleSendActivity: GoogleSendActivity[];
   readUsageLimits: ProviderLimits;
   readWorkCounts: WorkCounts;
+  /** Null from an engine that doesn't keep it. */
+  readUsageHistory: UsageHistory | null;
   changeBudget: void;
   refreshUsage: void;
   listRoutines: BudgetRoutine[];
@@ -2200,6 +2224,15 @@ export type ClawtrateBridge = {
    */
   onLowPower?(listener: (on: boolean) => void): () => void;
   /**
+   * The two Mac permissions a bot needs to use this Mac (#4657): whether macOS has given each,
+   * read without asking it for anything, and that one's page in System Settings at a press.
+   * Absent where the host is no Mac app.
+   */
+  macPermissions?: {
+    read(): Promise<MacPermissions>;
+    open(permission: MacPermission): void;
+  };
+  /**
    * Speech turned into text on this device, for the composer's Dictate (`speech.ts`). Absent where
    * the host has no on-device recognition: the composer then shows no microphone.
    */
@@ -2226,6 +2259,19 @@ const THERMAL_STATES: readonly ThermalState[] = [
 
 /** Low Power Mode from the host, checked: on only when it says exactly true. */
 export const lowPowerOf = (raw: unknown): boolean => raw === true;
+
+export type MacPermission = "recording" | "accessibility";
+/** Whether macOS has given each. One the app can't tell now, or may not use, is left out. */
+export type MacPermissions = { [permission in MacPermission]?: boolean };
+
+/** The permissions from the host, checked: anything but true or false is left out. */
+export function macPermissionsOf(raw: unknown): MacPermissions {
+  const { recording, accessibility } = (raw ?? {}) as Record<string, unknown>;
+  return {
+    ...(typeof recording === "boolean" && { recording }),
+    ...(typeof accessibility === "boolean" && { accessibility }),
+  };
+}
 
 /** A thermal state from the host, checked: anything that isn't one is unknown. */
 export function thermalStateOf(raw: unknown): ThermalState {
@@ -3909,6 +3955,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "setBotRules",
         botId: botId(command.botId),
         rules: command.rules === null ? null : botRules(command.rules),
+        ...(command.seen !== undefined && {
+          seen: command.seen === null ? null : botRules(command.seen),
+        }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "setBotPermissions":
@@ -3940,6 +3989,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "setBotClosedTo",
         botId: botId(command.botId),
         closedTo: closedTo(command.closedTo),
+        ...(command.seen !== undefined && { seen: closedTo(command.seen) }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoModelAllowed":
@@ -5272,6 +5322,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
         since: count(command.since, Number.MAX_SAFE_INTEGER, "time"),
       };
+    case "readUsageHistory": {
+      const range = USAGE_RANGES.find((each) => each === command.range);
+      const timeZone = validTimeZone(command.timeZone);
+      if (range === undefined || !timeZone) throw new Error("invalid usage range");
+      return {
+        type: "readUsageHistory",
+        stamp: gatewayStampOf(command.stamp),
+        range,
+        timeZone,
+      };
+    }
     case "setGoogleAccess": {
       const { abilities, mode } = command;
       if (

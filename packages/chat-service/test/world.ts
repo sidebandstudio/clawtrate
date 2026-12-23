@@ -184,23 +184,30 @@ export async function createWorld() {
     },
     stamp: () => `${(stamp += 1)}.000200`,
     /** A message to the app in the person's private conversation. */
-    direct: (text: string, more: object = {}, user = ANA) => ({
-      type: "message",
-      channel_type: "im",
-      channel: `D${user.slice(1)}`,
-      user,
-      text,
-      ts: world.stamp(),
-      ...more,
-    }),
-    mention: (text: string, more: object = {}, user = ANA) => ({
-      type: "app_mention",
-      channel: "C0GENERAL",
-      user,
-      text,
-      ts: world.stamp(),
-      ...more,
-    }),
+    direct: (text: string, more: object = {}, user = ANA) => {
+      slack.joined.add(`D${user.slice(1)}`);
+      return {
+        type: "message",
+        channel_type: "im",
+        channel: `D${user.slice(1)}`,
+        user,
+        text,
+        ts: world.stamp(),
+        ...more,
+      };
+    },
+    mention: (text: string, more: object = {}, user = ANA) => {
+      const mention = {
+        type: "app_mention",
+        channel: "C0GENERAL",
+        user,
+        text,
+        ts: world.stamp(),
+        ...more,
+      };
+      slack.joined.add(mention.channel);
+      return mention;
+    },
     sendId: () => `send-${Math.random().toString(36).slice(2)}`,
     async close() {
       for (const engine of engines) engine.socket.terminate();

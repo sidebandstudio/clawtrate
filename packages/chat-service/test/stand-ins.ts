@@ -37,9 +37,12 @@ export interface Carried {
   size: number;
 }
 /** Reads a body piece by piece and keeps none of it. */
-async function count(body: unknown): Promise<number> {
+async function count(body: unknown, read?: (size: number) => unknown): Promise<number> {
   let size = 0;
-  for await (const piece of body as AsyncIterable<Uint8Array>) size += piece.byteLength;
+  for await (const piece of body as AsyncIterable<Uint8Array>) {
+    size += piece.byteLength;
+    await read?.(size);
+  }
   return size;
 }
 
@@ -116,8 +119,14 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
   const turns = new Map<string, Turn[]>();
   const codes = new Map<string, { team: string; name: string; user: string; token: string }>();
   const unknown: string[] = [];
+  /** The calls it turned away with nothing done. */
+  const refused: string[] = [];
+  /** Where the app is: a channel it was added to, or a conversation someone began with it. */
+  const joined = new Set<string>();
   const carried: Carried[] = [];
   const served = new Map<string, () => Response>();
+  /** Called with all it has read of an upload so far. Slack reads on once this is done. */
+  const reading: { each?: (size: number) => unknown } = {};
   let uploads = 0;
   let ts = 1_800_000_000;
 
@@ -137,11 +146,11 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
       };
     },
     "auth.revoke": () => ({ ok: true, revoked: true }),
-    "chat.postMessage": ({ body }) => ({
-      ok: true,
-      channel: String(body.channel).replace(/^U/, "D"),
-      ts: `${(ts += 1)}.000100`,
-    }),
+    "chat.postMessage": ({ body }) => {
+      const channel = String(body.channel).replace(/^U/, "D");
+      if (channel !== body.channel) joined.add(channel);
+      return { ok: true, channel, ts: `${(ts += 1)}.000100` };
+    },
     "chat.postEphemeral": () => ({ ok: true, message_ts: `${(ts += 1)}.000100` }),
     "chat.delete": () => ({ ok: true }),
     "agents.sessions.setStatus": ({ body }) => ({ ok: true, status: body.status }),
@@ -179,8 +188,15 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
       : Object.fromEntries(new URLSearchParams(text));
     const call = { method, body, token: headers.get("authorization") ?? "", at: performance.now() };
     const turn = turns.get(method)?.shift();
-    if (turn && "status" in turn)
+    if (turn && "status" in turn) {
+      refused.push(method);
       return new Response(null, { status: turn.status, headers: turn.headers ?? {} });
+    }
+    const channel = body.channel ?? body.channel_id;
+    if (typeof channel === "string" && !channel.startsWith("U") && !joined.has(channel)) {
+      refused.push(method);
+      return Response.json({ ok: false, error: "channel_not_found" });
+    }
     calls.push(call);
     if (turn && "drop" in turn) throw new TypeError("fetch failed");
     if (turn && "slow" in turn)
@@ -197,10 +213,13 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
   return {
     calls,
     unknown,
+    refused,
+    joined,
     codes,
     /** Every file that came or went, and what is served in place of the usual five bytes. */
     carried,
     served,
+    reading,
     next: (method: string, ...given: Turn[]) =>
       void turns.set(method, [...(turns.get(method) ?? []), ...given]),
     of: (method: string) => calls.filter((call) => call.method === method),
@@ -212,7 +231,7 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
       if (url.origin === "https://files.slack.com") {
         const authorization = new Headers(init.headers).get("authorization");
         const { method = "GET" } = init;
-        const size = method === "POST" ? await count(init.body) : 0;
+        const size = method === "POST" ? await count(init.body, reading.each) : 0;
         carried.push({ method, path: url.pathname, authorization, size });
         return served.get(method)?.() ?? new Response(method === "GET" ? "hello" : "OK");
       }

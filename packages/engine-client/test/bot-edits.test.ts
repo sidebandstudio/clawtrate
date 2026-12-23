@@ -242,3 +242,73 @@ describe("#4486: a change to a bot's list sends what the person changed", () => 
     expect(said({}, said({ botEdits: true })).botEdits).toBe(false);
   });
 });
+
+describe("#4608: a change is worked out from the list the person saw", () => {
+  it("#4608: a rule added on a screen drawn before another device's change keeps that rule and its files", async () => {
+    const { phone, mac, ada, send, sent } = await twoDevices();
+    const seen = { deny: ["mcp__mail"] };
+    const theirs = { deny: ["shell"], writeOnly: ["habits.md"] };
+    await send(mac, { type: "setBotRules", rules: theirs });
+    await until(phone.client, () => denied(phone, ada).includes("shell"));
+    await send(phone, { type: "setBotRules", rules: { deny: ["mcp__mail", "web"] }, seen });
+    expect(sent()).toEqual([{ botId: ada, edit: { rules: { add: ["web"], remove: [] } } }]);
+    await until(mac.client, () => denied(mac, ada).includes("web"));
+    expect(mac.client.bot(ada)?.rules).toMatchObject({
+      deny: ["shell", "web"],
+      writeOnly: ["habits.md"],
+    });
+  });
+
+  it("#4608: the files chosen on a screen drawn before another device's change keep its rule", async () => {
+    const { phone, mac, ada, send, sent } = await twoDevices();
+    const seen = { deny: ["mcp__mail"] };
+    await send(mac, { type: "setBotRules", rules: { deny: ["mcp__mail", "shell"] } });
+    await until(phone.client, () => denied(phone, ada).includes("shell"));
+    const rules = { deny: ["mcp__mail"], writeOnly: ["habits.md"] };
+    await send(phone, { type: "setBotRules", rules, seen });
+    const edit = { rules: { add: [], remove: [], writeOnly: ["habits.md"] } };
+    expect(sent()).toEqual([{ botId: ada, edit }]);
+    await until(mac.client, () => mac.client.bot(ada)?.rules?.writeOnly);
+    expect(denied(mac, ada)).toEqual(["mcp__mail", "shell"]);
+  });
+
+  it("#4608: a bot left out on a screen drawn before another device's change keeps the one it left out", async () => {
+    const { phone, mac, ada, otto, pip, send, sent } = await twoDevices();
+    await send(mac, { type: "setBotClosedTo", closedTo: null });
+    await until(phone.client, () => phone.client.bot(ada)?.closedTo === undefined);
+    await send(mac, { type: "setBotClosedTo", closedTo: [otto] });
+    await until(phone.client, () => phone.client.bot(ada)?.closedTo?.includes(otto));
+    await send(phone, { type: "setBotClosedTo", closedTo: [pip], seen: null });
+    expect(sent()).toEqual([{ botId: ada, edit: { closedTo: { add: [pip], remove: [] } } }]);
+    await until(mac.client, () => mac.client.bot(ada)?.closedTo?.includes(pip));
+    expect(mac.client.bot(ada)?.closedTo).toEqual([otto, pip]);
+  });
+
+  it("#4608: a caller that doesn't say what it saw is compared with the newest list, as before", async () => {
+    const { phone, mac, ada, otto, pip, send, sent } = await twoDevices();
+    await send(mac, { type: "setBotRules", rules: { deny: ["mcp__mail", "shell"] } });
+    await send(mac, { type: "setBotClosedTo", closedTo: [otto, pip] });
+    await until(phone.client, () => phone.client.bot(ada)?.closedTo?.includes(pip));
+    await send(phone, { type: "setBotRules", rules: { deny: ["mcp__mail", "web"] } });
+    await send(phone, { type: "setBotClosedTo", closedTo: [otto] });
+    expect(sent()).toEqual([
+      { botId: ada, edit: { rules: { add: ["web"], remove: ["shell"] } } },
+      { botId: ada, edit: { closedTo: { add: [], remove: [pip] } } },
+    ]);
+  });
+
+  it.each([false, true])(
+    "#4608: a list the person didn't change sends nothing, to an engine from before too (%s)",
+    async (older) => {
+      const { phone, mac, ada, otto, send, sent } = await twoDevices(older);
+      const seen = { deny: ["mcp__mail"], writeOnly: ["habits.md"] };
+      await send(mac, { type: "setBotRules", rules: { deny: ["shell"] } });
+      await until(phone.client, () => denied(phone, ada).includes("shell"));
+      await send(phone, { type: "setBotRules", rules: seen, seen });
+      await send(phone, { type: "setBotRules", rules: null, seen: null });
+      await send(phone, { type: "setBotClosedTo", closedTo: [otto], seen: [otto] });
+      expect(sent()).toEqual([]);
+      expect(denied(mac, ada)).toEqual(["shell"]);
+    },
+  );
+});
