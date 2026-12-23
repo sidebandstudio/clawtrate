@@ -9,4 +9,4 @@
   - status: Downloading Clawtrate 0.2.0… 30% This build can't install updates itself.
   - group "Your computers":
     - heading "Your computers" [level=4]
-    - text: This Mac Engine 0.1.0
+    - button "This Mac": This Mac Engine 0.1.0

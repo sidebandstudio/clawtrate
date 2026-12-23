@@ -8,6 +8,7 @@ import {
   type BackgroundEngineDrawn,
   type BotHome,
   type ConnectionState,
+  type EngineUpdateState,
   type FoundMachine,
   type KeptMachineEntry,
   type KeyMissing,
@@ -108,7 +109,15 @@ export type Machine = {
   thisMac?: true;
   /** The app's own engine, while this Mac's background engine is listed beside it (#4124). */
   beside?: true;
+  /** Its engine's version, while connected (`BotHome.engineVersion`). */
+  engineVersion?: string;
+  /** Where that engine's own update stands (`BotHome.engineUpdate`). */
+  engineUpdate?: EngineUpdateState;
 };
+
+/** Its name as a row's title. */
+export const titleOf = (machine: Machine) =>
+  machine.kind === "here" ? sentence(machine.name) : machine.name;
 
 /**
  * The focused machine comes first.
@@ -188,6 +197,8 @@ export function machinesOf(
         ...(home.connecting && { connecting: home.connecting }),
         ...(home.thisMac && { thisMac: home.thisMac }),
         ...(kind === "here" && beside && { beside: true as const }),
+        ...(home.engineVersion && { engineVersion: home.engineVersion }),
+        ...(home.engineUpdate && { engineUpdate: home.engineUpdate }),
       };
     });
     // Removal can stop an SSH machine's client before the machine answers.
@@ -219,7 +230,7 @@ function Mark({ machine }: { machine: Pick<Machine, "kind" | "thisMac"> }) {
 export function Name({ machine }: { machine: Machine }) {
   return (
     <>
-      {machine.kind === "here" ? sentence(machine.name) : machine.name}
+      {titleOf(machine)}
       {machine.current && <span className="mh-tag">{W.yourBots}</span>}
     </>
   );
@@ -1421,6 +1432,7 @@ export function useEngineMachines({
   initialMachine = null,
   phoneAsk,
   onPhone,
+  machineAsk = null,
 }: {
   active: boolean;
   connection: ConnectionState;
@@ -1435,6 +1447,8 @@ export function useEngineMachines({
   phoneAsk: number;
   /** Your iPhone pressed on the list: Settings counts it. */
   onPhone: () => void;
+  /** The computer a row on another page opens here, a new one for each press. */
+  machineAsk?: Pick<Machine, "kind" | "homeId"> | null;
 }): SectionView {
   const bridge = useBridge();
   const [at, setAt] = useState<At>(() =>
@@ -1495,6 +1509,12 @@ export function useEngineMachines({
       homeId: current.homeId,
       phone: { ask: phoneAsk, name: current.name },
     });
+  }
+  const [machineAsked, setMachineAsked] = useState(machineAsk);
+  if (machineAsked !== machineAsk) {
+    setMachineAsked(machineAsk);
+    setRemoved(null);
+    if (machineAsk) setAt({ page: "machine", kind: machineAsk.kind, homeId: machineAsk.homeId });
   }
   const shown =
     at.page === "list" || at.page === "add" || at.page === "work"

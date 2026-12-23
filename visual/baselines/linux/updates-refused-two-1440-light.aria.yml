@@ -15,4 +15,4 @@
   - status: Not checked yet. This build can't install updates itself. Couldn't save the track. Stable is still selected.
   - group "Your computers":
     - heading "Your computers" [level=4]
-    - text: This Mac Engine 0.1.0
+    - button "This Mac": This Mac Engine 0.1.0

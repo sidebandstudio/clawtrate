@@ -10,6 +10,7 @@ import type {
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { repairFor } from "@clawtrate/core";
 
+import { waitsForBots } from "./engine-update.ts";
 import { downloadBlocked, handoffLocked, restartCapability } from "./update-restart.ts";
 
 type Reading = {
@@ -227,6 +228,26 @@ export class UpdateReading {
 // The three release numbers accepted by the desktop updater (main/update/version.ts).
 const release = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
 
+/** The app's version, when the engine at `version` is an older release than it; else null. */
+export function appAheadOf(
+  version: string,
+  snapshot: DesktopUpdateSnapshot | null,
+  info: HostInfo,
+): string | null {
+  if (!snapshot) return null;
+  const { state } = snapshot;
+  if (state.kind === "failed" && state.reason === "development-build") return null;
+  const app =
+    info.kind === "web" && state.kind === "failed" && state.reason === "no-updater"
+      ? info.version
+      : snapshot.runningVersion;
+  if (!app || !release.test(app) || !release.test(version)) return null;
+  const current = app.split(".").map(Number);
+  const engine = version.split(".").map(Number);
+  const first = engine.findIndex((part, i) => part !== current[i]);
+  return first !== -1 && engine[first]! < current[first]! ? app : null;
+}
+
 export function engineBehind(
   connection: ConnectionState,
   snapshot: DesktopUpdateSnapshot | null,
@@ -239,21 +260,11 @@ export function engineBehind(
     connection.saved ||
     connection.bundledEngine ||
     !computer ||
-    !version ||
-    !snapshot
+    !version
   )
     return null;
-  const { state } = snapshot;
-  if (state.kind === "failed" && state.reason === "development-build") return null;
-  const app =
-    info.kind === "web" && state.kind === "failed" && state.reason === "no-updater"
-      ? info.version
-      : snapshot.runningVersion;
-  if (!app || !release.test(app) || !release.test(version)) return null;
-  const current = app.split(".").map(Number);
-  const engine = version.split(".").map(Number);
-  const first = engine.findIndex((part, i) => part !== current[i]);
-  return first !== -1 && engine[first]! < current[first]! ? { computer, version, app } : null;
+  const app = appAheadOf(version, snapshot, info);
+  return app === null ? null : { computer, version, app };
 }
 
 export function useDesktopUpdateSnapshot(
@@ -269,6 +280,7 @@ export function useDesktopUpdateSnapshot(
   const phase = engineUpdate?.phase;
   // A wait for the bots can still be ended or hurried from the panel.
   const engineUpdating = phase === "updating" || phase === "restarting";
+  const engineWaits = engineUpdating && waitsForBots(engineUpdate);
   // A timeout can leave us disconnected, without a version to compare or a way back
   // to the explanation in the panel unless the failure itself keeps the button up.
   const engineFailed = repairFor(engineUpdate) === "failed";
@@ -278,6 +290,7 @@ export function useDesktopUpdateSnapshot(
     ...reading,
     ...(engine && { engine }),
     ...(engineUpdating && { engineUpdating }),
+    ...(engineWaits && { engineWaits }),
     ...(engineFailed && { engineFailed }),
     ...(engineNewest && { engineNewest }),
     pending: reading.snapshot?.pendingTrack ?? reading.localChoice,

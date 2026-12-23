@@ -1,11 +1,15 @@
 // The engine's own update from the app (`engineUpdate`, packages/engine-client/src/engine-update.ts)
 // in the words the title bar's panel and Settings › Updates show: one card for each phase.
 
-import type { ClawtrateState, EngineUpdateFailure } from "@clawtrate/core";
+import type { ClawtrateState, EngineUpdateFailure, EngineUpdateState } from "@clawtrate/core";
 import { machineName } from "./format.ts";
 
 /** What the window says in place of its lost connection while the engine restarts on its update. */
 export const ENGINE_RESTARTING = "Engine restarting…";
+
+/** The person chose to update once the bots finish, or the engine's own update waits for them. */
+export const waitsForBots = (update: EngineUpdateState | undefined): boolean =>
+  update?.phase === "waiting" || (update?.phase === "updating" && update.waitsForBots === true);
 
 /** `engineBehind`'s answer: the engine's computer and version, and the app's. */
 type Behind = { computer: string; version: string; app: string };
