@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Reader } from "../types.ts";
-import type { ConnectionAccess, ConnectionCapability, UnknownAccess } from "../wire/frames.ts";
+import type {
+  BotAccess,
+  ConnectionAccess,
+  ConnectionCapability,
+  DeviceMarkAccess,
+  UnknownAccess,
+} from "../wire/frames.ts";
 import { isCapability } from "./record.ts";
 
 const RETENTION_MS = 30 * 86_400_000;
@@ -21,7 +27,7 @@ export class ConnectionItem {
   }
 }
 
-export type AccessTarget = Pick<ConnectionAccess, "connectionId" | "botId" | "capability">;
+export type AccessTarget = Pick<BotAccess, "connectionId" | "botId" | "capability">;
 export interface AccessReport {
   outcome: Exclude<ConnectionAccess["outcome"], "pending">;
   count: number;
@@ -69,6 +75,31 @@ export function logUnknown(db: DatabaseSync, botId: string, capability: Connecti
   pruneAccess(db, now);
   db.prepare(`DELETE FROM unknown_account_log WHERE id <=
     (SELECT id FROM unknown_account_log ORDER BY id DESC LIMIT 1 OFFSET ?)`).run(MAX_UNKNOWN);
+}
+
+/**
+ * One line in each account's log, in the same transaction as the mark: `deviceId` was marked as the
+ * owner's own, or with `marked` false no longer is. It names no bot.
+ */
+export function logMark(db: DatabaseSync, deviceId: string, marked: boolean) {
+  const now = Date.now();
+  db.prepare(`INSERT INTO connection_log
+    (connection_id, device_id, capability, outcome, occurred_at, item_count, item_ids_json)
+    SELECT id, ?, ?, 'ok', ?, 0, '[]' FROM connections ORDER BY id`).run(
+    deviceId,
+    marked ? "device.mark" : "device.unmark",
+    now,
+  );
+  trimAccess(db, now);
+}
+
+/** The devices marked as the owner's own at `at` or later, as far as the log still says. */
+export function markedSince(db: DatabaseSync, at: number): string[] {
+  return db
+    .prepare(`SELECT device_id FROM connection_log WHERE capability = 'device.mark'
+      AND occurred_at >= ? GROUP BY device_id ORDER BY MAX(id)`)
+    .all(at)
+    .map((row) => String(row.device_id));
 }
 
 /** Record the attempt before checking access or waiting for any result. */
@@ -173,18 +204,24 @@ export const readAccess: Reader = (db, { connectionId, before }) => {
     .prepare(`SELECT * FROM connection_log WHERE connection_id = ? AND id < ?
     AND occurred_at >= ? ORDER BY id DESC LIMIT ?`)
     .all(connectionId, before ?? Number.MAX_SAFE_INTEGER, Date.now() - RETENTION_MS, PAGE + 1);
-  const entries: ConnectionAccess[] = rows.slice(0, PAGE).map((row) => ({
-    id: Number(row.id),
-    connectionId,
-    at: Number(row.occurred_at),
-    botId: String(row.bot_id),
-    botSequence: Number(row.bot_sequence),
-    agent: row.agent as ConnectionAccess["agent"],
-    capability: row.capability as ConnectionAccess["capability"],
-    ...(row.removed_by !== null && { removedBy: String(row.removed_by) }),
-    outcome: row.outcome as ConnectionAccess["outcome"],
-    count: Number(row.item_count),
-    itemIds: JSON.parse(String(row.item_ids_json)) as string[],
-  }));
+  const entries: ConnectionAccess[] = rows.slice(0, PAGE).map((row): ConnectionAccess => {
+    const said = { id: Number(row.id), connectionId, at: Number(row.occurred_at) };
+    if (row.device_id !== null) {
+      const capability = row.capability as DeviceMarkAccess["capability"];
+      const deviceId = String(row.device_id);
+      return { ...said, capability, deviceId, outcome: "ok", count: 0, itemIds: [] };
+    }
+    return {
+      ...said,
+      outcome: row.outcome as BotAccess["outcome"],
+      count: Number(row.item_count),
+      itemIds: JSON.parse(String(row.item_ids_json)) as string[],
+      botId: String(row.bot_id),
+      botSequence: Number(row.bot_sequence),
+      agent: row.agent as BotAccess["agent"],
+      capability: row.capability as BotAccess["capability"],
+      ...(row.removed_by !== null && { removedBy: String(row.removed_by) }),
+    };
+  });
   return { value: { entries, ...(rows.length > PAGE && { before: entries.at(-1)!.id }) } };
 };

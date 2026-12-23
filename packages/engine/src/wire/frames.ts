@@ -3201,7 +3201,10 @@ export interface ShellConnection {
   grants: ConnectionGrant[];
 }
 
-export interface ConnectionAccess {
+export type ConnectionAccess = BotAccess | DeviceMarkAccess;
+
+/** A line of an account's access log about one of its bots. */
+export interface BotAccess {
   id: number;
   at: number;
   /** With botId, identifies the original bot even when a later bot takes its id. */
@@ -3218,13 +3221,25 @@ export interface ConnectionAccess {
 }
 
 /** A bot's try on an account that isn't connected: refused, and never what the bot called it. */
-export type UnknownAccess = Pick<
-  ConnectionAccess,
-  "id" | "at" | "botId" | "botSequence" | "agent"
-> & {
+export type UnknownAccess = Pick<BotAccess, "id" | "at" | "botId" | "botSequence" | "agent"> & {
   capability: ConnectionCapability;
   outcome: "blocked";
 };
+
+/**
+ * A line of each account's access log: a device was marked as the owner's own, or no longer is. It
+ * names no bot, and an app that doesn't know the capability leaves it out.
+ */
+export interface DeviceMarkAccess {
+  id: number;
+  at: number;
+  connectionId: string;
+  capability: "device.mark" | "device.unmark";
+  deviceId: string;
+  outcome: "ok";
+  count: 0;
+  itemIds: readonly string[];
+}
 
 /**
  * A machine bots work on, as the shell carries it to a connection with `manage`: as
@@ -3815,6 +3830,20 @@ export type ServerFrame =
    * that no longer lists the bot. Not kept: a client not connected then learns only that it went.
    */
   | ({ t: "bot.purged" } & BotPurged)
+  /**
+   * To the device that asked to be marked as the owner's own (`device.owner.ask`), on each of its
+   * connections: how its request ended. Never with its code.
+   */
+  | {
+      t: "device.mark.ended";
+      end: "marked" | "declined" | "failed" | "gone" | "expired" | "wrong" | "replaced";
+    }
+  /**
+   * A device was marked as the owner's own: to the connections of each other device marked as
+   * theirs. One not connected then is sent it after its next `welcome`, for each device still
+   * marked, as far as the accounts' access log says; so it can come twice.
+   */
+  | { t: "device.marked"; deviceId: string; name: string }
   /** Only to the one connection asked: never kept, never sent again (`computer-requests.ts`). */
   | ({ t: "computers.request" } & ComputersRequest)
   | { t: "pong" }

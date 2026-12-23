@@ -276,6 +276,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "device.here": "read",
   "device.rename": "manage",
   "device.owner.set": "owner",
+  // The calling device asks to be marked as the owner's own; only the owner can mark it.
+  "device.owner.ask": "read",
   // A work code lets a machine run bots: made only on a connection with `manage`, never by the
   // control socket, which any program of this user on this computer can open.
   "machine.code.create": "manage",

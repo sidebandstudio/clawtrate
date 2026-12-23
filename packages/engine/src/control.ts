@@ -52,6 +52,7 @@ export const CONTROL_WAIT_MS: Readonly<Record<ControlRequest["request"], number>
   "tunnel-off": TUNNEL_REQUEST_MS + CONTROL_DEADLINE_MS * 2,
   status: CONTROL_DEADLINE_MS * 2,
   "administrator-challenge": CONTROL_DEADLINE_MS * 2,
+  "administrator-mark": CONTROL_DEADLINE_MS * 2,
   "sharing-off": CONTROL_DEADLINE_MS * 2,
   "lan-on": CONTROL_DEADLINE_MS * 2,
   "lan-off": CONTROL_DEADLINE_MS * 2,
@@ -121,6 +122,14 @@ export async function answerControl(
   const owner = engine.owner;
   if (kind === "administrator-challenge" && keys.length === 0 && terminals !== undefined) {
     return { ok: true, challenge: terminals.challenge() };
+  }
+  // `pair --mine`: once the engine is connected to the administrator's own socket, the rest is said
+  // there alone, and this answer says only that it is.
+  if (kind === "administrator-mark" && keys.join() === "challenge" && terminals !== undefined) {
+    const terminal = await terminals.reach(rest.challenge);
+    if (terminal === undefined) return { ok: false, reason: "not-administrator" };
+    owner.markFromTerminal(terminal);
+    return { ok: true };
   }
   const { challenge, ...asked } = rest;
   const lanAsked = asked.lan === true && asked.host === undefined;
