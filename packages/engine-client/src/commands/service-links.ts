@@ -32,22 +32,17 @@ const call = async (client: EngineClient, kind: string, payload = {}): Promise<v
 
 const notYet = () => Promise.reject(new NotAvailable());
 
-/**
- * The code the service gave the browser, which brought it back to the app. The engine takes it
- * only from the device that began this linking, once.
- */
-export const finishServiceLink = (
-  client: EngineClient,
-  { code, request }: { request: string; code: string },
-): Promise<void> => call(client, "finish", { request, code });
-
 export const SERVICE_LINK_COMMANDS = {
   async startServiceLink({ service, stamp }, { client, policy }) {
     // Only where the host can open a browser, and is there when it comes back.
     if (!offered(client, stamp).offered.includes(service) || !policy.openService)
       throw new NotAvailable();
-    const { url } = (await client.call("serviceLinks.start", { service })) as { url: string };
-    await policy.openService(url);
+    const { request, url } = (await client.call("serviceLinks.start", { service })) as {
+      request: string;
+      url: string;
+    };
+    const finish = (code: string) => call(client, "finish", { request, code });
+    await policy.openService({ url, request, finish });
   },
   async cancelServiceLink({ stamp }, { client }) {
     offered(client, stamp);

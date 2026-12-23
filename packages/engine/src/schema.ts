@@ -1898,8 +1898,9 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     version: CHAT_SERVICE_MIGRATION,
     // What the engine keeps about the channel service (`chat/service.ts`). `chat_service_links`:
     // each link the service may still have (`held`), its place as the service named it, and, once
-    // the service ended it, why (`ended`), until its person takes it off the list. `chat_posts`:
-    // each post of a reply, under the id it is sent with, written before it is sent; `digest` is of
+    // the service ended it, why (`ended`), until its person takes it off the list. `gone_at`: when
+    // the last one in a Slack workspace was gone there too, kept a day to hear if Slack confirms it.
+    // `chat_posts`: each post of a reply, under the id it is sent with, written before it is sent; `digest` is of
     // its words, which are the task's. `chat_cards`: each reply shown to its person for a yes, and
     // when a copy they asked to see runs out (`until`). A
     // message keeps who sees the reply to it (`audience`), its link's own when null, and whether its
@@ -1923,7 +1924,8 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         linked_at INTEGER NOT NULL,
         held INTEGER NOT NULL DEFAULT 1,
         trouble TEXT CHECK (trouble IN ('app-removed', 'sign-in-ended', 'permission-missing',
-          'place-gone', 'moved', 'ended'))
+          'place-gone', 'moved', 'ended', 'unrevoked')),
+        gone_at INTEGER
       );
       CREATE TABLE chat_posts (
         send_id TEXT PRIMARY KEY,

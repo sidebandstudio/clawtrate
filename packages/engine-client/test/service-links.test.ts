@@ -1,9 +1,9 @@
 // Slack and Discord as the client keeps them, and the person's steps in linking a bot (#4187): on
 // an engine of the test's own, with a stand-in of the channel service. No account is real.
-import type { BridgeCommand } from "@clawtrate/core";
+import type { BridgeCommand, ServicePage } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { chatService, DIRECT } from "../../engine/test/chat-service-stand-in.ts";
-import { finishServiceLink, NotAvailable } from "../src/index.ts";
+import { NotAvailable } from "../src/index.ts";
 import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
 
 const stampOf = ({ client }: Peer) => {
@@ -17,15 +17,15 @@ async function linking() {
     chat: { origin: service.origin },
     agent: { capabilities: { answersOnly: true } },
   });
-  const opened: string[] = [];
-  const me = await peer(e.address, { policy: { openService: (url) => void opened.push(url) } });
+  const opened: ServicePage[] = [];
+  const me = await peer(e.address, { policy: { openService: (page) => void opened.push(page) } });
   const ada = await bot(me, "Ada");
   const bea = await bot(me, "Bea");
   for (const id of [ada, bea]) await until(me.client, () => me.client.bot(id)?.status === "ready");
   const links = () => me.client.state.serviceLinks!;
   const start = async () => {
     await me.apply({ type: "startServiceLink", service: "slack", stamp: stampOf(me) });
-    return new URL(opened.at(-1)!).pathname.split("/").at(-1)!;
+    return opened.at(-1)!;
   };
   return { service, e, me, ada, bea, opened, links, start };
 }
@@ -57,12 +57,12 @@ describe("#4187: linking a bot to Slack or Discord", () => {
   });
 
   it("#4187: goes from the browser to a linked bot, which can be changed and unlinked", async () => {
-    const { ada, bea, links, me, opened, service, start } = await linking();
+    const { ada, bea, links, me, service, start } = await linking();
     expect(links()).toMatchObject({ offered: ["slack"], links: [], linking: null });
-    const request = await start();
-    expect(opened).toEqual([`${service.origin}/link/${request}`]);
+    const { finish, request, url } = await start();
+    expect(url).toBe(`${service.origin}/link/${request}`);
     await until(me.client, () => links().linking?.step === "browser");
-    await finishServiceLink(me.client, { request, code: "good" });
+    await finish("good");
     const confirm = await until(me.client, () => {
       const { linking: at } = links();
       return at?.step === "confirm" && at;

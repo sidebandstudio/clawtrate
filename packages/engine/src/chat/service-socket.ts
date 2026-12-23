@@ -13,6 +13,7 @@ import {
   type ChatLate,
   type ChatPlaceSeen,
   type ChatReady,
+  type ChatUnrevoked,
 } from "@clawtrate/core/chat-service";
 import { networkInterfaces } from "node:os";
 import { WebSocket, type RawData } from "ws";
@@ -36,9 +37,12 @@ export const CHAT_LOOK_MS = 5_000;
 export const CHAT_CALL_MS = 60_000;
 /** The most links a service may name at a sign-in. */
 const LINKS_MAX = 1_000;
+const HEARD: ReadonlySet<unknown> = new Set(["event", "place", "late", "unrevoked"]);
 
 type Body<T> = T extends { t: "call"; id: string } ? Omit<T, "t" | "id"> : never;
 export type ChatCallBody = Body<ChatCall>;
+/** What comes from the service by itself, once it is there. */
+export type ChatHeard = ChatDelivery | ChatPlaceSeen | ChatLate | ChatUnrevoked;
 /** `unsent`: nothing left this engine. `lost`: it may have arrived, and no answer to it came. */
 export type ChatCallResult = ChatAnswer | "unsent" | "lost";
 
@@ -47,11 +51,11 @@ export interface ChatSocketOptions {
   /** Read only once there is something to connect for. */
   key: () => ChatKey;
   clock: ServerClock;
-  /** Whether there is a link, or one being made or ended. */
+  /** Whether there is a link, one being made or ended, or word of an ended one to wait for. */
   wanted: () => boolean;
   /** What the service has of this engine, before anything else on a new connection. */
   ready: (ready: Pick<ChatReady, "links" | "ended">) => void;
-  heard: (frame: ChatDelivery | ChatPlaceSeen | ChatLate) => void;
+  heard: (frame: ChatHeard) => void;
   /** It can be reached now, or no longer. */
   changed: () => void;
   log?: ((line: string) => void) | undefined;
@@ -240,8 +244,7 @@ export class ChatSocket {
       if (frame === undefined) return this.#cut(socket);
       if (this.#on) {
         // A service keeps to what it knows of this engine's version, so another frame is newer.
-        if (frame.t === "event" || frame.t === "place" || frame.t === "late")
-          this.#options.heard(frame as unknown as ChatDelivery | ChatPlaceSeen | ChatLate);
+        if (HEARD.has(frame.t)) this.#options.heard(frame as unknown as ChatHeard);
         else if (frame.t === "answer")
           this.#answered(String(frame.id), frame as unknown as ChatAnswer);
         return;

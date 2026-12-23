@@ -7,6 +7,7 @@ import {
   chatFileText,
   chatEnginePath,
   chatSignInText,
+  type ChatAnswer,
   type ChatCall,
   type ChatDelivery,
   type ChatEnded,
@@ -101,7 +102,7 @@ export function discord() {
   };
 }
 
-type Refusal = { refused: "expired" | "used" | "not-yours" | "full" | "refused" };
+type Refusal = { refused: Extract<ChatAnswer, { ok: false }>["why"] };
 type Fields<T> = T extends unknown ? Partial<Omit<T, "t" | "linkId">> : never;
 
 export async function chatService() {

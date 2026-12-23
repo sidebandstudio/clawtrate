@@ -2388,7 +2388,8 @@ export interface ServiceLink extends ServiceLinkPlace {
    * Why the bot no longer answers there. `app-removed`, `sign-in-ended`, `permission-missing` and
    * `place-gone` are the channel service's own answers. `moved`: its person linked the place from
    * another engine. `ended`: the service has the link no more and said no reason. `cleanup`:
-   * unlinked, and the service hasn't confirmed that the app is gone yet.
+   * unlinked, and the service hasn't confirmed that the app is gone yet. `unrevoked`: unlinked, and
+   * Slack never confirmed the end of the app's sign-in: only removing the app there ends it.
    */
   trouble:
     | "app-removed"
@@ -2398,6 +2399,7 @@ export interface ServiceLink extends ServiceLinkPlace {
     | "moved"
     | "ended"
     | "cleanup"
+    | "unrevoked"
     | null;
 }
 

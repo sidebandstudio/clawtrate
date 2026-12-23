@@ -6,7 +6,15 @@ import { CHAT_FRAME_MAX_BYTES } from "@clawtrate/core/chat-service";
 import { expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { CHAT_KEY_FILE, chatKey } from "../src/chat/service-key.ts";
-import { chatEngine, chatService, DIRECT, soon } from "./chat-service-stand-in.ts";
+import {
+  CHANNEL,
+  chatEngine,
+  chatService,
+  DIRECT,
+  discord,
+  DISCORD_DIRECT,
+  soon,
+} from "./chat-service-stand-in.ts";
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -26,7 +34,7 @@ it("#4187: Discord is offered only by a build that has its key", async () => {
   expect(service.tried).toBe(0);
 });
 
-it("#4187: the engine connects for a link alone, and leaves once the last is gone", async () => {
+it("#4187: the engine connects for a link alone, and leaves a day after the last is gone", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);
   await pause(50);
@@ -35,11 +43,70 @@ it("#4187: the engine connects for a link alone, and leaves once the last is gon
   expect(service.signedIn).toHaveLength(1);
   await engine.call("unlink", { linkId });
   await soon(() => expect(service.links.size).toBe(0));
+  // It hears for a day whether the app's sign-in there ended too.
+  await soon(() => expect(engine.links()).toMatchObject({ links: [], reachable: true }));
+  engine.clock.advance(24 * 60 * 60_000);
   await soon(() => expect(service.socket?.readyState).toBe(3));
-  await soon(() => expect(engine.links()).toMatchObject({ links: [], reachable: false }));
+  await soon(() => expect(engine.links()?.reachable).toBe(false));
+  const { tried } = service;
   engine.clock.advance(120_000);
   await pause(50);
+  expect(service.tried).toBe(tried);
+});
+
+it("#4187: with its last Discord link gone the engine leaves at once", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service, {
+    config: { origin: service.origin, discordKey: discord().key },
+  });
+  const linkId = await engine.link(DISCORD_DIRECT.placeId);
+  await engine.call("unlink", { linkId });
+  await soon(() => expect(service.links.size).toBe(0));
+  await soon(() => expect(service.socket?.readyState).toBe(3));
   expect(service.tried).toBe(1);
+});
+
+it("#4187: a sign-in Slack never confirmed as ended is said until its person takes it off", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const unrevoked = { t: "unrevoked", service: "slack", workspaceId: DIRECT.workspaceId };
+  const channel = await engine.link(CHANNEL.placeId);
+  const direct = await engine.link();
+  await engine.call("unlink", { linkId: channel });
+  await soon(() => expect(service.links.size).toBe(1));
+  // Not while the workspace has a link, nor of another one.
+  service.frame(unrevoked);
+  await engine.call("unlink", { linkId: direct });
+  await soon(() => expect(service.links.size).toBe(0));
+  await soon(() => expect(engine.links()?.links).toEqual([]));
+  service.frame({ ...unrevoked, workspaceId: "T-other" });
+
+  // Told while the engine was off, and again at each connection.
+  await engine.close();
+  const again = await chatEngine(service, { home: engine.home });
+  await soon(() => expect(again.links()?.reachable).toBe(true));
+  expect(again.links()?.links).toEqual([]);
+  service.frame(unrevoked);
+  service.frame(unrevoked);
+  await soon(() =>
+    expect(again.links()?.links).toMatchObject([{ id: direct, trouble: "unrevoked" }]),
+  );
+  // Nothing more can come of it, so the engine leaves.
+  await soon(() => expect(service.socket?.readyState).toBe(3));
+  await again.call("unlink", { linkId: direct });
+  await soon(() => expect(again.links()?.links).toEqual([]));
+});
+
+it("#4187: a new link in the workspace takes the place of a sign-in that never ended", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  await engine.call("unlink", { linkId: await engine.link() });
+  await soon(() => expect(service.links.size).toBe(0));
+  await soon(() => expect(engine.links()?.links).toEqual([]));
+  service.frame({ t: "unrevoked", service: "slack", workspaceId: DIRECT.workspaceId });
+  await soon(() => expect(engine.links()?.links).toMatchObject([{ trouble: "unrevoked" }]));
+  const linkId = await engine.link(CHANNEL.placeId);
+  expect(engine.links()?.links).toMatchObject([{ id: linkId, trouble: null }]);
 });
 
 it("#4187: the key is made once, for its user alone, and one that others can read is never used", async () => {
@@ -104,6 +171,25 @@ it("#4187: a silent line is dead after 45 seconds, and a Mac that slept looks at
   await soon(() => expect(engine.links()?.reachable).toBe(true));
 });
 
+it("#4187: a Mac that slept while the service was away doesn't wait out the pause it was in", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  await engine.link();
+  service.away = true;
+  service.cut();
+  // Each try waits twice as long as the one before, up to a minute.
+  for (let n = 2; n <= 8; n++) {
+    await soon(() => {
+      if (service.tried < n) engine.clock.advance(4_000);
+      expect(service.tried).toBeGreaterThanOrEqual(n);
+    });
+    await pause(50);
+  }
+  service.away = false;
+  engine.clock.advance(20_000);
+  await soon(() => expect(service.signedIn).toHaveLength(2));
+});
+
 it("#4187: a frame too large, or one that is no frame, ends the line and nothing else", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);
@@ -142,6 +228,13 @@ it("#4187: both sides end what the other no longer has, and the person sees why"
   // It stays on the list until its person takes it off.
   await engine.call("unlink", { linkId });
   await soon(() => expect(engine.links()?.links).toEqual([]));
+
+  // One it has no more, and gives no reason for, is over here too.
+  const next = await engine.link();
+  service.cut();
+  service.links.clear();
+  engine.clock.advance(2_000);
+  await soon(() => expect(engine.links()?.links).toMatchObject([{ id: next, trouble: "ended" }]));
 });
 
 it("#4187: what the person was told won't run is stopped, and nothing of it is posted", async () => {

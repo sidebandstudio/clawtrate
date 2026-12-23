@@ -240,7 +240,8 @@ export interface ServiceLink extends ServiceLinkPlace {
   /**
    * Why it doesn't answer there. `moved`: its person linked the place from another engine.
    * `ended`: the service has it no more and said no reason. `cleanup`: unlinked here, and the
-   * service hasn't confirmed it yet.
+   * service hasn't confirmed it yet. `unrevoked`: unlinked, and Slack never confirmed the end of
+   * the app's sign-in there.
    */
   trouble:
     | "app-removed"
@@ -250,6 +251,7 @@ export interface ServiceLink extends ServiceLinkPlace {
     | "moved"
     | "ended"
     | "cleanup"
+    | "unrevoked"
     | null;
 }
 
@@ -267,7 +269,7 @@ export type ServiceLinking =
     } & ServiceLinkPlace)
   | { step: "linking"; service: ChatService; botId: string }
   | { step: "linked"; service: ChatService; linkId: string }
-  | { step: "ended"; service: ChatService; why: "cancelled" | "expired" | "refused" };
+  | { step: "ended"; service: ChatService; why: "cancelled" | "expired" | "admin" | "refused" };
 
 /** Slack and Discord, to the original owner and an Owner, on an engine whose build offers them. */
 export interface ShellServiceLinks {

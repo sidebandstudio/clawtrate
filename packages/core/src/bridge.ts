@@ -5881,6 +5881,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
   }
 }
 
+/** The page where Slack or Discord is allowed. The browser comes back with `request` and a code. */
+export type ServicePage = {
+  url: string;
+  request: string;
+  /** Goes to the engine that began it, from the device that did. */
+  finish(code: string): Promise<void>;
+};
+
 export type BridgePolicy = {
   /** Files viewers added for their next message. */
   attachments?: AttachmentStore;
@@ -5893,10 +5901,10 @@ export type BridgePolicy = {
   /** Tasks one viewer may hold open: `MAX_VIEWER_OPEN_TASKS` unless the host sets fewer. */
   maxOpenTasks?: number;
   /**
-   * Opens the page where Slack or Discord is allowed, in the person's browser. A host that can't
-   * take the browser's way back gives none, and starts no linking.
+   * Opens the page in the person's browser, and takes the browser's way back. A host that can't
+   * gives none, and starts no linking.
    */
-  openService?: (url: string) => void | Promise<void>;
+  openService?: (page: ServicePage) => void | Promise<void>;
 };
 
 /**

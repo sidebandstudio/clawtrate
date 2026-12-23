@@ -3,16 +3,15 @@
 // may start and what may be posted is decided here, from the record. An engine with no link and
 // none being made never contacts it.
 import type {
-  ChatDelivery,
   ChatFinished,
   ChatGot,
-  ChatLate,
   ChatPlaceSeen,
   ChatReady,
   ChatSend,
   ChatServiceFile,
   ChatServicePlace,
   ChatStarted,
+  ChatUnrevoked,
 } from "@clawtrate/core/chat-service";
 import { CHAT_PART_MAX, CHAT_TEXT_MAX_BYTES } from "@clawtrate/core/chat-service";
 import { randomUUID } from "node:crypto";
@@ -53,11 +52,13 @@ import {
 } from "./service-in.ts";
 import { chatKey, type ChatKey } from "./service-key.ts";
 import { CHAT_HOLD_MS, ChatOut, type ReplyToken } from "./service-out.ts";
-import { ChatSocket, type ChatCallResult } from "./service-socket.ts";
+import { ChatSocket, type ChatCallResult, type ChatHeard } from "./service-socket.ts";
 
 /** Longer than any answer's posts can take, waiting for the service included. */
 const POSTING_MS = 6 * CHAT_HOLD_MS;
 const NAME_MAX = 80;
+/** How long the engine listens after its last link in a Slack workspace went, for `ChatUnrevoked`. */
+const REVOKED_MS = 24 * 60 * 60_000;
 
 const NOT_YOURS = "Only an Owner can link a bot, on their own device.";
 const NOT_OFFERED = "This engine doesn't offer that service.";
@@ -168,6 +169,7 @@ export class ChatServices {
   /** The addresses each card was shown at after "See it". Never written down either. */
   readonly #copies = new Map<number, ReplyToken[]>();
   #copyOver = (): void => {};
+  #listened = (): void => {};
   /** The face each link was last given, and the links whose end is being told. */
   readonly #faces = new Map<string, string>();
   readonly #ending = new Set<string>();
@@ -188,7 +190,12 @@ export class ChatServices {
       origin: config.origin,
       key,
       clock,
-      wanted: () => this.#attempts.size > 0 || this.#ending.size > 0 || this.#held().length > 0,
+      wanted: () =>
+        this.#attempts.size > 0 ||
+        this.#ending.size > 0 ||
+        this.#db
+          .prepare("SELECT 1 FROM chat_service_links WHERE held = 1 OR gone_at > ?")
+          .get(clock.now() - REVOKED_MS) !== undefined,
       ready: (ready) => this.#ready(ready),
       heard: (frame) => this.#heard(frame),
       changed: options.changed,
@@ -237,6 +244,7 @@ export class ChatServices {
       });
     // After the record's rows: what ended there is told to the service from here.
     this.#unsubscribe = record.subscribe(() => this.#settle());
+    this.#listen();
     this.#settle();
   }
 
@@ -245,6 +253,7 @@ export class ChatServices {
     for (const { stop } of this.#attempts.values()) stop();
     this.#attempts.clear();
     this.#copyOver();
+    this.#listened();
     this.chat.close();
     this.#socket.close();
     this.#closed = true;
@@ -301,10 +310,59 @@ export class ChatServices {
       this.#ending.delete(linkId);
       if (typeof result === "string") return;
       if (!result.ok) return this.#socket.update();
-      this.#db.prepare("DELETE FROM chat_service_links WHERE id = ? AND held = 1").run(linkId);
+      this.#gone(linkId);
       this.#socket.update();
       this.#options.changed();
     });
+  }
+
+  /**
+   * The link is gone at the service too. The last one in a Slack workspace stays a day, unseen:
+   * the service then ends its sign-in there, and says so when Slack never confirms it.
+   */
+  #gone(linkId: string): void {
+    this.#db
+      .prepare(
+        `UPDATE chat_service_links AS l SET held = 0, trouble = NULL, gone_at = ?
+         WHERE id = ? AND held = 1 AND service = 'slack' AND NOT EXISTS (
+           SELECT 1 FROM chat_service_links o
+           WHERE o.id <> l.id AND o.held = 1 AND o.service = l.service
+             AND o.workspace_id = l.workspace_id)`,
+      )
+      .run(this.#options.clock.now(), linkId);
+    this.#db.prepare("DELETE FROM chat_service_links WHERE id = ? AND held = 1").run(linkId);
+    this.#listen();
+  }
+
+  /** Forgets what was kept for that long enough, and leaves then. */
+  #listen(): void {
+    const { clock } = this.#options;
+    const before = clock.now() - REVOKED_MS;
+    this.#db.prepare("DELETE FROM chat_service_links WHERE gone_at <= ?").run(before);
+    const next = this.#db.prepare("SELECT min(gone_at) AS at FROM chat_service_links").get()!.at;
+    this.#listened();
+    this.#listened =
+      next === null
+        ? () => {}
+        : clock.after(Number(next) - before, () => {
+            this.#listen();
+            this.#socket.update();
+          });
+  }
+
+  /** Slack never confirmed it: said on the list, until its person takes it off. */
+  #unrevoked({ service, workspaceId }: ChatUnrevoked): void {
+    const { changes } = this.#db
+      .prepare(
+        `UPDATE chat_service_links SET trouble = 'unrevoked', gone_at = NULL WHERE id = (
+           SELECT id FROM chat_service_links WHERE service = ? AND workspace_id = ?
+             AND gone_at IS NOT NULL ORDER BY gone_at DESC LIMIT 1)`,
+      )
+      .run(text(service), text(workspaceId));
+    if (changes === 0) return;
+    this.#listen();
+    this.#socket.update();
+    this.#options.changed();
   }
 
   /** Brings the service in line with the record: links that ended here, faces, cards. */
@@ -346,8 +404,9 @@ export class ChatServices {
 
   // --- In ---------------------------------------------------------------------------------------
 
-  #heard(frame: ChatDelivery | ChatPlaceSeen | ChatLate): void {
+  #heard(frame: ChatHeard): void {
     if (frame.t === "place") return this.#seen(frame);
+    if (frame.t === "unrevoked") return this.#unrevoked(frame);
     const { eventId, linkId } = frame;
     if (!stable(linkId) || !stable(eventId)) return;
     if (frame.t === "late") return this.chat.late(linkId, eventId);
@@ -670,7 +729,11 @@ export class ChatServices {
   }
 
   /** It ends, with nothing linked. What the service still holds of it goes too. */
-  #give(personId: string, attempt: Attempt, why: "cancelled" | "expired" | "refused"): void {
+  #give(
+    personId: string,
+    attempt: Attempt,
+    why: "cancelled" | "expired" | "admin" | "refused",
+  ): void {
     if (this.#attempts.get(personId) !== attempt) return;
     attempt.stop();
     this.#attempts.delete(personId);
@@ -904,13 +967,14 @@ export class ChatServices {
       if (why === "expired") return { refused: OVER };
       return { refused: linked === "unsent" ? UNREACHABLE : REFUSED };
     }
-    // What ended in this place before is answered by this link.
+    // What ended in this place before is answered by this link, and so is a sign-in there.
     this.#db
       .prepare(
-        `DELETE FROM chat_service_links WHERE id <> ? AND held = 0 AND person_id = ? AND service = ?
-           AND workspace_id = ? AND place_id = ?`,
+        `DELETE FROM chat_service_links WHERE id <> ? AND held = 0 AND service = ? AND workspace_id = ?
+           AND ((person_id = ? AND place_id = ?) OR gone_at IS NOT NULL OR trouble = 'unrevoked')`,
       )
-      .run(linkId, personId, place.service, place.workspaceId, place.placeId);
+      .run(linkId, place.service, place.workspaceId, personId, place.placeId);
+    this.#listen();
     attempt.stop();
     this.#attempts.delete(personId);
     this.#ended.set(endedAt(personId, attempt.device), {
@@ -1034,7 +1098,7 @@ export class ChatServices {
     if (personId === undefined) return undefined;
     const live = new Map(this.chat.links().map((link) => [link.id, link]));
     const links = this.#db
-      .prepare("SELECT * FROM chat_service_links ORDER BY linked_at, id")
+      .prepare("SELECT * FROM chat_service_links WHERE gone_at IS NULL ORDER BY linked_at, id")
       .all()
       .flatMap((row): ServiceLink[] => {
         const id = String(row.id);
@@ -1103,8 +1167,10 @@ const same = (
   link.audience === place.audience;
 
 /** How a linking ends that the service didn't go on with. */
-const whyOf = (result: ChatCallResult): "expired" | "refused" =>
-  typeof result !== "string" && !result.ok && result.why === "expired" ? "expired" : "refused";
+const whyOf = (result: ChatCallResult): "expired" | "admin" | "refused" =>
+  typeof result !== "string" && !result.ok && (result.why === "expired" || result.why === "admin")
+    ? result.why
+    : "refused";
 
 /** What an answer gave; undefined for a refusal, or for no answer. */
 function valueOf<T>(result: ChatCallResult): Partial<T> | undefined {

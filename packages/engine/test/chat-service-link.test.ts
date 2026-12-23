@@ -43,6 +43,14 @@ it("#4187: linking ends with nothing linked when it is cancelled, refused or tak
     expect(engine.links()?.linking).toMatchObject({ step: "ended", why: "expired" }),
   );
 
+  // Whoever runs the workspace has to allow the app first.
+  const asked = await start(engine);
+  service.calling = (call) => (call.kind === "finish" ? { refused: "admin" } : undefined);
+  await expect(engine.call("finish", { request: asked.request, code: "good" })).rejects.toThrow(
+    "Nothing was",
+  );
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "ended", why: "admin" }));
+
   await start(engine);
   engine.clock.advance(11 * 60_000);
   await soon(() =>
@@ -145,6 +153,10 @@ it("#4187: another bot answers in the place from the next message on, under its 
   // Back with the first, the thread doesn't go on where that one left it.
   await engine.call("bot", { linkId, botId: "maple", was: "cedar" });
   expect(await say(3)).toEqual(["cedar", "maple", "maple"]);
+  // Nor when nothing was said to the other meanwhile.
+  await engine.call("bot", { linkId, botId: "cedar", was: "maple" });
+  await engine.call("bot", { linkId, botId: "maple", was: "cedar" });
+  expect(await say(4)).toEqual(["cedar", "maple", "maple", "maple"]);
 });
 
 it("#4187: a device that isn't an Owner's sees no links and can change none", async () => {
