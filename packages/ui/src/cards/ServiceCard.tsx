@@ -237,6 +237,9 @@ export function ServiceCardView({
           onAll={() => setOpened(reply.digest)}
         />
       )}
+      {shows && wait.read && (
+        <p className="request-foot">{writtenLine({ place: wait.place, read: wait.read })}</p>
+      )}
       {stays !== null && <p className="request-foot">{stays}</p>}
       {hidden && <p className="request-foot">{WORDS.hidden}</p>}
       {open && wait.readFirst && <p className="request-foot">{readFirstLine(wait.readFirst)}</p>}

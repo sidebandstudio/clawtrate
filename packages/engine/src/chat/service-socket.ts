@@ -62,10 +62,7 @@ export type ChatHeard =
   | ChatUnrevoked
   | ChatReadOver;
 /** What the service says at a sign-in that the engine goes by. */
-export type ChatReadyHeard = Pick<
-  ChatReady,
-  "links" | "ended" | "stopped" | "reads" | "reading"
->;
+export type ChatReadyHeard = Pick<ChatReady, "links" | "ended" | "stopped" | "reads" | "reading">;
 /** `unsent`: nothing left this engine. `lost`: it may have arrived, and no answer to it came. */
 export type ChatCallResult = ChatAnswer | "unsent" | "lost";
 

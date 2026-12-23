@@ -851,7 +851,9 @@ describe("a bot that may read its linked Slack channel", () => {
     const before = person.sees("channel");
     /** Exactly these stand in the channel since. */
     const sees = (...lines: string[]) =>
-      soon(() => expect(person.sees("channel").toSorted()).toEqual([...before, ...lines].toSorted()));
+      soon(() =>
+        expect(person.sees("channel").toSorted()).toEqual([...before, ...lines].toSorted()),
+      );
     /** Someone else writes there, a second after the last. */
     let count = 0;
     const began = ends.world.now() / 1000 - 1_000;
@@ -882,7 +884,8 @@ describe("a bot that may read its linked Slack channel", () => {
     expect(ends.given[1]).toContain(HELD);
     expect(await ends.chats()).toEqual([["person: Which lamp?", "bot: Violet."]]);
     // Another one within the minute gets none of them, and an answer all the same.
-    ends.answer = (given) => (given.includes("Again?") && ends.given.length < 4 ? ASKS.channel : "Later.");
+    ends.answer = (given) =>
+      given.includes("Again?") && ends.given.length < 4 ? ASKS.channel : "Later.";
     await person.types("Again?", "channel");
     await sees(card("Violet.", "Written after reading #general."), card("Later."));
     expect(looked()).toHaveLength(1);
@@ -910,11 +913,14 @@ describe("a bot that may read its linked Slack channel", () => {
     await person.types("What is this about?", "channel", { thread });
     await sees(card("Fifteen notes so far.", NOTE));
     const first = ends.given[1]!;
-    expect(first.match(/Note \d+\./g)).toEqual(Array.from({ length: 15 }, (_, n) => `Note ${n + 1}.`));
+    expect(first.match(/Note \d+\./g)).toEqual(
+      Array.from({ length: 15 }, (_, n) => `Note ${n + 1}.`),
+    );
     expect(first).toContain("The thread goes on after these");
     expect(first).not.toContain("Elsewhere");
 
     await ends.passes(MINUTE + 1_000);
+    await ends.quiet();
     needs("thread", "Two more.");
     await person.types("And the rest?", "channel", { thread });
     await sees(card("Fifteen notes so far.", NOTE), card("Two more.", NOTE));

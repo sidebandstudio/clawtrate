@@ -40,8 +40,7 @@ export function withoutAsks(
   const open = /\[[^\]\n]{0,120}$/.exec(text);
   const begun = open === null ? "" : packed(open[0]);
   const begins = BEGINS.some((ask) => ask.startsWith(begun) || begun.startsWith(ask));
-  if (streaming && open !== null && begins)
-    text = text.slice(0, open.index).replace(/`+$/, "");
+  if (streaming && open !== null && begins) text = text.slice(0, open.index).replace(/`+$/, "");
   let asks: ChatReadOf | undefined;
   for (let found = ASK.exec(text); found !== null; found = ASK.exec(text)) {
     asks ??= found[1]!.toLowerCase() as ChatReadOf;
@@ -151,8 +150,10 @@ export function readGiven(read: ChannelRead, timeZone: string): { rule: string; 
 }
 
 /** A read's messages, each field looked at; undefined for an answer that isn't one. */
-export function messagesOf(value: Partial<Extract<ChatRead, { messages: object }>> | undefined) {
-  const { left, messages, more } = value ?? {};
+export function messagesOf(value: Partial<ChatRead> | undefined) {
+  const { left, messages, more } = (value ?? {}) as Partial<
+    Extract<ChatRead, { messages: object }>
+  >;
   if (!Array.isArray(messages) || messages.length > CHAT_READ_MAX) return undefined;
   const good = messages.every(
     (one: Partial<ChatReadMessage> | null) =>

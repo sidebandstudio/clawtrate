@@ -178,6 +178,8 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
     /** Whether Slack leaves the end of a sign-in open, and what became of it, told at each sign-in. */
     revoking: false,
     revoked: [] as (ChatRevoked | ChatUnrevoked)[],
+    /** How far its clock is ahead, for a test that moves the engine's. */
+    ahead: 0,
     /** Whether a bot may read its linked Slack channel, the links that do, and what a read gives. */
     canRead: false,
     reading: new Set<string>(),
@@ -330,7 +332,7 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
 
   /** Why it takes a send no further, whatever Slack or Discord would do. */
   const failure = ({ at, linkId, reply, what }: ChatSend): string | undefined => {
-    if (!(Math.abs(Date.now() - at) <= CHAT_SEND_MAX_AGE_MS)) return "too-late";
+    if (!(Math.abs(Date.now() + s.ahead - at) <= CHAT_SEND_MAX_AGE_MS)) return "too-late";
     const place = s.links.get(linkId);
     if (place === undefined) return "not-linked";
     const slack = place.service === "slack";

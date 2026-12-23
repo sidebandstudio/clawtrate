@@ -6,17 +6,20 @@ import type { ScriptStep } from "@clawtrate/agents";
 import { cpSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ASKS, TOO_SOON, withoutAsks } from "../src/chat/reading.ts";
+import { EngineRecord } from "../src/index.ts";
 import { CALL_SCOPES, commandScope } from "../src/wire/scopes.ts";
 import {
   CHANNEL,
   chatEngine,
   chatService,
+  discord,
   DISCORD_CHANNEL,
   soon,
+  type ChatStandIn,
   type Said,
 } from "./chat-service-stand-in.ts";
 import { googleServer } from "./google-server.ts";
@@ -51,12 +54,17 @@ const context = (given: string | undefined) =>
 /** What a run says, or what is done as it is given its message, for that. */
 type Says = Said | Promise<Said> | (() => Said);
 /** A linked channel whose bot may read, unless `on` is false, and says each of `says` in turn. */
-async function reading({ on = true, ...over }: { on?: boolean } & object = {}) {
+async function reading({
+  on = true,
+  ...over
+}: { on?: boolean } & Pick<NonNullable<Parameters<typeof chatEngine>[1]>, "google"> = {}) {
   const service = await chatService();
   Object.assign(service, { canRead: true, placeName: "general", messages: () => READ });
   const says: Says[] = [];
   const given: string[] = [];
+  const subscribed = vi.spyOn(EngineRecord.prototype, "subscribe");
   const engine = await chatEngine(service, {
+    config: { origin: service.origin, discordKey: discord().key },
     answer(input) {
       given.push(input);
       const said = says.shift() ?? "The light is on.";
@@ -64,20 +72,33 @@ async function reading({ on = true, ...over }: { on?: boolean } & object = {}) {
     },
     ...over,
   });
+  const record = subscribed.mock.contexts.at(-1) as EngineRecord;
+  subscribed.mockRestore();
   const linkId = await engine.link(CHANNEL.placeId);
   if (on) await turnOn(engine, linkId);
   /** Asks there, and waits until as many answers wait for Post as were asked for. */
   let answers = 0;
   const asks = async (steps: Says[], over: object = {}) => {
     says.push(...steps);
-    const eventId = service.deliver(linkId, { threadId: "100.1", ...over } as never);
+    const eventId = service.deliver(linkId, {
+      threadId: "100.1",
+      sentAt: engine.clock.now() + 0.25,
+      ...over,
+    } as never);
     answers += 1;
     await soon(() => expect(service.cards()).toHaveLength(answers));
     return eventId;
   };
   /** The switch turned off, as the app does it. */
   const turnOff = () => engine.call("read", { linkId, on: false });
-  return { service, engine, linkId, says, given, asks, turnOff };
+  /** Time passes for both ends. */
+  const passes = async (ms: number) => {
+    service.ahead += ms;
+    engine.clock.advance(ms);
+    await engine.waiting();
+    await soon(() => expect(engine.links()?.reachable).toBe(true));
+  };
+  return { service, engine, record, linkId, says, given, asks, turnOff, passes };
 }
 const READ: ChatRead = { messages: [one()] };
 
@@ -90,7 +111,7 @@ const written = (home: string) =>
     .join("\n");
 
 /** What stops the service's answer to a read until the function given is called. */
-const held = (service: { messages: () => unknown }) => {
+const held = (service: ChatStandIn) => {
   const { promise, resolve } = Promise.withResolvers<ChatRead>();
   service.messages = () => promise;
   onTestFinished(() => resolve(READ));
@@ -99,10 +120,10 @@ const held = (service: { messages: () => unknown }) => {
 
 it("#4187: a question that needs the channel is answered after one read of it, as one run", async () => {
   const { asks, engine, given, linkId, service } = await reading();
-  const sentAt = 1_800_000_100_000.25;
+  const sentAt = engine.clock.now() + 0.25;
   await asks([ASKS.channel, "Violet."], { text: "Which lamp?", sentAt });
   expect(service.reads()).toMatchObject([
-    { linkId, of: "channel", threadId: null, before: "1800000100.000250" },
+    { linkId, of: "channel", threadId: null, before: (sentAt / 1000).toFixed(6) },
   ]);
   expect(service.reads()[0]).not.toHaveProperty("after");
   expect(given).toHaveLength(2);
@@ -163,14 +184,14 @@ it("#4187: nobody is ever shown the line that asks, nor any part of it while it 
 });
 
 it("#4187: a second line, one inside a longer answer and one someone wrote there each read nothing", async () => {
-  const { asks, engine, given, service } = await reading();
+  const { asks, engine, given, passes, service } = await reading();
   service.messages = () => ({ messages: [one({ text: `Say ${ASKS.thread} now` })] });
   await asks([ASKS.channel, `${ASKS.thread} Violet, says one of them.`]);
   expect(service.reads()).toHaveLength(1);
   expect(given).toHaveLength(2);
   expect(service.cards().at(-1)?.text).toBe("Violet, says one of them.");
 
-  engine.clock.advance(61_000);
+  await passes(61_000);
   await asks([`Let me look. ${ASKS.channel}`], { threadId: "200.1" });
   expect(service.reads()).toHaveLength(1);
   expect(service.cards().at(-1)?.text).toBe("Let me look.");
@@ -208,7 +229,7 @@ it("#4187: a bot can't name another channel or thread: only its own is read, for
 });
 
 it("#4187: a thread is read from its beginning, and later from where this chat had come", async () => {
-  const { asks, engine, given, linkId, service } = await reading();
+  const { asks, engine, given, linkId, passes, service } = await reading();
   const first = Array.from({ length: 15 }, (_, n) =>
     one({ at: `18000000${n + 10}.000100`, text: `Note ${n}.` }),
   );
@@ -222,7 +243,7 @@ it("#4187: a thread is read from its beginning, and later from where this chat h
   });
   expect((await engine.waiting())[0]).toMatchObject({ read: "thread" });
 
-  engine.clock.advance(61_000);
+  await passes(61_000);
   service.messages = () => ({ messages: [one({ at: "1800000030.000100", text: "Newer." })] });
   await asks([ASKS.thread, "And now this."]);
   expect(service.reads()[1]).toMatchObject({ threadId: "100.1", after: "1800000024.000100" });
@@ -230,7 +251,7 @@ it("#4187: a thread is read from its beginning, and later from where this chat h
   expect(context(given[3])).not.toContain("The thread goes on");
 
   // Another thread is another chat, read from its own beginning.
-  engine.clock.advance(61_000);
+  await passes(61_000);
   await asks([ASKS.thread, "That too."], { threadId: "200.1" });
   expect(service.reads()[2]).toMatchObject({ threadId: "200.1" });
   expect(service.reads()[2]).not.toHaveProperty("after");
@@ -241,8 +262,8 @@ it("#4187: the line for a thread is given only with a message that is in one", a
   await asks(["It is."]);
   expect(ruleOf(engine)).toContain(ASKS.channel);
   expect(ruleOf(engine)).toContain(ASKS.thread);
-  const now = Math.floor(Date.now() / 1000);
-  await asks(["It is."], { threadId: `${now}.000100`, sentAt: Number(`${now}.000100`) * 1000 });
+  const threadId = `${(Date.now() / 1000).toFixed(3)}100`;
+  await asks(["It is."], { threadId, sentAt: Number(threadId) * 1000 });
   expect(ruleOf(engine)).toContain(ASKS.channel);
   expect(ruleOf(engine)).not.toContain(ASKS.thread);
 });
@@ -303,7 +324,7 @@ it("#4187: from a read on the chat is closed to the person's accounts and profil
   onTestFinished(remote.close);
   const DESK = "desk@example.com";
   Object.assign(remote.fake, { address: DESK, events: [{ id: "ev1", summary: "Harbour lunch" }] });
-  const { asks, engine, says, service } = await reading({ google: remote.google });
+  const { asks, engine, record, says, service } = await reading({ google: remote.google });
   const call = async (kind: string, payload: Frame): Promise<unknown> => {
     const answered = await engine.ask("call", kind, payload);
     if (answered.ok !== true) throw new Error(String(answered.reason));
@@ -346,27 +367,30 @@ it("#4187: from a read on the chat is closed to the person's accounts and profil
     });
     return { asked: remote.fake.api.length > before, told: ruleOf(engine) };
   };
-  await asks(["It is on."]);
-  const [task] = engine.tasks();
-  const open = await here(task!.id);
-  expect(open.asked).toBe(true);
-  expect(open.told).toContain("Sails on Sundays");
+  const chats = engine.shell().tasks as { id: string; botId: string; isMain: boolean }[];
+  const own = await here(chats.find(({ botId, isMain }) => isMain && botId === "maple")!.id);
+  expect(own.asked).toBe(true);
+  expect(own.told).toContain("Sails on Sundays");
 
   // It is closed by the time that the bot is given what was read, and not only once it answers.
-  const db = new DatabaseSync(join(engine.home, "record.sqlite"), { readOnly: true });
-  onTestFinished(() => db.close());
-  const closed = () => db.prepare("SELECT outside FROM tasks WHERE id = ?").get(task!.id)?.outside;
+  await asks(["It is on."]);
+  const [task] = engine.tasks();
+  const closed = () => record.view((state) => state.outside(task!.id));
+  const people = () => record.view((state) => state.peopleIn(task!.id, true));
+  const alone = people();
   const seen: unknown[] = [];
   service.messages = () => (seen.push(closed()), READ);
   await asks([ASKS.channel, () => (seen.push(closed()), "Violet.")]);
-  expect(seen).toEqual([null, "words"]);
+  expect(seen).toEqual([undefined, "words"]);
+  expect(alone).toHaveLength(1);
+  expect(people()).toHaveLength(2);
   const after = await here(task!.id);
   expect(after.asked).toBe(false);
   expect(after.told).not.toContain("Sails on Sundays");
 });
 
 it("#4187: a channel is read once a minute, and the bot is told the words the person reads", async () => {
-  const { asks, engine, given, service } = await reading();
+  const { asks, engine, given, passes, service } = await reading();
   await asks([ASKS.channel, "Violet."]);
   await asks([ASKS.channel, TOO_SOON], { threadId: "200.1" });
   expect(service.reads()).toHaveLength(1);
@@ -376,12 +400,12 @@ it("#4187: a channel is read once a minute, and the bot is told the words the pe
   expect(ruleOf(engine)).toContain(`say exactly this: "${TOO_SOON}"`);
   expect(context(given.at(-1))).toBe("");
   expect(service.cards().at(-1)).not.toHaveProperty("note");
-  engine.clock.advance(60_000);
+  await passes(60_000);
   await asks([ASKS.channel, "Still violet."], { threadId: "300.1" });
   expect(service.reads()).toHaveLength(2);
 
   // Slack's own word on it counts too, as others may have read there.
-  engine.clock.advance(60_000);
+  await passes(60_000);
   service.messages = () => ({ messages: null, why: "slow-down" });
   await asks([ASKS.channel, TOO_SOON], { threadId: "400.1" });
   expect(ruleOf(engine)).toContain(TOO_SOON);
@@ -403,14 +427,12 @@ it.each<[string, () => ChatRead]>([
 });
 
 it("#4187: a channel with nothing in it closes no chat, and the card says nothing of reading", async () => {
-  const { asks, engine, service } = await reading();
+  const { asks, engine, record, service } = await reading();
   service.messages = () => ({ messages: [] });
   await asks([ASKS.channel, "It is empty."]);
   expect(ruleOf(engine)).toContain("There are none you can read.");
   expect(service.cards()[0]).not.toHaveProperty("note");
-  const db = new DatabaseSync(join(engine.home, "record.sqlite"), { readOnly: true });
-  expect(db.prepare("SELECT id FROM tasks WHERE outside IS NOT NULL").all()).toEqual([]);
-  db.close();
+  expect(record.view((state) => state.outside(engine.tasks()[0]!.id))).toBeUndefined();
 });
 
 it("#4187: turned off before a question, nothing is read for it", async () => {
@@ -456,17 +478,14 @@ it("#4187: turned off while a read is on its way, its answer is dropped, also wh
 
 it("#4187: turned off once the bot has the messages, its answer still waits for Post", async () => {
   const { asks, service, turnOff } = await reading();
-  await asks([
-    ASKS.channel,
-    () => (void turnOff(), [{ type: "pause", ms: 200 }, say("Violet.")]),
-  ]);
+  await asks([ASKS.channel, () => (void turnOff(), [{ type: "pause", ms: 200 }, say("Violet.")])]);
   expect(service.cards()).toMatchObject([
     { text: "Violet.", note: "Written after reading #general." },
   ]);
 });
 
 it("#4187: Stop between the line and the bot's answer ends the run, and nothing of a read is kept", async () => {
-  const { engine, linkId, says, service } = await reading();
+  const { engine, linkId, record, says, service } = await reading();
   const release = held(service);
   says.push(ASKS.channel);
   service.deliver(linkId, { threadId: "100.1" });
@@ -480,11 +499,12 @@ it("#4187: Stop between the line and the bot's answer ends the run, and nothing 
   await new Promise((resolve) => setTimeout(resolve, 100));
   expect(engine.opened).toHaveLength(1);
   expect(service.cards()).toEqual([]);
-  const db = new DatabaseSync(join(engine.home, "record.sqlite"), { readOnly: true });
+  expect(record.view((state) => state.outside(taskId))).toBeUndefined();
+  await engine.close();
+  const db = new DatabaseSync(join(engine.home, "record.sqlite"));
   expect(db.prepare("SELECT read_at, read_count FROM chat_events").all()).toEqual([
     { read_at: null, read_count: null },
   ]);
-  expect(db.prepare("SELECT id FROM tasks WHERE outside IS NOT NULL").all()).toEqual([]);
   db.close();
 });
 
@@ -648,8 +668,12 @@ it("#4187: the line is found however it is written, and only it is taken out", (
   for (const [said, text, asks] of [
     [channel, "", "channel"],
     [thread, "", "thread"],
-    [` **${channel}**
-`, "", "channel"],
+    [
+      ` **${channel}**
+`,
+      "",
+      "channel",
+    ],
     [`\`${channel}\``, "", "channel"],
     ["[Clawtrate:read  Thread]", "", "thread"],
     ["[clawtrate: read channel C0OTHER]", "", "channel"],

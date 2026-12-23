@@ -94,9 +94,14 @@ const ASK_MEANS = [
   "It asks on your own device before a change, a command, a web address or an email, and the first time a request uses a connected account.",
   ...USE_MEANS.slice(1),
 ];
+/** For the fixture's bot with a long name. */
+const READER = "Quartermaster of the Family Calendar and Errands";
 const READ_MEANS = [
-  "Slack will ask to let Clawtrate view every public channel it was added to, with its messages. Your bot reads only #desk.",
+  `Slack will ask to let Clawtrate view the messages in every public channel it was added to, and the names of public channels. ${READER} reads only #desk: its last messages, and only when you ask something that needs them.`,
+  "Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.",
 ];
+/** Behind the "i" as well. */
+const READ_MORE = `Once ${READER} has read #desk in a chat, it can't use your accounts there. Turning this off stops the reading at once. Slack keeps the permission until Clawtrate is removed there.`;
 
 type Fixture = {
   clawtrateFixture: {
@@ -835,7 +840,10 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(read).toHaveAttribute("aria-checked", "true");
         await expect(read).toBeFocused();
         await page.getByRole("button", { name: "About Read channel" }).click();
-        await expect(page.getByRole("note").getByRole("listitem")).toHaveText(READ_MEANS);
+        await expect(page.getByRole("note").getByRole("listitem")).toHaveText([
+          ...READ_MEANS,
+          READ_MORE,
+        ]);
         await read.click();
         await expect(read).toHaveAttribute("aria-checked", "false");
         await expect(ask).toHaveCount(0);
@@ -856,6 +864,17 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           "false",
         );
         await expect(page.getByRole("switch", { name: "Read channel" })).toBeFocused();
+
+        // A try that came to nothing leaves it off, and says why until the next.
+        await connections(page, "unread", theme);
+        await service(page, "slack:T0HARBOUR", "Slack");
+        const unread = page.getByRole("switch", { name: "Read channel" });
+        await expect(unread).toHaveAttribute("aria-checked", "false");
+        await expect(unread).toHaveAccessibleDescription(/The time ran out\. Nothing changed\.$/);
+        await unread.click();
+        await page.getByTestId("link-turn-on").getByRole("button", { name: "Turn on" }).click();
+        await expect(unread).toHaveAttribute("aria-checked", "true");
+        await expect(unread).not.toHaveAccessibleDescription(/Nothing changed/);
       });
 
       test("#4187: the question before a switch goes on goes with the link, the bot or the connection", async ({

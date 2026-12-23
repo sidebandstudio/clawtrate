@@ -380,8 +380,8 @@ export class ChatServices {
       .map((row) => String(row.id));
   }
 
-  #ready({ ended, links, reading = [], reads = false, stopped }: ChatReadyHeard): void {
-    this.#canRead = reads;
+  #ready({ ended, links, reading = [], reads, stopped }: ChatReadyHeard): void {
+    this.#canRead = reads === true;
     // Before anything else, as anything else may send.
     for (const each of stopped as unknown[]) {
       const { linkId, threadId } = (each ?? {}) as Payload;
@@ -1032,7 +1032,7 @@ export class ChatServices {
       this.#options.changed();
     }
     if (answer?.messages === null && answer.why === "slow-down") return { of, why: "slow-down" };
-    const given = messagesOf(answer?.messages === null ? undefined : answer);
+    const given = messagesOf(answer);
     if (given === undefined)
       return { of, why: this.chat.reading(turnId, of) === "off" ? "off" : "no-answer" };
     if (!this.chat.keepRead(turnId, reading, given.messages)) return { of, why: "off" };
@@ -1065,9 +1065,7 @@ export class ChatServices {
     const from = caller?.from;
     if (from === undefined || from.allowed === "operate") return { refused: NOT_YOURS };
     const personId = this.chat.personOf(from);
-    const link = this.chat
-      .links()
-      .find((each) => each.id === linkId && each.personId === personId);
+    const link = this.chat.links().find((each) => each.id === linkId && each.personId === personId);
     if (personId === undefined || link === undefined || typeof on !== "boolean")
       return { refused: CHANGED };
     if (!on) {

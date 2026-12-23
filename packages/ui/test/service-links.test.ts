@@ -262,7 +262,7 @@ describe("#4187: Slack and Discord in Connections", () => {
   });
 
   it("#4187: the question before a switch goes on holds what it means, and Slack's own line only for Slack", () => {
-    const { askUse, useLine, toolsMeans, askRead, readMeans } = SERVICE_WORDS;
+    const { askUse, useLine, toolsMeans, askRead, readMeans, readMore } = SERVICE_WORDS;
     expect(useLine).toBe(
       "It asks on your own device before a change, a command, a web address or an email.",
     );
@@ -282,10 +282,22 @@ describe("#4187: Slack and Discord in Connections", () => {
     ]);
     expect(askUseMeans("Otto", "discord")).toEqual(askUseMeans("Otto", "slack").slice(0, 3));
     expect(askRead("Otto", "#desk")).toBe("Let Otto read #desk?");
-    // A bot has no account to use in a channel, read or not.
-    expect(readMeans("#desk")).toEqual([
-      "Slack will ask to let Clawtrate view every public channel it was added to, with its messages. Your bot reads only #desk.",
+    expect(readMeans("Otto", "#desk")).toEqual([
+      "Slack will ask to let Clawtrate view the messages in every public channel it was added to, and the names of public channels. Otto reads only #desk: its last messages, and only when you ask something that needs them.",
+      "Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.",
     ]);
+    expect(readMore("Otto", "#desk")).toBe(
+      "Once Otto has read #desk in a chat, it can't use your accounts there. Turning this off stops the reading at once. Slack keeps the permission until Clawtrate is removed there.",
+    );
+  });
+
+  it("#4187: why Read channel is still off after a try is said in a sentence that says nothing changed", () => {
+    expect(SERVICE_WORDS.readEnded).toEqual({
+      expired: "The time ran out. Nothing changed.",
+      admin: "Your Slack admin has to approve Clawtrate first.",
+      refused: "Couldn't turn it on. Nothing changed.",
+      "other-account": "That was another Slack account. Nothing changed.",
+    });
   });
 
   it("#4187: a bot that only answers reads files, and one that may use its tools sends them too", () => {
