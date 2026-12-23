@@ -341,9 +341,9 @@ describe("Settings on the engine", () => {
     expect(html).not.toContain("isn't available yet");
     expect(html).not.toContain("Default model");
     expect(groups(html)).toEqual([]);
-    // Its agent's only subscription goes by its plan's name alone; the program is in its line.
-    expect(html).toContain('<span class="b-choice-name">Your ChatGPT plan</span>');
-    expect(html).toContain('aria-label="Your ChatGPT plan, Codex · No bots yet, Signed in. Open."');
+    // Its agent's only subscription goes by its program's name alone.
+    expect(html).toContain('<span class="b-choice-name">Codex</span>');
+    expect(html).toContain('aria-label="Codex, No bots yet, Signed in. Open."');
 
     // With no subscriptions: no empty card.
     const none = draw("accounts", true, []);

@@ -377,14 +377,19 @@ test.describe("Usage on the engine", () => {
     await picture(page, "settings-page-usage-windows-dark-1440.png");
   });
 
-  test("#4655: a plan's row, pressed anywhere, opens Providers", async ({ page }) => {
+  test("#4655: a plan's row opens its subscription, and its way back is to Usage", async ({
+    page,
+  }) => {
     const usage = await openUsage(page);
-    await usage.getByRole("button", { name: "Open Claude Code" }).focus();
+    const open = usage.getByRole("button", { name: "Open Claude Code" });
+    await open.focus();
     await page.keyboard.press("Enter");
-    await expect(heading(page)).toHaveText("Providers");
-    await settingsPage(page).getByRole("button", { name: "Usage", exact: true }).first().click();
+    await expect(page.getByTestId("subscription")).toHaveAttribute("data-account", "claude:claude");
+    await page.getByRole("button", { name: "Back to Usage" }).click();
+    await expect(open).toBeFocused();
+    // The whole row is one press.
     await usage.locator('[data-testid="limit"][data-account="codex:codex"] .u-plan-name').click();
-    await expect(heading(page)).toHaveText("Providers");
+    await expect(page.getByTestId("subscription")).toHaveAttribute("data-account", "codex:codex");
   });
 
   test("#4655: a run that ends is counted: read again, once a minute at most", async ({ page }) => {
