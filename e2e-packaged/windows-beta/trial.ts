@@ -34,13 +34,13 @@
 // runner's temporary folder, and no Clawtrate data, engine, installation or app on the runner.
 //
 // It writes <out>/<case>.json; `outcome` is `passed` or `failed`. It exits 1 for `failed`. That
-// record and the log are public: they hold no command line, and no window text that could be a
-// path or an address.
+// record and the log are public: they hold no command line and no path, and no window text or
+// error that could hold one or an address.
 
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:https";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
@@ -62,9 +62,11 @@ import {
   powershell,
   powershellAsync,
   priorInstall,
+  privateFolders,
   runnerRefusal,
   same,
   stop,
+  stoppable,
   stopScript,
   until,
   UPDATES,
@@ -75,6 +77,8 @@ import {
 } from "./app.ts";
 import {
   installerStart,
+  kept,
+  list,
   lookScript,
   lookUntil,
   ordinaryProfile,
@@ -87,7 +91,6 @@ import {
   walkWindow,
   withoutMarkers,
 } from "./first-window.ts";
-import { askToClose } from "../windows.ts";
 
 export const CASES = [
   "idle-upgrade",
@@ -135,6 +138,10 @@ const log = (line: string) => {
   result.steps.push(line);
   save();
 };
+/** An error as the record keeps it: its first line, unless that could hold a path or an address. */
+const errorWords = (error: unknown) =>
+  kept(String(error).split("\n")[0]!) ?? "an error whose words could hold a path or an address";
+
 /** Records a check; a false one fails the case at the end, not at once, so the rest is recorded. */
 const failures: string[] = [];
 function check(what: string, ok: boolean, seen?: unknown) {
@@ -232,6 +239,8 @@ interface Opened {
 const userData = join(process.env.RUNNER_TEMP!, "clawtrate-trial-profile");
 /** The account's ordinary data folder, which a person's own start keeps; read by `fresh`. */
 let profile = "";
+/** The temporary folders a start of the app could use: this run's and the account's; read by `fresh`. */
+let temps: string[] = [];
 
 async function open(
   location: string,
@@ -401,23 +410,31 @@ const appMains = (location: string): Main[] =>
  * holds it: until its end is seen, its ID names it alone.
  */
 function stopChild(child: ChildProcess) {
-  if (child.pid !== undefined && child.exitCode === null && child.signalCode === null)
+  if (stoppable(child))
     spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
 }
 
-/** Stops `main` with every process under it, only while it is still that process (app.ts). */
-function stopOwned(location: string, main: Main): string {
+/**
+ * Stops `main` with every process under it, or with `ask` asks its windows to close, only while it
+ * is still that process (app.ts). A PowerShell that fails stops nothing.
+ */
+function stopOwned(location: string, main: Main, ask = false): string {
   if (!identified(main)) return "not identified";
   try {
-    return powershell(stopScript(main, join(location, "Clawtrate.exe")));
+    return powershell(stopScript(main, join(location, "Clawtrate.exe"), ask));
   } catch {
     return "unknown";
   }
 }
 
-/** Private data folders a start with an automation marker and no data folder named makes. */
-const privateFolders = () =>
-  readdirSync(tmpdir()).filter((each) => each.startsWith("clawtrate-refused-")).length;
+/** The private data folders in `temps`, or null when they could not be read. */
+function privateFoldersNow(): number | null {
+  try {
+    return privateFolders(temps);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Whether this runner holds nothing of Clawtrate's before the trial changes anything: no data
@@ -427,13 +444,26 @@ const privateFolders = () =>
 function fresh(): boolean {
   let found: string[];
   try {
-    profile = ordinaryProfile(powershell("[Environment]::GetFolderPath('ApplicationData')"));
+    // From the account, as the app finds them, not from this process's environment. A start the
+    // installer makes may get the account's temporary folder rather than this run's.
+    const account = JSON.parse(
+      powershell(`ConvertTo-Json -Compress -InputObject ([pscustomobject]@{
+  appData = [Environment]::GetFolderPath('ApplicationData')
+  home = [Environment]::GetFolderPath('UserProfile')
+  temps = @([Environment]::GetEnvironmentVariable('TEMP', 'User'), [Environment]::GetEnvironmentVariable('TMP', 'User'))
+})`),
+    ) as { appData: string; home: string; temps: unknown };
+    profile = ordinaryProfile(account.appData);
+    temps = [
+      tmpdir(),
+      ...list(account.temps).filter((each): each is string => typeof each === "string" && !!each),
+    ];
     found = leftovers({
       "the account's ordinary data folder": profile,
-      "the background engine's folder": defaultServeHome(homedir()),
+      "the background engine's folder": defaultServeHome(account.home),
       "the trial's own data folder": userData,
     });
-    if (privateFolders() !== 0) found.push("a private data folder of an earlier start");
+    if (privateFolders(temps) !== 0) found.push("a private data folder of an earlier start");
     const prior = priorInstall();
     if (prior.registered !== 0) found.push("an installation of Clawtrate");
     if (prior.running !== 0) found.push("a running Clawtrate");
@@ -454,7 +484,7 @@ async function stillWorks(opened: Opened, before: Holdings, version: string, loc
   check(
     "nothing replaced the installed app",
     installation().displayVersion === version,
-    installation(),
+    installation().displayVersion,
   );
   check(
     "the installed executable is still that version",
@@ -524,19 +554,11 @@ async function walk(which: string, pid: number, busy: boolean) {
   for (const each of seen) check(each.what, each.ok, each.seen);
 }
 
-/** Whether `main` still runs as that process: null when the processes could not be listed. */
-function running(location: string, main: Main): boolean | null {
-  try {
-    return appMains(location).some((each) => same(each, main));
-  } catch {
-    return null;
-  }
-}
-
 /** Closes window `main` as a person does and waits for the app to quit, or stops it. */
 async function closeWindow(which: string, location: string, main: Main) {
-  // Asked only while it is still that process: an ID whose process ended can name another.
-  const asked = running(location, main) === true && askToClose(main.pid) === null;
+  // Asked through a handle on it, only while it is still that process: an ID whose process ended
+  // can name another.
+  const asked = stopOwned(location, main, true) === "asked";
   const quit = asked
     ? await until(`${which} to quit`, 60_000, () =>
         appMains(location).some((each) => same(each, main)) ? null : true,
@@ -565,12 +587,8 @@ async function afterReopen(location: string, reopened: Main, busy: boolean): Pro
   );
   if (!theInstallers) return null;
   await walk("the first window", reopened.pid, busy);
-  let folders: number | null = null;
-  try {
-    folders = privateFolders();
-  } catch {
-    // Unread: the check fails.
-  }
+  // `fresh` found none in these folders. An unread count fails the check.
+  const folders = privateFoldersNow();
   check("the first window's start made no private data folder", folders === 0, folders);
 
   // A person opening the app again while it runs: the open hands over to that window and ends.
@@ -618,6 +636,8 @@ async function afterReopen(location: string, reopened: Main, busy: boolean): Pro
   }
   await walk("the window of a later open", laterMain.pid, busy);
   await closeWindow("the window of a later open", location, laterMain);
+  const after = privateFoldersNow();
+  check("no open as a person's own made a private data folder", after === 0, after);
   return laterMain;
 }
 
@@ -628,7 +648,11 @@ async function upgrade(busy: boolean) {
   // is on the data the update began with. `fresh` found no such folder before the trial began: the
   // trial reads no data but its own.
   const first = install(join(inputs, "predecessor.exe"));
-  check("the predecessor installed", first.displayVersion === builds.predecessor, first);
+  check(
+    "the predecessor installed",
+    first.displayVersion === builds.predecessor,
+    first.displayVersion,
+  );
   const opened = await open(first.location, profile, withoutMarkers(process.env));
   const before = await facts(opened.running.page);
   check(
@@ -697,10 +721,7 @@ async function upgrade(busy: boolean) {
       return null;
     }
   });
-  check("the candidate installed in the same place", replaced.location === first.location, {
-    before: first.location,
-    after: replaced.location,
-  });
+  check("the candidate installed in the same place", replaced.location === first.location);
   check(
     "the installed executable is the candidate",
     fileVersion(replaced.location).startsWith(builds.candidate),
@@ -756,8 +777,10 @@ async function upgrade(busy: boolean) {
     now,
   );
   if (busy) {
-    // How the restart ended it, never its own last words from before the update.
-    const state = runState(now.messages.Trial!.text, BOT);
+    // How the restart ended it, after the message it ran for, never its own last words.
+    const text = now.messages.Trial!.text;
+    const at = text.indexOf("Please wait");
+    const state = at < 0 ? "none" : runState(text.slice(at), BOT);
     result.runState = state;
     check(
       "the run that was going is in the task, with a state the engine gives it",
@@ -784,7 +807,11 @@ async function refuse(kind: "changed-installer" | "bad-signature" | "older-versi
   const first = install(
     join(inputs, kind === "older-version" ? "candidate.exe" : "predecessor.exe"),
   );
-  check("the version to be offered something installed", first.displayVersion === installed, first);
+  check(
+    "the version to be offered something installed",
+    first.displayVersion === installed,
+    first.displayVersion,
+  );
   const opened = await open(first.location);
   const before = await setUp(opened.page);
   result.before = before;
@@ -853,7 +880,7 @@ async function refuse(kind: "changed-installer" | "bad-signature" | "older-versi
 // Nothing changes on a runner that already holds something of Clawtrate's.
 const server = fresh()
   ? await stage().catch((error: unknown) => {
-      check("the staging server is up", false, String(error));
+      check("the staging server is up", false, errorWords(error));
       return null;
     })
   : null;
@@ -866,7 +893,7 @@ try {
     else await refuse("older-version");
   }
 } catch (error) {
-  check("the case ran to its end", false, String(error));
+  check("the case ran to its end", false, errorWords(error));
 } finally {
   server?.close();
   result.requests = requests;

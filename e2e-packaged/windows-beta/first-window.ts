@@ -83,7 +83,8 @@ export const restartStates = (bot: string): RegExp =>
 
 /**
  * Which ending of a run the restart stopped `text` shows. `resumed` is a run an agent took up
- * again, which on a person's own start would be a real agent's work, so it never passes.
+ * again, which on a person's own start would be a real agent's work, so it never passes. A caller
+ * passes only what follows the message whose run was going: an ending before it is another run's.
  */
 export function runState(
   text: string,
@@ -102,7 +103,8 @@ export interface Look {
   windows: { className: string; name: string }[];
   /**
    * Dialogs in its one window: a window it owns, such as a message box, which UI Automation puts
-   * under its owner (`window`), or a dialog in the page (`page`). `parseLook` always gives it.
+   * under its owner (`window`, or `other` with no name when another process made it), or a dialog
+   * in the page (`page`). `parseLook` always gives it.
    */
   dialogs?: { kind: string; name: string }[];
   /** The names in its window's accessibility tree, in tree order. */
@@ -185,8 +187,9 @@ public static class LockHolders {
  * The PowerShell that looks at process `pid` once: its top-level windows, the names and dialogs in
  * its one app window, whether it answers, and which processes hold `profile`'s lock file. With
  * `press`, it also presses the first element whose name matches, as UI Automation presses a button.
- * It reads only windows of that process, and at most a fixed number of elements. It prints one line
- * of JSON for `parseLook`.
+ * It reads only elements of that process, at most a fixed number of them, and looks for the
+ * windows the app window owns and the dialogs in its page apart from that walk, so a long page
+ * can't hide one. It prints one line of JSON for `parseLook`.
  */
 export function lookScript(pid: number, profile: string, press?: RegExp): string {
   const id = Number(pid);
@@ -203,6 +206,7 @@ $lock = Join-Path ${quoted(profile)} 'lockfile'
 $holders = @()
 if (Test-Path -LiteralPath $lock) { $holders = @([LockHolders]::Of($lock)) }
 $held = $holders.Count -eq 1 -and $holders[0] -eq ${id}
+# Only this process's elements: its own windows, and what they hold.
 $own = New-Object Windows.Automation.PropertyCondition($ae::ProcessIdProperty, ${id})
 $windows = @($ae::RootElement.FindAll($scope::Children, $own))
 $frames = @($windows | Where-Object { $_.Current.ClassName -like 'Chrome_WidgetWin_*' })
@@ -211,28 +215,54 @@ $dialogs = New-Object 'Collections.Generic.List[object]'
 $press = ${press ? quoted(press.source) : "$null"}
 $pressed = $null
 if ($frames.Count -eq 1) {
-  $all = $frames[0].FindAll($scope::Descendants, [Windows.Automation.Condition]::TrueCondition)
+  $frame = $frames[0]
+  # A window the app window owns, such as a message box: UI Automation puts it under its owner.
+  # One another process made counts too, but nothing of it is read.
+  $window = New-Object Windows.Automation.PropertyCondition($ae::ControlTypeProperty, [Windows.Automation.ControlType]::Window)
+  foreach ($each in @($frame.FindAll($scope::Children, $window))) {
+    if ($dialogs.Count -ge ${MAX_DIALOGS}) { break }
+    $kind = 'other'
+    $name = ''
+    try {
+      if ($each.Current.ProcessId -eq ${id}) { $kind = 'window'; $name = [string]$each.Current.Name }
+    } catch {}
+    $dialogs.Add([pscustomobject]@{ kind = $kind; name = $name })
+  }
+  # A dialog in the page, by the role the page gives it.
+  $ignoreCase = [Windows.Automation.PropertyConditionFlags]::IgnoreCase
+  $roles = [Windows.Automation.Condition[]]@(
+    (New-Object Windows.Automation.PropertyCondition($ae::LocalizedControlTypeProperty, 'dialog', $ignoreCase)),
+    (New-Object Windows.Automation.PropertyCondition($ae::LocalizedControlTypeProperty, 'alert dialog', $ignoreCase)))
+  $inPage = [Windows.Automation.AndCondition]::new([Windows.Automation.Condition[]]@(
+    $own, [Windows.Automation.NotCondition]::new($window), [Windows.Automation.OrCondition]::new($roles)))
+  foreach ($each in @($frame.FindAll($scope::Descendants, $inPage))) {
+    if ($dialogs.Count -ge ${MAX_DIALOGS}) { break }
+    $name = ''
+    try { $name = [string]$each.Current.Name } catch {}
+    $dialogs.Add([pscustomobject]@{ kind = 'page'; name = $name })
+  }
+  $all = $frame.FindAll($scope::Descendants, $own)
   $count = [Math]::Min($all.Count, ${MAX_ELEMENTS})
   for ($i = 0; $i -lt $count; $i++) {
     # An element can go away between the search and the read.
-    try {
-      $current = $all[$i].Current
-      $name = $current.Name
-      $kind = $null
-      if ($current.ControlType -eq [Windows.Automation.ControlType]::Window) { $kind = 'window' }
-      elseif ($current.LocalizedControlType -in 'dialog', 'alert dialog') { $kind = 'page' }
-    } catch { continue }
-    if ($null -ne $kind -and $dialogs.Count -lt ${MAX_DIALOGS}) {
-      $dialogs.Add([pscustomobject]@{ kind = $kind; name = [string]$name })
-    }
+    try { $name = $all[$i].Current.Name } catch { continue }
     if (-not $name) { continue }
     if ($names.Count -lt ${MAX_NAMES}) { $names.Add($name) }
     if ($null -ne $press -and $null -eq $pressed -and $name -cmatch $press) {
+      # A button that also opens a menu, as the rail's rows do (aria-haspopup), offers Expand
+      # instead of Invoke; Chromium answers either with the button's own action. A press that
+      # fails leaves it unpressed.
       $pattern = $null
-      if ($all[$i].TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
-        $pattern.Invoke()
-        $pressed = $name
-      }
+      try {
+        if ($all[$i].TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+          $pattern.Invoke()
+          $pressed = $name
+        } elseif ($all[$i].TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern) -and
+          $pattern.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded) {
+          $pattern.Expand()
+          $pressed = $name
+        }
+      } catch {}
     }
   }
 }
@@ -317,7 +347,10 @@ export function kept(text: string): string | null {
 
 const keptAll = (texts: string[]) => texts.flatMap((text) => kept(text) ?? []).slice(0, KEPT_TEXTS);
 
-/** A look as a check's record keeps it: short, and none of its text that could be private. */
+/**
+ * A look as a check's record keeps it: short, and none of its text that could be private. Of the
+ * lock's holders it keeps only how many there were: another holder's ID says nothing of the app.
+ */
 export function summary(look: Look | Failed) {
   if ("error" in look) return look;
   return {
@@ -329,7 +362,7 @@ export function summary(look: Look | Failed) {
       .map((each) => ({ kind: kept(each.kind) ?? "", name: kept(each.name) ?? "" })),
     responding: look.responding,
     held: look.held,
-    holders: (look.holders ?? []).slice(0, MAX_DIALOGS),
+    holders: (look.holders ?? []).length,
     pressed: look.pressed === null ? null : kept(look.pressed),
     fault: windowFault(look),
     names: keptAll(look.names),
@@ -455,8 +488,10 @@ export async function walkWindow(walk: Walk): Promise<Seen[]> {
     look.names.includes(walk.reply) && (walk.busy === null || look.names.includes(walk.busy.asked));
   const state = (look: Look) => {
     if (walk.busy === null) return true;
-    const text = look.names.join("\n");
-    return walk.busy.states.test(text) && runState(text, walk.bot) !== "resumed";
+    // Only what follows the message whose run was going: an ending before it is another run's.
+    const at = look.names.indexOf(walk.busy.asked);
+    const after = at < 0 ? "" : look.names.slice(at + 1).join("\n");
+    return walk.busy.states.test(after) && runState(look.names.join("\n"), walk.bot) !== "resumed";
   };
   const opened = await pressThen(task, (look) => messages(look) && state(look));
   if (

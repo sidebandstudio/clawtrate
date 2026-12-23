@@ -5,7 +5,7 @@
 // (apps/desktop/src/engine/mode.ts): no agent program runs. Run only on a disposable runner.
 
 import { execFile, spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { lstatSync, readFileSync, rmSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join, win32 } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -60,6 +60,24 @@ export function leftovers(places: Record<string, string>, isPresent = present): 
   return Object.entries(places)
     .filter(([, path]) => !drivePath(path) || isPresent(path))
     .map(([name]) => name);
+}
+
+/**
+ * The start of the name of the private data folder an automated start that names none makes in its
+ * temporary folder, and on Windows leaves there (apps/desktop/src/setup/startup.ts).
+ */
+export const PRIVATE_FOLDER = "clawtrate-refused-";
+
+/**
+ * How many private data folders are in `temps`, each temporary folder a start of the app could
+ * use: its own start's and the account's. A folder that can't be read fails the count.
+ */
+export function privateFolders(temps: readonly string[]): number {
+  return [...new Set(temps)].reduce(
+    (count, temp) =>
+      count + readdirSync(temp).filter((each) => each.startsWith(PRIVATE_FOLDER)).length,
+    0,
+  );
 }
 
 /** Clawtrate's uninstall entries for this user and the machine, and its running processes. */
@@ -176,9 +194,10 @@ export function handedOver(ended: Ended | null, mains: readonly Main[], first: M
  * The PowerShell that stops `main`, a process of `exe`, with every process under it, only while it
  * is still that process. It opens the process first, which keeps its ID from naming another, then
  * checks its start time and executable through that handle. It prints `stopped`, `gone`, `other`
- * or `failed`.
+ * or `failed`. With `ask`, it asks the process's windows to close as a person closes them, and
+ * prints `asked` instead of `stopped`.
  */
-export function stopScript(main: Main, exe: string): string {
+export function stopScript(main: Main, exe: string, ask = false): string {
   const id = Number(main.pid);
   const started = /^\d+$/.test(main.started) ? main.started : "-1";
   return `
@@ -188,9 +207,16 @@ if ($null -eq $p) { 'gone'; exit 0 }
 try { $null = $p.Handle } catch { 'other'; exit 0 }
 if ($p.HasExited) { 'gone'; exit 0 }
 if ($p.StartTime.ToUniversalTime().Ticks -ne ${started} -or $p.Path -ne ${quoted(exe)}) { 'other'; exit 0 }
-& taskkill.exe /PID ${id} /T /F | Out-Null
-if ($LASTEXITCODE -eq 0) { 'stopped' } else { 'failed' }`;
+& taskkill.exe /PID ${id}${ask ? "" : " /T /F"} | Out-Null
+if ($LASTEXITCODE -eq 0) { '${ask ? "asked" : "stopped"}' } else { 'failed' }`;
 }
+
+/**
+ * Whether `child`, a start of this run's own, may still be stopped by its ID: until Node has seen
+ * it end, it holds the process open, so its ID names it alone. After that, the ID can name another.
+ */
+export const stoppable = (child: ChildProcess): boolean =>
+  child.pid !== undefined && child.exitCode === null && child.signalCode === null;
 
 /** Polls `probe` until it gives something other than null, for at most `ms`. */
 export async function until<T>(
@@ -394,10 +420,11 @@ export async function launch(
   return { child, pid, page };
 }
 
-/** Stops the app this run started, by its PID, with every process under it. */
+/** Stops the app this run started, by its PID, with every process under it, while that ID is its. */
 export function stop(running: Running): void {
   running.page.close();
-  spawnSync("taskkill.exe", ["/PID", String(running.pid), "/T", "/F"], { stdio: "ignore" });
+  if (stoppable(running.child))
+    spawnSync("taskkill.exe", ["/PID", String(running.pid), "/T", "/F"], { stdio: "ignore" });
 }
 
 export interface UpdateSnapshot {
