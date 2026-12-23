@@ -135,6 +135,8 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "refresh_models",
   // Reads the person's other computers as their Mac app lists them; it changes nothing.
   "list_computers",
+  // Asks the update feed whether a newer Clawtrate is out; it changes nothing.
+  "check_for_update",
   // List a T3 Code project's threads and read one, on the bot's computer; they change nothing.
   "list_t3_threads",
   "read_t3_thread",
@@ -355,6 +357,8 @@ export function engineToolPrompt(
       return "Open an agent's sign-in page on the bot's computer";
     case "list_computers":
       return "List your computers";
+    case "check_for_update":
+      return "Look for an update of Clawtrate";
     case "connect_computer_again":
       // The engine says which (`tools/asking.ts`): its input is an id, which says nothing to a person.
       return "Connect one of your computers again";

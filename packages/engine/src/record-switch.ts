@@ -244,6 +244,19 @@ export function retireAtCommit(home: string, version: string, root: string | und
   if (pending?.to === version && linksAgree(root, version)) retireSwitch(home, pending);
 }
 
+/**
+ * At the start of `version`, before it opens the record and so retires the switch: the version an
+ * update switched to from this one and sent back, as it didn't start; undefined for none.
+ */
+export function sentBackFrom(
+  home: string,
+  version: string,
+  root: string | undefined,
+): string | undefined {
+  const pending = readSwitch(home) ?? readBack(home);
+  return pending?.from === version && linksAgree(root, version) ? pending.to : undefined;
+}
+
 /** A start that does not migrate, and holds the record closed: its reason is said by `status`. */
 export class HeldStart extends Error {
   readonly why: "failing" | "no-copy";

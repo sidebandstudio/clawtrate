@@ -21,7 +21,7 @@ const onlyIn = (list: Closed, than: Closed): string[] =>
   leftOut(list).filter((id) => !leftOut(than).includes(id));
 
 /** The most names a sentence gives in full. */
-const NAMES_SHOWN = 3;
+export const NAMES_SHOWN = 3;
 
 const nameOf = (state: StateView, id: string): string => state.bot(id)?.name ?? "a deleted bot";
 
@@ -152,6 +152,7 @@ export const ACCESS_SETTINGS: Readonly<Record<string, SettingEntry>> = {
           ? `Let ${bot.name} take messages from ${whomAgain(state, of, was, now)}?`
           : `Make ${bot.name} stop taking messages from ${whomNot(state, was, now)}?`,
         ...(whole !== undefined && { whole }),
+        ...(more && { standsFor: letIn(state, of, was, now) }),
       };
     },
   },

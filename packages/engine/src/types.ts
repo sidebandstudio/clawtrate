@@ -15,6 +15,7 @@ import type { ConnectionView } from "./connections/record.ts";
 import type { Role } from "./devices/roles.ts";
 import type { ImportView } from "./import/record.ts";
 import type { SettingChangeView } from "./setting-changes.ts";
+import type { AskedUpdateView } from "./asked-update.ts";
 import type { SettingsView } from "./settings.ts";
 import type { T3View } from "./t3code/record.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
@@ -169,7 +170,8 @@ export interface StateView
     SubscriptionView,
     SettingsView,
     T3View,
-    SettingChangeView {
+    SettingChangeView,
+    AskedUpdateView {
   readonly engineId: string;
   task(id: string): Task | undefined;
   /**

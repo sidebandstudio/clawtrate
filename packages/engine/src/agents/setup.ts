@@ -471,6 +471,18 @@ export interface AgentWork {
    * `signInOf` can't be called.
    */
   foundSignedIn(subscription: Subscription): boolean;
+  /** Whether an install of it is under way, from its call on; `installing` is only of its installer. */
+  isInstalling(agent: BotAgent): boolean;
+  /**
+   * `agent.install` for a bot's run. Until its installer starts, aborting `signal` keeps it from
+   * starting, unless a person's own call has come to wait on the same install. `began` is called
+   * as the installer starts: from then on nothing ends it.
+   */
+  installUnlessStopped(
+    agent: BotAgent,
+    signal: AbortSignal,
+    began: () => void,
+  ): Promise<{ value: InstallAnswer } | { refused: string }>;
   /** `listener` is called when what `list` shows has changed; the function returned stops it. */
   subscribe(listener: () => void): () => void;
   /** Looks at each agent's default subscription. */
@@ -593,6 +605,13 @@ interface SignIn {
   /** Settles once, with what became of it, for `signInUntilEnded`; the first `tell` counts. */
   readonly ended: Promise<SignInOutcome | { line: string }>;
   readonly tell: (outcome: SignInOutcome | { line: string }) => void;
+}
+
+/** An install under way. */
+interface Installing {
+  answer: Promise<InstallAnswer>;
+  /** A person's own call waits on it, so a bot's Stop doesn't keep it from starting. */
+  wanted: boolean;
 }
 
 /**
@@ -883,7 +902,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const looks = new Map<string, Promise<LookResult>>();
   /** Defaults with a look under way that a client asked for: they show `looking`. */
   const showing = new Set<BotAgent>();
-  const installs = new Map<BotAgent, Promise<InstallAnswer>>();
+  const installs = new Map<BotAgent, Installing>();
   /** Installs whose installer has started: only they show `installing`. */
   const installersRunning = new Set<BotAgent>();
   const signIns = new Map<string, SignIn>();
@@ -1295,8 +1314,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
    * with no wait after it, a fresh look that finds no program, the lock still usable and the shared
    * start record reserved for this attempt; and the start, which lets only the command built here
    * through. An end that can't be told apart from `lockf`'s own leaves the record and the script.
+   * `stopped` is asked with no wait before the start: true, nothing starts and the answer is
+   * `cannot-start`. `began` is called once the installer has started.
    */
-  const install = async (agent: BotAgent): Promise<InstallAnswer> => {
+  const install = async (
+    agent: BotAgent,
+    stopped: () => boolean,
+    began: () => void,
+  ): Promise<InstallAnswer> => {
     const { home, lang = "en_US.UTF-8", fetch, canRun: runnable = canRun } = setUp!;
     const spec = INSTALLERS[agent];
     const failed = (reason: Extract<InstallAnswer, { result: "failed" }>["reason"]) =>
@@ -1341,7 +1366,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       removeFolder();
       return fresh.finished ? { result: "already" } : failed("cannot-start");
     }
-    if (closed || !lockUsable(lockFile, runnable)) {
+    if (closed || stopped() || !lockUsable(lockFile, runnable)) {
       removeFolder();
       return failed("cannot-start");
     }
@@ -1369,6 +1394,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       return failed("cannot-start");
     }
     installersRunning.add(agent);
+    began();
     changed();
     try {
       // The engine waits for its end, its time limit or the engine's close, whichever is first.
@@ -1411,6 +1437,34 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     } finally {
       installersRunning.delete(agent);
     }
+  };
+
+  /** One install of an agent at a time: a second call gets the first one's answer. */
+  const installNow = async (
+    agent: unknown,
+    bots?: { signal: AbortSignal; began: () => void },
+  ): Promise<{ value: InstallAnswer } | { refused: string }> => {
+    if (closed) return CLOSING;
+    if (setUp === undefined) return notAvailable;
+    if (!isAgent(agent) || !kinds.includes(agent)) return { refused: agentRefusal(agent) };
+    if (!canInstallHere || installedBy(agent) !== "engine") {
+      return { value: { result: "failed", reason: "not-supported" } };
+    }
+    // Before anything is fetched: the installer's PATH is made of this home.
+    const homeRefused = installHomeRefused(setUp.home);
+    if (homeRefused !== undefined) return { refused: homeRefused };
+    const known = installs.get(agent);
+    if (known !== undefined && bots === undefined) known.wanted = true;
+    let answering = known?.answer;
+    if (answering === undefined) {
+      const wanted = bots === undefined;
+      const stopped = () => bots?.signal.aborted === true && installs.get(agent)?.wanted !== true;
+      answering = install(agent, stopped, () => bots?.began());
+      installs.set(agent, { answer: answering, wanted });
+      void answering.finally(() => installs.delete(agent));
+    }
+    const answer = await answering;
+    return closed ? CLOSING : { value: answer };
   };
 
   /**
@@ -1816,6 +1870,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   return {
     list,
     signInOf,
+    isInstalling: (agent) => installs.has(agent),
+    installUnlessStopped: (agent, signal, began) => installNow(agent, { signal, began }),
     signInUntilEnded,
     foundSignedIn({ id, homeChanged, homeIdentity }) {
       const seen = named.get(id);
@@ -1904,27 +1960,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         void readAllLimits().catch(() => undefined);
         return { value: {} };
       },
-      async "agent.install"(payload) {
-        if (closed) return CLOSING;
-        if (setUp === undefined) return notAvailable;
-        const { agent } = payload;
-        if (!isAgent(agent) || !kinds.includes(agent)) return { refused: agentRefusal(agent) };
-        if (!canInstallHere || installedBy(agent) !== "engine") {
-          return { value: { result: "failed", reason: "not-supported" } };
-        }
-        // Before anything is fetched: the installer's PATH is made of this home.
-        const homeRefused = installHomeRefused(setUp.home);
-        if (homeRefused !== undefined) return { refused: homeRefused };
-        // One install of an agent at a time: a second call gets the first one's answer.
-        let installing = installs.get(agent);
-        if (installing === undefined) {
-          installing = install(agent);
-          installs.set(agent, installing);
-          void installing.finally(() => installs.delete(agent));
-        }
-        const answer = await installing;
-        return closed ? CLOSING : { value: answer };
-      },
+      "agent.install": ({ agent }) => installNow(agent),
       "agent.sign-in": (payload) => signInHere(payload),
       async "agent.sign-in.stop"(payload) {
         if (closed) return CLOSING;

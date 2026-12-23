@@ -174,8 +174,24 @@ const TOOL_WORDS = new Map<string, ToolWords>([
     "refresh_models",
     ["read the models again", "Reading the models again", "Read the models again"],
   ],
+  [
+    "remove_subscription",
+    ["remove a subscription", "Removing a subscription", "Removed a subscription"],
+  ],
+  [
+    "rename_subscription",
+    ["rename a subscription", "Renaming a subscription", "Renamed a subscription"],
+  ],
   ["add_subscription", ["add a subscription", "Adding a subscription", "Added a subscription"]],
+  ["install_agent", ["install an agent", "Waiting for an agent to install", "Installed an agent"]],
   ["sign_in_agent", ["sign in to an agent", "Waiting for you to sign in", "Signed in to an agent"]],
+  ["check_for_update", ["look for an update", "Looking for an update", "Looked for an update"]],
+  // It is set going: the task's own lines say whether it was made.
+  [
+    "update_clawtrate",
+    ["set Clawtrate to update", "Setting Clawtrate to update", "Set Clawtrate to update"],
+  ],
+  ["cancel_update", ["call off the update", "Calling off the update", "Called off the update"]],
   ["list_computers", ["list your computers", "Listing your computers", "Listed your computers"]],
   [
     "connect_computer_again",
@@ -282,6 +298,17 @@ export function clawtrateToolRow(
       done: `Signed in to ${agent}`,
       title: agent,
     };
+  // A stopped run stopped waiting, never the install, so the words say it waits.
+  const program = code === "install_agent" ? titleText(call.engineTitle) : null;
+  if (program !== null)
+    return {
+      action: `install ${program}`,
+      running: `Waiting for ${program} to install`,
+      done: call.existed === true ? `Already installed ${program}` : `Installed ${program}`,
+      // A failed call may have left its installer running.
+      failed: `Tried to install ${program}`,
+      title: program,
+    };
   // Who the engine recorded the saved draft is to; an engine from before it kept that says no one.
   const to = code === "save_gmail_draft" ? titleText(call.engineTitle) : null;
   // It keeps that on a failed call only when Gmail never said no, so the draft may be there.
@@ -373,6 +400,10 @@ const TOOL_NOUNS: Record<string, string> = {
   start_brief: "Your brief",
   publish_brief: "Your brief",
   propose_brief: "Your brief",
+  install_agent: "An agent",
+  check_for_update: "Clawtrate",
+  update_clawtrate: "Clawtrate",
+  cancel_update: "Clawtrate",
   sign_in_agent: "An agent's sign-in",
   save_gmail_draft: "A draft",
   list_t3_threads: "T3 Code threads",

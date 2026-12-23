@@ -758,8 +758,9 @@ it("#4249: each tool is known to hand over names or words of the record, or not 
     ...["set_effort", "set_fast_mode", "set_run_limit", "set_week_limit"],
     ...["set_messages_from", "set_reads_about_you", "ask_again"],
     ...["list_subscriptions", "set_bot_model"],
-    ...["add_subscription", "refresh_models", "sign_in_agent"],
-    ...["set_new_bots_start", "rename_subscription", "set_run_time_limit"],
+    ...["add_subscription", "refresh_models", "install_agent", "sign_in_agent"],
+    ...["set_new_bots_start", "rename_subscription", "remove_subscription", "set_run_time_limit"],
+    ...["check_for_update", "update_clawtrate", "cancel_update"],
     ...["list_computers", "connect_computer_again", "rename_computer", "add_computer"],
     "remove_computer",
     // Of bots and bot teams it gives what they are set to, as a bot's own instructions are.

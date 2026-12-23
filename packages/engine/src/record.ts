@@ -390,13 +390,14 @@ export class EngineRecord {
   /**
    * Whether a turn is running or queued that an engine's restart would stop. Not one that only asks
    * a question, which a restart keeps open, nor one queued for a linked computer, which goes there
-   * after it. One with an approval or an email card open counts: a restart closes those.
+   * after it. One with an approval or an email card open counts: a restart closes those. `but`: a
+   * turn left out, for whether another one is.
    */
-  turnsRunning(): boolean {
+  turnsRunning(but = ""): boolean {
     return (
       this.#db
         .prepare(
-          `SELECT 1 FROM turns WHERE status IN ('queued', 'running')
+          `SELECT 1 FROM turns WHERE status IN ('queued', 'running') AND id <> ?
              AND NOT (status = 'queued' AND works_on IS NOT NULL)
              AND NOT (
                EXISTS (SELECT 1 FROM requests WHERE turn_id = turns.id AND status = 'open'
@@ -405,7 +406,7 @@ export class EngineRecord {
                  AND kind <> 'question'))
            LIMIT 1`,
         )
-        .get() !== undefined
+        .get(but) !== undefined
     );
   }
 
