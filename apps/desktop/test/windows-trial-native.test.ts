@@ -142,9 +142,10 @@ const plain = (heading: string) =>
   );
 
 // Electron's main script: the data folder and its lock as the app takes them, one window showing
-// the page, and a dialog when the job asks. It says it is ready, or why it failed, in a file.
+// the page, on one half of the screen when the job asks, and a dialog when the job asks. It says it
+// is ready, with where its window is, or why it failed, in a file.
 const MAIN = String.raw`
-const { app, BrowserWindow, dialog } = require("electron");
+const { app, BrowserWindow, dialog, screen } = require("electron");
 const { readFileSync, renameSync, writeFileSync } = require("node:fs");
 const job = JSON.parse(readFileSync(process.argv[process.argv.length - 1], "utf8"));
 let told = false;
@@ -164,9 +165,17 @@ function failed(error) {
 }
 process.on("uncaughtException", failed);
 process.on("unhandledRejection", failed);
+// Electron centres a window it isn't told where to put, so a second one would cover the first
+// whole, and Chromium takes a covered window's page out of UI Automation's tree.
+function half(side) {
+  const area = screen.getPrimaryDisplay().workArea;
+  const width = Math.floor(area.width / 2);
+  return { x: area.x + (side === "right" ? width : 0), y: area.y, width, height: area.height };
+}
 async function show() {
   const win = new BrowserWindow({
     title: job.title,
+    ...(job.side ? half(job.side) : {}),
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   await win.loadFile(job.page);
@@ -180,7 +189,7 @@ async function show() {
     };
     void (job.dialog.owned ? dialog.showMessageBox(win, box) : dialog.showMessageBox(box));
   }
-  tell({ pid: process.pid });
+  tell({ pid: process.pid, bounds: win.getBounds() });
 }
 try {
   app.setPath("appData", job.appData);
@@ -196,11 +205,14 @@ try {
 `;
 
 type Dialog = { owned: boolean; title: string };
+type Bounds = { x: number; y: number; width: number; height: number };
 
 interface App {
   pid: number;
   /** The data folder it holds: where a person's own start of the app keeps its data. */
   profile: string;
+  /** Where its window is on the screen. */
+  bounds: Bounds;
 }
 
 describe.skipIf(!electron)("the first window's probe against real Electron windows", () => {
@@ -236,8 +248,16 @@ describe.skipIf(!electron)("the first window's probe against real Electron windo
     if (root) rmSync(root, { recursive: true, maxRetries: 20, retryDelay: 500 });
   }, 60_000);
 
-  /** Starts Electron on a data folder of its own in `name`, showing `body`; waits for its window. */
-  async function start(name: string, body: string, dialog: Dialog | null = null): Promise<App> {
+  /**
+   * Starts Electron on a data folder of its own in `name`, showing `body`, in the middle of the
+   * screen or on one half of it; waits for its window.
+   */
+  async function start(
+    name: string,
+    body: string,
+    dialog: Dialog | null = null,
+    side: "left" | "right" | null = null,
+  ): Promise<App> {
     const dir = join(root, name);
     const home = join(dir, "home");
     const appData = join(dir, "app-data");
@@ -249,6 +269,7 @@ describe.skipIf(!electron)("the first window's probe against real Electron windo
       ready: join(dir, "ready.json"),
       title: PRODUCT_NAME,
       dialog,
+      side,
     };
     // Only what Windows needs, with the account's folders inside this run's.
     const env = {
@@ -285,11 +306,15 @@ describe.skipIf(!electron)("the first window's probe against real Electron windo
       if (Date.now() > deadline) throw new Error("Electron's window was not ready within a minute");
       await sleep(250);
     }
-    const ready = JSON.parse(readFileSync(job.ready, "utf8")) as { pid?: number; failed?: string };
+    const ready = JSON.parse(readFileSync(job.ready, "utf8")) as {
+      pid?: number;
+      bounds?: Bounds;
+      failed?: string;
+    };
     expect(ready.failed, "Electron's main script").toBeUndefined();
     // The process the probe reads is the one this file started.
     expect(ready.pid).toBe(child.pid);
-    return { pid: ready.pid!, profile: job.userData };
+    return { pid: ready.pid!, profile: job.userData, bounds: ready.bounds! };
   }
 
   /** One look at `app`'s window and at the data folder `profile`, as the trial takes it. */
@@ -349,8 +374,11 @@ describe.skipIf(!electron)("the first window's probe against real Electron windo
     "#4005: reads and presses only the window of the process it is given, not another Electron app's with the same title",
     { timeout: 240_000 },
     async () => {
-      const first = await start("first", plain("First app"));
-      const second = await start("second", plain("Second app"));
+      // Side by side, both open and neither covering the other.
+      const first = await start("first", plain("First app"), null, "left");
+      const second = await start("second", plain("Second app"), null, "right");
+      expect(first.bounds.width).toBeGreaterThan(0);
+      expect(first.bounds.x + first.bounds.width).toBeLessThanOrEqual(second.bounds.x);
       await until(first, "the first app's page", (seen) => seen.names.includes("First app"));
       await until(second, "the second app's page", (seen) => seen.names.includes("Second app"));
       expect((await look(second)(/^Show more$/)).pressed).toBe("Show more");
