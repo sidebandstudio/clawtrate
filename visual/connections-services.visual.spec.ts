@@ -870,11 +870,11 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await service(page, "slack:T0HARBOUR", "Slack");
         const unread = page.getByRole("switch", { name: "Read channel" });
         await expect(unread).toHaveAttribute("aria-checked", "false");
-        await expect(unread).toHaveAccessibleDescription(/The time ran out\. Nothing changed\.$/);
+        await expect(unread).toHaveAccessibleDescription(/The time ran out, so it's still off\.$/);
         await unread.click();
         await page.getByTestId("link-turn-on").getByRole("button", { name: "Turn on" }).click();
         await expect(unread).toHaveAttribute("aria-checked", "true");
-        await expect(unread).not.toHaveAccessibleDescription(/Nothing changed/);
+        await expect(unread).not.toHaveAccessibleDescription(/still off/);
       });
 
       test("#4187: the question before a switch goes on goes with the link, the bot or the connection", async ({

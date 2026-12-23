@@ -98,7 +98,7 @@ export const SERVICE_WORDS = {
   readAsking: "Waiting for Slack in your browser",
   /** Why it is still off after a try to turn it on. */
   readEnded: {
-    expired: `${EXPIRED.title}. Nothing changed.`,
+    expired: `${EXPIRED.title}, so it's still off.`,
     admin: `${ADMIN}.`,
     refused: "Couldn't turn it on.",
     "other-account": "That was another Slack account, so it's still off.",
