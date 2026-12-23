@@ -2654,6 +2654,11 @@ export interface ShellTask extends Task {
   teamChat?: ShellTeamChat;
   /** The routine one of whose runs made it. Absent on a task a routine keeps all its runs in. */
   routine?: ShellRoutine;
+  /**
+   * While its bot waits because someone uses the keyboard or mouse of the engine's Mac. Never in
+   * the record, so a restart ends it. An app from before it ignores it.
+   */
+  personAtMac?: true;
 }
 
 /** What the shell says of a bot team's chat, beside the team itself (`Shell.botTeams`). */

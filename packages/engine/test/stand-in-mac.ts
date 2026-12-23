@@ -1,19 +1,38 @@
-import type { ComputerHost } from "../src/computer.ts";
+import { macTime, type ComputerHost } from "../src/computer.ts";
 import { macComputer } from "../src/mac/host.ts";
 import type { Driver } from "../src/mac/driver.ts";
+import type { InputUse } from "../src/mac/person.ts";
 
 /**
  * A Mac in memory, with Clawtrate on the left half of its screen and TextEdit on the right. The
  * keyboard starts in Clawtrate. It moves as on a real Mac: a moment after a shortcut, and back to
  * Clawtrate for a moment while Spotlight opens an app.
  */
-export function standInMac(png: string, pressed: () => void = () => {}) {
+export function standInMac(
+  png: string,
+  pressed: () => void = () => {},
+  waits: () => boolean = () => true,
+) {
   const mac: {
     focus: string;
     check: "ready" | "locked" | "accessibility" | "dialog";
     /** Runs as each text reaches the driver, with how many have. A throw is the driver failing. */
     typing?: (count: number) => void;
+    /** Runs as each check of the Mac does, as between two pieces of a text. */
+    checking?: () => void;
+    /** The helper doesn't say how much the keyboard and mouse were used. */
+    silent?: true;
   } = { focus: "Clawtrate", check: "ready" };
+  // What macOS counts, as measured with the real driver: its own input counts as a person's does.
+  const counts = { key: 0, left: 0, right: 0, other: 0, scroll: 0 };
+  let usedAt = 0;
+  /** One key, press or scroll of the person's, or with nothing named a pointer move. */
+  function use(kind?: keyof typeof counts, times = 1) {
+    if (kind) counts[kind] += times;
+    usedAt = macTime();
+  }
+  const read = async (): Promise<InputUse | undefined> =>
+    mac.silent ? undefined : { ...counts, idle: macTime() - usedAt };
   let texts = 0;
   /** Every input that landed somewhere, with the app that got it. */
   const landed: [app: string, input: unknown][] = [];
@@ -48,18 +67,23 @@ export function standInMac(png: string, pressed: () => void = () => {}) {
         case "get_screen_size":
           return { details: { width: 160, height: 90, scale_factor: 1 } };
         case "press_key":
+          use("key");
           if (args.key === "space" && String(args.modifiers) === "cmd") {
             search = "";
             setTimeout(() => (mac.focus = "Spotlight"), 300);
           } else key(String(args.key));
           break;
         case "type_text":
+          use("key", [...String(args.text)].length);
           mac.typing?.(++texts);
           key(String(args.text));
           break;
         default: {
           const app = Number(args.x ?? args.from_x) < 80 ? "Clawtrate" : "TextEdit";
           landed.push([app, name]);
+          if (name === "click") use(args.button === "right" ? "right" : "left", Number(args.count));
+          else if (name === "scroll") use("scroll", Number(args.amount));
+          else use(name === "drag" ? "left" : undefined);
           if (app === "Clawtrate") pressed();
           else mac.focus = app;
         }
@@ -69,16 +93,18 @@ export function standInMac(png: string, pressed: () => void = () => {}) {
   });
   const session = (viewer: boolean) =>
     macComputer(
-      async () => mac.check,
+      async () => (mac.checking?.(), mac.check),
       async (where) => (where === "keyboard" ? mac.focus !== "Clawtrate" : where.x >= 80),
       start,
       undefined,
       viewer,
+      undefined,
+      viewer ? undefined : async () => (waits() ? read() : undefined),
     );
   const host: ComputerHost = {
     ...session(false),
     controller: () => session(true),
     preview: async () => ({ status: "frame", jpeg: "screen" }),
   };
-  return { mac, landed, host };
+  return { mac, landed, host, use };
 }

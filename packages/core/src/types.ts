@@ -696,6 +696,8 @@ export type Task = {
   teamChat?: TeamChat;
   /** On the engine, the routine one of whose runs made this task (`routine-runs.ts`). */
   routine?: TaskRoutine;
+  /** On the engine, its bot waits because someone uses its Mac: present and true only meanwhile. */
+  personAtMac?: true;
   /** Paths of fields cut to their bound. */
   cut?: string[];
 };

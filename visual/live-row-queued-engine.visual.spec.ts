@@ -1,7 +1,7 @@
 // The live row with messages queued behind the running turn on the engine, against approved
 // baselines, dark, at 1440 and at phone width: the person's turn running with a routine's message
 // and Pip's queued behind it, Otto's first reply already sent; then the routine's turn running with
-// Pip's still queued. The turn's reply and its live row stay together under its message, above what
+// Pip's still queued; then the bot waiting while the person uses its Mac. The turn's reply and its live row stay together under its message, above what
 // is queued, though the engine numbers the reply after the queued messages. The transcript is the engine client's fold of
 // the task's events (packages/engine-client/src/fold/transcript.ts).
 import { test, type Page } from "@playwright/test";
@@ -120,6 +120,24 @@ async function withQueued(page: Page, routineStarted: boolean) {
   );
 }
 
+/** What the engine's row of the task says while the bot waits for the person at its Mac. */
+const personAtMac = (page: Page, waiting: boolean) =>
+  page.evaluate(
+    ({ id, waiting }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state: ClawtrateState) => ({
+        ...state,
+        tasksByBot: {
+          ...state.tasksByBot,
+          otto: state.tasksByBot.otto!.map(({ personAtMac: _, ...task }) =>
+            task.key === id && waiting ? { ...task, personAtMac: true as const } : task,
+          ),
+        },
+      }));
+    },
+    { id: TASK, waiting },
+  );
+
 /** Where each of `texts` first is in the transcript, in document order; -1 where it isn't. */
 const places = (page: Page, texts: string[]) =>
   page.evaluate((texts) => {
@@ -167,6 +185,20 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-live-row-next-dark-${size.name}.png`);
+    });
+
+    test("#4626: while the person uses the Mac the live row says the bot waits for them, then goes back", async ({
+      page,
+    }) => {
+      await withQueued(page, false);
+      await personAtMac(page, true);
+      const phrase = page.getByTestId("status-phrase");
+      await expect(phrase).toHaveText("Waiting while you use the Mac");
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`engine-live-row-person-at-mac-dark-${size.name}.png`);
+      await personAtMac(page, false);
+      await expect(phrase).toHaveText("Thinking");
     });
   });
 }

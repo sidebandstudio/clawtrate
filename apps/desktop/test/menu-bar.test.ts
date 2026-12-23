@@ -527,3 +527,12 @@ describe("the main process's own part of a quit", () => {
     expect(main).toContain("if (thisMac || backgroundEngine?.engine) {");
   });
 });
+
+it("#4626: while a bot waits for the person, the Mac's menu says so and keeps Stop", () => {
+  const stop = vi.fn();
+  const waiting = { kind: "bot", name: "Otto", waiting: true, stop } as const;
+  expect(computerMenuTemplate(waiting, [])).toEqual([
+    { label: "Waiting while you use the Mac", enabled: false },
+    { label: "Stop computer use", click: stop },
+  ]);
+});

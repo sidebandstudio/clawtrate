@@ -1883,7 +1883,8 @@ const computer =
         (socket, ended) =>
           acceptComputer(
             socket,
-            (stop) => botComputer(installedComputer(APP_ID, helpers(), stop, keyboard)),
+            (stop, waits) =>
+              botComputer(installedComputer(APP_ID, helpers(), stop, keyboard, waits)),
             menuItem.activity,
             ended,
           ),

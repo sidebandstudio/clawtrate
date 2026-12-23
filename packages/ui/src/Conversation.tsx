@@ -768,6 +768,7 @@ const TranscriptView = memo(function TranscriptView({
         quiet: !commandsShown,
         thinking: thinkingShown,
         nothingNewFor,
+        personAtMac: task.personAtMac,
       }),
     [
       bot,
@@ -1745,6 +1746,8 @@ type LiveOptions = {
   thinking?: boolean;
   /** Whole minutes the open run has sent nothing, once that is long enough to say (F-642). */
   nothingNewFor?: number | null;
+  /** The bot waits while someone uses its Mac. */
+  personAtMac?: boolean | undefined;
   connected: boolean;
   /** What the task shows is this connection's (`statusLineFor`): otherwise live work is last seen. */
   current: boolean;
