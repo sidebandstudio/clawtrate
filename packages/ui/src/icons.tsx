@@ -192,6 +192,14 @@ export const StarIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Something to start: a four-pointed star with a small one beside it. */
+export const SparkleIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M6.9 3 8 6.3a1.6 1.6 0 0 0 1 1L12.3 8.4 9 9.5a1.6 1.6 0 0 0-1 1l-1.1 3.3-1.1-3.3a1.6 1.6 0 0 0-1-1L1.5 8.4l3.3-1.1a1.6 1.6 0 0 0 1-1L6.9 3Z" />
+    <path d="M12.75 1.75v3M11.25 3.25h3" />
+  </Icon>
+);
+
 /** Two files side by side, compared: arrows each way. */
 export const CompareIcon = (props: IconProps) => (
   <Icon {...props}>
@@ -482,6 +490,14 @@ export const LinkIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** A link taken apart. */
+export const UnlinkIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="m8 4.8 1.5-1.5a2.26 2.26 0 0 1 3.2 3.2L11.2 8M8 11.2l-1.5 1.5a2.26 2.26 0 0 1-3.2-3.2L4.8 8" />
+    <path d="M5 1.9v1.7M1.9 5h1.7M11 14.1v-1.7M14.1 11h-1.7" />
+  </Icon>
+);
+
 /** Reading mail: an envelope. */
 export const MailIcon = (props: IconProps) => (
   <Icon {...props}>
@@ -550,6 +566,42 @@ export const UploadIcon = (props: IconProps) => (
 export const WaveIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M2.5 7v2M5 5v6M7.75 3v10M10.5 5.5v5M13.25 7v2" />
+  </Icon>
+);
+
+/** Read aloud: a speaker. */
+export const SpeakerIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M2.25 6.25v3.5H4.5L8 12.75v-9.5L4.5 6.25zM10.5 6a2.75 2.75 0 0 1 0 4M12.25 4.25a5.25 5.25 0 0 1 0 7.5" />
+  </Icon>
+);
+
+/** A language. */
+export const GlobeIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="8" cy="8" r="6" />
+    <path d="M2 8h12M8 2c2.25 1.75 2.5 4 2.5 6S10.25 12.25 8 14C5.75 12.25 5.5 10 5.5 8S5.75 3.75 8 2z" />
+  </Icon>
+);
+
+/** How fast: a stopwatch. */
+export const SpeedIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="8" cy="9" r="5.25" />
+    <path d="M6.5 1.75h3M8 9l2-2.25" />
+  </Icon>
+);
+
+/** Play a sound, and stop it. */
+export const PlayIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M5.25 3.25v9.5L12.5 8z" fill="currentColor" />
+  </Icon>
+);
+
+export const StopIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="4.5" y="4.5" width="7" height="7" rx="1" fill="currentColor" />
   </Icon>
 );
 
@@ -628,6 +680,13 @@ export const DevicesIcon = (props: IconProps) => (
     <rect x="2" y="4" width="20" height="13" rx="2.2" />
     <path d="M8.5 20.5h7M12 17v3" />
   </Icon24>
+);
+
+/** An open book: the skills the bots follow. */
+export const BookIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M8 4.5C6.5 3.35 4.4 2.9 1.75 2.9v8.9C4.4 11.8 6.5 12.25 8 13.4c1.5-1.15 3.6-1.6 6.25-1.6V2.9C11.6 2.9 9.5 3.35 8 4.5Zm0 0v8.9" />
+  </Icon>
 );
 
 /** The command key's loop: settings for people who want more. */

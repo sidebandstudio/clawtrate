@@ -83,7 +83,7 @@
         - listitem:
           - text: Marlow replied
           - time: 5:19 PM
-          - text: The data disk has 18 GB left of 300 GB. Tonight's backup needs about 25 GB, so it won't fit unless something is cleared first.
+          - paragraph: The data disk has 18 GB left of 300 GB. Tonight's backup needs about 25 GB, so it won't fit unless something is cleared first.
       - button "Open in Marlow"
     - status
   - button "Attach files"

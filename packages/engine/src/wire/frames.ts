@@ -151,6 +151,13 @@ export interface Message {
     undone: boolean;
     replacedBy?: string;
   };
+  /**
+   * On a message the engine wrote in a bot team's chat, or a task under it: the run it asked
+   * `fromBot` for, in `fromTask`, ended without finishing. Its text says so in plain words; it is
+   * none of that bot's. Separate from `line`, as `missedRun` is. The bot's answer can still come,
+   * as a message of its own, from a retry after its plan's limit.
+   */
+  unfinished?: { kind: "run-unfinished" };
   /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
   reactions: string[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
@@ -192,8 +199,10 @@ export interface Message {
   heardUpTo?: number;
   /**
    * On a bot's whole message in a turn: words on the way to its answer, the program's commentary
-   * or words a later action of the turn followed (`TaskAnswer`). Absent on the answer, on every
-   * other message, and on every message from before the engine marked them (schema 67).
+   * or words a later action of the turn followed (`TaskAnswer`). A call leaves them out of what it
+   * reads aloud; a chat draws them like any other message. Absent on the answer, on every other
+   * message, on every message from before the engine marked them (schema 67), and for an app that
+   * doesn't ask for it (`connection.understands` with `progress`).
    */
   progress?: true;
   /**
@@ -2900,9 +2909,10 @@ export interface ShellMove {
 
 /**
  * Why the engine is on the local network but does not listen there: its port is taken by another
- * program, its certificate is missing (`lan.on` makes it again), or listening failed.
+ * program, its key is gone (by the word from when only a certificate could be) or can't be read
+ * (`key.renew` makes a new one), or listening failed.
  */
-export type LanReason = "port-taken" | "no-certificate" | "failed";
+export type LanReason = "port-taken" | "no-certificate" | "key-unreadable" | "failed";
 
 /**
  * Why `lan.on` is refused when another program holds the local network's port: it does not move,
@@ -2988,7 +2998,8 @@ export interface DeviceSummary {
 /**
  * A code `device.code.create` made, as it answers it. `codeId` is a fresh random id, not made from
  * the code, which `device.paired` names when the code is redeemed. `host` is null for a code for
- * the engine's computer itself; `pin` is there for a code for the local network.
+ * the engine's computer itself; `pin` is there for a code for the local network. `key` is the pin of
+ * the engine's own key, for a device to check however it reaches it; an older engine gives none.
  */
 export interface DeviceCode {
   code: string;
@@ -2996,6 +3007,7 @@ export interface DeviceCode {
   expiresAt: number;
   host: string | null;
   pin?: string;
+  key?: string;
 }
 
 /**
@@ -3163,8 +3175,9 @@ export type ServerFrame =
       /** Create receipts can be read and updates and removals honour ifChange. */
       routineGuards?: true;
       /**
-       * It keeps calls: `call.start`, `call.end`, `call.heard` and `call.feedback`, and `call` on
-       * `message.send`. An app offers a call only after this welcome.
+       * A call can be started here (`call.start`) and said in (`call` on `message.send`). An app
+       * offers a call only after this welcome. An engine with calls off leaves it out, refuses a
+       * start, and still takes `call.end`, `call.heard` and `call.feedback` for one from before.
        */
       calls?: true;
       /**
@@ -3236,6 +3249,12 @@ export type ServerFrame =
        * names. A device dials another of them, or the address Bonjour gives, when one stops answering.
        */
       lan?: { port: number; pin: string; addresses: string[] };
+      /**
+       * The pin of the engine's own key, whatever way the device came in: one paired before links
+       * carried it may keep it now, and reach the engine by `/key` from then on. Absent from an
+       * engine that has none.
+       */
+      key?: string;
     }
   /**
    * The only frame to a device that gave a code from the control socket while it waits for a yes

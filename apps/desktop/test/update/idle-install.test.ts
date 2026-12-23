@@ -225,16 +225,26 @@ describe("#4317: what the install needs", () => {
   it("#4317: a quit for an update with no window open brings no window back, once", () => {
     const marker = join(dir.path, "closed-for-update");
     // A window was open: none kept, and the new version opens its window.
-    expect(opensWindow(true, cameBackClosed(marker, NOW))).toBe(true);
-    closedForUpdate(marker, NOW);
-    expect(opensWindow(true, cameBackClosed(marker, NOW + 30_000))).toBe(false);
+    expect(cameBackClosed(marker, NOW)).toBeNull();
+    closedForUpdate(marker, false, NOW);
+    expect(cameBackClosed(marker, NOW + 30_000)).toBe("menu bar");
     // Read once: the person's own launch after it opens the window.
-    expect(opensWindow(true, cameBackClosed(marker, NOW + 60_000))).toBe(true);
+    expect(cameBackClosed(marker, NOW + 60_000)).toBeNull();
     // A launch long after the quit is the person's own.
-    closedForUpdate(marker, NOW);
-    expect(cameBackClosed(marker, NOW + 10 * 60_000)).toBe(false);
+    closedForUpdate(marker, false, NOW);
+    expect(cameBackClosed(marker, NOW + 10 * 60_000)).toBeNull();
     writeFileSync(marker, "not a time");
-    expect(cameBackClosed(marker, NOW)).toBe(false);
+    expect(cameBackClosed(marker, NOW)).toBeNull();
+    expect([opensWindow(true, true), opensWindow(true, false)]).toEqual([false, true]);
+  });
+
+  it("#4755: an app in the Dock with no window comes back there from an update", () => {
+    const marker = join(dir.path, "closed-for-update");
+    closedForUpdate(marker, true, NOW);
+    expect(cameBackClosed(marker, NOW + 30_000)).toBe("dock");
+    // As a version from before kept it, which had no Dock icon with no window.
+    writeFileSync(marker, String(NOW));
+    expect(cameBackClosed(marker, NOW + 30_000)).toBe("menu bar");
   });
 });
 

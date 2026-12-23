@@ -200,6 +200,19 @@ describe("#4249: what an account needs, in the state", () => {
     expect("revokePending" in seen(account())).toBe(false);
   });
 
+  it("#4249: an account that isn't connected offers nothing, and says what its kept sign-in had", () => {
+    const scopes: ShellConnection["scopes"] = ["gmail.readonly", "calendar.events.readonly"];
+    expect(seen(account({ state: "needs-reconnect", scopes }))).toMatchObject({
+      offered: [],
+      held: ["read", "calendar-read"],
+    });
+    // Connected, what it holds is what it offers; ended for good, it had nothing kept.
+    const connected = seen(account({ scopes }));
+    expect(connected.offered).toEqual(["read", "calendar-read"]);
+    expect("held" in connected).toBe(false);
+    expect("held" in seen(account({ state: "disconnected", scopes: [] }))).toBe(false);
+  });
+
   it("#4249: each ability its sign-in doesn't hold says whether it was removed or not granted", () => {
     const row = account({
       scopes: ["gmail.readonly"],

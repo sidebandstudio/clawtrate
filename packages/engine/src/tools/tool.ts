@@ -291,7 +291,8 @@ export function askedBefore(
     if (handoff.tool === "start_task" && (handoff.replyBack || handoff.taskOnly)) continue;
     const ran = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
     if (ran === undefined) continue;
-    // Its own run stopped on a usage limit too. Nothing runs it again, so this turn asks again.
+    // Its own run stopped on a usage limit too. Outside a bot team's chat nothing runs it again, so
+    // this turn asks again.
     if (ran.status === "failed" && ran.failureKind === "usage-limit") continue;
     const asked = state.message(ran.messageId);
     const same =

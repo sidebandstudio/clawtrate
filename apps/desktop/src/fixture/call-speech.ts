@@ -5,11 +5,13 @@
 //   &callspeech=refused         the system refuses the microphone on the first press
 //   &callspeech=speech-refused  the system refuses speech recognition
 //   &callspeech=failed          the microphone stops on its own 3 s after the call is on
+//   &callspeech=language        the language the person chose is gone from the device
 //   &callspeech=voice-failed    the voice can't read a reply
 //   &callspeech=later           the device answers late: Call comes once a check calls
 //                               `clawtrateCallSpeech.offer()`
 // The bot answers each thing said on the call as the engine would: its turn runs for WORK_MS, then
 // its reply is the task's message, tagged with the call.
+// The device's voices are VOICES; `&voices=unread`: they can't be read.
 //   &callbot=silent             its turn runs and ends with no reply
 //   &callbot=two                it answers with two replies, a moment apart
 //   &callbot=refuse             the engine refuses to start the call
@@ -22,7 +24,9 @@ import {
   type ClawtrateState,
   type ScriptedCallSpeech,
   type ScriptedVoice,
+  type VoiceSource,
 } from "@clawtrate/core";
+import { LANGUAGE_GONE } from "./speech.ts";
 
 /** How long the bot's turn runs after the person says something, before its reply is kept. */
 export const WORK_MS = 1_800;
@@ -39,6 +43,9 @@ export const REPLIES: Record<string, string> = {
 };
 const ANYTHING_ELSE = "Okay.";
 
+/** The scripted device's voices. */
+export const VOICES = ["Ava", "Samantha", "Tom", "Zoe"];
+
 export function fixtureCallSpeech(
   params: URLSearchParams,
   bridge: ClawtrateBridge & { setState(edit: (state: ClawtrateState) => ClawtrateState): void },
@@ -52,11 +59,21 @@ export function fixtureCallSpeech(
         ? { refuse: "speech" }
         : scene === "failed"
           ? { failAfter: { ms: 3_000, message: "The microphone was disconnected." } }
-          : {},
+          : scene === "language"
+            ? { failAfter: { ms: 0, ...LANGUAGE_GONE } }
+            : {},
   );
   const voice = scriptedVoice(
     scene === "voice-failed" ? { fail: "The voice stopped working." } : {},
   );
+  // The voices Settings offers, and a sample of one: read by the same scripted voice.
+  Object.assign(voice, {
+    voices: () =>
+      params.get("voices") === "unread"
+        ? Promise.reject(new Error("The voices couldn’t be read."))
+        : Promise.resolve(VOICES),
+    sample: voice.speak,
+  } satisfies Partial<VoiceSource>);
   if (scene === "later") {
     let on = false;
     const changed = new Set<() => void>();
@@ -75,7 +92,9 @@ export function fixtureCallSpeech(
     });
   }
   const bot = params.get("callbot");
-  bridge.speech = bridge.callSpeech = speech;
+  bridge.callSpeech = speech;
+  // Dictate keeps a source of its own where the address gives it one.
+  bridge.speech ??= speech;
   bridge.voice = voice;
   let made = 0;
   const invoke = bridge.invoke.bind(bridge);

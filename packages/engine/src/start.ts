@@ -53,6 +53,7 @@ import {
   retireGatewayGuides,
   type ImportFrom,
 } from "./import/work.ts";
+import { engineKey } from "./lan/key.ts";
 import { createLan, LAN_NOT_AVAILABLE, type Lan, type LanSetUp } from "./lan/lan.ts";
 import { EngineRecord } from "./record.ts";
 import type { Payload } from "./wire/frames.ts";
@@ -157,6 +158,8 @@ export interface StartEngineOptions {
   computer?: Computer;
   /** The app or packaged engine’s private channel to this Mac. */
   computerHost?: ComputerHost;
+  /** Whether calls can be started here: `CALLS`, and only a test says otherwise. */
+  calls?: boolean;
   /**
    * The person's Trash, where a bot deleted for good goes. Without it, or where it has no Trash,
    * the bot's folder is deleted.
@@ -805,10 +808,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         released: settlePort,
       });
     }
+    const key = engineKey(folder, record);
+    const found = key.now();
+    if ("refused" in found) log?.(found.refused);
     if (options.lan !== undefined) {
       lan = createLan({
         setUp: options.lan,
-        home: folder,
+        key,
         record,
         engineId: record.engineId,
         clock,
@@ -822,12 +828,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     server = await startEngineServer({
       record,
       ownerSecret,
+      key,
       ...(options.host === undefined ? {} : { host: options.host }),
       ...(port === undefined ? {} : { port }),
       ...(options.allowedHosts === undefined ? {} : { allowedHosts: options.allowedHosts }),
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
       ...(options.computer === undefined ? {} : { computer: options.computer }),
       ...(screen && { virtualScreen: true as const }),
+      ...(options.calls === undefined ? {} : { calls: options.calls }),
       lowOnSpace: () => lowOnSpace(folder),
       google: accounts.offered,
       ...(options.control?.platform === "darwin" &&
@@ -880,6 +888,15 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...(ownWork && heldUntilWorking(ownWork.callers)),
         ...(tunnel?.callers ?? TUNNEL_UNAVAILABLE_CALLERS),
         ...(lan?.callers ?? LAN_UNAVAILABLE_CALLERS),
+        // The local network left on listens again with the new key, as at a start: why it can't is in
+        // the shell, and a taken port is tried again.
+        async "key.renew"() {
+          const made = key.renew();
+          if ("refused" in made) return made;
+          if ("byHand" in made) return { value: made };
+          await lan?.start();
+          return { value: { key: made.pin } };
+        },
         ...(IN_APP_UPDATE &&
           updateCallers({
             record,

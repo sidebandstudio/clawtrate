@@ -182,7 +182,6 @@ export const CALL_SCREEN_WORDS = {
   call: "Call",
   callTitle: (bot: string) => `Call ${bot}`,
   onCall: "On call",
-  olderEngine: (machine: string) => `Update the engine on ${machine} to call.`,
   otherWindow: "This task is on a call in another window.",
   calling: "Calling…",
   listening: "Listening",
@@ -284,25 +283,18 @@ export type CallOffer =
 /**
  * Whether Call is offered, and why it can't be pressed when it can't. Only on the engine, to a
  * connection that may operate the task: the engine takes every call command on the `operate`
- * scope (`canOperate`). On an engine from before calls it shows disabled with the update it needs;
- * offline, disabled with no words; while the task is on a call this window didn't make (another
+ * scope (`canOperate`). On an engine that takes no calls there is none; offline, disabled with no
+ * words; while the task is on a call this window didn't make (another
  * window's), disabled with that.
  */
 export function callOffer(
-  connection: Pick<ConnectionState, "engine" | "calls" | "canOperate" | "status"> & {
-    computer?: string | null;
-  },
+  connection: Pick<ConnectionState, "engine" | "calls" | "canOperate" | "status">,
   { interactive, elsewhere }: { interactive: boolean; elsewhere: boolean },
 ): CallOffer {
-  if (connection.engine !== true || !interactive) return { shown: false };
+  if (connection.engine !== true || connection.calls !== true || !interactive)
+    return { shown: false };
   if (connection.status !== "connected") return { shown: true, disabled: true, reason: null };
   if (!connection.canOperate) return { shown: false };
-  if (connection.calls !== true)
-    return {
-      shown: true,
-      disabled: true,
-      reason: CALL_SCREEN_WORDS.olderEngine(connection.computer || "this computer"),
-    };
   if (elsewhere) return { shown: true, disabled: true, reason: CALL_SCREEN_WORDS.otherWindow };
   return { shown: true, disabled: false };
 }

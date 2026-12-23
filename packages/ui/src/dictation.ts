@@ -20,8 +20,11 @@ export const FINAL_WAIT_MS = 1_000;
 /** The line under the composer after a dictation that couldn't go on. */
 export type DictationLine =
   | { kind: "refused"; what: SpeechAccess }
-  /** `started` once the microphone was on: before it, the dictation couldn't start. */
-  | { kind: "failed"; message: string; started: boolean };
+  /**
+   * `started` once the microphone was on: before it, the dictation couldn't start. `language`: the
+   * one the person chose is gone from the device, so the line leads to the choice.
+   */
+  | { kind: "failed"; message: string; started: boolean; language?: true | undefined };
 
 export type DictationView =
   | { phase: "off"; line: DictationLine | null }
@@ -150,7 +153,12 @@ export function createDictation(
             end("cancel");
             settle(view.words, {
               phase: "off",
-              line: { kind: "failed", message: event.message, started: view.phase !== "starting" },
+              line: {
+                kind: "failed",
+                message: event.message,
+                started: view.phase !== "starting",
+                language: event.language,
+              },
             });
             return;
         }
@@ -238,14 +246,16 @@ export const DICTATION_WORDS = {
     speech: "Clawtrate can’t use speech recognition.",
   },
   openSettings: "Turn it on in System Settings",
+  changeLanguage: "Change language",
   failed: (message: string, started: boolean) =>
     `${started ? "Dictation stopped." : "Dictation couldn’t start."} ${message}`,
   /** The switch in Settings, on a host where Dictate is a choice. */
   choice: {
-    name: "Dictate",
-    line: "In testing: say a message instead of typing it, on this Mac.",
+    name: "Show microphone",
+    line: "Dictated text appears as a draft for review.",
+    testing: "In testing",
     note: "Adds Dictate beside Send. Speech becomes text on this Mac, never on a server, and the words stay in your message until you send it. The first time you press Dictate, macOS asks to use the microphone and speech recognition. Its question may say that speech is sent to Apple. Clawtrate only uses recognition that runs on this Mac.",
-    on: "Dictate on",
-    off: "Dictate off",
+    on: "Microphone shown",
+    off: "Microphone hidden",
   },
 } as const;

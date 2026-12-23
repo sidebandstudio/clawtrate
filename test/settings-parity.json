@@ -87,6 +87,7 @@
     "listBotSkills",
     "listMemory",
     "listMemoryItems",
+    "listSharedSkills",
     "listWorkspace",
     "otherComputerRead",
     "readBotCopy",
@@ -100,6 +101,7 @@
     "readGoogleActivity",
     "readGoogleSendActivity",
     "readMemory",
+    "readSharedSkill",
     "readTurnContext",
     "readUsageHistory",
     "readUsageLimits",
@@ -112,15 +114,23 @@
     "backgroundEngineRemove",
     "backgroundEngineWithout",
     "confirmAccountHome",
+    "engineKeyRenew",
+    "googleRemovalAnswer",
+    "googleRemovalAsk",
+    "googleSignIn",
+    "googleSignInCancel",
     "machineUse",
     "otherComputerUse",
     "removeBotReference",
     "removeGoogleAccess",
     "retry",
     "retryBotHome",
+    "saveSharedSkill",
     "sendAgentSignInCode",
     "setGoogleAccess",
     "setGoogleSend",
+    "shareSkill",
+    "switchSharedSkill",
     "undoBotName",
     "useBotHome"
   ],
@@ -235,7 +245,11 @@
       "notifications.get",
       "notifications.onOpen",
       "notifications.showing",
-      "notifications.subscribe"
+      "notifications.subscribe",
+      "speechLanguage.read",
+      "spokenReplies.forCall",
+      "spokenReplies.get",
+      "spokenReplies.names"
     ],
     "person": [
       "appearance.adjustTheme",
@@ -255,7 +269,10 @@
       "appearance.undoKeep",
       "appearance.undoPick",
       "appearance.uninstallTheme",
-      "dictate.set"
+      "dictate.set",
+      "speechLanguage.choose",
+      "spokenReplies.chooseSpeed",
+      "spokenReplies.chooseVoice"
     ]
   }
 }

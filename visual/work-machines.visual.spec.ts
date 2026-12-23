@@ -58,12 +58,13 @@ const CODE = {
 
 /**
  * This Mac's engine with the computers above in its shell, each bot working on its own, and the
- * commands answered here; Settings opens on Computers.
+ * commands answered here; Settings opens on Computers. Without `owner`, the
+ * engine is another computer's, which the app joined with a code.
  */
-async function open(page: Page, theme: Theme) {
+async function open(page: Page, theme: Theme, code: object = CODE, owner = true) {
   await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&access=admin`, theme);
   await page.evaluate(
-    ({ machines, code, on }) => {
+    ({ machines, code, on, owner }) => {
       const host = window as unknown as Host;
       const fixture = host.clawtrateFixture;
       host.workCalls = [];
@@ -88,12 +89,19 @@ async function open(page: Page, theme: Theme) {
       };
       fixture.setState((state) => ({
         ...state,
-        connection: { ...state.connection, engine: true, computer: "This Mac" },
+        connection: {
+          ...state.connection,
+          engine: true,
+          computer: owner ? "This Mac" : "Mac mini",
+          scopes: owner
+            ? [...state.connection.scopes, "owner"]
+            : state.connection.scopes.filter((scope) => scope !== "owner"),
+        },
         workMachines: machines,
         bots: state.bots.map((bot) => (on[bot.id] ? { ...bot, worksOn: on[bot.id]! } : bot)),
       }));
     },
-    { machines: MACHINES, code: CODE, on: WORKS_ON },
+    { machines: MACHINES, code, on: WORKS_ON, owner },
   );
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
@@ -208,3 +216,34 @@ for (const theme of ["dark", "light"] as const) {
     });
   }
 }
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+  test.describe(`#4551: Add a computer while the engine's key is gone, at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+    const add = async (page: Page, owner: boolean) => {
+      const settings = await open(page, "dark", { kind: "no-key", why: "gone" }, owner);
+      await settings.getByRole("button", { name: /^Add computer/ }).click();
+      const card = settings.getByTestId("work-code");
+      await card.getByRole("button", { name: "Make a code" }).click();
+      return card;
+    };
+
+    test("#4551: on this Mac's own engine it says so, with Make a new key", async ({ page }) => {
+      const card = await add(page, true);
+      await expect(card.getByRole("alert")).toContainText("This computer lost the key");
+      await expect(card.getByRole("button", { name: "Make a new key" })).toBeVisible();
+      await picture(page, `work-machines-no-key-dark-${size.name}.png`);
+    });
+
+    test("#4551: on another computer's engine it names that computer, and how a key is made there", async ({
+      page,
+    }) => {
+      const card = await add(page, false);
+      await expect(card.getByRole("alert")).toContainText(
+        "Mac mini lost the key your devices check",
+      );
+      await expect(card.getByRole("alert")).toContainText("make a new key there");
+      await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
+      await picture(page, `work-machines-no-key-there-dark-${size.name}.png`);
+    });
+  });

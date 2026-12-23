@@ -156,8 +156,8 @@ export type ConnectionState = {
   /** A read-only virtual display, available to a paired manager. */
   virtualScreen?: boolean;
   /**
-   * The engine keeps calls (its welcome's `calls`): a call can be started, said in and ended. False
-   * on a gateway and on an engine from before calls, which is sent nothing of one.
+   * The engine takes calls (its welcome's `calls`): one can be started and said in. False on a
+   * gateway, on an engine from before calls and on one with calls off. No screen offers one there.
    */
   calls?: boolean;
   /**
@@ -208,6 +208,11 @@ export type ConnectionState = {
    * bot in the message.
    */
   handTo?: boolean;
+  /**
+   * The engine keeps skills bots share and lets this connection read them (its welcome's
+   * `library`). False on an engine from before, where Settings has no Skills page.
+   */
+  library?: boolean;
   /**
    * True while the connection holds `operate`, so questions can be answered. On a gateway it is
    * `operator.questions`.
@@ -2192,6 +2197,11 @@ export interface GoogleAccount {
   /** The abilities its sign-in holds Google's permission for. */
   offered: GoogleAbility[];
   /**
+   * What its kept sign-in has permission for while the account isn't connected, so signing in again
+   * can start from it: nothing here can be used. Absent on a connected account, or with none.
+   */
+  held?: GoogleAbility[];
+  /**
    * The engine says whether each grant on it still works. Only then does Settings show each bot's
    * switches, counts and Remove; an engine from before says nothing of it.
    */
@@ -2236,9 +2246,11 @@ export type GoogleSignInAsk =
  * How a Google sign-in ended, as the desktop host says it (`apps/desktop/src/host/google.ts`):
  * never an address, a Google identity or Google's words. `failed` also answers a press refused
  * before it started: another sign-in under way, a page or a computer other than the one asked on.
+ * With an account, `reviewed` is the engine's list that has it as the sign-in left it: a window whose
+ * `ConnectionsState.reviewed` is lower still draws the account from before.
  */
 export type GoogleSignIn =
-  | { kind: "connected" | "already-connected"; connectionId: string }
+  | { kind: "connected" | "already-connected"; connectionId: string; reviewed: number }
   | {
       kind:
         | "cancelled"

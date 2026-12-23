@@ -74,7 +74,7 @@ export function manualClock(): EngineClock & { advance(ms: number): void; step(m
  * `computer` the computer the engine says it runs on. `agents`, `env` and `setUp` replace the one
  * scripted `codex`, the agents' environment and the engine's installs and sign-ins. A bot deleted
  * for good goes to `trash`, a test's own; without it, its folder is deleted. `update` stands in for
- * the engine's own update program.
+ * the engine's own update program. Calls are on, whatever `CALLS` says.
  */
 export async function engine(
   turns: (readonly ScriptStep[])[],
@@ -106,6 +106,7 @@ export async function engine(
     ownerSecret: SECRET,
     agents: options.agents ?? new Map([["codex", agent]]),
     env: options.env ?? {},
+    calls: true,
     ...(options.setUp === undefined ? {} : { setUp: options.setUp }),
     ...(options.importFrom === undefined ? {} : { importFrom: options.importFrom }),
     clock,
@@ -221,6 +222,8 @@ export async function peer(
     reconnect?: boolean;
     fileLimits?: SendLimits;
     showsFiles?: boolean;
+    /** Whether the client asks for the mark on a bot's progress notes; it does by default. */
+    readsProgress?: boolean;
     liveness?: boolean;
     /** The host's starts for this viewer's window (`createStartRecovery`). */
     recovery?: StartRecovery;
@@ -243,6 +246,7 @@ export async function peer(
     ...(options.reconnect === undefined ? {} : { reconnect: options.reconnect }),
     ...(options.fileLimits === undefined ? {} : { fileLimits: options.fileLimits }),
     ...(options.showsFiles === undefined ? {} : { showsFiles: options.showsFiles }),
+    readsProgress: options.readsProgress ?? true,
     ...(options.liveness === undefined ? {} : { liveness: options.liveness }),
     open(url) {
       const socket = new WebSocket(url === address ? destination : url);

@@ -14,11 +14,12 @@ export const SECRET = "owner-secret-4f1c-0b7e-49d2-a3c8-5e6f";
 
 export type Frame = Record<string, unknown>;
 
+/** Calls are on here, whatever `CALLS` says, so their tests run while no build has them. */
 export async function serve(
   record: EngineRecord,
   options: Partial<Omit<EngineServerOptions, "record">> = {},
 ) {
-  const server = await startEngineServer({ record, ownerSecret: SECRET, ...options });
+  const server = await startEngineServer({ record, ownerSecret: SECRET, calls: true, ...options });
   onTestFinished(() => server.close());
   return server;
 }
@@ -33,6 +34,11 @@ export async function connect(
     ...(origin === undefined ? {} : { origin }),
     ...(host === undefined ? {} : { headers: { host } }),
   });
+  return peerOf(socket);
+}
+
+/** What a client does with its socket, once it is open. */
+export async function peerOf(socket: WebSocket) {
   onTestFinished(() => socket.terminate());
   const texts: string[] = [];
   const queue: Frame[] = [];
@@ -63,7 +69,7 @@ export async function connect(
   };
 }
 
-export type Peer = Awaited<ReturnType<typeof connect>>;
+export type Peer = Awaited<ReturnType<typeof peerOf>>;
 
 /** A client that said hello with the owner's secret. */
 /**

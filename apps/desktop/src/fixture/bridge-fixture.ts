@@ -147,7 +147,7 @@ import { connectionsCommand } from "./connections.ts";
 import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands, memoryItemCommands, turnContext } from "./memory.ts";
-import { SKILL_COMMANDS, skillCommands } from "./skills.ts";
+import { LIBRARY_COMMANDS, SKILL_COMMANDS, skillCommands, type SkillsParam } from "./skills.ts";
 import { REFERENCE_COMMANDS, referenceCommands } from "./references.ts";
 import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
 import {
@@ -698,6 +698,8 @@ export function createFixtureBridge(
     accounts?: AccountParams;
     routines?: RoutineParams;
     usage?: UsageParams;
+    /** An engine that keeps the skills bots share (`skills.ts`). */
+    skills?: SkillsParam | null;
     /** OpenClaw's settings waiting in Settings › OpenClaw's foot (`gateway-settings.ts`). */
     settings?: SettingsParam;
     machines?: MachineParams;
@@ -759,6 +761,8 @@ export function createFixtureBridge(
      * `main` is out of view beside Juniper, the Main Bot; `gatewaybot=on` shows it.
      */
     showGatewayBot?: boolean;
+    /** `paired=none`: no paired devices, as before any phone joined. `paired=mac`: another Mac alone. */
+    paired?: string | null;
     /** A task's own model and effort (`?taskmodel=`, `task-model.ts`). */
     taskModel?: string | null;
     /**
@@ -1024,6 +1028,7 @@ export function createFixtureBridge(
   // And the usage the gateway reports, with this person's budgets.
   const usageParams = options.usage ?? NO_USAGE_PARAMS;
   if (state.bots.length > 0) state = { ...state, usage: fixtureUsage(now, usageParams) };
+  if (options.skills) state = { ...state, connection: { ...state.connection, library: true } };
   const gatewaySettings = fixtureGatewaySettings(
     options.settings ?? null,
     now,
@@ -1202,7 +1207,11 @@ export function createFixtureBridge(
   const botCopyCommand = botCopyCommands(options.botCopy ?? NO_BOT_COPY_PARAMS);
   const memory = memoryCommands(now);
   const memoryItems = memoryItemCommands(now);
-  const skills = skillCommands(() => Date.now());
+  const skills = skillCommands(
+    () => Date.now(),
+    options.skills,
+    (botId) => state.bots.find((bot) => bot.id === botId)?.name,
+  );
   const outside = outsideList(now, routineParams);
   const routineCommand = routineCommands(now, routineParams, outside);
   const briefCommand = briefCommands(options.briefTurnOn ?? null, routineParams, outside);
@@ -1388,10 +1397,14 @@ export function createFixtureBridge(
       const writes = command.type !== "listBotSkills" && command.type !== "readBotSkill";
       if (writes && !state.connection.canManage)
         throw new Error("Changing skills requires admin access.");
-      const answer = await skills(command as Parameters<typeof skills>[0]);
+      const answer = await skills.run(command as Parameters<typeof skills.run>[0]);
       if (command.type === "addBotSkill" || command.type === "removeBotSkill")
         references.noteSkill(command);
       return answer;
+    }
+    if (LIBRARY_COMMANDS.includes(command.type)) {
+      sent.push(command);
+      return skills.library(command as Parameters<typeof skills.library>[0]);
     }
     if (REFERENCE_COMMANDS.includes(command.type)) {
       sent.push(command);
@@ -2195,22 +2208,26 @@ export function createFixtureBridge(
         const removal: PhoneCodeRemoval = { kind: "removed" };
         return removal as unknown as BridgeResultFor<C>;
       }
-      // Paired devices: one phone, connected. A scene with its own list answers these itself.
+      // Paired devices: one phone, connected, unless `paired=` says otherwise. A scene with its own
+      // list answers these itself.
       case "pairedDevices": {
         sent.push({ ...command });
         const now = Date.now();
         const read: PairedDevicesRead = {
           kind: "listed",
           stamp: { gatewayId: "fixture-engine", target: 0, hello: 1, list: 1 },
-          devices: [
-            {
-              id: "device-iphone",
-              name: "iPhone",
-              createdAt: now - 3 * 86_400_000,
-              lastSeenAt: now,
-              connected: true,
-            },
-          ],
+          devices:
+            options.paired === "none"
+              ? []
+              : [
+                  {
+                    id: "device-iphone",
+                    name: options.paired === "mac" ? "Studio-Mac" : "iPhone",
+                    createdAt: now - 3 * 86_400_000,
+                    lastSeenAt: now,
+                    connected: true,
+                  },
+                ],
           self: null,
         };
         return read as unknown as BridgeResultFor<C>;

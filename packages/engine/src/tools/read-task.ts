@@ -127,6 +127,8 @@ export const readTask = defineTool({
         return { role: message.role, to_bot: { id, name, task_id } };
       }
       if (message.fromBot === null) return { role: message.role };
+      // The engine's word that a bot's run didn't finish, none of that bot's.
+      if (message.unfinished !== undefined) return { role: "system" };
       // A bot's own check-in, never the person's words.
       if (message.checkInId !== null && message.fromBot === task.botId) {
         const id = message.checkInId;

@@ -83,7 +83,7 @@ it("#3348: the app's private stream opens only for activity and never resumes a 
   expect(open).toHaveBeenCalledTimes(3);
 });
 
-it.each(["copies", "outside"] as const)(
+it.each(["copies", "outside", "absent"] as const)(
   "#4270: the app never sends the engine's own answer %s, and the session stays open",
   async (status) => {
     const [socket, peer] = duplexPair();

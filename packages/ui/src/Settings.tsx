@@ -19,22 +19,22 @@ import {
 import { createPortal, flushSync } from "react-dom";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { versionLabel } from "./version-label.ts";
-import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
-import { DICTATION_WORDS } from "./dictation.ts";
-import { useSpeechOn } from "./Dictation.tsx";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
 import { useProvidersSection } from "./bots/ProvidersSection.tsx";
 import { defaultModelName } from "./bots/ModelsSection.tsx";
 import { useOpenClawPages } from "./bots/OpenClawSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
 import { useUsagePage } from "./settings/UsagePage.tsx";
-import { shownAccounts, useConnectionsSection } from "./connections/Connections.tsx";
+import { connectionsListed, useConnectionsSection } from "./connections/Connections.tsx";
 import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
 import { AllowedSection } from "./bots/AllowedSection.tsx";
 import { ComputerUsePage, computerUseGone, computerUseShown } from "./settings/ComputerUsePage.tsx";
-import { QuietHoursRow } from "./bots/NotificationsRow.tsx";
+import { NotificationsPage } from "./settings/NotificationsPage.tsx";
+import { VoicePage } from "./settings/VoicePage.tsx";
+import { useLanguages } from "./speech-languages.ts";
+import { useSpokenReplies } from "./call-offered.ts";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { ALLOWED_LABEL } from "./bots/rule-words.ts";
 import { useLastVerified, useMachineChange } from "./machine-change.ts";
@@ -47,12 +47,14 @@ import { CreditsPane } from "./CreditsPane.tsx";
 import { AdvancedPage } from "./settings/AdvancedPage.tsx";
 import { GeneralPage } from "./settings/GeneralPage.tsx";
 import { PageActionSlot, TitleRow } from "./settings/parts.tsx";
+import { skillsGone, skillsShown, useSkillsSection } from "./settings/SkillsPage.tsx";
 import { UpdatesPage } from "./settings/UpdatesPage.tsx";
 import {
   ArrowBackIcon,
   AudioLinesIcon,
   BellIcon,
   BlocksIcon,
+  BookIcon,
   ChevronIcon,
   CommandIcon,
   DevicesIcon,
@@ -138,6 +140,8 @@ function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
       return <NodesIcon />;
     case "usage":
       return <TrendIcon />;
+    case "skills":
+      return <BookIcon />;
     case "gateway":
       return engine ? <DevicesIcon /> : <ShieldIcon />;
     case "allowed":
@@ -241,59 +245,6 @@ function OpenRow({
 }
 
 /**
- * A row with a switch kept on this device, off by default, that changes what the conversation or
- * the lists show (conversation.md, 7.11). It applies at once; its explanation is behind its "i".
- */
-function SwitchRow({
-  id,
-  label,
-  line,
-  note,
-  on,
-  onToggle,
-}: {
-  id: string;
-  label: string;
-  /** One grey line under the name, on a card. */
-  line?: string;
-  note: string;
-  on: boolean;
-  onToggle: () => void;
-}) {
-  const name = (
-    <span>
-      <span id={`${id}-label`}>{label}</span>
-      <InfoTip id={`${id}-note`} about={label} />
-    </span>
-  );
-  return (
-    <>
-      <div className="b-row">
-        {line ? (
-          <span className="b-row-main">
-            {name}
-            <small>{line}</small>
-          </span>
-        ) : (
-          name
-        )}
-        <button
-          type="button"
-          className="b-switch"
-          role="switch"
-          aria-checked={on}
-          aria-labelledby={`${id}-label`}
-          aria-describedby={`${id}-note`}
-          data-testid={id}
-          onClick={onToggle}
-        />
-      </div>
-      <InfoCard id={`${id}-note`}>{note}</InfoCard>
-    </>
-  );
-}
-
-/**
  * Settings opened at a row: its control, in view. A control that can't take focus (switched off)
  * leaves focus on the page's title, the row still in view.
  */
@@ -301,30 +252,6 @@ export function focusAtRow(row: HTMLElement, title: HTMLElement | null): void {
   row.scrollIntoView?.({ block: "center" });
   row.focus();
   if (document.activeElement !== row) title?.focus({ preventScroll: true });
-}
-
-/** Dictate, on a host where it is the person's choice: off until they turn it on. */
-function DictateSwitch({ announce }: { announce: (text: string) => void }) {
-  const speech = useBridge().speech;
-  const on = useSpeechOn(speech);
-  const choice = speech?.choice;
-  const words = DICTATION_WORDS.choice;
-  // Said once the host has answered: what the switch then shows, not what was asked for.
-  useEffect(
-    () => choice?.subscribe(() => announce(choice.on() ? words.on : words.off)),
-    [choice, announce, words],
-  );
-  if (!choice) return null;
-  return (
-    <SwitchRow
-      id="dictate-switch"
-      label={words.name}
-      line={words.line}
-      note={words.note}
-      on={on}
-      onToggle={() => choice.set(!on)}
-    />
-  );
 }
 
 export function Settings({
@@ -367,6 +294,7 @@ export function Settings({
   // Settings is two parts, the list and the section: in the shell they stand in different places.
   const navRef = useRef<HTMLElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
+  const openedAtRef = useRef(initialRow);
   const parts = () => [navRef.current, sectionRef.current];
   /** The first element in Settings that matches: the section's first, then the list's. */
   const find = (selector: string) =>
@@ -375,16 +303,23 @@ export function Settings({
     null;
   const holdsFocus = () => parts().some((part) => part?.contains(document.activeElement));
   const engine = connection.engine === true;
-  // Connections: the engine's owner alone has accounts, and the section once there is one.
-  const googleAccounts = useClawtrateState().connections?.accounts;
-  const accessShown = engine && shownAccounts(googleAccounts) !== null;
+  // Connections: the engine's owner alone, with an account there or a way to connect one.
+  const accessShown = connectionsListed(
+    engine,
+    connection.google,
+    useClawtrateState().connections?.accounts,
+  );
   // A page is listed only where it has something in it: notifications and Dictate are the host's.
   const bridge = useBridge();
+  const replies = useSpokenReplies(connection);
+  // Asked for as Settings opens: Voice then has its Language row from the start.
+  useLanguages(bridge.speech?.languages);
   const shown = {
     access: accessShown,
     computerUse: computerUseShown(useClawtrateState()),
+    skills: skillsShown(connection),
     notifications: bridge.notifications !== undefined,
-    voice: bridge.speech?.choice !== undefined,
+    voice: bridge.speech?.choice !== undefined || replies,
   };
   const [section, setSectionState] = useState<Section>(
     () => initialSection ?? (engine ? "usage" : "accounts"),
@@ -392,6 +327,9 @@ export function Settings({
   // The bots now live where none can use a Mac: its page goes, and Settings shows its first one.
   const computerUseLeft = computerUseGone(useClawtrateState());
   if (section === "computer-use" && computerUseLeft) setSectionState(engine ? "usage" : "accounts");
+  // The bots now live on an engine that keeps no shared skills.
+  if (section === "skills" && skillsGone(connection))
+    setSectionState(engine ? "usage" : "accounts");
   const sectionName = (id: Section, name: string) => sectionNameOn(engine, id, name);
   const [page, setPageState] = useState<SettingsPage | null>(null);
   // On a phone the list comes first; a section replaces it.
@@ -678,6 +616,13 @@ export function Settings({
     announce,
     shown: sectionShown && section === "access",
   });
+  const skillsSection = useSkillsSection({
+    bots,
+    toNav,
+    announce,
+    shown: sectionShown && section === "skills",
+    onClose,
+  });
   const pageBack = (
     <button
       type="button"
@@ -755,30 +700,22 @@ export function Settings({
         return {
           title: "Notifications",
           back: toNav,
-          body: (
-            <div className="settings-cards settings-notifications">
-              <QuietHoursRow announce={announce} />
-            </div>
-          ),
+          body: <NotificationsPage bots={bots} connection={connection} announce={announce} />,
           foot: null,
         };
       case "voice":
         return {
           title: "Voice",
           back: toNav,
-          body: (
-            <div className="settings-cards settings-voice">
-              <div className="facts settings-card">
-                <DictateSwitch announce={announce} />
-              </div>
-            </div>
-          ),
+          body: <VoicePage announce={announce} openedAtRef={openedAtRef} />,
           foot: null,
         };
       case "appearance":
         return { title: "Appearance", back: toNav, body: <AppearanceSection />, foot: null };
       case "usage":
         return engine ? usagePage : usageSection;
+      case "skills":
+        return skillsSection;
       case "access":
         return connections;
       case "computer-use":

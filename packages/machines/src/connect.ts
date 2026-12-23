@@ -31,6 +31,8 @@ export const PHONE_CODE_TIMEOUT_MS = 3 * 60_000;
 export const ENGINE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** A pairing code's id: a UUID, as the engine makes one for each code. */
 export const CODE_ID_PATTERN = ENGINE_ID_PATTERN;
+/** The engine's key's pin, as the engine writes it (`PIN_PATTERN` in `packages/engine`). */
+export const KEY_PATTERN = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
 /** A pairing code: 20 of the engine's code letters (A to Z and 2 to 7). */
 export const CODE_PATTERN = /^[A-Z2-7]{20}$/;
 /** When a code ends: an ISO 8601 time as `Date` writes it. */
@@ -150,7 +152,8 @@ const HTTPS_PORT = 443;
  * kept from an earlier `pair --host`). The engine's refusals, as `pair --json` prints them
  * (`{ refused }`, exit 1), read here: `tunnel` (Tailscale is not there, not signed in, too slow or
  * refused the entry) and `no-address` (no host) are `no-phone`, as is a code for no host
- * (`host: null`); `no-engine` is `not-running`. Every other word (`busy`, `root`, `platform`,
+ * (`host: null`); `no-engine` is `not-running`; `key-gone` and `key-unreadable` are `no-key`, with
+ * `why`. Every other word (`busy`, `root`, `platform`,
  * `settings`, `failed` and the rest) is `phone-code-failed` at `pair`. The host the engine
  * gives is `<name>` or `<name>:<port>`, as its tunnel writes it: 443 when no port is given.
  * The code is returned in `made` alone; the caller shows it and keeps it nowhere. `made` carries
@@ -178,6 +181,8 @@ export async function phoneCode(
   if (answer.code !== 0) {
     if (said?.refused === "no-engine") return { state: "not-running" };
     if (said?.refused === "tunnel" || said?.refused === "no-address") return { state: "no-phone" };
+    if (said?.refused === "key-gone") return { state: "no-key", why: "gone" };
+    if (said?.refused === "key-unreadable") return { state: "no-key", why: "unreadable" };
     return { state: "phone-code-failed", at: "pair" };
   }
   if (said?.host === null) return { state: "no-phone" };
@@ -191,7 +196,18 @@ export async function phoneCode(
   if (said?.codeId !== undefined && !CODE_ID_PATTERN.test(codeId)) {
     return { state: "phone-code-failed", at: "pair" };
   }
-  return { state: "made", code, expiresAt, phone, ...(codeId !== "" && { codeId }) };
+  const key = typeof said?.key === "string" ? said.key : "";
+  if (said?.key !== undefined && !KEY_PATTERN.test(key)) {
+    return { state: "phone-code-failed", at: "pair" };
+  }
+  return {
+    state: "made",
+    code,
+    expiresAt,
+    phone,
+    ...(codeId !== "" && { codeId }),
+    ...(key !== "" && { key }),
+  };
 }
 
 /** `<name>` or `<name>:<port>`, as the engine's tunnel writes its host, checked by `phoneAddressOf`. */

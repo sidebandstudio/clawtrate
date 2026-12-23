@@ -26,7 +26,7 @@ export const APP = "900000000000000001";
 export const TEAM = "T0TEAM";
 export const ANA = "U0ANA";
 
-export async function createWorld() {
+export async function createWorld(more: { listenerKey?: string } = {}) {
   const folder = mkdtempSync(join(tmpdir(), "chat-service-"));
   const discord = createDiscordStandIn();
   const slack = createSlackStandIn(discord.fetch);
@@ -34,10 +34,10 @@ export async function createWorld() {
   let shift = 0;
   const now = () => Date.now() + shift;
   let host: NodeHost;
-  const start = async () => {
+  const start = async (seal = 7) => {
     host = await startNodeHost({
       database: join(folder, "kept.sqlite"),
-      sealKey: Buffer.alloc(32, 7).toString("base64url"),
+      sealKey: Buffer.alloc(32, seal).toString("base64url"),
       settings: {
         origin: ORIGIN,
         slack: {
@@ -49,6 +49,7 @@ export async function createWorld() {
           applicationId: APP,
           publicKey: discord.publicKey,
           clientSecret: "stand-in-discord-secret",
+          ...more,
         },
       },
       fetch: slack.fetch,
@@ -71,9 +72,10 @@ export async function createWorld() {
     get host() {
       return host;
     },
-    restart: async () => {
+    /** With another `seal` nothing that was sealed before can be opened. */
+    restart: async (seal?: number) => {
       await host.close();
-      await start();
+      await start(seal);
     },
     get: (path: string, headers: Record<string, string> = {}) =>
       fetch(`http://127.0.0.1:${host.port}${path}`, { headers, redirect: "manual" }),
@@ -138,6 +140,44 @@ export async function createWorld() {
       const answer = await engine.call({ kind: "link", linkId, request, placeId, face });
       expect(answer).toMatchObject({ ok: true });
       return linkId;
+    },
+    /** A person at Discord and their bot, in their own messages or, with `channel`, in a server. */
+    async linkDiscord(engine: StandInEngine, person: string, channel?: string) {
+      const started = await engine.call({ kind: "start", service: "discord" });
+      const { request, url } = (started as { value: ChatStarted }).value;
+      const { there, cookie } = await world.open(url);
+      discord.people.set("code-1", { id: person, global_name: "Bea" });
+      const state = there!.searchParams.get("state")!;
+      const back = await world.get(
+        `/discord/return?${new URLSearchParams({ code: "code-1", state })}`,
+        { cookie },
+      );
+      const code = /code=([A-Za-z0-9_-]+)"/.exec(await back.text())![1]!;
+      expect(await engine.call({ kind: "finish", request, code })).toMatchObject({ ok: true });
+      if (channel !== undefined) {
+        const data = { type: 1, name: "clawtrate", options: [{ type: 1, name: "link" }] };
+        await world.discordCommand(person, data, { channel_id: channel, guild_id: "5000000001" });
+        await engine.seen("place");
+      }
+      const link = { kind: "link", linkId: "link-1", request, face: FACE };
+      expect(await engine.call({ ...link, placeId: channel ?? person })).toMatchObject({
+        ok: true,
+      });
+    },
+    /** What Discord sends for a command or a press, and what it is answered. */
+    async discordCommand(person: string, data: object, more: object = {}) {
+      const given = {
+        id: `7${String((events += 1)).padStart(17, "0")}`,
+        application_id: APP,
+        type: 2,
+        token: `token-${events}`,
+        channel_id: "600000000000000001",
+        user: { id: person, username: "canary-name" },
+        data,
+        ...more,
+      };
+      const answer = await world.post(discord.request("/discord/interactions", given, now()));
+      return (await answer.json()) as { type: number; data?: { content?: string } };
     },
     event: (event: object, more: object = {}) =>
       slackRequest(

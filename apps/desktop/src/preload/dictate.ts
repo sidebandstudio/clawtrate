@@ -1,4 +1,4 @@
-import type { SpeechEvent, SpeechSource } from "@clawtrate/core";
+import type { SpeechEvent, SpeechLanguages, SpeechSource } from "@clawtrate/core";
 import type { IpcRenderer } from "electron";
 import type { Report } from "../main/dictate.ts";
 
@@ -56,6 +56,18 @@ export function desktopSpeech(
   let sequence = 0;
   let active: { id: number; report: (event: SpeechEvent) => void; finishing: boolean } | undefined;
   let hidden: (() => void) | undefined;
+  /** The questions about languages not yet answered. */
+  const asked = new Map<number, (read: SpeechLanguages) => void>();
+  ipc.on("clawtrate:dictate-languages", (_event, id: number, read: SpeechLanguages) => {
+    asked.get(id)?.(read);
+    asked.delete(id);
+  });
+  const languages = (command: "languages" | "language", value?: string | null) =>
+    new Promise<SpeechLanguages>((resolve) => {
+      const id = ++sequence;
+      asked.set(id, resolve);
+      ipc.send("clawtrate:dictate", command, id, value);
+    });
   ipc.on("clawtrate:dictation", (_event, id: number, update: Report) => {
     const mine = active;
     if (!mine || mine.id !== id) return;
@@ -118,6 +130,10 @@ export function desktopSpeech(
           changed.delete(listener);
         };
       },
+    },
+    languages: {
+      read: () => languages("languages"),
+      choose: (language) => languages("language", language),
     },
   };
 }

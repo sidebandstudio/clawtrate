@@ -33,6 +33,10 @@ const SENTENCES: Record<keyof ReturnType<typeof computerWords>, [string, string]
     "There is more than one copy of Clawtrate on studio. The other one may be in Downloads, or on a disk image that is still open. Keep only the one in Applications, then ask again.",
     "There is more than one copy of Clawtrate on the bot's computer. The other one may be in Downloads, or on a disk image that is still open. Keep only the one in Applications, then ask again.",
   ],
+  absent: [
+    "Clawtrate isn't installed on studio. Put it in the Applications folder there and open it once, then ask again.",
+    "Clawtrate isn't installed on the bot's computer. Put it in the Applications folder there and open it once, then ask again.",
+  ],
   outside: [
     "Clawtrate has to be in the Applications folder before a bot can use studio. Move it there, open it, then ask again.",
     "Clawtrate has to be in the Applications folder before a bot can use the bot's computer. Move it there, open it, then ask again.",
@@ -67,6 +71,11 @@ it.each([
   expect(computerWords(host)).toEqual(
     Object.fromEntries(Object.entries(SENTENCES).map(([kind, said]) => [kind, said[which]])),
   );
+});
+
+it("#4747: the bot is told to pass on that Clawtrate isn't installed, and never to install it", () => {
+  expect(COMPUTER_RULES).toContain("If computer says that Clawtrate isn't installed,");
+  expect(COMPUTER_RULES).toContain("Never install, delete, move or open a copy yourself.");
 });
 
 it("#4488: the bot is told of the background engine in the words the tool says", () => {

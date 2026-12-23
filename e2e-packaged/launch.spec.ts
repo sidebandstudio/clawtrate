@@ -26,6 +26,7 @@ import { applicationMenu, type MenuShortcut } from "../apps/desktop/src/main/app
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
+import { CALLS } from "../packages/engine/src/calls/on.ts";
 import { checkCall, checkNoCall } from "./call.ts";
 import { checkDictate, checkKeptDictate } from "./dictate.ts";
 import { debuggingPort } from "./desktop-driver.ts";
@@ -905,11 +906,11 @@ test("#3636: Dictate left On is offered again after a relaunch, with no visit to
   );
 });
 
-test("#3665: a packaged Mac window with the speech helper shows Call with no switch once its check passes, and only a press starts it", async () => {
+test("#3665: a packaged Mac window shows no Call while calls are off; with them on and the speech helper, it does once its check passes, and only a press starts one", async () => {
   test.skip(process.platform !== "darwin", "Mac only");
   for (const [flags, check] of [
     [[], checkNoCall],
-    [["--clawtrate-test-call"], checkCall],
+    [["--clawtrate-test-call"], CALLS ? checkCall : checkNoCall],
   ] as const) {
     const dir = realpathSync.native(
       mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "call-")),

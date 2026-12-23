@@ -2,6 +2,7 @@
 // request on the raw bytes, hands it to the room it belongs to and answers. The engines' sockets
 // are the host's (`engineIdOf`), since each host opens one in its own way.
 import {
+  CHAT_FILE_MAX_BYTES,
   chatEngineId,
   chatFilePath,
   chatFileText,
@@ -12,12 +13,14 @@ import { discordSigned, engineSigned, fromBase64url, slackSigned } from "./crypt
 import { DiscordRoom } from "./discord-room.ts";
 import { fileName, postFile, putFile, readFile } from "./files.ts";
 import { outcome, type InstallationRoom } from "./installation-room.ts";
-import { minuteLimit, type Parts, type RoomHost } from "./room.ts";
+import { DAY, minuteLimit, type Parts, type RoomHost } from "./room.ts";
 import { SlackRoom } from "./slack-room.ts";
-import { record, stableId } from "./slack.ts";
+import { NOT_ALLOWED, record, stableId } from "./slack.ts";
 import { PAGES } from "./words.ts";
 
 export { EngineRoom, type RoomSocket, type SocketState } from "./engine-room.ts";
+export { DAY_REQUESTS, DayMeter, DayRoom, type DayPort } from "./day.ts";
+export { ListenerRoom } from "./listener/listener-room.ts";
 export type { InstallationRoom } from "./installation-room.ts";
 export type * from "./room.ts";
 
@@ -33,7 +36,9 @@ export const MAX_BODY_BYTES = 1024 * 1024;
 /** A signed request older than this is refused, as Slack asks. */
 export const SIGNED_MS = 5 * 60_000;
 const PAGES_A_MINUTE = 60;
+export const PAGES_A_DAY = 200;
 export const FILES_A_MINUTE = 60;
+export const FILES_A_DAY = 1_000;
 const COOKIE = "__Host-clawtrate-link";
 
 export type Handler = (request: Request, client: string) => Promise<Response>;
@@ -42,6 +47,22 @@ export type Handler = (request: Request, client: string) => Promise<Response>;
 export function engineIdOf(pathname: string): string | null {
   const id = /^\/engine\/([A-Za-z0-9_-]{43})$/.exec(pathname)?.[1];
   return id !== undefined && fromBase64url(id)?.length === 32 ? id : null;
+}
+
+/** Sockets one address may open: enough for an engine that keeps losing its connection. */
+export const SOCKETS_A_MINUTE = 10;
+export const SOCKETS_A_DAY = 500;
+/** Asked before a socket reaches a room, so an invented engine costs nothing but this. */
+export function createSocketLimit(now: () => number): (client: string) => boolean {
+  const minute = minuteLimit(SOCKETS_A_MINUTE, now);
+  const day = minuteLimit(SOCKETS_A_DAY, now, DAY);
+  return (client) => {
+    // The last half of an IPv6 address is its network's to choose, so all of them count as one.
+    const known = client.includes(":")
+      ? client.split("::")[0]!.split(":").slice(0, 4).join(":")
+      : client;
+    return minute(known) && day(known);
+  };
 }
 
 async function readBody(request: Request): Promise<Uint8Array<ArrayBuffer> | null> {
@@ -138,7 +159,9 @@ function cookieOf(request: Request): string | null {
 
 export function createHandler(parts: Parts): Handler {
   const pages = minuteLimit(PAGES_A_MINUTE, parts.now);
+  const pagesToday = minuteLimit(PAGES_A_DAY, parts.now, DAY);
   const files = minuteLimit(FILES_A_MINUTE, parts.now);
+  const filesToday = minuteLimit(FILES_A_DAY, parts.now, DAY);
   const { settings } = parts;
 
   const openLink = async (name: string, request: Request): Promise<Response> => {
@@ -162,15 +185,17 @@ export function createHandler(parts: Parts): Handler {
     if (!engineId || !engineIdOf(`/engine/${engineId}`) || !secret || !state || more !== undefined)
       return page(410, PAGES.over);
     const name = `${engineId}.${secret}`;
+    const admin = !code && url.searchParams.get("error") === NOT_ALLOWED;
     const taken = await parts.engine(engineId).returned(name, {
       state,
       cookie: cookieOf(request),
       code: code && code.length <= 2048 ? code : null,
+      admin,
     });
     if (taken === null) return page(410, PAGES.over);
     if (taken === "refused") return page(200, PAGES.refused);
     const link = `clawtrate://chat-link?${new URLSearchParams({ request: name, code: taken.code })}`;
-    return page(200, PAGES.back, link);
+    return page(200, admin ? PAGES.admin : PAGES.back, link);
   };
 
   /** The raw body when Slack signed it, lately. */
@@ -207,7 +232,8 @@ export function createHandler(parts: Parts): Handler {
     // The room has taken it when this returns. Without that Slack sends it again.
     if (workspace) {
       const room = parts.installation(`slack:${workspace}`);
-      await (kind === "events" ? room.slackEvent(sent) : room.slackAction(sent));
+      const full = await parts.day.full();
+      await (kind === "events" ? room.slackEvent(sent, full) : room.slackAction(sent, full));
     }
     return answer(200);
   };
@@ -252,7 +278,7 @@ export function createHandler(parts: Parts): Handler {
       user &&
       (await parts
         .installation(`discord:${user}`)
-        .discordInteraction(sent, { body: raw, signature, timestamp }));
+        .discordInteraction(sent, { body: raw, signature, timestamp }, await parts.day.full()));
     return said ? Response.json(said) : answer(400);
   };
 
@@ -276,7 +302,7 @@ export function createHandler(parts: Parts): Handler {
       !(await engineSigned(key, headers.get("x-clawtrate-signature") ?? "", signed))
     )
       return answer(401);
-    if (!files(engineId)) return answer(429);
+    if (!files(engineId) || !filesToday(engineId)) return answer(429);
     const engine = parts.engine(engineId);
     const id = await engine.fileOf(linkId, fileId);
     if (id === null) return answer(404);
@@ -297,6 +323,23 @@ export function createHandler(parts: Parts): Handler {
       return there ? Response.json({ id: target.id }) : answer(502);
     }
     const send = fileSend(given.send);
+    if (send && send.reply === undefined) {
+      const { threadId } = send;
+      if (size > CHAT_FILE_MAX_BYTES.discord || !(await room.heardFile(engineId, linkId, threadId)))
+        return answer(400);
+      let came = await engine.beginFileSend(linkId, send);
+      if (came === null) {
+        came = outcome(
+          await parts.listener.file(
+            { installationId: id, engineId, linkId, threadId, name, size },
+            request.body,
+          ),
+        );
+        await engine.endFileSend(send, came);
+        if (came.outcome !== "failed") await room.heardFileSent(engineId, linkId, threadId);
+      }
+      return Response.json(came);
+    }
     const target = send && (await room.discordFile(engineId, linkId, send, name, size));
     if (!send || !target) return answer(400);
     let came: ChatSendOutcome | null = await engine.beginFileSend(linkId, send);
@@ -330,7 +373,7 @@ export function createHandler(parts: Parts): Handler {
       const returning = pathname === "/slack/return" || pathname === "/discord/return";
       if (name === undefined && !returning) return answer(404);
       if (method !== "GET") return answer(405);
-      if (!pages(client)) return answer(429);
+      if (!pages(client) || !pagesToday(client)) return answer(429);
       return name !== undefined ? await openLink(name, request) : await back(url, request);
     } catch {
       parts.log("A request failed.");

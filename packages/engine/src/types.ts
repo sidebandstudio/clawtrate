@@ -2,6 +2,7 @@ import type { UsageCount } from "@clawtrate/agents";
 import type { DatabaseSync } from "node:sqlite";
 import type { MakeView } from "./bots/make.ts";
 import type { BotView } from "./bots/record.ts";
+import type { BotTeamChatView } from "./bots/team-chat.ts";
 import type { BotTeamView } from "./bots/teams.ts";
 import type { BriefView } from "./briefs/state.ts";
 import type { RunLimitView } from "./turns/run-limit.ts";
@@ -148,6 +149,7 @@ export interface StateView
     RunLimitView,
     MakeView,
     BotTeamView,
+    BotTeamChatView,
     CheckInView,
     CallView,
     ConnectionView,
@@ -165,8 +167,8 @@ export interface StateView
   mainTask(botId: string): Task | undefined;
   messages(taskId: string): Message[];
   /**
-   * Only the first turn's own words in answer to a message from sourceTaskId; for a person's
-   * message handed from it, those of the attempt that answered, with no file's caption.
+   * Only the first turn's own words, or a retry's of it, in answer to a message from sourceTaskId;
+   * for a person's message handed from it, with no file's caption.
    */
   messageBotReply(sourceTaskId: string, taskId: string): Message[];
   message(id: string): Message | undefined;

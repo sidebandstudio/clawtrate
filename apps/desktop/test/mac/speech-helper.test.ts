@@ -153,12 +153,80 @@ describe.runIf(process.platform === "darwin")(
       const voice = spawnSync(file, ["--voice"], { encoding: "utf8", timeout: 30_000 });
       expect(voice.status, voice.stderr).toBe(0);
       expect(JSON.parse(voice.stdout)).toEqual({ available: expect.any(Boolean) });
-      for (const args of [[], ["--listen", "--probe"], ["listen"], ["--help"]]) {
+      // The names to choose from: no two the same, or a reading would refuse both.
+      const voices = spawnSync(file, ["--voices"], { encoding: "utf8", timeout: 30_000 });
+      expect(voices.status, voices.stderr).toBe(0);
+      const { voices: names, ...more } = JSON.parse(voices.stdout) as { voices: string[] };
+      expect(more).toEqual({});
+      expect(names.every((name) => typeof name === "string" && name.trim() !== "")).toBe(true);
+      expect(new Set(names).size).toBe(names.length);
+      for (const args of [
+        [],
+        ["--listen", "--probe"],
+        ["--languages", "en-US"],
+        ["listen"],
+        ["--help"],
+      ]) {
         const run = spawnSync(file, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
         expect(run.status, args.join(" ")).toBe(2);
         expect(run.stdout).toBe("");
       }
     });
+
+    /** One line from a mode that opens no microphone. */
+    const ask = (file: string, ...args: string[]) => {
+      const run = spawnSync(file, args, { encoding: "utf8", timeout: 30_000 });
+      expect(run.status, run.stderr).toBe(0);
+      expect(run.stdout.split("\n")).toHaveLength(2);
+      return JSON.parse(run.stdout) as Record<string, unknown>;
+    };
+
+    it("#4658: lists the languages recognized on this Mac, and its check takes each of them", () => {
+      // A Mac with none on the device answers with an empty list.
+      const { own, languages: names, ...more } = ask(speechBinary, "--languages");
+      expect(more).toEqual({});
+      const languages = names as string[];
+      expect(new Set(languages).size).toBe(languages.length);
+      for (const each of languages) expect(each).toMatch(/^[a-z]{2,3}(-[a-z0-9]{2,8}){0,3}$/i);
+      if (own !== null) expect(languages).toContain(own);
+      for (const each of languages)
+        expect(ask(speechBinary, "--probe", each)).toMatchObject({ locale: each, onDevice: true });
+      expect(ask(speechBinary, "--probe", "xx-YY")).toMatchObject({ onDevice: false });
+    }, 120_000);
+
+    it("#4658: a language whose recognizer is another region's is neither listed nor taken when chosen, on a stand-in recognizer", () => {
+      // It has English (US) and German on the device, and answers for any other region with those.
+      // It says it supports English (UK) too, and has French only through a server.
+      const helper = join(tempDir("speech-languages-"), SPEECH_FILE);
+      const mac = join(import.meta.dirname, "../../packaging/mac");
+      execFileSync("/usr/bin/xcrun", [
+        "clang",
+        "-fobjc-arc",
+        "-DSFSpeechRecognizer=StandInRecognizer",
+        "-framework",
+        "Foundation",
+        "-framework",
+        "AVFoundation",
+        "-framework",
+        "Speech",
+        ...["speech.m", "speech-words.m", "speech-session.m", "speech-voice.m"].map((file) =>
+          join(mac, file),
+        ),
+        join(import.meta.dirname, "fixtures", "speech-recognizer-standin.m"),
+        "-o",
+        helper,
+      ]);
+      expect(ask(helper, "--languages").languages).toEqual(["de-DE", "en-US"]);
+      for (const mode of ["--probe", "--call-probe"])
+        for (const [language, onDevice] of [
+          ["de-DE", true],
+          ["en-US", true],
+          ["en-GB", false],
+          ["en-LB", false],
+          ["fr-FR", false],
+        ] as const)
+          expect(ask(helper, mode, language)).toMatchObject({ locale: language, onDevice });
+    }, 60_000);
   },
 );
 
@@ -617,6 +685,7 @@ describe.runIf(process.platform === "darwin")("a reply read on this Mac", () => 
       controller.signal,
     );
     expect(voice).not.toBeNull();
+    expect(await voice!.voices()).toEqual(["Amélie", "Tom"]);
     const updates: unknown[] = [];
     const ended = Promise.withResolvers<void>();
     const playback = voice!.speak(request.text, request, (event) => {
