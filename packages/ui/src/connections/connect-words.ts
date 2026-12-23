@@ -63,7 +63,7 @@ export const groupLine = (group: GoogleGroup, sends: boolean): string =>
   group === "calendar"
     ? "Read your events."
     : sends
-      ? "Read mail and save drafts. Google will mention sending; each email still waits for you to press Send."
+      ? "Read mail and save drafts. Send an email only after you approve it."
       : "Read mail and save drafts. Google will mention sending; no bot can send.";
 
 /** What Google can be connected for in this build, as Add an app's row says it. */

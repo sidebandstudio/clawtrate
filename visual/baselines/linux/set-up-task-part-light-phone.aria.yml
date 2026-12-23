@@ -21,7 +21,7 @@
     - heading "Review access" [level=2]
     - button "Close"
     - paragraph: Pip · desk@example.com
-    - alert: Read Gmail is on for Pip. The bot or account has changed.
+    - alert: Read Gmail is on for Pip, but Save drafts isn't. The bot or the account changed just now. Check it, then allow access again.
     - text: Save drafts Write drafts in Gmail without sending them.
     - paragraph: Sending permissions won't change.
     - button "Back"

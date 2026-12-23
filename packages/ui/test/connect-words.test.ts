@@ -41,9 +41,16 @@ describe("connecting a Google account", () => {
     expect(offeredLine(["calendar"])).toBe("Google Calendar");
   });
 
-  it("#4249: what Google is asked for says who presses Send only where sending can be on Ask", () => {
-    expect(groupLine("mail", true)).toMatch(/each email still waits for you to press Send\.$/);
-    expect(groupLine("mail", false)).toMatch(/no bot can send\.$/);
+  it("#4249: where sending can be on Ask, Gmail's line says an email goes only once it is approved", () => {
+    expect(groupLine("mail", true)).toBe(
+      "Read mail and save drafts. Send an email only after you approve it.",
+    );
+  });
+
+  it("#4249: where sending isn't offered, Gmail's line says no bot can send", () => {
+    expect(groupLine("mail", false)).toBe(
+      "Read mail and save drafts. Google will mention sending; no bot can send.",
+    );
     expect(groupLine("calendar", true)).toBe(groupLine("calendar", false));
   });
 

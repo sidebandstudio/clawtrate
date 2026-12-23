@@ -152,6 +152,27 @@ describe("Set up a task: what is said when it didn't all go through", () => {
     expect(said(undefined)).toBe("It ended.");
   });
 
+  it("#4249: refused partway because something changed, it says what is on, what isn't and what to do", () => {
+    const said = (allowed: GoogleAbility[], text = "The bot or account has changed.") =>
+      failedWords({ asked: ["read", "draft"], text }, account("desk", holding(allowed)), PIP);
+    expect(said(["read"])).toBe(
+      "Read Gmail is on for Pip, but Save drafts isn't. The bot or the account changed just now. Check it, then allow access again.",
+    );
+    // With nothing on, the refusal alone; and no answer is never called a change.
+    expect(said([])).toBe("The bot or account has changed.");
+    expect(said(["read"], ACCESS_WORDS.unknown)).toBe(
+      `Read Gmail is on for Pip. ${ACCESS_WORDS.unknown}`,
+    );
+  });
+
+  it("#4249: an account that needs to sign in again is said as that, whatever the answer was", () => {
+    const away = account("desk", { state: "needs-reconnect", offered: [] });
+    for (const text of ["The bot or account has changed.", TASK_WORDS.changed])
+      expect(failedWords({ asked: ["read", "draft"], text }, away, PIP)).toBe(
+        "Access isn't on for Pip. Sign in to desk@example.com again, then allow access.",
+      );
+  });
+
   it("#4249: a row that comes to the list is a new one, and a row that goes is not", () => {
     const short = (allowed: GoogleAbility[]) =>
       shortOf(missingFor(account("desk", holding(allowed)), PIP, "draft", OFFER));

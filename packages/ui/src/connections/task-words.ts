@@ -47,6 +47,10 @@ export const TASK_WORDS = {
   chooseAgain: "That bot or account can't be used now. Choose again.",
   on: (names: readonly string[], bot: string) =>
     `${listed(names)} ${names.length === 1 ? "is" : "are"} on for ${bot}.`,
+  partly: (on: readonly string[], off: readonly string[], bot: string) =>
+    `${listed(on)} ${on.length === 1 ? "is" : "are"} on for ${bot}, but ${listed(off)} ${off.length === 1 ? "isn't" : "aren't"}. The bot or the account changed just now. Check it, then allow access again.`,
+  signInFirst: (bot: string, address: string) =>
+    `Access isn't on for ${bot}. Sign in to ${address} again, then allow access.`,
 } as const;
 
 /**
@@ -131,17 +135,28 @@ export interface TaskFailed {
   text: string;
 }
 
-/** What is on of what it asked for, as recorded now, and then why it ended. */
+/** The engine's refusal of an Allow made on a bot or account that has changed since. */
+const MOVED_ON = "The bot or account has changed.";
+
+/**
+ * What is on of what it asked for, as recorded now, and then why it ended and what to do. An
+ * account that needs to sign in again took every bot's access with it.
+ */
 export function failedWords(
   { asked, text }: Pick<TaskFailed, "asked" | "text">,
   account: GoogleAccount | undefined,
   bot: Pick<Bot, "id" | "name"> | undefined,
 ): string {
-  const on =
-    account && bot ? allowedFor(account, bot.id).filter((each) => asked.includes(each)) : [];
-  if (!bot || on.length === 0) return text;
-  return `${TASK_WORDS.on(
-    on.map((ability) => ABILITY_WORDS[ability].name),
-    bot.name,
-  )} ${text}`;
+  if (!account || !bot) return text;
+  if (account.state === "needs-reconnect") return TASK_WORDS.signInFirst(bot.name, account.address);
+  const allowed = allowedFor(account, bot.id);
+  const names = (on: boolean) =>
+    asked
+      .filter((ability) => allowed.includes(ability) === on)
+      .map((ability) => ABILITY_WORDS[ability].name);
+  const [on, off] = [names(true), names(false)];
+  if (on.length === 0) return text;
+  return off.length > 0 && text.includes(MOVED_ON)
+    ? TASK_WORDS.partly(on, off, bot.name)
+    : `${TASK_WORDS.on(on, bot.name)} ${text}`;
 }

@@ -237,7 +237,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await review(page, "Prepare email drafts", "Pip");
         await press(page, "Allow access");
         await expect(card(page).getByRole("alert")).toHaveText(
-          "Read Gmail is on for Pip. The bot or account has changed.",
+          "Read Gmail is on for Pip, but Save drafts isn't. The bot or the account changed just now. Check it, then allow access again.",
         );
         await expect(card(page).getByTestId("task-read")).toHaveCount(0);
         await expect(card(page).getByTestId("task-draft")).toBeVisible();
@@ -349,7 +349,9 @@ test("#4249: the last account needing to sign in again partway through is said o
   await press(page, "Allow access");
   await expect(card(page)).toHaveCount(0);
   await expect(title(page)).toBeFocused();
-  await expect(page.getByTestId("access-answer")).toHaveText("The bot or account has changed.");
+  await expect(page.getByTestId("access-answer")).toHaveText(
+    "Access isn't on for Pip. Sign in to desk@example.com again, then allow access.",
+  );
   await expect(page.getByTestId("access-notice")).toContainText(
     "This account needs to sign in again",
   );
@@ -364,7 +366,7 @@ test("#4249: with another account to choose, what an Allow left to say stays on 
   await press(page, "Allow access");
   await expect(heading(page)).toHaveText("Prepare email drafts");
   await expect(card(page).getByRole("alert")).toHaveText([
-    "The bot or account has changed.",
+    "Access isn't on for Otto. Sign in to desk@example.com again, then allow access.",
     "That bot or account can't be used now. Choose again.",
   ]);
   await expect(select(page, "Account")).toHaveValue("account-club");
@@ -431,12 +433,25 @@ test("#4249: a job no account can be used for isn't listed, and with none there 
   await expect(select(page, "Account").getByRole("option")).toHaveText(["desk@example.com"]);
 });
 
-test("#4249: setting up a task leaves sending on Ask as it is", async ({ page }) => {
-  await connections(page, "asking", "dark", "&sendchoice=on");
-  await review(page, "Prepare email drafts", "Pip");
-  await expect(card(page).getByTestId("task-draft")).toHaveCount(0);
-  await expect(card(page).getByTestId("task-missing")).not.toContainText("Send");
-  await press(page, "Allow access");
-  await expect(access(page, "Read Gmail")).toBeChecked();
-  await expect(page.getByTestId("access-send")).toHaveValue("ask");
-});
+for (const [bot, send, missing] of [
+  ["Pip", "ask", ["task-read"]],
+  ["Otto", "off", ["task-read", "task-draft"]],
+] as const)
+  test(`#4249: where sending can be on Ask, setting up a task neither lists nor changes it for a bot that has it on ${send}`, async ({
+    page,
+  }) => {
+    await connections(page, "asking", "dark", "&sendchoice=on");
+    await start(page).click();
+    await expect(card(page)).toContainText("Read Gmail and save drafts. Sending stays as it is.");
+    await press(page, "Prepare email drafts");
+    await select(page, "Bot").selectOption({ label: bot });
+    await press(page, "Review access");
+    const rows = card(page).getByTestId("task-missing");
+    await expect(rows.locator(".sp-row")).toHaveCount(missing.length);
+    for (const each of missing) await expect(rows.getByTestId(each)).toBeVisible();
+    await expect(card(page)).toContainText("Sending permissions won't change.");
+    await press(page, "Allow access");
+    await expect(access(page, "Read Gmail")).toBeChecked();
+    await expect(access(page, "Save drafts")).toBeChecked();
+    await expect(page.getByTestId("access-send")).toHaveValue(send);
+  });

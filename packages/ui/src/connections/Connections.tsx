@@ -510,7 +510,8 @@ export function useConnectionsSection({
     setAnswers((all) => ({ ...all, [accountId]: held }));
   /**
    * The card closed itself: the list, or the account's page when an Allow left something to say.
-   * The row that opened the card may be gone too, so the keyboard goes to the title.
+   * The row that opened the card may be gone too, so a keyboard left nowhere goes to the title,
+   * also when the card closed because the engine went.
    */
   const taskGone = (failed: TaskFailed | null) => {
     if (failed) {
@@ -518,7 +519,12 @@ export function useConnectionsSection({
       setPage({ page: "account", provider: "google", id: failed.accountId });
       setBotId(failed.botId);
     }
-    closeGone(null);
+    setOver(null);
+    requestAnimationFrame(() => {
+      const now = document.activeElement;
+      if (now === null || now === document.body)
+        document.querySelector<HTMLElement>("#b-section-title")?.focus();
+    });
   };
   const allowForTask = async (
     of: GoogleAccount,
