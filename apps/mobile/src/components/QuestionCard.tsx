@@ -53,6 +53,7 @@ import {
   sendWords,
   typedDraft,
   unanswerableTitle,
+  wordsShown,
 } from "../../../../packages/ui/src/cards/question-draft.ts";
 import {
   COMPOSER_WORDS,
@@ -173,13 +174,14 @@ export function LateQuestionCard({
   }, [settled, sessionId, key, place, card, questions]);
   if (settled) {
     const { who, question } = lateQuestionAsked(card, name);
+    const words = wordsShown(redact(question));
     return (
-      <RequestFrame testID="late-question-folded" folded label={`${who} · ${redact(question)}`}>
+      <RequestFrame testID="late-question-folded" folded label={`${who} · ${words}`}>
         <Txt numberOfLines={1} size={S["text-md"]} color="text-muted">
           <Txt size={S["text-md"]} weight="medium">
             {who}
           </Txt>
-          {` · ${redact(question)}`}
+          {` · ${words}`}
         </Txt>
       </RequestFrame>
     );
@@ -220,7 +222,7 @@ export function LateQuestionCard({
  */
 export function AskedLine({ row, connection }: { row: AskedRow; connection: ConnectionState }) {
   const { redact } = useRuntime();
-  const question = redact(row.question);
+  const question = wordsShown(redact(row.question));
   const writes = canOperate(connection);
   return (
     <RequestFrame testID="question-asked">
