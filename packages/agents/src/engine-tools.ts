@@ -155,6 +155,8 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   // Lowers the bot's own daily run limit when the person asks it to, with a line in the task the
   // person can undo. It never raises it or turns it off.
   "set_run_limit",
+  // The same for its weekly limit in tokens.
+  "set_week_limit",
 ]);
 
 /** A turn's first task of the bot's own runs with no card; any more in that same turn ask. */

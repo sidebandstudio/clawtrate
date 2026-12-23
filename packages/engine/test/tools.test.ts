@@ -2649,6 +2649,7 @@ if (process.argv[2] === "serve") {
       "set_effort",
       "set_fast_mode",
       "set_run_limit",
+      "set_week_limit",
       "list_subscriptions",
       "set_bot_model",
       "refresh_models",
@@ -5977,6 +5978,33 @@ describe("#3617: a bot's settings tools go by the words of its turn", () => {
     expect(e.record.shell().bots.find((bot) => bot.id === "ada")?.name).toBe("Ada");
     // Reading is not a change.
     expect((await call("list_routines", {})).error).toBe(false);
+  });
+
+  it("#4659: a bot sets its weekly limit with no card for an Owner or a Manager, and not for a Member, also one who wrote into the run", async () => {
+    const e = await engine({ asks: true, canSteer: true });
+    const limit = () => e.record.view((state) => state.bot("ada")?.weekLimit?.tokens ?? null);
+    const member: From = { allowed: "operate", owner: false };
+    const set = async (from: From, tokens: number, joined?: From) => {
+      const { taskId, token } = await workingFrom(e, from);
+      if (joined !== undefined) {
+        const payload = { taskId, text: "Me too" };
+        const command = { id: randomUUID(), kind: "message.send", payload, at: 5000 };
+        const steered = e.record.commit({ ...command, from: joined }).events[0];
+        expect(steered?.payload).toMatchObject({ status: "steered" });
+      }
+      const said = await (await e.client(token)).call("set_week_limit", { tokens });
+      expect(e.record.snapshot(taskId).requests).toEqual([]);
+      return said;
+    };
+    const refused = { text: NOT_MANAGING, error: true };
+    expect(await set(member, 9000)).toEqual(refused);
+    expect(limit()).toBeNull();
+    expect((await set({ allowed: "owner", owner: true }, 9000)).error).toBe(false);
+    expect(limit()).toBe(9000);
+    expect((await set({ allowed: "manage", owner: false }, 8000)).error).toBe(false);
+    expect(limit()).toBe(8000);
+    expect(await set({ allowed: "owner", owner: true }, 7000, member)).toEqual(refused);
+    expect(limit()).toBe(8000);
   });
 
   it("#3617: a yes on the card changes nothing once words said without manage joined while it waited", async () => {

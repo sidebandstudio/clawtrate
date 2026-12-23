@@ -451,7 +451,9 @@ export function botView(db: DatabaseSync, botsRoot?: string): BotView {
     },
     runSettingLine(changeId) {
       return (
-        changeLine("run-setting-changed", changeId) ?? changeLine("run-limit-lowered", changeId)
+        changeLine("run-setting-changed", changeId) ??
+        changeLine("run-limit-lowered", changeId) ??
+        changeLine("week-limit-lowered", changeId)
       );
     },
     keptCommands(id) {
@@ -1867,9 +1869,10 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       String(botId),
     );
   },
-  /** A person's `bot.update` naming `weekLimit`: null removes it. */
+  /** As `bot.limited`, for `weekLimit`: null removes it. */
   "bot.week-limited"(db, event) {
     const { botId, weekLimit } = event.payload;
+    markLines(db, String(botId), "week-limit-lowered", event.commandId);
     keepWeekLimit(db, String(botId), (weekLimit ?? null) as KeptWeekLimit | null);
   },
   /** "Always allow" adding an action, or a person's `bot.update` naming `allowed`. */
