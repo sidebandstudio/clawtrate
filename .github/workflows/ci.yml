@@ -490,6 +490,10 @@ jobs:
           if ($ran.numPassedTests -ne 20 -or $ran.numFailedTests -ne 0) {
             throw "Expected the 20 cases for a person's files on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
           }
+      # One case of a start that migrates: the record copied aside and the attempt noted, in a home
+      # the test makes in a temporary folder of its own.
+      - name: Check a start that migrates an older record on Windows
+        run: pnpm exec vitest run ./packages/engine/test/held-start.test.ts -t "#4850" --reporter=verbose
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - uses: actions/cache@v6
         with:

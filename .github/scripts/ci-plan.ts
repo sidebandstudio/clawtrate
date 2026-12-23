@@ -217,6 +217,7 @@ export const WINDOWS_PATHS = [
   "packages/agents/test/windows-attachments.test.ts",
   "packages/engine/test/windows-attachments.test.ts",
   "packages/engine/test/files.test.ts",
+  "packages/engine/test/held-start.test.ts",
   "packages/engine/test/google-module.ts",
   "packages/engine/test/helpers.ts",
   "packages/engine/test/socket.ts",

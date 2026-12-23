@@ -109,7 +109,8 @@ function writeWhole(path: string, value: object): void {
   const fresh = `${path}.${randomBytes(6).toString("hex")}`;
   try {
     writeFileSync(fresh, `${JSON.stringify(value)}\n`, { flag: "wx", mode: 0o600 });
-    const fd = openSync(fresh, "r");
+    // Opened to write: Windows refuses to flush a file opened only to read.
+    const fd = openSync(fresh, "r+");
     try {
       fsyncSync(fd);
     } finally {
