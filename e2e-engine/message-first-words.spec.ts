@@ -1,6 +1,6 @@
 // The folded lines of messages between bots, in the real app, against a real engine of this file's
 // own with scripted agents (#4853): the first words show without the marks of their Markdown, wide
-// and at phone width, and the opened message is all there.
+// and at phone width, and the opened message is all there, drawn as a reply is (#4887).
 import { expect, test } from "@playwright/test";
 import { startRecordingEngine, type RecordingEngine } from "./recording-engine.ts";
 import { seedBot } from "./seed.ts";
@@ -28,7 +28,7 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => own?.stop());
 
-test("#4853: the lines of a message sent and one that came back show plain words, and open to the message as it was", async ({
+test("#4853: the lines of a message sent and one that came back show plain words, and open to the message drawn as a reply", async ({
   page,
 }) => {
   await page.goto(own.url);
@@ -61,5 +61,9 @@ test("#4853: the lines of a message sent and one that came back show plain words
     }
   }
   await back.locator(":scope > summary").click();
-  await expect(back.locator(".exchange-text")).toHaveText(ANSWERED);
+  const opened = back.locator(".exchange-text");
+  await expect(opened.locator("p")).toHaveText("Thursday at 5:30 PM suits 2 * 3 people.");
+  await expect(opened.locator("strong")).toHaveText("Thursday at 5:30 PM");
+  await expect(opened.locator("li")).toHaveText(["June", "Otto"]);
+  await expect(opened).not.toContainText("**");
 });

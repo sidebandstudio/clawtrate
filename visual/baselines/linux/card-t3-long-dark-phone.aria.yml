@@ -4,8 +4,33 @@
     - listitem:
       - text: Otto sent
       - time: 5:38 PM
-      - text: 1. Make the weekly check skip machines that are asleep instead of failing, and add a test for it. 2. Make the weekly check skip machines that are asleep instead of failing, and add a test for it. 3. Make the weekly check skip machines that are asleep instead of failing, and add a test for it. 4. Make the weekly check skip machines that are asleep instead of failing, and add a test for it. 5. Make the weekly check skip machines that are asleep instead of failing, and add a test for it. 6. Make the weekly check skip machines that are asleep instead of failing, and add a test for it. 7. Make the weekly check skip machines that are asleep instead of failing, and add a test for it. 8. Make the weekly check skip machines that are asleep instead of failing, and add a test for it. 9. Make the weekly check skip machines that are asleep instead of failing, and add a test for it. 10. Make the weekly check skip machines that are asleep instead of failing, and add a test for it. 11. Make the weekly check skip machines that are asleep instead of failing, and add a test for it. 12. Make the weekly check skip machines that are asleep instead of failing, and add a test for it. 13. Make the weekly check skip machines that are asleep instead of failing, and add a test for it. 14. Make the weekly check skip machines that are asleep instead of failing, and add a test for it. 15. Make the weekly check skip machines that are asleep instead of failing, and add a test for it. 16. Make the weekly check skip machines that are asleep instead of failing, and add a test for it. 17. Make the weekly check skip machines that are asleep instead of failing, and add a test for it. 18. Make the weekly check skip machines that are asleep instead of failing, and add a test for it. 19. Make the weekly check skip machines that are asleep instead of failing, and add a test for it. 20. Make the weekly check skip machines that are asleep instead of failing, and add a test for it. 21. Make the weekly check skip machines that are asleep instead of failing, and add a test for it. 22. Make the weekly check skip machines that are asleep instead of failing, and add a test for it. 23. Make the weekly check skip machines that are asleep instead of failing, and add a test for it. 24. Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+      - list:
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+        - listitem: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
       - group "Where it was sent": "Thread Weekly check: skip every machine that is asleep, away or switched off, and say so Computer the-studio-computer-in-the-back-room-by-the-window"
     - listitem:
       - text: T3 Code
       - paragraph: T3 Code got it and started on it in that thread.
+  - button "Raw"

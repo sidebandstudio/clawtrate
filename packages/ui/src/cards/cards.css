@@ -785,9 +785,15 @@
   background: none;
 }
 
-/* An answer drawn as a reply: its blocks set their own lines. */
-.peer-line-body .exchange-text > .md {
+/* A bot's words drawn as a reply: their blocks set their own lines. */
+.card .exchange-text > .md,
+.exchange-words > .md {
   white-space: normal;
+}
+
+/* Not a list within the card's own: its bullets are a reply's. */
+:where(.exchange-text, .exchange-words) > .md > ul {
+  list-style-type: disc;
 }
 
 .peer-line-body > .card-actions {

@@ -2715,13 +2715,15 @@ export function Shell({
                 <WorkPanel
                   exchange={
                     exchangeHere && (
-                      <ExchangePage
-                        key={`${exchange.request.taskKey}\n${exchange.request.other.id}`}
-                        request={exchange.request}
-                        bots={state.bots}
-                        closeRef={closeRef}
-                        onClose={closeExchange}
-                      />
+                      <ThreadLinksContext.Provider value={threadLinks}>
+                        <ExchangePage
+                          key={`${exchange.request.taskKey}\n${exchange.request.other.id}`}
+                          request={exchange.request}
+                          bots={state.bots}
+                          closeRef={closeRef}
+                          onClose={closeExchange}
+                        />
+                      </ThreadLinksContext.Provider>
                     )
                   }
                   bot={bot}
