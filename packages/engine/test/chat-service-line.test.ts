@@ -160,7 +160,7 @@ it("#4187: what the person was told won't run is stopped, and nothing of it is p
   service.frame({ t: "late", linkId, eventId: first });
   await soon(() => expect(service.texts()).toHaveLength(1));
   const ends = await Promise.all(engine.tasks().map(({ id }) => engine.snapshot(id)));
-  expect(ends.map(({ turns }) => turns[0]!.status).sort()).toEqual(["finished", "interrupted"]);
+  expect(ends.map(({ turns }) => turns[0]!.status).sort()).toEqual(["finished", "stopped"]);
   expect(service.posted.find(({ what }) => what.as === "post")?.threadId).toBe("100.2");
   // Once it was answered, there is nothing left to stop.
   service.frame({ t: "late", linkId, eventId: second });
