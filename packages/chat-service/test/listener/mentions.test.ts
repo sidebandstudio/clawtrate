@@ -5,6 +5,7 @@ import { HEARD_A_DAY } from "../../src/listener/listener.ts";
 import { ASK_MS, DAY_REQUESTS, FULL_AT } from "../../src/day.ts";
 import { DAY, MINUTE } from "../../src/room.ts";
 import { LINES } from "../../src/words.ts";
+import type { StandInEngine } from "../stand-ins.ts";
 import { APP, FACE } from "../world.ts";
 import { ME } from "./gateway-stand-in.ts";
 import {
@@ -123,6 +124,24 @@ describe("A mention in a server", () => {
     await say();
     expect(server.gateway.texts(thread)).toEqual(["canary-answer"]);
     expect(server.world.host.everything()).not.toContain('"key":"send:gone-1"');
+  });
+
+  it("#4187: an answer that is there at once stands alone, with no 'Working on it' under it", async () => {
+    const sent: Promise<unknown>[] = [];
+    const card = { as: "card", card: "card-1", text: "canary-answer" };
+    // Its answer leaves before it has even said that it runs.
+    const engine: StandInEngine = await server.engine((delivery) => {
+      sent.push(server.send(engine, delivery, card));
+      return "running";
+    });
+    await server.link(engine, "channel");
+    await server.ready(server.listen());
+    const message = server.message();
+    server.gateway.happen("MESSAGE_CREATE", message);
+    await engine.seen("event");
+    expect(await Promise.all(sent)).toMatchObject([{ value: { outcome: "posted" } }]);
+    await server.world.host.settled();
+    expect(server.gateway.texts(message.id)).toEqual([LINES.ready(PERSON)]);
   });
 
   it("#4187: Don't post leaves 'No answer was posted.' and no button", async () => {

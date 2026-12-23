@@ -181,7 +181,7 @@ export class Mentions {
 
     const files = this.#room.named(message.files);
     const words = { text: message.text, files };
-    const answer = this.#room.hand(link, {
+    const delivery: Omit<ChatDelivery, "service"> = {
       t: "event",
       installationId: `discord:${user}`,
       workspaceId: link.workspaceId,
@@ -196,10 +196,16 @@ export class Mentions {
       ...(message.forwarded
         ? { kind: "ask", ...words, own: false, question: "" }
         : { kind: "message", ...words }),
+    };
+    // The line stands before anything the engine sends for it, however quick its bot is.
+    const { answer, quick } = await this.#room.turn(lane(linkId, thread), async () => {
+      const answer = this.#room.hand(link, delivery);
+      const quick = await Promise.race([answer, wait(QUICK_MS).then(() => null)]);
+      if (quick === null || quick === "running") await this.#newLine(link, thread, "working");
+      else if (quick === "waiting") await this.#newLine(link, thread, "waiting");
+      return { answer, quick };
     });
-    const quick = await Promise.race([answer, wait(QUICK_MS).then(() => null)]);
-    if (quick === null || quick === "running")
-      await this.#room.turn(lane(linkId, thread), () => this.#newLine(link, thread, "working"));
+    if (quick === "waiting") return;
     const result = quick ?? (await answer);
     if (result === "running") return;
     if (result === "not-linked") this.#room.drop(link);
