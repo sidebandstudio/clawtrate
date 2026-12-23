@@ -6,6 +6,7 @@ import { OWN_SETTING_PROJECTORS } from "./bots/own-settings.ts";
 import { RUN_SETTING_PROJECTORS } from "./bots/run-settings.ts";
 import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView } from "./bots/record.ts";
+import { BOT_TEAM_CHAT_PROJECTORS, botTeamChatView } from "./bots/team-chat.ts";
 import { BOT_TEAM_PROJECTORS, botTeamView } from "./bots/teams.ts";
 import { IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
 import { MOVE_PROJECTORS } from "./move.ts";
@@ -22,6 +23,7 @@ import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
 import {
   givenLate,
+  latestAttempt,
   queueTurn,
   refreshTask,
   toRequest,
@@ -213,10 +215,13 @@ function handedFile(json: unknown): TaskFile | null {
   return file;
 }
 
-/** A message's line as its row keeps it; a lowered run limit's is its own field of the message. */
-function keptLine(row: Row): Pick<Message, "line" | "limitLowered"> {
+/** A message's line as its row keeps it; some kinds are a field of the message of their own. */
+function keptLine(row: Row): Pick<Message, "line" | "limitLowered" | "unfinished"> {
   if (row.line_json == null) return { line: lineOf(row) };
-  const line = JSON.parse(String(row.line_json)) as TaskLine | NonNullable<Message["limitLowered"]>;
+  const line = JSON.parse(String(row.line_json)) as
+    | TaskLine
+    | NonNullable<Message["limitLowered"] | Message["unfinished"]>;
+  if (line.kind === "run-unfinished") return { line: null, unfinished: line };
   return line.kind === "run-limit-lowered" ? { line: null, limitLowered: line } : { line };
 }
 
@@ -279,11 +284,8 @@ const SQL_MESSAGES_BY_TASK = "SELECT * FROM messages WHERE task_id = ? ORDER BY 
 // A `message_bot` call's reply is its first turn's words. A person's handed message's answer may be
 // a retry's: the words of its latest attempt, the one that answered, never a file's caption.
 const SQL_MESSAGE_BOT_REPLY = `SELECT messages.* FROM handoffs
-  JOIN messages ON messages.task_id = handoffs.task_id AND messages.turn_id = CASE handoffs.tool
-    WHEN 'person' THEN (SELECT attempt.id FROM turns first JOIN turns attempt
-      ON attempt.message_id = first.message_id WHERE first.id = handoffs.turn_id
-      ORDER BY attempt.rowid DESC LIMIT 1)
-    ELSE handoffs.turn_id END
+  JOIN messages ON messages.task_id = handoffs.task_id AND messages.turn_id =
+    ${latestAttempt("handoffs")}
   WHERE handoffs.tool IN ('message_bot', 'person') AND handoffs.source_task_id = ?
     AND handoffs.task_id = ?
     AND messages.role = 'bot' AND (handoffs.tool <> 'person' OR messages.file_json IS NULL)
@@ -550,6 +552,7 @@ export function stateView(
     ...botView(db, botsRoot),
     ...makeView(db),
     ...botTeamView(db),
+    ...botTeamChatView(db),
     ...importView(db),
     ...toolView(db),
     ...putView(db),
@@ -633,7 +636,7 @@ export const PROJECTORS: Record<string, Projector> = {
   },
   "message.sent"(db, event) {
     const { missedRun, runsUsed } = event.payload;
-    const line = event.payload.line ?? event.payload.limitLowered;
+    const line = event.payload.line ?? event.payload.limitLowered ?? event.payload.unfinished;
     const handed = keptHandedTo(event.payload.handedTo);
     const files = Array.isArray(event.payload.files) ? (event.payload.files as TaskFile[]) : [];
     // A link's state is the record's each time it is read: it is not kept.
@@ -769,6 +772,7 @@ export const PROJECTORS: Record<string, Projector> = {
   ...RUN_SETTING_PROJECTORS,
   ...BOT_COMMANDS_PROJECTORS,
   ...BOT_TEAM_PROJECTORS,
+  ...BOT_TEAM_CHAT_PROJECTORS,
   ...IMPORT_PROJECTORS,
   ...MOVE_PROJECTORS,
   ...TOOL_PROJECTORS,

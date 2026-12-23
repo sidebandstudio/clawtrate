@@ -235,7 +235,8 @@ function whoOf(record: EngineRecord, botId: string, message: Message): string {
   if (record.view((state) => ownWritten(state, message))) return "You, from another task of yours";
   const fromBot = message.fromBot;
   const bot = record.view((state) => state.bot(fromBot));
-  return bot === undefined ? "A bot since removed" : `The bot ${bot.name}`;
+  const who = bot === undefined ? "A bot since removed" : `The bot ${bot.name}`;
+  return message.unfinished === undefined ? who : aboutBot(who);
 }
 
 /** A changed file's row, as `task.changes` reads it. */
@@ -339,6 +340,10 @@ const quoted = (text: string): string => `"${named(text)}"`;
 const botWho = (name: string | undefined): string =>
   name === undefined ? "A bot since removed" : `The bot ${named(name)}`;
 
+/** Who says that a bot's run ended without finishing: the engine, never that bot. */
+const aboutBot = (who: string): string =>
+  `Clawtrate, about ${who[0]!.toLowerCase()}${who.slice(1)}`;
+
 /**
  * The intro of a brief another bot sent with `message_bot`, which a task it started opens with. It
  * names nothing of the sender's task, neither its name, often made from what the person said
@@ -359,16 +364,24 @@ export const replyIntro = (
   `${quoted(title)} (task_id ${taskId}). This is its reply.` +
   (read ? ` ${readTask.name} with that task_id reads that task.` : "");
 
+/** The intro of the engine's word that a run this task asked for ended without finishing. */
+export const unfinishedIntro = (bot: string | undefined): string =>
+  `This is from Clawtrate, not from the person. ${botWho(bot)} didn't answer the message you sent it ` +
+  "from this task.";
+
 /** What a turn whose message is a brief says after it: the brief itself is in the handoff. */
 export const briefTurnText = "Answer the brief above.";
 /** What a turn whose message is a reply that came back says after it. */
 export const replyTurnText = "The reply above answers what you asked. Carry on with this task.";
+/** What a turn says after the word of a run that didn't finish. */
+export const unfinishedTurnText = "Finish this task with what you have, and say what is missing.";
 
 /**
  * A brief from another bot, as the turn whose message it is gives it: through `buildHandoff`, with
  * its own intro and none of the sending bot's conversation. Either the message that opens a task
  * that bot started (the task's `startedBy`), or its reply that came back to the task whose call
- * started its own (the message's `fromTask`). Undefined for any other message. From the record.
+ * started its own (the message's `fromTask`), or the engine's word that none came. Undefined for
+ * any other message. From the record.
  */
 export function briefHandoff(
   record: EngineRecord,
@@ -393,23 +406,25 @@ export function briefHandoff(
   const name = record.view((state) => state.bot(sender))?.name;
   const intro = !reply
     ? briefIntro(name)
-    : input.machine !== undefined
-      ? `${botWho(name)} answered the message you sent it from this task. This is its reply.` +
-        (input.readTask && record.view((state) => replyFrom(state, fromTask, input.machine))
-          ? ` For the full reply, call read_task with message_id "${message.id}" and no task_id.`
-          : "")
-      : replyIntro(
-          name,
-          record.view((state) => state.task(fromTask))?.title ?? "",
-          fromTask,
-          input.readTask,
-        );
+    : message.unfinished !== undefined
+      ? unfinishedIntro(name)
+      : input.machine !== undefined
+        ? `${botWho(name)} answered the message you sent it from this task. This is its reply.` +
+          (input.readTask && record.view((state) => replyFrom(state, fromTask, input.machine))
+            ? ` For the full reply, call read_task with message_id "${message.id}" and no task_id.`
+            : "")
+        : replyIntro(
+            name,
+            record.view((state) => state.task(fromTask))?.title ?? "",
+            fromTask,
+            input.readTask,
+          );
   const handoff = buildHandoff({
     intro,
     entries: [
       {
         id: message.id,
-        who: botWho(name),
+        who: message.unfinished === undefined ? botWho(name) : aboutBot(botWho(name)),
         text: message.text,
         at: message.createdAt,
         files: [...message.files, ...(message.file === null ? [] : [message.file])].map(
@@ -424,6 +439,7 @@ export function briefHandoff(
     readTask: false,
   });
   if (handoff === undefined) return undefined;
+  if (message.unfinished !== undefined) return { handoff, text: unfinishedTurnText };
   return { handoff, text: reply ? replyTurnText : briefTurnText };
 }
 
@@ -513,14 +529,16 @@ export function lateRepliesHandoff(
             ? PERSON
             : message.role === "bot"
               ? `Your task, from task_id ${message.fromTask ?? ""}`
-              : botWho(bots.find((each) => each.id === message.fromBot)?.name) +
-                (input.readRepliesFrom === undefined
-                  ? `, from task_id ${message.fromTask ?? ""}`
-                  : record.view((state) =>
-                        replyFrom(state, message.fromTask, input.readRepliesFrom),
-                      )
-                    ? `, read_task with message_id "${message.id}" for the full reply`
-                    : ""),
+              : message.unfinished !== undefined
+                ? aboutBot(botWho(bots.find((each) => each.id === message.fromBot)?.name))
+                : botWho(bots.find((each) => each.id === message.fromBot)?.name) +
+                  (input.readRepliesFrom === undefined
+                    ? `, from task_id ${message.fromTask ?? ""}`
+                    : record.view((state) =>
+                          replyFrom(state, message.fromTask, input.readRepliesFrom),
+                        )
+                      ? `, read_task with message_id "${message.id}" for the full reply`
+                      : ""),
       text: message.text,
       at: message.createdAt,
       files: message.file === null ? [] : [message.file.name],

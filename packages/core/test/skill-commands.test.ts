@@ -1,0 +1,47 @@
+// The commands of Settings › Skills, as they arrive from a renderer: only what the engine takes gets
+// through, and a refusal keeps what it is about on its way back.
+import { describe, expect, it } from "vitest";
+import { parseBridgeCommand, refusalFields, refusedOwnSkill } from "../src/bridge.ts";
+
+const stamp = { gatewayId: "engine-1", target: 1 };
+const share = {
+  type: "shareSkill",
+  name: "tide",
+  from: { botId: "wren" },
+  botIds: ["otto"],
+  stamp,
+};
+
+describe("Settings › Skills' commands", () => {
+  it("#4321: each command passes as it was sent, and nothing else in it does", () => {
+    const text = { description: "Reads the tide.", text: "Ask which harbor.\n" };
+    for (const command of [
+      { type: "listSharedSkills" },
+      { type: "readSharedSkill", skillId: "s-1" },
+      share,
+      { ...share, from: text, botIds: [] },
+      { type: "saveSharedSkill", skillId: "s-1", versionId: "v-1", ...text, stamp },
+      { type: "switchSharedSkill", skillId: "s-1", botId: "otto", on: false, stamp },
+    ])
+      expect(parseBridgeCommand({ ...command, more: 1 })).toEqual(command);
+  });
+
+  it("#4321: a skill's name, its bots and its text are held to what the engine takes", () => {
+    for (const command of [
+      { ...share, name: "../tide" },
+      { ...share, botIds: "otto" },
+      { ...share, botIds: Array.from({ length: 201 }, (_, n) => `bot-${n}`) },
+      { ...share, from: { description: "Two\nlines", text: "" } },
+      { type: "switchSharedSkill", skillId: "s-1", botId: "otto", on: "yes", stamp },
+      { type: "saveSharedSkill", skillId: "s-1", description: "", text: "", stamp },
+    ])
+      expect(() => parseBridgeCommand(command), JSON.stringify(command).slice(0, 80)).toThrow();
+  });
+
+  it("#4321: that a bot has its own skill of the name is told by the refusal's own field, never its words", () => {
+    const refused = Object.assign(new Error("Refused."), { kind: "own-skill" });
+    expect(refusalFields(refused)).toMatchObject({ kind: "own-skill" });
+    expect(refusedOwnSkill(refused)).toBe(true);
+    expect(refusedOwnSkill(new Error("own-skill"))).toBe(false);
+  });
+});

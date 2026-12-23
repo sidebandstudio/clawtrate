@@ -3,6 +3,7 @@
 // answers is checked field by field, and anything else reads as failed. The computers themselves
 // come with the shell (`fold/shell.ts`).
 import type { WorkCode } from "@clawtrate/core";
+import { keyMissing } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
@@ -19,7 +20,9 @@ function codeOf(value: unknown): WorkCode {
 export const WORK_MACHINE_COMMANDS = {
   async workCode(_command, { client }) {
     if (!client.state.connection.canManage) return { kind: "failed" };
-    return codeOf(await client.call("machine.code.create", {}).catch(() => null));
+    return client
+      .call("machine.code.create", {})
+      .then(codeOf, (error) => keyMissing(error) ?? { kind: "failed" });
   },
   async workMachineRemove({ machineId }, { client }) {
     if (!client.state.connection.canManage) return { kind: "failed" };

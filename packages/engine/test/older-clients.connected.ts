@@ -2505,6 +2505,39 @@ describe.each(PINNED)(
       expect(state.thrown).toEqual([]);
       expect(older.errors()).not.toMatch(/TypeError|is not a function/);
     });
+
+    it("#4322: shows a bot team's chat as a task of its lead, with the word of a run that didn't finish, and sends there", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      addBot(e.path, "bo", "codex");
+      const members = [{ botId: "ada" }, { botId: "bo" }];
+      const made = e.ok("botTeam.create", { name: "Garden", leadBotId: "ada", members });
+      const chat = e.ok("botTeam.chat", { teamId: made.receipt.made[0] }).receipt.made[0]!;
+      e.ok("message.send", { taskId: chat, text: "Plan the beds" });
+      const lead = e.turns(chat)[0]!.id;
+      e.ok("turn.begin", { turnId: lead, subscriptionId: "codex" });
+      const [asked] = e.ok("task.start", {
+        botId: "bo",
+        text: "Which soil?",
+        startedBy: { botId: "ada", taskId: chat, turnId: lead, tool: "message_bot" },
+        replyBack: true,
+      }).receipt.made;
+      e.ok("turn.end", { turnId: lead, status: "finished" });
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, chat);
+      await older.look((seen) => seen.runs.length === 1);
+      e.stopOnLimit(e.turns(asked!)[0]!.id);
+      const word = e.record().snapshot(chat).messages.at(-1)!;
+      expect(word.unfinished).toEqual({ kind: "run-unfinished" });
+      await older.look((seen) => [...seen.history, ...seen.outbox].includes(word.id));
+      expect(((await older.ask("state")) as { state: Held }).state.tasks.ada).toContain(chat);
+      const { sent } = (await older.ask("send And the beans?")) as { sent?: { messageId: string } };
+      expect(e.record().snapshot(chat).messages.at(-1)).toMatchObject({
+        id: sent?.messageId,
+        text: "And the beans?",
+      });
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
   },
 );
 

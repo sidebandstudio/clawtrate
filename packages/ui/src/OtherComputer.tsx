@@ -15,6 +15,7 @@ import {
   type ConnectionState,
   type DiscoveryState,
   type KeptMachineEntry,
+  type KeyMissing,
   type MachineCheck,
   type MachineRun,
   type MachineWait,
@@ -41,6 +42,7 @@ import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
+import { KEY_WORDS } from "./EngineKey.tsx";
 import { ENGINE_RESTARTING } from "./engine-update.ts";
 import { usePressOnAsk } from "./PhoneCodeSheet.tsx";
 import { clockTime, daysAgo, fullDate, machineName } from "./format.ts";
@@ -1771,7 +1773,9 @@ export function OtherPhone({
   onAsked: () => void;
 }) {
   const bridge = useBridge();
-  const [code, setCode] = useState<{ link: string } | "asking" | "failed" | null>(null);
+  const [code, setCode] = useState<{ link: string } | "asking" | "failed" | KeyMissing | null>(
+    null,
+  );
   // One ask at a time, from the button or Your iPhone, until it settles: state alone lags a render.
   const asking = useRef(false);
   const make = () => {
@@ -1783,11 +1787,20 @@ export function OtherPhone({
       setCode(next);
     };
     bridge.invoke({ type: "otherComputerPhoneCode" }).then(
-      (answer) => settled(answer.kind === "made" ? { link: answer.link } : "failed"),
+      (answer) =>
+        settled(
+          answer.kind === "made"
+            ? { link: answer.link }
+            : answer.kind === "no-key"
+              ? answer
+              : "failed",
+        ),
       () => settled("failed"),
     );
   };
-  usePressOnAsk(ask, code === null || code === "failed", make, onAsked);
+  const made = typeof code === "object" && code !== null && "link" in code ? code : null;
+  const noKey = typeof code === "object" && code !== null && "why" in code ? code : null;
+  usePressOnAsk(ask, made === null && code !== "asking", make, onAsked);
   return (
     <>
       <div className="facts settings-card" data-testid="other-phone">
@@ -1796,7 +1809,7 @@ export function OtherPhone({
             <span className="settings-card-title">{OTHER_WORDS.phone}</span>
             <small>{OTHER_WORDS.phoneLine(other.name)}</small>
           </span>
-          {(code === null || code === "asking" || code === "failed") && (
+          {made === null && (
             <button
               type="button"
               className="button"
@@ -1808,14 +1821,14 @@ export function OtherPhone({
             </button>
           )}
         </div>
-        {typeof code === "object" && code !== null && (
+        {made && (
           <div className="other-code">
-            <CommandLine command={code.link} label={OTHER_WORDS.copyCode} />
+            <CommandLine command={made.link} label={OTHER_WORDS.copyCode} />
           </div>
         )}
-        {code === "failed" && (
+        {(code === "failed" || noKey) && (
           <p className="form-error" role="alert">
-            {OTHER_WORDS.problems.phone}
+            {noKey ? KEY_WORDS.there[noKey.why](other.name) : OTHER_WORDS.problems.phone}
           </p>
         )}
       </div>

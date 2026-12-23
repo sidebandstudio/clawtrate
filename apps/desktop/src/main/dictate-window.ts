@@ -1,6 +1,7 @@
-import type { SpeechAccess } from "@clawtrate/core";
+import type { SpeechAccess, SpeechLanguages } from "@clawtrate/core";
 import type { BrowserWindow, IpcMainEvent, PowerMonitor } from "electron";
 import { listen, type Dictate, type Report, type StartHelper } from "./dictate.ts";
+import type { SpeechLanguage } from "./speech-language.ts";
 
 /** A locked or sleeping Mac hides no window, but nobody is at it: `hide` ends a dictation then too. */
 export function hideWhenAway(power: Pick<PowerMonitor, "on">, hide: () => void) {
@@ -19,6 +20,9 @@ export function bindDictate(
   hidden: () => boolean,
   open: (url: string) => Promise<void>,
   choice: { on(): boolean; set(on: boolean): void },
+  language: SpeechLanguage,
+  /** Told as it begins to listen: nothing else may make a sound into the microphone. */
+  began: () => void,
 ) {
   const contents = win.webContents;
   let active: { id: number; session?: Dictate } | undefined;
@@ -48,7 +52,7 @@ export function bindDictate(
     if (details.isMainFrame && !details.isSameDocument) close();
   });
   contents.on("did-navigate", close);
-  contents.ipc.on("clawtrate:dictate", (event, command: unknown, arg: unknown) => {
+  contents.ipc.on("clawtrate:dictate", (event, command: unknown, arg: unknown, value: unknown) => {
     const still = stillAppPage(event);
     if (event.sender !== contents || !still()) return;
     if (command === "choice" || command === "switch") {
@@ -70,6 +74,15 @@ export function bindDictate(
       return;
     }
     if (typeof arg !== "number" || !Number.isSafeInteger(arg) || arg < 1) return;
+    if (command === "languages" || command === "language") {
+      const tell = (read: SpeechLanguages) => {
+        if (still() && !contents.isDestroyed())
+          event.reply("clawtrate:dictate-languages", arg, read);
+      };
+      if (command === "language") tell(language.choose(value));
+      else void language.read().then(tell);
+      return;
+    }
     if (command !== "listen") {
       if (active?.id !== arg) return;
       if (command === "cancel") close();
@@ -87,6 +100,7 @@ export function bindDictate(
     close();
     const mine: NonNullable<typeof active> = { id: arg };
     active = mine;
+    began();
     const report = (update: Report) => {
       if (active !== mine) return;
       if (!still()) return close();
@@ -105,7 +119,7 @@ export function bindDictate(
         if (active === mine) close();
       }
     };
-    const session = listen(start, report);
+    const session = listen(start, report, language.chosen());
     if (active === mine) {
       mine.session = session;
       watch = setInterval(checkWindow, 100);
@@ -116,5 +130,5 @@ export function bindDictate(
    * loads while the engine starts, and its question is refused until then.
    */
   const tell = () => contents.send("clawtrate:dictate-choice", choice.on());
-  return { hide, close, tell };
+  return { hide, close, tell, on: () => active !== undefined };
 }

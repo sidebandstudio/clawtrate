@@ -1,6 +1,6 @@
 // In-memory pipes stand in for both modes. No test here invokes the Mac's helper or settings.
 import { EventEmitter } from "node:events";
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { BrowserWindow, IpcRenderer, PowerMonitor } from "electron";
@@ -18,6 +18,7 @@ import {
   type Report,
 } from "../src/main/dictate.ts";
 import { bindDictate, hideWhenAway } from "../src/main/dictate-window.ts";
+import { speechLanguage } from "../src/main/speech-language.ts";
 import { desktopSpeech, dictatePress } from "../src/preload/dictate.ts";
 
 class Fake extends EventEmitter {
@@ -345,12 +346,22 @@ describe("the Mac's speech helper", () => {
 
 // The real handlers on both sides, with synchronous delivery in both directions. `launching`: the
 // main process doesn't take the page for the app's yet, as while the engine starts.
-function windowCheck({ launching = false, kept }: { launching?: boolean; kept?: string } = {}) {
+function windowCheck({
+  launching = false,
+  kept,
+  language = speechLanguage(
+    () => new Fake(),
+    join(tempDir("speech-"), "language"),
+    () => {},
+  ),
+}: { launching?: boolean; kept?: string; language?: ReturnType<typeof speechLanguage> } = {}) {
   const helpers: Fake[] = [];
+  const spoken: unknown[] = [];
   const ipc = new EventEmitter();
   const contents = Object.assign(new EventEmitter(), {
     ipc,
     send: (channel: string, ...args: unknown[]): boolean => renderer.emit(channel, {}, ...args),
+    isDestroyed: () => false,
   });
   const win = Object.assign(new EventEmitter(), {
     webContents: contents,
@@ -374,11 +385,13 @@ function windowCheck({ launching = false, kept }: { launching?: boolean; kept?: 
   const memory = { on: () => on, set: (next: boolean) => void (on = next) };
   const { on: chosen, set } = kept ? dictateSwitch(kept) : memory;
   const choice = { on: chosen, set: vi.fn((next: boolean) => set(next)) };
+  const began = vi.fn();
   /** Each check answers at once unless a test holds the next one. */
   let held = false;
   const host = bindDictate(
     win as unknown as BrowserWindow,
-    (mode) => {
+    (mode, ...rest) => {
+      spoken.push([mode, ...rest]);
       if (mode === "--probe") {
         checks.push(held ? new Fake() : answering());
         return checks.at(-1)!;
@@ -391,6 +404,8 @@ function windowCheck({ launching = false, kept }: { launching?: boolean; kept?: 
     () => false,
     open,
     choice,
+    language,
+    began,
   );
   const pressed = vi.fn(() => true);
   const switched = vi.fn(() => true);
@@ -411,7 +426,9 @@ function windowCheck({ launching = false, kept }: { launching?: boolean; kept?: 
     reports,
     helpers,
     checks,
+    spoken,
     choice,
+    began,
     switched,
     start,
     hold: () => {
@@ -682,6 +699,20 @@ describe("the Dictate window", () => {
     expect(heard).toEqual([false, false]);
   });
 
+  it("#4658: the window knows while it dictates, and is told as it begins, so no sample is heard", () => {
+    const { host, start, began, turnOff } = windowCheck();
+    expect(host.on()).toBe(false);
+    const listening = start();
+    expect(began).toHaveBeenCalledTimes(1);
+    expect(host.on()).toBe(true);
+    listening.cancel();
+    expect(host.on()).toBe(false);
+    turnOff();
+    start();
+    expect(began).toHaveBeenCalledTimes(1);
+    expect(host.on()).toBe(false);
+  });
+
   it("#3636: the switch changes only from a person's press, and every page hears it change", () => {
     const { speech, choice, switched, renderer } = windowCheck();
     switched.mockReturnValueOnce(false);
@@ -738,5 +769,112 @@ describe("the Dictate window", () => {
       result,
       expect.objectContaining({ kind: "failed" }),
     ]);
+  });
+});
+
+describe("the language Dictate listens for", () => {
+  /** The real choice in a folder of its own, on a stand-in for `--languages`. */
+  function choosing(line: unknown = { own: "en-US", languages: ["de-DE", "en-US"] }, code = 0) {
+    const file = join(tempDir("speech-language-"), "speech-language");
+    const changed = vi.fn();
+    const modes: unknown[] = [];
+    const launch = () =>
+      speechLanguage(
+        (...given) => {
+          modes.push(given);
+          const child = new Fake();
+          queueMicrotask(() => {
+            child.say(line);
+            child.emit("close", code);
+          });
+          return child;
+        },
+        file,
+        changed,
+      );
+    return { file, changed, modes, launch, language: launch() };
+  }
+  const here = ["de-DE", "en-US"];
+
+  it("#4658: a language the person chose is the one checked and listened for, also in the next launch, and the Mac's own again names none", async () => {
+    const { launch, language, changed, modes } = choosing();
+    const first = windowCheck({ language });
+    expect(await first.speech.languages!.read()).toEqual({ chosen: null, own: "en-US", here });
+    first.start().cancel();
+    expect(first.spoken).toEqual([["--probe"], ["--listen"]]);
+    expect(await first.speech.languages!.choose("de-DE")).toMatchObject({ chosen: "de-DE" });
+    expect(changed).toHaveBeenCalledTimes(1);
+    const next = windowCheck({ language: launch() });
+    next.start().cancel();
+    expect(next.spoken).toEqual([
+      ["--probe", "de-DE"],
+      ["--listen", "de-DE"],
+    ]);
+    expect(await next.speech.languages!.choose(null)).toMatchObject({ chosen: null });
+    next.start();
+    expect(next.spoken.slice(2)).toEqual([["--probe"], ["--listen"]]);
+    // Choosing asks the helper nothing, and no list is read for a launch or a press.
+    expect(modes).toEqual([["--languages"]]);
+  });
+
+  it("#4658: main refuses a language that isn't in the helper's list, whatever the page sends", async () => {
+    const { file, language, changed } = choosing();
+    const { speech, renderer, start, spoken } = windowCheck({ language });
+    // Before the list was ever read, too.
+    expect(await speech.languages!.choose("de-DE")).toMatchObject({ chosen: null });
+    await speech.languages!.read();
+    for (const value of ["fr-FR", "--speak", "de-DE\n", "", 4, undefined, ["de-DE"], {}])
+      renderer.send("clawtrate:dictate", "language", 99, value);
+    expect(language.chosen()).toBeNull();
+    expect(changed).not.toHaveBeenCalled();
+    expect(() => readFileSync(file)).toThrow();
+    start();
+    expect(spoken).toEqual([["--probe"], ["--listen"]]);
+  });
+
+  it("#4658: languages that can't be read are none, and the choice stays", async () => {
+    for (const [line, code] of [
+      ["?", 0],
+      [{ own: "en-US", languages: "en-US" }, 0],
+      [{ own: "en-US", languages: ["en-US", "--listen"] }, 0],
+      [{ own: 1, languages: [] }, 0],
+      [{ own: "en-US", languages: here }, 1],
+      [{ own: null, languages: Array(2_000).fill("en-US") }, 0],
+    ] as const) {
+      const { file, launch } = choosing(line, code);
+      writeFileSync(file, "de-DE");
+      const language = launch();
+      expect(await language.read()).toEqual({ chosen: "de-DE", own: null, here: null });
+      expect(language.choose("en-US").chosen).toBe("de-DE");
+      expect(language.choose(null).chosen).toBeNull();
+    }
+  });
+
+  it("#4658: a kept file that names no language is the Mac's own, and a choice that can't be kept doesn't count", async () => {
+    const { file, launch } = choosing();
+    writeFileSync(file, "--speak");
+    expect(launch().chosen()).toBeNull();
+    rmSync(file);
+    const language = launch();
+    await language.read();
+    mkdirSync(file);
+    expect(language.choose("de-DE").chosen).toBeNull();
+    expect(language.chosen()).toBeNull();
+  });
+
+  it("#4658: a chosen language that is gone starts no listening, and the reason names it and leads to the choice; the Mac's own leads nowhere", () => {
+    for (const chosen of ["de-DE", null]) {
+      const start = vi.fn(() => answering({ ...capable, locale: "de-DE", onDevice: false }));
+      const sent: Report[] = [];
+      listen(start, (event) => sent.push(event), chosen);
+      expect(sent).toEqual([
+        {
+          kind: "failed",
+          message: `This Mac can’t recognize German (Germany).${chosen ? " Choose another language." : ""}`,
+          ...(chosen ? { language: true } : {}),
+        },
+      ]);
+      expect(start).toHaveBeenCalledTimes(1);
+    }
   });
 });

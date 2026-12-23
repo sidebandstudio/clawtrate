@@ -24,6 +24,7 @@ import type * as Notify from "../src/notify.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { settingEntries, settingRow } from "../src/search/SearchPalette.tsx";
 import { findIn } from "../src/search/match.ts";
+import { offersLanguage } from "../src/speech-languages.ts";
 import { focusAtRow, Settings, type SettingsSection } from "../src/Settings.tsx";
 
 // Drawn once on the server: a store's snapshot is its current one.
@@ -475,7 +476,14 @@ describe("#3737: Settings in plain words", () => {
 });
 
 /** Every page that has something in it on some devices or engines, here with something in it. */
-const ALL_SHOWN = { access: true, computerUse: true, notifications: true, voice: true };
+const ALL_SHOWN = {
+  access: true,
+  computerUse: true,
+  skills: true,
+  notifications: true,
+  voice: true,
+  languages: true,
+};
 
 describe("#4654: what has moved is found by its old words", () => {
   const found = (engine: boolean, query: string) =>
@@ -492,6 +500,7 @@ describe("#4654: what has moved is found by its old words", () => {
     ["quiet hours", "notifications", "quiet-hours-switch"],
     ["dictate", "voice", "dictate-switch"],
     ["microphone", "voice", "dictate-switch"],
+    ["language", "voice", "voice-language"],
     ["subscriptions", "accounts", null],
     ["your plan", "usage", null],
     ["app access", "access", null],
@@ -508,6 +517,41 @@ describe("#4654: what has moved is found by its old words", () => {
     const html = draw(section, true, [CODEX], info, undefined, macWith());
     expect(html).toContain(`<h3 id="b-section-title" tabindex="-1">${title}`);
     expect(html).toContain(row);
+  });
+
+  it("#4658: spoken replies, their speed and their sample are found at their rows, only where Voice has them", () => {
+    const at = (query: string, replies: boolean) =>
+      settingEntries(true, { ...ALL_SHOWN, replies })
+        .filter(([, , , also = []]) => also.some((word) => findIn(word, query)))
+        .map(([section]) => [section, settingRow(true, section, query)]);
+    for (const [query, row] of [
+      ["spoken replies", "voice-choice"],
+      ["sample", "voice-sample"],
+      ["speed", "voice-speed"],
+    ] as const) {
+      expect(at(query, true)).toEqual([["voice", row]]);
+      expect(at(query, false)).toEqual([]);
+    }
+    expect(found(true, "voice")).toEqual([["voice", null]]);
+  });
+
+  it("#4658: language finds Voice only where there is another one to pick", () => {
+    const at = (languages: boolean) =>
+      settingEntries(true, { ...ALL_SHOWN, languages })
+        .filter(([, , , also = []]) => also.some((word) => findIn(word, "language")))
+        .map(([section]) => section);
+    expect([at(true), at(false)]).toEqual([["voice"], []]);
+    for (const [read, offers] of [
+      [null, false],
+      [{ chosen: null, own: "en-US", here: ["en-US"] }, false],
+      [{ chosen: null, own: null, here: [] }, false],
+      [{ chosen: null, own: null, here: null }, false],
+      [{ chosen: null, own: "en-US", here: ["de-DE", "en-US"] }, true],
+      [{ chosen: null, own: null, here: ["en-US"] }, true],
+      [{ chosen: "nl-NL", own: "en-US", here: ["en-US"] }, true],
+      [{ chosen: "nl-NL", own: null, here: null }, true],
+    ] as const)
+      expect(offersLanguage(read), JSON.stringify(read)).toBe(offers);
   });
 
   it("#4654: Notifications and Voice are listed only where this device has them", () => {
@@ -616,10 +660,13 @@ describe("#4654: every way into Settings still lands on its page", () => {
     ["allowed", "Allowed without asking"],
     ["updates", "Updates"],
     ["advanced", "Advanced"],
+    ["voice", "Voice"],
   ];
 
   it.each(PAGES)("#4654: opening Settings at %s shows %s", (section, title) => {
-    expect(draw(section, true)).toContain(`<h3 id="b-section-title" tabindex="-1">${title}`);
+    // Voice is a page only on a host that has it, as is what leads there.
+    const html = draw(section, true, [CODEX], info, undefined, macWith());
+    expect(html).toContain(`<h3 id="b-section-title" tabindex="-1">${title}`);
   });
 
   it("#4654: every page the app opens Settings at is one of them", () => {
@@ -637,7 +684,7 @@ describe("#4654: every way into Settings still lands on its page", () => {
     };
     walk(new URL("../src/", import.meta.url));
     walk(new URL("../../../apps/desktop/src/", import.meta.url));
-    expect([...opened].sort()).toEqual(["accounts", "appearance", "gateway", "updates"]);
+    expect([...opened].sort()).toEqual(["accounts", "appearance", "gateway", "updates", "voice"]);
     for (const section of opened) expect(PAGES.map(([id]) => id)).toContain(section);
   });
 });

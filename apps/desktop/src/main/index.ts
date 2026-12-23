@@ -74,6 +74,7 @@ import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
 import { watchLowPower } from "./low-power.ts";
 import { dictateSwitch, macSpeech, type StartHelper } from "./dictate.ts";
 import { bindDictate, hideWhenAway } from "./dictate-window.ts";
+import { speechLanguage, type SpeechLanguage } from "./speech-language.ts";
 import { bindCall, callCheck, type CallCheck } from "./call-window.ts";
 import { sandboxCalls } from "../setup/call.ts";
 import { sandboxSpeech } from "../setup/dictate.ts";
@@ -286,8 +287,13 @@ let openedWith: string | null = null;
 app.on("ready", (_event, launch) => {
   if (typeof launch?.identifier === "string") openedWith = launch.identifier;
 });
-/** Dictate's helper, and the person's switch for it: read once at launch, off until they turn it on. */
-let speech: { start: StartHelper; choice: ReturnType<typeof dictateSwitch> } | undefined;
+/**
+ * Dictate's helper, the person's switch for it, read once at launch and off until they turn it on,
+ * and the language it and calls listen for.
+ */
+let speech:
+  | { start: StartHelper; choice: ReturnType<typeof dictateSwitch>; language: SpeechLanguage }
+  | undefined;
 let dictation: ReturnType<typeof bindDictate> | undefined;
 /** Calls, where this launch has the Mac's speech helper: offered once its one check has passed. */
 let calls: CallCheck | undefined;
@@ -482,6 +488,8 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
       // The setup sandbox never opens System Settings.
       SETUP.kind === "sandbox" ? async () => {} : (url) => shell.openExternal(url),
       speech.choice,
+      speech.language,
+      () => calling?.stopSample(),
     );
   }
   if (calls) {
@@ -497,6 +505,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
         if (on) awake = powerSaveBlocker.start("prevent-app-suspension");
         else if (awake !== undefined) powerSaveBlocker.stop(awake);
       },
+      () => dictation?.on() ?? false,
     );
   }
   rememberWindowBounds(win, boundsPath);
@@ -1168,7 +1177,12 @@ async function startInterface(): Promise<void> {
   const helper =
     sandboxSpeech(process.platform, SETUP.kind, hasSwitch("clawtrate-test-dictate")) ?? macHelper;
   if (helper) {
-    speech = { start: helper, choice: dictateSwitch(join(app.getPath("userData"), "dictate")) };
+    const kept = (name: string) => join(app.getPath("userData"), name);
+    speech = {
+      start: helper,
+      choice: dictateSwitch(kept("dictate")),
+      language: speechLanguage(helper, kept("speech-language"), () => calling?.recheck()),
+    };
     hideWhenAway(powerMonitor, () => dictation?.hide());
     // Hiding the entire app (Command-H) need not hide each window separately.
     const id = systemPreferences.subscribeLocalNotification(
@@ -1181,7 +1195,7 @@ async function startInterface(): Promise<void> {
   const callHelper =
     sandboxCalls(process.platform, SETUP.kind, hasSwitch("clawtrate-test-call")) ?? macHelper;
   if (callHelper) {
-    calls = callCheck(callHelper, callChecks.signal);
+    calls = callCheck(callHelper, callChecks.signal, () => speech?.language.chosen() ?? null);
     hideWhenAway(powerMonitor, () => calling?.stop("This Mac was locked or went to sleep."));
   }
   if (quitting) return;

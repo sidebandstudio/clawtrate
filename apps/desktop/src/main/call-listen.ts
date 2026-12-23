@@ -2,9 +2,9 @@
 // microphone is let go. It hears across pauses and goes quiet around the bot's answer. Only text
 // comes back: what the helper hears stays in the helper.
 import type { SpeechAccess, SpeechEvent } from "@clawtrate/core";
-import { check, eachLine, parse, problem, type Helper } from "./dictate.ts";
+import { check, eachLine, inLanguage, parse, problem, type Helper } from "./dictate.ts";
 
-export type StartCallHelper = (mode: "--call-probe" | "--call-listen") => Helper;
+export type StartCallHelper = (mode: "--call-probe" | "--call-listen", language?: string) => Helper;
 export type CallReport = SpeechEvent | { kind: "paused" };
 export type CallHearing = { pause(): void; resume(): void; cancel(): void };
 
@@ -17,13 +17,15 @@ const START_MS = 10_000;
  * ask for access. Without it, a Mac that hasn't already said yes to both is a refusal.
  *
  * `paused` is reported once the helper says nothing more is heard. A pause asked for before the
- * microphone is on is held until it is.
+ * microphone is on is held until it is. `chosen`: the language, or null for the Mac's own.
  */
 export function listenCall(
   start: StartCallHelper,
   mayAsk: boolean,
   send: (event: CallReport) => void,
+  chosen: string | null = null,
 ): CallHearing {
+  const run = inLanguage(start, chosen);
   let child: Helper | undefined;
   let stopCheck: (() => void) | undefined;
   let ready = false;
@@ -88,7 +90,7 @@ export function listenCall(
     }
   };
   stopCheck = check(
-    () => start("--call-probe"),
+    () => run("--call-probe"),
     (why, granted) => {
       if (why) return end(why);
       const refused: SpeechAccess | null =
@@ -100,7 +102,7 @@ export function listenCall(
       if (refused && !mayAsk) return end({ kind: "refused", what: refused });
       if (!refused) within(START_MS);
       try {
-        child = start("--call-listen");
+        child = run("--call-listen");
         child.once("error", fail);
         child.once("close", fail);
         child.stdin.on("error", fail);
@@ -117,6 +119,7 @@ export function listenCall(
         fail();
       }
     },
+    chosen !== null,
   );
   const hear = (on: boolean) => {
     if (closed || quiet === !on) return;

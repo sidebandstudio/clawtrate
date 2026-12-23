@@ -52,12 +52,18 @@ import { ownWritten, turnDepth } from "./written.ts";
 
 /**
  * The reply of a handoff's first turn as it came back to the task that asked, once it has: never a
- * message the bot sent from that task with `message_task`.
+ * message the bot sent from that task with `message_task`, nor the engine's word that the run ended
+ * without finishing.
  */
 export const cameBack = (state: StateView, handoff: Handoff): Message | undefined =>
   state
     .messages(handoff.sourceTaskId)
-    .find((message) => message.fromTask === handoff.taskId && !ownWritten(state, message));
+    .find(
+      (message) =>
+        message.fromTask === handoff.taskId &&
+        message.unfinished === undefined &&
+        !ownWritten(state, message),
+    );
 
 /**
  * Whether the bot's own tool `start_task` started the task, from any task of the bot: the tasks a

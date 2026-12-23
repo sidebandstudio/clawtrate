@@ -290,6 +290,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/computer-name.ts",
   // Every screen names a subscription with the engine's own function.
   "packages/engine/src/wire/subscription-name.ts",
+  // Adding a device says the engine's own two sentences about its key.
+  "packages/engine/src/key-words.ts",
   // The memory page reads items with the engine's parser.
   "packages/engine/src/memory/items.ts",
   // The skill page splits and joins a skill's front matter with the engine's own code.

@@ -1479,6 +1479,7 @@ const connection = object<ConnectionState>()({
   botEdits: FLAG,
   queueSends: FLAG,
   handTo: FLAG,
+  library: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canManage: FLAG,

@@ -10,7 +10,8 @@ import type { TurnClock } from "../turns/runner.ts";
 import { lanPortTaken, type ShellLan } from "../wire/frames.ts";
 import { LAN_ADDRESS_LOOK_MS, privateAddresses } from "./addresses.ts";
 import { BONJOUR_TYPE, bonjourName, type Bonjour, type BonjourPublished } from "./bonjour.ts";
-import { LAN_NO_KEY_LINE, LAN_NOT_ON_WINDOWS, lanMaterial, type LanMaterial } from "./key.ts";
+import { KEY_GONE, KEY_UNREADABLE } from "../key-words.ts";
+import { LAN_NOT_ON_WINDOWS, type EngineKey, type LanMaterial } from "./key.ts";
 
 /**
  * The host a code or a device session for the local network carries, whichever address it came in
@@ -85,7 +86,7 @@ export interface LanDoor {
 export interface Lan {
   /** The server's door; called once, before `start`. */
   attach(door: LanDoor): void;
-  /** At a start: listens again when on, with the key kept. It never makes a key. */
+  /** At a start, and once there is a new key: listens when on, with the engine's key. */
   start(): Promise<void>;
   /** The `Host` headers answered: each address and the Bonjour name, with the port. */
   hosts(): string[];
@@ -105,7 +106,7 @@ export interface Lan {
 
 export interface LanOptions {
   setUp: LanSetUp;
-  home: string;
+  key: EngineKey;
   record: LanKept;
   engineId: string;
   clock: TurnClock;
@@ -127,7 +128,7 @@ const validPort = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= 1024 && value <= 65_535;
 
 export function createLan(options: LanOptions): Lan {
-  const { setUp, home, record, engineId, clock, log } = options;
+  const { setUp, key, record, engineId, clock, log } = options;
   const platform = setUp.platform ?? process.platform;
   const readAddresses = setUp.addresses ?? (() => privateAddresses());
   const bindHost = setUp.bindHost ?? "0.0.0.0";
@@ -326,13 +327,16 @@ export function createLan(options: LanOptions): Lan {
       ? undefined
       : { port: listening.port, pin: listening.material.pin, addresses: [...addresses] };
 
-  /** The key and certificate kept, for a start; when there is no key to listen with, says so. */
+  /** The engine's key, for a start; the shell says when there is none to listen with. */
   const kept = (): LanMaterial | { refused: string } => {
-    const material = lanMaterial(home, false);
+    const material = key.now();
     if ("refused" in material) {
-      // The wire's word for a key that is gone, from when only a certificate could be.
-      reason = material.refused === LAN_NO_KEY_LINE ? "no-certificate" : "failed";
-      log?.(material.refused);
+      reason =
+        material.refused === KEY_GONE
+          ? "no-certificate"
+          : material.refused === KEY_UNREADABLE
+            ? "key-unreadable"
+            : "failed";
     }
     return material;
   };
@@ -360,7 +364,7 @@ export function createLan(options: LanOptions): Lan {
 
   /** `mine`: the turns off so far when it was asked for; one after it lets go of what it made. */
   const turnOn = async (payload: Record<string, unknown>, mine: number) => {
-    if (Object.keys(payload).some((key) => key !== "port")) return { refused: LAN_BAD_PORT };
+    if (Object.keys(payload).some((name) => name !== "port")) return { refused: LAN_BAD_PORT };
     if (payload.port !== undefined && !validPort(payload.port)) return { refused: LAN_BAD_PORT };
     if (platform === "win32") return { refused: LAN_NOT_ON_WINDOWS };
     if (mine !== epoch) return { refused: LAN_TURNED_OFF };
@@ -370,7 +374,7 @@ export function createLan(options: LanOptions): Lan {
         ? { value: shown()! }
         : { refused: lanListensOn(listening.port) };
     }
-    const material = lanMaterial(home, true);
+    const material = key.now();
     if ("refused" in material) return material;
     const opened = await open(material, port);
     if (opened === "taken") return { refused: lanPortTaken(port) };
@@ -412,7 +416,7 @@ export function createLan(options: LanOptions): Lan {
       // In turn, so a `lan.on` that comes meanwhile waits for it.
       const mine = epoch;
       await inTurn(async () => {
-        if (mine !== epoch) return;
+        if (mine !== epoch || listening !== undefined) return;
         const material = kept();
         if (!("refused" in material)) {
           const opened = await open(material, port ?? firstPort);

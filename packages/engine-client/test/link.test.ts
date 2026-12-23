@@ -120,6 +120,26 @@ describe("an engine's link", () => {
     expect(parseEngineLink(`${pairLink(lan, CODE, pin)}&pin=${pin}`)).toBeNull();
   });
 
+  it("#4551: names the engine's key on any link, exactly as the engine writes one", () => {
+    const key = Buffer.alloc(32, 0xa7).toString("base64url");
+    for (const [host, pin] of [
+      ["box.tailnet.example"],
+      ["127.0.0.1:4410"],
+      ["studio:51234", key],
+    ]) {
+      const link = pairLink(host!, CODE, pin, key);
+      expect(parseEngineLink(link)).toMatchObject({ host, key, ...(pin && { pin }) });
+      expect(engineLink(host!, CODE, pin, key)).toBe(link);
+    }
+    const tunnel = pairLink("box.tailnet.example", CODE, undefined, key);
+    // Never taken for the pin, which is another connection's to check.
+    expect(parseEngineLink(tunnel)).not.toHaveProperty("pin");
+    expect(parseEngineLink(pairLink("box.tailnet.example", CODE))).not.toHaveProperty("key");
+    for (const bad of [key.slice(1), `${key}A`, `${key.slice(0, 42)}B`, ""])
+      expect(parseEngineLink(pairLink("studio", CODE, undefined, bad)), bad).toBeNull();
+    expect(parseEngineLink(`${tunnel}&key=${key}`)).toBeNull();
+  });
+
   it("takes only 127.0.0.1, localhost and [::1] as this device, and dials any other spelling encrypted, as written", () => {
     for (const host of ["127.0.0.1:4410", "localhost:4410", "[::1]:4410"]) {
       const link = parseEngineLink(pairLink(host, CODE))!;

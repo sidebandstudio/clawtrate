@@ -167,3 +167,37 @@ it("#3655: a stuck voice is stopped even when its input closes without a respons
   readers[0]!.emit("close", 0);
   expect(report).toHaveBeenCalledOnce();
 });
+
+it("#4658: the voices to choose from are read anew each time, whole, and only names a reading takes", async () => {
+  const lists: Reader[] = [];
+  const voice = (await macVoice((mode) => {
+    const child = new Reader();
+    if (mode === "--voice")
+      queueMicrotask(() => {
+        child.reply(available);
+        child.emit("close", 0);
+      });
+    else {
+      expect(mode).toBe("--voices");
+      lists.push(child);
+    }
+    return child;
+  }, new AbortController().signal))!;
+  const list = async (bytes: Buffer, status = 0) => {
+    const names = voice.voices();
+    const child = lists.at(-1)!;
+    // A letter of two bytes can be cut between two reads.
+    child.stdout.write(bytes.subarray(0, 15));
+    child.stdout.write(bytes.subarray(15));
+    child.emit("close", status);
+    return names;
+  };
+  const line = (voices: unknown) => Buffer.from(JSON.stringify({ voices }) + "\n");
+  expect(await list(line(["Amélie", "Tom"]))).toEqual(["Amélie", "Tom"]);
+  expect(await list(line(["Zoe", "", " ", 4, "a\nb", "x".repeat(101)]))).toEqual(["Zoe"]);
+  expect(lists).toHaveLength(2);
+  await expect(list(line(["Tom"]), 1)).rejects.toThrow("The voices couldn’t be read.");
+  await expect(list(line("Tom"))).rejects.toThrow("The voices couldn’t be read.");
+  await expect(list(Buffer.from("?"))).rejects.toThrow("The voices couldn’t be read.");
+  await expect(list(line(["x".repeat(40_000)]))).rejects.toThrow("The voices couldn’t be read.");
+});
