@@ -70,7 +70,7 @@ import {
 import { accountsOn, foldAccounts } from "./fold/accounts.ts";
 import { foldShell } from "./fold/shell.ts";
 import { foldUsage } from "./fold/usage.ts";
-import { askedBotOf, loadingTranscript, transcriptOf } from "./fold/transcript.ts";
+import { askedBotOf, isGoing, loadingTranscript, transcriptOf } from "./fold/transcript.ts";
 import type { HostClient } from "./host.ts";
 import { CameBack, NotAvailable, OutcomeUnknownError, Withdrawn } from "./errors.ts";
 import { createBotPictures, type PictureRead } from "./pictures.ts";
@@ -858,10 +858,19 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                 Object.keys(state.tasksByBot).find((id) =>
                   state.tasksByBot[id]!.some((task) => task.key === targetId),
                 );
+              const going = (state: ClawtrateState) =>
+                isGoing(
+                  state.tasksByBot[lister(state) ?? ""]?.find(({ key }) => key === targetId)
+                    ?.status,
+                );
               const botId = messagedBotId ?? lister(after);
               const name = (state: ClawtrateState) =>
                 state.bots.find((bot) => bot.id === botId)?.name;
-              return name(before) !== name(after) || lister(before) !== lister(after);
+              return (
+                name(before) !== name(after) ||
+                lister(before) !== lister(after) ||
+                going(before) !== going(after)
+              );
             });
             if (changed) show(taskId);
           }
