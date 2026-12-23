@@ -375,17 +375,23 @@ export class ChatServices {
           });
   }
 
-  /** The sign-in there has ended, or never will by itself: said until its person takes it off. */
+  /**
+   * The sign-in there has ended, or never will by itself: said until its person takes it off. The
+   * second also for a link unlinked here whose end the service hasn't answered yet: it tells of a
+   * sign-in before it answers, and then has nothing more to say.
+   */
   #revoked({ service, t, workspaceId }: ChatRevoked | ChatUnrevoked): void {
     const { changes } = this.#db
       .prepare(
         `${
           t === "revoked"
             ? "DELETE FROM chat_service_links"
-            : "UPDATE chat_service_links SET trouble = 'unrevoked', gone_at = NULL"
-        } WHERE service = ? AND workspace_id = ? AND gone_at IS NOT NULL`,
+            : "UPDATE chat_service_links SET trouble = 'unrevoked', gone_at = NULL, held = 0"
+        } WHERE service = ?1 AND workspace_id = ?2 AND (gone_at IS NOT NULL OR (?3 = 'unrevoked'
+           AND held = 1 AND id NOT IN (SELECT id FROM chat_links)
+           AND id NOT IN (SELECT value FROM json_each(?4))))`,
       )
-      .run(text(service), text(workspaceId));
+      .run(text(service), text(workspaceId), t, JSON.stringify([...this.#making]));
     if (changes === 0) return;
     this.#listen();
     this.#socket.update();

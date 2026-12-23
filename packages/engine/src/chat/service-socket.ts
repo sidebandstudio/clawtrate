@@ -313,8 +313,8 @@ export class ChatSocket {
 
   #later(): void {
     // A little apart, so the engines a service let go of don't all come back together.
-    const wait = this.#wait * (0.75 + Math.random() / 4);
     const most = this.#refused ? CHAT_REFUSED_MAX_MS : CHAT_RETRY_MAX_MS;
+    const wait = Math.min(this.#wait, most) * (0.75 + Math.random() / 4);
     this.#wait = Math.min(this.#wait * 2, most);
     this.#retry = this.#options.clock.after(wait, () => {
       this.#retry = undefined;

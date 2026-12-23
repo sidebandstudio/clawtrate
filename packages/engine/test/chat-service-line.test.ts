@@ -155,6 +155,27 @@ it("#4187: an unlinking whose answer was lost asks again, and still hears that S
   await soon(() => expect(engine.links()?.links).toEqual([]));
 });
 
+it("#4187: a sign-in that never ended is said also when the unlinking's own answer never came", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const linkId = await engine.link();
+  // The service ends the link, the line goes, and Slack is given up on before the engine is back.
+  service.calling = (call) => {
+    if (call.kind !== "end") return undefined;
+    service.calling = () => undefined;
+    service.links.delete(linkId);
+    service.cut();
+    service.ends("unrevoked");
+    return new Promise(() => {});
+  };
+  await engine.call("unlink", { linkId });
+  await soon(() => expect(service.calls.filter(({ kind }) => kind === "end")).toHaveLength(2));
+  await soon(() => expect(service.socket?.readyState).toBe(3));
+  expect(engine.links()?.links).toMatchObject([{ id: linkId, trouble: "unrevoked" }]);
+  await engine.call("unlink", { linkId });
+  await soon(() => expect(engine.links()?.links).toEqual([]));
+});
+
 it("#4187: a new link in the workspace takes the place of a sign-in that never ended", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);
@@ -168,7 +189,10 @@ it("#4187: a new link in the workspace takes the place of a sign-in that never e
 });
 
 it("#4187: where the service doesn't take the sign-in the waits grow to ten minutes, and begin again after", async () => {
-  const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+  // Its 15th to 17th tries find no service at all.
+  let tries = 0;
+  const away = () => ++tries > 14 && tries <= 17;
+  const wss = new WebSocketServer({ port: 0, host: "127.0.0.1", verifyClient: () => !away() });
   await once(wss, "listening");
   const origin = `http://127.0.0.1:${(wss.address() as AddressInfo).port}`;
   const key = chatKey(tempDir("chat-key-"));
@@ -207,10 +231,13 @@ it("#4187: where the service doesn't take the sign-in the waits grow to ten minu
     wss.close();
   });
   socket.update();
-  await soon(() => expect(waits.length).toBeGreaterThan(12));
+  await soon(() => expect(waits.length).toBeGreaterThan(24));
   expect(waits[0]).toBeLessThanOrEqual(1_000);
   expect(waits[12]).toBeGreaterThan(7 * 60_000);
   expect(Math.max(...waits)).toBeLessThanOrEqual(CHAT_REFUSED_MAX_MS);
+  // Not even the first wait after a try that found nobody is one of the long ones.
+  expect(Math.max(...waits.slice(14, 17))).toBeLessThanOrEqual(60_000);
+  expect(waits[24]).toBeGreaterThan(7 * 60_000);
   taken = true;
   const before = waits.length;
   await soon(() => expect(waits.length).toBeGreaterThan(before + 12));

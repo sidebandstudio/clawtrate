@@ -1457,6 +1457,58 @@ it("#4187: its run is given no tools, note, skill, late reply or files to hand, 
   expect(JSON.stringify(f.given.at(-1))).toContain("The tide turns at noon.");
 });
 
+it("#4187: no routine runs in a chat from there: a brief is refused, and one already in it goes on in a new chat", async () => {
+  const f = await open();
+  const link = f.link();
+  await f.take(f.message(link));
+  const taskId = f.taskOf(link);
+  let n = 0;
+  const brief = () => {
+    const payload = {
+      botId: "maple",
+      taskId,
+      name: "Morning brief",
+      text: "Write my brief.",
+      schedule: { kind: "cron", expression: "0 8 * * *", timeZone: "UTC" },
+      target: "one-task",
+      purpose: "brief",
+      reads: [{ kind: "tasks" }],
+      deliver: { chat: true, phone: false },
+    };
+    const command = { id: `brief-${++n}`, kind: "checkin.create", payload, at: f.now, from: SAM };
+    return f.record.commit(command);
+  };
+  expect(brief().receipt.error).toBe(
+    "That chat is from Slack. Briefs go to chats you started in Clawtrate.",
+  );
+  const days = { days: [1], time: "08:00", timeZone: "UTC" };
+  const proposed = { botId: "maple", taskId, ...days };
+  expect(
+    f.record.commit({ id: "propose", kind: "brief.propose", payload: proposed, at: f.now }).receipt
+      .error,
+  ).toBe("A brief is proposed only in an open chat the person started in Clawtrate.");
+
+  // Its only message from there was taken back, and the thread still goes on in that task.
+  f.db.prepare("UPDATE messages SET via = NULL WHERE task_id = ?").run(taskId);
+  const { checkIn } = brief().events[0]!.payload as { checkIn: { id: string } };
+  const run = () =>
+    f
+      .commit("checkin.run", { checkInId: checkIn.id }, SAM)
+      .events.find(({ kind }) => kind === "message.sent")!.taskId;
+  expect(run()).toBe(taskId);
+  await f.idle();
+  await f.take(f.message(link, { text: "the harbour" }));
+  expect(f.taskOf(link)).toBe(taskId);
+  const moved = run();
+  expect(moved).not.toBe(taskId);
+  await f.idle();
+  expect(f.opened.at(-1)!.answersOnly).toBeUndefined();
+  expect(JSON.stringify(f.given.at(-1))).not.toContain("the harbour");
+  // It stays in that one, as any routine whose chat is gone does.
+  expect(run()).toBe(moved);
+  await f.idle();
+});
+
 it("#4187: its history has only what was finished, and what it says on the way is no part of its answer", async () => {
   const f = await open();
   const link = f.link();
