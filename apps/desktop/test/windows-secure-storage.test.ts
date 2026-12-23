@@ -6,9 +6,10 @@
 // of its own, stay locked and unchanged there; copied with the profile's `Local State`, where that
 // key is kept, the same Windows account opens them. A process stopped just after saving, on a
 // profile whose key a normal quit kept, leaves what it saved to reopen. On a fresh profile the
-// first process's key may not be on disk yet: the check reads whether `Local State` holds it, and
-// requires the lists to reopen if it does, or to stay sealed, kept aside unchanged when computers
-// are paired again, if it doesn't. A removal while another program holds the computers' file isn't
+// first process's key may not be on disk yet: the check reads whether `Local State`, or the
+// temporary file Chromium puts in its place when it is missing, holds it, and requires the lists
+// to reopen if it does, or to stay sealed, kept aside unchanged when computers are paired again,
+// if it doesn't. A removal while another program holds the computers' file isn't
 // said to be kept, leaves the old file, and lands when tried again once that program lets go.
 // Every value is random and made for this run, no file holds a token or a view's words in plain
 // text, the key's value is never read out, and every folder the processes are given (profile,
@@ -29,6 +30,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -326,19 +328,38 @@ function recordDigests({ paths }: Profile) {
   });
 }
 
+/** A temporary file Chromium 156 writes `Local State` to on Windows before it replaces the file. */
+const LOCAL_STATE_LEFT =
+  /^Local State[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/i;
+
 /**
- * Whether the profile's `Local State` holds the key safeStorage seals with on Windows: Electron
- * 45.7.0 keeps it DPAPI-sealed under `os_crypt.encrypted_key` there, in its session data folder,
- * which is `userData` here. Only whether it is there; its value is never read out.
+ * Whether the next launch on the profile reads the key safeStorage seals with on Windows: Electron
+ * 45.7.0 keeps it DPAPI-sealed under `os_crypt.encrypted_key` in `Local State`, in its session data
+ * folder, which is `userData` here. With no `Local State`, Chromium's next read first puts the
+ * newest temporary file a stopped write left in its place (`RestoreMissingFileIfNeeded` in
+ * base/files/important_file_writer.cc), so that file is the one read then. A file that isn't
+ * whole JSON holds no key for Chromium either. Only whether the key is there; its value is never
+ * read out.
  */
 function keyKept({ paths }: Profile): boolean {
-  const file = join(paths.userData, "Local State");
-  if (!existsSync(file)) return false;
-  const state = JSON.parse(readFileSync(file, "utf8")) as {
-    os_crypt?: { encrypted_key?: unknown };
-  };
-  const key = state.os_crypt?.encrypted_key;
-  return typeof key === "string" && key !== "";
+  let file = join(paths.userData, "Local State");
+  if (!existsSync(file)) {
+    const left = readdirSync(paths.userData)
+      .filter((name) => LOCAL_STATE_LEFT.test(name))
+      .map((name) => join(paths.userData, name))
+      .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+    if (left[0] === undefined) return false;
+    file = left[0];
+  }
+  try {
+    const state = JSON.parse(readFileSync(file, "utf8")) as {
+      os_crypt?: { encrypted_key?: unknown };
+    };
+    const key = state.os_crypt?.encrypted_key;
+    return typeof key === "string" && key !== "";
+  } catch {
+    return false;
+  }
 }
 
 /** The copies the stores moved aside in the profile, each name with a hash of its bytes. */
