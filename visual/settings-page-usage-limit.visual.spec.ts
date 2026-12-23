@@ -68,6 +68,15 @@ const sent = (page: Page) =>
       command.type === "setBotWeekLimit" ? [{ botId: command.botId, limit: command.limit }] : [],
     ),
   );
+/** Otto's limit as someone else has just set or removed it. */
+const setLimit = (page: Page, weekLimit: WeekLimit | null) =>
+  page.evaluate((weekLimit) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      bots: state.bots.map((bot) => (bot.id === "otto" ? { ...bot, weekLimit } : bot)),
+    }));
+  }, weekLimit);
 /** Opens a bot's own page from the list. */
 async function openBot(page: Page, bot: string) {
   await page.locator(`.u-bot[data-bot="${bot}"]`).click();
@@ -103,6 +112,46 @@ for (const size of [WIDE, PHONE]) {
         await expect(idle.locator(".u-bot-total")).toHaveText("0");
         await usage.getByTestId("usage-bots").scrollIntoViewIfNeeded();
         await shot(page, "list");
+      });
+
+      test(`#4832: a bot with no use in a time not all counted says so, never 0 (${theme}, ${size.name})`, async ({
+        page,
+      }) => {
+        const usage = await openLimits(page, {}, { theme });
+        const idle = usage.locator('.u-bot[data-bot="quartermaster"]');
+        await expect(idle.locator(".u-bot-total")).toHaveText("0");
+        // Counting began 60 days before.
+        await page.getByRole("radio", { name: "90d" }).click();
+        await expect(idle.locator(".u-bot-total")).toHaveText("–");
+        await expect(idle.locator(".u-bot-total")).toHaveAttribute("title", "Not counted yet");
+        await expect(idle).toHaveAccessibleName(/, Not counted yet\. Open its usage\.$/);
+        await usage.getByTestId("usage-bots").scrollIntoViewIfNeeded();
+        await shot(page, "not-counted");
+      });
+
+      test(`#4832: a limit changed since the dialog opened is said once, and the next Save goes through (${theme}, ${size.name})`, async ({
+        page,
+      }) => {
+        await openLimits(page, { otto: limit(4_000_000) }, { theme });
+        await button(page, "otto").click();
+        await field(page).fill("5000000");
+        await setLimit(page, limit(3_000_000));
+        const save = dialog(page).getByRole("button", { name: "Save changes" });
+        await save.click();
+        await expect(dialog(page).getByRole("alert")).toHaveText("Its limit was changed since.");
+        await expect(field(page)).toHaveValue("5,000,000");
+        expect(await sent(page)).toEqual([]);
+        await shot(page, "changed");
+        await save.click();
+        await expect(dialog(page)).toHaveCount(0);
+        const five = { tokens: 5_000_000, pause: true, once: false };
+        expect((await sent(page)).map((each) => each.limit)).toEqual([five]);
+        // Undo puts back what was there: theirs.
+        await notice(page).getByRole("button", { name: "Undo" }).click();
+        const theirs = { tokens: 3_000_000, pause: true, once: false };
+        await expect
+          .poll(async () => (await sent(page)).map((each) => each.limit))
+          .toEqual([five, theirs]);
       });
 
       test(`#4659: the dialog starts with no number, says what happens at the one typed, and saves it (${theme}, ${size.name})`, async ({
@@ -331,17 +380,42 @@ for (const size of [WIDE, PHONE]) {
       await field(page).fill("4000000");
       await field(page).press("Enter");
       await expect(notice(page)).toBeVisible();
-      await page.evaluate((weekLimit) => {
-        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-        clawtrateFixture.setState((state) => ({
-          ...state,
-          bots: state.bots.map((bot) => (bot.id === "otto" ? { ...bot, weekLimit } : bot)),
-        }));
-      }, limit(1_000_000));
+      await setLimit(page, limit(1_000_000));
       await notice(page).getByRole("button", { name: "Undo" }).click();
       await expect(notice(page)).toContainText("Its limit was changed since.");
       expect(await sent(page)).toHaveLength(1);
       await expect(button(page, "otto")).toHaveText("Paused");
+    });
+
+    test(`#4832: Remove, and a limit someone else set, changed again or removed, each say it once (${size.name})`, async ({
+      page,
+    }) => {
+      await openLimits(page, { otto: limit(4_000_000) });
+      const said = dialog(page).getByRole("alert");
+      const press = (name: string) => dialog(page).getByRole("button", { name }).click();
+      await button(page, "otto").click();
+      await setLimit(page, limit(4_000_000, { pause: false }));
+      await press("Remove limit");
+      await expect(said).toHaveText("Its limit was changed since.");
+      // Changed once more before the next press: said again.
+      await setLimit(page, limit(2_000_000));
+      await press("Remove limit");
+      await expect(said).toHaveText("Its limit was changed since.");
+      expect(await sent(page)).toEqual([]);
+      await press("Remove limit");
+      await expect(dialog(page)).toHaveCount(0);
+      expect((await sent(page)).map((each) => each.limit)).toEqual([null]);
+      // Set by someone else while the dialog for a first limit was open.
+      await button(page, "otto").click();
+      await field(page).fill("5000000");
+      await setLimit(page, limit(3_000_000));
+      await field(page).press("Enter");
+      await expect(said).toHaveText("Its limit was changed since.");
+      // And to what was typed: nothing is left to save.
+      await setLimit(page, limit(5_000_000));
+      await field(page).press("Enter");
+      await expect(dialog(page)).toHaveCount(0);
+      expect(await sent(page)).toHaveLength(1);
     });
 
     test(`#4659: a limit the engine refuses stays in the dialog with its reason (${size.name})`, async ({
