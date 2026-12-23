@@ -101,17 +101,14 @@ export const CHAT_DECIDERS: Record<string, Decider> = {
   },
 
   /**
-   * A message that waited goes, as one cancelled before its bot had it does. A chat with nothing
-   * else in it goes too: the next message there starts a new one.
+   * A message that waited goes, as one cancelled before its bot had it does. With `alone` its task
+   * goes too, as nothing else was ever in it: the next message there starts a new one.
    */
   "chat.dismiss"(state, { payload }) {
     const message = state.message(String(payload.messageId));
     if (message === undefined || !waitsForStart(state, message)) return GONE;
-    const task = state.task(message.taskId);
-    const empty = task?.isMain === false && state.messages(task.id).length === 1;
-    const left = empty
-      ? [{ kind: "task.deleted", taskId: task.id, payload: { botId: task.botId } }]
-      : [];
-    return { events: [goes(message), ...left], effects: [] };
+    const { botId } = state.task(message.taskId)!;
+    const left = { kind: "task.deleted", taskId: message.taskId, payload: { botId } };
+    return { events: [goes(message), ...(payload.alone === true ? [left] : [])], effects: [] };
   },
 };

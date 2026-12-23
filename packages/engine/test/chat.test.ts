@@ -734,11 +734,15 @@ it("#4187: a person has at most twenty open messages on all their links, and nob
   expect(f.chat.receive(f.undated(last))).toEqual({ result: "full" });
 });
 
-it("#4187: a message that goes unanswered takes a chat with nothing else in it along, and the next one there starts anew", async () => {
+it("#4187: a late message its person says no to takes the chat it started along, and the next one starts anew", async () => {
   const f = await open();
   const link = f.link();
   const tasks = f.count("tasks");
-  f.chat.dismiss(SAM, await f.take(f.undated(link, { threadId: "100.5" })));
+  const seq = await f.take(f.undated(link, { threadId: "100.5" }));
+  // Only looking at it leaves nothing there.
+  for (const unread of [true, false])
+    f.commit("task.mark", { taskId: f.taskOf(link), unread }, APP);
+  f.chat.dismiss(SAM, seq);
   expect([f.count("tasks"), f.count("messages")]).toEqual([tasks, 0]);
 
   await f.take(f.message(link, { threadId: "100.5", text: "And now?" }));
@@ -748,6 +752,51 @@ it("#4187: a message that goes unanswered takes a chat with nothing else in it a
   f.chat.dismiss(SAM, await f.take(f.undated(link, { threadId: "100.5" })));
   expect(f.words(f.taskOf(link))).toEqual(words);
   expect(f.count("tasks")).toBe(tasks + 1);
+});
+
+it("#4187: a chat in which a person did anything stays when they say no to its late message", async () => {
+  const f = await open();
+  const link = f.link();
+  const file = { name: "a.txt", type: "text/plain", size: 10, hash: "a".repeat(64) };
+  const did: [string, Record<string, unknown>][] = [
+    ["task.rename", { title: "The harbor" }],
+    ["task.pin", { pinned: true }],
+    ["task.model.set", { effort: "high" }],
+    ["file.put", file],
+    ["call.start", { speech: "local" }],
+  ];
+  for (const [n, [kind, payload]] of did.entries()) {
+    const seq = await f.take(f.undated(link, { threadId: `20${n}.5` }));
+    const taskId = f.taskOf(link);
+    f.commit(kind, { taskId, ...payload }, APP);
+    f.chat.dismiss(SAM, seq);
+    expect(f.chat.outcome(seq), kind).toBe("ended");
+    expect(
+      f.record.view((state) => state.task(taskId)?.id),
+      kind,
+    ).toBe(taskId);
+    expect(f.words(taskId), kind).toEqual([]);
+  }
+});
+
+it("#4187: a late message that ends without its person's no leaves its chat", async () => {
+  const f = await open();
+  const link = f.link();
+  const ends: ((taskId: string) => void)[] = [
+    (taskId) => void f.commit("task.archive", { taskId }, APP),
+    () => void f.chat.move(SAM, link.id, "cedar"),
+    () => void f.chat.unlink(SAM, link.id),
+  ];
+  const left: string[] = [];
+  for (const [n, end] of ends.entries()) {
+    const seq = await f.take(f.undated(link, { threadId: `30${n}.5` }));
+    left.push(f.taskOf(link));
+    end(left[n]!);
+    expect(f.chat.waiting(SAM), String(seq)).toEqual([]);
+  }
+  f.commit("task.restore", { taskId: left[0]! }, APP);
+  expect(left.map((taskId) => f.record.view((state) => state.task(taskId)?.id))).toEqual(left);
+  expect(left.map((taskId) => f.words(taskId))).toEqual([[], [], []]);
 });
 
 it("#4187: a link takes at most sixty messages in an hour, however soon each is over", async () => {

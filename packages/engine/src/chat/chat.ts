@@ -854,14 +854,14 @@ export class Chat {
   }
 
   /**
-   * A message that waits goes, never run. A reply that waits is not posted, and its answer stays in
-   * its task. A turn is stopped as any other is. False when it ended nothing, as when the reply is
-   * on its way already.
+   * A message that waits goes, never run, and so does a task nothing else happened in. A reply that
+   * waits is not posted, and its answer stays in its task. A turn is stopped as any other is. False
+   * when it ended nothing, as when the reply is on its way already.
    */
   dismiss(from: From, seq: number): boolean {
     const live = this.#theirs(from, seq);
     if (live === undefined || live.state === "running") return false;
-    this.#end(seq);
+    this.#end(seq, this.#alone(live.messageId));
     return true;
   }
 
@@ -1184,15 +1184,29 @@ export class Chat {
       .run(outcome, seq);
   }
 
+  /**
+   * True when its task was made for this message and only ever looked at since. Anything a person did
+   * there keeps it: a name, a pin, a model, a file put in it, a call, the archive.
+   */
+  #alone(messageId: string): boolean {
+    const happened = this.#db
+      .prepare(
+        `SELECT kind FROM events WHERE kind <> 'task.marked'
+           AND task_id = (SELECT task_id FROM messages WHERE id = ?) ORDER BY sequence`,
+      )
+      .all(messageId);
+    return happened.map(({ kind }) => kind).join() === "task.created,message.sent";
+  }
+
   /** Ends open work: a message its bot never had goes, and a turn is stopped, in the same write. */
-  #end(seq: number): void {
+  #end(seq: number, alone = false): void {
     const row = this.#db
       .prepare(`SELECT state, message_id, turn_id FROM chat_events WHERE seq = ? AND ${OPEN}`)
       .get(seq);
     if (row === undefined) return;
     const settle = () => this.#settle(seq, "ended");
     if (row.state === "waiting")
-      this.#commit("chat.dismiss", { messageId: String(row.message_id) }, settle);
+      this.#commit("chat.dismiss", { messageId: String(row.message_id), alone }, settle);
     else if (row.state === "running")
       this.#commit("turn.stop", { turnId: String(row.turn_id) }, settle);
     else settle();
