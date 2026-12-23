@@ -193,6 +193,18 @@ describe("#3873: Undo on a bot's change to one of the person's settings", () => 
     expect(button()).toBeUndefined();
   });
 
+  it("#3873: a refusal that may pass, as while another bot has the deleted bot's name, keeps Undo", async () => {
+    const refused = "Another bot is called Writer now. Rename it first, then press Undo.";
+    await draw({}, "Ana deleted Writer.");
+    await press();
+    await act(async () => sent[0]!.refuse(refused, "undo-unfinished"));
+    expect(said()).toBe(`Ana deleted Writer. Undo didn't go through: ${refused}`);
+    expect(button()).toBeDefined();
+    await press();
+    await act(async () => sent[1]!.refuse("There is nothing to undo."));
+    expect(button()).toBeUndefined();
+  });
+
   it("#3873: a newer change of the setting, or a connection that may not change settings, leaves the sentence without Undo", async () => {
     await draw({ replaced: true });
     expect(said()).toBe(SAID);

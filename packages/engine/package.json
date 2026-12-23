@@ -26,6 +26,7 @@
     "./skill-file": "./src/bots/skill-file.ts",
     "./file-not-removed": "./src/tools/file-not-removed.ts",
     "./safe-file-name": "./src/safe-file-name.ts",
+    "./delete-words": "./src/bots/delete-words.ts",
     "./update-words": "./src/update-words.ts"
   },
   "scripts": {

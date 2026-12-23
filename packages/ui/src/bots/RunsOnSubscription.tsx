@@ -127,9 +127,9 @@ export function RunsOnSheet({
   const bridge = useBridge();
   const lineOf = useSubscriptionLine();
   const bot = useClawtrateState().bots.find((each) => each.id === botId);
-  // Said before the press that moves it: the bot doesn't run where it can't ask first.
+  // Said before the press that puts it there: the bot doesn't run where it can't ask first.
   const cantAsk = (agent: string) =>
-    bot && connection.askFirst && agent !== binding.provider
+    bot && connection.askFirst && !(chosen && agent === binding.provider)
       ? moveLine(bot, agent, connection.askFirst.on, botName)
       : null;
   const [moving, setMoving] = useState<string | null>(null);
@@ -177,65 +177,74 @@ export function RunsOnSheet({
           </button>
         </header>
         <div className="b-body">
-          {subscriptionGroups(accounts.accounts).map((group) => (
-            <div key={group.agent} role="radiogroup" aria-labelledby={`b-runs-on-${group.agent}`}>
-              <h4 className="b-group" id={`b-runs-on-${group.agent}`}>
-                {agentName(group.accounts[0]!)}
-                {group.agent !== binding.provider && " · Uses its default model"}
-              </h4>
-              {cantAsk(group.agent) && <p className="b-hint">{cantAsk(group.agent)}</p>}
-              <ul className="b-choices">
-                {group.accounts.map((account) => {
-                  const plan = providerPlan(account);
-                  const bots = accounts.bindings.filter((each) => each.account === account.id);
-                  const line = lineOf(account, bots.length);
-                  // Its plan, then what is left.
-                  const parts = [plan, line?.text ?? null];
-                  const shown = parts.filter(Boolean).join(" · ");
-                  const logo = engineAgentLogo(account.provider);
-                  const current = chosen && account.id === binding.account;
-                  return (
-                    <li key={account.id}>
-                      <button
-                        type="button"
-                        className="b-choice"
-                        role="radio"
-                        aria-checked={current}
-                        aria-disabled={!admin || undefined}
-                        data-account={account.id}
-                        data-b-focus={current ? "" : undefined}
-                        onClick={() => {
-                          if (admin) void move(account);
-                        }}
-                      >
-                        {logo && <AgentLogo logo={logo} className="b-agent-logo" />}
-                        <span className="b-choice-text">
-                          <span className="b-choice-title">
-                            <span className="b-choice-name">
-                              {providerName(account, accounts.accounts)}
+          {subscriptionGroups(accounts.accounts).map((group) => {
+            const stops = cantAsk(group.agent);
+            const stopsId = `b-runs-on-stops-${group.agent}`;
+            return (
+              <div key={group.agent} role="radiogroup" aria-labelledby={`b-runs-on-${group.agent}`}>
+                <h4 className="b-group" id={`b-runs-on-${group.agent}`}>
+                  {agentName(group.accounts[0]!)}
+                  {group.agent !== binding.provider && " · Uses its default model"}
+                </h4>
+                {stops && (
+                  <p className="b-hint" id={stopsId}>
+                    {stops}
+                  </p>
+                )}
+                <ul className="b-choices">
+                  {group.accounts.map((account) => {
+                    const plan = providerPlan(account);
+                    const bots = accounts.bindings.filter((each) => each.account === account.id);
+                    const line = lineOf(account, bots.length);
+                    // Its plan, then what is left.
+                    const parts = [plan, line?.text ?? null];
+                    const shown = parts.filter(Boolean).join(" · ");
+                    const logo = engineAgentLogo(account.provider);
+                    const current = chosen && account.id === binding.account;
+                    return (
+                      <li key={account.id}>
+                        <button
+                          type="button"
+                          className="b-choice"
+                          role="radio"
+                          aria-checked={current}
+                          aria-describedby={stops ? stopsId : undefined}
+                          aria-disabled={!admin || undefined}
+                          data-account={account.id}
+                          data-b-focus={current ? "" : undefined}
+                          onClick={() => {
+                            if (admin) void move(account);
+                          }}
+                        >
+                          {logo && <AgentLogo logo={logo} className="b-agent-logo" />}
+                          <span className="b-choice-text">
+                            <span className="b-choice-title">
+                              <span className="b-choice-name">
+                                {providerName(account, accounts.accounts)}
+                              </span>
                             </span>
+                            {shown && (
+                              <span className="b-choice-sub">
+                                {line?.warn ? (
+                                  <>
+                                    {plan ? `${plan} · ` : ""}
+                                    <span data-tone="warn">{line.text}</span>
+                                  </>
+                                ) : (
+                                  shown
+                                )}
+                              </span>
+                            )}
                           </span>
-                          {shown && (
-                            <span className="b-choice-sub">
-                              {line?.warn ? (
-                                <>
-                                  {plan ? `${plan} · ` : ""}
-                                  <span data-tone="warn">{line.text}</span>
-                                </>
-                              ) : (
-                                shown
-                              )}
-                            </span>
-                          )}
-                        </span>
-                        <CheckIcon className="b-tick" />
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ))}
+                          <CheckIcon className="b-tick" />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            );
+          })}
           {error && (
             <p className="b-field-error" role="alert">
               {error}

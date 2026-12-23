@@ -898,6 +898,19 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     expect(DARK["accent-soft"]).not.toBe(LIGHT["accent-soft"]);
   });
 
+  it("#1905: a badge shows its press, as a pill does, and lets go when the finger slides off", async () => {
+    const drawn = await drawEngine(await onEngine(), { dark: true });
+    await hold(drawn, theirs(drawn));
+    await choose("React");
+    await choose(/Thumbs up/);
+    const badge = () => one(drawn, "reaction");
+    const fill = () => badge().findByType("View" as never).props.style.backgroundColor;
+    await act(async () => badge().props.onPressIn({ nativeEvent: {} }));
+    expect(fill()).toBe(DARK["bg-inset"]);
+    await act(async () => badge().props.onPressOut({ nativeEvent: {} }));
+    expect(fill()).toBe(DARK["accent-soft"]);
+  });
+
   it("F-067: a reply on its way opens on a file-only parent, whose name is plain text, and counts only once the engine has it", async () => {
     // A name in markdown's link syntax: the parent shows it as words, never as a link.
     const fileName = "[notes](example.com).txt";

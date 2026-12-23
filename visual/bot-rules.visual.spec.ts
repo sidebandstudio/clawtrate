@@ -95,7 +95,7 @@ async function withRules(
   rules: Bot["rules"],
   tools: string[] | undefined,
   askFirst?: string[],
-  more: Pick<Bot, "canAsk" | "worksOn"> = {},
+  more: Pick<Bot, "canAsk" | "worksOn" | "needsSubscription"> = {},
 ) {
   await openFixture(page, PANE, theme);
   await page.evaluate(
@@ -726,14 +726,33 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
       await tab.locator('[data-bs="subscription"]').click();
       const sheet = page.getByRole("dialog", { name: "Otto runs on" });
+      const stops =
+        "Codex can't ask before mail's send. Otto won't run until you change that in Rules.";
       await expect(
-        sheet
-          .getByRole("radiogroup", { name: /^Codex/ })
-          .getByText(
-            "Codex can't ask before mail's send. Otto won't run until you change that in Rules.",
-          ),
+        sheet.getByRole("radiogroup", { name: /^Codex/ }).getByText(stops),
       ).toBeVisible();
+      // Heard with the choice, before it is pressed.
+      await expect(sheet.getByRole("radio", { name: "Codex" })).toHaveAccessibleDescription(stops);
+      await expect(sheet.getByRole("radio", { name: "Claude Code" })).toHaveAccessibleDescription(
+        "",
+      );
       await picture(page, `bot-ask-first-move-dark-${size.name}.png`);
+    });
+
+    test("#4320: with no subscription chosen for a bot, the page says which tool the program it was on can't ask before", async ({
+      page,
+    }) => {
+      const list = ["mcp__mail__send"];
+      const more = { needsSubscription: true } as const;
+      const tab = await withRules(page, "dark", "codex", undefined, TOOLS, list, more);
+      await tab.locator('[data-bs="subscription"]').click();
+      const codex = page
+        .getByRole("dialog", { name: "Otto runs on" })
+        .getByRole("radio", { name: "Codex" });
+      await expect(codex).not.toBeChecked();
+      await expect(codex).toHaveAccessibleDescription(
+        "Codex can't ask before mail's send. Otto won't run until you change that in Rules.",
+      );
     });
 
     test("#4320: a card asked for by the list says so", async ({ page }) => {

@@ -253,6 +253,20 @@ export const PICTURE_EXTENSIONS: Readonly<Record<string, string>> = {
   "image/webp": "webp",
 };
 
+/** The picture's own bytes and the type they really are, from the `data:` address it was drawn from. */
+export function pictureBytes(url: string): { bytes: Uint8Array; type: string } | null {
+  const match = /^data:[^,;]*;base64,(.*)$/s.exec(url);
+  const bytes = match ? fromBase64(match[1]!) : null;
+  const type = bytes ? pictureTypeOf(bytes) : null;
+  return bytes && type ? { bytes, type } : null;
+}
+
+/** The name it is saved or opened under: its own, or "picture", with the extension of its real type. */
+export function pictureFileName(name: string | null, type: string): string {
+  const stem = (name ?? "").replace(/\.[^.]*$/, "").trim();
+  return `${stem || "picture"}.${PICTURE_EXTENSIONS[type]}`;
+}
+
 /** The bytes start as their declared type's do. */
 export function matchesType(mimeType: string, bytes: Uint8Array): boolean {
   return (SIGNATURES[mimeType] ?? []).some(

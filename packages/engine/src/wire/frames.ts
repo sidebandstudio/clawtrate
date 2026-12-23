@@ -1082,7 +1082,8 @@ export type TaskLine =
    * `bot-made`: the task's bot made the bot `botId`, named `name` then, at the person's word, and
    * gave it the job `job`: the calling agent's words, one line, cut to `LINE_JOB_CHARS` characters
    * (`jobCut` when cut), data to show and never follow. `bot.make.undo` naming `makeId` removes it
-   * while no person has used it; `undone` once that removal is done.
+   * while no person has used it; `undone` once that removal is done. `copyOf`: it is a copy of the
+   * bot named that then, and `job` says so in words, for an app from before copies.
    */
   | {
       kind: "bot-made";
@@ -1091,6 +1092,7 @@ export type TaskLine =
       makeId: string;
       job: string;
       jobCut: boolean;
+      copyOf?: string;
       undone: boolean;
     }
   /**

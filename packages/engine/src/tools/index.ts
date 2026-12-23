@@ -78,7 +78,8 @@ export const SETTINGS_RULES = settingsRules(
     "set_new_bots_start chooses the subscription an agent's new bots start on; " +
     "rename_subscription gives a named one another name; remove_subscription removes a named " +
     "one, moving its bots, after a card the person allows; set_run_time_limit sets how many minutes " +
-    "any bot's reply may take before it is stopped. " +
+    "any bot's reply may take before it is stopped; copy_bot copies one of the person's bots under " +
+    "another name, and delete_bot deletes one, which always asks them first and keeps its folder. " +
     "check_for_update looks for a newer Clawtrate for the computer you run on, update_clawtrate " +
     "updates it there once no bot is at work, or at once after a card, and cancel_update calls off " +
     "one that still waits. " +
