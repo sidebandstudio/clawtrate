@@ -45,12 +45,14 @@ import { CreditsPane } from "./CreditsPane.tsx";
 import { AdvancedPage } from "./settings/AdvancedPage.tsx";
 import { GeneralPage } from "./settings/GeneralPage.tsx";
 import { PageActionSlot, TitleRow } from "./settings/parts.tsx";
+import { skillsGone, skillsShown, useSkillsSection } from "./settings/SkillsPage.tsx";
 import { UpdatesPage } from "./settings/UpdatesPage.tsx";
 import {
   ArrowBackIcon,
   AudioLinesIcon,
   BellIcon,
   BlocksIcon,
+  BookIcon,
   ChevronIcon,
   CommandIcon,
   DevicesIcon,
@@ -136,6 +138,8 @@ function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
       return <NodesIcon />;
     case "usage":
       return <TrendIcon />;
+    case "skills":
+      return <BookIcon />;
     case "gateway":
       return engine ? <DevicesIcon /> : <ShieldIcon />;
     case "allowed":
@@ -307,6 +311,7 @@ export function Settings({
   const shown = {
     access: accessShown,
     computerUse: computerUseShown(useClawtrateState()),
+    skills: skillsShown(connection),
     notifications: bridge.notifications !== undefined,
     voice: bridge.speech?.choice !== undefined,
   };
@@ -316,6 +321,9 @@ export function Settings({
   // The bots now live where none can use a Mac: its page goes, and Settings shows its first one.
   const computerUseLeft = computerUseGone(useClawtrateState());
   if (section === "computer-use" && computerUseLeft) setSectionState(engine ? "usage" : "accounts");
+  // The bots now live on an engine that keeps no shared skills.
+  if (section === "skills" && skillsGone(connection))
+    setSectionState(engine ? "usage" : "accounts");
   const sectionName = (id: Section, name: string) => sectionNameOn(engine, id, name);
   const [page, setPageState] = useState<SettingsPage | null>(null);
   // On a phone the list comes first; a section replaces it.
@@ -602,6 +610,13 @@ export function Settings({
     announce,
     shown: sectionShown && section === "access",
   });
+  const skillsSection = useSkillsSection({
+    bots,
+    toNav,
+    announce,
+    shown: sectionShown && section === "skills",
+    onClose,
+  });
   const pageBack = (
     <button
       type="button"
@@ -693,6 +708,8 @@ export function Settings({
         return { title: "Appearance", back: toNav, body: <AppearanceSection />, foot: null };
       case "usage":
         return engine ? usagePage : usageSection;
+      case "skills":
+        return skillsSection;
       case "access":
         return connections;
       case "computer-use":

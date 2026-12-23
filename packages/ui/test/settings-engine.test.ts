@@ -475,7 +475,13 @@ describe("#3737: Settings in plain words", () => {
 });
 
 /** Every page that has something in it on some devices or engines, here with something in it. */
-const ALL_SHOWN = { access: true, computerUse: true, notifications: true, voice: true };
+const ALL_SHOWN = {
+  access: true,
+  computerUse: true,
+  skills: true,
+  notifications: true,
+  voice: true,
+};
 
 describe("#4654: what has moved is found by its old words", () => {
   const found = (engine: boolean, query: string) =>

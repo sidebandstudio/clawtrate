@@ -2553,7 +2553,8 @@ button.b-open > .icon {
   font-weight: var(--weight-medium);
 }
 
-.b-subhead h3:focus {
+.b-subhead h3:focus,
+.b-tabgroup:focus {
   outline: none;
 }
 

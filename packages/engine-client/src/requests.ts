@@ -290,7 +290,7 @@ export function createRequests(prefix: string, support: () => Support = () => ({
             ? kindOf(frame.kind)
             : isConnectionRefusal(frame.kind) && entry.frame.kind.startsWith("connection.")
               ? frame.kind
-              : frame.kind === "undo-unfinished"
+              : frame.kind === "undo-unfinished" || frame.kind === "own-skill"
                 ? frame.kind
                 : ASK_END_KINDS.find((known) => known === frame.kind);
         const connectionId =

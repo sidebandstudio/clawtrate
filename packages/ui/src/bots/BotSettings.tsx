@@ -295,7 +295,8 @@ export function BotSettings({
       request.part === "model" ||
         request.part === "job" ||
         request.part === "runs-on" ||
-        request.part === "run-limit"
+        request.part === "run-limit" ||
+        request.part === "skills"
         ? "main"
         : request.part === "rules" || request.part === "knowledge"
           ? request.part

@@ -20,6 +20,7 @@ export const SettingsSlotsContext = createContext<SettingsSlots | null>(null);
 export const PROVIDERS_NAME = "Providers";
 export const USAGE_NAME = "Usage";
 export const COMPUTER_USE_TITLE = "Computer use";
+export const SKILLS_TITLE = "Skills";
 
 export type SettingsSection =
   | "accounts"
@@ -36,6 +37,8 @@ export type SettingsSection =
   /** Where this device has Dictate to turn on. */
   | "voice"
   | "usage"
+  /** On an engine that keeps the skills bots share. */
+  | "skills"
   | "gateway"
   | "updates"
   | "advanced";
@@ -56,7 +59,7 @@ export const SETTINGS_SECTIONS: Array<[SettingsSection, string, string]> = [
 /** Settings' list: four headed groups, each with its sections in order. */
 export const SETTINGS_GROUPS: ReadonlyArray<[string, readonly SettingsSection[]]> = [
   ["Preferences", ["general", "appearance", "notifications", "voice"]],
-  ["Bots", ["accounts", "usage"]],
+  ["Bots", ["accounts", "usage", "skills"]],
   ["Access", ["access", "computer-use", "allowed"]],
   ["System", ["gateway", "updates", "advanced"]],
 ];
@@ -65,6 +68,7 @@ export const SETTINGS_GROUPS: ReadonlyArray<[string, readonly SettingsSection[]]
 export type SettingsShown = {
   access: boolean;
   computerUse: boolean;
+  skills: boolean;
   notifications: boolean;
   voice: boolean;
 };
@@ -92,11 +96,14 @@ const entryOf = (id: SettingsSection): [SettingsSection, string, string] =>
       ? ["access", ACCESS_WORDS.section, ""]
       : id === "computer-use"
         ? ["computer-use", COMPUTER_USE_TITLE, ""]
-        : SETTINGS_SECTIONS.find(([each]) => each === id)!;
+        : id === "skills"
+          ? ["skills", SKILLS_TITLE, ""]
+          : SETTINGS_SECTIONS.find(([each]) => each === id)!;
 
 /**
  * Settings' groups as listed here: a page with nothing in it here isn't listed, nor is a group
- * left empty. What the bots do without asking, Connections and Computer use are the engine's.
+ * left empty. What the bots do without asking, Connections, Computer use and Skills are the
+ * engine's.
  */
 export function settingsGroupsOn(
   engine: boolean,
@@ -107,11 +114,13 @@ export function settingsGroupsOn(
       ? engine && shown.access
       : id === "computer-use"
         ? engine && shown.computerUse
-        : id === "allowed"
-          ? engine
-          : id === "notifications" || id === "voice"
-            ? shown[id]
-            : true;
+        : id === "skills"
+          ? engine && shown.skills
+          : id === "allowed"
+            ? engine
+            : id === "notifications" || id === "voice"
+              ? shown[id]
+              : true;
   return SETTINGS_GROUPS.flatMap<[string, Array<[SettingsSection, string, string]>]>(
     ([group, ids]) => {
       const entries = ids.filter(listed).map(entryOf);

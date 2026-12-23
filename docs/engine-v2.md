@@ -1610,7 +1610,7 @@ Nothing a reference says changes what the bot may do. Its mode, its rules and it
 
 ### Shared skills
 
-The record of the skills bots share (`library/rows.ts`, `library/library.ts`, migration `LIBRARY_MIGRATION` in `schema.ts`). No app shows it yet, and a bot nothing is shared with gets nothing in its folder and no slower start. No command or event touches its tables, and no client is sent any of it unasked, so a released app never meets it.
+The record of the skills bots share (`library/rows.ts`, `library/library.ts`, migration `LIBRARY_MIGRATION` in `schema.ts`). The app shows it under Settings › Skills, and a bot nothing is shared with gets nothing in its folder and no slower start. No command or event touches its tables, and no client is sent any of it unasked, so a released app never meets it.
 
 Five tables keep it. `library_skills` is each skill now: its name, its current version and whether it is deleted. `library_versions` has a row for each time a skill is made here, shared from a bot's own, edited, renamed, deleted or brought back, with who did it (`person_id` and `allowed`, as in migration 85), the bot it came from and when. `library_files` holds each version's files by path, with the hash and size of their bytes and whether the file runs. `library_switches` has a row for each switch for a bot, the newest being how it stands. Versions and switches share one count a skill, so its history says which bots were on when an edit was made. `library_copies` says what a bot's folder holds of a skill: the version it was given (`version_id`), one on its way (`placing_id`), what its last run began with (`ran_version_id`, `ran_changed`, `ran_turn_id`, `ran_at`), and the name a removed copy is brought back by (`archived_as`).
 

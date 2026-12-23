@@ -61,6 +61,7 @@ const EVERY: Record<Kind, 0> = {
   setBotEffort: 0, setBotFastMode: 0, setBotPermissions: 0, setBotClosedTo: 0, setBotRunLimit: 0, readBotRuns: 0, setBotComputer: 0, setBotUsesProfile: 0, setBotRules: 0, removeAllowedAction: 0, allowBotModel: 0, undoModelAllowed: 0,
   undoBotName: 0, undoLearnedSkill: 0, undoRunsOn: 0, undoSubscriptionAdd: 0, undoBotSetting: 0, undoRunSetting: 0, undoRoutineChange: 0, listBotSkills: 0, readBotSkill: 0, addBotSkill: 0,
   listBotReferences: 0, checkBotReferences: 0, readBotReference: 0, addBotReference: 0, removeBotReference: 0,
+  listSharedSkills: 0, readSharedSkill: 0, shareSkill: 0, saveSharedSkill: 0, switchSharedSkill: 0,
   saveBotSkill: 0, removeBotSkill: 0, restoreBotSkill: 0, dismissBotName: 0, renameBot: 0, setBotLabel: 0, readBotInstructions: 0,
   writeBotInstruction: 0, startOpenClawUpdate: 0, dismissOpenClawUpdate: 0, checkOpenClawUpdate: 0,
   releaseOpenClawUpdateHold: 0, setBotPicture: 0, readBotPicture: 0, refreshCheckIns: 0,

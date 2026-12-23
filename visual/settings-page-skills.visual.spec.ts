@@ -1,0 +1,212 @@
+// Settings › Skills on the engine (#4321): the skills bots share and each bot's own, one skill's
+// page with its bots and its text, what a bot that has its own of that name is told, and a new
+// skill. The skills are made up (apps/desktop/src/fixture/skills.ts); the fixture shares, turns on
+// and refuses as the engine does.
+import { test, type Page } from "@playwright/test";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settingsPage,
+  SIZES,
+  type Theme,
+} from "./fixture.ts";
+import type { Fixture } from "./link-chips-helpers.ts";
+
+/** An engine's bots: none is a gateway's own. */
+const BOTS = ["clawtrate-main-bot", "marlow", "otto", "pip", "quartermaster"];
+type Shown = {
+  clawtrateFixture: Fixture & {
+    invoke(command: Record<string, unknown>): Promise<Record<string, unknown>>;
+  };
+};
+
+async function openSkills(page: Page, theme: Theme, skills = "shared", bots = BOTS) {
+  await openFixture(
+    page,
+    `scene=main&${OTTO_DISK}&access=admin&panel=closed&engine=on&skills=${skills}`,
+    theme,
+  );
+  await page.evaluate((ids) => {
+    (window as unknown as Shown).clawtrateFixture.setState((state) => ({
+      ...state,
+      bots: state.bots.filter((bot) => ids.includes(bot.id)),
+    }));
+  }, bots);
+  await page.keyboard.press("ControlOrMeta+,");
+  await settingsPage(page).getByRole("button", { name: "Skills", exact: true }).click();
+  const skillsPage = page.getByTestId("skills-page");
+  await expect(skillsPage).toBeVisible();
+  await expect(skillsPage.getByRole("status")).toHaveCount(0);
+  return skillsPage;
+}
+
+/** A bot's row on a skill's page. */
+const botRow = (page: Page, name: string) =>
+  page.getByTestId("skill-bots").locator(".sp-row", { hasText: name });
+/** The title row's heading: the page's, or the open skill's. */
+const heading = (page: Page) => page.locator("#b-section-title");
+
+/** Tall enough for a whole page. */
+const WIDE = { ...SIZES[0]!, height: 1300 };
+
+for (const size of SIZES.filter((each) => each.phone).concat(WIDE)) {
+  for (const theme of size.phone ? (["dark"] as const) : (["dark", "light"] as const)) {
+    test.describe(`Settings › Skills ${theme} ${size.name}`, () => {
+      test.use({ ...contextFor(size, theme), reducedMotion: "reduce" });
+      const name = (state: string) => `settings-page-skills-${state}-${theme}-${size.name}.png`;
+
+      test("#4321: lists the skills bots share and each bot's own, and finds one by its bot", async ({
+        page,
+      }) => {
+        const skills = await openSkills(page, theme);
+        const shared = skills.getByRole("group", { name: "Shared" });
+        await expect(shared.getByRole("button", { name: /^trip-costs/u })).toContainText(
+          "Marlow changed its own",
+        );
+        await expect(
+          skills.getByRole("button", { name: /^packing-list/u }),
+          "the same one on two bots is one row",
+        ).toHaveCount(1);
+        await picture(page, name("list"));
+        await skills.getByRole("searchbox", { name: "Find a skill" }).fill("otto");
+        await expect(skills.getByRole("button", { name: /^backup-check/u })).toBeVisible();
+        await expect(skills.getByRole("button", { name: /^proofread/u })).toHaveCount(0);
+      });
+
+      test("#4321: a skill's page shows its bots and what it says, and an edit says whom it reaches", async ({
+        page,
+      }) => {
+        const skills = await openSkills(page, theme);
+        await skills
+          .getByRole("button", { name: /^trip-costs/u })
+          .first()
+          .click();
+        await expect(heading(page)).toHaveText("trip-costs");
+        await expect(heading(page)).toBeFocused();
+        await expect(page.getByTestId("skill-says")).toContainText("scripts/convert.py");
+        await picture(page, name("skill"));
+        await skills.getByRole("button", { name: "Edit trip-costs" }).click();
+        await skills.getByRole("textbox", { name: "Instructions" }).fill("Read every receipt.");
+        await skills.getByTestId("skill-edit").scrollIntoViewIfNeeded();
+        await picture(page, name("edit"));
+        await skills.getByRole("button", { name: "Save" }).click();
+        await expect(page.getByTestId("skill-says")).toContainText("Read every receipt.");
+        await skills.getByRole("button", { name: "Undo" }).click();
+        await expect(page.getByTestId("skill-says")).toContainText("scripts/convert.py");
+      });
+
+      test("#4321: a skill changed elsewhere during an edit is shown beside what was typed, which stays through a visit to the list", async ({
+        page,
+      }) => {
+        const skills = await openSkills(page, theme);
+        const open = () =>
+          skills
+            .getByRole("button", { name: /^tide-table/u })
+            .first()
+            .click();
+        await open();
+        await skills.getByRole("button", { name: "Edit tide-table" }).click();
+        const field = skills.getByRole("textbox", { name: "Instructions" });
+        await field.fill("Ask which harbor, then which day.");
+        await page.evaluate(async () => {
+          const { clawtrateFixture: engine } = window as unknown as Shown;
+          const skill = { skillId: "tide-table" };
+          const { versionId, description } = await engine.invoke({
+            type: "readSharedSkill",
+            ...skill,
+          });
+          const text = "Ask which harbor. Give the times in local time.";
+          await engine.invoke({
+            type: "saveSharedSkill",
+            ...{ ...skill, versionId, description, text },
+          });
+        });
+        await page.getByRole("button", { name: "Back to Skills" }).click();
+        await open();
+        await expect(page.getByTestId("skill-since")).toContainText("local time");
+        await expect(field).toHaveValue("Ask which harbor, then which day.");
+        await skills.getByTestId("skill-edit").scrollIntoViewIfNeeded();
+        await picture(page, name("since"));
+        await skills.getByRole("button", { name: "Save" }).click();
+        await expect(page.getByTestId("skill-says")).toContainText("then which day");
+        await skills.getByRole("button", { name: "Undo" }).click();
+        await expect(page.getByTestId("skill-says")).toContainText("local time");
+      });
+
+      test("#4321: a bot with its own skill of the name keeps it: the page says so, and opens its skills", async ({
+        page,
+      }) => {
+        const skills = await openSkills(page, theme);
+        await skills
+          .getByRole("button", { name: /^trip-costs/u })
+          .first()
+          .click();
+        const pip = skills.getByRole("switch", { name: "Pip" });
+        await expect(botRow(page, "Pip")).toContainText("Has its own trip-costs.");
+        await pip.click();
+        await expect(skills.getByRole("alert")).toContainText(
+          "Pip already has its own skill named trip-costs. A bot can have only one skill of that name.",
+        );
+        await expect(pip).toHaveAttribute("aria-checked", "false");
+        await picture(page, name("own-name"));
+        await skills.getByRole("button", { name: "Open Pip's skills" }).click();
+        await expect(settingsPage(page)).toHaveCount(0);
+        const its = page.getByTestId("bot-settings").getByTestId("bot-skills");
+        await expect(its.getByRole("button", { name: /^trip-costs/u })).toBeVisible();
+        await expect(its.getByRole("heading", { name: "Skills" })).toBeFocused();
+      });
+
+      test("#4321: turning a bot's own skill on for another bot shares it", async ({ page }) => {
+        const skills = await openSkills(page, theme, "own");
+        await picture(page, name("own"));
+        await skills.getByRole("button", { name: /^proofread/u }).click();
+        await skills.getByRole("switch", { name: "Otto" }).click();
+        await expect(skills.getByRole("switch", { name: "Marlow" })).toHaveAttribute(
+          "aria-checked",
+          "true",
+        );
+        await expect(botRow(page, "Otto")).toContainText("From its next run");
+        await page.getByRole("button", { name: "Back to Skills" }).click();
+        await expect(
+          skills
+            .getByRole("group", { name: "Shared" })
+            .getByRole("button", { name: /^proofread/u }),
+        ).toBeFocused();
+      });
+
+      test("#4321: a new skill is written here, and its page asks for its bots", async ({
+        page,
+      }) => {
+        const skills = await openSkills(page, theme, "none");
+        await expect(skills).toContainText("No skills yet.");
+        await page.getByRole("button", { name: "New skill" }).click();
+        const field = skills.getByRole("textbox", { name: "Name" });
+        await expect(field).toBeFocused();
+        await field.fill("tide table");
+        await expect(skills.getByRole("alert")).toBeVisible();
+        await field.fill("tide-table");
+        await skills.getByRole("textbox", { name: "When to use it" }).fill("Reads a tide table");
+        await skills.getByRole("textbox", { name: "Instructions" }).fill("Ask which harbor.");
+        await picture(page, name("new"));
+        await skills.getByRole("button", { name: "Add skill" }).click();
+        await expect(heading(page)).toHaveText("tide-table");
+        await expect(skills).toContainText("Turn on a bot and it follows this text.");
+        await expect(skills.getByRole("switch").first()).toBeFocused();
+      });
+
+      test("#4321: with one bot there is one plain list, and no bots to choose", async ({
+        page,
+      }) => {
+        const skills = await openSkills(page, theme, "own", ["marlow"]);
+        await expect(skills.getByRole("group")).toHaveCount(0);
+        await picture(page, name("one-bot"));
+        await skills.getByRole("button", { name: /^proofread/u }).click();
+        await expect(page.getByTestId("skill-says")).toBeVisible();
+        await expect(skills.getByRole("switch")).toHaveCount(0);
+      });
+    });
+  }
+}

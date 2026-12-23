@@ -646,6 +646,13 @@ export const DevicesIcon = (props: IconProps) => (
   </Icon24>
 );
 
+/** An open book: the skills the bots follow. */
+export const BookIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M8 4.5C6.5 3.35 4.4 2.9 1.75 2.9v8.9C4.4 11.8 6.5 12.25 8 13.4c1.5-1.15 3.6-1.6 6.25-1.6V2.9C11.6 2.9 9.5 3.35 8 4.5Zm0 0v8.9" />
+  </Icon>
+);
+
 /** The command key's loop: settings for people who want more. */
 export const CommandIcon = (props: IconProps) => (
   <Icon24 {...props}>
