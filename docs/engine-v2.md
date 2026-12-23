@@ -139,7 +139,7 @@ On Discord a bot reads no channel. In either service the linked person can choos
 
 #### Work from the person's own direct message
 
-A link to the person's own direct message has one more switch, “Let Otto use what it can use in Clawtrate”, with the bot's name. It starts Off. Only the person who linked it can turn it on, in Clawtrate. It starts a second kind of run with rules of its own. It never loosens the first kind, which every other place keeps.
+A link to the person's own direct message has one more switch, “Let Otto use its tools and accounts”, with the bot's name. It starts Off. Only the person who linked it can turn it on, in Clawtrate. It starts a second kind of run with rules of its own. It never loosens the first kind, which every other place keeps.
 
 - The run has the bot's own folder and tools, the web, and the accounts the person granted this bot. **Every** change, command, web address and send asks on the linking person's own paired device, also for a bot set to run without asking. Nothing can be allowed for later.
 - The first use of a connected account in a request asks there too: **Allow for this request**, **Show me the answer first** or **Don't allow**. An answer shown first goes out only when the person sends it from Clawtrate. An email keeps its own approval of the exact recipients, subject and message.

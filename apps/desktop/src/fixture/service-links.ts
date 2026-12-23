@@ -17,6 +17,9 @@
 //   ended      as linked, with the sign-in to Slack ended
 //   permission as linked, with a permission missing in Slack
 //   gone       as linked, with #rota gone in Discord
+//   moved      as linked, with Otto's place in Slack linked from another computer since
+//   over       as linked, with Otto's link in Slack ended and no reason given
+//   unrevoked  Discord as linked; Slack unlinked, and Slack never confirmed that its sign-in ended
 //   unreachable  as linked, and Slack and Discord can't reach the bots
 //   cleanup    Discord as linked; Slack unlinked, and Slack hasn't confirmed the app is gone
 //   browser    offered, and Slack open in the browser
@@ -58,6 +61,9 @@ const SCENES = [
   "ended",
   "permission",
   "gone",
+  "moved",
+  "over",
+  "unrevoked",
   "unreachable",
   "cleanup",
   "browser",
@@ -78,7 +84,9 @@ export const isServicesScene = (value: string | null): value is ServicesScene =>
 /** A fixed time on 22 December 2026, so the pictures don't change with the clock. */
 const LINKED_AT = Date.UTC(2026, 11, 22, 14, 2);
 
-const SLACK: ServiceLink = {
+/** The person's own link, which names its place. */
+type OwnLink = ServiceLink & ServiceLinkPlace;
+const SLACK: OwnLink = {
   id: "link-slack",
   service: "slack",
   workspaceId: "T0HARBOUR",
@@ -94,7 +102,7 @@ const SLACK: ServiceLink = {
   read: null,
   trouble: null,
 };
-const DISCORD: ServiceLink = {
+const DISCORD: OwnLink = {
   id: "link-discord",
   service: "discord",
   workspaceId: "880000000000000001",
@@ -110,14 +118,15 @@ const DISCORD: ServiceLink = {
   read: null,
   trouble: null,
 };
+/** Another person's says no place: it would be that person's own id there. */
+const { placeId: _own, ...PRIVATE } = SLACK;
 const RAES: ServiceLink = {
-  ...SLACK,
+  ...PRIVATE,
   id: "link-slack-rae",
-  placeId: "D0RAE",
   botId: "quartermaster",
   by: "Rae",
 };
-const DESK: ServiceLink = {
+const DESK: OwnLink = {
   ...SLACK,
   id: "link-desk",
   placeId: "C0DESK",
@@ -203,6 +212,12 @@ function sceneState(scene: ServicesScene, bots: readonly { id: string }[]): Serv
       return { ...base, links: [{ ...SLACK, trouble: "permission-missing" }, DISCORD] };
     case "gone":
       return { ...base, links: [SLACK, { ...DISCORD, trouble: "place-gone" }] };
+    case "moved":
+      return { ...base, links: [{ ...SLACK, trouble: "moved" }, DISCORD] };
+    case "over":
+      return { ...base, links: [{ ...SLACK, trouble: "ended" }, DISCORD] };
+    case "unrevoked":
+      return { ...base, links: [{ ...SLACK, trouble: "unrevoked" }, DISCORD] };
     case "unreachable":
       return { ...base, reachable: false, links: [SLACK, DISCORD] };
     case "use":
@@ -321,6 +336,14 @@ export function servicesCommand(
     case "confirmServiceLink": {
       const { linking } = links;
       if (linking?.step !== "confirm") return Promise.reject(new Error("That request ended."));
+      const there = links.links.find(
+        (each) =>
+          each.by === null &&
+          each.placeId === linking.placeId &&
+          (each.trouble === null || each.trouble === "permission-missing"),
+      );
+      if ((there?.id ?? null) !== command.replaces)
+        return Promise.reject(new Error("That link has changed. Look at it again."));
       const made: ServiceLink = {
         id: `link-${linking.service}-${links.reviewed}`,
         ...placeOf(linking),
@@ -332,7 +355,11 @@ export function servicesCommand(
         trouble: null,
       };
       put({
-        links: [...links.links.filter((each) => each.id !== command.replaces), made],
+        // What ended in that place goes with it, as on an engine.
+        links: [
+          ...links.links.filter((each) => each.by !== null || each.placeId !== made.placeId),
+          made,
+        ],
         linking: { step: "linked", service: linking.service, linkId: made.id },
       });
       return Promise.resolve();
