@@ -170,16 +170,20 @@ export interface Running {
 }
 
 /**
- * Starts the app in `location` with `userData` as its data folder and a debugging port, and opens
- * its window's page once its bridge is there.
+ * Starts the app in `location` with `userData` as its data folder, a debugging port and `env`, and
+ * opens its window's page once its bridge is there.
  */
-export async function launch(location: string, userData: string): Promise<Running> {
+export async function launch(
+  location: string,
+  userData: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<Running> {
   // A port file left from an earlier start would name that start's port.
   rmSync(join(userData, "DevToolsActivePort"), { force: true });
   const child = spawn(
     join(location, "Clawtrate.exe"),
     [`--user-data-dir=${userData}`, "--remote-debugging-port=0"],
-    { stdio: "ignore" },
+    { stdio: "ignore", env },
   );
   const pid = child.pid;
   if (pid === undefined) throw new Error("the app did not start");

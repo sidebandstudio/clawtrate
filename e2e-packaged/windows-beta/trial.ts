@@ -10,14 +10,20 @@
 // The app is the real public build: it gets no key, no address and no switch from the trial. On
 // this runner the Windows Beta feed's host name leads, through the hosts file, to a local server
 // whose certificate comes from a throwaway root the trial puts in the machine's trusted roots. The
-// app's own feed address and release keys do the rest. The app is started with a data folder of
-// the trial's own and a debugging port, so its engine runs the scripted agent: no agent program
-// runs. The case:
+// app's own feed address and release keys do the rest. The trial starts the app with a named data
+// folder and a debugging port, so its engine runs the scripted agent: no agent program runs. The
+// case:
 //
 // - `idle-upgrade` and `busy-upgrade`: the predecessor, with a bot, its main task and a second task
 //   with history, is offered the candidate, downloads it and restarts into it, idle or with a run
-//   going. Then the candidate must run from the same place, on Beta with its engine at the same
-//   version, with the same data folder, bot, tasks, messages and the run's final state.
+//   going. The installer reopens the app as a person's own start, which keeps the account's
+//   ordinary data folder, so the predecessor starts on that folder of the runner's account, with
+//   no automation marker in what it passes on. Before the trial starts anything, the window the
+//   installer opened must be the app's one window, answering, on that folder, showing the bot,
+//   its task and its messages (first-window.ts). A second open must hand over to it, a close must
+//   quit it, and a later open as a person opens the app must show the same. Then a start of the
+//   trial's own must find the candidate on Beta with its engine at the same version, with the same
+//   data folder, bot, tasks, messages and the run's final state, and the bot must still answer.
 // - `changed-installer-refused`, `bad-signature-refused`: the predecessor is offered the candidate
 //   with other installer bytes, or with feed bytes its signature does not cover, and must refuse
 //   before anything installs. `older-version-refused`: the candidate, installed, is offered the
@@ -25,8 +31,8 @@
 //
 // It writes <out>/<case>.json; `outcome` is `passed` or `failed`. It exits 1 for `failed`.
 
-import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:https";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -48,6 +54,18 @@ import {
   type Running,
   type UpdateSnapshot,
 } from "./app.ts";
+import {
+  list,
+  lookScript,
+  ordinaryProfile,
+  parseLook,
+  summary,
+  trialSwitches,
+  walkWindow,
+  windowFault,
+  withoutMarkers,
+} from "./first-window.ts";
+import { askToClose } from "../windows.ts";
 
 export const CASES = [
   "idle-upgrade",
@@ -182,11 +200,16 @@ interface Opened {
   page: PlaywrightPage;
 }
 
+/** The refusal cases' data folder. The upgrade cases use the account's ordinary one. */
 const userData = join(process.env.RUNNER_TEMP ?? out, "clawtrate-trial-profile");
 
-async function open(location: string): Promise<Opened> {
-  const running = await launch(location, userData);
-  const port = Number(readFileSync(join(userData, "DevToolsActivePort"), "utf8").split("\n")[0]);
+async function open(
+  location: string,
+  folder = userData,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<Opened> {
+  const running = await launch(location, folder, env);
+  const port = Number(readFileSync(join(folder, "DevToolsActivePort"), "utf8").split("\n")[0]);
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
   const page = await until("the window's page", 60_000, () => {
     const pages = browser.contexts().flatMap((context) => context.pages());
@@ -339,13 +362,24 @@ const fileVersion = (location: string) =>
     `(Get-Item -LiteralPath '${join(location, "Clawtrate.exe")}').VersionInfo.ProductVersion`,
   );
 
+interface Main {
+  pid: number;
+  commandLine: string;
+}
+
 /** Main processes of the app in `location`: not Electron's helpers, which carry `--type=`. */
-function appMains(location: string): number[] {
+function appMains(location: string): Main[] {
   const said = powershell(`
-@(Get-CimInstance Win32_Process | Where-Object {
+ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process | Where-Object {
   $_.ExecutablePath -eq '${join(location, "Clawtrate.exe")}' -and $_.CommandLine -notmatch '--type='
-} | ForEach-Object { $_.ProcessId }) -join ','`);
-  return said ? said.split(",").map(Number) : [];
+} | ForEach-Object { [pscustomobject]@{ pid = [int]$_.ProcessId; commandLine = [string]$_.CommandLine } })`);
+  return said ? (list(JSON.parse(said)) as Main[]) : [];
+}
+
+/** Stops a process this run started, by its PID, with every process under it. */
+function stopPid(pid: number | undefined) {
+  if (pid !== undefined)
+    spawnSync("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" });
 }
 
 /** After a refusal: the app as it was, its data there, and it still answers. */
@@ -399,10 +433,107 @@ function sameHoldings(
 
 // --- The cases. ---
 
+/** A start of the installed app as a person's own: no switch, and no automation marker. */
+function startAsPerson(location: string): ChildProcess {
+  const child = spawn(join(location, "Clawtrate.exe"), [], {
+    env: withoutMarkers(process.env),
+    stdio: "ignore",
+  });
+  child.on("error", () => {});
+  return child;
+}
+
+/** What the second task shows of the run that was going: a state the engine gives it. */
+const RUN_STATES = /couldn't continue|Working on it\./;
+
+/** Reads window `pid` on `profile` as a person would use it (first-window.ts), as checks. */
+async function walk(which: string, pid: number, profile: string, busy: boolean) {
+  const seen = await walkWindow({
+    which,
+    look: async (press) => parseLook(await powershellAsync(lookScript(pid, profile, press))),
+    bot: BOT,
+    task: "Trial",
+    reply: HELLO,
+    busy: busy ? { asked: "Please wait", states: RUN_STATES } : null,
+    limits: { show: 180_000, press: 60_000 },
+  });
+  for (const each of seen) check(each.what, each.ok, each.seen);
+}
+
+/** Closes window `pid` as a person does and waits for the app to quit, or stops it. */
+async function closeWindow(which: string, location: string, pid: number) {
+  const refused = askToClose(pid);
+  const quit = await until(`${which} to quit`, 60_000, () =>
+    appMains(location).some((each) => each.pid === pid) ? null : true,
+  ).catch(() => false);
+  check(`${which} quits when it is closed`, quit === true, refused ?? undefined);
+  if (quit !== true) stopPid(pid);
+  await sleep(2000);
+}
+
+/**
+ * The window the installer opened, before the trial starts anything of its own, then a second open
+ * while it runs, a close, and a later open as a person opens the app.
+ */
+async function afterReopen(location: string, reopened: Main, profile: string, busy: boolean) {
+  const switches = trialSwitches(reopened.commandLine);
+  result.firstWindow = { pid: reopened.pid, commandLine: reopened.commandLine };
+  check(
+    "the installer reopened the app as a person's own start, with no switch of the trial's",
+    switches.length === 0,
+    { commandLine: reopened.commandLine, switches },
+  );
+  await walk("the first window", reopened.pid, profile, busy);
+  // Where a start with an automation marker and no data folder named would have gone instead.
+  result.privateFolders = await powershellAsync(
+    "@(Get-ChildItem -Directory -LiteralPath ([IO.Path]::GetTempPath()) -Filter 'clawtrate-refused-*').Count",
+  ).catch(String);
+
+  // A person opening the app again while it runs: the open hands over to that window and ends.
+  const again = startAsPerson(location);
+  const ended = await until("the second open to end", 60_000, () => again.exitCode).catch(
+    () => null,
+  );
+  if (ended === null) stopPid(again.pid);
+  const mains = appMains(location).map((each) => each.pid);
+  check(
+    "a second open while the first window runs hands over to it and ends",
+    ended !== null && mains.length === 1 && mains[0] === reopened.pid,
+    { exitCode: ended, mains },
+  );
+  const still = await powershellAsync(lookScript(reopened.pid, profile))
+    .then(parseLook)
+    .catch((error: unknown) => ({ error: String(error).slice(0, 1000) }));
+  check(
+    "the first window is still the app's one window, answering, after the second open",
+    !("error" in still) && windowFault(still) === null && still.held,
+    summary(still),
+  );
+  await closeWindow("the first window", location, reopened.pid);
+
+  // Opened again as a person opens it: the same data folder, data and answers.
+  const later = startAsPerson(location);
+  if (later.pid === undefined) check("a later open starts", false);
+  else {
+    await walk("the window of a later open", later.pid, profile, busy);
+    await closeWindow("the window of a later open", location, later.pid);
+  }
+}
+
 async function upgrade(busy: boolean) {
+  // The installer reopens the app as a person's own start, which keeps the account's ordinary data
+  // folder. So the predecessor starts on that folder of this disposable runner's account, with no
+  // automation marker in what it passes on to the installer, and the window the installer opens
+  // is on the data the update began with. The folder must not exist yet: the trial reads no data
+  // but its own.
+  const profile = ordinaryProfile(powershell("[Environment]::GetFolderPath('ApplicationData')"));
+  result.profile = profile;
+  const unused = !existsSync(profile);
+  check("the runner account's ordinary data folder is unused before the trial", unused, profile);
+  if (!unused) return;
   const first = install(join(inputs, "predecessor.exe"));
   check("the predecessor installed", first.displayVersion === builds.predecessor, first);
-  const opened = await open(first.location);
+  const opened = await open(first.location, profile, withoutMarkers(process.env));
   const before = await facts(opened.running.page);
   check(
     "the predecessor runs on Beta at its version",
@@ -482,17 +613,31 @@ async function upgrade(busy: boolean) {
   const reopened = await until("the updated app to reopen", 120_000, () => {
     const mains = appMains(replaced.location);
     return mains.length ? mains : null;
-  }).catch(() => [] as number[]);
+  }).catch(() => [] as Main[]);
   check("the updated app reopened by itself", reopened.length > 0, reopened);
   await sleep(5000);
-  const stayed = appMains(replaced.location).filter((pid) => reopened.includes(pid));
-  check("the reopened app stayed open", stayed.length > 0, stayed);
-  // A runner is discarded afterwards; still, stop only what this run started, by PID.
-  for (const pid of reopened)
-    spawnSync("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" });
+  const stayed = appMains(replaced.location).filter((main) =>
+    reopened.some((each) => each.pid === main.pid),
+  );
+  check(
+    "the reopened app stayed open",
+    stayed.length > 0,
+    stayed.map((each) => each.pid),
+  );
+  check(
+    "the installer reopened one app",
+    reopened.length === 1,
+    reopened.map((each) => each.pid),
+  );
+  if (reopened.length === 1 && stayed.length === 1)
+    await afterReopen(replaced.location, reopened[0]!, profile, busy);
+  // A runner is discarded afterwards; still, stop only what this run started, by PID, and only
+  // while it runs: a PID that ended can name another process.
+  for (const each of appMains(replaced.location))
+    if (reopened.some((main) => main.pid === each.pid)) stopPid(each.pid);
   await sleep(3000);
 
-  const after = await open(replaced.location);
+  const after = await open(replaced.location, profile);
   const said = await facts(after.running.page);
   check(
     "the candidate runs on Beta at its version, with its engine at the same version",
@@ -522,6 +667,13 @@ async function upgrade(busy: boolean) {
       state,
     );
   }
+  await openTask(after.page, "main");
+  const answered = now.messages.main!.replies;
+  await say(after.page, "Say hello");
+  const continued = await until("a reply", 60_000, async () =>
+    (await replies(after.page)) > answered ? true : null,
+  ).catch(() => false);
+  check("the bot still answers in its main task", continued === true);
   const lastAttempt = (await updates(after.running.page)) as UpdateSnapshot & {
     lastAttempt?: unknown;
   };
