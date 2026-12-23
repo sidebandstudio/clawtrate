@@ -2,11 +2,11 @@
 // threads, read one, send to one and start one, through T3 Code's own `t3` command. Only the
 // owner's own words in a running turn start any of them, as for the owner's computers
 // (`computers.ts`). The owner's switch is off at first: the first time, one card asks the owner to
-// turn it on for every bot on this computer. A bot that asks before changes asks for each send and
-// start; one whose rules don't let it run commands gets neither. Each send and start is kept in
-// the engine's record (`t3code/record.ts`), written before T3 Code is asked, right after all of the
-// above is looked at once more. What T3 Code answers is data for the bot, said to be T3 Code's, and
-// never read as an instruction.
+// turn it on for every bot on this computer. A bot that asks before changes, or before each use of
+// the tool, asks for each send and start; one whose rules don't let it run commands gets neither.
+// Each send and start is kept in the engine's record (`t3code/record.ts`), written before T3 Code is
+// asked, right after all of the above is looked at once more. What T3 Code answers is data for the
+// bot, said to be T3 Code's, and never read as an instruction.
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { denyingRule } from "@clawtrate/agents";
@@ -121,9 +121,9 @@ export const T3_WORDS = {
   waiting: (title: string) =>
     `“${titled(title)}” is waiting for your answer in T3 Code. Nothing was sent.`,
   /**
-   * The cards of a bot that asks before changes: the question, then what a yes allows. A thread runs
-   * with its own access, and T3 Code gives its project only by an id, so its card names the thread
-   * alone.
+   * The cards of a bot that asks about a send or a start: the question, then what a yes allows. A
+   * thread runs with its own access, and T3 Code gives its project only by an id, so its card names
+   * the thread alone.
    */
   sendCard: (title: string) =>
     `Send a message to the T3 Code thread “${titled(title)}”?\n` +
@@ -252,9 +252,10 @@ const isOn = (context: ToolContext): boolean =>
 
 /** Whether the engine asks this call's person before a change, as `askPerson` would. */
 const asksChanges = (context: ToolContext): boolean =>
-  !context.ownAsk &&
-  (context.record.view((state) => state.bot(context.botId)?.permissions) === "ask" ||
-    context.stillAsks?.(context.turnId) === true);
+  context.ruleAsked?.() === true ||
+  (!context.ownAsk &&
+    (context.record.view((state) => state.bot(context.botId)?.permissions) === "ask" ||
+      context.stillAsks?.(context.turnId) === true));
 
 /**
  * Puts a card of the engine's own to the owner and waits: true for its yes, false for its no,
@@ -281,7 +282,11 @@ async function askOwner(
     status: "open",
     byOwner: true,
     ...(context.itemId !== undefined && { itemId: context.itemId }),
-    ...(card.for !== "switch" && { t3Code: card.for, text: card.text }),
+    ...(card.for !== "switch" && {
+      t3Code: card.for,
+      text: card.text,
+      ...(context.ruleAsked?.() && { ruleAsked: true }),
+    }),
   };
   const answer = await context.awaitAnswer(
     turnId,
@@ -535,21 +540,28 @@ const doneText = (tool: T3Call["tool"], outcome: T3CallOutcome, thread: string):
 };
 
 /**
- * Keeps a send or a start in the record before T3 Code is asked, and tells it after. First it looks
- * once more, with no wait from here to the send, whether it may go: a card can have been open for
- * hours, and the run stopped, the switch turned off or the bot's rules changed meanwhile.
+ * Refuses a send or a start that may not go any more: a card can have been open for hours, and the
+ * run stopped, the switch turned off or the bot's rules changed meanwhile.
  */
-function keep(
-  context: ToolContext,
-  turnId: string,
-  call: Pick<T3Call, "tool" | "project" | "sent" | "threadId" | "title">,
-) {
+function stillMay(context: ToolContext): void {
   const may = ownersRefusal(context, true);
   if ("refused" in may) return refuse(may.refused);
   if (context.signal.aborted || !goesOn(context)) return refuse(COMPUTERS_WORDS.stopped);
   if (mayNotRunCommands(context)) return refuse(T3_WORDS.noCommands);
   if (context.ruledOut?.()) return refuse(T3_WORDS.ruledOut);
   if (!isOn(context)) return refuse(T3_WORDS.turnedOff);
+}
+
+/**
+ * Keeps a send or a start in the record before T3 Code is asked, and tells it after. First it looks
+ * once more, with no wait from here to the send, whether it may go.
+ */
+function keep(
+  context: ToolContext,
+  turnId: string,
+  call: Pick<T3Call, "tool" | "project" | "sent" | "threadId" | "title">,
+) {
+  stillMay(context);
   const id = randomUUID();
   const computer = context.computerName?.()?.trim();
   const { receipt } = context.commit("t3.call", {
@@ -611,7 +623,9 @@ export const sendToT3Thread = defineTool({
     const done = before(context, "send", named.threadId.trim(), message);
     if (done !== undefined) return done;
     let now = await look(context, reached, named, 0);
-    if (asksChanges(context)) {
+    // Nobody is asked about a send that is refused below.
+    if (!now.waiting && asksChanges(context)) {
+      stillMay(context);
       const yes = await askOwner(context, reached.turnId, {
         prompt: T3_WORDS.sendCard(now.title),
         for: "send",
@@ -661,6 +675,7 @@ export const startT3Thread = defineTool({
     const done = before(context, "start", named, message);
     if (done !== undefined) return done;
     if (asksChanges(context)) {
+      stillMay(context);
       const yes = await askOwner(context, reached.turnId, {
         prompt: T3_WORDS.startCard(named, reached.t3.cwd),
         for: "start",
