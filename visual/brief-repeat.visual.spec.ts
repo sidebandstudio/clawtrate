@@ -1107,7 +1107,8 @@ test.describe("Repeat this brief", () => {
       await run(page, action ? 80 : 400);
       if (action) {
         await expect(page.getByTestId("run-line").last()).toBeVisible();
-        await expect(page.locator(".status-line[data-leaving]")).toBeVisible();
+        // The run's line takes its working line's place at once (#4730).
+        await expect(page.locator(".status-line")).toHaveCount(0);
       }
       await expect(page.getByTestId("transcript-turn").getByTestId("repeat-offer")).toBeVisible();
       await page.mouse.up();

@@ -34,9 +34,9 @@ export function useNow(active: boolean): number {
  * and its time. The motion is the running call's, so it ends with it; under reduced motion it is
  * still. The bot stays named in the line's name, in the bot list and in the chat's header.
  *
- * In a run that called a Clawtrate tool (`folded`), the run's actions are folded under the line:
- * it opens in place to them, by its chevron, through every action of the run, and its open state
- * is the conversation's, so "Show in chat" can open it.
+ * Where the run's actions are folded under the line (`folded`, `WorkingLine`), it opens in place to
+ * them, by its chevron, through every action of the run. Its open state is the conversation's, so
+ * "Show in chat" can open it, and the one the run's finished line has (#4730).
  */
 export function StatusLine({
   bot,
@@ -50,13 +50,13 @@ export function StatusLine({
   onShow: (() => void) | null;
   /** The run's actions so far, said after the phrase as its run line will count them. */
   actions?: number;
-  /** The run's actions folded under the line, which opens to them (`LiveActions`). */
+  /** The run's actions folded under the line, which opens to them. */
   folded?: { taskKey: string; runId: string; body: ReactNode };
 }) {
   const panelId = `status-panel-${useId().replace(/[^\w-]/g, "")}`;
   const [open, setOpen] = useView<boolean>(
     folded?.taskKey ?? "",
-    viewKeys.run(`live:${folded?.runId ?? ""}`),
+    viewKeys.run(folded?.runId ?? ""),
     false,
   );
   const chevron = folded && <ChevronIcon className="status-chevron" />;
