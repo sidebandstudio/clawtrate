@@ -1,6 +1,6 @@
 // Slack and Discord in Settings › Connections (#4187), in the fixture's made-up workspace and server
 // (apps/desktop/src/fixture/service-links.ts): their rows on the list; a service's page with its
-// links, Change bot, Unlink and "…"; what lets a bot use there what it can use in Clawtrate; why a
+// links, Change bot, Unlink and "…"; both in Add an app; what lets a bot use there what it can use in Clawtrate; why a
 // link ended, with what repairs it; linking from Slack, step by step, and how it can end; the
 // command Discord asks for, and the place it confirms. Wide and at phone width, dark and light.
 
@@ -24,17 +24,18 @@ const title = (page: Page) => page.locator("#b-section-title");
 
 /**
  * Settings › Connections open on its list, with Slack and Discord in the scene's state. `says`: how
- * the engine answers, at once unless named. `google`: a Google account is connected too.
+ * the engine answers, at once unless named. `google`: Google accounts are connected too, and with
+ * "offered" another can be.
  */
 async function connections(
   page: Page,
   scene: string,
   theme: "dark" | "light",
-  { says, google = true }: { says?: "refuse" | "wait"; google?: boolean } = {},
+  { says, google = true }: { says?: "refuse" | "wait"; google?: boolean | "offered" } = {},
 ) {
   await openFixture(
     page,
-    `scene=main&${OTTO_DISK}&panel=closed&engine=on${google ? "&connections=on" : ""}&services=${scene}${says ? `&servicesay=${says}` : ""}`,
+    `scene=main&${OTTO_DISK}&panel=closed&engine=on${google ? "&connections=on" : ""}${google === "offered" ? "&google=mail,calendar" : ""}&services=${scene}${says ? `&servicesay=${says}` : ""}`,
     theme,
   );
   return openConnections(page);
@@ -588,10 +589,64 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(row(page, "slack:T0HARBOUR")).toContainText("Couldn't link. Nothing changed.");
       });
 
-      test("#4187: with no Google account there is no Activity", async ({ page }) => {
+      test("#4187: with no Google account there is no Activity and no choice by bot, and Add app has the services alone", async ({
+        page,
+      }) => {
         await connections(page, "offered", theme, { google: false });
         await expect(row(page, "slack")).toBeVisible();
         await expect(page.getByRole("button", { name: "Activity" })).toHaveCount(0);
+        await expect(page.getByRole("radiogroup", { name: "Show connections" })).toHaveCount(0);
+        await page.getByRole("button", { name: "Add app", exact: true }).click();
+        await expect(
+          page.getByTestId("connections-add").getByRole("button", { name: /Connect$/ }),
+        ).toHaveText([/^Slack/, /^Discord/]);
+      });
+
+      test("#4187: Add an app has Google, Slack and Discord, finds one by name, and opens its page", async ({
+        page,
+      }) => {
+        await connections(page, "linked", theme, { google: "offered" });
+        await expect(page.getByTestId("connections-start")).toBeVisible();
+        await picture(page, name("together"));
+        await page.getByRole("button", { name: "Add app", exact: true }).click();
+        const add = page.getByTestId("connections-add");
+        const app = (which: string) => add.getByRole("button", { name: which, exact: true });
+        await expect(app("Google Add account")).toBeVisible();
+        await expect(app("Slack Manage")).toBeVisible();
+        await expect(app("Discord Manage")).toBeVisible();
+        await picture(page, name("add-app"));
+        const find = add.getByRole("searchbox", { name: "Find an app" });
+        await find.fill("gmail");
+        await expect(app("Google Add account")).toBeVisible();
+        await expect(app("Slack Manage")).toHaveCount(0);
+        await find.fill("tasks");
+        await expect(add.getByRole("status")).toHaveText('No app matches "tasks".');
+        await find.fill("disc");
+        await app("Discord Manage").click();
+        await expect(add).toHaveCount(0);
+        await expect(title(page)).toHaveText("Discord");
+        await settle(page);
+        await expect(title(page)).toBeFocused();
+        await expect(page.getByTestId("link-link-discord")).toBeVisible();
+      });
+
+      test("#4187: what linking asks shows over the bots too, once no other card is open", async ({
+        page,
+      }) => {
+        await connections(page, "offered", theme, { says: "wait" });
+        await service(page, "slack", "Slack");
+        await page.getByRole("button", { name: "Add to Slack" }).click();
+        await page.getByRole("button", { name: "Back to Connections" }).click();
+        await page.getByRole("radio", { name: "By bot" }).click();
+        await page.getByRole("button", { name: "Add app", exact: true }).click();
+        const add = page.getByTestId("connections-add");
+        await expect(add).toBeVisible();
+        await engineStep(page, "back");
+        const confirm = page.getByTestId("link-confirm");
+        await settle(page);
+        await expect(confirm).toHaveCount(0);
+        await add.getByRole("button", { name: "Close" }).click();
+        await expect(confirm).toBeVisible();
       });
 
       test("#4187: the arrow keys move between the bots, and Enter or Space chooses", async ({

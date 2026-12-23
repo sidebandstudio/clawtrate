@@ -74,6 +74,7 @@ import { createTurnSignIns, signInAgent } from "./sign-in.ts";
 import { COMPUTERS_TOOLS } from "./computers.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
 import { setBotModel, setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
+import { createTurnReads } from "./turn-reads.ts";
 import {
   RuledOut,
   SESSION_ENDED,
@@ -250,6 +251,8 @@ interface Grant {
   readonly waiting: GrantCalls["waiting"];
   /** The engine asks the person about this session's calls itself (`asking.ts`). */
   readonly asks: boolean;
+  /** Its program was opened to ask before changes (`ToolContext.asksChanges`). */
+  readonly asksChanges: boolean | "never";
   /** The running turn's `start_task` calls so far. */
   starts: { turnId: string; count: number } | undefined;
 }
@@ -463,6 +466,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     return grant.started;
   };
   const signIns = createTurnSignIns(record);
+  const turnReads = createTurnReads(record);
   const ownerOnly = (turnId: string): boolean => record.view((state) => isOwnerOnly(state, turnId));
 
   const stillAsks = (turnId: string | undefined): boolean =>
@@ -480,6 +484,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ...(options.computers === undefined ? {} : { computers: options.computers }),
     botsRoot,
     ...(grant.elsewhere && { elsewhere: true }),
+    asksChanges: grant.asksChanges,
     profile: join(options.home, PROFILE_FOLDER),
     files,
     taskFiles: join(options.home, TASK_FILES_FOLDER, grant.taskId),
@@ -551,6 +556,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ownersWords: (turnId) => record.view((state) => ownersWords(state, turnId)),
     ...(options.computerName && { computerName: options.computerName }),
     stillAsks,
+    turnReads,
   });
 
   /** The tools a session is given: all this server registers for it. */
@@ -882,6 +888,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         elsewhere: calls.elsewhere === true,
         waiting: calls.waiting,
         asks: calls.asks === true,
+        asksChanges: calls.asksChanges ?? false,
         starts: undefined,
       };
       grants.set(hash.toString("hex"), grant);
@@ -929,6 +936,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       closed = true;
       unsubscribe();
       signIns.close();
+      turnReads.close();
       computer?.close();
       for (const grant of [...grants.values()]) end(grant);
       for (const waiter of [...waiters.values()]) waiter.resolve(undefined);

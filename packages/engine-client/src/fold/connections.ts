@@ -31,7 +31,10 @@ const leftBySend = ({ capability, mode }: ShellConnection["grants"][number]) =>
  * bot's grants never push out another's. Ask counts as off: a bot is never asked at use. A stale
  * Allow, set before the bot last changed, is off too, kept apart so Settings can ask for a fresh
  * one. Sending is apart from these: Ask or a stale Ask, as recorded, on a connected, confirmed
- * account whose sign-in may send, and anything else is off. The same accounts keep their object.
+ * account whose sign-in may send, and anything else is off. An account that isn't connected offers
+ * nothing and says what its kept sign-in had (`held`). An account says when its removal waits
+ * (`revokePending`) and, for each ability its sign-in doesn't hold, whether its permission was
+ * removed or not granted. The same accounts keep their object.
  */
 export function connectionsOf(
   state: ClawtrateState,
@@ -40,10 +43,8 @@ export function connectionsOf(
 ): ConnectionsState | undefined {
   if (!state.connection.scopes.includes("owner") || !shell.connections) return undefined;
   const accounts = shell.connections.slice(0, MAX_GOOGLE_ACCOUNTS).map((row): GoogleAccount => {
-    const offered =
-      row.state === "connected"
-        ? GOOGLE_ABILITIES.filter((a) => row.scopes.includes(NEEDS[a]))
-        : [];
+    const permitted = GOOGLE_ABILITIES.filter((a) => row.scopes.includes(NEEDS[a]));
+    const offered = row.state === "connected" ? permitted : [];
     const maySend =
       row.state === "connected" && row.confirmed === true && row.scopes.includes("gmail.compose");
     const access = bots.flatMap((bot): GoogleAccount["bots"] => {
@@ -72,6 +73,15 @@ export function connectionsOf(
         },
       ];
     });
+    // Each ability its sign-in doesn't hold, by the reason the engine recorded for its permission.
+    const scopeLoss = GOOGLE_ABILITIES.flatMap((ability) => {
+      const loss = row.scopes.includes(NEEDS[ability])
+        ? undefined
+        : row.scopeLoss?.find((each) => each.scope === NEEDS[ability]);
+      return loss && (loss.reason === "removed" || loss.reason === "not-granted")
+        ? [{ ability, reason: loss.reason }]
+        : [];
+    });
     return {
       id: row.id,
       address: row.address,
@@ -79,10 +89,13 @@ export function connectionsOf(
       // Confirmed only when the engine says so: one from before says nothing of it.
       confirmed: row.confirmed === true,
       offered,
+      ...(row.state !== "connected" && permitted.length > 0 && { held: permitted }),
       // An engine that says whether each grant still works sends `confirmed` either way: decided
       // from what it sends, never by trying a command.
       grantsKnown: row.confirmed !== undefined,
       bots: access,
+      ...(row.revokePending === true && { revokePending: true as const }),
+      ...(scopeLoss.length > 0 && { scopeLoss }),
     };
   });
   const held = state.connections;

@@ -216,6 +216,7 @@ export const WINDOWS_PATHS = [
   "packages/agents/test/windows-attachments.test.ts",
   "packages/engine/test/windows-attachments.test.ts",
   "packages/engine/test/files.test.ts",
+  "packages/engine/test/google-module.ts",
   "packages/engine/test/helpers.ts",
   "packages/engine/test/socket.ts",
 ];
@@ -414,6 +415,7 @@ export const E2E_ENGINE_SHARED_PATHS = [
   "apps/desktop/src/main/application-menu.ts",
   "apps/desktop/src/main/call-listen.ts",
   "apps/desktop/src/main/dictate.ts",
+  "apps/desktop/src/main/google-commands.ts",
   "apps/desktop/src/main/machine-commands.ts",
   "apps/desktop/src/main/notifications.ts",
   "apps/desktop/src/main/other-computer-commands.ts",
@@ -505,6 +507,8 @@ export interface Run {
   files?: readonly string[] | null | undefined;
   /** A run by hand's inputs. */
   inputs?: { keychain?: boolean; macos?: boolean; visual?: boolean };
+  /** A draft pull request without the `full checks` label. */
+  quick?: boolean;
 }
 
 const BROWSER_SOURCE = /^(?:visual|e2e-engine)\/[a-z0-9][a-z0-9.-]*\.ts$/;
@@ -559,6 +563,7 @@ const CLIENT_TESTS = [
   "packages/engine/test/retry-and-an-email.test.ts",
   "packages/engine/test/mail-restart.test.ts",
   "packages/engine/test/restart-review.test.ts",
+  "packages/engine/test/turn-reads.test.ts",
   "tools/credits/test/**/*.test.ts",
   "tools/brand/test/**/*.test.ts",
 ];
@@ -777,8 +782,20 @@ function every(on: boolean, why: string): Decision {
   return { plan, why: reasons };
 }
 
+/** All a draft runs, until it is marked ready or gets the `full checks` label. */
+const QUICK: readonly (keyof Plan)[] = ["code", "lint", "typecheck", "test"];
+
 /** The jobs a run needs. Pure: the files and the event in, each job's switch out. */
 export function plan(run: Run): Decision {
+  if (run.quick) {
+    const decided = plan({ ...run, quick: false });
+    for (const output of OUTPUTS) {
+      if (QUICK.includes(output) || !decided.plan[output]) continue;
+      decided.plan[output] = false;
+      decided.why[output] = "a draft runs only the quick jobs";
+    }
+    return decided;
+  }
   if (run.event === "workflow_dispatch") {
     const inputs = run.inputs ?? {};
     // A run by hand for the Keychain check alone runs no other end-to-end or packaging job.
@@ -1082,9 +1099,11 @@ async function main(args: string[]): Promise<void> {
         : event === "push"
           ? committed(env.PUSH_BASE, "HEAD")
           : undefined;
+  const quick = env.QUICK === "true";
   const { decided, units, site, spec, light } = await committedPlan({
     event,
     files,
+    quick,
     inputs: {
       keychain: env.KEYCHAIN_ONLY === "true",
       macos: env.MACOS_INPUT === "true",
@@ -1093,7 +1112,7 @@ async function main(args: string[]): Promise<void> {
   });
   appendFileSync(
     env.GITHUB_OUTPUT!,
-    `site-only=${site}\nbrowser-spec=${spec}\nvisual-light=${light}\n` +
+    `quick=${quick}\nsite-only=${site}\nbrowser-spec=${spec}\nvisual-light=${light}\n` +
       `visual-shards=${JSON.stringify(visualShards(site, spec, light))}\n` +
       `unit-scope=${unitScope(units)}\n` +
       `unit-shards=${JSON.stringify(units.shards)}\nunit-files=${units.paths.join(",")}\n` +

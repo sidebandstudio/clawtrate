@@ -49,7 +49,7 @@ import {
   type SettingsShown,
 } from "../settings-meta.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
-import { connectionsShown } from "../connections/Connections.tsx";
+import { connectionsListed } from "../connections/Connections.tsx";
 import { computerUseShown } from "../settings/ComputerUsePage.tsx";
 import { shownStamp } from "../stamp.ts";
 import { dragThread } from "../thread-links.ts";
@@ -369,7 +369,6 @@ export function SearchPalette({
   const [said, setSaid] = useState("");
 
   const connected = state.connection.status === "connected";
-  const hasConnections = connectionsShown(state);
   const gatewayName = gatewayLabel(state.connection.gatewayUrl);
   // On the engine, the machine searched, as its lines name it.
   const where = searchPlace(state.connection, bridge.info?.engine === true);
@@ -1168,7 +1167,12 @@ export function SearchPalette({
 
     const engineHere = state.connection.engine === true;
     const settingRows: Row[] = settingEntries(engineHere, {
-      access: engineHere && hasConnections,
+      access: connectionsListed(
+        engineHere,
+        state.connection.google,
+        state.connections?.accounts,
+        state.serviceLinks?.offered,
+      ),
       computerUse,
       notifications: bridge.notifications !== undefined,
       voice: bridge.speech?.choice !== undefined,
@@ -1469,7 +1473,9 @@ export function SearchPalette({
     listedBotsNow,
     state.discovery,
     state.connection.engine,
-    hasConnections,
+    state.connection.google,
+    state.connections?.accounts,
+    state.serviceLinks?.offered,
     computerUse,
     bridge.notifications,
     bridge.speech?.choice,

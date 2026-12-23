@@ -5,9 +5,12 @@ import { describe, expect, it } from "vitest";
 import {
   ACCESS_WORDS,
   accountNeeds,
+  accountState,
   allowedFor,
   attemptName,
   changeFailed,
+  googleOff,
+  googleOffWords,
   hasAccess,
   haveAccess,
   holds,
@@ -51,8 +54,34 @@ describe("Connections words", () => {
       word: "Disconnected",
       amber: false,
     });
+    // Disconnected here while Google hasn't confirmed it: not a sign-in to renew.
+    const left = { ...desk, state: "needs-reconnect" as const, revokePending: true as const };
+    expect(accountNeeds(left)).toEqual({ word: "Removal not finished", amber: true });
+    expect(accountState(left)?.title).toBe("Google may still list Clawtrate");
     // An engine from before says nothing true of the account's state.
     expect(accountNeeds({ ...desk, confirmed: false, grantsKnown: false })).toBeNull();
+  });
+
+  it("#4249: where the engine offers nothing of Google, the account says no bot can use it", () => {
+    const none = { groups: [], disconnect: true };
+    const said = "Google is off in this version. Bots can't use this account.";
+    expect(googleOffWords).toBe(said);
+    expect(accountNeeds(desk, none)).toEqual({ word: said, amber: false });
+    // Its switches stay, to turn off what is allowed.
+    expect(googleOff(desk, none)).toBe(true);
+    expect(accountState(desk, none)).toBeNull();
+    // Signing in again isn't there to do.
+    const away = { ...desk, state: "needs-reconnect" as const };
+    expect(accountNeeds(away, none)?.word).toBe(said);
+    expect(accountState(away, none)).toEqual({
+      title: "Google is off in this version",
+      line: "Bots can't use this account.",
+    });
+    // With no word from the engine, a group offered, or no sign-in left to use, nothing is said.
+    expect(googleOff(desk, undefined)).toBe(false);
+    expect(googleOff(desk, { groups: ["mail"], disconnect: true })).toBe(false);
+    expect(accountNeeds({ ...desk, state: "disconnected" }, none)?.word).toBe("Disconnected");
+    expect(accountNeeds({ ...away, revokePending: true }, none)?.word).toBe("Removal not finished");
   });
 
   it("#4249: names the bots that have access, for VoiceOver", () => {
@@ -177,7 +206,10 @@ describe("Send email's words", () => {
     });
     // The sign-in holds no permission to send, whoever asks.
     const calendar: GoogleAccount = { ...holding(), offered: ["calendar-read"] };
-    expect(line(calendar)).toEqual({ text: "Connected without this permission.", renew: false });
+    expect(line(calendar)).toEqual({
+      text: "This account doesn't give this permission.",
+      renew: false,
+    });
     expect(mayAsk(calendar, true)).toBe(false);
     // The engine takes no Ask from this app: Off says so, and a recorded Ask still shows.
     expect(line(holding(), false).text).toBe("This can't be turned on from here.");

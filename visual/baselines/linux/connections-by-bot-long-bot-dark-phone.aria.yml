@@ -1,0 +1,28 @@
+- status
+- region "The allotment society's newsletter helper":
+  - button "Back to Connections": Connections
+  - heading "The allotment society's newsletter helper" [level=3]
+  - group "Google desk@example.com":
+    - text: Google desk@example.com Read Gmail Find and read messages.
+    - switch "Read Gmail"
+    - text: Save drafts
+    - button "About Save drafts"
+    - text: Write drafts in Gmail without sending them.
+    - switch "Save drafts"
+    - text: Read calendar See events and their times.
+    - switch "Read calendar"
+    - text: Send email Not available yet. Off
+    - paragraph: Everything here starts off. Choose only what The allotment society's newsletter helper needs.
+  - group "Google club@example.com":
+    - text: Google club@example.com Read Gmail This account doesn't give this permission.
+    - switch "Read Gmail" [disabled]
+    - text: Save drafts
+    - button "About Save drafts"
+    - text: This account doesn't give this permission.
+    - switch "Save drafts" [disabled]
+    - text: Read calendar See events and their times.
+    - switch "Read calendar"
+    - text: Send email Not available yet. Off
+    - paragraph: Everything here starts off. Choose only what The allotment society's newsletter helper needs.
+  - status
+- status

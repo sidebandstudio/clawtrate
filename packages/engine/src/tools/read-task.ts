@@ -116,6 +116,7 @@ export const readTask = defineTool({
       ? { messages: [one], earlier: false }
       : context.record.givenMessages(id, READ_TASK_MESSAGES, before);
     if (read === undefined) return refuse(NOT_A_MARK);
+    context.turnReads?.read(context, [id]);
     const { earlier } = read;
     const bots = context.record.view((state) => state.bots());
     const whose = (message: Message) => {

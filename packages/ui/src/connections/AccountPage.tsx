@@ -4,8 +4,9 @@
 // stand in the permissions' place. And what opens over it: the accounts to switch to, "…", and
 // the question before a bot's access is removed.
 
-import type { Bot, GoogleAbility, GoogleAccount } from "@clawtrate/core";
+import type { Bot, GoogleAbility, GoogleAccount, GoogleGroup, GoogleOffer } from "@clawtrate/core";
 import {
+  useCallback,
   useId,
   useLayoutEffect,
   useRef,
@@ -17,6 +18,7 @@ import {
 import { Avatar } from "../Avatar.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { Confirm, Dialog } from "../bots/Dialog.tsx";
+import { useBridge } from "../bridge.tsx";
 import {
   CheckIcon,
   CloseIcon,
@@ -24,7 +26,10 @@ import {
   LockIcon,
   MoreIcon,
   PersonIcon,
+  PlusIcon,
+  RefreshIcon,
   ShieldIcon,
+  UnlinkIcon,
 } from "../icons.tsx";
 import {
   SettingsCard,
@@ -33,30 +38,58 @@ import {
   SettingsRow,
   SettingsSwitchRow,
 } from "../settings/parts.tsx";
+import { AddPermissionRow, SaidLine, StepButton, type Said } from "./connect-parts.tsx";
+import { CONNECT_WORDS, groupToAdd, nextStep } from "./connect-words.ts";
 import { CalendarMark, GmailMark, GoogleMark } from "./parts.tsx";
 import { SendRow, SendUnavailable } from "./SendRow.tsx";
 import {
   ABILITY_ORDER,
   ABILITY_WORDS,
   ACCESS_WORDS,
+  accountState,
   allowedFor,
+  googleOff,
+  googleOffWords,
   holds,
   renewFor,
   mayAsk,
   sendOf,
 } from "./words.ts";
 
-const ICONS: Record<GoogleAbility, ReactNode> = {
+/** The choice of Off or Ask for sending; none while this app doesn't offer it. */
+export type SendChoice = Pick<ComponentProps<typeof SendRow>, "canAsk" | "reviewed" | "onChoose">;
+
+export const ICONS: Record<GoogleAbility, ReactNode> = {
   read: <GmailMark />,
   draft: <EditIcon />,
   "calendar-read": <CalendarMark />,
 };
 
-/** The keyboard, left nowhere as what held it on the page went, goes to the chosen bot's tab. */
-export function landOnTab() {
+/**
+ * The keyboard, left nowhere as what held it on the page went, goes to the chosen bot's tab, or on
+ * a bot's page to the account's card. With no account, or neither there, to the page's title.
+ */
+function landOnTab(accountId: string | null) {
   const now = document.activeElement;
   if (now !== null && now !== document.body) return;
-  document.querySelector<HTMLElement>('.cx-tabs [role="tab"][aria-selected="true"]')?.focus();
+  const place =
+    accountId === null
+      ? null
+      : document.querySelector<HTMLElement>(
+          `.cx-tabs [role="tab"][aria-selected="true"], [data-bot-account="${CSS.escape(accountId)}"]`,
+        );
+  (place ?? document.querySelector<HTMLElement>("#b-section-title"))?.focus();
+}
+
+/** `landOnTab`, except when the engine went and took what held the keyboard: that moves nothing. */
+export function useLanding(): (accountId: string | null) => void {
+  const bridge = useBridge();
+  return useCallback(
+    (accountId) => {
+      if (bridge.getState().connections) landOnTab(accountId);
+    },
+    [bridge],
+  );
 }
 
 export function AccountPage({
@@ -66,11 +99,16 @@ export function AccountPage({
   bot,
   busy,
   answer,
+  said,
   send,
+  offer,
   onBot,
   onToggle,
   onSwitch,
   onRemove,
+  onSignIn,
+  onAdd,
+  onDisconnect,
 }: {
   /** None while no account is listed, as on a reconnect. */
   account: GoogleAccount | undefined;
@@ -79,41 +117,47 @@ export function AccountPage({
   bot: Bot | undefined;
   busy: boolean;
   answer: string | null;
-  /** The choice of Off or Ask for sending; none while this app doesn't offer it. */
-  send: Pick<ComponentProps<typeof SendRow>, "canAsk" | "reviewed" | "onChoose"> | null;
+  said: Said | null;
+  send: SendChoice | null;
+  /** What the engine offers its owner here for Google; undefined for anything less. */
+  offer: GoogleOffer | undefined;
   onBot: (botId: string) => void;
   onToggle: (ability: GoogleAbility, on: boolean) => void;
   onSwitch: () => void;
   onRemove: () => void;
+  onSignIn: () => void;
+  onAdd: (group: GoogleGroup) => void;
+  onDisconnect: () => void;
 }) {
   const id = useId();
   if (!account) return <div className="sp-page" data-testid="connections-account" />;
 
-  const notice = (title: string, line: string) => (
-    <div className="sp-group">
-      <SettingsCard testId="access-notice">
-        <SettingsRow title={title} line={line} />
-      </SettingsCard>
-    </div>
-  );
-
+  const state = accountState(account, offer);
+  const step = nextStep(account, offer);
   let permissions: ReactNode;
-  if (!account.grantsKnown)
-    // An engine from before can't say which grants still work, nor truly whether the account is
-    // confirmed: no switch, count or state word could be true.
+  if (state)
     permissions = (
       <div className="sp-group">
-        <p className="cx-line" data-testid="access-update">
-          {ACCESS_WORDS.chooseNeedsUpdate}
-        </p>
+        {state.title === null ? (
+          <p className="cx-line" data-testid="access-update">
+            {state.line}
+          </p>
+        ) : (
+          <SettingsCard testId="access-notice">
+            <SettingsRow title={state.title} line={state.line}>
+              {step && (
+                <StepButton
+                  word={step.word}
+                  primary={step.does === "sign-in"}
+                  busy={busy}
+                  onPress={step.does === "sign-in" ? onSignIn : onDisconnect}
+                />
+              )}
+            </SettingsRow>
+          </SettingsCard>
+        )}
       </div>
     );
-  else if (account.state === "disconnected")
-    permissions = notice(ACCESS_WORDS.disconnected, ACCESS_WORDS.disconnectedLine(account.address));
-  else if (!account.confirmed)
-    permissions = notice(ACCESS_WORDS.waiting, ACCESS_WORDS.waitingLine(account.address));
-  else if (account.state === "needs-reconnect")
-    permissions = notice(ACCESS_WORDS.signInAgain, ACCESS_WORDS.signInAgainLine(account.address));
   else if (!bot)
     permissions = (
       <div className="sp-group">
@@ -121,9 +165,6 @@ export function AccountPage({
       </div>
     );
   else {
-    const allowed = allowedFor(account, bot.id);
-    // Allowed before the bot's setup changed: shown off, with a line, until it's turned on again.
-    const renew = renewFor(account, bot.id);
     permissions = (
       <SettingsGroup heading={ACCESS_WORDS.permissions}>
         <BotTabs bots={bots} bot={bot} base={id} onBot={onBot} />
@@ -135,56 +176,25 @@ export function AccountPage({
         >
           <div className="cx-permissions">
             <SettingsCard testId="access-abilities">
-              {ABILITY_ORDER.map((ability) => {
-                const words = ABILITY_WORDS[ability];
-                const offered = account.offered.includes(ability);
-                const on = allowed.includes(ability);
-                const why = ability === "draft" && `${id}-why`;
-                return (
-                  <div className="cx-ability" key={ability}>
-                    <SettingsSwitchRow
-                      icon={ICONS[ability]}
-                      title={words.name}
-                      info={why && <InfoTip id={why} about={words.name} describes={false} />}
-                      line={
-                        !offered ? (
-                          ACCESS_WORDS.notHeld
-                        ) : renew.includes(ability) ? (
-                          <span className="cx-renew">{ACCESS_WORDS.renew(bot.name)}</span>
-                        ) : (
-                          words.line
-                        )
-                      }
-                      testId={`access-${ability}`}
-                      on={on}
-                      disabled={!offered && !on}
-                      busy={busy}
-                      onToggle={() => onToggle(ability, on)}
-                    />
-                    {why && <InfoCard id={why}>{ACCESS_WORDS.whyNote}</InfoCard>}
-                  </div>
-                );
-              })}
-              {send ? (
-                <SendRow account={account} bot={bot} busy={busy} {...send} />
-              ) : (
-                <SendUnavailable asks={sendOf(account, bot.id) === "ask"} />
-              )}
+              <AbilityRows
+                account={account}
+                bot={bot}
+                busy={busy}
+                send={send}
+                offer={offer}
+                onAdd={onAdd}
+                onToggle={onToggle}
+              />
             </SettingsCard>
           </div>
-          {holds(account, bot.id) ? (
-            <div className="cx-end">
-              <RemoveButton name={ACCESS_WORDS.remove(bot.name)} busy={busy} onPress={onRemove} />
-            </div>
-          ) : (
-            <p className="cx-line">{ACCESS_WORDS.startsOff(bot.name)}</p>
-          )}
-          {((send && mayAsk(account, send.canAsk)) || sendOf(account, bot.id) === "ask") && (
-            <p className="cx-line cx-lock">
-              <LockIcon />
-              {ACCESS_WORDS.approveLine}
-            </p>
-          )}
+          <AccessEnd
+            account={account}
+            bot={bot}
+            busy={busy}
+            send={send}
+            offer={offer}
+            onRemove={onRemove}
+          />
         </div>
       </SettingsGroup>
     );
@@ -219,10 +229,139 @@ export function AccountPage({
               {answer}
             </p>
           )}
+          {said && <SaidLine said={said} />}
+          {!state && googleOff(account, offer) && (
+            <p className="cx-line" data-testid="access-off">
+              {googleOffWords}
+            </p>
+          )}
         </div>
         {permissions}
       </div>
     </SettingsPage>
+  );
+}
+
+/** A bot's abilities on an account, one row each: the same on the account's page and the bot's. */
+export function AbilityRows({
+  account,
+  bot,
+  busy,
+  send,
+  offer,
+  onAdd,
+  onToggle,
+}: {
+  account: GoogleAccount;
+  bot: Bot;
+  busy: boolean;
+  send: SendChoice | null;
+  offer: GoogleOffer | undefined;
+  /** On the account's own page: a permission its sign-in doesn't hold can be added there. */
+  onAdd?: (group: GoogleGroup) => void;
+  onToggle: (ability: GoogleAbility, on: boolean) => void;
+}) {
+  const id = useId();
+  const allowed = allowedFor(account, bot.id);
+  // Allowed before the bot's setup changed: shown off, with a line, until it's turned on again.
+  const renew = renewFor(account, bot.id);
+  // Then nothing can be turned on, and what is on can still go off.
+  const off = googleOff(account, offer);
+  return (
+    <>
+      {ABILITY_ORDER.map((ability) => {
+        const words = ABILITY_WORDS[ability];
+        const offered = account.offered.includes(ability);
+        const on = allowed.includes(ability);
+        const why = ability === "draft" && `${id}-why`;
+        const info = why && <InfoTip id={why} about={words.name} describes={false} />;
+        const add = onAdd && groupToAdd(account, ability, offer);
+        return (
+          <div className="cx-ability" key={ability}>
+            {add ? (
+              <AddPermissionRow
+                name={words.name}
+                icon={ICONS[ability]}
+                info={info}
+                line={ACCESS_WORDS.notHeld}
+                testId={`access-${ability}`}
+                busy={busy}
+                onAdd={() => onAdd(add)}
+              />
+            ) : (
+              <SettingsSwitchRow
+                icon={ICONS[ability]}
+                title={words.name}
+                info={info}
+                line={
+                  !offered ? (
+                    ACCESS_WORDS.notHeld
+                  ) : !off && renew.includes(ability) ? (
+                    <span className="cx-renew">{ACCESS_WORDS.renew(bot.name)}</span>
+                  ) : (
+                    words.line
+                  )
+                }
+                testId={`access-${ability}`}
+                on={on}
+                disabled={!on && (!offered || off)}
+                busy={busy}
+                onToggle={() => onToggle(ability, on)}
+              />
+            )}
+            {why && <InfoCard id={why}>{ACCESS_WORDS.whyNote}</InfoCard>}
+          </div>
+        );
+      })}
+      {send ? (
+        <SendRow account={account} bot={bot} busy={busy} {...send} />
+      ) : (
+        <SendUnavailable asks={sendOf(account, bot.id) === "ask"} />
+      )}
+    </>
+  );
+}
+
+/**
+ * Under a bot's abilities on an account: Remove while it holds something there, else a line, and
+ * who may approve an email where the bot can be set to ask.
+ */
+export function AccessEnd({
+  account,
+  bot,
+  busy,
+  send,
+  offer,
+  onRemove,
+}: {
+  account: GoogleAccount;
+  bot: Bot;
+  busy: boolean;
+  send: SendChoice | null;
+  offer: GoogleOffer | undefined;
+  onRemove: () => void;
+}) {
+  return (
+    <>
+      {holds(account, bot.id) ? (
+        <div className="cx-end">
+          <RemoveButton
+            name={ACCESS_WORDS.remove(bot.name)}
+            accountId={account.id}
+            busy={busy}
+            onPress={onRemove}
+          />
+        </div>
+      ) : (
+        !googleOff(account, offer) && <p className="cx-line">{ACCESS_WORDS.startsOff(bot.name)}</p>
+      )}
+      {((send && mayAsk(account, send.canAsk)) || sendOf(account, bot.id) === "ask") && (
+        <p className="cx-line cx-lock">
+          <LockIcon />
+          {ACCESS_WORDS.approveLine}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -299,24 +438,27 @@ function BotTabs({
 }
 
 /** A control that goes with what it acts on: the keyboard on it goes to the bot's tab. */
-export function useLandOnTab(ref: RefObject<HTMLElement | null>) {
+export function useLandOnTab(ref: RefObject<HTMLElement | null>, accountId: string | null) {
+  const land = useLanding();
   useLayoutEffect(() => {
     const button = ref.current;
     return () => {
-      if (button && document.activeElement === button) queueMicrotask(landOnTab);
+      if (button && document.activeElement === button) queueMicrotask(() => land(accountId));
     };
-  }, [ref]);
+  }, [ref, accountId, land]);
 }
 
 /** "…", while it holds something. */
 export function MoreButton({
   buttonRef,
+  accountId,
   onPress,
 }: {
   buttonRef: RefObject<HTMLButtonElement | null>;
+  accountId: string | null;
   onPress: () => void;
 }) {
-  useLandOnTab(buttonRef);
+  useLandOnTab(buttonRef, accountId);
   return (
     <button
       ref={buttonRef}
@@ -334,15 +476,17 @@ export function MoreButton({
 /** Remove {bot}'s access. */
 function RemoveButton({
   name,
+  accountId,
   busy,
   onPress,
 }: {
   name: string;
+  accountId: string;
   busy: boolean;
   onPress: () => void;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
-  useLandOnTab(ref);
+  useLandOnTab(ref, accountId);
   return (
     <button
       ref={ref}
@@ -360,20 +504,28 @@ function RemoveButton({
 }
 
 /** A small card over the page: its title, a Close, and what it holds. */
-function Sheet({
+export function Sheet({
   title,
   testId,
+  fallbackFocus,
   onClose,
   children,
 }: {
   title: string;
   testId: string;
+  fallbackFocus?: RefObject<HTMLElement | null> | undefined;
   onClose: () => void;
   children: ReactNode;
 }) {
   const id = useId();
   return (
-    <Dialog kind="confirm" labelledBy={`${id}-title`} onClose={onClose} testId={testId}>
+    <Dialog
+      kind="confirm"
+      labelledBy={`${id}-title`}
+      fallbackFocus={fallbackFocus}
+      onClose={onClose}
+      testId={testId}
+    >
       <div className="cx-sheet">
         <header className="cx-sheet-head">
           <h2 id={`${id}-title`} tabIndex={-1}>
@@ -400,10 +552,13 @@ function AccountChoices({
   accounts,
   shown,
   onChoose,
+  onAdd,
 }: {
   accounts: readonly GoogleAccount[];
   shown: string;
   onChoose: (id: string) => void;
+  /** Connects another; none where no account can be connected. */
+  onAdd?: (() => void) | undefined;
 }) {
   return (
     <div className="cx-choices">
@@ -421,6 +576,12 @@ function AccountChoices({
           {each.id === shown && <CheckIcon className="cx-check" />}
         </button>
       ))}
+      {onAdd && (
+        <button type="button" className="cx-choice" onClick={onAdd}>
+          <PlusIcon />
+          <span className="cx-choice-words">{CONNECT_WORDS.addAnother}</span>
+        </button>
+      )}
     </div>
   );
 }
@@ -454,50 +615,84 @@ function chooseAndLand(onChoose: (id: string) => void, id: string) {
   requestAnimationFrame(() => document.querySelector<HTMLElement>("#b-section-title")?.focus());
 }
 
-/** "…": the account, the other accounts, and removing the shown bot's access. */
+/**
+ * "…": the account and where its sign-in is kept, the other accounts and another to add, and what
+ * can be done with this one: remove the shown bot's access, sign in again, disconnect.
+ */
 export function MoreDialog({
   account,
   accounts,
   bot,
+  keptIn,
   onChoose,
   onRemove,
+  onAdd,
+  onSignIn,
+  onDisconnect,
   onClose,
 }: {
   account: GoogleAccount;
   accounts: readonly GoogleAccount[];
   /** The bot whose access can be removed here, when it holds some. */
   bot: Bot | undefined;
+  /** The computer whose keychain keeps its sign-in; none where that isn't known. */
+  keptIn: string | null;
   onChoose: (id: string) => void;
   onRemove: () => void;
+  /** Each only where the engine offers it for this account. */
+  onAdd: (() => void) | undefined;
+  onSignIn: (() => void) | undefined;
+  onDisconnect: (() => void) | undefined;
   onClose: () => void;
 }) {
   return (
     <Sheet title={ACCESS_WORDS.google} testId="connections-more" onClose={onClose}>
       <div className="cx-identity">
         <GoogleMark size={25} tile />
-        <span>{account.address}</span>
+        <span className="cx-choice-words">
+          <span>{account.address}</span>
+          {keptIn && <small>{CONNECT_WORDS.keptIn(keptIn)}</small>}
+        </span>
       </div>
-      {accounts.length > 1 && (
+      {(accounts.length > 1 || onAdd) && (
         <>
           <h3 className="cx-sheet-group">{ACCESS_WORDS.accounts}</h3>
           <AccountChoices
             accounts={accounts}
             shown={account.id}
             onChoose={(id) => (id === account.id ? onClose() : chooseAndLand(onChoose, id))}
+            onAdd={onAdd}
           />
         </>
       )}
-      {bot && (
+      {(bot || onSignIn || onDisconnect) && (
         <>
           <h3 className="cx-sheet-group">{ACCESS_WORDS.manageAccess}</h3>
           <div className="cx-choices">
-            <button type="button" className="cx-choice" onClick={onRemove}>
-              <ShieldIcon />
-              <span className="cx-choice-words">
-                <span>{ACCESS_WORDS.remove(bot.name)}</span>
-                <small>{ACCESS_WORDS.removeLine}</small>
-              </span>
-            </button>
+            {bot && (
+              <button type="button" className="cx-choice" onClick={onRemove}>
+                <ShieldIcon />
+                <span className="cx-choice-words">
+                  <span>{ACCESS_WORDS.remove(bot.name)}</span>
+                  <small>{ACCESS_WORDS.removeLine}</small>
+                </span>
+              </button>
+            )}
+            {onSignIn && (
+              <button type="button" className="cx-choice" onClick={onSignIn}>
+                <RefreshIcon />
+                <span className="cx-choice-words">{CONNECT_WORDS.signIn}</span>
+              </button>
+            )}
+            {onDisconnect && (
+              <button type="button" className="cx-choice" onClick={onDisconnect}>
+                <UnlinkIcon />
+                <span className="cx-choice-words">
+                  <span className="cx-danger">{CONNECT_WORDS.disconnect}</span>
+                  <small>{CONNECT_WORDS.disconnectLine}</small>
+                </span>
+              </button>
+            )}
           </div>
         </>
       )}

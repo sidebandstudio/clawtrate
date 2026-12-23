@@ -387,9 +387,9 @@ async function crowdedDesk(page: Page, count = 35) {
     await page.getByTestId("connections").getByRole("button").filter({ hasText: DESK }).click();
     const access = page.getByTestId("connections-account");
     await expect(access.getByTestId("access-address")).toHaveText(DESK);
-    const set = async (botId: string, capability: string, mode: string) => {
+    const set = async (botId: string, capability: string, mode: string, connectionId = desk) => {
       const { sequence } = await owner.command("grant.set", {
-        connectionId: desk,
+        connectionId,
         botId,
         capability,
         mode,
@@ -433,6 +433,53 @@ async function crowdedDesk(page: Page, count = 35) {
     throw error;
   }
 }
+
+test("#4696: Remove all on a bot's page takes its access on both accounts off the record", async ({
+  page,
+}) => {
+  const desk = await crowdedDesk(page, 2);
+  try {
+    const { owner, made, names, set, signIn } = desk;
+    await signIn(CLUB);
+    const accounts = () => owner.state.connections!.accounts;
+    const club = accounts().find((each) => each.address === CLUB)!.id;
+    await set(made[0]!, "read", "allow");
+    await set(made[0]!, "calendar-read", "allow", club);
+    await set(made[1]!, "read", "allow");
+    await page.getByRole("button", { name: "Back to Connections" }).click();
+    await page.getByRole("radio", { name: "By bot" }).click();
+    const row = (name: string) =>
+      page.getByTestId("connections-by-bot").getByRole("button", { name: new RegExp(`^${name}`) });
+    await expect(row(names[0]!)).toContainText("Gmail and Calendar");
+    await row(names[0]!).click();
+    const shown = page.getByTestId("connections-bot");
+    await expect(shown.getByRole("group")).toHaveCount(2);
+    const all = shown.getByRole("button", { name: `Remove all of ${names[0]}'s access` });
+    await all.click();
+    const ask = page.getByTestId("confirm");
+    await expect(ask).toContainText(DESK);
+    await expect(ask).toContainText(CLUB);
+    await ask.getByRole("button", { name: "Remove access" }).click();
+    await expect(all).toHaveCount(0);
+    await expect(shown.getByRole("switch", { checked: true })).toHaveCount(0);
+    await expect(shown.getByRole("alert")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(row(names[0]!)).toContainText("No access");
+    await expect(row(names[1]!)).toContainText("Gmail");
+    expect(desk.errors).toEqual([]);
+
+    // The record keeps the other bot's alone.
+    const record = await desk.close();
+    try {
+      const kept = record.prepare("SELECT bot_id FROM connection_grants").all();
+      expect(kept.map((each) => each.bot_id)).toEqual([made[1]]);
+    } finally {
+      record.close();
+    }
+  } finally {
+    await desk.remove();
+  }
+});
 
 /**
  * The page's socket to its host, able to hold what reaches the page: the state's updates, or the
@@ -730,6 +777,8 @@ test("#3881 review: a reconnect to an older engine draws no grant controls and s
 /** Ledger 1's Read Gmail, and the account card's answer line. */
 const writing = (access: ReturnType<Page["getByTestId"]>) => ({
   gmail: access.getByRole("switch", { name: "Read Gmail", exact: true }),
+  // In the switch's place once the account's sign-in doesn't hold it.
+  addGmail: access.getByRole("button", { name: "Add permission, Read Gmail", exact: true }),
   answer: access.getByTestId("access-answer"),
 });
 type Desk = Awaited<ReturnType<typeof crowdedDesk>>;
@@ -1099,7 +1148,7 @@ test("#3881 review: a refused Off whose ability then goes from the account moves
   const wire = await heldBridge(page);
   const desk = await crowdedDesk(page, 2);
   try {
-    const { gmail, answer } = writing(desk.access);
+    const { gmail, addGmail, answer } = writing(desk.access);
     await staleDraft(desk, wire);
     // The account gives up reading Gmail, unseen here yet.
     const signedIn = await signInGoogle(
@@ -1117,10 +1166,11 @@ test("#3881 review: a refused Off whose ability then goes from the account moves
     await expect(answer).toHaveText("The bot or account has changed.");
     await expect(gmail).toBeFocused();
     const trace = await focusMoves(page);
-    // The page hears it: the switch can no longer be used, and Connections moves the keyboard to
-    // nothing else.
+    // The page hears it: the way to add the permission stands in the switch's place, and
+    // Connections moves the keyboard to nothing else.
     await wire.release();
-    await expect(gmail).toBeDisabled();
+    await expect(addGmail).toBeVisible();
+    await expect(gmail).toHaveCount(0);
     await settlePaint(page);
     expect(await trace.moves()).toEqual([]);
     expect(await keyboardAt(page)).not.toBe("heading");
@@ -1193,7 +1243,7 @@ test("#3881 review: with the keyboard dropped as the window goes to the backgrou
 }) => {
   const desk = await crowdedDesk(page, 1);
   try {
-    const { gmail } = writing(desk.access);
+    const { gmail, addGmail } = writing(desk.access);
     await gmail.focus();
     await gmail.evaluate((control: HTMLElement) => {
       control.blur();
@@ -1206,7 +1256,8 @@ test("#3881 review: with the keyboard dropped as the window goes to the backgrou
     await settlePaint(page);
     // Connections leaves it for the browser to give back.
     expect(await focused(page)).toMatchObject({ tag: "BODY" });
-    // Reading Gmail is taken away elsewhere: the switch it last held can't take it anymore.
+    // Reading Gmail is taken away elsewhere: the switch it last held is gone, with the way to add
+    // the permission in its place.
     const signedIn = await signInGoogle(
       desk.owner,
       { kind: "connection.scope.remove", connectionId: desk.desk, scope: "gmail.readonly" },
@@ -1215,7 +1266,8 @@ test("#3881 review: with the keyboard dropped as the window goes to the backgrou
       desk.remote.browser,
     );
     expect(signedIn.kind).toBe("connected");
-    await expect(gmail).toBeDisabled();
+    await expect(addGmail).toBeVisible();
+    await expect(gmail).toHaveCount(0);
     await settlePaint(page);
     expect(await focused(page)).toMatchObject({ tag: "BODY" });
     expect(await trace.moves()).toEqual([]);
@@ -1281,8 +1333,8 @@ const holder = (page: Page) =>
   });
 
 for (const out of [
-  { to: "Back to Connections", presses: 1 },
-  { to: "outside the account's page", presses: 2 },
+  { to: "Manage Google", presses: 1 },
+  { to: "Back to Connections", presses: 2 },
 ] as const)
   test(`#3881 review: an arrow key moves to the next bot at once, and a Shift+Tab to ${out.to} right after keeps the keyboard there`, async ({
     page,
@@ -1296,9 +1348,8 @@ for (const out of [
       await expect(next).toBeFocused();
       for (let at = 0; at < out.presses; at++) await page.keyboard.press("Shift+Tab");
       const there = await holder(page);
-      if (out.presses === 1)
-        await expect(page.getByRole("button", { name: "Back to Connections" })).toBeFocused();
-      else expect(there.inside).toBe(false);
+      await expect(page.getByRole("button", { name: out.to, exact: true })).toBeFocused();
+      expect(there.inside).toBe(false);
       await release();
       await settlePaint(page);
       expect(await holder(page)).toEqual(there);

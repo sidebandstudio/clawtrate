@@ -158,6 +158,25 @@ export const ALLOWED: Record<string, Partial<Record<LiteralKind, AllowedLiterals
       },
     },
   },
+  "connections/connect.css": {
+    shadow: {
+      reason: "The line of Google's own button (logos/SOURCES.md), the same in every theme.",
+      literals: {
+        "#747775": 1,
+        "#c4c7c5": 1,
+      },
+    },
+    paint: {
+      reason:
+        "Google's own button (logos/SOURCES.md): its fill and its letters, the same in every theme, since its mark goes on white alone.",
+      literals: {
+        "#1f1f1f": 1,
+        "#5f6368": 1,
+        "#f2f2f2": 1,
+        "#ffffff": 2,
+      },
+    },
+  },
   "routines/routines.css": {
     paint: {
       reason: "A switch's knob: white in every theme, over the switch's own fill.",
@@ -202,6 +221,16 @@ export const ALLOWED: Record<string, Partial<Record<LiteralKind, AllowedLiterals
         "#fff": 1,
         "#ffffff30": 1,
         "#ffffff63": 1,
+      },
+    },
+  },
+  "settings/usage-page.css": {
+    paint: {
+      reason:
+        "The usage chart's second line, a violet the chart's own colors lack: one shade in the dark, one in the light.",
+      literals: {
+        "#8050b8": 2,
+        "#ba9bff": 1,
       },
     },
   },

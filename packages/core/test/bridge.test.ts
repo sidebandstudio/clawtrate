@@ -77,6 +77,85 @@ describe("parseBridgeCommand", () => {
     expect(parseBridgeCommand(read)).toEqual(read);
   });
 
+  it("#4249: a Google sign-in names a new account, one to sign in again or one group to add, and nothing else", () => {
+    const stamp = { gatewayId: "engine", target: 1, hello: 2 };
+    const asks = [
+      { kind: "connect", groups: ["mail"] },
+      { kind: "connect", groups: ["calendar", "mail"] },
+      { kind: "reconnect", connectionId: "desk", groups: ["calendar"] },
+      { kind: "add", connectionId: "desk", group: "mail" },
+    ];
+    for (const ask of asks) {
+      const command = { type: "googleSignIn", stamp, ask };
+      expect(parseBridgeCommand(command)).toEqual(command);
+    }
+    for (const ask of [
+      { kind: "connect", groups: [] },
+      { kind: "connect", groups: ["mail", "mail"] },
+      { kind: "connect", groups: ["drive"] },
+      { kind: "connect", groups: "mail" },
+      { kind: "reconnect", groups: ["mail"] },
+      { kind: "add", connectionId: "desk", group: "drive" },
+      { kind: "add", connectionId: "desk", groups: ["mail"] },
+      { kind: "connect", groups: ["mail"], connectionId: "desk" },
+      // The window never names where the browser goes.
+      { kind: "connect", groups: ["mail"], url: "http://127.0.0.1:1/" },
+      { kind: "remove", connectionId: "desk", group: "mail" },
+      null,
+    ])
+      expect(
+        () => parseBridgeCommand({ type: "googleSignIn", stamp, ask }),
+        JSON.stringify(ask),
+      ).toThrow();
+    const ask = asks[0];
+    expect(() => parseBridgeCommand({ type: "googleSignIn", ask })).toThrow();
+    expect(() => parseBridgeCommand({ type: "googleSignIn", stamp, ask, url: "x" })).toThrow();
+    const cancel = { type: "googleSignInCancel", stamp };
+    expect(parseBridgeCommand(cancel)).toEqual(cancel);
+    expect(() => parseBridgeCommand({ ...cancel, connectionId: "desk" })).toThrow();
+  });
+
+  it("#4018: a removal's question names one account, one action and the look reviewed; its answer one question", () => {
+    const stamp = { gatewayId: "engine", target: 1, hello: 2 };
+    for (const action of ["disconnect", "forget"]) {
+      const command = {
+        type: "googleRemovalAsk",
+        stamp,
+        connectionId: "desk",
+        action,
+        reviewed: 7,
+      };
+      expect(parseBridgeCommand(command)).toEqual(command);
+    }
+    const asked = {
+      type: "googleRemovalAsk",
+      stamp,
+      connectionId: "desk",
+      action: "forget",
+      reviewed: 7,
+    };
+    for (const wrong of [
+      { action: "revoke" },
+      { action: undefined },
+      { reviewed: -1 },
+      { reviewed: "7" },
+      { connectionId: ["desk", "club"] },
+      { stamp: undefined },
+      { confirmation: "c-1" },
+    ])
+      expect(() => parseBridgeCommand({ ...asked, ...wrong }), JSON.stringify(wrong)).toThrow();
+    const answer = { type: "googleRemovalAnswer", id: "q-1", yes: true };
+    expect(parseBridgeCommand(answer)).toEqual(answer);
+    for (const wrong of [
+      { yes: "yes" },
+      { yes: undefined },
+      { id: "" },
+      { action: "disconnect" },
+      { connectionId: "desk" },
+    ])
+      expect(() => parseBridgeCommand({ ...answer, ...wrong }), JSON.stringify(wrong)).toThrow();
+  });
+
   it("#4187: a link command names one service, place, bot or link, and nothing else gets through", () => {
     const stamp = { gatewayId: "engine", target: 1, hello: 2 };
     const commands = [
@@ -120,7 +199,7 @@ describe("parseBridgeCommand", () => {
       // A field it doesn't take makes it another command: refused, never dropped.
       for (const extra of [{ token: "x" }, { channel: "C1" }, { history: true }, { all: true }])
         expect(() => parseBridgeCommand({ ...command, ...extra }), command.type).toThrow(
-          "invalid link",
+          `invalid ${command.type}`,
         );
     }
     for (const service of ["telegram", "Slack", "", null, ["slack"]])

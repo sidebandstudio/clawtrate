@@ -178,6 +178,14 @@ export const StarIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Something to start: a four-pointed star with a small one beside it. */
+export const SparkleIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M6.9 3 8 6.3a1.6 1.6 0 0 0 1 1L12.3 8.4 9 9.5a1.6 1.6 0 0 0-1 1l-1.1 3.3-1.1-3.3a1.6 1.6 0 0 0-1-1L1.5 8.4l3.3-1.1a1.6 1.6 0 0 0 1-1L6.9 3Z" />
+    <path d="M12.75 1.75v3M11.25 3.25h3" />
+  </Icon>
+);
+
 /** Two files side by side, compared: arrows each way. */
 export const CompareIcon = (props: IconProps) => (
   <Icon {...props}>
@@ -254,10 +262,36 @@ export const HistoryIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** The connected apps, one tile each. */
+export const AppsIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="2.5" y="2.5" width="4.25" height="4.25" rx="1.25" />
+    <rect x="9.25" y="2.5" width="4.25" height="4.25" rx="1.25" />
+    <rect x="2.5" y="9.25" width="4.25" height="4.25" rx="1.25" />
+    <rect x="9.25" y="9.25" width="4.25" height="4.25" rx="1.25" />
+  </Icon>
+);
+
+/** A bot: a head with two eyes and an antenna. */
+export const BotIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="2.75" y="5.5" width="10.5" height="7.75" rx="2" />
+    <path d="M8 5.5V2.75H6M6.25 8.75v1M9.75 8.75v1" />
+  </Icon>
+);
+
 export const ClockIcon = (props: IconProps) => (
   <Icon {...props}>
     <circle cx="8" cy="8" r="5.75" />
     <path d="M8 4.75V8l2.25 1.5" />
+  </Icon>
+);
+
+/** A table: View data. */
+export const RowsIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2.25" />
+    <path d="M2.25 6.1h11.5M2.25 9.9h11.5" />
   </Icon>
 );
 
@@ -436,6 +470,14 @@ export const HashIcon = (props: IconProps) => (
 export const LinkIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M6.75 9.25a2.75 2.75 0 0 0 3.9 0l2-2a2.75 2.75 0 0 0-3.9-3.9l-.75.75M9.25 6.75a2.75 2.75 0 0 0-3.9 0l-2 2a2.75 2.75 0 0 0 3.9 3.9l.75-.75" />
+  </Icon>
+);
+
+/** A link taken apart. */
+export const UnlinkIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="m8 4.8 1.5-1.5a2.26 2.26 0 0 1 3.2 3.2L11.2 8M8 11.2l-1.5 1.5a2.26 2.26 0 0 1-3.2-3.2L4.8 8" />
+    <path d="M5 1.9v1.7M1.9 5h1.7M11 14.1v-1.7M14.1 11h-1.7" />
   </Icon>
 );
 

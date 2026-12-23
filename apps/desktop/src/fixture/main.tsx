@@ -319,9 +319,7 @@ if (isEngineUpdateScene(engineScene))
 // The engine owner's Google accounts in Settings' Connections (`connections=`).
 const connectionsName = params.get("connections");
 if (isConnectionsScene(connectionsName))
-  bridge.setState((state) =>
-    connectionsScene(connectionsName, state, params.get("sendchoice") === "on"),
-  );
+  bridge.setState((state) => connectionsScene(connectionsName, state, params));
 // Slack and Discord there (`services=`), offered by the fixture's engine, which answers as
 // `servicesay=` says.
 servicesSay(params.get("servicesay"));

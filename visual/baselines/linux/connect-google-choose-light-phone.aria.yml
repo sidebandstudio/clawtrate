@@ -1,0 +1,32 @@
+- status
+- region "Connections":
+  - button "Back to settings"
+  - heading "Connections" [level=3]
+  - button "Activity"
+  - button "Add app"
+  - radiogroup "Show connections":
+    - radio "By app" [checked]
+    - radio "By bot"
+  - group "Connected apps":
+    - heading "Connected apps" [level=4]
+    - button "Google, desk@example.com No access": Google, desk@example.com desk@example.com No access
+    - button "Google, club@example.com No access": Google, club@example.com club@example.com · Waiting to confirm No access
+  - group "Get started":
+    - heading "Get started" [level=4]
+    - button "Set up a task": Set up a task Choose a job and review the access it needs.
+    - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
+  - dialog "Connect Google":
+    - heading "Connect Google" [level=2]
+    - button "Close"
+    - paragraph: No bot can use it until you turn its access on.
+    - group "What to connect":
+      - text: Gmail Read mail and save drafts. Google will mention sending; no bot can send.
+      - checkbox "Gmail"
+      - text: Calendar Read your events.
+      - checkbox "Calendar"
+    - status
+    - paragraph: Mail or events a bot uses may go to its AI provider. No Clawtrate server can read your Google data or gets your Google sign-in.
+    - button "Cancel"
+    - button "Continue with Google" [disabled]
+  - status
+- status

@@ -155,7 +155,7 @@ export const CONNECTION_COMMANDS = {
     if (
       mode === "ask" &&
       (client.bot(botId) === undefined ||
-        client.state.connection.googleMail !== true ||
+        client.state.connection.google?.groups.includes("mail") !== true ||
         !account.confirmed ||
         account.state !== "connected" ||
         !account.offered.includes("draft"))

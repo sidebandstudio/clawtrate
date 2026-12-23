@@ -75,6 +75,9 @@ type Over =
   | "more"
   | null;
 
+/** A service offered, for Add an app: whether a place is linked there, and its page. */
+export type ServiceApp = { service: ChatServiceName; linked: boolean; open: () => void };
+
 /** Where the links are, by service and workspace, in the order the engine lists them. */
 export function serviceGroups(state: ServiceLinksState | undefined) {
   const groups = new Map<
@@ -117,7 +120,14 @@ export function useServiceLinks({
   announce: (text: string) => void;
   /** Connections is the page of Settings that shows. */
   shown: boolean;
-}): { rows: ReactNode; page: SectionView | null } {
+}): {
+  /** On the list, a row for each place linked and each service with none. */
+  rows: ReactNode;
+  /** Over the list, the step of linking that asks something, or how it ended. */
+  card: ReactNode;
+  apps: readonly ServiceApp[];
+  page: SectionView | null;
+} {
   const bridge = useBridge();
   const state = useClawtrateState();
   const links = state.serviceLinks;
@@ -237,7 +247,7 @@ export function useServiceLinks({
     if (overPage) return () => landOnTitle();
   }, [overPage]);
 
-  if (!links || offered.length === 0) return { rows: null, page: null };
+  if (!links || offered.length === 0) return { rows: null, card: null, apps: [], page: null };
 
   const go = (next: ServicePage | null) => {
     const from = page && !next ? `[data-page="${CSS.escape(connectionPage(rowKey(page)))}"]` : null;
@@ -407,11 +417,18 @@ export function useServiceLinks({
             onOpen={() => go({ service, workspaceId: null })}
           />
         ))}
-      {!shownService && dialog}
     </>
   );
+  const apps = offered.map((service) => {
+    const linked = groups.find((group) => group.service === service);
+    return {
+      service,
+      linked: linked !== undefined,
+      open: () => go({ service, workspaceId: linked?.workspaceId ?? null }),
+    };
+  });
 
-  if (!shownService) return { rows, page: null };
+  if (!shownService) return { rows, card: dialog, apps, page: null };
 
   const { service } = shownService;
   // A page opened before anything was linked shows the first link made there.
@@ -495,6 +512,8 @@ export function useServiceLinks({
   if (!group)
     return {
       rows,
+      card: null,
+      apps,
       page: {
         title: SERVICE_NAMES[service],
         mark: <ServiceMark service={service} size={20} tile />,
@@ -755,6 +774,8 @@ export function useServiceLinks({
 
   return {
     rows,
+    card: null,
+    apps,
     page: {
       title: SERVICE_NAMES[service],
       mark: <ServiceMark service={service} size={20} tile />,

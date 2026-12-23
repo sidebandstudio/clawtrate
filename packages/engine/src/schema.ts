@@ -1818,6 +1818,12 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
             AND runs.place = 1 AND runs.failure_kind IS NOT 'engine-restarted'));
     `,
   },
+  {
+    version: 99,
+    // When a call that waited was given the reply: whose words with no person are goes by it. Null
+    // for one given before this.
+    sql: "ALTER TABLE handoffs ADD COLUMN given_at INTEGER;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

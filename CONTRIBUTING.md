@@ -63,6 +63,8 @@ CI packages macOS builds with an ad hoc signature and Windows builds without a s
 
 One issue, one pull request. Start the body with `Closes #123`, or `Part of #123` when the issue needs more than one pull request. Smaller pull requests merge sooner. Every pull request gets a `size:` label, from XS to XXL, so you can see how big yours is.
 
+A draft runs only the quick checks: format, lint, types and unit tests. Mark it ready, or add the `full checks` label, to run everything.
+
 Maintainers add ready pull requests to the [merge queue](https://github.com/sidebandstudio/clawtrate/queue/main). GitHub checks your change with the latest `main` and the entries ahead of it. You can leave your branch alone when `main` moves. If GitHub reports a conflict, merge `main` into your branch, resolve the conflict and run the checks again. If a queue check fails, open the failed run on the queue commit. The branch can still show green.
 
 `main` gets one squashed commit per pull request, and its whole message is the pull request's title with its number. Write the title for someone reading the history a year from now, who sees nothing else.

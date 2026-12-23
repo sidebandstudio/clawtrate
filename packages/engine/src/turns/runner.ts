@@ -62,7 +62,7 @@ import {
 import { checkInText, fromBotText, fromOwnTaskText } from "../tools/record.ts";
 import { ownWritten } from "../tools/written.ts";
 import { ruledOutAccess } from "../tools/google.ts";
-import { briefRunText, freezeBrief, handedBrief } from "../briefs/state.ts";
+import { briefRunText, freezeBrief, handedBrief, type RunIds } from "../briefs/state.ts";
 import { worksElsewhere } from "../bots/bot.ts";
 import { missingFolderLine, toolsReported } from "../bots/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
@@ -91,8 +91,10 @@ import {
   type FilesRefused,
 } from "../wire/frames.ts";
 import { signedInBy } from "../agents/installers.ts";
+import { canAskFirst } from "../agents/setup.ts";
 import { withQuotes, withRepliedPage } from "./quotes.ts";
 import { whyNotRunnable } from "./commands.ts";
+import { accountsLeftOut } from "./speaker.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
 import type { ReplyFiles } from "../tools/reply-files.ts";
@@ -368,6 +370,8 @@ export interface GrantCalls {
   waiting?: (turnId: string, requestId: string, waits: boolean) => void;
   /** The engine asks the person about its calls itself: its adapter is told which (`engineAsks`). */
   asks?: boolean;
+  /** Its program was opened to ask before changes (`ToolContext.asksChanges`). */
+  asksChanges?: boolean | "never";
 }
 
 /** What the runner asks of the engine's tool endpoint. */
@@ -723,6 +727,8 @@ interface Begun {
   /** A restart put it back, on what it began on: the record's settings then (`resumedOn`). */
   readonly resuming: boolean;
   readonly resumedOn: string;
+  /** What a brief routine's run was frozen by, and is handed by: how its session opens too. */
+  readonly briefIds: RunIds;
 }
 
 /** A turn its handler is running. */
@@ -1941,6 +1947,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
   };
 
+  /**
+   * Whether a session of the bot is opened to ask before changes, as it then does to its end;
+   * "never" on a program the engine can't hold to it, whose bots have no such setting.
+   */
+  const opensAsking = (bot: BotSetup): boolean | "never" =>
+    canAskFirst(agents, bot.agent) ? bot.permissions === "ask" : "never";
+
   /** The start text of a session of `task`, a turn's and a preview's alike. */
   const startOf = (
     task: Task,
@@ -2076,6 +2089,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Not on a machine bots work on, whose adapter asks there, nor for a program that never asks
       // first. The session is told the tools from the grant, so one of the two always asks.
       asks: !elsewhere && !ownPermissions,
+      asksChanges: opensAsking(bot),
     });
     // Held the moment it opens, so a close or a delete from then on closes it with the others.
     let held: Held | undefined;
@@ -2333,7 +2347,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     watchLimits();
     // A brief routine's run: what it may read is frozen as its turn begins, before its session
     // opens, so nothing that happens while it opens can widen it.
-    const briefIds = { botId: task.botId, taskId: task.id, turnId: turn.id };
+    const asksChanges = opensAsking(bot);
+    const briefIds = { botId: task.botId, taskId: task.id, turnId: turn.id, asksChanges };
     if (message.checkInId !== null) {
       freezeBrief(record, briefIds, (payload) =>
         mustCommit(turn.taskId, `${turn.prefix}:brief`, "brief.hand", payload),
@@ -2358,13 +2373,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       machine,
       resuming,
       resumedOn,
+      briefIds,
     });
   };
 
   /** Opens the begun turn's session, gives it its input, and waits until the turn ends. */
   const give = async (turn: Running, begun: Begun): Promise<void> => {
     const { task, messages, message, bot, adapter, choice, machine, resuming, resumedOn } = begun;
-    const briefIds = { botId: task.botId, taskId: task.id, turnId: turn.id };
+    const { briefIds } = begun;
     const { whenEnded } = turn;
     try {
       checkHome(turn, bot);
@@ -2519,6 +2535,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // reply is kept as the bot wrote it.
       const personRoutine =
         message.checkInId !== null && message.fromBot === null && briefRoutine === undefined;
+      const { checkInId } = message;
+      const accountsNote =
+        checkInId === null
+          ? undefined
+          : record.view((state) => accountsLeftOut(state, checkInId, task.id));
       const context = [
         owing ? history : undefined,
         assignment,
@@ -2527,6 +2548,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         briefRoutine && briefRunText(briefRoutine),
         note?.context,
         personRoutine ? ROUTINE_REPLY_NOTE : undefined,
+        accountsNote,
         spoken,
       ].filter((part) => part);
       await held.session.startTurn({

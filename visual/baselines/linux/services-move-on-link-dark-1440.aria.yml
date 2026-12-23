@@ -30,6 +30,10 @@
 - region "Connections":
   - heading "Connections" [level=3]
   - button "Activity"
+  - button "Add app"
+  - radiogroup "Show connections":
+    - radio "By app" [checked]
+    - radio "By bot"
   - group "Connected apps":
     - heading "Connected apps" [level=4]
     - button "Google, desk@example.com No access": Google, desk@example.com desk@example.com No access
@@ -40,18 +44,18 @@
     - button "Discord, Riverside Rowing Pip has access":
       - text: Discord, Riverside Rowing Riverside Rowing
       - img "Pip has access"
-    - dialog "Move your Slack messages from Otto to Pip?":
-      - heading "Move your Slack messages from Otto to Pip?" [level=2]
-      - paragraph: Otto stops answering there, and anything it hasn't answered yet stops.
-      - text: Pip
-      - button "Change"
-      - term: Slack workspace
-      - definition: Harbour Press
-      - term: Who sees the answers
-      - definition: Only you, in your direct messages with Clawtrate
-      - paragraph: Pip can answer from its own files. Its answers go to Slack.
-      - button "Cancel"
-      - button "Move"
     - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
+  - dialog "Move your Slack messages from Otto to Pip?":
+    - heading "Move your Slack messages from Otto to Pip?" [level=2]
+    - paragraph: Otto stops answering there, and anything it hasn't answered yet stops.
+    - text: Pip
+    - button "Change"
+    - term: Slack workspace
+    - definition: Harbour Press
+    - term: Who sees the answers
+    - definition: Only you, in your direct messages with Clawtrate
+    - paragraph: Pip can answer from its own files. Its answers go to Slack.
+    - button "Cancel"
+    - button "Move"
   - status
 - status

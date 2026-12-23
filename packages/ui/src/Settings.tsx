@@ -29,7 +29,8 @@ import { useProvidersSection } from "./bots/ProvidersSection.tsx";
 import { defaultModelName } from "./bots/ModelsSection.tsx";
 import { useOpenClawPages } from "./bots/OpenClawSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
-import { connectionsShown, useConnectionsSection } from "./connections/Connections.tsx";
+import { useUsagePage } from "./settings/UsagePage.tsx";
+import { connectionsListed, useConnectionsSection } from "./connections/Connections.tsx";
 import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
@@ -500,9 +501,14 @@ export function Settings({
     null;
   const holdsFocus = () => parts().some((part) => part?.contains(document.activeElement));
   const engine = connection.engine === true;
-  // Connections: the engine's owner alone, once there is an account or a service to link.
-  const hasConnections = connectionsShown(useClawtrateState());
-  const accessShown = engine && hasConnections;
+  // Connections: the engine's owner alone, with an account or a service there, or a way to add one.
+  const { connections: google, serviceLinks } = useClawtrateState();
+  const accessShown = connectionsListed(
+    engine,
+    connection.google,
+    google?.accounts,
+    serviceLinks?.offered,
+  );
   // A page is listed only where it has something in it: notifications and Dictate are the host's.
   const bridge = useBridge();
   const shown = {
@@ -537,10 +543,13 @@ export function Settings({
   };
   // Your iPhone's presses: each opens Computers at the bots' computer and presses its Make a code.
   const [phoneAsk, setPhoneAsk] = useState(0);
-  const setSection = (next: Section, phone = false) => {
+  // The subscription whose page Usage opened in Providers: its way back is to Usage.
+  const [fromUsage, setFromUsage] = useState<{ account: string } | null>(null);
+  const setSection = (next: Section, phone = false, fromUsage: string | null = null) => {
     // Focus the mounted heading during navigation, before the next key can reach a control.
     flushSync(() => {
       setSectionState(next);
+      setFromUsage(fromUsage === null ? null : { account: fromUsage });
       setPageState(null);
       setPane("section");
       if (phone) setPhoneAsk((n) => n + 1);
@@ -776,6 +785,15 @@ export function Settings({
     toNav,
     shown: sectionShown,
   });
+  const usagePage = useUsagePage({
+    title: usageSection.title,
+    bots,
+    active: engine && section === "usage",
+    shown: sectionShown,
+    away: fromUsage !== null,
+    toNav,
+    onOpenAccount: (account) => setSection("accounts", false, account),
+  });
   const connections = useConnectionsSection({
     bots,
     back: toNav,
@@ -888,7 +906,7 @@ export function Settings({
       case "appearance":
         return { title: "Appearance", back: toNav, body: <AppearanceSection />, foot: null };
       case "usage":
-        return usageSection;
+        return engine ? usagePage : usageSection;
       case "access":
         return connections;
       case "computer-use":

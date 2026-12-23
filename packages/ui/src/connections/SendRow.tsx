@@ -62,6 +62,7 @@ export function SendRow({
           // Another bot or account is another menu: one open on the last goes, choosing nothing.
           key={`${account.id} ${bot.id}`}
           id={id}
+          accountId={account.id}
           asks={send === "ask"}
           reviewed={reviewed}
           busy={busy}
@@ -77,6 +78,7 @@ export function SendRow({
 /** Off or Ask. Off can take the menu with it, where Ask can't be set again. */
 function SendMenu({
   id,
+  accountId,
   asks,
   reviewed,
   busy,
@@ -84,10 +86,11 @@ function SendMenu({
 }: {
   /** The row's: its name and line are the menu's. */
   id: string;
+  accountId: string;
   asks: boolean;
 } & Pick<ComponentProps<typeof SendRow>, "reviewed" | "busy" | "onChoose">) {
   const ref = useRef<HTMLSelectElement>(null);
-  useLandOnTab(ref);
+  useLandOnTab(ref, accountId);
   // A menu can stay open while the engine's state moves on under it. The choice goes with what was
   // on screen as it opened, so the engine refuses one made on a bot or account changed since.
   const opened = useRef<number | null>(null);
