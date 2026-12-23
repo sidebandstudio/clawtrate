@@ -117,9 +117,9 @@ test("#4322: both helpers answer under their names, one after an approval given 
   await expect(said(page, "June").last()).toContainText("Thursday at noon is free.");
   const closing = page.locator("[data-closing]");
   await expect(closing).toContainText("Go on Thursday, and pay what they ask.");
-  await expect(closing.getByRole("button")).toHaveText(["June", "Otto"]);
+  await expect(closing.locator(".team-also button")).toHaveText(["June", "Otto"]);
   await expect(band(page)).toHaveCount(0);
-  await expect(page.getByTestId("approval-card")).toHaveCount(0);
+  await expect(page.locator("[data-decision]")).toHaveCount(0);
   await expect.poll(waits).toEqual([]);
 
   // It is the engine's record: the same after a reload.
@@ -142,7 +142,7 @@ test("#4322: an approval answered in another window is settled in the chat", asy
     ...{ decision: "allow-once", expiresInDays: null },
   });
   await expect(page.locator("[data-closing]")).toContainText("Go on Thursday");
-  await expect(page.getByTestId("approval-card")).toHaveCount(0);
+  await expect(page.locator("[data-decision]")).toHaveCount(0);
   await expect(said(page, "June").first()).toContainText("Allowed once");
 });
 
@@ -165,16 +165,15 @@ test('#4322: a message to a bot by "@" goes to it alone, with what was said in t
     viewer.state().tasksByBot[bots.Pip!]?.find((task) => task.key === key)?.teamChat?.atWork;
   await expect.poll(atWork).toBe(false);
   expect(own.turns).toHaveLength(before + 1);
-  expect(own.turns.at(-1)).toContain("The rest is fine.");
+  expect(own.turns.at(-1)).toContain("How many rooms?");
+  expect(own.contexts.at(-1)).toContain("The rest is fine.");
   await expect(said(page, "Pip")).toHaveCount(1);
 });
 
-test("#4322: a helper that breaks is said to in the engine's words, and the lead goes on", async ({
-  page,
-}) => {
+test("#4322: a helper that breaks says so in its place, and the lead goes on", async ({ page }) => {
   await talk(page, "Broken");
   await write(page, "Ask June alone");
-  await expect(said(page, "June")).toContainText("It broke.");
+  await expect(said(page, "June")).toContainText("June couldn't finish this turn");
   await expect(said(page, "Pip")).toContainText("I don't have the windows yet.");
   // Nobody else answered: no box.
   await expect(page.locator("[data-closing]")).toHaveCount(0);
@@ -206,7 +205,7 @@ test("#4322: Stop all ends the lead and both helpers, and the card says how it f
     /^JuneStopped while it waited for you\. Its request is closed$/,
     /^OttoStopped after /,
   ]);
-  await expect(page.getByTestId("approval-card")).toHaveCount(0);
+  await expect(page.locator("[data-decision]")).toHaveCount(0);
   await expect(page.getByTestId("stop")).toHaveCount(0);
   await expect.poll(waits).toEqual([]);
   const atWork = () =>
