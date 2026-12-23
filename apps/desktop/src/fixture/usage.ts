@@ -11,6 +11,10 @@
 //   &usage=routinesfail                                       the first read of the routines fails
 //   &usage=firstweek|countsonly                               on the engine, what used the plans is
 //                                                             kept for two days, or not at all
+//   &usage=nohistory|historyfail|historyempty                 on the engine, Usage's chart: an older
+//                                                             engine without it, a failed read, no runs
+//   &usage=historygaps|historywait                            the same, with work that reported nothing
+//                                                             or has no price, or 7d never answered
 //   &budget=none|warn|reached|daily|invalid                   Otto's budget
 //   &budget=elsewhere                                         Otto's budget was saved in another time zone
 //   &budget=recountfailed                                     Otto's budget's recount failed; its earlier count is kept
@@ -27,6 +31,9 @@ import {
   type BudgetCount,
   type ClawtrateState,
   type UsageFigure,
+  type UsageHistory,
+  type UsageHistoryRow,
+  type UsageRange,
   type UsagePeriod,
   type UsageReport,
   type UsageSources,
@@ -50,6 +57,11 @@ export type UsageParams = {
     | "routinesfail"
     | "firstweek"
     | "countsonly"
+    | "nohistory"
+    | "historyfail"
+    | "historyempty"
+    | "historygaps"
+    | "historywait"
     | null;
   budget: "none" | "warn" | "reached" | "daily" | "invalid" | "elsewhere" | "recountfailed" | null;
   plimit: "near" | "reached" | "words" | null;
@@ -78,6 +90,11 @@ export function usageParams(params: URLSearchParams): UsageParams {
       "routinesfail",
       "firstweek",
       "countsonly",
+      "nohistory",
+      "historyfail",
+      "historyempty",
+      "historygaps",
+      "historywait",
     ]),
     budget: pick("budget", [
       "none",
@@ -424,6 +441,13 @@ export function usageCommand(
     // On the engine, what used the plans in the last week.
     case "readWorkCounts":
       return Promise.resolve(workCounts(command.since, params, now));
+    // On the engine, what runs used in each hour or day, for Usage's chart.
+    case "readUsageHistory":
+      if (params.usage === "nohistory") return Promise.resolve(null);
+      if (params.usage === "historyfail")
+        return Promise.reject(new Error("usage.buckets timed out after 60 seconds."));
+      if (params.usage === "historywait" && command.range === "7d") return new Promise(() => {});
+      return Promise.resolve(usageHistory(command.range, params, now));
     case "listRoutines":
       routineReads += 1;
       if (params.usage === "routinesfail" && routineReads === 1)
@@ -477,4 +501,79 @@ export function usageCommand(
     default:
       return undefined;
   }
+}
+
+/**
+ * What the engine's runs used, hour by hour or day by day, made up: two subscriptions, four bots
+ * and a deleted one, a run now and then that reported nothing or only part, and some runs on an
+ * agent's default model, which has no price. Claude Code's give their own cost, and Codex's none.
+ * Counting began 60 days ago, so the first month of 90 days is unknown. With `usage=historygaps`,
+ * Quartermaster's runs report nothing, nor do Claude Code's two days ago, and the deleted bot's
+ * have no price. The same buckets give the same figures on every run.
+ */
+function usageHistory(range: UsageRange, params: UsageParams, now: number): UsageHistory {
+  const hourly = range === "24h";
+  const count = { "24h": 24, "7d": 7, "30d": 30, "90d": 90 }[range];
+  const starts: number[] = [];
+  const at = new Date(now);
+  if (hourly) at.setMinutes(0, 0, 0);
+  else at.setHours(0, 0, 0, 0);
+  for (let i = count - 1; i >= -1; i--) {
+    const start = new Date(at);
+    if (hourly) start.setHours(start.getHours() - i);
+    else start.setDate(start.getDate() - i);
+    starts.push(+start);
+  }
+  const countedFrom = now - 60 * 86_400_000;
+  const rows: UsageHistoryRow[] = [];
+  if (params.usage === "historyempty") return { range, starts, countedFrom, rows };
+  const gaps = params.usage === "historygaps";
+  const who: (readonly [string | null, "codex" | "claude", string | null, number])[] = [
+    ["pip", "codex", "gpt-6.2-sol", 0.41],
+    ["otto", "codex", "gpt-6.2-sol", 0.3],
+    ["otto", "codex", null, 0.1],
+    [null, "codex", gaps ? null : "gpt-6.2-sol", 0.04],
+    ["marlow", "claude", "claude-sonnet-5-6", 0.36],
+    ["clawtrate-main-bot", "claude", "claude-haiku-4-5", 0.26],
+    ...(gaps ? [["quartermaster", "claude", "claude-haiku-4-5", 0.1] as const] : []),
+  ];
+  const wave = (bucket: number, line: number) => {
+    const x = (bucket + 3) * 12.9898 + line * 78.233;
+    const noise = Math.sin(x) * 43_758.5453;
+    return 0.55 + 0.45 * Math.abs(Math.sin(bucket / 3 + line)) + 0.3 * (noise - Math.floor(noise));
+  };
+  for (let bucket = 0; bucket < count; bucket++) {
+    if (starts[bucket + 1]! <= countedFrom) continue;
+    const hour = hourly ? new Date(starts[bucket]!).getHours() : 12;
+    const day = hourly ? (hour >= 8 && hour < 22 ? 1 / 14 : 1 / 80) : 1;
+    who.forEach(([botId, agent, model, share], line) => {
+      const size = Math.round(760_000 * share * day * wave(bucket, line));
+      if (size < 400) return;
+      const runs = 1 + Math.round(size / 40_000);
+      const unreported = line === 1 && bucket % 9 === 4 ? 1 : 0;
+      const partly = line === 4 && bucket % 11 === 2 ? 1 : 0;
+      const cached = Math.round(size * 0.62);
+      const written = Math.round(size * 0.09);
+      const tokens = { read: size - cached - written, reread: cached, written };
+      const silent =
+        gaps && (botId === "quartermaster" || (agent === "claude" && bucket === count - 3));
+      rows.push({
+        bucket,
+        botId,
+        agent,
+        account: agent === "codex" ? "codex:codex" : "claude:claude",
+        model,
+        runs: runs + unreported,
+        counted: silent ? 0 : runs,
+        partly: silent ? 0 : partly,
+        unreported: silent ? runs + unreported : unreported,
+        tokens: silent ? { read: 0, reread: 0, written: 0 } : tokens,
+        ...(agent === "claude" &&
+          !silent && {
+            costed: { usd: (tokens.read * 2 + cached * 0.2 + written * 10) / 1e6, tokens },
+          }),
+      });
+    });
+  }
+  return { range, starts, countedFrom, rows };
 }

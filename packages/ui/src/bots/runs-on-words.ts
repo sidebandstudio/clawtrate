@@ -171,6 +171,29 @@ const asNamed = (account: GatewayAccount): NamedSubscription => ({
   plan: account.plan,
 });
 
+/**
+ * A subscription as Providers and the Runs on sheet name it: its agent's program, then the name a
+ * person gave it ("Codex · Work"), never one given for them. Where two would read alike, the name
+ * `subscriptionName` gives it.
+ */
+export function providerName(account: GatewayAccount, accounts: readonly GatewayAccount[]): string {
+  const title = (each: GatewayAccount) =>
+    isAgentsOwn(each) || each.label === null
+      ? agentName(each)
+      : `${agentName(each)}\u00a0·\u00a0${each.label}`;
+  const mine = title(account);
+  return accounts.some((each) => each.id !== account.id && title(each) === mine)
+    ? subscriptionName(account, accounts)
+    : mine;
+}
+
+/** Its plan as a person pays for it ("ChatGPT Pro"); null while its agent reported none. */
+export function providerPlan(account: GatewayAccount): string | null {
+  const plan = planWord(account);
+  if (plan === null || !Object.hasOwn(PLAN_SERVICES, account.provider)) return plan;
+  return `${PLAN_SERVICES[account.provider]} ${plan}`;
+}
+
 /** The agent's own signed out: its bots wait. Only the agent's own is looked at by itself. */
 export const signedOut = (account: GatewayAccount): boolean =>
   isAgentsOwn(account) && account.status === "missing";

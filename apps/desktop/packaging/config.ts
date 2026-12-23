@@ -13,7 +13,7 @@ import type { AfterPackContext, Configuration } from "electron-builder";
 import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
 import { COMPUTER_USE } from "../../../packages/engine/src/computer.ts";
 import { stageComputer } from "./computer.ts";
-import { buildConnections } from "./connections.ts";
+import { buildConnections, connectionVariableProblem } from "./connections.ts";
 import { buildLinkModule, LINK_MODULE } from "./computer-link.ts";
 import { checkDesktopTrial, type ComputerProof } from "./computer-proof.ts";
 import { buildModules, MODULE_FILES } from "./haptics.ts";
@@ -58,6 +58,8 @@ export function afterPack(env: Env, proof?: ComputerProof) {
       if (platform !== "darwin" || !COMPUTER_USE)
         throw new Error("The private trial needs the Mac computer host.");
     }
+    const problem = platform === "darwin" && connectionVariableProblem(env);
+    if (problem) throw new Error(problem);
     await context.packager.addElectronFuses(context, fuses(platform));
     // Built before the app is signed, so its signature covers the modules and the speech helper too.
     if (platform === "darwin") {

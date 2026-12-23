@@ -28,6 +28,8 @@ export function subjectRead(raw: string): string {
 /** Both the browser and the token client stay on this test's loopback server. */
 export async function googleServer() {
   const clientId = randomUUID();
+  /** Made up, as every value here is. */
+  const clientSecret = "made-up-client-secret-" + randomUUID();
   const keychain = memoryKeychain<GoogleToken>();
   const fake = {
     address: "test@example.com",
@@ -173,8 +175,9 @@ export async function googleServer() {
     let body = "";
     for await (const chunk of req) body += chunk;
     const form = new URLSearchParams(body);
-    if (req.method !== "POST" || url.search || form.has("client_secret")) return bad();
+    if (req.method !== "POST" || url.search) return bad();
     if (url.pathname === "/revoke") {
+      if (form.has("client_secret")) return bad();
       if (!offline.has(form.get("token") ?? "")) return bad();
       fake.revocations++;
       fake.revoked.push(form.get("token")!);
@@ -183,6 +186,13 @@ export async function googleServer() {
       return send(fake.revokeStatus, { error: "invalid_token" });
     }
     if (url.pathname !== "/token" || form.get("client_id") !== clientId) return bad();
+    // Google's own answer to a desktop client's code or refresh without it.
+    if (!form.get("client_secret"))
+      return send(400, {
+        error: "invalid_request",
+        error_description: "client_secret is missing.",
+      });
+    if (form.get("client_secret") !== clientSecret) return bad();
     const query = fake.authorizations.at(-1)!;
     let refresh: string | undefined;
     let subject: string = fake.subject;
@@ -269,7 +279,7 @@ export async function googleServer() {
       access.set(fake.subject, token);
       return token;
     },
-    google: { testOrigin, clientId, groups: ["mail", "calendar"] as const, keychain },
+    google: { testOrigin, clientId, clientSecret, groups: ["mail", "calendar"] as const, keychain },
     redirect,
     browser: {
       testOrigin,

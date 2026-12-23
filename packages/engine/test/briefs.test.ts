@@ -1258,7 +1258,7 @@ function desk() {
     return { botId, taskId: String(sent.taskId), turnId };
   };
   const hand = (ids: { botId: string; taskId: string; turnId: string }) =>
-    handBrief(record, ids, (payload) => void ok("brief.hand", payload));
+    handBrief(record, { ...ids, asksChanges: false }, (payload) => void ok("brief.hand", payload));
   /** Routine `checkInId` run now: its turn begun and handed what it may read. */
   const run = (checkInId: string) => {
     const fired = ok("checkin.run", { checkInId });
