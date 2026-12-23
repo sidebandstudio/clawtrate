@@ -32,8 +32,8 @@
   - group "Where your bots live":
     - heading "Where your bots live" [level=4]
     - button "homelab Your bots SSH · main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands"
-    - text: Connected This Mac Bots here work while this Mac is on.
-    - button "Switch"
+    - text: Connected
+    - button "This Mac Bots here work while this Mac is on."
   - group "Paired with homelab":
     - heading "Paired with homelab" [level=4]
     - button "Phones and other apps Paired": Phones and other apps iPhone Paired

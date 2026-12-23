@@ -11,10 +11,11 @@ import {
   type PairedDevicesRead,
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
-import { createElement } from "react";
+import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { OTHER_WORDS } from "../src/OtherComputer.tsx";
 import {
   AddComputer,
   botsLine,
@@ -22,7 +23,7 @@ import {
   ComputersList,
   computersWords as W,
 } from "../src/settings/ComputersPage.tsx";
-import { machinesOf, type Machine } from "../src/setup/MachinesSection.tsx";
+import { MachinePage, machinesOf, type Machine } from "../src/setup/MachinesSection.tsx";
 
 beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
 
@@ -251,6 +252,119 @@ describe("#4657: Settings › Computers' list", () => {
     // It answered, with none.
     const none = { ...stateOf(HOMES), bots: [] };
     expect(draw(HOMES, none)).toContain(`This device · ${W.noBots}`);
+  });
+});
+
+/** This Mac's bots live on `homelab`: this Mac isn't in use, `here` changing its own record. */
+const away = (here: Partial<BotHome> = {}): BotHome[] => [
+  home("box", { kind: "ssh", name: "homelab", current: true, bots: [OTTO] }),
+  home("here", { kind: "here", name: "this Mac", bots: [PIP, JUNE], ...here }),
+  home("studio", { kind: "code", name: "studio", connected: false }),
+];
+
+/** This Mac's page, drawn as in a window; what it sent, answered only by `answer`. */
+async function herePage(homes: BotHome[], more: Partial<ClawtrateState["connection"]> = {}) {
+  const sent: BridgeCommand[] = [];
+  let answer!: () => void;
+  const ask = (command: BridgeCommand) => {
+    sent.push(command);
+    return new Promise<unknown>((resolve) => {
+      answer = () => resolve(true);
+    });
+  };
+  const state = { ...stateOf(homes, true, more), engineAgents: [] };
+  const machine = machinesOf(state.connection, [], undefined, homes).find(
+    ({ kind }) => kind === "here",
+  )!;
+  const element = createElement(BridgeProvider, {
+    bridge: { ...bridgeOf(state, ask), send: ask } as unknown as ClawtrateBridge,
+    children: createElement(MachinePage, {
+      machine,
+      connection: state.connection,
+      here: "this Mac",
+      hereState: "Running",
+      other: null,
+      onDetails: null,
+      onRemove: () => {},
+      onConnectAgain: () => {},
+      onInstall: () => {},
+      onTurnedAway: () => {},
+      onGone: () => {},
+      onClose: () => {},
+      phoneAsk: 0,
+      onPhoneAsked: () => {},
+    }),
+  });
+  const html = renderToStaticMarkup(element).replaceAll("&#x27;", "'");
+  let tree!: ReturnType<typeof create>;
+  await act(() => {
+    tree = create(element);
+  });
+  const buttons = () =>
+    tree.root.findAll((node) => (node as unknown as { type: unknown }).type === "button");
+  const press = (at: number) =>
+    act(() => (buttons()[at]!.props.onClick as (event: object) => void)({}));
+  return { html, sent, buttons, press, answer: () => act(async () => answer()) };
+}
+
+describe("#4657: Switch is on each computer's own page", () => {
+  it("#4657: no computer's row has Switch, each opens its page, and an offline one keeps Retry", async () => {
+    const homes = away();
+    const html = draw(homes);
+    expect(html).not.toContain(">Switch<");
+    expect(html.match(/class="mh-open sp-words"/g)).toHaveLength(3);
+    expect(html.match(/mh-chev/g)).toHaveLength(3);
+    expect(html.match(/aria-label="Retry [^"]*"/g)).toEqual(['aria-label="Retry studio"']);
+    // This Mac offline too: its own Retry.
+    expect(draw(away({ connected: false }))).toContain('aria-label="Retry this Mac"');
+  });
+
+  it("#4657: this Mac's page while the bots live elsewhere says until when its bots work, which they are and its state, with Switch alone", async () => {
+    const page = await herePage(away(), {
+      backgroundEngine: { state: "open", app: "on" } as never,
+    });
+    expect(page.html).toContain(">Bots here work while this Mac is on.<");
+    expect(page.html).toContain("<small>Pip, June</small>");
+    expect(page.html).toContain(">Connected<");
+    // Switch is all there is to press: no agents, bringing bots over, phones, details or Remove.
+    expect(page.buttons().map(({ props }) => props["aria-label"])).toEqual(["Switch to this Mac"]);
+    for (const left of ["Running", OTHER_WORDS.phones, "Remove", "Details"])
+      expect(page.html).not.toContain(left);
+  });
+
+  it("#4657: this Mac's page names no bots while none are known", async () => {
+    const page = await herePage(away({ connected: false, bots: [] }));
+    expect(page.html).not.toContain("<small>");
+    expect(page.html).toContain(">Offline<");
+    await page.press(0);
+    expect(page.sent).toEqual([{ type: "retryBotHome", homeId: "here" }]);
+  });
+
+  it("#4657: Switch on this Mac's page asks for this Mac once, however often it is pressed while it goes", async () => {
+    const page = await herePage(away());
+    await page.press(0);
+    await page.press(0);
+    expect(page.sent).toEqual([{ type: "useBotHome", homeId: "here" }]);
+    // Answered, and still not in use: it can be pressed again.
+    await page.answer();
+    await page.press(0);
+    expect(page.sent).toHaveLength(2);
+  });
+
+  it("#4657: back from a computer's page the keyboard is on its row, and on no other", () => {
+    const homes = away();
+    const state = stateOf(homes);
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: bridgeOf(state),
+        children: createElement(ComputersList, {
+          ...(listOf(state, homes).props as ComponentProps<typeof ComputersList>),
+          from: "here",
+        }),
+      }),
+    );
+    expect(html.match(/autofocus=""/gi)).toHaveLength(1);
+    expect(html).toMatch(/autofocus=""[^>]*><span class="sp-title">This Mac</i);
   });
 });
 

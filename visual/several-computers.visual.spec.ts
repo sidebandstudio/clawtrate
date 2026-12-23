@@ -448,16 +448,19 @@ async function losesAnswer(page: Page, type: BridgeCommand["type"]) {
 }
 
 /** `name` offline: its bots can't be read now, and its session there stands. */
-async function offline(page: Page, name: string) {
-  await page.evaluate((name) => {
-    const fixture = (window as unknown as Fixture).clawtrateFixture;
-    fixture.setState((state) => ({
-      ...state,
-      botHomes: state.botHomes!.map((home) =>
-        home.id === `home-${name}` ? { ...home, connected: false } : home,
-      ),
-    }));
-  }, name);
+async function offline(page: Page, name: string, off = true) {
+  await page.evaluate(
+    ({ name, off }) => {
+      const fixture = (window as unknown as Fixture).clawtrateFixture;
+      fixture.setState((state) => ({
+        ...state,
+        botHomes: state.botHomes!.map((home) =>
+          home.id === `home-${name}` ? { ...home, connected: !off } : home,
+        ),
+      }));
+    },
+    { name, off },
+  );
 }
 
 /**
@@ -668,6 +671,24 @@ const row = (settings: Locator, name: string) =>
       has: settings.page().locator(".sp-title", { hasText: new RegExp(`^${name}`) }),
     });
 
+/**
+ * Each of `names` has Switch on its own page and none on its row, and Back puts the keyboard on the
+ * row it was opened from.
+ */
+async function switchEach(settings: Locator, names: string[]) {
+  for (const name of names) {
+    await expect(row(settings, name).getByRole("button")).toHaveCount(1);
+    await row(settings, name).locator(".mh-open").click();
+    await expect(
+      settings
+        .getByTestId("machine-away")
+        .getByRole("button", { name: `Switch to ${name}`, exact: true }),
+    ).toBeVisible();
+    await settings.getByRole("button", { name: "Back to Computers" }).click();
+    await expect(row(settings, name).locator(".mh-open")).toBeFocused();
+  }
+}
+
 for (const theme of ["dark", "light"] as const) {
   for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
     const name = (scene: string) => `several-computers-${scene}-${theme}-${size.name}.png`;
@@ -683,11 +704,8 @@ for (const theme of ["dark", "light"] as const) {
         await expect(list.locator('[data-machine="ssh"]')).toHaveCount(2);
         await expect(list.locator('[data-machine="code"]')).toHaveCount(1);
         await expect(list.locator('[data-machine="here"]')).toHaveCount(1);
-        for (const machine of [...MACHINES, "studio"])
-          await expect(
-            list.getByRole("button", { name: `Switch to ${machine}`, exact: true }),
-          ).toBeVisible();
         await picture(page, name("list"));
+        await switchEach(settings, [...MACHINES, "studio"]);
       });
 
       test("#3872: adding a second machine keeps the first", async ({ page }) => {
@@ -711,13 +729,9 @@ for (const theme of ["dark", "light"] as const) {
         // A run that is done closes Add by itself: the list shows both.
         await expect(page.getByTestId("machine-run")).toHaveCount(0);
         await expect(list.locator('[data-machine="ssh"]')).toHaveCount(2);
-        await expect(
-          list.getByRole("button", { name: "Switch to homelab", exact: true }),
-        ).toBeVisible();
-        await expect(
-          list.getByRole("button", { name: "Switch to mac-mini", exact: true }),
-        ).toBeVisible();
+        for (const each of ["homelab", "mac-mini"]) await expect(row(settings, each)).toBeVisible();
         await picture(page, name("added"));
+        await switchEach(settings, ["homelab", "mac-mini"]);
       });
 
       test("#4401: one added over SSH whose bots are still on their way says so and never that it failed, offers Retry once it is offline, and closes once they are here", async ({
@@ -821,6 +835,74 @@ for (const theme of ["dark", "light"] as const) {
         );
       });
 
+      test("#4657: This Mac's page while the bots live on another computer says its state and its bots, and Switch is all there is to press", async ({
+        page,
+      }) => {
+        await open(page, theme, MACHINES);
+        await inUse(page, "homelab");
+        const settings = await computersAgain(page);
+        await expect(row(settings, "This Mac").getByRole("button")).toHaveCount(1);
+        await row(settings, "This Mac").locator(".mh-open").click();
+        const detail = settings.getByTestId("machine-page");
+        const away = detail.getByTestId("machine-away");
+        await expect(away).toContainText("Bots here work while This Mac is on.");
+        await expect(away.locator("small")).toHaveText(
+          "main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands",
+        );
+        await expect(away.getByTestId("machine-state")).toHaveText("Connected");
+        await expect(detail.getByRole("button")).toHaveText(["Switch"]);
+        await picture(page, name("here-away"));
+
+        // The way back, and in again, by the keyboard alone.
+        await settings.getByRole("button", { name: "Back to Computers" }).focus();
+        await page.keyboard.press("Enter");
+        await expect(row(settings, "This Mac").locator(".mh-open")).toBeFocused();
+        await page.keyboard.press("Enter");
+        // Pressed twice before it is answered, it asks once.
+        await page.evaluate(() => {
+          const host = window as unknown as Fixture;
+          const { clawtrateFixture: fixture } = host;
+          const { invoke } = fixture;
+          fixture.invoke = (command) => {
+            if (command.type !== "useBotHome") return invoke(command);
+            host.machineCalls.push(command);
+            return new Promise(() => {});
+          };
+        });
+        await away.getByRole("button", { name: "Switch to This Mac", exact: true }).dblclick();
+        expect(await calls(page)).toEqual([{ type: "useBotHome", homeId: "home-here" }]);
+      });
+
+      test("#4657: Retry pressed on a row from the keyboard leaves it on that computer's row", async ({
+        page,
+      }) => {
+        await open(page, theme, MACHINES);
+        const settings = await computersAgain(page);
+        await offline(page, "mac-mini");
+        const again = row(settings, "mac-mini");
+        await again.getByRole("button", { name: "Retry mac-mini" }).focus();
+        await page.keyboard.press("Enter");
+        await offline(page, "mac-mini", false);
+        await expect(again.getByRole("button", { name: "Retry mac-mini" })).toHaveCount(0);
+        await expect(again.locator(".mh-open")).toBeFocused();
+      });
+
+      test("#4657: a computer by setup code that is offline has Retry on its page, as on its row", async ({
+        page,
+      }) => {
+        await open(page, theme, MACHINES);
+        await offline(page, "studio");
+        const settings = await computersAgain(page);
+        await expect(
+          row(settings, "studio").getByRole("button", { name: "Retry studio" }),
+        ).toBeVisible();
+        await row(settings, "studio").locator(".mh-open").click();
+        const away = settings.getByTestId("machine-away");
+        await expect(away.getByTestId("machine-state")).toHaveText("Offline");
+        await away.getByRole("button", { name: "Retry" }).click();
+        expect(await calls(page)).toEqual([{ type: "retryBotHome", homeId: "home-studio" }]);
+      });
+
       test("#3872: removing the one in use leaves the others, with This Mac in use", async ({
         page,
       }) => {
@@ -842,13 +924,10 @@ for (const theme of ["dark", "light"] as const) {
         const list = (await computersAgain(page)).getByTestId("machines");
         await expect(list.locator('[data-machine="ssh"]')).toHaveCount(1);
         await expect(list.locator('[data-machine="here"]')).toContainText("Your bots");
-        await expect(
-          list.getByRole("button", { name: "Switch to mac-mini", exact: true }),
-        ).toBeVisible();
-        await expect(
-          list.getByRole("button", { name: "Switch to studio", exact: true }),
-        ).toBeVisible();
+        for (const each of ["mac-mini", "studio"])
+          await expect(row(settingsPage(page), each)).toBeVisible();
         await picture(page, name("removed"));
+        await switchEach(settingsPage(page), ["mac-mini", "studio"]);
       });
 
       test("#3872: Add a computer while a setup runs opens that setup, and starts no other", async ({
@@ -1278,14 +1357,10 @@ for (const theme of ["dark", "light"] as const) {
         );
         const list = settings.getByTestId("machines");
         await expect(list.locator('[data-machine="here"]')).toContainText("Your bots");
-        await expect(
-          list.getByRole("button", { name: "Switch to homelab", exact: true }),
-        ).toBeVisible();
-        await expect(
-          list.getByRole("button", { name: "Switch to studio", exact: true }),
-        ).toBeVisible();
+        for (const each of ["homelab", "studio"]) await expect(row(settings, each)).toBeVisible();
         await expect(row(settings, "mac-mini")).toHaveCount(0);
         await picture(page, name("away-removed"));
+        await switchEach(settings, ["homelab", "studio"]);
       });
 
       test("#4178: Rename on another computer's page: its field, then the new name with its own name under it, there, on the list and in Remove", async ({

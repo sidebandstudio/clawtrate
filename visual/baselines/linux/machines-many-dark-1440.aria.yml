@@ -35,7 +35,6 @@
     - text: Running
     - button "Studio Setup code · Otto, Pip"
     - text: Connected
-    - button "Switch to Studio": Switch
     - button "Office Setup code · Otto"
     - text: Offline
     - button "Retry Office": Retry

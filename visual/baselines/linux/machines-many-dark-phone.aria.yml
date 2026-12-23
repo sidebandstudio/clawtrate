@@ -8,7 +8,6 @@
     - button "This MacYour bots This device · Otto, Pip"
     - text: Running
     - button "Studio Setup code · Otto, Pip Connected"
-    - button "Switch to Studio": Switch
     - button "Office Setup code · Otto Offline"
     - button "Retry Office": Retry
   - group "Paired with This Mac":

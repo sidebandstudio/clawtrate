@@ -1,9 +1,9 @@
 // Settings › Computers, its list: where the bots live (each computer with its icon, how it is
 // reached, its bots and its state, and the computers that run the bots of the one in use), then
 // what is paired with that computer. A computer's row opens its page (`MachinesSection.tsx`), which
-// keeps everything it has; Add computer stands beside the page's title.
+// has Switch and everything else it has; Add computer stands beside the page's title.
 import type { Bot, ListedDevice, WorkMachine } from "@clawtrate/core";
-import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { BackgroundEngineCard } from "../BackgroundEngine.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { ChevronIcon, PhoneIcon, PlusIcon } from "../icons.tsx";
@@ -13,6 +13,7 @@ import { Code } from "../setup/FirstRun.tsx";
 import { MACHINES_WORDS as W } from "../setup/machine-words.ts";
 import { LaptopIcon, ServerIcon } from "../setup/machine-icons.tsx";
 import {
+  entryKey,
   hereOffOf,
   howLine,
   IPhoneDownload,
@@ -21,7 +22,6 @@ import {
   phonesLineOf,
   stateOf,
   SubState,
-  useSwitch,
   type Machine,
   type Removed,
 } from "../setup/MachinesSection.tsx";
@@ -98,13 +98,18 @@ export function usePaired(canManage: boolean, connectedOn: string): ListedDevice
 
 /** The most bots a row names; past it, the first ones and how many more. */
 const NAMED = 6;
-/** A row's bots after its line: their names, or that there are none yet. */
-export function botsLine(bots: readonly Bot[] | null): string | null {
+/** A computer's bots as its row and its page name them, or that there are none yet. */
+export function botsNamed(bots: readonly Bot[] | null): string | null {
   if (bots === null) return null;
-  if (bots.length === 0) return ` · ${computersWords.noBots}`;
+  if (bots.length === 0) return computersWords.noBots;
   const names = bots.map((bot) => bot.name);
-  if (names.length <= NAMED) return ` · ${names.join(", ")}`;
-  return ` · ${names.slice(0, NAMED - 1).join(", ")} ${computersWords.more(names.length - NAMED + 1)}`;
+  if (names.length <= NAMED) return names.join(", ");
+  return `${names.slice(0, NAMED - 1).join(", ")} ${computersWords.more(names.length - NAMED + 1)}`;
+}
+/** The same, after a row's line. */
+export function botsLine(bots: readonly Bot[] | null): string | null {
+  const named = botsNamed(bots);
+  return named === null ? null : ` · ${named}`;
 }
 
 /** Add a computer, beside the page's title; the keyboard comes back to it from a computer added. */
@@ -130,6 +135,7 @@ export function ComputersList({
   hereState,
   phones,
   removed,
+  from = null,
   onOpen,
   onWork,
   onPhone,
@@ -144,6 +150,8 @@ export function ComputersList({
   hereState: ReactNode;
   phones: boolean;
   removed: Removed | null;
+  /** Back from this computer's page (`entryKey`): the keyboard comes back to its row. */
+  from?: string | null;
   onOpen: (machine: Machine) => void;
   onWork: (machine: WorkMachine) => void;
   /** Your iPhone, with nothing paired: the page of the computer the bots live on, its code made. */
@@ -165,16 +173,19 @@ export function ComputersList({
   // The computer the bots live on, as its phones' line names it: this Mac is this Mac, either side.
   const livingName = living.kind === "here" || living.thisMac ? here : living.name;
   const answered = botListStamp(connection, discovery) !== null;
+  // Retry goes once its computer answers: the keyboard, left nowhere, goes to that computer's row.
+  const retried = useRef<{ button: Element; row: Element | null } | null>(null);
+  useEffect(() => {
+    const was = retried.current;
+    if (!was || was.button.isConnected) return;
+    retried.current = null;
+    if (document.activeElement === document.body)
+      was.row?.querySelector<HTMLElement>(".mh-open")?.focus();
+  });
   const paired = usePaired(
     connection.canManage,
     `${connection.gatewayId} ${connection.target} ${connection.hello}`,
   );
-  const switchTo = useSwitch();
-  const use = (machine: Machine) => {
-    if (machine.homeId && machine.state === "offline")
-      void bridge.send({ type: "retryBotHome", homeId: machine.homeId });
-    else switchTo(machine);
-  };
   return (
     <div className="cp-list">
       <SettingsPage>
@@ -198,8 +209,7 @@ export function ComputersList({
         <SettingsGroup heading={computersWords.live} foot={phones ? null : computersWords.foot}>
           <SettingsCard testId="machines">
             {machines.map((machine) => {
-              // This computer has a page only while the bots live here.
-              const opens = machine.kind !== "here" || machine.current;
+              const { homeId } = machine;
               const waitingHere = machine.current ? waiting : null;
               const named = botsLine(botsOf(machine, bots, botHomes, answered));
               const sub =
@@ -242,22 +252,19 @@ export function ComputersList({
                 </>
               );
               return (
-                <Fragment key={machine.homeId ?? `${machine.kind} ${machine.name}`}>
+                <Fragment key={homeId ?? `${machine.kind} ${machine.name}`}>
                   <div className="sp-row mh-row" data-machine={machine.kind}>
                     <span className="sp-icon" data-tile="" aria-hidden="true">
                       {machine.kind === "here" || machine.thisMac ? <LaptopIcon /> : <ServerIcon />}
                     </span>
-                    {opens ? (
-                      <button
-                        type="button"
-                        className="mh-open sp-words"
-                        onClick={() => onOpen(machine)}
-                      >
-                        {words}
-                      </button>
-                    ) : (
-                      <span className="sp-words">{words}</span>
-                    )}
+                    <button
+                      type="button"
+                      className="mh-open sp-words"
+                      autoFocus={from === entryKey(machine)}
+                      onClick={() => onOpen(machine)}
+                    >
+                      {words}
+                    </button>
                     {machine.current ? (
                       machine.kind === "here" ? (
                         hereState
@@ -268,24 +275,23 @@ export function ComputersList({
                       <>
                         {listState(machine, null)}
                         {/* One whose session ended is connected again from its page, never here. */}
-                        {machine.state !== "ended" && !machine.connecting && (
+                        {machine.state === "offline" && homeId && !machine.connecting && (
                           <button
                             type="button"
                             className="button"
                             data-size="sm"
-                            aria-label={
-                              machine.homeId
-                                ? `${machine.state === "offline" ? "Retry" : "Switch to"} ${machine.name}`
-                                : undefined
-                            }
-                            onClick={() => use(machine)}
+                            aria-label={`Retry ${machine.name}`}
+                            onClick={({ currentTarget: button }) => {
+                              retried.current = { button, row: button.closest(".mh-row") };
+                              void bridge.send({ type: "retryBotHome", homeId });
+                            }}
                           >
-                            {machine.state === "offline" ? "Retry" : W.switch}
+                            Retry
                           </button>
                         )}
                       </>
                     )}
-                    {opens && <ChevronIcon className="mh-chev sp-chevron" aria-hidden="true" />}
+                    <ChevronIcon className="mh-chev sp-chevron" aria-hidden="true" />
                   </div>
                   {machine.current &&
                     work.map((each) => (

@@ -9,9 +9,7 @@
     - button "This MacYour bots This device · main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands"
     - text: Running
     - button "studio Setup code · No bots yet Connected"
-    - button "Switch to studio": Switch
     - button "homelab SSH · No bots yet Connected"
-    - button "Switch to homelab": Switch
   - group "Paired with This Mac":
     - heading "Paired with This Mac" [level=4]
     - button "Phones and other apps Paired": Phones and other apps iPhone Paired
