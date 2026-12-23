@@ -33,7 +33,7 @@ import {
 } from "@clawtrate/core";
 import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
-import { Pressable, TextInput, View } from "react-native";
+import { Pressable, TextInput, useWindowDimensions, View } from "react-native";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
 import {
   answersAtOnce,
@@ -71,7 +71,7 @@ import {
 } from "../presentation/questions.ts";
 import { questionKey, type QuestionAttempt, type QuestionDrafts } from "../question-drafts.ts";
 import { useRuntime } from "../runtime.ts";
-import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { accessibilitySize, FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { Access } from "./Access.tsx";
 import { ArrowUpIcon, CheckIcon, CloseIcon } from "./icons.tsx";
 import { Button, RoundButton, Txt } from "./ui.tsx";
@@ -411,6 +411,7 @@ function Pending({
 }) {
   const { send, redact, questions } = useRuntime();
   const { c, scheme } = useTheme();
+  const stack = accessibilitySize(useWindowDimensions().fontScale);
   const live = source.kind === "live" ? source.card : null;
   const late = source.kind === "late" ? source.card : null;
   const submitting = live?.submitting === true;
@@ -628,9 +629,9 @@ function Pending({
                     disabled={busy || readOnly}
                     onPress={() => choose(item, index)}
                     style={({ pressed }) => ({
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: S["space-3"],
+                      flexDirection: stack ? "column" : "row",
+                      alignItems: stack ? "flex-start" : "center",
+                      gap: stack ? S["space-1"] : S["space-3"],
                       minHeight: OPTION_ROW,
                       paddingVertical: S["space-2"],
                       paddingLeft: 10,
@@ -642,7 +643,7 @@ function Pending({
                     })}
                   >
                     <LetterTile letter={letter} chosen={chosen} />
-                    <View style={{ flex: 1, minWidth: 0 }}>
+                    <View style={stack ? { alignSelf: "stretch" } : { flex: 1, minWidth: 0 }}>
                       <Txt size={S["text-base"]}>{option.label}</Txt>
                       {option.description ? (
                         <Txt testID="question-option-sub" size={S["text-md"]} color="text-muted">
@@ -650,7 +651,12 @@ function Pending({
                         </Txt>
                       ) : null}
                     </View>
-                    <View style={{ opacity: chosen ? 1 : 0 }}>
+                    <View
+                      style={{
+                        opacity: chosen ? 1 : 0,
+                        ...(stack && { position: "absolute", top: S["space-3"], right: 14 }),
+                      }}
+                    >
                       <CheckIcon color={c.text} size={14} />
                     </View>
                   </Pressable>

@@ -12,6 +12,7 @@ import {
 import { builderConfig } from "../packaging/config.ts";
 import { checkDesktopArtifact, trialEntries, trialOutput } from "../packaging/computer-desktop.ts";
 import { linkDefinitions } from "../packaging/computer-link.ts";
+import { linkTeam } from "../packaging/signing.ts";
 import type { Run } from "../packaging/release-beta.ts";
 import {
   checkComputerProof,
@@ -132,7 +133,7 @@ it("#3348: a private desktop build keeps the same empty output across bundling",
   expect(() => trialOutput(root, { CLAWTRATE_PACKAGE_OUTPUT: join(alias, "dist") })).toThrow();
 });
 
-it("#3348: the private version and enabled peer appear only in the selected Mac build", async () => {
+it("#3348: the private version and origin appear only in the selected Mac build", async () => {
   const proof = checkComputerProof(desktop, app, appLine);
   const client = checkComputerProof(engine, common, engineLine);
   const feed = feedText(makeFeed(version, now, files, client));
@@ -154,7 +155,6 @@ it("#3348: the private version and enabled peer appear only in the selected Mac 
   expect(defs.__CLAWTRATE_ENGINE_FEED__).toBe(JSON.stringify(common.CLAWTRATE_ENGINE_FEED_URL));
   expect(defs.__CLAWTRATE_OFFER_UNRELEASED__).toBe("false");
   expect(JSON.stringify(defs)).not.toMatch(/github|clawtrate\.dev|computer-use-proof|fixture/);
-  expect(computerDefines().__CLAWTRATE_MAC_COMPUTER_LINK__).toBe("false");
   const config = builderConfig(app, "45.7.0", proof);
   expect(config.extraMetadata).toEqual({ version });
   expect(config.mac?.target).toEqual([{ target: "zip", arch: ["arm64", "x64"] }]);
@@ -167,11 +167,27 @@ it("#3348: the private version and enabled peer appear only in the selected Mac 
   expect(link).toContain("-DLINK_ENABLED=1");
   expect(link).not.toContain("-larchive.2");
   expect(link.join(" ")).not.toContain("INSTALL_VERSION");
-  expect(linkDefinitions(team, "engine-darwin")).toContain("-DLINK_ENABLED=0");
-  expect(linkDefinitions(null, "desktop")).toContain("-DLINK_ENABLED=0");
   expect(() => linkDefinitions(null, "desktop", proof)).toThrow();
   expect(() => linkDefinitions(team, "desktop", client)).toThrow();
   expect(() => builderConfig({ ...app, CSC_NAME: "" }, "45.7.0", proof)).toThrow();
+});
+
+it("#3348: a signed release connects its engine to the installed app, and an unsigned build doesn't", () => {
+  for (const [env, signed] of [
+    [{ CLAWTRATE_ENGINE_TEAM_ID: team, CSC_NAME: "fixture" }, true],
+    [{ CLAWTRATE_ENGINE_TEAM_ID: team }, false],
+    [{ CSC_NAME: "fixture" }, false],
+    [{}, false],
+  ] as const) {
+    const of = linkTeam(env);
+    expect(of).toBe(signed ? team : null);
+    expect(computerDefines(of).__CLAWTRATE_MAC_COMPUTER_LINK__).toBe(String(signed));
+    for (const kind of ["desktop", "engine-darwin"] as const)
+      expect(linkDefinitions(of, kind)).toContain(`-DLINK_ENABLED=${signed ? 1 : 0}`);
+    expect(builderConfig(env, "45.7.0").mac?.extendInfo?.ClawtrateComputerLink).toBe(
+      signed ? "1" : undefined,
+    );
+  }
 });
 
 it("#3348: both Mac packages must agree on the native and Electron versions", async () => {

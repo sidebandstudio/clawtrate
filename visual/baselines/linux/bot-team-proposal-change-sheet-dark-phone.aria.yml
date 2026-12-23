@@ -1,0 +1,61 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:35 PM
+    - group "You":
+      - paragraph: Set up a bot team to look for a home with me
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - 'region "Bot team change: Real estate"':
+      - 'heading "Bot team change: Real estate" [level=3]'
+      - paragraph: Decide whether a listing is worth a tour and explain the price.
+      - list:
+        - listitem: Marlow Lead Compare asking prices and write the brief.
+        - listitem: Pip Find homes that fit the buyer's brief.
+        - listitem: Otto Leaves the bot team
+      - button "Review"
+    - dialog "Review team":
+      - heading "Review team" [level=2]
+      - button "Close"
+      - paragraph: Suggested by Otto
+      - text: Team name
+      - textbox "Team name":
+        - /placeholder: e.g. Real estate
+        - text: Real estate
+      - text: Shared goal
+      - textbox "Shared goal":
+        - /placeholder: What should the team deliver?
+        - text: Decide whether a listing is worth a tour and explain the price.
+      - 'button "Lead bot: Marlow"': Marlow
+      - radiogroup "Messages":
+        - heading "Messages" [level=3]
+        - radio "Through the lead" [checked]
+        - text: Through the lead Marlow answers you. The others' answers are one press away.
+        - radio "Team chat"
+        - text: Team chat Marlow answers you, and everyone's answers stand in the chat. Uses more of your plans.
+      - text: Marlow
+      - textbox "Marlow":
+        - /placeholder: Give Marlow a job
+        - text: Compare asking prices and write the brief.
+      - text: Pip
+      - textbox "Pip":
+        - /placeholder: Give Pip a job
+        - text: Find homes that fit the buyer's brief.
+      - paragraph: Each bot keeps its own permissions. Joining a team shares no logins or private chats.
+      - button "Edit members"
+      - button "Save changes"
+    - group "Otto":
+      - paragraph: Have a look at who does what before you save it.
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- status

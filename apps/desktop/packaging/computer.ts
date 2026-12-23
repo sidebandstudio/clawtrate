@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { linkDefinitions } from "./computer-link.ts";
 import type { ComputerProof } from "./computer-proof.ts";
+import { checkUniversal } from "./mac-slices.ts";
 
 import credits from "../../../tools/credits/manual.json" with { type: "json" };
 
@@ -45,7 +46,7 @@ function stageDriver(helpers: string) {
     execFileSync("/usr/bin/tar", ["-xzf", archive, "-C", folder, "cua-driver"]);
     const driver = join(folder, "cua-driver");
     if (!lstatSync(driver).isFile()) throw new Error("Expected a computer driver executable.");
-    execFileSync("/usr/bin/lipo", [driver, "-verify_arch", "arm64", "x86_64"]);
+    checkUniversal(driver);
     mkdirSync(helpers, { recursive: true });
     const target = join(helpers, "cua-driver");
     copyFileSync(driver, target);
@@ -55,7 +56,7 @@ function stageDriver(helpers: string) {
   }
 }
 
-export function stageComputer(helpers: string, proof?: ComputerProof) {
+export function stageComputer(helpers: string, team: string | null, proof?: ComputerProof) {
   stageDriver(helpers);
   execFileSync("/usr/bin/xcrun", [
     "clang",
@@ -68,8 +69,8 @@ export function stageComputer(helpers: string, proof?: ComputerProof) {
     "-arch",
     "x86_64",
     "-mmacosx-version-min=12.0",
-    ...(proof
-      ? [...linkDefinitions(proof.team, "desktop", proof), "-framework", "Security", "-lbsm"]
+    ...(team
+      ? [...linkDefinitions(team, "desktop", proof), "-framework", "Security", "-lbsm"]
       : []),
     "-framework",
     "Foundation",

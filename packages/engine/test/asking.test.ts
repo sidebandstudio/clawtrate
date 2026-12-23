@@ -717,8 +717,7 @@ describe("a question asked of a subscription's agent", () => {
     const subscription = receipt.made[0]!;
     rmdirSync(home);
     const changed = {
-      refused:
-        "Your ChatGPT plan\u00a0·\u00a0Work's folder has moved or changed. Confirm it under Subscriptions.",
+      refused: "Codex\u00a0·\u00a0Work's folder has moved or changed. Confirm it in Settings.",
       kind: "home-changed",
     };
     expect(await connection().ask({ subscription })).toEqual(changed);
@@ -727,18 +726,40 @@ describe("a question asked of a subscription's agent", () => {
     expect(question.asked).toHaveLength(0);
   });
 
+  it("#4656: why a named subscription gave no answer names its program and its name", async () => {
+    const question = held();
+    const { record, connection } = engine(question.askOnce);
+    const { receipt } = record.commit({
+      id: randomUUID(),
+      kind: "subscription.add",
+      payload: {
+        agent: "codex",
+        name: "Work",
+        home: realpathSync.native(tempDir("ask-home-")),
+      },
+      at: 6000,
+    });
+    const subscription = receipt.made[0]!;
+    looked(record, false, null, subscription);
+    expect(await connection().ask({ subscription })).toEqual({
+      refused: "Codex\u00a0·\u00a0Work is signed out. Sign in to it in Settings.",
+      kind: "signed-out",
+    });
+    expect(question.asked).toHaveLength(0);
+  });
+
   it("refuses a signed-out subscription without asking, and one its program says is", async () => {
     const before = held();
     const out = engine(before.askOnce, { signedIn: false });
     expect(await out.connection().ask()).toEqual({
-      refused: "Codex is signed out. Sign in under Subscriptions.",
+      refused: "Codex is signed out. Sign in to it in Settings.",
       kind: "signed-out",
     });
     expect(before.asked).toHaveLength(0);
     for (const kind of ["not_signed_in", "auth_required"] as const) {
       const { connection } = engine(async () => ({ failure: { kind } }));
       expect(await connection().ask()).toEqual({
-        refused: "Codex is signed out. Sign in under Subscriptions.",
+        refused: "Codex is signed out. Sign in to it in Settings.",
         kind: "signed-out",
       });
     }
@@ -758,7 +779,7 @@ describe("a question asked of a subscription's agent", () => {
     });
     looked(record, true, null);
     expect(await ask()).toEqual({
-      refused: "Codex has no models listed yet. Look again under Subscriptions.",
+      refused: "Codex has no models listed yet. Look again in Settings.",
       kind: "no-models",
     });
     expect(question.asked).toHaveLength(0);

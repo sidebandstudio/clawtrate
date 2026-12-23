@@ -156,6 +156,8 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ],
   ["remove_routine", ["remove a routine", "Removing a routine", "Removed a routine"]],
   ["make_bot", ["create a bot", "Creating a bot", "Created a bot"]],
+  ["list_bot_teams", ["list your bot teams", "Listing your bot teams", "Listed your bot teams"]],
+  ["propose_bot_team", ["propose a bot team", "Proposing a bot team", "Proposed a bot team"]],
   ["remember", ["remember something", "Remembering", "Remembered"]],
   ["forget", ["forget something", "Forgetting", "Forgot"]],
   ["replace_memory", ["update something remembered", "Updating", "Updated"]],
@@ -174,6 +176,11 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ],
   ["add_subscription", ["add a subscription", "Adding a subscription", "Added a subscription"]],
   ["sign_in_agent", ["sign in to an agent", "Waiting for you to sign in", "Signed in to an agent"]],
+  ["list_computers", ["list your computers", "Listing your computers", "Listed your computers"]],
+  [
+    "connect_computer_again",
+    ["connect a computer again", "Connecting a computer again", "Connected a computer again"],
+  ],
   ["save_gmail_draft", ["save a draft", "Saving a draft", "Saved a draft"]],
 ]);
 const OTHER_TOOL: ToolWords = ["use a tool", "Using a tool", "Used a tool"];
@@ -310,6 +317,14 @@ export function failedCallKept(
   engine: boolean,
 ): { callId: string; reasonShown: boolean } | null {
   if (!isTerminal(run.state) || !callsClawtrateTool(run, ctx, engine)) return null;
+  return failedCallEndedOn(run, ctx);
+}
+
+/** A run's last call, when it failed (`failedCallKept`). */
+export function failedCallEndedOn(
+  run: Run,
+  ctx: ReadingContext,
+): { callId: string; reasonShown: boolean } | null {
   const last = run.steps.findLast((step) => step.kind === "tool" && step.toolCallId);
   if (last?.status !== "failed") return null;
   const reasonShown = Boolean(lineOf(callFromStep(last, run), ctx).detail);
@@ -334,6 +349,8 @@ const TOOL_NOUNS: Record<string, string> = {
   change_routine_message: "A routine",
   remove_routine: "A routine",
   make_bot: "A new bot",
+  list_bot_teams: "Your bot teams",
+  propose_bot_team: "A bot team",
   remember: "A memory",
   forget: "A memory",
   start_brief: "Your brief",
@@ -436,10 +453,10 @@ export function liveThought(run: Run): string | null {
 }
 
 /**
- * The first line of the run's latest progress note while nothing of the run came after it: with
- * the notes folded into the run's list, the status line says it in place of the work's kind.
+ * The first line of the run's latest progress note while nothing of the run came after it, for the
+ * iPhone, which folds a marked note into the run's work. The Mac draws every note as a message.
  */
-export function liveNote(run: Run, transcript: Transcript): string | null {
+function liveNote(run: Run, transcript: Transcript): string | null {
   if (run.text.trim()) return null;
   const last = transcript.items.findLast((item) => item.runId === run.id);
   if (!last?.progress) return null;
@@ -475,6 +492,8 @@ export function statusLineFor(
     readCall?: (call: ActionCall) => ActionCall;
     /** Whole minutes the run has sent nothing (`NothingNewWatch`), null below the bound (F-642). */
     nothingNewFor?: number | null;
+    /** The bot waits while someone uses its Mac (`Task.personAtMac`). */
+    personAtMac?: boolean | undefined;
   },
 ): StatusLineView {
   let view: StatusLineView;
@@ -482,8 +501,8 @@ export function statusLineFor(
   const ctx: ReadingContext = { ...options.reading, ...readingContextOf(transcript) };
   const found = phraseCallOf(run, ctx);
   const call = found && options.readCall ? options.readCall(found) : found;
-  // Unset on the iPhone, which has no switches and keeps its notes in the run's work.
-  const note = options.quiet !== false && !options.thinking ? liveNote(run, transcript) : null;
+  // Only for the iPhone, which has no switches: the Mac's note stands in the chat, right above.
+  const note = options.quiet === undefined ? liveNote(run, transcript) : null;
   if (run.state === "stopping") {
     view = {
       state: "idle",
@@ -522,6 +541,15 @@ export function statusLineFor(
       badge: null,
       phrase: retryPhrase(run.retry),
       tone: "live",
+      startedAt: null,
+      callId: null,
+    };
+  } else if (options.personAtMac) {
+    view = {
+      state: "thinking",
+      badge: null,
+      phrase: "Waiting while you use the Mac",
+      tone: "muted",
       startedAt: null,
       callId: null,
     };
@@ -585,10 +613,11 @@ export function statusLineFor(
       callId: view.callId,
     };
   }
-  // Reconnecting and catching up keep their own lines, above; a run waiting on someone or stopping
-  // is never called quiet.
+  // Reconnecting and catching up keep their own lines, above; a run waiting on someone, also on the
+  // person at its Mac, or stopping is never called quiet.
   const minutes = options.nothingNewFor ?? null;
-  if (minutes !== null && canGoQuiet(run, transcript)) view.nothingNew = nothingNewWords(minutes);
+  if (minutes !== null && !options.personAtMac && canGoQuiet(run, transcript))
+    view.nothingNew = nothingNewWords(minutes);
   return view;
 }
 
@@ -643,7 +672,7 @@ export function statusLineName(
   shows: boolean,
 ): string {
   const words = view.state === "waiting" ? "waiting for you" : view.state;
-  // A progress note is a sentence of its own, often with its stop.
+  // On the iPhone the phrase can be a note's first line, often with its stop.
   const phrase = sentence(view.phrase);
   if (shows) return `${bot.name}, ${words}: ${phrase} Show the action.`;
   return `${bot.name}, ${words}${view.phrase.toLowerCase() === words ? "." : `: ${phrase}`}`;
@@ -1059,15 +1088,6 @@ function callIds(run: Run): Set<string> {
   return new Set(run.steps.flatMap((step) => (step.toolCallId ? [step.toolCallId] : [])));
 }
 
-/**
- * Whether the conversation draws a message as a row of its own (#3888): a progress note only while
- * Show commands or Show thinking is on. Anything that offers to go to a message asks the same.
- */
-export const messageDrawn = (
-  item: Pick<TranscriptItem, "progress">,
-  shown: { commands: boolean; thinking: boolean },
-): boolean => !item.progress || shown.commands || shown.thinking;
-
 /** A row of the run's own, by id: it holds one of the run's calls, or it is the run's error row. */
 function ownRow(run: Run, calls: ReadonlySet<string>, item: TranscriptItem): boolean {
   return (
@@ -1265,6 +1285,16 @@ export function botOfSession(bots: readonly Pick<Bot, "id" | "name">[], key: str
   return bots.find((each) => each.id === id)?.name ?? id;
 }
 
+/** Each of `each` once, in the order it first comes, with how often it does. */
+function counted(each: readonly string[]): Map<string, number> {
+  const times = new Map<string, number>();
+  for (const one of each) times.set(one, (times.get(one) ?? 0) + 1);
+  return times;
+}
+
+/** A bot stopped with a run: its name, and how many of its runs were when more than one. */
+const withRuns = (name: string, runs: number) => (runs === 1 ? name : `${name} (${runs} runs)`);
+
 /** "a, b and c". */
 function listed(words: string[]): string {
   return words.length <= 1
@@ -1285,8 +1315,8 @@ export function stoppedWithLines(run: Run, nameOf: (sessionKey: string) => strin
   const stopped: string[] = [];
   if (also.helpers > 0)
     stopped.push(also.helpers === 1 ? "1 helper run" : `${also.helpers} helper runs`);
-  for (const key of also.bots) stopped.push(`${nameOf(key)}'s run for this message`);
-  if (stopped.length > 0) lines.push(`Stopped with it: ${listed(stopped)}.`);
+  for (const [name, runs] of counted(also.bots.map(nameOf))) stopped.push(withRuns(name, runs));
+  if (stopped.length > 0) lines.push(`Also stopped: ${listed(stopped)}.`);
   for (const key of also.refused)
     lines.push(`The gateway refused to stop ${nameOf(key)}'s run for this message.`);
   for (const key of also.unanswered)
@@ -1307,7 +1337,7 @@ export function stoppedWithLines(run: Run, nameOf: (sessionKey: string) => strin
 /**
  * On the engine, the lines for the runs a run's messages to other bots started, each as the
  * engine's record says what a person's Stop did to it. Under a stopped run's note (`source`
- * `stopped`), the confirmed stops come first, together on one line ("Stopped with it: …"), then
+ * `stopped`), the confirmed stops come first, together on one line ("Also stopped: …"), then
  * each other outcome on a line of its own. Beside a run that completed or failed instead (`ended`),
  * each run has its own line, the confirmed stops first, each saying that run stopped, and nothing
  * says the run itself was stopped. Within each group the runs are in the order they were started. Each
@@ -1325,10 +1355,9 @@ export function handoffLines(
   const lines: HandoffLine[] = [];
   if (source === "stopped" && confirmed.length > 0) {
     lines.push({
-      stopped: confirmed.map(({ taskId, botId }) => ({
-        taskId,
+      stopped: [...counted(confirmed.map((each) => each.botId))].map(([botId, runs]) => ({
         botId,
-        text: `${name(botId, false)}'s run for this message`,
+        text: withRuns(name(botId, false), runs),
       })),
     });
   }
@@ -1351,18 +1380,18 @@ export function handoffLines(
 export function handoffWords(lines: readonly HandoffLine[]): string[] {
   return lines.map((line) =>
     "stopped" in line
-      ? `Stopped with it: ${listed(line.stopped.map((each) => each.text))}.`
+      ? `Also stopped: ${listed(line.stopped.map((each) => each.text))}.`
       : line.text,
   );
 }
 
 /**
- * One handoff line: the confirmed stops together, each run's words with the task it started and its
- * bot's id ("Stopped with it: …"), or one run's outcome, as the engine's record says it, with its
- * words, its task and its bot's id. The task tells two runs of one bot apart; it is never shown.
+ * One handoff line: the confirmed stops together ("Also stopped: …"), each bot once with its words
+ * and its id, or one run's outcome, as the engine's record says it, with its words, its task and its
+ * bot's id. The task tells two runs of one bot apart; it is never shown.
  */
 export type HandoffLine =
-  | { stopped: { taskId: string; botId: string; text: string }[] }
+  | { stopped: { botId: string; text: string }[] }
   | { text: string; stop: HandoffStop; taskId: string; botId: string };
 
 /**
@@ -1524,6 +1553,8 @@ export function turnErrorOf(
     reason !== "Choose another model for this bot." &&
     !instead &&
     !(engine && CHANGE_FIRST.has(run.error?.kind ?? ""));
+  // The engine's line said again under Details says nothing the card doesn't: no Details then.
+  const own = run.error?.detail ?? null;
   return {
     earlier,
     notRun,
@@ -1534,7 +1565,7 @@ export function turnErrorOf(
     resend,
     sending,
     reason,
-    details: busy || instead ? (run.error?.detail ?? null) : details,
+    details: busy ? own : instead ? (own === reason ? null : own) : details,
     resentAway,
     retryLeads,
   };

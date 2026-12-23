@@ -1,0 +1,66 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Connections"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Google":
+  - button "Back to Connections": Connections
+  - heading "Google" [level=3]
+  - button "Manage Google"
+  - text: desk@example.com Google account
+  - button "Switch, desk@example.com": Switch
+  - group "Permissions":
+    - heading "Permissions" [level=4]
+    - tablist "Bot":
+      - tab "main"
+      - tab "Juniper"
+      - tab "Marlow"
+      - tab "Otto"
+      - tab "Pip" [selected]
+      - tab "Quartermaster of the Family Calendar and Errands"
+    - tabpanel "Pip":
+      - text: Read Gmail Reads messages without asking each time.
+      - switch "Read Gmail"
+      - text: Save drafts
+      - button "About Save drafts"
+      - text: Write drafts in Gmail without sending them.
+      - switch "Save drafts" [checked]
+      - text: Read calendar Reads events without asking each time.
+      - switch "Read calendar"
+      - text: Send email Requires your approval every time.
+      - combobox "Send email":
+        - option "Off"
+        - option "Ask" [selected]
+      - button "Remove Pip's access"
+      - paragraph: Only the person who connected this account can approve an email. Every send needs a separate review.
+  - alertdialog "Turn off drafts and sending?":
+    - heading "Turn off drafts and sending?" [level=2]
+    - paragraph: Turning off Save drafts turns off Send email too. Pip can't do either from desk@example.com, and an email still waiting for you won't be sent.
+    - button "Cancel"
+    - button "Turn off both"
+  - status
+- status

@@ -56,13 +56,15 @@ A pull request or merge group that changes a single browser spec runs that spec 
 
 To rerun one browser job, set `CLAWTRATE_PLAYWRIGHT_SHARD` to its number and the total, for example `CLAWTRATE_PLAYWRIGHT_SHARD=2/6 pnpm e2e:engine` or `CLAWTRATE_PLAYWRIGHT_SHARD=4/16 pnpm visual`. Add `--list` to see the tests without opening a browser. Most jobs divide files by recorded run time. For the remaining light scenes on `main`, Playwright divides the matching tests evenly after filtering. To repeat the first of those jobs, run `CLAWTRATE_VISUAL_LIGHT=twins CLAWTRATE_PLAYWRIGHT_SHARD=1/5 pnpm visual`.
 
-The `older-clients` job runs released clients against the current engine in parallel with the unit tests. It runs when the engine, connected tests, their dependencies or CI settings change. The daily run checks every release in the list.
+The `older-clients` job runs released clients against the current engine in parallel with the unit tests, and the current client against the newest released engine. It runs when the engine, the client, connected tests, their dependencies or CI settings change. The daily run checks every release in the list.
 
 On a Mac, run `pnpm test apps/mobile/test/swift.test.ts` to check PDF forms, picture budgets, the Duo hinge and notification previews. These checks use the system frameworks without a Simulator. The Mac job and `pnpm check:changed` include them when their sources or fixtures change.
 
 On pull requests, in the merge queue and on pushes to `main`, [the plan](../../.github/scripts/ci-plan.ts) selects the Mac and Windows tests separately from each platform's installer. For example, a change to the iPhone Swift tests runs them on a Mac without packaging the Mac app. Changes to the desktop build or bundled engine still run both tests and installers. The [Mac](../../test/ci-macos-gate.test.ts) and [Windows](../../test/ci-windows-gate.test.ts) checks follow each job's imports and require every step to list its inputs. A manual run includes both Mac jobs when its `macos` input is on and the Linux screenshot tests unless its `visual` input is off.
 
 The `check` job is the single required status check on `main`. It waits for every planned job and passes when each job succeeded or was skipped because `.github/scripts/ci-plan.ts` said it was not needed. It fails if `changes` failed or if any planned job failed, timed out or was cancelled.
+
+A draft runs only the quick checks: format, lint, types and unit tests. Mark it ready, or add the `full checks` label, to run everything.
 
 The [merge queue](https://github.com/sidebandstudio/clawtrate/queue/main) runs `check` again on a temporary commit with the latest `main` and the changes ahead of yours. A branch behind `main` can enter the queue. Updating it just to catch up restarts CI. If an entry leaves the queue, check for conflicts and read the failed job on the queue commit before pushing a fix.
 

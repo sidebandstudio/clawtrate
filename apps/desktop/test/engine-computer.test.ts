@@ -109,8 +109,27 @@ it("#3348: only the bot input probe checks dialog focus, without reading or answ
   );
 });
 
+it("#4657: macOS is asked for a permission only by the command a person's press sends, and only for one that is missing", () => {
+  const source = native("permission-probe.h");
+  const asks = source.slice(source.indexOf("NSString *pane = nil;"), source.indexOf("if (pane)"));
+  expect(asks).toMatch(
+    /command == 'a' && missing && !AXIsProcessTrusted\(\).*AXTrustedCheckOptionPrompt: @YES.*command == 'r' && missing && !CGPreflightScreenCaptureAccess\(\).*CGRequestScreenCaptureAccess\(\)/s,
+  );
+  // Nowhere else in the helper.
+  expect(source.match(/CGRequestScreenCaptureAccess|TrustedCheckOptionPrompt/g)).toHaveLength(2);
+  expect(native("console.m")).not.toMatch(/CGRequestScreenCaptureAccess|TrustedCheckOptionPrompt/);
+});
+
+/** The one part of the check that reads the input itself: how often, and how long ago. */
+const countsOf = (source: string) => {
+  const from = source.indexOf("static void inputUse(void) {");
+  expect(from).toBeGreaterThan(0);
+  return source.slice(from, source.indexOf("\n}\n", from) + 3);
+};
+
 it("#4192: the check before input reads where windows are, never what they say, and operates nothing", () => {
-  const guard = native("own-window.h");
+  const source = native("own-window.h");
+  const guard = source.replace(countsOf(source), "");
   expect(guard).not.toMatch(
     /kCGWindowName|kCGWindowOwnerName|CGWindowListCreateImage|ScreenCapture|kAX(Title|Value|Description)Attribute|PerformAction|SetAttributeValue|CGEvent|Prompt|RequestAccess|NSLog|printf/,
   );
@@ -120,6 +139,22 @@ it("#4192: the check before input reads where windows are, never what they say, 
     /if \(!paired && role && !strcmp\(role, "input"\)\) return answerInputs\(\);/,
   );
   expect(native("permission-probe.h")).toContain("if (answerInput(command)) continue;");
+});
+
+it("#4626: what the person does is only counted, never which key, where or in which app", () => {
+  const counts = countsOf(native("own-window.h"));
+  // Every call in it. Making, sending, watching or reading an event would add one.
+  const calls = counts.match(/\b(?!for\b|sizeof\b)\w+(?=\()/g);
+  expect(new Set(calls)).toEqual(
+    new Set([
+      "inputUse",
+      "printf",
+      "CGEventSourceCounterForEventType",
+      "CGEventSourceSecondsSinceLastEventType",
+    ]),
+  );
+  expect(counts).not.toMatch(/\[NS|\[\w+ \w|@"|kAX/);
+  expect(counts.match(/printf\("[^"]*"/g)).toEqual(['printf("%u "', 'printf("%u %.3f\\n"']);
 });
 
 it("#3348: a separate setup command captures a single small frame and returns only status", () => {

@@ -66,6 +66,7 @@ import {
   type Folder,
   type ReadResult,
 } from "./files.ts";
+import { canReceive, receiveFiles, type ReceivedFile } from "./received.ts";
 import {
   agentSkillFiles,
   isEngineSkillEntry,
@@ -780,13 +781,19 @@ export function listBots(root: string): BotList {
 /**
  * Writes `bot.json` as `bot` says, whole: the record's bot. Nothing of the old file is kept, so one
  * that is missing or not JSON is written over, but another bot's is not (see `ownBotJson`). `own`
- * says whether the file written over was this bot's. `bot` must be one `bot.json` can hold.
+ * says whether the file written over was this bot's; with `ownOnly`, for a bot missing its folder,
+ * any other folder is refused as not found. `bot` must be one `bot.json` can hold.
  */
-export function writeBot(root: string, id: string, bot: Bot): { bot: Bot; own: boolean } {
+export function writeBot(
+  root: string,
+  id: string,
+  bot: Bot,
+  ownOnly = false,
+): { bot: Bot; own: boolean } {
   return guard(label(id), () => {
     const { folder, folders } = botFolder(root, id);
     const next = held(bot, id);
-    const own = ownBotJson(folders, next);
+    const own = ownBotJson(folders, next, ownOnly);
     writeFile(folders, "bot.json", botJson(next));
     if (entryAt(join(folder, "CLAUDE.md")) === undefined)
       writeFile(folders, "CLAUDE.md", CLAUDE_MD);
@@ -797,13 +804,18 @@ export function writeBot(root: string, id: string, bot: Bot): { bot: Bot; own: b
 /**
  * Whether the folder's `bot.json` is that of `bot`, made at its `createdAt`. Another bot's is
  * refused as not found, so a folder put at this bot's path is never taken for it; one gone or
- * broken is no bot's.
+ * broken is no bot's, and refused too with `ownOnly`: a write there would make the folder pass
+ * for the bot's own.
  */
-function ownBotJson(folders: Folder[], bot: Pick<Bot, "id" | "createdAt">): boolean {
+function ownBotJson(
+  folders: Folder[],
+  bot: Pick<Bot, "id" | "createdAt">,
+  ownOnly = false,
+): boolean {
   const read = readFile(folders, "bot.json", BOT_JSON_MAX_BYTES, true);
   confirmFolders(folders);
   const found = read && parseBotSettings(read.text, KNOWN_AGENTS);
-  if (found && (found.id !== bot.id || found.createdAt !== bot.createdAt)) {
+  if (found ? found.id !== bot.id || found.createdAt !== bot.createdAt : ownOnly) {
     throw new BotError("not-found", "no such bot");
   }
   return found !== undefined;
@@ -835,12 +847,13 @@ export function setPicture(
   id: string,
   input: PictureInput | null,
   kept: Bot,
+  ownOnly = false,
 ): { bot: Bot; own: boolean } {
   return guard(label(id), () => {
     const { folder, folders } = botFolder(root, id);
     const picture = input === null ? undefined : checkPicture(input);
     const next = held({ ...kept, picture: picture?.picture ?? null }, id);
-    const own = ownBotJson(folders, next);
+    const own = ownBotJson(folders, next, ownOnly);
     if (picture?.bytes !== undefined) writeFile(folders, next.picture as string, picture.bytes);
     writeFile(folders, "bot.json", botJson(next));
     for (const file of PICTURE_FILES) {
@@ -1147,6 +1160,19 @@ export function readBotBytes(root: string, id: string, path: string, max: number
     return read.bytes;
   });
 }
+
+/** Whether files another bot sends can be put in the bot's folder (`received.ts`). */
+export const botCanReceive = (root: string, id: string): boolean => canReceive(join(root, id));
+
+/** Puts the bot's copies of files another bot sent in its folder (`receiveFiles`). */
+export const receiveBotFiles = (
+  root: string,
+  id: string,
+  files: readonly ReceivedFile[],
+  given: boolean,
+  keep: (file: ReceivedFile, name: string) => void,
+): string[] =>
+  guard(label(id), () => receiveFiles(openBot(root, id, "read").folder, files, given, keep));
 
 /**
  * As `readBotBytes`, a piece of the file: up to `length` bytes from `offset`, with its size and

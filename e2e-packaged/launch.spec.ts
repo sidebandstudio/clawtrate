@@ -21,12 +21,15 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { gatedSpawn, processIdentity } from "../e2e/processes.ts";
 import { fuseMismatches } from "../apps/desktop/packaging/fuse-check.ts";
+import { checkUniversal } from "../apps/desktop/packaging/mac-slices.ts";
 import { macSigningRequested, windowsSigningRequested } from "../apps/desktop/packaging/signing.ts";
 import { APP_ID } from "../apps/desktop/src/main/identity.ts";
 import { applicationMenu, type MenuShortcut } from "../apps/desktop/src/main/application-menu.ts";
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
+import { CALLS } from "../packages/engine/src/calls/on.ts";
+import { checkCall, checkNoCall } from "./call.ts";
 import { checkDictate, checkKeptDictate } from "./dictate.ts";
 import { debuggingPort } from "./desktop-driver.ts";
 import { computerLinkIdle } from "./first-run/computer.ts";
@@ -222,6 +225,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // unread tasks for the dock badge, `onChatLink` hears each Clawtrate link the main process
   // validated, never the raw link, `onMenuShortcut` hears a menu choice, `onStatePatch` hears
   // what changed in the state since the last one sent, `onThermalState` reports the thermal state, `onLowPower` whether Low Power Mode is on,
+  // `onDifferentiateColor` whether macOS asks for more than colour,
   // `zoomFactor` reads the page's zoom for the title row (titlebar.css), and
   // `notifications` keeps each bot's switch and hears the notification the person chose.
   // On Windows, `computerKeys` keeps F10 with the controlled computer, `windowMenu` asks
@@ -239,6 +243,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "hello",
     "notifications",
     "onChatLink",
+    "onDifferentiateColor",
     "onFullScreen",
     "onLowPower",
     "onMenuShortcut",
@@ -710,6 +715,55 @@ test("#103: the system opens Clawtrate's links with this app, by the command the
   );
 });
 
+test("#4760: closing and reopening the window keeps the chat and the unsent words", async () => {
+  test.skip(process.platform !== "darwin", "Mac only: elsewhere closing the window quits");
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Juniper(,|$)/ })
+    .click();
+  const transcript = page.getByTestId("transcript");
+  await expect(transcript.getByText("Hello from the scripted bot.", { exact: true })).toBeVisible();
+  const composer = page.getByTestId("composer-input");
+  await composer.fill("Words not sent yet");
+  const loadedAt = () => page.evaluate(() => performance.timeOrigin);
+  const before = await loadedAt();
+  // File › Close Window, as the person chooses it: the native menu, through System Events. A
+  // question from macOS about permission ends the check at the time limit instead of holding it.
+  execFileSync(
+    "/usr/bin/osascript",
+    [
+      "-e",
+      `tell application "System Events" to tell (first application process whose unix id is ${APP_PID})
+      set frontmost to true
+      click menu item "Close Window" of menu "File" of menu bar 1
+    end tell`,
+    ],
+    { timeout: 12_000 },
+  );
+  await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden");
+  expect(() => process.kill(APP_PID, 0), "the app still runs").not.toThrow();
+  // Opening Clawtrate again, as a second launch does.
+  const place = launchPlace(process.env.CLAWTRATE_PACKAGED_PLACE!);
+  const again = spawn(
+    packagedExecutable(APP),
+    [`--user-data-dir=${USER_DATA}`, `--clawtrate-setup-sandbox=${SANDBOX}`],
+    { cwd: place.cwd, env: place.env, stdio: "ignore" },
+  );
+  const code = await Promise.race([
+    new Promise<number | null>((resolve) => again.once("exit", resolve)),
+    sleep(15_000).then(() => "running" as const),
+  ]);
+  if (code === "running") again.kill();
+  expect(code, "the second launch's exit code").toBe(0);
+  await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("visible");
+  expect(browser.contexts().flatMap((context) => context.pages())).toHaveLength(1);
+  expect(await loadedAt(), "the same page, never loaded again").toBe(before);
+  await expect(transcript.getByText("Hello from the scripted bot.", { exact: true })).toBeVisible();
+  await expect(composer).toHaveValue("Words not sent yet");
+  // The box empty again for the tests after this one.
+  await composer.fill("");
+});
+
 test("runs its renderer in the operating system's sandbox", () => {
   expect(Number.isInteger(APP_PID) && APP_PID > 1).toBe(true);
   if (WINDOWS) {
@@ -756,7 +810,7 @@ test("runs its renderer in the operating system's sandbox", () => {
 test("F-143: the Mac app includes both computer executables and leaves the staged connection idle", () => {
   test.skip(process.platform !== "darwin", "Mac only");
   const module = realpathSync(join(APP, "Contents", "Helpers", "ClawtrateLink.node"));
-  execFileSync("/usr/bin/lipo", [module, "-verify_arch", "arm64", "x86_64"]);
+  checkUniversal(module);
   expect(computerLinkIdle(APP, APP_PID)).toBe(true);
   for (const name of ["ClawtrateConsole", "cua-driver"]) {
     const file = lstatSync(join(APP, "Contents", "Helpers", name));
@@ -943,6 +997,19 @@ test("#3636: Dictate left On is offered again after a relaunch, with no visit to
     (data) => writeFileSync(join(data, "dictate"), "on"),
     checkKeptDictate,
   );
+});
+
+test("#3665: a packaged Mac window shows no Call while calls are off; with them on and the speech helper, it does once its check passes, and only a press starts one", async () => {
+  test.skip(process.platform !== "darwin", "Mac only");
+  for (const [flags, check] of [
+    [[], checkNoCall],
+    [["--clawtrate-test-call"], CALLS ? checkCall : checkNoCall],
+  ] as const) {
+    const dir = realpathSync.native(
+      mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "call-")),
+    );
+    await withCopy(dir, [...flags], () => {}, check);
+  }
 });
 
 /** Another launch, in its own sandbox, recorded and reaped even if the check fails. */

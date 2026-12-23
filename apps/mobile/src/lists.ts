@@ -38,12 +38,14 @@ import { sortTasksPinnedFirst } from "../../../packages/ui/src/task-menu.ts";
 import { listedThreads } from "../../../packages/ui/src/thread-links.ts";
 import { railTaskTitle } from "../../../packages/ui/src/rail-task-title.ts";
 import { foldNeedsYou } from "../../../packages/ui/src/needs-you/fold.ts";
+import { awayMachine, WORKS_ON_WORDS } from "../../../packages/ui/src/bots/works-on-words.ts";
 import {
   macAsk,
   needsYouWords,
   type NeedsYouRow,
 } from "../../../packages/ui/src/needs-you/words.ts";
-import { allowedOn } from "../../../packages/ui/src/format.ts";
+import { macControlTitle } from "../../../packages/ui/src/cards/mac-control-words.ts";
+import { allowedOn, engineMachine } from "../../../packages/ui/src/format.ts";
 
 export type BotRow = {
   bot: Bot;
@@ -300,7 +302,8 @@ export type WorkRow = {
   task: Task | null;
   title: string;
   preview: string;
-  badge: "Working" | "Draft" | "Question" | "Approval" | null;
+  /** "Waiting": a run waits for a machine that isn't connected, said in neutral text. */
+  badge: "Working" | "Draft" | "Question" | "Approval" | typeof WORKS_ON_WORDS.waiting | null;
   unread: boolean;
   at: number;
   draft?: string;
@@ -348,7 +351,13 @@ export function homeWork(
         title: task.isMain ? bot.name : task.title,
         ...(draft && { draft: draft.text }),
         preview: draft?.text ?? task.preview ?? "",
-        badge: draft ? "Draft" : current && task.status === "running" ? "Working" : null,
+        badge: draft
+          ? "Draft"
+          : current && task.status === "running"
+            ? "Working"
+            : current && task.status === "queued" && awayMachine(state.workMachines, task.waitsFor)
+              ? WORKS_ON_WORDS.waiting
+              : null,
         unread: isUnread(task, marks),
         at: Math.max(task.updatedAt ?? 0, draft?.at ?? 0),
       };
@@ -372,12 +381,15 @@ export function homeWork(
           .map((card) => {
             const title = card.plugin?.title ?? "";
             const prompt = card.action?.computer === "consent" ? macAsk(title, on) : title;
-            const headline = card.action ? approvalHeadline(card.action, prompt) : null;
+            const control = card.action?.macControl !== undefined;
+            const headline = card.action && !control ? approvalHeadline(card.action, prompt) : null;
             return {
               card: card.id,
               badge: "Approval" as const,
               at: card.createdAt ?? 0,
-              preview: headline?.words ?? prompt,
+              preview: control
+                ? macControlTitle(bot.name, engineMachine(state.connection))
+                : (headline?.words ?? prompt),
               ...(headline && { call: headline.call }),
             };
           }),

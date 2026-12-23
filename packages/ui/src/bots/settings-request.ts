@@ -1,8 +1,9 @@
 // A request to show part of a bot's settings from outside the Work pane: "Change model",
 // "Change account" and "Connect an account" under a message the gateway couldn't run (#663),
-// "Set what it's for" under a bot with no job (#1444), Rules after "Always allow" (#3705), a file an
-// answer read (#3867), and "Change limit" under the line that its runs are used (#4319), open the
-// pane's Settings tab on that part.
+// "Set what it's for" under a bot with no job (#1444), Rules after "Always allow" (#3705) and on a
+// run its rules stopped (#4320), a file an answer read (#3867), and "Change limit" under the line
+// that its runs are used (#4319), and a bot's own skills (#4321), open the pane's Settings tab on that
+// part.
 // The shell registers how it opens the pane; the tab shows the newest request it has not shown
 // yet, as `usage/navigation.ts` does for the Usage page. One press and the part is open (#1647):
 // the job's field, the model menu or the Change account page, not only the focus moved to it.
@@ -17,7 +18,8 @@ export type BotSettingsPart =
   | "rules"
   | "runs-on"
   | "knowledge"
-  | "run-limit";
+  | "run-limit"
+  | "skills";
 export type BotSettingsRequest = {
   botId: string;
   part: BotSettingsPart;
@@ -79,6 +81,11 @@ export function settlement(
   // The Rules page, from the chat's line after "Always allow": its heading.
   if (request.part === "rules") {
     const heading = usable("[data-bs-focus]");
+    return heading ? { focus: heading, press: false } : null;
+  }
+  // The bot's own skills, from Settings › Skills: the group's heading.
+  if (request.part === "skills") {
+    const heading = usable("[data-bs-skills]");
     return heading ? { focus: heading, press: false } : null;
   }
   // Its runs a day; the switch over it, when the limit has been turned off since.

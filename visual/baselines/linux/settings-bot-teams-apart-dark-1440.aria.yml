@@ -1,0 +1,51 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+      - button "Bot teams"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Bot teams":
+  - heading "Bot teams" [level=3]
+  - button "Describe a team"
+  - button "New team"
+  - region "Real estate":
+    - heading "Real estate" [level=4]
+    - paragraph: 3 bots · Pip leads
+    - button "Open chat"
+  - group "How they work":
+    - heading "How they work" [level=4]
+    - button "Edit team"
+    - paragraph: Decide whether a listing is worth a tour and explain the price.
+    - text: Pip Lead Write one buyer brief with a recommendation. Otto Find homes that fit the buyer's brief. Otto doesn't take messages from Pip. Allow them in Otto's settings first. Marlow Compare asking prices with nearby sales. Marlow works on another computer now, so this can't be handed over from here. Example task Compare 14 Willow Lane with recent sales and tell me whether to book a tour.
+    - button "Try in chat"
+  - group "Collaboration":
+    - heading "Collaboration" [level=4]
+    - text: Messages Each bot sends its replies to Pip only. Through the lead
+    - button "Ask a bot to change this team": Ask a bot to change this team Review a new goal, lead or role.
+  - paragraph: Each bot keeps its own permissions. Joining a team shares no logins or private chats.
+  - button "Remove team"
+  - status
+- status

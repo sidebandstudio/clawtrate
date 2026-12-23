@@ -48,7 +48,9 @@ static BOOL needsPerson(void) {
         bundle = [NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier;
     if (approvalAgent(bundle)) return YES;
     BOOL settings = [bundle isEqualToString:@"com.apple.systempreferences"];
-    if (approvalWindow(attribute(app, kAXFocusedWindowAttribute), settings)) return YES;
+    // Spotlight's panel has a system dialog's subrole, and a bot opens apps with it.
+    BOOL spotlight = [bundle isEqualToString:@"com.apple.Spotlight"];
+    if (!spotlight && approvalWindow(attribute(app, kAXFocusedWindowAttribute), settings)) return YES;
     // A Settings sheet can own the focused control while the ordinary window remains focused.
     if (settings) {
         id focus = attribute(app, kAXFocusedUIElementAttribute);
@@ -101,11 +103,14 @@ static int probe(void) {
             }
             const char *state = blocked ?: "ready";
             NSString *pane = nil;
-            if (command == 'a' && !strcmp(state, "accessibility")) {
+            // Only at a person's press. Asking is what puts Clawtrate on that page's list, and
+            // either can be asked for while the other is still missing.
+            BOOL missing = !strcmp(state, "accessibility") || !strcmp(state, "recording");
+            if (command == 'a' && missing && !AXIsProcessTrusted()) {
                 AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)
                     @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES});
                 pane = @"Privacy_Accessibility";
-            } else if (command == 'r' && !strcmp(state, "recording")) {
+            } else if (command == 'r' && missing && !CGPreflightScreenCaptureAccess()) {
                 CGRequestScreenCaptureAccess();
                 pane = @"Privacy_ScreenCapture";
             }

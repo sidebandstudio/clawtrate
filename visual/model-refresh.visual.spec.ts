@@ -213,7 +213,7 @@ test.describe("F-588: Refresh in the Model menu", () => {
     await page.keyboard.press("ControlOrMeta+n");
     await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
     await page.getByRole("button", { name: "Next" }).click();
-    await page.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
+    await page.getByRole("radio", { name: /^Codex/ }).click();
     await page.getByTestId("model-select").click();
     await refreshRow(page).click();
     await expect(menu(page).getByText("New: gpt-6.2-sol and gpt-6.2-astra.")).toBeVisible();

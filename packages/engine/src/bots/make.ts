@@ -13,6 +13,7 @@ import type {
   StoredEvent,
 } from "../types.ts";
 import { commandScope } from "../wire/scopes.ts";
+import { chatOfTurn } from "../turns/speaker.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { NOT_ONE_LINE, type Bot } from "./bot.ts";
 import { BOT_DECIDERS, stoppingRemoval } from "./record.ts";
@@ -217,17 +218,24 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
       events: [
         {
           ...reserved,
-          // Its rules, its limit and its use of the profile are the maker's: a bot can't make one
-          // that may do more than it may.
+          // Its rules, its limit, its use of the profile and View only of the Mac are the maker's:
+          // a bot can't make one that may do more than it may.
           payload: {
             ...reserved.payload,
             modelSubscription: maker.modelSubscription,
             ...(maker.rules === null ? {} : { rules: maker.rules }),
             ...(maker.runsADay === null ? {} : { runsADay: maker.runsADay }),
+            ...(maker.weekLimit === null ? {} : { weekLimit: maker.weekLimit }),
             ...(maker.usesProfile ? {} : { usesProfile: false }),
+            ...(maker.macViewOnly && { macViewOnly: true }),
           },
         },
-        ...others,
+        // Its main chat is from the person whose words asked for it.
+        ...others.map((event) =>
+          event.kind === "task.created"
+            ? { ...event, payload: { ...event.payload, ...chatOfTurn(state, turn.id) } }
+            : event,
+        ),
       ],
     };
     const bot = reserved.payload.bot as Bot;

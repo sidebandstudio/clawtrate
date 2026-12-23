@@ -9,6 +9,7 @@ import { WebSocket } from "ws";
 import {
   ScriptedAgent,
   STARTED_TASK_ADDRESS,
+  type AgentAdapter,
   type AgentCommand,
   type AgentEvent,
   type AgentLook,
@@ -29,6 +30,13 @@ import {
 import { startEngine } from "../../../packages/engine/src/index.ts";
 import type { StartUpdate } from "../../../packages/engine/src/update-calls.ts";
 import { pairLink } from "../../../packages/engine/src/serve.ts";
+import {
+  joinHome,
+  readWork,
+  setWork,
+  startWork,
+  type Work,
+} from "../../../packages/engine/src/work.ts";
 import {
   ATTACH_NOTE,
   ATTACH_PDF_PATH,
@@ -123,10 +131,10 @@ export const ENGINE_DRAFTER = "Drafts replies about the garden for other places.
 export const ENGINE_DRAFT_REPLY =
   "Here's one for the thread.\n\nDraft reply for X\n\nIn reply to Ivy Marsh (@ivy)\n\n> Raised beds aren't worth the wood. Change my mind.\n\nMine warm up a week sooner in spring, and the weeds gave up first.\n\nEnd draft\n\nWant it shorter?";
 
-/** The job of a bot that says nothing for `PONDER_MS` of each turn, then `ENGINE_REPLY`. */
-export const ENGINE_PONDERER = "Thinks a while before it answers.";
-// Longer than the check holds the engine's frames, on a hosted runner too.
-const PONDER_MS = 120_000;
+/** The job of a bot whose every turn says nothing until let go on (`engineGoOn`), then `ENGINE_REPLY`. */
+export const ENGINE_PONDERER = "Thinks until it is told to go on, then answers.";
+/** When a pondering turn nobody lets go on ends by itself: no check waits this long. */
+const PONDER_MS = 30 * 60_000;
 
 /** The job of a bot that answers each message with "Noted: " and the message. */
 export const ENGINE_NOTER = "Notes down what it is told.";
@@ -259,7 +267,7 @@ export const ENGINE_WORKED =
   "I listed my folder and read my instructions. Both steps are shown above.";
 /**
  * The job of a bot whose agent says a progress note before each of its two commands, then
- * `ENGINE_NARRATED`: the engine marks the notes (#3742).
+ * `ENGINE_NARRATED`: each note stays in the chat as a message of its own (#3742).
  */
 export const ENGINE_NARRATOR = "Says what it does as it goes.";
 export const ENGINE_NOTES = ["Reading my instructions first.", "Now my folder."] as const;
@@ -362,7 +370,7 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
     ENGINE_RULER,
     [
       [
-        { type: "tools", tools: ENGINE_RULER_TOOLS },
+        { type: "tools", tools: ENGINE_RULER_TOOLS, unheld: [] },
         { type: "use", id: "send", tool: "mcp__mail__send", input: { to: "a@example.invalid" } },
         say(ENGINE_RULER_TRIED),
       ],
@@ -829,13 +837,6 @@ class LookedAgent extends ScriptedAgent {
       ],
     ],
   });
-  readonly #ponderer = new ScriptedAgent({
-    clock: { sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref()) },
-    turns: Array.from(
-      { length: 10 },
-      () => [{ type: "pause", ms: PONDER_MS }, say(ENGINE_REPLY)] as const,
-    ),
-  });
   readonly #drafter = new ScriptedAgent({
     turns: [[{ type: "say", pieces: [ENGINE_DRAFT_REPLY] }]],
   });
@@ -862,7 +863,7 @@ class LookedAgent extends ScriptedAgent {
     const own = input?.instructions.split("Other bots you can ask")[0] ?? "";
     if (own.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
     if (own.includes(ENGINE_DRAFTER)) return this.#drafter.openSession(input);
-    if (own.includes(ENGINE_PONDERER)) return this.#ponderer.openSession(input);
+    if (input !== undefined && own.includes(ENGINE_PONDERER)) return ponderer(input);
     if (input !== undefined && own.includes(ENGINE_CHANGER)) return changer(input);
     if (own.includes(ENGINE_REFUSER)) return this.#refuser.openSession(input);
     if (own.includes(ENGINE_THINKER)) return this.#thinker.openSession(input);
@@ -958,6 +959,44 @@ class LookedAgent extends ScriptedAgent {
     };
     return session;
   }
+}
+
+/** How many of its go-ons each ponderer has used, by its folder. */
+const pondered = new Map<string, number>();
+
+/**
+ * A ponderer's session: each turn waits for a go-on of its own (`engineGoOn`), then says
+ * `ENGINE_REPLY`. One that gets none within `PONDER_MS` fails, and says why.
+ */
+async function ponderer(input: OpenSessionInput): Promise<AgentSession> {
+  let timer: NodeJS.Timeout | undefined;
+  const sleep = (ms: number) =>
+    new Promise<void>((resolve, reject) => {
+      const used = pondered.get(input.cwd) ?? 0;
+      const end = Date.now() + ms;
+      timer = setInterval(() => {
+        if (goneOn(input.cwd) > used) {
+          pondered.set(input.cwd, used + 1);
+          clearInterval(timer);
+          resolve();
+        } else if (Date.now() > end) {
+          const why = `No check let this turn go on within ${ms / 60_000} minutes, so it ended by itself.`;
+          console.error(why);
+          reject(new Error(why));
+        }
+      }, 250);
+    });
+  const session = await new ScriptedAgent({
+    clock: { sleep },
+    turns: Array.from(
+      { length: 10 },
+      () => [{ type: "pause", ms: PONDER_MS }, say(ENGINE_REPLY)] as const,
+    ),
+  }).openSession(input);
+  session.subscribe((event) => {
+    if (event.type === "turn_ended") clearInterval(timer);
+  });
+  return session;
 }
 
 /** A noter's session: each turn says "Noted: " and its message, the turn's last line. */
@@ -1189,6 +1228,101 @@ export async function serveBehindEngine() {
       },
     };
   } catch (error) {
+    rmSync(home, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/** The machine `serveMachineEngine` joins to its engine, and what a bot's run there says first. */
+export const ENGINE_MACHINE = "Spare laptop";
+export const MACHINE_SAYS = "Watering the beds on the spare laptop";
+
+/**
+ * An engine of a check's own that runs turns on another machine, which the shared one doesn't
+ * (`remoteTurns` is off by default), with `ENGINE_MACHINE` joined to it as a person joins one with
+ * a work code. There Claude Code is signed in and Codex isn't; here only Codex is. A run there says
+ * `MACHINE_SAYS`, then holds until its machine goes. `drop` ends the machine's link, as a lost
+ * network would, and `remove` takes the machine away, as its owner does from Settings.
+ */
+export async function serveMachineEngine() {
+  const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-machine-"));
+  const credential = randomBytes(32).toString("base64url");
+  const work = join(home, "work");
+  const link = new AbortController();
+  let linked: Work | undefined;
+  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
+  const there = (agent: string, signedIn: boolean): AgentAdapter => ({
+    kind: agent,
+    // A machine runs a bot only at a mode its program offers: these offer every one.
+    capabilities: () =>
+      new ScriptedAgent({
+        turns: [],
+        capabilities: { permissionModes: ["read-only", "ask", "auto-edit", "full-access"] },
+      }).capabilities(),
+    look: async () => ({ found: true, signedIn }),
+    openSession: (input) =>
+      new ScriptedAgent({
+        clock: { sleep },
+        turns: [
+          [
+            { type: "say", pieces: [MACHINE_SAYS] },
+            { type: "pause", ms: WAIT_MS },
+          ],
+        ],
+      }).openSession(input),
+  });
+  try {
+    const engine = await startEngine({
+      home: join(home, "engine"),
+      remoteTurns: true,
+      ownerSecret: credential,
+      agents: new Map([["codex", new LookedAgent({ turns: [] })]]),
+      env: {},
+      computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
+    });
+    const url = `ws://127.0.0.1:${engine.port}/ws`;
+    const { code } = (await asOwner(url, credential, (client) =>
+      client.call("machine.code.create", {}),
+    )) as { code: string };
+    setWork(work, { on: true });
+    const address = `ws://127.0.0.1:${engine.port}`;
+    await joinHome(work, { address, engineId: engine.engineId }, code, ENGINE_MACHINE);
+    const machineId = readWork(work).home!.id;
+    linked = startWork({
+      home: work,
+      agents: new Map([
+        ["claude", there("claude", true)],
+        ["codex", there("codex", false)],
+      ]),
+      env: {},
+      signal: link.signal,
+    });
+    // Linked, with what is signed in there said.
+    await asOwner(url, credential, (client) =>
+      settled(client, "the machine, linked", (state) =>
+        state.workMachines?.some((each) => each.connected && each.agents !== undefined),
+      ),
+    );
+    const drop = async () => {
+      link.abort();
+      await linked?.done;
+    };
+    return {
+      url,
+      credential,
+      machineId,
+      drop,
+      remove: () =>
+        asOwner(url, credential, (client) => client.call("machine.remove", { machineId })),
+      close: async () => {
+        await drop();
+        await engine.close();
+        rmSync(home, { recursive: true, force: true });
+      },
+    };
+  } catch (error) {
+    link.abort();
+    await linked?.done;
     rmSync(home, { recursive: true, force: true });
     throw error;
   }
@@ -1831,6 +1965,18 @@ export function engineBotName(url: string, credential: string, botId: string) {
   return asOwner(url, credential, async (client) => {
     await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
     return client.state.bots.find((bot) => bot.id === botId)?.name ?? null;
+  });
+}
+
+/**
+ * Where the bot works as the engine keeps it, a machine's id or null for the engine's computer, and
+ * whether it still needs a subscription chosen there.
+ */
+export function engineWorksOn(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client) => {
+    await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
+    const bot = client.bot(botId);
+    return { worksOn: bot?.worksOn ?? null, needsSubscription: bot?.needsSubscription === true };
   });
 }
 

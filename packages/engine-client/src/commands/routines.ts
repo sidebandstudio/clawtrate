@@ -27,6 +27,7 @@ import {
   type RoutineSchedule,
   type RoutineWrite,
 } from "@clawtrate/core";
+import { WEEK_SKIPPED } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { shownRecord } from "../fold/record.ts";
@@ -74,6 +75,8 @@ interface CheckIn {
   lastRunAt: number | null;
   lastStatus: string | null;
   lastError: string | null;
+  /** A one-time routine whose time came at its bot's weekly limit, and that hasn't run since. */
+  notRun?: "week-limit";
   madeBy: "person" | "bot" | "import";
   /** For one the import brought over: the product it came from. */
   importedFrom?: "openclaw" | "hermes";
@@ -146,8 +149,14 @@ const SKIPS: Record<string, RoutineSkip> = {
   "skipped-away": "away",
   "skipped-run-limit": "run-limit",
 };
-const skipOf = (status: string | null): { lastSkip: RoutineSkip } | Record<string, never> => {
-  const skip = own(SKIPS, status);
+/** The daily and the weekly limit skip under one status, told apart by the engine's own sentence. */
+const skipFor = (status: string | null, reason: string | null): RoutineSkip | undefined =>
+  status === "skipped-run-limit" && reason === WEEK_SKIPPED ? "week-limit" : own(SKIPS, status);
+const skipOf = (
+  status: string | null,
+  reason: string | null,
+): { lastSkip: RoutineSkip } | Record<string, never> => {
+  const skip = skipFor(status, reason);
   return skip === undefined ? {} : { lastSkip: skip };
 };
 
@@ -221,9 +230,10 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     nextRunAt: checkIn.nextRunAt,
     lastRunAt: checkIn.lastRunAt,
     lastStatus: failed ? "error" : lastOf(checkIn.lastStatus),
-    ...(failed ? {} : skipOf(checkIn.lastStatus)),
+    ...(failed ? {} : skipOf(checkIn.lastStatus, checkIn.lastError)),
     ...failureOf(checkIn.lastStatus, last),
     lastError: failed ? (last.failureMessage ?? null) : checkIn.lastError,
+    ...(checkIn.notRun === undefined ? {} : { notRun: checkIn.notRun }),
     ...(state === undefined ? {} : { lastTurn: state }),
     ...(checkIn.madeBy === "bot" ? { madeBy: "bot" as const } : {}),
     ...(checkIn.pausedReason === "imported" ? { pausedReason: "imported" as const } : {}),
@@ -239,7 +249,7 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
 export function runOf(run: CheckInRun): RoutineRun {
   const failedTurn = run.turn !== null && run.turn.state === "failed";
   const { state } = turnOf(run.turn);
-  const skip = failedTurn ? undefined : own(SKIPS, run.status);
+  const skip = failedTurn ? undefined : skipFor(run.status, run.reason);
   return {
     jobId: run.checkInId,
     runId: run.id,
@@ -469,7 +479,10 @@ function notSent(
 function failed(error: unknown) {
   if (error instanceof OutcomeUnknownError)
     return { status: "unknown" as const, error: error.message };
-  if (error instanceof EngineRefusal) return { status: "refused" as const, error: error.reason };
+  if (error instanceof EngineRefusal) {
+    const { reason, weekLimit } = error;
+    return { status: "refused" as const, error: reason, ...(weekLimit && { weekLimit }) };
+  }
   return { status: "not-sent" as const, reason: "offline" as const };
 }
 
@@ -839,7 +852,8 @@ export const ROUTINE_COMMANDS = {
     const held = notSent(client, command.stamp, "canOperate", command.listedOn);
     if (held !== null) return held;
     try {
-      await client.command("checkin.run", { checkInId: command.id });
+      const past = command.pastWeekLimit && { pastWeekLimit: true as const };
+      await client.command("checkin.run", { checkInId: command.id, ...past });
       await refresh(client);
       return { status: "started", runId: null };
     } catch (error) {

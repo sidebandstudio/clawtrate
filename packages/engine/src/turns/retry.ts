@@ -18,7 +18,13 @@ import type {
 } from "../types.ts";
 import type { EffectHandler } from "../worker.ts";
 import type { RetryWhy, TurnRetry } from "../wire/frames.ts";
-import { ALREADY_READ, queueTurn, whyTaskNotRunnable } from "./commands.ts";
+import {
+  ALREADY_READ,
+  askedInTeam,
+  handedRetryOver,
+  queueTurn,
+  whyTaskNotRunnable,
+} from "./commands.ts";
 
 /** A failed turn's retry, as the record keeps it. */
 export interface Retry {
@@ -60,18 +66,46 @@ type Decided = { events: NewEvent[]; effects: NewEffect[] };
 const NOTHING: Decided = { events: [], effects: [] };
 
 /**
- * Why `turn` can't be retried now on `subscriptionId`, or undefined when it can: a usage-limit
- * failure of the person's own message, with the subscription it ran on recorded, still its task's
- * latest work, its bot ready and able to run, on that subscription, whose folder is the one added.
+ * Why `turn` can never be retried, whatever else changes, or undefined while it may be: a
+ * usage-limit failure of the person's own message, or of what a bot was asked in a bot team's
+ * chat, with the subscription it ran on recorded, still its task's latest work.
  */
-function whyNotRetried(state: StateView, turn: Turn, subscriptionId: string): string | undefined {
+export function whyNeverRetried(state: StateView, turn: Turn): string | undefined {
   if (turn.status !== "failed" || turn.failureKind !== "usage-limit") {
     return "That turn did not stop on a usage limit.";
   }
   if (turn.subscriptionId === undefined) return "Which subscription that turn ran on is not known.";
-  if (!state.sentByClient(turn.messageId)) return "Only your own message is tried again.";
+  if (!state.sentByClient(turn.messageId) && askedInTeam(state, turn) === undefined)
+    return "Only your own message is tried again.";
   if (state.lastTurn(turn.taskId)?.id !== turn.id)
     return "That turn is no longer its task's latest.";
+  return undefined;
+}
+
+/** Whether the limit `turn` stopped on has a reset still to come at `at`, as a retry asked for needs. */
+const resetToCome = (turn: Turn, at: number): turn is Turn & { resetsAt: number } =>
+  turn.resetsAt !== null && turn.resetsAt > at;
+
+/**
+ * Whether a retry of `turn` can still come at `at`: one scheduled, queued or running; or, with none
+ * asked for, while the person may still ask (`turn.retry.schedule`): `turn` can be retried at all
+ * and its limit's reset is still to come. A bot or subscription that can't run now stops a retry
+ * only when its time comes, so it doesn't end one here.
+ */
+export function retryMayCome(state: StateView, turn: Turn, at: number): boolean {
+  const retry = state.retryOf(turn.id);
+  if (retry !== undefined) return retry.state !== "cancelled";
+  return whyNeverRetried(state, turn) === undefined && resetToCome(turn, at);
+}
+
+/**
+ * Why `turn` can't be retried now on `subscriptionId`, or undefined when it can: one that may ever
+ * be (`whyNeverRetried`), its bot ready and able to run, on that subscription, whose folder is the
+ * one added.
+ */
+function whyNotRetried(state: StateView, turn: Turn, subscriptionId: string): string | undefined {
+  const never = whyNeverRetried(state, turn);
+  if (never !== undefined) return never;
   const task = state.task(turn.taskId);
   const bot = task === undefined ? undefined : state.bot(task.botId);
   if (task === undefined || bot === undefined) return "That task does not exist.";
@@ -203,7 +237,7 @@ export const RETRY_DECIDERS: Record<string, Decider> = {
     if (botId !== undefined && state.bot(botId)?.subscription !== turn.subscriptionId) {
       return { refused: "Its bot is on another subscription now." };
     }
-    if (turn.resetsAt === null || turn.resetsAt <= command.at) {
+    if (!resetToCome(turn, command.at)) {
       return { refused: "That limit has no reset still to come." };
     }
     const { id: turnId, taskId, messageId, resetsAt: at } = turn;
@@ -245,6 +279,16 @@ export const RETRY_DECIDERS: Record<string, Decider> = {
       return { events: [cancelled(retry, latest ? "not-runnable" : "not-latest")], effects: [] };
     }
     return queueRetry(state, retry, newId);
+  },
+
+  /**
+   * The engine's own, at the reset of the limit a person's message handed to another bot failed
+   * on, with no retry asked for: none can come now, told to the task it came from
+   * (`handedRetryOver`).
+   */
+  "turn.retry.over"(state, command) {
+    const turnId = String(command.payload.turnId ?? "");
+    return { events: handedRetryOver(state, turnId, command.at), effects: [] };
   },
 
   /**
@@ -466,6 +510,12 @@ export function retryEffectHandlers(record: EngineRecord): Record<string, Effect
       const retry = record.view((state) => state.retryOf(turnId));
       if (retry?.state !== "scheduled") return undefined;
       return { kind: "turn.retry", payload: { turnId } };
+    },
+    /** A handed message's run failed on a limit whose reset has come: only while none was asked. */
+    async "turn.retry.over"(effect) {
+      const turnId = String(effect.payload.turnId);
+      if (record.view((state) => state.retryOf(turnId)) !== undefined) return undefined;
+      return { kind: "turn.retry.over", payload: { turnId } };
     },
   };
 }

@@ -1,0 +1,33 @@
+- status
+- region "Google":
+  - button "Back to Connections": Connections
+  - heading "Google" [level=3]
+  - button "Manage Google"
+  - text: desk@example.com Google account
+  - button "Switch, desk@example.com": Switch
+  - group "Permissions":
+    - heading "Permissions" [level=4]
+    - tablist "Bot":
+      - tab "main"
+      - tab "Juniper"
+      - tab "Marlow"
+      - tab "Otto"
+      - tab "Pip" [selected]
+      - tab "Quartermaster of the Family Calendar and Errands"
+    - tabpanel "Pip":
+      - text: Read Gmail Reads messages without asking each time.
+      - switch "Read Gmail"
+      - text: Save drafts
+      - button "About Save drafts"
+      - text: Write drafts in Gmail without sending them.
+      - switch "Save drafts"
+      - text: Read calendar Reads events without asking each time.
+      - switch "Read calendar"
+      - text: Send email Requires your approval every time.
+      - combobox "Send email":
+        - option "Off" [selected]
+        - option "Ask"
+      - paragraph: Everything here starts off. Choose only what Pip needs.
+      - paragraph: Only the person who connected this account can approve an email. Every send needs a separate review.
+  - status
+- status

@@ -64,6 +64,22 @@ function statusOf(
   return found.state === "not-signed-in" ? "missing" : "not-found";
 }
 
+/** How an account's line ends once a look has found its program on the computer. */
+const onComputer = (computer: string) => ` on ${computer}.`;
+
+/** The accounts with the computer their lines name said as `computer`, where they said `was`. */
+export function accountsOn(held: AccountsState, was: string, computer: string): AccountsState {
+  const end = onComputer(was);
+  return {
+    ...held,
+    accounts: held.accounts.map((each) =>
+      each.detail?.endsWith(end)
+        ? { ...each, detail: each.detail.slice(0, -end.length) + onComputer(computer) }
+        : each,
+    ),
+  };
+}
+
 function accountOf(
   subscription: ShellSubscription,
   shell: Shell,
@@ -114,7 +130,7 @@ function accountOf(
           ? subscription.state !== "not-found"
           : status === "ok" || status === "missing" || status === "unknown"
       )
-        ? `Through ${AGENT_NAMES[agent]} on ${computer}.`
+        ? `Through ${AGENT_NAMES[agent]}${onComputer(computer)}`
         : `Through ${AGENT_NAMES[agent]}.`,
     ...(plan === undefined ? {} : { plan }),
     ...(subscription.isDefault ? {} : { nameMax: SUBSCRIPTION_NAME_MAX_CHARS }),

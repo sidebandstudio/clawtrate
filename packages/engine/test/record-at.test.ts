@@ -18,7 +18,7 @@ import { ScriptedAgent } from "@clawtrate/agents";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/start.ts";
-import { recordAt } from "./helpers.ts";
+import { recordAt, WITHOUT_FIRST_MESSAGES } from "./helpers.ts";
 import { recordData, waitedHandoff } from "./waited-handoff.ts";
 
 /** What main at 5b24d9b8ec, whose last migration is 74, wrote for the same hand-off. */
@@ -77,14 +77,20 @@ function withoutNews(db: DatabaseSync): string[] {
   return news.map(({ kind }) => kind);
 }
 
-/** Takes out who each message and routine is from, which no record before migration 85 kept. */
+/**
+ * Takes out who each message, routine and reply is from, who named a task, and when a reply was
+ * given: no record before migration 85 kept them.
+ */
 function withoutSpeakers(db: DatabaseSync): void {
   db.exec(`
     UPDATE messages SET person_id = NULL, allowed = NULL;
     UPDATE check_ins SET person_id = NULL, allowed = NULL;
+    UPDATE handoffs SET person_id = NULL, allowed = NULL, given_at = NULL;
+    UPDATE tasks SET title_person = NULL;
     DELETE FROM meta WHERE key = 'local_person';
-    UPDATE events SET payload_json = json_remove(payload_json, '$.speaker')
-      WHERE json_extract(payload_json, '$.speaker') IS NOT NULL;
+    UPDATE events SET payload_json = json_remove(payload_json, '$.speaker', '$.titledBy')
+      WHERE coalesce(json_extract(payload_json, '$.speaker'),
+        json_extract(payload_json, '$.titledBy')) IS NOT NULL;
   `);
 }
 
@@ -125,16 +131,19 @@ describe("a record taken back to an earlier schema (#3871)", () => {
   it("a waited hand-off taken back to 74 is the record the release at 74 wrote, schema and rows", async () => {
     const { db, home } = await written();
     try {
-      // The release at 74 kept no chains, nor what a call asked on its item's event: this check
-      // says so itself, so nothing this engine wrote reaches the comparison unseen.
+      // The release at 74 kept no chains, nor what a call asked on its item's event, nor its own
+      // key's pin: this check says so itself, so nothing this engine wrote reaches the comparison
+      // unseen.
       db.exec(`
         UPDATE tasks SET chain_json = NULL;
         UPDATE check_ins SET chain_json = NULL;
         UPDATE events
           SET payload_json = json_remove(payload_json, '$.asked', '$.askedBot', '$.targetEnd')
           WHERE kind = 'item.changed';
+        DELETE FROM meta WHERE key = 'key_pin';
       `);
       withoutSpeakers(db);
+      db.exec(WITHOUT_FIRST_MESSAGES);
       expect(withoutNews(db)).toEqual(["item.changed", "handoff.target"]);
       recordAt(db, 74);
       expect(recordData(db, home)).toEqual(RELEASE_74);
@@ -160,6 +169,7 @@ describe("a record taken back to an earlier schema (#3871)", () => {
     const { db } = await written();
     try {
       withoutSpeakers(db);
+      db.exec(WITHOUT_FIRST_MESSAGES);
       const counts = () => db.prepare("SELECT instructions_rev FROM bots ORDER BY rowid").all();
       expect(counts().every((row) => row.instructions_rev === 0)).toBe(true);
       db.exec("UPDATE bots SET instructions_rev = 1 WHERE rowid = (SELECT min(rowid) FROM bots)");

@@ -154,7 +154,7 @@
       - button "Rules None"
     - region "Model":
       - heading "Model" [level=3]
-      - button "Runs on, Your Claude plan · Max, 62% left, resets in 2 h 14 min. Open.": Runs on Your Claude plan · Max 62% left, resets in 2 h 14 min
+      - button "Runs on, Claude Code, 62% left, resets in 2 h 14 min. Open.": Runs on Claude Code 62% left, resets in 2 h 14 min
       - dialog "Otto runs on":
         - heading "Otto runs on" [level=2]
         - button "Close"
@@ -162,16 +162,16 @@
           - heading "Claude Code" [level=4]
           - list:
             - listitem:
-              - radio "Your Claude plan · Max 62% left, resets in 2 h 14 min" [checked]
+              - radio "Claude Code Claude Max · 62% left, resets in 2 h 14 min" [checked]
             - listitem:
-              - radio "Your Claude plan · Work Team · 94% left"
+              - radio "Claude Code · Work Claude Team · 94% left"
         - radiogroup "Codex · Uses its default model":
           - heading "Codex · Uses its default model" [level=4]
           - list:
             - listitem:
-              - radio "Your ChatGPT plan · Plus 12% left, resets in 38 min"
+              - radio "Codex ChatGPT Plus · 12% left, resets in 38 min"
             - listitem:
-              - radio "Your ChatGPT plan · Side project for the spring catalogue and the shop"
+              - radio "Codex · Side project for the spring catalogue and the shop"
         - paragraph: Otto moves from its next task. A task that's running finishes where it started.
       - 'button "Model: Claude Code picks"': Claude Code picks
     - region "Routines":

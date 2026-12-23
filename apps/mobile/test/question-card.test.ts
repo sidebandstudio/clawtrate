@@ -876,7 +876,7 @@ describe("opening a task on the engine that waits for an answer", () => {
 });
 
 describe("an engine's question at the largest text size and in dark", () => {
-  it("nothing in the card is cut: rows grow with their text, nothing has a fixed width, and every target is 44 points", async () => {
+  it("#4519: each choice uses the full line below its letter and grows with its text at the largest size", async () => {
     native.window = { width: CHAT_MIN, height: 844, fontScale: 3.12, scale: 3 };
     const drawn = await (await askedOnEngine()).draw();
     const card = one(drawn, "question-card");
@@ -885,6 +885,7 @@ describe("an engine's question at the largest text size and in dark", () => {
     expect(card.findAll((node) => drawnAs(node, "Text") && node.props.numberOfLines)).toEqual([]);
     for (const letter of ["A", "B", "C"]) {
       const style = option(drawn, letter).props.style({ pressed: false });
+      expect(style.flexDirection, letter).toBe("column");
       expect(style.minHeight, letter).toBe(52);
       expect(style.height, letter).toBeUndefined();
       // The letter's tile grows with the letter.

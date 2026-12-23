@@ -12,7 +12,7 @@ export function computerActivity(host: ComputerHost | null, stop: () => void) {
   };
   const watching = new Map<AbortSignal, Watcher>();
   let controller: AbortSignal | undefined;
-  let bot: string | undefined;
+  let bot: { name: string; waiting?: true } | undefined;
   let current: ComputerActivity | null = null;
 
   function update() {
@@ -22,7 +22,7 @@ export function computerActivity(host: ComputerHost | null, stop: () => void) {
     const actor = controlling
       ? { kind: "controlling" as const, name: controlling.name }
       : bot !== undefined
-        ? { kind: "bot" as const, name: bot }
+        ? { kind: "bot" as const, ...bot }
         : viewer && { kind: "watching" as const, name: viewer.name };
     if (!actor) {
       if (current) {
@@ -31,7 +31,9 @@ export function computerActivity(host: ComputerHost | null, stop: () => void) {
       }
       return;
     }
-    if (actor.kind === current?.kind && actor.name === current.name) return;
+    const waiting = actor.kind === "bot" && actor.waiting === true;
+    const waited = current?.kind === "bot" && current.waiting === true;
+    if (actor.kind === current?.kind && actor.name === current.name && waiting === waited) return;
     const cancel: () => void =
       current?.stop ??
       (() => {
@@ -57,8 +59,11 @@ export function computerActivity(host: ComputerHost | null, stop: () => void) {
 
   return {
     active: () => current !== null,
-    bot(name: string | undefined) {
-      bot = name;
+    /** What the Mac's own Stop does. */
+    stop: () => current?.stop(),
+    /** `waiting`: while the person uses the Mac. */
+    bot(name: string | undefined, waiting = false) {
+      bot = name === undefined ? undefined : { name, ...(waiting && { waiting }) };
       update();
     },
     watch(socket: AbortSignal, name: string | undefined, idleMs: number, stopTurn: () => void) {

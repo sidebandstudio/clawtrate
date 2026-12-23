@@ -2,16 +2,19 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import type { ComputerAction } from "../src/computer.ts";
 import { installedComputer } from "../src/mac/installed.ts";
+import type { HeldKeyboard } from "../src/mac/own-window.ts";
 import { windowlessComputer } from "../src/mac/session.ts";
 
 const shot = { action: "screenshot" } as const;
+const key: ComputerAction = { action: "key", key: "s", modifiers: ["cmd"] };
 const click = { action: "click", x: 4, y: 7 } as const;
 const signal = new AbortController().signal;
 
 // The only two executables are stand-ins in a new folder. The console returns a state and
 // the driver accepts one private session. Neither has a way to see or operate the desktop.
-function desktop() {
+function desktop(held?: HeldKeyboard, waits?: () => boolean) {
   const folder = tempDir("installed-computer-");
   const state = join(folder, "state");
   const log = join(folder, "commands");
@@ -47,6 +50,14 @@ if (role === "session") {
 process.stdin.on("data", data => {
   const command = String(data);
   if (/^[kp]/.test(command)) return console.log("clear");
+  if (command === "u") {
+    if (status() === "used") record("used?");
+    return console.log("0 0 0 0 0 0 " + (status() === "used" ? "0.100" : "60.000"));
+  }
+  if (command === "f") {
+    record("front?");
+    return console.log(status() === "front" ? "driver" : "other");
+  }
   if (role === "session") return console.log("ready");
   if (role !== "check") {
     record(role);
@@ -56,7 +67,7 @@ process.stdin.on("data", data => {
   record(command);
   if (status() === "waiting" && command === "s") return;
   if (status() === "dialog" && command === "i") return console.log("dialog");
-  console.log(["dialog", "during", "confirmation", "failure"].includes(status()) ? "ready" : status());
+  console.log(["dialog", "during", "confirmation", "failure", "front", "used"].includes(status()) ? "ready" : status());
 });`,
   );
   stub(
@@ -102,7 +113,10 @@ if (args[0] === "serve") {
   );
   const stop = vi.fn();
   const show = vi.fn();
-  const host = windowlessComputer((end) => installedComputer("test.desktop", folder, end), show);
+  const host = windowlessComputer(
+    (end) => installedComputer("test.desktop", folder, end, held, waits),
+    show,
+  );
   const begin = () => host.activity!({ kind: "bot", name: "Bo", stop });
   onTestFinished(() => host.activity!(null));
   return { commands, change, stop, show, host, begin };
@@ -132,6 +146,100 @@ describe.runIf(process.platform !== "win32")(
       expect(await host.prepareCapture!(signal)).toEqual({ status: "ready" });
       expect(commands().filter((entry) => entry === "s")).toHaveLength(1);
       expect(commands()).not.toContain("driver");
+    });
+
+    it.each([
+      ["an engine that knows it", true, "person"],
+      ["an older engine", false, "confirmed"],
+    ] as const)(
+      "#4626: the signed helper says that the person uses the Mac, and the app holds the bot for %s",
+      async (_, knows, status) => {
+        const { host, commands, change, begin } = desktop(undefined, () => knows);
+        begin();
+        expect(await host.perform(shot, signal)).toMatchObject({ status: "picture" });
+        change("used");
+        expect(await host.perform(key, signal)).toEqual({ status });
+        expect(commands().includes("used?")).toBe(knows);
+        expect(commands().includes("press_key")).toBe(!knows);
+        // A device in control is the person's own.
+        const control = host.controller!();
+        await control.perform(shot, signal);
+        expect(await control.perform(click, signal)).toEqual({ status: "confirmed" });
+        control.close();
+      },
+    );
+
+    it("#4583: a bot's first picture gives a person writing in Clawtrate the keyboard back, once", async () => {
+      const back = vi.fn();
+      const held = vi.fn(() => back as (() => void) | undefined);
+      const { host, commands, change, begin } = desktop(held);
+      const asked = () => commands().filter((entry) => entry === "front?").length;
+      begin();
+      change("front");
+      expect(await host.perform(shot, signal)).toMatchObject({ status: "picture" });
+      expect(commands().slice(-2)).toEqual(["?", "front?"]);
+      expect(back).toHaveBeenCalledTimes(1);
+      // Later in the same run the front belongs to whatever the bot or the person went to.
+      await host.perform(shot, signal);
+      expect([asked(), back.mock.calls.length, held.mock.calls.length]).toEqual([1, 1, 1]);
+      // Another app is in front by then.
+      host.close();
+      change("ready");
+      await host.perform(shot, signal);
+      expect([asked(), back.mock.calls.length]).toEqual([2, 1]);
+      // Clawtrate didn't have the keyboard, and then a run that starts with a key.
+      change("front");
+      host.close();
+      held.mockReturnValueOnce(undefined);
+      await host.perform(shot, signal);
+      host.close();
+      await host.perform(key, signal);
+      await host.perform(shot, signal);
+      expect([asked(), back.mock.calls.length]).toEqual([2, 1]);
+      // A person controlling the screen from another device.
+      const control = host.controller!();
+      expect(await control.perform(shot, signal)).toMatchObject({ status: "picture" });
+      expect([asked(), back.mock.calls.length]).toEqual([2, 1]);
+    });
+
+    it.each([
+      ["a picture", shot, 1],
+      ["a key", key, 0],
+    ] as const)(
+      "#4583: a driver starting again in a run that began with %s decides nothing new",
+      async (_, first, times) => {
+        const back = vi.fn();
+        const held = vi.fn(() => back);
+        const { host, commands, change, begin } = desktop(held);
+        const drivers = () => commands().filter((entry) => entry === "driver").length;
+        begin();
+        change("front");
+        await host.perform(first, signal);
+        expect(back).toHaveBeenCalledTimes(times);
+        // The driver answers the next picture with an error, and the host closes it.
+        change("failure");
+        expect(await host.perform(shot, signal)).not.toMatchObject({ status: "picture" });
+        change("front");
+        expect(await host.perform(shot, signal)).toMatchObject({ status: "picture" });
+        expect(drivers()).toBe(2);
+        expect([held.mock.calls.length, back.mock.calls.length]).toEqual([times, times]);
+        // The next run asks again.
+        host.close();
+        await host.perform(shot, signal);
+        expect(back).toHaveBeenCalledTimes(times + 1);
+      },
+    );
+
+    it("#4583: after a first picture that fails, the person may have gone to another app", async () => {
+      const back = vi.fn();
+      const held = vi.fn(() => back);
+      const { host, change, begin } = desktop(held);
+      begin();
+      change("failure");
+      await host.perform(shot, signal);
+      change("front");
+      expect(await host.perform(shot, signal)).toMatchObject({ status: "picture" });
+      expect([held.mock.calls.length, back.mock.calls.length]).toEqual([1, 0]);
     });
 
     it("#3348: a Mac dialog opening during the final display check blocks only the bot", async () => {

@@ -315,6 +315,16 @@ describe("callOffer", () => {
     expect(offer(engine(["read"]))).toEqual({ shown: false });
     expect(offer(engine(["read"], { status: "reconnecting" }))).toEqual({ shown: false });
   });
+
+  it("#4658: an engine that takes no calls has no Call, not even one that can't be pressed, online or not", () => {
+    for (const calls of [false, undefined])
+      for (const status of ["connected", "reconnecting"] as const)
+        expect(
+          offer(engine(["read", "operate"], { calls, status } as Partial<ConnectionState>)),
+        ).toEqual({
+          shown: false,
+        });
+  });
 });
 
 describe("a finished call's row", () => {

@@ -54,6 +54,8 @@ export interface MachineHub {
    */
   adapter(machineId: string, asked: RemoteFor): AgentAdapter | undefined;
   linked(machineId: string): boolean;
+  /** A session of the machine's is open, whether or not it has said what its agents can do yet. */
+  connected(machineId: string): boolean;
   /**
    * The state of each agent's own sign-in there, by kind, as the machine last said it on a link
    * that is ready; undefined while none is, or while it has said none, as an older build. An
@@ -63,9 +65,9 @@ export interface MachineHub {
   /**
    * Asks a linked machine that says its sign-ins to look at them again, and settles once it has
    * said them, or after `LOOK_DEADLINE_MS`, or once its link is gone: what it said is then
-   * `signIns`. At once for a machine not linked or that says none.
+   * `signIns`. At once for a machine not linked or that says none. True only when it said them.
    */
-  look(machineId: string): Promise<void>;
+  look(machineId: string): Promise<boolean>;
   /**
    * A person's: lets the machine, on the link it has now, bring at most `bots` of its own engine's
    * bots here, for `MOVE_ALLOW_MS` from now and from each part that lands since, and never past
@@ -113,6 +115,19 @@ export const MACHINE_GONE = "The machine this bot works on disconnected.";
 export class MachineGoneError extends Error {
   constructor() {
     super(MACHINE_GONE);
+  }
+}
+/**
+ * A call there its machine refused for a rule of the bot's that its program there can't be held to:
+ * its message is that machine's line, and `unheld` the tool servers it can't be held for. A machine
+ * from before says the reason alone.
+ */
+export class RulesNotHeldThereError extends Error {
+  readonly unheld: readonly string[];
+
+  constructor(line: string, unheld: readonly string[] = []) {
+    super(line);
+    this.unheld = unheld;
   }
 }
 /** A machine bots work on whose name isn't known any more. */
@@ -471,8 +486,8 @@ interface Link {
   agents: Record<string, AgentCapabilities>;
   /** Each of those agents' own sign-in there, once the machine has looked; an older one never says. */
   signIns: Record<string, SignInState> | undefined;
-  /** Each look asked of it, waiting for the next sign-ins it says. */
-  readonly looks: Set<() => void>;
+  /** Each look asked of it, waiting for the next sign-ins it says: told whether it said them. */
+  readonly looks: Set<(said: boolean) => void>;
   /** The machine has said what its agents can do: only then do turns run on it. */
   ready: boolean;
   readonly sessions: Map<string, Remote>;
@@ -515,6 +530,8 @@ export interface MachineHubOptions {
   ): Promise<Payload>;
   /** A link is ready, its machine having said what its agents can do: once a link. */
   back?(machineId: string): void;
+  /** The machine's newest link closed. */
+  lost?(machineId: string): void;
   /** The bot's own name now, for a card of its own settings: sent with each turn that has tools. */
   name?(botId: string): string | undefined;
 }
@@ -953,7 +970,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                       Object.hasOwn(link.agents, agent) && SIGN_IN_STATES.includes(state as string),
                   ),
                 ) as Record<string, SignInState>;
-                for (const settle of link.looks) settle();
+                for (const settle of link.looks) settle(true);
               }
               // What waits for it is started once a link is ready: another list only says it again.
               if (link.ready) return;
@@ -966,7 +983,15 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               if (waiting === undefined) return;
               link.calls.delete(body.id as string);
               if (body.ok === true) return waiting.resolve(body.value);
-              waiting.reject(new Error(isText(body.reason) ? body.reason : "The machine refused."));
+              const reason = isText(body.reason) ? body.reason : "The machine refused.";
+              waiting.reject(
+                body.rulesNotHeld === true
+                  ? new RulesNotHeldThereError(
+                      reason,
+                      Array.isArray(body.unheld) ? body.unheld.filter(isText) : [],
+                    )
+                  : new Error(reason),
+              );
               return;
             }
             case "event": {
@@ -1010,9 +1035,12 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         },
         close() {
           link.closed = true;
-          for (const settle of link.looks) settle();
+          for (const settle of link.looks) settle(false);
           endMoves(link);
-          if (links.get(machineId) === link) links.delete(machineId);
+          if (links.get(machineId) === link) {
+            links.delete(machineId);
+            options.lost?.(machineId);
+          }
           for (const waiting of link.calls.values()) waiting.reject(new MachineGoneError());
           link.calls.clear();
           for (const remote of [...link.sessions.values()]) {
@@ -1022,19 +1050,20 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       };
     },
     linked: (machineId) => links.get(machineId)?.ready === true,
+    connected: (machineId) => links.has(machineId),
     signIns(machineId) {
       const link = links.get(machineId);
       return link?.ready === true ? link.signIns : undefined;
     },
     look(machineId) {
       const link = links.get(machineId);
-      if (link?.ready !== true || link.signIns === undefined) return Promise.resolve();
+      if (link?.ready !== true || link.signIns === undefined) return Promise.resolve(false);
       return new Promise((resolve) => {
-        const timer = setTimeout(settle, LOOK_DEADLINE_MS);
-        function settle(): void {
+        const timer = setTimeout(() => settle(false), LOOK_DEADLINE_MS);
+        function settle(said: boolean): void {
           clearTimeout(timer);
           link!.looks.delete(settle);
-          resolve();
+          resolve(said);
         }
         link.looks.add(settle);
         link.send({ kind: "look" });

@@ -1,7 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
-import { ENGINE_PROTOCOL, type EngineRecord } from "../src/index.ts";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { ENGINE_PROTOCOL, startEngineServer, type EngineRecord } from "../src/index.ts";
+import { CALLS, CALLS_OFF } from "../src/calls/on.ts";
 import {
   CALL_FEEDBACK,
   CALL_NOT_YOURS,
@@ -25,7 +26,7 @@ import {
   taskIdOf,
   testRecord,
 } from "./helpers.ts";
-import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+import { connect, markOwn, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 let n = 0;
 const run = (record: EngineRecord, kind: string, payload: Record<string, unknown>, at = 3000) =>
@@ -458,11 +459,8 @@ function testClock() {
 }
 
 /** The owner says whether a device is theirs. */
-async function mark(me: Peer, deviceId: string, ownerDevice: boolean) {
-  const payload = { deviceId, ownerDevice };
-  me.send({ t: "call", id: `mark-${++n}`, kind: "device.owner.set", payload });
-  expect(await me.next()).toMatchObject({ t: "answer", ok: true });
-}
+const mark = (me: Peer, device: { peer: Peer; id: string }, ownerDevice: boolean) =>
+  markOwn(me, device.peer, device.id, ownerDevice);
 
 describe("whose a call is", () => {
   /** An engine with a task, the owner's app and two paired devices. */
@@ -509,7 +507,7 @@ describe("whose a call is", () => {
 
   it("#3665: the owner's app and the devices marked as the owner's are one person, while they are marked", async () => {
     const { record, taskId, me, phone, tablet, each } = await people();
-    await mark(me, phone.id, true);
+    await mark(me, phone, true);
     const owners = (await callFrom(me, record, taskId))()!.id;
     expect(await each(tablet.peer, owners)).toEqual(REFUSED);
     expect(await each(phone.peer, owners)).toEqual(TAKEN);
@@ -518,18 +516,18 @@ describe("whose a call is", () => {
     expect(await each(tablet.peer, phones)).toEqual(REFUSED);
     expect(await each(me, phones)).toEqual(TAKEN);
 
-    await mark(me, tablet.id, true);
+    await mark(me, tablet, true);
     expect(
       (await command(tablet.peer, "call.feedback", { callId: phones, feedback: null })).ok,
     ).toBe(true);
-    await mark(me, phone.id, false);
+    await mark(me, phone, false);
     for (const peer of [me, tablet.peer]) expect(await each(peer, phones)).toEqual(REFUSED);
     expect(await each(phone.peer, owners)).toEqual(REFUSED);
   });
 
   it("#3665: each device is told whether a call is its person's, as it starts, in the task and in older history", async () => {
     const { record, taskId, me, phone, tablet } = await people();
-    await mark(me, tablet.id, true);
+    await mark(me, tablet, true);
     const peers = [phone.peer, tablet.peer, me];
     /** The next frame of a kind each of them is sent. */
     const each = (t: string) =>
@@ -568,6 +566,105 @@ describe("whose a call is", () => {
     expect(
       (await each("answer")).map((frame) => yours((frame.value as { calls: unknown }).calls)),
     ).toEqual([[[callId, false]], [[callId, true]], [[callId, true]]]);
+  });
+
+  /** The people of one task, the owner's app on a call in it and the phone marked as theirs. */
+  async function onCall() {
+    const all = await people();
+    const { record, taskId, me, phone } = all;
+    await mark(me, phone, true);
+    const { id } = (await callFrom(me, record, taskId))()!;
+    const send = async (peer: Peer, text: string, call?: string) => {
+      const said = { taskId, text, ...(call && { call: { id: call } }) };
+      expect(await command(peer, "message.send", said)).toMatchObject({ ok: true });
+      return record.snapshot(taskId).messages.find((message) => message.text === text)!;
+    };
+    const turnOf = (messageId: string) => record.view((state) => state.turnOfMessage(messageId))!;
+    /** The message's own turn, begun, able to take more. */
+    const begun = (messageId: string) => {
+      const turnId = turnOf(messageId).id;
+      run(record, "turn.begin", { turnId, canSteer: true });
+      return turnId;
+    };
+    /** The call the turn's reply is of. */
+    const reply = (turnId: string) => {
+      const messageId = `reply-${turnId}`;
+      run(record, "turn.message", { turnId, messageId, text: "Done.", whole: true });
+      run(record, "turn.end", { turnId, status: "finished" });
+      return record.snapshot(taskId).messages.find((message) => message.id === messageId)?.call;
+    };
+    const sendNow = async (peer: Peer, messageId: string) =>
+      (await command(peer, "queued.send-now", { messageId })).reason ?? "sent";
+    return { ...all, id, send, turnOf, begun, reply, sendNow };
+  }
+  const WAITS = "The running turn can't take a message now. This one waits for it.";
+
+  it("#3665: a call reads only replies to what was said in it: another person's message waits for its own turn", async () => {
+    const { me, phone, tablet, id, send, turnOf, begun, reply, sendNow } = await onCall();
+    const turnId = begun((await send(me, "What's on today?", id)).id);
+    const typed = await send(tablet.peer, "Water the beans");
+    // Nobody sends it on into that turn either, the person on the call included.
+    for (const peer of [tablet.peer, me]) expect(await sendNow(peer, typed.id)).toBe(WAITS);
+    expect(turnOf(typed.id)).toMatchObject({ status: "queued" });
+    expect(turnOf(typed.id).id).not.toBe(turnId);
+    // The person on the call still adds to it, from any device of theirs.
+    expect(await send(me, "And tomorrow?")).toMatchObject({ status: "steered", turnId });
+    expect(await send(phone.peer, "And Friday?")).toMatchObject({ status: "steered", turnId });
+    expect(reply(turnId)).toEqual({ id });
+    const own = begun(typed.id);
+    // A turn with nothing said on a call takes anyone's message, as before.
+    expect(await send(phone.peer, "And the peas")).toMatchObject({ status: "steered" });
+    expect(reply(own)).toBeUndefined();
+  });
+
+  it("#3665: what is said on a call joins only a turn that is all that person's own, spoken or typed", async () => {
+    const { record, taskId, me, phone, tablet, id, send, turnOf, begun, reply, sendNow } =
+      await onCall();
+    // Someone else's turn: the words wait, and its reply isn't the call's.
+    const theirs = begun((await send(tablet.peer, "Water the beans")).id);
+    const spoken = await send(me, "What's on today?", id);
+    for (const peer of [me, tablet.peer]) expect(await sendNow(peer, spoken.id)).toBe(WAITS);
+    expect(turnOf(spoken.id)).toMatchObject({ status: "queued" });
+    expect(reply(theirs)).toBeUndefined();
+    expect(reply(begun(spoken.id))).toEqual({ id });
+
+    // Their own typed turn, from any device of theirs, takes the words: one reply to both.
+    const typed = begun((await send(phone.peer, "Plan my week")).id);
+    expect(await send(me, "Start on Monday", id)).toMatchObject({
+      status: "steered",
+      turnId: typed,
+    });
+    run(record, "message.hand", { messageId: (await send(me, "Keep it short", id)).id });
+    expect(reply(typed)).toEqual({ id });
+
+    // Not once someone else has written in it.
+    const shared = begun((await send(me, "Sort the seeds")).id);
+    expect(await send(tablet.peer, "By month")).toMatchObject({ status: "steered" });
+    const late = await send(me, "Are they sorted?", id);
+    expect(turnOf(late.id)).toMatchObject({ status: "queued" });
+    expect(reply(shared)).toBeUndefined();
+    expect(reply(begun(late.id))).toEqual({ id });
+    await command(me, "call.end", { callId: id });
+
+    // A person whose device isn't the owner's types, then speaks, in one turn too.
+    const tablets = (await callFrom(tablet.peer, record, taskId))()!.id;
+    const own = begun((await send(tablet.peer, "List the herbs")).id);
+    expect(await send(tablet.peer, "Only the green ones", tablets)).toMatchObject({
+      status: "steered",
+      turnId: own,
+    });
+  });
+
+  it("#3665: anyone who may answer a card answers one in a call's turn, whose reply stays the call's", async () => {
+    const { record, taskId, me, tablet, id, send, begun, reply } = await onCall();
+    const turnId = begun((await send(me, "Clear a shelf", id)).id);
+    const options = [{ id: "top", label: "The top one" }];
+    const asks = { kind: "question", prompt: "Which one?", options, status: "open" };
+    run(record, "turn.request", { turnId, requestId: "which", ...asks });
+    const answer = { turnId, requestId: "which", answer: { optionId: "top" } };
+    expect(await command(tablet.peer, "request.answer", answer)).toMatchObject({ ok: true });
+    expect(record.snapshot(taskId).requests[0]).toMatchObject({ status: "answered" });
+    expect(reply(turnId)).toEqual({ id });
   });
 
   it("#3665: a call that isn't there is refused as one, whoever asks", async () => {
@@ -676,6 +773,61 @@ describe("a call whose device drops", () => {
     clock.advance(CALL_DROP_MS);
     expect(record.view((state) => state.call(owners))?.ended).toBeNull();
     expect(record.view((state) => state.call(phones))?.ended).toBe("disconnected");
+  });
+});
+
+describe("with calls off", () => {
+  const welcomed = async (port: number) => {
+    const peer = await connect(port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    const welcome = await peer.next();
+    expect(welcome).toMatchObject({ t: "welcome" });
+    return { peer, welcome };
+  };
+
+  it("#4658: the welcome doesn't name them and a start is refused, and a call from before can still be ended and rated", async () => {
+    const record = testRecord();
+    const [taskId, other] = ["create-1", "create-2"].map((id) =>
+      taskIdOf(createTask(record, id)),
+    ) as [string, string];
+    const callId = started(record, taskId);
+    const { port } = await serve(record, { calls: false });
+    const { peer, welcome } = await welcomed(port);
+    expect(welcome).not.toHaveProperty("calls");
+    expect(await command(peer, "call.start", { taskId: other, speech: "local" })).toMatchObject({
+      ok: false,
+      reason: CALLS_OFF,
+    });
+    expect(record.view((state) => state.liveCalls()).map((call) => call.id)).toEqual([callId]);
+    expect(
+      await command(peer, "call.heard", { callId, messageId: "no-reply", upTo: 1 }),
+    ).toMatchObject({ ok: false, reason: NOT_SPOKEN });
+    expect(await command(peer, "call.end", { callId })).toMatchObject({ ok: true });
+    expect(await command(peer, "call.feedback", { callId, feedback: "good" })).toMatchObject({
+      ok: true,
+    });
+    expect(record.snapshot(taskId).calls).toMatchObject([
+      { id: callId, ended: "hung-up", feedback: "good" },
+    ]);
+  });
+
+  it("#4658: a call from before ends by itself when its app comes back and doesn't end it", async () => {
+    const record = testRecord();
+    const callId = started(record, taskIdOf(createTask(record)));
+    const clock = testClock();
+    const { port } = await serve(record, { clock, calls: false });
+    await owner(port);
+    clock.advance(CALL_DROP_MS - 1);
+    expect(record.view((state) => state.call(callId))?.ended).toBeNull();
+    clock.advance(1);
+    expect(record.view((state) => state.call(callId))?.ended).toBe("disconnected");
+  });
+
+  it("#4658: a person's engine has calls only as the build says", async () => {
+    const server = await startEngineServer({ record: testRecord(), ownerSecret: SECRET });
+    onTestFinished(() => server.close());
+    const { welcome } = await welcomed(server.port);
+    expect("calls" in welcome).toBe(CALLS);
   });
 });
 

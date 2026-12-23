@@ -1,0 +1,79 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:39 PM
+    - group "You":
+      - paragraph: Send this week's disk report to the ferry office.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - region "Send this email?":
+      - heading "Send this email?" [level=2]
+      - paragraph: Otto asks to send it from desk@example.com.
+      - article "The email":
+        - term: From
+        - definition: desk@example.com
+        - term: To
+        - definition: ferry@example.com
+        - term: Cc
+        - definition: dock@example.com
+        - term: Bcc
+        - definition: keeper@example.com
+        - heading "Disk report for the week" [level=3]
+        - paragraph: Hi, The disks on the rack are at 71% after Tuesday's cleanup. The next check is on Monday. Otto
+        - group "Files":
+          - button "Disk use by rack.csv, CSV, 1.2 KB. Open in the Work pane.": Disk use by rack.csv CSV · 1.2 KB
+          - button "Save Disk use by rack.csv": Save
+          - status
+          - button "Notes from Tuesday's cleanup of the racks, with what went to the archive and what comes next.txt, Text, 860 B. Open in the Work pane.": Notes from Tuesday's cleanup of the racks, with what went to the archive and what comes next.txt Text · 860 B
+          - button "Save Notes from Tuesday's cleanup of the racks, with what went to the archive and what comes next.txt": Save
+          - status
+          - button "Rack photos.zip, ZIP archive, 3.1 MB. Open in the Work pane.": Rack photos.zip ZIP archive · 3.1 MB
+          - button "Save Rack photos.zip": Save
+          - status
+      - button "Send"
+      - button "Don’t send"
+    - group "Otto, waiting for you.": Waiting for you
+    - status
+  - text: Otto wants to send an email
+  - button "Review"
+  - button "Attach files"
+  - textbox "Answer above, or message Otto"
+  - button "Stop Otto"
+  - button "Send when it's done" [disabled]
+  - status: Otto wants to send an email
+- button "Close work panel"
+- dialog "Work":
+  - button "Bot settings"
+  - button "Close work panel"
+  - button "Change Otto's picture"
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
+  - tablist "Work":
+    - tab "Library" [selected]
+    - tab "Details"
+  - tabpanel "Library":
+    - button "Back to this task's files"
+    - heading "Rack photos.zip" [level=3]
+    - button "About Rack photos.zip"
+    - button "Save Rack photos.zip"
+    - paragraph:
+      - button "Show in chat"
+    - term: Name
+    - definition: Rack photos.zip
+    - term: Type
+    - definition: ZIP archive
+    - term: Size
+    - definition: 3.1 MB
+    - paragraph: There's no preview for this kind of file.
+    - paragraph:
+      - button "Save"
+  - status
+- status

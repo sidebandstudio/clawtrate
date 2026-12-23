@@ -296,6 +296,7 @@ function CallAgain() {
     <button
       type="button"
       className="button call-row-again"
+      data-testid="call-again"
       data-size="sm"
       aria-disabled={again.disabled || undefined}
       aria-description={again.reason ?? undefined}

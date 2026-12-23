@@ -3,6 +3,7 @@
 // the script does with their answers and what reaches the output folder. The Node.js binaries,
 // libatomic and the Ubuntu packages are small hand-built stand-ins with the real layouts.
 import { spawnSync } from "node:child_process";
+import type * as ChildProcess from "node:child_process";
 import {
   createHash,
   generateKeyPairSync,
@@ -25,7 +26,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { isMainThread } from "node:worker_threads";
 import { zstdCompressSync } from "node:zlib";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { releaseConnections } from "../packaging/connections.ts";
 import { buildEnvironment } from "../packaging/release-beta.ts";
 import { LINK_FILE, LINK_IDENTIFIER } from "../packaging/computer-link.ts";
@@ -104,6 +105,17 @@ import {
   type Run,
   type RunResult,
 } from "../packaging/release-beta.ts";
+import type * as Haptics from "../packaging/haptics.ts";
+import { answered, holdsValue, SETTINGS } from "./fixtures/launches.ts";
+
+// Every program is the real one, but in a test that answers them (`answered`).
+vi.mock("node:child_process", async (original) =>
+  (await import("./fixtures/launches.ts")).watched(await original<typeof ChildProcess>()),
+);
+vi.mock("../packaging/haptics.ts", async (original) => ({
+  ...(await original<typeof Haptics>()),
+  nodeHeaders: () => "/headers",
+}));
 
 const VERSION = "0.1.1-beta.20261209.1";
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
@@ -378,6 +390,7 @@ function world(options: WorldOptions = {}) {
       const built = {
         version: opts.env?.CLAWTRATE_ENGINE_VERSION,
         team: opts.env?.CLAWTRATE_ENGINE_TEAM_ID,
+        computerLink: opts.env?.CLAWTRATE_ENGINE_TEAM_ID && 1,
       };
       writeFileSync(file, `// engine ${JSON.stringify(built)}\n`);
       return ok();
@@ -503,7 +516,7 @@ function world(options: WorldOptions = {}) {
     return NODES.get(target)!;
   };
   const deps: Deps = {
-    buildConnections: (file) => writeFileSync(file, "native\n", { mode: 0o755 }),
+    buildConnections: async (file) => writeFileSync(file, "native\n", { mode: 0o755 }),
     runner,
     buildLink: vi.fn((file: string, target: EngineTarget, team: string | null, digest: string) => {
       const binary = machO(12, 0, `${target} ${team} ${digest}\n`);
@@ -514,6 +527,7 @@ function world(options: WorldOptions = {}) {
     platform: options.platform ?? "darwin",
     now: () => new Date("2026-12-09T12:00:00Z"),
     env: { SOURCE_DATE_EPOCH: "1765280000" },
+    connections: {},
     root,
     state,
     feedPublicKeys: [String(feedKeys.publicKey.export({ format: "pem", type: "spki" }))],
@@ -1355,13 +1369,15 @@ describe("a signed package", () => {
       const install = vi.spyOn(stopping, "install");
       const out = outOf(w.root);
       const submit = vi.fn(async (args: string[]) => w.deps.runner(XCRUN, args));
-      expect(
-        await packEngine(w.deps.runner, VERSION, out, { signing, folder, submit, stopping }),
-      ).toEqual({ team: TEAM });
+      const session = { signing, folder, submit, stopping };
+      expect(await packEngine(w.deps.runner, VERSION, out, session, SETTINGS)).toEqual({
+        team: TEAM,
+      });
       expect(install).toHaveBeenCalledOnce();
       expect(submit).toHaveBeenCalledOnce();
       expect(readdirSync(out).sort()).toEqual(engineFiles(VERSION).sort());
-      expect(deps).toHaveBeenCalledOnce();
+      // With the sign-in settings the release took out of its environment.
+      expect(deps.mock.calls).toEqual([[SETTINGS]]);
     } finally {
       release();
     }
@@ -1473,30 +1489,106 @@ describe("a signed package", () => {
     const clientId = randomUUID();
     const config = releaseConnections({
       CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: clientId,
+      CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET: "made-up-secret",
       CLAWTRATE_RELEASE_GOOGLE_GROUPS: " calendar,unrecognized ",
       OTHER: "ignored",
     });
-    expect(JSON.parse(config)).toEqual({ clientId, groups: ["calendar"] });
+    expect(JSON.parse(config)).toEqual({
+      clientId,
+      clientSecret: "made-up-secret",
+      groups: ["calendar"],
+    });
+  });
+
+  it("#4249: without an early client id a package's settings text is as it was, whatever its early groups", () => {
+    const own = {
+      CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
+      CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET: "made-up-secret",
+      CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail,calendar",
+    };
+    for (const early of [
+      {},
+      { CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID: " " },
+      { CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS: "mail" },
+    ]) {
+      expect(releaseConnections(early)).toBe('{"clientId":"","groups":[]}');
+      expect(releaseConnections({ ...own, ...early })).toBe(
+        '{"clientId":"test-desktop-client","clientSecret":"made-up-secret","groups":["mail","calendar"]}',
+      );
+    }
+  });
+
+  it("#4249: a Mac engine isn't packaged with a client id or its client secret alone, and the refusal names the missing variable and no value", async () => {
+    for (const early of ["", "EARLY_"]) {
+      const id = `CLAWTRATE_RELEASE_GOOGLE_${early}CLIENT_ID`;
+      const secret = `CLAWTRATE_RELEASE_GOOGLE_${early}CLIENT_SECRET`;
+      for (const [given, missing] of [
+        [id, secret],
+        [secret, id],
+      ] as const) {
+        const refusal = `${missing} is missing: ${given} is set, and Google sign-in needs both.`;
+        expect(() => releaseConnections({ [given]: "made-up-value", [missing]: " " })).toThrow(
+          new Error(refusal),
+        );
+        const w = world();
+        w.deps.connections = { [given]: "made-up-value" };
+        await expect(
+          packageEngine(parseOptions(["--version", VERSION], w.root), w.deps),
+        ).rejects.toThrow(new Error(refusal));
+        expect(w.calls).toEqual([]);
+      }
+    }
+  });
+
+  it("#4249: a signed Mac engine isn't packaged for a client with no group it knows, and the refusal names the variable and no value", async () => {
+    for (const early of ["", "EARLY_"])
+      for (const groups of [undefined, "gmail"]) {
+        const name = `CLAWTRATE_RELEASE_GOOGLE_${early}`;
+        const w = world();
+        w.deps.connections = {
+          [`${name}CLIENT_ID`]: "made-up-value",
+          [`${name}CLIENT_SECRET`]: "made-up-value",
+          [`${name}GROUPS`]: groups,
+        };
+        await expect(
+          packageEngine(parseOptions(["--version", VERSION], w.root), w.deps),
+        ).rejects.toThrow(
+          new Error(
+            `${name}GROUPS names no group: ${name}CLIENT_ID is set, and Google sign-in needs mail, calendar or both.`,
+          ),
+        );
+        expect(w.calls).toEqual([]);
+      }
   });
 
   it("#3679: the release's app build compiles the same sign-in settings as this engine", async () => {
     // Made-up public settings, given to the release as the maintainer would.
     const settings = {
       CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
+      CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET: "made-up-secret",
       CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail,calendar",
+      CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID: "early-client",
+      CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_SECRET: "made-up-early",
+      CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS: "calendar",
     };
     const w = world();
     let engineEnv: NodeJS.ProcessEnv | undefined;
-    w.deps.env = { ...w.deps.env, ...settings };
-    w.deps.buildConnections = (file, env) => {
+    w.deps.connections = settings;
+    w.deps.buildConnections = async (file, env) => {
       engineEnv = env;
       writeFileSync(file, "native\n", { mode: 0o755 });
     };
     await packageEngine(parseOptions(["--version", VERSION], w.root), w.deps);
+    // The engine's bundler gets none of them.
+    const bundler = w.calls.find((call) => call.args[0] === "engine:build");
+    expect(bundler?.env).toBeDefined();
+    expect(Object.keys(bundler!.env!).filter((name) => name in settings)).toEqual([]);
     const engine = releaseConnections(engineEnv!);
     expect(JSON.parse(engine)).toEqual({
       clientId: "test-desktop-client",
+      clientSecret: "made-up-secret",
       groups: ["mail", "calendar"],
+      early: { clientId: "early-client", clientSecret: "made-up-early", groups: ["calendar"] },
     });
     const app = buildEnvironment(
       { PATH: "/usr/bin", ...settings },
@@ -1505,6 +1597,49 @@ describe("a signed package", () => {
     );
     expect(releaseConnections(app)).toBe(engine);
   });
+
+  it.each([
+    ["is written", 0],
+    ["fails in the compiler", 1],
+  ])(
+    "#4249: no program the engine's packaging starts sees the sign-in settings, when the package %s",
+    async (_, code) => {
+      for (const [name, value] of Object.entries(SETTINGS)) vi.stubEnv(name, value);
+      vi.stubEnv("SOURCE_DATE_EPOCH", "1765280000");
+      onTestFinished(() => void vi.unstubAllEnvs());
+      const printed: string[] = [];
+      for (const stream of ["log", "error"] as const) {
+        const spy = vi.spyOn(console, stream);
+        spy.mockImplementation((text) => void printed.push(String(text)));
+        onTestFinished(() => spy.mockRestore());
+      }
+      const w = world();
+      // The real tools' own steps, as the command has them, each program answered below.
+      const { runner, buildLink, buildConnections, env, connections } = enginePackaging.DEPS();
+      const deps = { ...w.deps, runner, buildLink, buildConnections, env, connections };
+      const seen = answered((command, args, options) => {
+        // The run reads its own start time, for the lock.
+        if (command === "ps") return undefined;
+        if (command === "/usr/bin/nm") return ok("_SecCodeCheckValidity (from Security)\n");
+        if (command !== XCRUN || (args[0] !== "clang" && args[0] !== "lipo"))
+          return w.deps.runner(command, args, options);
+        const file = args.at(-1)!;
+        const digest = /-DENGINE_DIGEST="(\w+)"/.exec(args.join(" "))?.[1];
+        const target = args.includes("arm64") ? "darwin-arm64" : "darwin-x64";
+        if (digest) w.deps.buildLink(file, target, TEAM, digest);
+        else if (code !== 0) return failed("no");
+        else writeFileSync(file, "native\n", { mode: 0o755 });
+        return ok();
+      });
+      const ended = await enginePackaging.main(["--version", VERSION], deps);
+      expect(ended, printed.join("\n")).toBe(code);
+      expect(seen.filter(({ sees }) => sees.length > 0)).toEqual([]);
+      const tools = ["git status", "pnpm engine:build", "xcrun clang", "nm -arch"];
+      if (code === 0) tools.push("ps -o", "xcrun lipo", "xcrun notarytool", "codesign --force");
+      expect(seen.map(({ tool }) => tool)).toEqual(expect.arrayContaining(tools));
+      expect(holdsValue(printed.join("\n"))).toBe(false);
+    },
+  );
 
   it("#3633: ships the signed keychain module in both Mac engines alone", async () => {
     const w = world();

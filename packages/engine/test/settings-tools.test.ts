@@ -1,4 +1,4 @@
-// The Clawtrate tools of Settings › Subscriptions and a bot's model, run as the tool endpoint runs
+// The Clawtrate tools of Settings › Providers and a bot's model, run as the tool endpoint runs
 // them, on a record of their own and the engine's agents' programs over stand-ins: scripted agents
 // whose looks answer what the check says. Nothing is signed in, looked at or started for real.
 import { chmodSync, existsSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
@@ -11,6 +11,7 @@ import { createAgentWork } from "../src/agents/setup.ts";
 import { botEffectHandlers, COMMAND_SCOPES } from "../src/index.ts";
 import { TOOLS_RULES } from "../src/tools/index.ts";
 import { TOOLS } from "../src/tools/server.ts";
+import { createTurnSignIns, signInAgent } from "../src/tools/sign-in.ts";
 import {
   ADD_TOOL_REFUSALS,
   addSubscription,
@@ -27,6 +28,7 @@ import {
   ADD_UNDO_REFUSALS,
   subscriptionDeciders,
 } from "../src/subscriptions/record.ts";
+import { SEVERAL } from "../src/turns/speaker.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
@@ -124,6 +126,9 @@ async function settings(
     clock,
   });
   onTestFinished(() => programs.close());
+  // As the tool endpoint keeps them: what each running turn has left of a sign-in.
+  const signIns = createTurnSignIns(record);
+  onTestFinished(() => signIns.close());
   const canSign = new Set<string>();
   const signing = {
     ...programs,
@@ -150,6 +155,7 @@ async function settings(
       record,
       ...(own ? { programs: signing } : {}),
       signal,
+      signInsOf: signIns.of,
       commit(kind: string, payload: Record<string, unknown>) {
         committed.push({ kind, payload });
         return record.commit({ id: `effect:tool:${++n}`, kind, payload, at: Math.max(at, 6000) });
@@ -207,15 +213,15 @@ async function settings(
   };
 }
 
-describe("a bot's tools for Settings › Subscriptions", () => {
+describe("a bot's tools for Settings › Providers", () => {
   it("#4093: lists each subscription with its sign-in, its models and the bots on it", async () => {
     const s = await settings({ claude: true, codex: false });
     const text = await s.run(listSubscriptions, {});
     expect(text).toBe(
       [
-        "- Your ChatGPT plan\u00a0·\u00a0Default, agent Codex, id codex: not signed in. Models: default (Codex picks) only; it listed no others. Bots on it: none.",
-        "- Your Claude plan, agent Claude Code, id claude: signed in. Models: default (Claude Code picks), opus (Opus), sonnet (Sonnet). Bots on it: Ada (Claude Code picks), Bo (Claude Code picks).",
-        `- Your ChatGPT plan\u00a0·\u00a0Work, agent Codex, id ${s.work}: not checked yet. Models: default (Codex picks) only; it listed no others. Bots on it: none.`,
+        "- Codex, agent Codex, id codex: not signed in. Models: default (Codex picks) only; it listed no others. Bots on it: none.",
+        "- Claude Code, agent Claude Code, id claude: signed in. Models: default (Claude Code picks), opus (Opus), sonnet (Sonnet). Bots on it: Ada (Claude Code picks), Bo (Claude Code picks).",
+        `- Codex\u00a0·\u00a0Work, agent Codex, id ${s.work}: not checked yet. Models: default (Codex picks) only; it listed no others. Bots on it: none.`,
       ].join("\n"),
     );
     // A read: it wrote nothing.
@@ -244,7 +250,7 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     const s = await settings();
     await s.run(listSubscriptions, {});
     expect(await s.run(setBotModel, { subscription: "claude", model: "sonnet" })).toBe(
-      "Ada now runs on your Claude plan, sonnet (Sonnet), effort medium. Your Claude plan is signed in.",
+      "Ada now runs on Claude Code, sonnet (Sonnet), effort medium. Claude Code is signed in.",
     );
     expect(s.committed).toEqual([
       {
@@ -261,7 +267,7 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     // go in the same write.
     await s.run(refreshModels, { subscription: s.work });
     expect(await s.run(setBotModel, { bot: "Bo", subscription: s.work, model: "gpt-b" })).toBe(
-      "Bo now runs on your ChatGPT plan\u00a0·\u00a0Work, gpt-b (GPT B), effort medium. Your ChatGPT plan\u00a0·\u00a0Work is signed in.",
+      "Bo now runs on Codex\u00a0·\u00a0Work, gpt-b (GPT B), effort medium. Codex\u00a0·\u00a0Work is signed in.",
     );
     expect(s.committed.at(-1)).toEqual({
       kind: "bot.update",
@@ -387,7 +393,7 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     await s.run(listSubscriptions, {});
     // Ada moves Pip; the line is in Ada's task.
     expect(await s.run(setBotModel, { bot: "Pip", subscription: "claude", model: "sonnet" })).toBe(
-      "Pip now runs on your Claude plan, sonnet (Sonnet), effort medium. Your Claude plan is signed in.",
+      "Pip now runs on Claude Code, sonnet (Sonnet), effort medium. Claude Code is signed in.",
     );
     const [line] = s.lines();
     if (line?.kind !== "runs-on-changed") throw new Error("no line");
@@ -438,24 +444,20 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     expect(s.lines()).toEqual([]);
   });
 
-  it("#4425: a move, its Undo and models read again name the agent's own as Settings does, with its plan", async () => {
+  it("#4425: a move, its Undo and models read again keep the agent's own plan for the phone, and the engine's sentences name its program", async () => {
     const s = await settings();
     s.plans.codex = "plus";
     await s.run(listSubscriptions, {});
-    const plus = "ChatGPT plan\u00a0·\u00a0Plus";
     expect(await s.run(setBotModel, { subscription: "codex", model: "gpt-b" })).toBe(
-      `Ada now runs on your ${plus}, gpt-b (GPT B), effort medium. Your ${plus} is signed in.`,
+      "Ada now runs on Codex, gpt-b (GPT B), effort medium. Codex is signed in.",
     );
-    expect(await s.run(refreshModels, { subscription: "codex" })).toMatch(`Your ${plus} is signed`);
+    expect(await s.run(refreshModels, { subscription: "codex" })).toMatch(/^Codex is signed in\./);
     // What the lines keep, and the engine's own sentences, which an older app shows.
     expect(s.lines()).toMatchObject([
       { from: { subscription: null }, to: { subscriptionId: "codex", subscription: "Plus" } },
       { kind: "subscription-checked", agent: "codex", subscription: "Plus" },
     ]);
-    expect(s.texts()).toEqual([
-      `Ada now runs on your ${plus}, GPT B.`,
-      `Your ${plus}'s models were read again.`,
-    ]);
+    expect(s.texts()).toEqual(["Ada now runs on Codex, GPT B.", "Codex's models were read again."]);
   });
 
   it("#4425: a line keeps its subscription's name once that one is gone, and is no other's", async () => {
@@ -470,21 +472,19 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     expect(lines).toMatchObject([{ to: { subscription: "Work" } }, { subscription: "Work" }]);
     expect(s.texts()).toEqual(texts);
     expect(texts).toEqual([
-      "Ada now runs on your ChatGPT plan\u00a0·\u00a0Work, GPT A.",
-      "Your ChatGPT plan\u00a0·\u00a0Work's models were read again.",
+      "Ada now runs on Codex\u00a0·\u00a0Work, GPT A.",
+      "Codex\u00a0·\u00a0Work's models were read again.",
     ]);
-    // Alone again, the agent's own is its plan's name only.
-    expect(await s.run(refreshModels, { subscription: "codex" })).toMatch(
-      /^Your ChatGPT plan is signed in\./,
-    );
+    // The agent's own is its program's name, alone or beside another.
+    expect(await s.run(refreshModels, { subscription: "codex" })).toMatch(/^Codex is signed in\./);
   });
 
   it("#4093: set_bot_model says when the subscription it moved to isn't signed in", async () => {
     const s = await settings({ claude: true, codex: false });
     await s.run(listSubscriptions, {});
     expect(await s.run(setBotModel, { subscription: "codex", model: "default" })).toBe(
-      "Ada now runs on your ChatGPT plan\u00a0·\u00a0Default, Codex's own choice of model. Your ChatGPT plan\u00a0·\u00a0Default is not signed in, so Ada can't " +
-        "answer until the person signs it in from Settings › Subscriptions.",
+      "Ada now runs on Codex, with the model Codex picks. Codex is not signed in, so Ada can't " +
+        "answer until the person signs it in from Settings.",
     );
   });
 
@@ -536,10 +536,10 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     // Claude Code and Codex can be held to it: a bot that asks moves between them.
     expect(
       await s.run(setBotModel, { bot: "bo", subscription: "codex", model: "gpt-b" }),
-    ).toContain("Bo now runs on your ChatGPT plan\u00a0·\u00a0Default, gpt-b (GPT B)");
+    ).toContain("Bo now runs on Codex, gpt-b (GPT B)");
     expect(
       await s.run(setBotModel, { bot: "bo", subscription: "claude", model: "opus" }),
-    ).toContain("Bo now runs on your Claude plan, opus (Opus)");
+    ).toContain("Bo now runs on Claude Code, opus (Opus)");
     expect(s.bot("bo").permissions).toBe("ask");
     // A bot that doesn't ask goes anywhere. One the person put there already changes its model.
     expect(await s.run(setBotModel, { subscription: "kiro", model: "k-1" })).toContain(
@@ -556,8 +556,8 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     await s.run(listSubscriptions, {});
     s.unlisted.add("codex");
     for (const [subscription, name] of [
-      ["codex", "Your ChatGPT plan\u00a0·\u00a0Default"],
-      [s.work, "Your ChatGPT plan\u00a0·\u00a0Work"],
+      ["codex", "Codex"],
+      [s.work, "Codex\u00a0·\u00a0Work"],
     ] as const) {
       expect(await s.run(refreshModels, { subscription })).toBe(
         `${name} is signed in, but it didn't list its models just now. Nothing changed.`,
@@ -569,7 +569,7 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     s.unlisted.clear();
     s.models.codex = [];
     expect(await s.run(refreshModels, { subscription: "codex" })).toContain(
-      "Your ChatGPT plan\u00a0·\u00a0Default is signed in. Models: default (Codex picks) only; it listed no others.",
+      "Codex is signed in. Models: default (Codex picks) only; it listed no others.",
     );
     expect(s.lines()).toMatchObject([{ kind: "subscription-checked", agent: "codex", models: 0 }]);
   });
@@ -579,7 +579,7 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     await s.run(listSubscriptions, {});
     s.models.claude = [model("opus", "Opus", { isDefault: true }), model("haiku", "Haiku")];
     expect(await s.run(refreshModels, { subscription: "claude" })).toBe(
-      "Your Claude plan is signed in. Models: default (Claude Code picks), opus (Opus), haiku (Haiku). " +
+      "Claude Code is signed in. Models: default (Claude Code picks), opus (Opus), haiku (Haiku). " +
         "New: haiku (Haiku). Gone: sonnet (Sonnet).",
     );
     expect(s.committed).toEqual([
@@ -599,7 +599,7 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     ]);
     s.signed.codex = false;
     expect(await s.run(refreshModels, { subscription: "codex" })).toBe(
-      "Your ChatGPT plan\u00a0·\u00a0Default is not signed in, so it lists no models. Nothing changed.",
+      "Codex is not signed in, so it lists no models. Nothing changed.",
     );
     expect(await s.run(refreshModels, { subscription: "elsewhere" })).toEqual({
       refused: SUBSCRIPTION_REFUSALS.noSubscription,
@@ -628,7 +628,7 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     await s.run(listSubscriptions, {});
     s.named.models = [];
     expect(await s.run(refreshModels, { subscription: s.work })).toBe(
-      "Your ChatGPT plan\u00a0·\u00a0Work is signed in. Models: default (Codex picks) only; it listed no others. " +
+      "Codex\u00a0·\u00a0Work is signed in. Models: default (Codex picks) only; it listed no others. " +
         "New: none. Gone: none.",
     );
     expect(s.committed.at(-1)?.payload).toMatchObject({ subscriptionId: s.work, models: 0 });
@@ -672,8 +672,8 @@ describe("a bot adds a named subscription", () => {
     const text = await s.run(addSubscription, { agent: "codex", name: "Side" });
     const id = String(/, id (\S+), /.exec(String(text))?.[1]);
     expect(text).toBe(
-      `Added your ChatGPT plan\u00a0·\u00a0Side, id ${id}, in a new, empty folder Clawtrate made for it. It isn't ` +
-        "signed in yet: the person signs it in from Settings › Subscriptions. No bot runs on it.",
+      `Added Codex\u00a0·\u00a0Side, id ${id}, in a new, empty folder Clawtrate made for it. It isn't ` +
+        "signed in yet: the person signs it in from Settings. No bot runs on it.",
     );
     // The one write, as Settings' Add sends it, but with the bot and its task.
     expect(s.committed).toEqual([
@@ -703,12 +703,67 @@ describe("a bot adds a named subscription", () => {
     const said = s.record.snapshot(s.taskId).messages.at(-1);
     expect(said).toMatchObject({
       role: "system",
-      text: "Ada added your ChatGPT plan\u00a0·\u00a0Side.",
+      text: "Ada added Codex\u00a0·\u00a0Side.",
     });
     // No bot moved, and new bots start where they did.
     expect(s.bot("ada")).toMatchObject({ agent: "claude", subscription: "claude" });
     expect(s.bot("bo")).toMatchObject({ agent: "claude", subscription: "claude" });
     expect(s.record.view((state) => state.newBotSubscription("codex"))).toBe(startsBefore);
+  });
+
+  it("#3873: add_subscription in a turn of the owner's own words leads to its sign-in in the same turn", async () => {
+    const s = await settings();
+    s.canSign.add("codex");
+    s.asked();
+    // The owner's own words began the turn: sign_in_agent takes them.
+    const owners = { ...s.context(), ownerOnly: () => true };
+    const text = String(await s.run(addSubscription, { agent: "codex", name: "Side" }, owners));
+    const id = String(/, id (\S+), /.exec(text)?.[1]);
+    expect(text).toBe(
+      `Added Codex\u00a0·\u00a0Side, id ${id}, in a new, empty folder Clawtrate made for it. It isn't ` +
+        `signed in yet: open its sign-in page now with sign_in_agent, agent codex and subscription ${id}. ` +
+        "No bot runs on it.",
+    );
+    expect(signInAgent.refusal!({ agent: "codex", subscription: id } as never, owners)).toBe(
+      undefined,
+    );
+  });
+
+  it("#3873: add_subscription leaves the sign-in to the person when this turn can't open it", async () => {
+    const s = await settings();
+    s.canSign.add("codex");
+    s.asked();
+    // Words sign_in_agent doesn't take, as a paired device's or a routine's.
+    const theirs = { ...s.context(), ownerOnly: () => false };
+    const text = String(await s.run(addSubscription, { agent: "codex", name: "Side" }, theirs));
+    expect(text).toContain("It isn't signed in yet: the person signs it in from Settings.");
+    expect(text).not.toContain("sign_in_agent");
+  });
+
+  it("#3873: set_bot_model onto one not signed in says to open its sign-in only where this turn can", async () => {
+    const s = await settings({ claude: true, codex: false });
+    s.canSign.add("codex");
+    s.asked();
+    await s.run(listSubscriptions, {});
+    /** Ada moved onto Codex, from Claude Code each time: a bot on it already is told so instead. */
+    const move = async (ownerOnly: boolean) => {
+      if (s.bot("ada").subscription === "codex")
+        await s.run(setBotModel, { subscription: "claude", model: "default" });
+      return s.run(
+        setBotModel,
+        { subscription: "codex", model: "default" },
+        { ...s.context(), ownerOnly: () => ownerOnly },
+      );
+    };
+    expect(await move(true)).toMatch(
+      /so Ada can't answer until it is signed in: open its sign-in page with sign_in_agent\.$/,
+    );
+    expect(await move(false)).toMatch(
+      /so Ada can't answer until the person signs it in from Settings\.$/,
+    );
+    // Nor where the engine can't start its sign-in here.
+    s.canSign.delete("codex");
+    expect(await move(true)).toMatch(/until the person signs it in from Settings\.$/);
   });
 
   it("#4119: add_subscription adds at most one a turn, only in a turn the person's own message started", async () => {
@@ -720,7 +775,7 @@ describe("a bot adds a named subscription", () => {
     });
     const turn = s.asked();
     expect(await s.run(addSubscription, { agent: "codex", name: "Side" })).toContain(
-      "Added your ChatGPT plan\u00a0·\u00a0Side",
+      "Added Codex\u00a0·\u00a0Side",
     );
     // Again in the same turn, by another name: refused.
     expect(await s.run(addSubscription, { agent: "codex", name: "Other" })).toEqual({
@@ -736,7 +791,7 @@ describe("a bot adds a named subscription", () => {
       });
     }
     expect(await s.run(addSubscription, { agent: "codex", name: "Other" })).toContain(
-      "Added your ChatGPT plan\u00a0·\u00a0Other",
+      "Added Codex\u00a0·\u00a0Other",
     );
     const names = s.record.view((state) =>
       state
@@ -749,6 +804,43 @@ describe("a bot adds a named subscription", () => {
       "Side",
       "Other",
     ]);
+  });
+
+  it("#4187: add_subscription adds nothing in a turn of the owner's that is given words from Slack too, and does in the next", async () => {
+    const s = await settings();
+    s.canSign.add("codex");
+    const first = s.asked();
+    // Ada asks Bo, and a message from Slack comes into that chat of Bo's.
+    const startedBy = { botId: "ada", taskId: s.taskId, turnId: first, tool: "message_bot" };
+    const asked = s.commit("task.start", { botId: "bo", text: "Help", startedBy });
+    const brief = asked.events.find((event) => event.kind === "message.sent")!;
+    const theirTask = String(brief.taskId);
+    const turnId = String(brief.payload.startsTurn);
+    s.commit("turn.begin", { turnId });
+    const slack = { botId: "bo", taskId: theirTask, text: "Add one", via: "slack", waits: false };
+    expect(s.commit("chat.message", { ...slack, person: "sam" }).receipt.error).toBeNull();
+    // Bo's answer comes back too late for the turn that asked, and is given with the next.
+    s.commit("handoff.late", { taskId: theirTask });
+    s.ended(first);
+    s.commit("turn.message", { turnId, messageId: "r1", text: "Here.", whole: true });
+    const back = s
+      .commit("turn.end", { turnId, status: "finished" })
+      .events.find((event) => event.kind === "message.sent" && event.taskId === s.taskId)!;
+    const reply = String(back.payload.messageId);
+    expect(s.record.view((state) => state.speakerOf(reply).person)).toBe(SEVERAL);
+    const next = s.asked();
+    s.commit("turn.hand", { turnId: next, told: [], replies: [reply] });
+    const before = s.record.view((state) => state.subscriptions());
+    expect(await s.run(addSubscription, { agent: "codex", name: "Side" })).toEqual({
+      refused: ADD_REFUSALS.notTheOwner,
+    });
+    expect(s.record.view((state) => state.subscriptions())).toEqual(before);
+    expect(added(s)).toEqual([]);
+    s.ended(next);
+    s.asked();
+    expect(await s.run(addSubscription, { agent: "codex", name: "Side" })).toContain(
+      "Added Codex\u00a0·\u00a0Side",
+    );
   });
 
   it("#4119: add_subscription adds nothing once its turn is over, though the person's next message began another", async () => {
@@ -773,7 +865,7 @@ describe("a bot adds a named subscription", () => {
     expect(added(s)).toEqual([]);
     // The late call spent nothing of the turn running now: its own add still goes.
     expect(await s.run(addSubscription, { agent: "codex", name: "Side" })).toContain(
-      "Added your ChatGPT plan\u00a0·\u00a0Side",
+      "Added Codex\u00a0·\u00a0Side",
     );
   });
 
@@ -910,11 +1002,11 @@ describe("a bot adds a named subscription", () => {
     const undo = () => s.commit("subscription.add.undo", { addId: line.addId }).receipt;
     const inUse = {
       status: "refused",
-      error: ADD_UNDO_REFUSALS.inUse("Your ChatGPT plan\u00a0·\u00a0Side"),
+      error: ADD_UNDO_REFUSALS.inUse("Codex\u00a0·\u00a0Side"),
     };
-    expect(ADD_UNDO_REFUSALS.inUse("Your ChatGPT plan\u00a0·\u00a0Side")).toBe(
-      "Your ChatGPT plan\u00a0·\u00a0Side is signed in or a bot has run on it since, so this can't be undone. Remove it in " +
-        "Settings › Subscriptions instead.",
+    expect(ADD_UNDO_REFUSALS.inUse("Codex\u00a0·\u00a0Side")).toBe(
+      "Codex\u00a0·\u00a0Side is signed in or a bot has run on it since, so this can't be undone. Remove it in " +
+        "Settings instead.",
     );
     // A bot on it.
     const moved = s.commit("bot.update", { botId: "bo", agent: "codex", subscription: id });
@@ -951,7 +1043,7 @@ describe("a bot adds a named subscription", () => {
       const undo = { id: "undo", kind: "subscription.add.undo", payload: { addId: line.addId } };
       expect(record.commit({ ...undo, at: 9000 }).receipt, after).toMatchObject({
         status: "refused",
-        error: ADD_UNDO_REFUSALS.inUse("Your ChatGPT plan\u00a0·\u00a0Side"),
+        error: ADD_UNDO_REFUSALS.inUse("Codex\u00a0·\u00a0Side"),
       });
       // Its folder, and any sign-in in it, is still one the record names.
       const { home } = record.view((state) => state.subscription(id))!;

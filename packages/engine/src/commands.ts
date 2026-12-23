@@ -1,16 +1,21 @@
 import { BOT_COMMANDS_DECIDERS } from "./bots/agent-commands.ts";
 import { LEARNED_DECIDERS } from "./bots/learned.ts";
 import { MAKE_DECIDERS } from "./bots/make.ts";
+import { MAC_LEVEL_DECIDERS } from "./bots/mac-level.ts";
 import { OWN_SETTING_DECIDERS } from "./bots/own-settings.ts";
 import { RUN_SETTING_DECIDERS } from "./bots/run-settings.ts";
 import { BOT_DECIDERS, missingFolderLine } from "./bots/record.ts";
+import { BOT_TEAM_CHAT_DECIDERS } from "./bots/team-chat.ts";
+import { BOT_TEAM_DECIDERS } from "./bots/teams.ts";
 import { BRIEF_DECIDERS } from "./briefs/commands.ts";
 import { PROPOSE_DECIDERS } from "./briefs/propose.ts";
 import { CALL_DECIDERS, finishedCut } from "./calls/record.ts";
+import { CHAT_DECIDERS } from "./chat/commands.ts";
 import { BOT_CHANGE_DECIDERS, LINE_UNDO_DECIDERS } from "./checkins/bot-changes.ts";
 import { CHECKIN_DECIDERS } from "./checkins/commands.ts";
 import { CONNECTION_DECIDERS } from "./connections/record.ts";
 import { SETTINGS_DECIDERS } from "./settings.ts";
+import { T3_DECIDERS } from "./t3code/record.ts";
 import { subscriptionDeciders } from "./subscriptions/record.ts";
 import { TASK_DECIDERS } from "./tasks/commands.ts";
 import { MAIN_TASK_DECIDERS } from "./tasks/main.ts";
@@ -19,14 +24,17 @@ import { IMPORT_SETTLE_DECIDERS } from "./import/started.ts";
 import { MOVE_DECIDERS } from "./move.ts";
 import { PUT_DECIDERS } from "./tools/put.ts";
 import { TOOL_DECIDERS } from "./tools/record.ts";
+import { HAND_TO_DECIDERS } from "./turns/hand-to.ts";
 import { RETRY_DECIDERS } from "./turns/retry.ts";
 import { RUN_LIMIT_DECIDERS } from "./turns/run-limit.ts";
+import { personPastWeek, weekLines } from "./turns/week-limit.ts";
 import {
   FIRST_MESSAGE_FILES,
   firstMessage,
   TURN_DECIDERS,
   whyCommandRefused,
   whyNotRunnable,
+  withHandedEnds,
 } from "./turns/commands.ts";
 import type { Command, Decider, NewEvent, StateView } from "./types.ts";
 
@@ -75,14 +83,21 @@ function withEndedCuts(state: StateView, events: readonly NewEvent[]): NewEvent[
   return out;
 }
 
-/** `decide`, with what its turns' ends make of replies spoken on a call (`withEndedCuts`). */
+/**
+ * `decide`, with what its turns' ends make of replies spoken on a call (`withEndedCuts`), the end
+ * of a handed message's run it leaves with no retry to come (`withHandedEnds`), and the lines a
+ * bot's weekly limit has its main chat say as runs end (`weekLines`).
+ */
 const cuttingEnds =
   (decide: Decider): Decider =>
   (state, command, newId) => {
     const decision = decide(state, command, newId);
-    if ("refused" in decision || !decision.events.some((event) => event.kind === "turn.ended"))
-      return decision;
-    return { ...decision, events: withEndedCuts(state, decision.events) };
+    if ("refused" in decision) return decision;
+    const events = withHandedEnds(state, decision.events, command.at);
+    if (!events.some((event) => event.kind === "turn.ended"))
+      return events === decision.events ? decision : { ...decision, events: [...events] };
+    const cut = withEndedCuts(state, events);
+    return { ...decision, events: [...cut, ...weekLines(state, cut, command.at, newId)] };
   };
 
 /** Built-in deciders, one a command kind. */
@@ -113,12 +128,16 @@ const BUILT_IN: Record<string, Decider> = {
     if (unsendable !== undefined) return { refused: unsendable };
     const sent = firstMessage(state, botId, taskId, title, payload, newId);
     if ("refused" in sent) return sent;
+    // New work: refused at the bot's weekly limit, last, so another refusal says its own.
+    const pastWeek = personPastWeek(state, bot, command);
+    if (pastWeek !== undefined) return pastWeek;
     return { events: [created, ...sent.events], effects: sent.effects };
   },
 
   ...TURN_DECIDERS,
   ...RETRY_DECIDERS,
   ...RUN_LIMIT_DECIDERS,
+  ...HAND_TO_DECIDERS,
 
   /** A message reaches only a ready bot's task. */
   "message.send"(state, command, newId) {
@@ -137,8 +156,11 @@ const BUILT_IN: Record<string, Decider> = {
   ...MAKE_DECIDERS,
   ...LEARNED_DECIDERS,
   ...OWN_SETTING_DECIDERS,
+  ...MAC_LEVEL_DECIDERS,
   ...RUN_SETTING_DECIDERS,
   ...BOT_COMMANDS_DECIDERS,
+  ...BOT_TEAM_DECIDERS,
+  ...BOT_TEAM_CHAT_DECIDERS,
   ...IMPORT_DECIDERS,
   ...IMPORT_WORK_DECIDERS,
   ...IMPORT_SETTLE_DECIDERS,
@@ -147,6 +169,7 @@ const BUILT_IN: Record<string, Decider> = {
   ...BRIEF_DECIDERS,
   ...PROPOSE_DECIDERS,
   ...PUT_DECIDERS,
+  ...CHAT_DECIDERS,
   ...CHECKIN_DECIDERS,
   ...BOT_CHANGE_DECIDERS,
   ...LINE_UNDO_DECIDERS,
@@ -154,6 +177,7 @@ const BUILT_IN: Record<string, Decider> = {
   ...subscriptionDeciders(),
   ...CONNECTION_DECIDERS,
   ...SETTINGS_DECIDERS,
+  ...T3_DECIDERS,
 };
 
 /** The built-in deciders, each with what its turns' ends make of replies spoken on a call. */

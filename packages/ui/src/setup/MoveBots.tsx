@@ -9,7 +9,7 @@ import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { WarningIcon } from "../cards/parts.tsx";
 import { ChevronIcon, CloseIcon } from "../icons.tsx";
-import { MOVE_WORDS as W } from "./move-words.ts";
+import { joinedTo, MOVE_WORDS as W } from "./move-words.ts";
 import "./first-run.css";
 import "../import/bring.css";
 import "./move.css";
@@ -65,24 +65,28 @@ function Sheet({
   );
 }
 
-/** On this computer, while its engine keeps the link to an engine it joined. */
-export function MoveBotsRow() {
+/**
+ * On this computer, `here` as Settings › Computers names it, while its engine keeps the link to an
+ * engine it joined.
+ */
+export function MoveBotsRow({ here }: { here: string }) {
   const { connection, engineWork } = useClawtrateState();
   const [open, setOpen] = useState(false);
   const move = engineWork?.move;
   if (!connection.canManage || !(engineWork?.joined || move?.state === "moving")) return null;
+  const to = joinedTo(here, engineWork?.computer);
   const line =
     move?.state === "moving"
       ? move.waitsForAllow
-        ? W.rowWaiting
+        ? W.rowWaiting(to)
         : W.rowMoving(move.moved, move.bots.length)
       : move?.state === "stopped"
         ? W.rowStopped
-        : W.rowLine;
+        : W.rowLine(to, here);
   return (
     <>
       <OpenRow title={W.title} line={line} onOpen={() => setOpen(true)} />
-      {open && <MoveSheet onClose={() => setOpen(false)} />}
+      {open && <MoveSheet here={here} onClose={() => setOpen(false)} />}
     </>
   );
 }
@@ -91,7 +95,7 @@ export function MoveBotsRow() {
  * Each bot of a move as it goes: those whose move ended, the one going or that stopped it, the
  * rest.
  */
-function MoveList({ move }: { move: EngineMove }) {
+function MoveList({ move, to }: { move: EngineMove; to: string }) {
   return (
     <ul className="fr-card">
       {move.bots.map((bot, at) => {
@@ -106,7 +110,7 @@ function MoveList({ move }: { move: EngineMove }) {
           >
             <div className="fr-grow">
               <p className="fr-name">{bot.name}</p>
-              {bot.removedThere && <p className="fr-line">{W.removedThere(bot.name)}</p>}
+              {bot.removedThere && <p className="fr-line">{W.removedThere(bot.name, to)}</p>}
               {bot.otherJoin && <p className="fr-line">{bot.otherJoin}</p>}
             </div>
             <span className="fr-state">
@@ -135,10 +139,11 @@ function MoveList({ move }: { move: EngineMove }) {
   );
 }
 
-export function MoveSheet({ onClose }: { onClose: () => void }) {
+export function MoveSheet({ here, onClose }: { here: string; onClose: () => void }) {
   const bridge = useBridge();
   const { bots, engineWork } = useClawtrateState();
   const move = engineWork?.move;
+  const to = joinedTo(here, engineWork?.computer);
   // The move the sheet shows: one running or stopped as it opens, or the one it started.
   const [following, setFollowing] = useState(move && move.state !== "moved" ? move.id : null);
   const [chosen, setChosen] = useState(() => new Set(bots.map((bot) => bot.id)));
@@ -171,12 +176,12 @@ export function MoveSheet({ onClose }: { onClose: () => void }) {
       <Sheet title={W.title} testId="move-bots" onClose={onClose}>
         {n > 0 && (
           <p className="bring-lede" role="status">
-            <strong>{W.landed(n)}</strong>
+            <strong>{W.landed(n, to)}</strong>
             <br />
-            {W.stillWork(n)}
+            {W.stillWork(n, here, to)}
           </p>
         )}
-        <MoveList move={shown} />
+        <MoveList move={shown} to={to} />
         <div className="bring-foot">
           <span className="fr-sp" />
           <button type="button" className="button" data-variant="primary" onClick={onClose}>
@@ -192,10 +197,10 @@ export function MoveSheet({ onClose }: { onClose: () => void }) {
       <Sheet title={W.title} testId="move-bots" onClose={onClose}>
         {shown.waitsForAllow && (
           <p className="bring-lede" role="status">
-            {W.waitingAllow}
+            {W.waitingAllow(to)}
           </p>
         )}
-        <MoveList move={shown} />
+        <MoveList move={shown} to={to} />
         {shown.state === "stopped" && (
           <p className="form-error move-reason" role="alert">
             {shown.reason}
@@ -223,9 +228,9 @@ export function MoveSheet({ onClose }: { onClose: () => void }) {
   const picked = bots.filter((bot) => chosen.has(bot.id));
   return (
     <Sheet title={W.title} testId="move-bots" onClose={onClose}>
-      <p className="bring-lede">{W.lede}</p>
+      <p className="bring-lede">{W.lede(to)}</p>
       {bots.length === 0 ? (
-        <p className="other-fine bring-fine">{W.noBots}</p>
+        <p className="other-fine bring-fine">{W.noBots(here)}</p>
       ) : (
         <ul className="fr-card">
           {bots.map((bot) => (
@@ -253,7 +258,7 @@ export function MoveSheet({ onClose }: { onClose: () => void }) {
         </ul>
       )}
       <p className="other-fine bring-fine">
-        {W.keepWorking} {W.allowThere}
+        {W.keepWorking(here, to)} {W.allowThere(to)}
       </p>
       {errorLine}
       <div className="bring-foot">

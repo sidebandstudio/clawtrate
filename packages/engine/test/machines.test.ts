@@ -1087,7 +1087,10 @@ describe("what the machine keeps for itself", () => {
         signal: new AbortController().signal,
       });
     await run(["limit", "ask"]);
-    expect(said.at(-1)).toBe("The most a bot may do here: ask.");
+    expect(said.slice(-2)).toEqual([
+      "The most a bot may do here: ask.",
+      "A command you allow can still change anything on this computer.",
+    ]);
     expect(await open("full-access")).toEqual(["ask", true]);
     expect(await open("auto-edit")).toEqual(["ask", true]);
     expect(await open("read-only")).toEqual(["read-only", false]);
@@ -1102,6 +1105,7 @@ describe("what the machine keeps for itself", () => {
     ]);
     // An agent that doesn't offer the mode opens at the most it offers below it, or not at all.
     await run(["limit", "auto-edit"]);
+    expect(said.at(-1)).toBe("A command you allow can still change anything on this computer.");
     expect(await open("full-access", "claude")).toEqual(["ask", true]);
     expect(await open(undefined, "claude")).toEqual(["ask", true]);
     expect(await open("read-only", "claude")).toEqual(["read-only", false]);
@@ -1645,6 +1649,24 @@ describe("after a machine is removed", () => {
     ]);
     at.signedIn.claude = true;
     expect(await at.move("claude")).toMatchObject({ ok: true });
+  });
+
+  it("#1649: Get help on a bot on a machine says its program's sign-in there, and Check again has the machine look again", async () => {
+    const at = await movable();
+    expect(await at.move("claude")).toMatchObject({ ok: true });
+    const computer = async (payload: Frame = {}) => {
+      const { value } = await ask(at.me, "read", "help.check", { botId: at.botId, ...payload });
+      return (value as { bot: Frame }).bot.computer;
+    };
+    expect(await computer()).toEqual({ name: NAME, connected: true, program: "ready" });
+    // Signed out there since: opening says what the machine last said, Check again what it finds.
+    at.signedIn.claude = false;
+    expect(await computer()).toEqual({ name: NAME, connected: true, program: "ready" });
+    expect(await computer({ fresh: true })).toEqual({
+      name: NAME,
+      connected: true,
+      program: "not-signed-in",
+    });
   });
 
   it("F-046: a message sent to a bot on a machine names the machine its turn is bound to", async () => {

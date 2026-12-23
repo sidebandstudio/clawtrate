@@ -12,13 +12,10 @@ import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 
-import {
-  fitFileName,
-  MAX_RAW_FILE_NAME_CHARS,
-  numberedFileName,
-  type SaveResult,
-} from "@clawtrate/core";
+import { numberedFileName, type SaveResult } from "@clawtrate/core";
+import { safeFileName } from "@clawtrate/engine/safe-file-name";
 
+export { safeFileName };
 export type { SaveResult };
 
 /** The file operations a save uses, so a test can make any of them fail. */
@@ -61,30 +58,6 @@ const NOT_SAME_BYTES = "The saved file does not hold the same bytes.";
 export const MAX_REMEMBERED_BYTES = 64 * 1024 * 1024;
 
 const digest = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
-
-/**
- * Format, ignorable and separator characters, the blank braille pattern and lone surrogates: they
- * don't show, or turn the text's order.
- */
-const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Cs}\p{Zl}\p{Zp}\u2800]/gu;
-
-/**
- * A name safe to save under: its last part alone, never a folder; no character that doesn't show
- * or that turns the text's order; control characters and those a file system refuses as "_"; no
- * dot or space at its start, and one space for several, so its ending stays in view; at most
- * `MAX_FILE_NAME_BYTES` UTF-8 bytes, cut between characters with its extension kept
- * (`fitFileName`). "file" when nothing is left.
- */
-export function safeFileName(raw: unknown): string {
-  const name = typeof raw === "string" ? raw.slice(0, MAX_RAW_FILE_NAME_CHARS) : "";
-  const cleaned = basename(name.replace(UNSEEN, "").replaceAll("\\", "/"))
-    .replace(/[<>:"|?*]/g, "_")
-    .replace(/\p{Cc}/gu, "_")
-    .replace(/^[\s.]+/u, "")
-    .replace(/\s+/gu, " ")
-    .trim();
-  return cleaned ? fitFileName(cleaned) : "file";
-}
 
 /** Marks a file the save has written, before it takes its name. A save it rejects ends there. */
 export type Mark = (path: string) => Promise<unknown>;

@@ -83,7 +83,7 @@ async function computer(page: Page) {
 /** Add a machine › Set up over SSH, then Have a setup code?: the sheet that pastes one. */
 async function pasteSheet(page: Page) {
   const settings = await computer(page);
-  await settings.getByRole("button", { name: /^Add a computer/ }).click();
+  await settings.getByRole("button", { name: /^Add computer/ }).click();
   await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
   await page
     .getByTestId("add-machine")
@@ -115,7 +115,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       await open(page);
       const settings = await computer(page);
-      await settings.getByRole("button", { name: /^Add a computer/ }).click();
+      await settings.getByRole("button", { name: /^Add computer/ }).click();
       await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
       const add = page.getByTestId("add-machine");
       await add.getByRole("textbox").fill("homelab");
@@ -182,7 +182,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       // goes back to Add a machine, where it came from.
       await expect(page.getByTestId("add-machine")).toHaveCount(0);
       await expect(settings.locator('[data-machine="code"]')).toContainText("studioYour bots");
-      await expect(settings.getByRole("button", { name: /^Add a computer/ })).toBeFocused();
+      await expect(settings.getByRole("button", { name: /^Add computer/ })).toBeFocused();
     });
 
     test("#4401: added, with its bots still on their way: the sheet says so and never that it failed, offers Retry once it is offline, and closes once they are here", async ({

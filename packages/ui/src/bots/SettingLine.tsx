@@ -3,15 +3,23 @@
 // subscription or model, with Undo that names what it puts back; a named subscription it added,
 // with Undo while it is unused; a subscription it signed in or whose models it read again, which
 // has nothing to undo; a change to its own job, instructions or Ask before changes, with Undo; and
-// a change to how hard it thinks or its fast mode turned off, with Undo. The words are the shared ones (`engine-lines.ts`), the phone's too.
-import { gatewayStamp, refusedUndoUnfinished, type EngineLine } from "@clawtrate/core";
-import { subscriptionNameOf } from "@clawtrate/engine/subscription-name";
+// a change to how hard it thinks, its fast mode turned off or one of its limits lowered, with
+// Undo. The words are the shared ones (`engine-lines.ts`), the phone's too.
+import {
+  gatewayStamp,
+  refusedUndoUnfinished,
+  type EngineLine,
+  type LimitLowered,
+} from "@clawtrate/core";
 import { useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { askingTurnedOffWords } from "../cards/stop-asking-words.ts";
+import { availableMac } from "../format.ts";
 import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import {
   addedLineWords,
+  limitLineWords,
+  macViewOnlyLineWords,
   runSettingLineWords,
   runsOnLineWords,
   runsOnUndoWords,
@@ -29,7 +37,7 @@ import {
   type LineUndo,
 } from "./line-words.ts";
 import { requestProvidersPage } from "./providers-page.ts";
-import { botsOn } from "./runs-on-words.ts";
+import { botsOn, programNames } from "./runs-on-words.ts";
 
 /**
  * A bot's move to another model. Undo is offered while the line isn't undone and this connection
@@ -47,6 +55,7 @@ export function RunsOnLine({
   const state = useClawtrateState();
   const bridge = useBridge();
   const [pressed, setPressed] = useState<(LineUndo & { changeId: string }) | null>(null);
+  const named = programNames(state.accounts.accounts);
   const shows = skillLineShows(
     line,
     pressed?.changeId === line.changeId ? pressed : null,
@@ -79,13 +88,13 @@ export function RunsOnLine({
       data-testid="engine-line"
     >
       <p className="name-line-words" role="status">
-        {runsOnLineWords(line, bot, shows.undoing)}
+        {runsOnLineWords(line, bot, shows.undoing, named)}
         {shows.refused !== null && <span>{` ${UNDO_REFUSED} ${shows.refused}`}</span>}
       </p>
       {shows.undo && (
         <div className="name-line-actions">
           <button type="button" className="button" data-size="sm" onClick={undo}>
-            <span>{runsOnUndoWords(line)}</span>
+            <span>{runsOnUndoWords(line, named)}</span>
           </button>
         </div>
       )}
@@ -131,7 +140,8 @@ export function AddedLine({
           setPressed({ addId, refused: error instanceof Error ? error.message : String(error) }),
       );
   };
-  const words = addedLineWords(line, bot, shows.undoing);
+  const named = programNames(accounts.accounts);
+  const words = addedLineWords(line, bot, shows.undoing, named);
   return (
     <section
       className="c-composer-note name-line engine-note"
@@ -150,7 +160,7 @@ export function AddedLine({
               type="button"
               className="button"
               data-size="sm"
-              aria-label={`${FIRST_RUN_WORDS.signIn}: ${subscriptionNameOf(line.agent, line.name, "start")}`}
+              aria-label={`${FIRST_RUN_WORDS.signIn}: ${named(line.agent, line.name, "start", line.subscriptionId)}`}
               onClick={() => requestProvidersPage(account!.id)}
             >
               {FIRST_RUN_WORDS.signIn}
@@ -181,6 +191,7 @@ export function SubscriptionLine({
   line: Extract<EngineLine, { kind: "subscription-checked" }>;
   bot: string;
 }) {
+  const named = programNames(useClawtrateState().accounts.accounts);
   return (
     <section
       className="c-composer-note name-line engine-note"
@@ -189,7 +200,7 @@ export function SubscriptionLine({
       data-testid="engine-line"
     >
       <p className="name-line-words" role="status">
-        {subscriptionLineWords(line, bot)}
+        {subscriptionLineWords(line, bot, named)}
       </p>
     </section>
   );
@@ -198,25 +209,41 @@ export function SubscriptionLine({
 /**
  * A bot's change to its own settings from its chat (#4094): its job, with the new job in grey under
  * the line, its instructions, or Ask before changes; or how hard it thinks, or its fast mode turned
- * off (#3873). Undo, while this connection may change bots, puts back what was there; once the
+ * off (#3873), its daily run limit (#4319) or weekly limit (#4659) lowered, or itself on View
+ * only of its Mac (#4657). Undo, while this connection may change bots, puts back what was there; once the
  * record says so, the line says what it did, on every device. A refusal is said after the line, and
- * Undo goes; it stays after a failure that may pass. While the bot's model doesn't offer the level
+ * Undo goes; it stays after a failure that may pass, and comes back once the limit changes, since an
+ * older line's holds again when a newer one is undone. While the bot's model doesn't offer the level
  * Undo would set, Undo isn't there.
  */
 export function SettingLine({
   line,
   bot,
 }: {
-  line: Extract<EngineLine, { kind: "bot-setting-changed" | "run-setting-changed" }>;
+  line:
+    | Extract<EngineLine, { kind: "bot-setting-changed" | "run-setting-changed" | "mac-view-only" }>
+    | LimitLowered;
   bot: string;
 }) {
   const bridge = useBridge();
   const state = useClawtrateState();
-  const [pressed, setPressed] = useState<(LineUndo & { changeId: string }) | null>(null);
+  type Pressed = LineUndo & { changeId: string; limit?: number | null | undefined };
+  const [pressed, setPressed] = useState<Pressed | null>(null);
+  const held = state.bots.find((each) => each.id === line.botId);
+  const limit =
+    line.kind === "run-limit-lowered"
+      ? held?.runsADay
+      : line.kind === "week-limit-lowered"
+        ? held?.weekLimit?.tokens
+        : undefined;
+  const stands =
+    pressed?.changeId === line.changeId && (pressed.refused === null || pressed.limit === limit);
   const shows = skillLineShows(
     line,
-    pressed?.changeId === line.changeId ? pressed : null,
+    stands ? pressed : null,
     canChangeBots(state.connection) &&
+      // Its access to the Mac: only who may change that may put it back.
+      !(line.kind === "mac-view-only" && availableMac(state.connection) === undefined) &&
       !(line.kind === "run-setting-changed" && levelGone(line, state.accounts.bindings)),
   );
   const undo = () => {
@@ -224,7 +251,12 @@ export function SettingLine({
     setPressed({ changeId, refused: null });
     bridge
       .invoke({
-        type: line.kind === "run-setting-changed" ? "undoRunSetting" : "undoBotSetting",
+        type:
+          line.kind === "bot-setting-changed"
+            ? "undoBotSetting"
+            : line.kind === "mac-view-only"
+              ? "undoMacLevel"
+              : "undoRunSetting",
         botId: line.botId,
         changeId,
         stamp: gatewayStamp(state.connection),
@@ -236,15 +268,20 @@ export function SettingLine({
             changeId,
             refused: error instanceof Error ? error.message : String(error),
             again: refusedUndoUnfinished(error),
+            limit,
           }),
       );
   };
   const words =
     line.kind === "run-setting-changed"
       ? runSettingLineWords(line, bot, shows.undoing)
-      : settingLineWords(line, bot, shows.undoing);
+      : line.kind === "bot-setting-changed"
+        ? settingLineWords(line, bot, shows.undoing)
+        : line.kind === "mac-view-only"
+          ? macViewOnlyLineWords(line, bot, shows.undoing)
+          : limitLineWords(line, bot, shows.undoing);
   const job =
-    line.kind === "run-setting-changed" || line.undone || shows.undoing
+    line.kind !== "bot-setting-changed" || line.undone || shows.undoing
       ? null
       : settingJobWords(line);
   return (

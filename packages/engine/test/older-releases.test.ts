@@ -1,4 +1,5 @@
-// The released apps checked against this engine (older-clients.connected.ts) are named once, in
+// The released apps checked against this engine (older-clients.connected.ts), and this app checked
+// against a released engine (older-engine.connected.ts), are named once, in
 // older-releases.json, and everything that prepares and runs them reads that list: CI's one step,
 // the script it calls and the test itself. Read from files alone, with no network, so `pnpm test`
 // says when they part ways, and that the connected cases stay out of it.
@@ -66,6 +67,8 @@ describe("the released apps checked against this engine", () => {
     expect(rows).toBeGreaterThan(questions);
     expect(cards).toBeGreaterThan(rows);
     expect(all).toBeGreaterThan(cards);
+    // The last ones are counted for every release, so no other group may stand among them.
+    expect(source.slice(all)).not.toMatch(/describe\.each\((?!PINNED\))/);
     const count = (text: string) => text.match(/^ {4}it\(/gm)?.length ?? 0;
     const earlier = releases.filter((each) => !each.asks && !each.rowsOnly && !each.briefsOnly);
     const designers = releases.filter((each) => each.asks);
@@ -78,7 +81,9 @@ describe("the released apps checked against this engine", () => {
       designers.length * count(source.slice(questions, rows)) +
       shown.length * count(source.slice(rows, cards)) +
       carded.length * count(source.slice(cards, all)) +
-      releases.length * count(source.slice(all));
+      releases.length * count(source.slice(all)) +
+      // This app's own client against a released engine, run once (`older-engine.connected.ts`).
+      (read("packages/engine-client/test/older-engine.connected.ts").match(/^it\(/gm)?.length ?? 0);
     expect(expected).toBeGreaterThan(0);
     expect(step).toContain(
       `ran.numTotalTests !== ${expected} || ran.numPassedTests !== ${expected}`,

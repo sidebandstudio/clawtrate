@@ -8,9 +8,10 @@ import {
   whyNotRunnable,
 } from "../turns/commands.ts";
 import { routinePastLimit, runsUsedLine } from "../turns/run-limit.ts";
-import { isOffered, NOT_OFFERED_LINE } from "../wire/frames.ts";
+import { personPastWeek, routinePastWeek } from "../turns/week-limit.ts";
+import { isOffered, NOT_OFFERED_LINE, type ChatService } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
-import { carriedRoutine, SENDER } from "../turns/speaker.ts";
+import { carriedRoutine, chatOfRoutine, SENDER, SERVICE_NAMES } from "../turns/speaker.ts";
 import type {
   Command,
   Decider,
@@ -20,6 +21,7 @@ import type {
   NewEvent,
   Payload,
   StateView,
+  Task,
 } from "../types.ts";
 import {
   BOT_MIN_EVERY_MS,
@@ -67,15 +69,21 @@ export const CHECKIN_TEXT_MAX_BYTES = 64 * 1024;
 const ready = (state: StateView, botId: string): boolean => state.bot(botId)?.status === "ready";
 
 /**
+ * The task a check-in's runs go on in, while it is open and nothing in it came from Slack or
+ * Discord: those words are only ever answered, and a check-in's run does more, with nobody there.
+ */
+function openTask(state: StateView, taskId: string | null): Task | undefined {
+  const task = taskId === null ? undefined : state.task(taskId);
+  if (task === undefined || task.archivedAt !== null) return undefined;
+  return state.chatService(task.id) === undefined ? task : undefined;
+}
+
+/**
  * Why the check-in's bot can't run it now, as `message.send` refuses a message, or undefined: the
  * task it keeps, while open, with that task's own model; else a new task, which has none.
  */
 function whyNotRun(state: StateView, checkIn: CheckIn): string | undefined {
-  const kept =
-    checkIn.target === "one-task" && checkIn.taskId !== null
-      ? state.task(checkIn.taskId)
-      : undefined;
-  const open = kept !== undefined && kept.archivedAt === null ? kept : undefined;
+  const open = checkIn.target === "one-task" ? openTask(state, checkIn.taskId) : undefined;
   return (
     whyNotRunnable(state, { botId: checkIn.botId, model: open?.model ?? null }) ??
     whyCommandRefused(state, checkIn.botId, checkIn.text)
@@ -157,7 +165,8 @@ function missedFields(checkIn: CheckIn, dueAt: number) {
  * One run of a check-in: its record, and what it sends. With `next`, the schedule moves to it
  * (null: no run is left, so it turns off); without, it stays where it was. `away`: the name of the
  * machine its bot works on, which wasn't connected when it came due. `pastLimit`: why its bot's
- * limit skips it at `at`, when nothing else does.
+ * limit skips it, when nothing else does, with the lines that says in the bot's chat; `week`, for
+ * its weekly limit.
  */
 function run(
   state: StateView,
@@ -168,7 +177,7 @@ function run(
   next?: number | null,
   tooSoon = false,
   away?: string,
-  pastLimit?: { reason: string; at: number },
+  pastLimit?: { reason: string; lines: NewEvent[]; week: boolean },
 ): Decision {
   const events: NewEvent[] = [];
   let effects: NewEffect[] = [];
@@ -179,13 +188,15 @@ function run(
     : slot === null
       ? (state.lastRunWithTask(checkIn.id)?.taskId ?? null)
       : null;
-  // A task deleted or archived since is left as it is; the run makes a new one.
-  const open = reuse === null ? undefined : state.task(reuse);
-  let taskId = open !== undefined && open.archivedAt === null ? open.id : null;
+  // A task deleted, archived or written in from Slack or Discord since is left as it is; the run
+  // makes a new one.
+  let taskId = openTask(state, reuse)?.id ?? null;
   const task = (): string => {
     if (taskId !== null) return taskId;
     const made = newId();
-    const payload = { botId: checkIn.botId, title: checkIn.name };
+    const from = chatOfRoutine(state, state.checkInSpeaker(checkIn.id));
+    const titled = { title: checkIn.name, titleSource: "routine" };
+    const payload = { botId: checkIn.botId, ...titled, ...from };
     events.push({ kind: "task.created", taskId: made, payload });
     // A run of a check-in a bot made is that bot's start, one deeper than where it was scheduled.
     if (checkIn.madeBy === "bot" && checkIn.startedByTask !== null) {
@@ -259,10 +270,10 @@ function run(
     status = "failed";
     reason = unrunnable;
   } else if (pastLimit !== undefined) {
-    // Skipped, never kept for the next day: only the bot's chat says so, once a day.
+    // Skipped, never kept for later: only the bot's chat and the routine's row say so.
     status = "skipped-run-limit";
     reason = pastLimit.reason;
-    events.push(...runsUsedLine(state, state.bot(checkIn.botId)!, pastLimit.at, newId));
+    events.push(...pastLimit.lines);
   } else {
     // A bot's own check-in is its words, never the person's.
     const from = checkIn.madeBy === "bot" ? { fromBot: checkIn.botId } : {};
@@ -284,6 +295,10 @@ function run(
   if (next !== undefined) {
     Object.assign(fields, { nextRunAt: next }, next === null ? { enabled: false } : {});
   }
+  // A one-time routine at the weekly limit stays, marked as not run, until it has.
+  if (status === "skipped-run-limit" && pastLimit?.week && checkIn.schedule.kind === "once")
+    fields.weekSkippedSlot = slot;
+  else if (status === "sent" && checkIn.notRun !== undefined) fields.weekSkippedSlot = null;
   const ran: Omit<CheckInRun, "firedAt"> = {
     id: newId(),
     checkInId: checkIn.id,
@@ -407,13 +422,15 @@ const CHAT_GONE = "That chat no longer exists.";
 const CHAT_OTHER_BOT = "That chat is another bot's.";
 const CHAT_ARCHIVED = "That chat is archived.";
 const CHAT_STARTED_BY_BOT = "A bot started that chat. Briefs go to chats you started.";
+const chatFromService = (service: ChatService): string =>
+  `That chat is from ${SERVICE_NAMES[service]}. Briefs go to chats you started in Clawtrate.`;
 const CHAT_HAS_BRIEF = "That chat already has a brief routine.";
 const CHAT_FIXED = "A routine's chat is chosen when it is made.";
 
 /**
  * The task a new brief routine's runs go to (`taskId`), or why it is refused: only a brief whose
  * runs stay in one task names one, and only the person's own open task of the same bot that no
- * other brief routine goes to. An imported routine whose runs stayed in one task keeps it, while it
+ * other brief routine goes to and nothing came to from Slack or Discord. An imported routine whose runs stayed in one task keeps it, while it
  * is an open task of the same bot. Anything else is refused.
  */
 function chatOf(
@@ -431,6 +448,8 @@ function chatOf(
   if (task === undefined) return { refused: CHAT_GONE };
   if (task.botId !== botId) return { refused: CHAT_OTHER_BOT };
   if (task.archivedAt !== null) return { refused: CHAT_ARCHIVED };
+  const service = state.chatService(task.id);
+  if (service !== undefined) return { refused: chatFromService(service) };
   if (!brief) return task.id;
   if (task.startedBy !== null) return { refused: CHAT_STARTED_BY_BOT };
   if (state.briefOfTask(task.id) !== undefined) return { refused: CHAT_HAS_BRIEF };
@@ -613,9 +632,15 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
       );
     const same = (key: string) =>
       plain((given as Payload)[key]) === plain((checkIn as unknown as Payload)[key]);
-    const reworded = ["text", "purpose", "reads"].some((key) => key in given && !same(key));
+    const reworded = ["name", "text", "purpose", "reads"].filter(
+      (key) => key in given && !same(key),
+    );
     const event = changed(checkIn, fields);
-    if (reworded) event.payload.speaker = SENDER;
+    if (reworded.length > 0) {
+      const rest = !(reworded.includes("name") && reworded.includes("text"));
+      const named = reworded.join() === "name";
+      event.payload.speaker = { ...SENDER, ...(rest && { rest }), ...(named && { named }) };
+    }
     return { events: [event, ...(receipt ? [receipt.event] : [])], effects: [] };
   },
 
@@ -734,6 +759,9 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     if (!ready(state, checkIn.botId)) return { refused: notReady(state, checkIn.botId) };
     const unrunnable = whyNotRun(state, checkIn);
     if (unrunnable !== undefined) return { refused: unrunnable };
+    // A person's Run now is new work: refused at the bot's weekly limit, as their message is.
+    const pastWeek = personPastWeek(state, state.bot(checkIn.botId)!, command);
+    if (pastWeek !== undefined) return pastWeek;
     return run(state, checkIn, command.at, command.at, newId);
   },
 
@@ -757,9 +785,19 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const tooSoon = last !== undefined && isTooSoonAfter(command.at, last.firedAt);
     const next = afterFiring(checkIn, command.at);
     const away = text(command.payload, "away");
-    // What a person runs by hand (`checkin.run`) is never held to the limit.
-    const reason = routinePastLimit(state, checkIn, command.at);
-    const pastLimit = reason === undefined ? undefined : { reason, at: command.at };
+    // What a person runs by hand (`checkin.run`) is never held to the daily limit. With both
+    // reached, the week's is said: it holds longer, and a one-time routine's line is there.
+    const week = routinePastWeek(state, checkIn, command.at, newId);
+    const daily = week ? undefined : routinePastLimit(state, checkIn, command.at);
+    const pastLimit = week
+      ? { ...week, week: true }
+      : daily === undefined
+        ? undefined
+        : {
+            reason: daily,
+            lines: runsUsedLine(state, state.bot(checkIn.botId)!, command.at, newId),
+            week: false,
+          };
     return run(state, checkIn, slot, due, newId, next, tooSoon, away, pastLimit);
   },
 

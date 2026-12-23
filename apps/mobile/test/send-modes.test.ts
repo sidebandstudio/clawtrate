@@ -38,7 +38,12 @@ import type { Picked } from "../src/host/pickers.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { COMPOSER_WORDS, waitWords } from "../src/presentation/composer.ts";
 import { CHAT_MIN } from "../src/presentation/panes.ts";
-import { MODE_WORD_MAX, SEND_MENU_WORDS, sendMenu } from "../src/presentation/send-menu.ts";
+import {
+  MODE_WORD_MAX,
+  SEND_MENU_WORDS,
+  sendMenu,
+  sendMenuNote,
+} from "../src/presentation/send-menu.ts";
 import { createQuestionDrafts } from "../src/question-drafts.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
@@ -519,6 +524,21 @@ describe('F-061 F-096 F-282: the send menu\'s items (conversation.md, section 15
       "Start as new task",
     ]);
   });
+
+  it("#4635: say why one of Tell it now and Send when it's done is left out", () => {
+    const M = SEND_MENU_WORDS;
+    const run = { menu: "run", stopping: false } as const;
+    expect(sendMenuNote(run, null, false, "Otto")).toBeNull();
+    expect(sendMenuNote(run, "queue", false, "Otto")).toBe(M.noSteer("Otto"));
+    expect(sendMenuNote({ ...run, stopping: true }, "queue", false, "Otto")).toBe(
+      M.stopping("Otto"),
+    );
+    expect(sendMenuNote(run, "steer", false, "Otto")).toBe(M.noQueue);
+    expect(sendMenuNote({ menu: "hold", stopping: false }, "queue", false, "Otto")).toBeNull();
+    expect(sendMenuNote({ menu: "idle", stopping: false }, null, false, "Otto")).toBeNull();
+    for (const view of [run, { menu: "idle", stopping: false } as const])
+      expect(sendMenuNote(view, "queue", true, "Otto")).toBe(M.behind);
+  });
 });
 
 describe("F-061 F-096: the mode word and the send menu", () => {
@@ -534,7 +554,7 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     expect(box.borderWidth).toBeUndefined();
   });
 
-  it("during a run whose turn takes a message, with something to send, reads Now before Stop and Send, and opens the sheet with Tell it now marked and no After; VoiceOver has the items on it and on Send; Send steers the turn", async () => {
+  it("during a run whose turn takes a message, with something to send, reads Now before Stop and Send, and opens the sheet with Tell it now marked and Send when it's done; VoiceOver has the items on it and on Send; Send steers the turn", async () => {
     const task = await opened(undefined, true);
     const drawn = await draw(task);
     await type(drawn, "Hello");
@@ -559,15 +579,21 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     await press(word);
     expect(sheet()).toMatchObject({
       title: "How to send",
-      options: ["✓ Tell it now", "Start as new task", "Cancel"],
-      cancelButtonIndex: 2,
+      options: ["✓ Tell it now", "Send when it's done", "Start as new task", "Cancel"],
+      cancelButtonIndex: 3,
     });
-    const items = ["Tell it now", "Start as new task"];
+    expect(sheet().message).toBeUndefined();
+    const items = ["Tell it now", "Send when it's done", "Start as new task"];
     expect(actionsOf(one(drawn, "mode-word"))).toEqual(items);
     expect(actionsOf(one(drawn, "send"))).toEqual(items);
     // Touch and hold on Send opens the same sheet.
     await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
-    expect(sheet().options).toEqual(["✓ Tell it now", "Start as new task", "Cancel"]);
+    expect(sheet().options).toEqual([
+      "✓ Tell it now",
+      "Send when it's done",
+      "Start as new task",
+      "Cancel",
+    ]);
     await choose("Cancel");
     await press(one(drawn, "send"));
     const sent = () =>
@@ -638,14 +664,14 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     expect(field(drawn).props.value).toBe("");
   });
 
-  it("with files, Start as new task isn't offered, and the sheet says why", async () => {
+  it("with files, Start as new task isn't offered, and the sheet says why, after why Tell it now isn't", async () => {
     const task = await opened();
     const drawn = await draw(task);
     await working(drawn, task);
     await type(drawn, "With the map");
     await attachNotes(drawn);
     await press(one(drawn, "mode-word"));
-    expect(sheet().message).toBe(SEND_MENU_WORDS.noFiles);
+    expect(sheet().message).toBe(`${SEND_MENU_WORDS.noSteer("Otto")}\n${SEND_MENU_WORDS.noFiles}`);
     expect(sheet().options).toEqual(["✓ Send when it's done", "Cancel"]);
     expect(actionsOf(one(drawn, "send"))).toEqual(["Send when it's done"]);
   });
@@ -721,6 +747,225 @@ describe("F-061 F-096: a Send goes as it was pressed", () => {
     expect(of(drawn, "sendMessage")).toHaveLength(1);
     expect(texts(drawn, "composer-notice")).toEqual([CHANGED]);
     expect(field(drawn).props.value).toBe("With the map");
+  });
+});
+
+describe("#4635: touch and hold on Send sends this message now or when it's done", () => {
+  const hold = (drawn: Drawn) =>
+    act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
+  const sentRecord = (task: Opened, text: string) =>
+    task.chat.me.client.record(task.chat.key)!.messages.find((m) => m.text === text);
+
+  it("#4635: beside a turn that takes a message, opening and dismissing sends nothing and keeps the words, file and reply; Send when it's done sends this one to wait, with Tell it now and Cancel, and the mode stays Now", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    await working(drawn, task);
+    const parent = task.transcript().items.find((item) => item.role === "user")!.messageId!;
+    await voiceOver(all(drawn, "turn-user")[0]!, "reply");
+    await type(drawn, "Then the backups");
+    await attachNotes(drawn);
+    expect(all(drawn, "reply-bar-text")).toHaveLength(1);
+
+    await hold(drawn);
+    expect(sheet().options).toEqual(["✓ Tell it now", "Send when it's done", "Cancel"]);
+    await choose("Cancel");
+    expect(of(drawn, "sendMessage")).toHaveLength(1);
+    expect(field(drawn).props.value).toBe("Then the backups");
+    expect(all(drawn, "attached-file")).toHaveLength(1);
+    expect(all(drawn, "reply-bar-text")).toHaveLength(1);
+
+    await hold(drawn);
+    await choose("Send when it's done");
+    await settle(() => queued(task).length === 1);
+    expect(of(drawn, "sendMessage").at(-1)).toMatchObject({
+      text: "Then the backups",
+      mode: "queue",
+      replyToId: parent,
+      attachmentIds: [expect.any(String)],
+    });
+    expect(sentRecord(task, "Then the backups")?.status).not.toBe("steered");
+    expect(field(drawn).props.value).toBe("");
+    expect(texts(drawn, "outgoing-caption")).toEqual(["Sends when it's done"]);
+    // A file and a reply offer no Edit; the turn takes a message, so it can still go now.
+    expect(all(drawn, "outgoing-sendQueuedNow").map(textOf)).toEqual(["Tell it now"]);
+    expect(all(drawn, "outgoing-cancelQueued").map(textOf)).toEqual(["Cancel"]);
+
+    // The mode is as it was: a plain Send steers.
+    await type(drawn, "Use the new date");
+    expect(textOf(one(drawn, "mode-word"))).toBe("Now");
+    await press(one(drawn, "send"));
+    await settle(() => sentRecord(task, "Use the new date") !== undefined);
+    expect(sentRecord(task, "Use the new date")!.status).toBe("steered");
+    expect(queued(task)).toEqual(["Then the backups"]);
+  });
+
+  it("#4635: from VoiceOver's action on Send, Send when it's done sends this one to wait and says so; Edit brings it back", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    await working(drawn, task);
+    await type(drawn, "And the logs");
+    await voiceOver(one(drawn, "send"), "queue");
+    await settle(() => queued(task).length === 1);
+    expect(of(drawn, "sendMessage").at(-1)).toMatchObject({ text: "And the logs", mode: "queue" });
+    expect(native.announced).toContain("Sends when it's done");
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await settle(() => queued(task).length === 0 && field(drawn).props.value !== "");
+    expect(field(drawn).props.value).toBe("And the logs");
+  });
+
+  it("#4635: on an engine from before `queue`, beside a turn that takes a message, Send's sheet offers Tell it now alone and says why", async () => {
+    const { commands, renderer } = await waitingOnEngine({ canSteer: true });
+    const drawn = { renderer, commands } as unknown as Drawn;
+    await type(drawn, "Also the logs");
+    await hold(drawn);
+    expect(sheet()).toMatchObject({
+      options: ["✓ Tell it now", "Start as new task", "Cancel"],
+      message: SEND_MENU_WORDS.noQueue,
+    });
+    await choose("Cancel");
+    expect(of(drawn, "sendMessage")).toEqual([]);
+  });
+
+  it("#4635: with a question open, Send when it's done from Send, or from VoiceOver's action on it, sends a message with a file to wait for the turn, never into it", async () => {
+    const asking: ScriptStep[] = [
+      {
+        type: "ask",
+        id: "route",
+        kind: "question",
+        prompt: "Which route should I plan?",
+        options: [{ id: "lake", label: "Lake loop" }],
+      },
+      { type: "say", pieces: ["Lake it is."] },
+    ];
+    const task = await opened([asking, WORKING, WORKING], true);
+    const drawn = await draw(task);
+    await working(drawn, task);
+    await settle(() => task.transcript().questions.some((card) => card.status === "pending"));
+    // A file makes it a message, not the answer.
+    await type(drawn, "Then the logs");
+    await attachNotes(drawn);
+    expect(one(drawn, "send").props.accessibilityLabel).toBe("Wait for my answer");
+    await hold(drawn);
+    expect(sheet().options).toEqual(["✓ Wait for my answer", "Send when it's done", "Cancel"]);
+    await choose("Send when it's done");
+    await settle(() => queued(task).length === 1);
+    await type(drawn, "And the backups");
+    await attachNotes(drawn);
+    await voiceOver(one(drawn, "send"), "queue");
+    await settle(() => queued(task).length === 2);
+    expect(of(drawn, "sendMessage").slice(-2)).toMatchObject([
+      { text: "Then the logs", mode: "queue" },
+      { text: "And the backups", mode: "queue" },
+    ]);
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
+    for (const text of ["Then the logs", "And the backups"])
+      expect(sentRecord(task, text)?.status).not.toBe("steered");
+    expect(task.transcript().questions.some((card) => card.status === "pending")).toBe(true);
+  });
+
+  it("#4635: a run ending while Send's sheet is open: Send when it's done sends nothing, and the words stay with why", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    await working(drawn, task);
+    await type(drawn, "Later");
+    await hold(drawn);
+    await act(() => task.pace.next());
+    await settle(() => running(task) === undefined);
+    await choose("Send when it's done");
+    expect(of(drawn, "sendMessage")).toHaveLength(1);
+    expect(texts(drawn, "composer-notice")).toEqual([CHANGED]);
+    expect(field(drawn).props.value).toBe("Later");
+  });
+
+  it("#4635: a message sent while the last one's file is still sending goes after it, to wait, never into its turn, from Sending to Working, and the sheet says why", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    await type(drawn, "Here are the notes");
+    await attachNotes(drawn);
+    task.chat.held.hold();
+    await press(one(drawn, "send"));
+    await settle(() => texts(drawn, "outgoing-caption").includes("Sending"));
+
+    await type(drawn, "Read them first");
+    await hold(drawn);
+    expect(sheet()).toMatchObject({
+      options: ["Send", "Start as new task", "Cancel"],
+      message: SEND_MENU_WORDS.behind,
+    });
+    await choose("Cancel");
+    await press(one(drawn, "send"));
+    expect(field(drawn).props.value).toBe("");
+    await act(() => sleep(50));
+    expect(of(drawn, "sendMessage")).toMatchObject([{ text: "Here are the notes" }]);
+
+    await act(() => task.chat.held.release());
+    await settle(() => running(task) !== undefined && queued(task).length === 1);
+    expect(of(drawn, "sendMessage").slice(-2)).toMatchObject([
+      { text: "Here are the notes", mode: "auto" },
+      { text: "Read them first", mode: "queue" },
+    ]);
+    expect(queued(task)).toEqual(["Read them first"]);
+    expect(sentRecord(task, "Read them first")?.status).not.toBe("steered");
+    // Its turn ends, and the one behind runs in a turn of its own.
+    await act(() => task.pace.next());
+    await settle(() => queued(task).length === 0 && running(task) !== undefined);
+    expect(sentRecord(task, "Read them first")?.status).not.toBe("steered");
+  });
+
+  it("#4635: a task linked to a message behind one still sending leaves the field at Send and goes with that message", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    const { session, botId, key } = task.chat;
+    const other = await act(() => session.apply({ type: "newTask", botId, label: "Trail map" }));
+    const draft = draftKey(task.chat.me.client.state.connection, key);
+    await type(drawn, "Here are the notes");
+    await attachNotes(drawn);
+    task.chat.held.hold();
+    await press(one(drawn, "send"));
+    await settle(() => texts(drawn, "outgoing-caption").includes("Sending"));
+
+    await act(async () => drawn.drafts.set(draft, "With the map", null, [other.key]));
+    await press(one(drawn, "send"));
+    expect(drawn.drafts.taskKeys(draft)).toEqual([]);
+
+    await act(() => task.chat.held.release());
+    await settle(() => queued(task).length === 1);
+    expect(of(drawn, "sendMessage").at(-1)).toMatchObject({
+      mode: "queue",
+      linkKeys: [other.key],
+    });
+    expect(drawn.drafts.taskKeys(draft)).toEqual([]);
+  });
+
+  it("#4635: when the message ahead fails to send, the ones behind it don't go: all come back to the field in their order, with the files, and the first one's why", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    const gate = deferred<void>();
+    task.answers.sendMessage = async (command) => {
+      if ((command as { text: string }).text !== "Here are the notes")
+        return task.chat.session.apply(command);
+      await gate.promise;
+      throw new Error("The engine is out of room for files.");
+    };
+    await type(drawn, "Here are the notes");
+    await attachNotes(drawn);
+    await press(one(drawn, "send"));
+    await type(drawn, "Read them first");
+    await press(one(drawn, "send"));
+    await type(drawn, "Then the summary");
+    await press(one(drawn, "send"));
+    expect(field(drawn).props.value).toBe("");
+
+    await act(async () => gate.resolve());
+    await settle(() => field(drawn).props.value !== "");
+    await act(() => sleep(50));
+    expect(field(drawn).props.value).toBe("Here are the notes\nRead them first\nThen the summary");
+    expect(all(drawn, "attached-file")).toHaveLength(1);
+    expect(texts(drawn, "composer-notice")).toEqual([
+      `${COMPOSER_WORDS.notSent}The engine is out of room for files.`,
+    ]);
+    expect(of(drawn, "sendMessage")).toMatchObject([{ text: "Here are the notes" }]);
+    expect(task.transcript().outbox).toEqual([]);
   });
 });
 

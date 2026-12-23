@@ -12,7 +12,6 @@ import {
   buildLinkModule,
   checkLinkImports,
   checkLinkModule,
-  LINK_ENABLED,
   LINK_FILE,
   LINK_MODULE,
 } from "../packaging/computer-link.ts";
@@ -42,7 +41,6 @@ function linkPolicy() {
 }
 
 it("#3348: a Mac engine with or without Link stays idle, including beside an older staged package", () => {
-  expect(LINK_ENABLED).toBe(false);
   const lib = tempDir("link-off-");
   const node = join(lib, "node"),
     entry = join(lib, "engine.mjs");
@@ -208,6 +206,20 @@ it.runIf(process.platform === "darwin")(
   20_000,
 );
 
+it("#4747: no app this account could install, and one from before bots used a Mac, each get an answer", () => {
+  const program = read("engine-link.m");
+  // Only an app that is certainly ours is called too old. The installer still needs "missing".
+  expect(program).toMatch(
+    /static NSDictionary \*verifiedInfo.*?if \(!verifiedProgram\(url, @APP_ID\)\) return nil;/s,
+  );
+  expect(program).toContain(
+    'if (!path) return !access("/Applications", W_OK | X_OK) ? "missing" : "absent";',
+  );
+  expect(program).toContain(
+    'if (!trusted(app)) return beforeLink(verifiedInfo(app), @APP_ID) ? "old" : "failed";',
+  );
+});
+
 it.runIf(process.platform === "darwin")(
   "#3348: retiring a verified Mac helper survives interruption and keeps rollback usable",
   checkRetirement,
@@ -231,6 +243,59 @@ it.runIf(process.platform === "darwin")(
       test,
     ]);
     execFileSync(test, [], { cwd: dir, timeout: 8000 });
+  },
+  20_000,
+);
+
+it.runIf(process.platform === "darwin")(
+  "#4582: a bot can type in Spotlight, and every prompt for a person still stops it",
+  () => {
+    const test = join(tempDir("person-dialog-"), "dialog");
+    execFileSync("/usr/bin/xcrun", [
+      "clang",
+      "-fobjc-arc",
+      "-Wall",
+      "-Werror",
+      // The header's other checks aren't called here.
+      "-Wno-unused-function",
+      "-mmacosx-version-min=12.0",
+      "-framework",
+      "AppKit",
+      "-framework",
+      "ApplicationServices",
+      "-framework",
+      "ScreenCaptureKit",
+      join(fixture, "person-dialog.m"),
+      "-o",
+      test,
+    ]);
+    execFileSync(test, [], { timeout: 8000 });
+  },
+  20_000,
+);
+
+it.runIf(process.platform === "darwin")(
+  "#4626: the helper says how much the keyboard and mouse were used in counts and seconds alone",
+  () => {
+    const test = join(tempDir("input-use-"), "use");
+    execFileSync("/usr/bin/xcrun", [
+      "clang",
+      "-fobjc-arc",
+      "-Wall",
+      "-Werror",
+      // The header's other answers aren't asked for here.
+      "-Wno-unused-function",
+      "-mmacosx-version-min=12.0",
+      "-framework",
+      "AppKit",
+      "-framework",
+      "ApplicationServices",
+      join(fixture, "input-use.m"),
+      "-o",
+      test,
+    ]);
+    const said = execFileSync(test, [], { encoding: "utf8", input: "u", timeout: 8000 });
+    expect(said).toBe("31 7 2 1 480 1234 1.250\n");
   },
   20_000,
 );

@@ -6,7 +6,12 @@ on:
   # Exercise every platform together even when recent changes only touched one.
   schedule:
     - cron: "17 6 * * *"
+  # A draft runs only the quick jobs until it is marked ready or gets the `full checks` label.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  # full-checks.yml, when a draft gets that label. A label must not start this workflow itself:
+  # GitHub reads `check` from its newest run, so any other label would block a passing pull request.
+  workflow_call:
   merge_group:
   workflow_dispatch:
     inputs:
@@ -41,6 +46,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      quick: ${{ steps.plan.outputs.quick }}
       pr-base: ${{ steps.plan.outputs.pr-base }}
       code: ${{ steps.plan.outputs.code }}
       lint: ${{ steps.plan.outputs.lint }}
@@ -82,6 +88,7 @@ jobs:
           PUSH_BASE: ${{ github.event.before }}
           MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
           MERGE_GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
+          QUICK: ${{ github.event.pull_request.draft == true && !contains(github.event.pull_request.labels.*.name, 'full checks') }}
           KEYCHAIN_ONLY: ${{ inputs.keychain == true }}
           MACOS_INPUT: ${{ inputs.macos == true }}
           VISUAL_INPUT: ${{ inputs.visual != false }}
@@ -198,8 +205,8 @@ jobs:
             --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/older-clients.json"
           node -e '
             const ran = require(process.argv[1]);
-            if (ran.numTotalTests !== 122 || ran.numPassedTests !== 122) {
-              console.error("Expected 122 connected cases to pass. %s of %s did.", ran.numPassedTests, ran.numTotalTests);
+            if (ran.numTotalTests !== 183 || ran.numPassedTests !== 183) {
+              console.error("Expected 183 connected cases to pass. %s of %s did.", ran.numPassedTests, ran.numTotalTests);
               process.exit(1);
             }
           ' "$RUNNER_TEMP/older-clients.json"
@@ -667,8 +674,10 @@ jobs:
 
   # The one check a merge waits for. It needs every other job, and passes when each succeeded, or
   # was skipped because the plan said it was not needed (.github/scripts/ci-plan.ts `verdict`).
+  # A draft's quick run reports under another name, so the required `check` stays missing. A skipped
+  # job would not do: GitHub counts a skipped required check as passed.
   check:
-    name: check
+    name: ${{ needs.changes.outputs.quick == 'true' && 'quick checks' || 'check' }}
     needs:
       [
         changes,

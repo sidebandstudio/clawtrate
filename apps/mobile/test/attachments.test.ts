@@ -2,8 +2,9 @@
 // over a real engine in this process (fixtures/engine-chat.ts), with the phone's file store and the
 // limits its engine client checks a message against, as the app makes them. The system's pickers
 // are a fake that hands back files of the test's own; their native side has checks of its own
-// here, over Expo's modules as stand-ins. Files under a message are drawn by `SentFiles`, which has
-// tests of its own (own-pictures.test.ts), so here it is a host element that keeps its props.
+// here, over Expo's modules as stand-ins. Files above a message's words are drawn by `SentFiles`,
+// which has tests of its own (own-pictures.test.ts), so here it is a host element that keeps its
+// props.
 
 import { randomUUID } from "node:crypto";
 import {
@@ -1277,11 +1278,11 @@ describe("a file the engine won't take (F-285)", () => {
 });
 
 describe("a message with files on its way to the engine (F-286)", () => {
-  /** The files `SentFiles` is given under your message on its way, and that message's key. */
+  /** The files `SentFiles` is given above your words on their way, and that message's key. */
   const underOutgoing = (drawn: Drawn) =>
     one(drawn, "outgoing").findAll((node) => (node.type as unknown) === "SentFiles");
 
-  it("F-286: shows Sending with its files under it while it goes, then the engine's row with them, shown once", async () => {
+  it("F-286: shows Sending with its files above its words while it goes, then the engine's row with them, shown once", async () => {
     const { chat, drawn, kept, outbox } = await onEngine();
     await type(drawn, "Here is the shelf");
     await choose(drawn, "photos", files(chosen(drawn.pickers, "shelf.png", "image/png", SHOT)));

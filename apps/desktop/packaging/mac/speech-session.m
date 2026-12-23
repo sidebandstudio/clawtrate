@@ -9,6 +9,10 @@
 static const double FINAL_WAIT_SECONDS = 1.0;
 /** How long the last line may take to be read before the helper exits anyway. */
 static const double LAST_LINE_SECONDS = 0.5;
+/** The same after a recording, whose last pieces come before it. */
+static const double LAST_SOUND_SECONDS = 2.0;
+/** The most pieces of a recording that may wait for a slow reader: about 21 seconds at 48 kHz. */
+static const NSUInteger MAX_WAITING_PIECES = 1000;
 /** The shortest time between two levels. */
 static const double LEVEL_SECONDS = 0.05;
 /** A pause after words asks for a final result. Quiet by itself never sends a message. */
@@ -47,6 +51,10 @@ static const float SPEAKING_LEVEL = 0.30f;
         });
     }
     return self;
+}
+
+- (NSUInteger)waiting {
+    return _lines.count;
 }
 
 - (void)queue:(NSDictionary *)line {
@@ -124,6 +132,8 @@ static const float SPEAKING_LEVEL = 0.30f;
     dispatch_source_t _commands;
     NSMutableData *_pending;
     NSTimer *_parent;
+    /** Recordings only. */
+    NSData *(^_rest)(void);
     // Calls only. Dictate keeps its own draft across pauses in SpeechWords.
     NSTimeInterval (^_clock)(void);
     void (^_settle)(void);
@@ -157,7 +167,7 @@ static const float SPEAKING_LEVEL = 0.30f;
     if (_over && !_words.stopping) return;
     _over = YES;
     _stopCapture();
-    [_output sendLast:line within:LAST_LINE_SECONDS];
+    [_output sendLast:line within:_rest ? LAST_SOUND_SECONDS : LAST_LINE_SECONDS];
 }
 
 // A reply can start only after this acknowledgement. Discard the recognizer's current
@@ -214,6 +224,19 @@ static const float SPEAKING_LEVEL = 0.30f;
     _parent = [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
         if (getppid() != parent) _exit(0);
     }];
+}
+
+- (void)recordSound:(NSData *(^)(void))rest {
+    _rest = [rest copy];
+}
+
+- (void)sound:(NSData *)piece {
+    if (!_capturing || (_over && !_words.stopping)) return;
+    if (!piece || _output.waiting >= MAX_WAITING_PIECES) {
+        [self fail:@"Recording stopped because of a problem."];
+        return;
+    }
+    if (piece.length) [_output send:@{@"sound": [piece base64EncodedStringWithOptions:0]}];
 }
 
 - (void)ready {
@@ -306,6 +329,14 @@ static const float SPEAKING_LEVEL = 0.30f;
     }
     _words.stopping = YES;
     _stopCapture();
+    if (_rest) {
+        // The pieces taken before the microphone went off are already on their way to this queue.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self->_capturing) [self sound:self->_rest()];
+            [self end:@{@"recorded": @YES}];
+        });
+        return;
+    }
     // Still asking or checking: nothing was heard, and a yes that comes later starts nothing.
     if (!_capturing) {
         [self end:@{@"final": @""}];

@@ -2,8 +2,9 @@
 // Only the main process chooses the program. No paths, arguments or sound go to the page.
 import type { VoiceEvent, VoicePlayback, VoiceSource } from "@clawtrate/core";
 import type { Readable, Writable } from "node:stream";
+import { printed } from "./dictate.ts";
 
-export type StartVoice = (mode: "--voice" | "--speak") => {
+export type StartVoice = (mode: "--voice" | "--voices" | "--speak") => {
   stdin: Writable;
   stdout: Readable;
   once(event: "close" | "error", receive: (code: number | null) => void): unknown;
@@ -40,11 +41,38 @@ function readLines(
   return () => partial.length === 0;
 }
 
+/** The longest list of voices read, in bytes, and the most names kept from it. */
+const MAX_LIST = 32_768;
+const MAX_VOICES = 200;
+
+/** A voice's name as `--speak` takes it. */
+const isVoiceName = (name: unknown): name is string =>
+  typeof name === "string" &&
+  !!name.trim() &&
+  name.length <= 100 &&
+  name.isWellFormed() &&
+  !/[\r\n\0]/.test(name);
+
+/**
+ * The names of the voices a person can choose from on this Mac now. No sound, and nothing asked.
+ * Rejects when they can't be read.
+ */
+async function voicesHere(start: StartVoice, signal: AbortSignal): Promise<string[]> {
+  try {
+    const read = JSON.parse(await printed(() => start("--voices"), MAX_LIST, signal));
+    const { voices } = read as { voices: unknown };
+    if (Array.isArray(voices)) return voices.filter(isVoiceName).slice(0, MAX_VOICES);
+  } catch {
+    // Said below.
+  }
+  throw new Error("The voices couldn’t be read.");
+}
+
+/** The Mac's voice, which can always say what other voices there are. */
+export type MacVoice = VoiceSource & Required<Pick<VoiceSource, "voices">>;
+
 /** Probe without speaking or requesting access. An unavailable voice keeps Call out of the app. */
-export async function macVoice(
-  start: StartVoice,
-  signal: AbortSignal,
-): Promise<VoiceSource | null> {
+export async function macVoice(start: StartVoice, signal: AbortSignal): Promise<MacVoice | null> {
   if (signal.aborted) return null;
   const available = await new Promise<boolean>((resolve) => {
     const child = start("--voice");
@@ -59,7 +87,8 @@ export async function macVoice(
       resolve(ok);
     };
     const fail = () => finish(false);
-    const timer = setTimeout(fail, 4_000);
+    // As long as Dictate's check: the first run after an install or an update can be slow.
+    const timer = setTimeout(fail, 10_000);
     signal.addEventListener("abort", fail, { once: true });
     const complete = readLines(
       child,
@@ -83,6 +112,7 @@ export async function macVoice(
   if (!available || signal.aborted) return null;
   let active: VoicePlayback | undefined;
   return {
+    voices: () => voicesHere(start, signal),
     speak(text, settings, report) {
       active?.stop();
       const refused = () => {
@@ -95,11 +125,7 @@ export async function macVoice(
         text.length > 64_000 ||
         !text.isWellFormed() ||
         text.includes("\0") ||
-        (voice !== null &&
-          (!voice.trim() ||
-            voice.length > 100 ||
-            !voice.isWellFormed() ||
-            /[\r\n\0]/.test(voice))) ||
+        (voice !== null && !isVoiceName(voice)) ||
         !Number.isFinite(pace) ||
         pace < 0.5 ||
         pace > 2

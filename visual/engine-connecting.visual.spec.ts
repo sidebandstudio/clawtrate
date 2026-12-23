@@ -165,7 +165,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(failed.getByRole("alert")).toHaveText("Press Try again.");
     });
 
-    test("F-730: after Try again fails, Details gives the latest reason and Get help opens troubleshooting", async ({
+    test("F-730: after Try again fails, Details gives the latest reason and Troubleshooting opens the docs", async ({
       page,
     }) => {
       await connecting(page, { status: "disconnected" });
@@ -182,7 +182,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "data-variant",
         "primary",
       );
-      await expect(failed.getByRole("link", { name: "Get help" })).toHaveAttribute(
+      await expect(failed.getByRole("link", { name: "Troubleshooting" })).toHaveAttribute(
         "href",
         "https://clawtrate.dev/docs/#troubleshooting",
       );
@@ -192,6 +192,56 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await failed.getByText("Details").click();
       await expect(failed.getByText(message)).toBeVisible();
       await picture(page, `engine-connect-details-dark-${size.name}.png`);
+    });
+
+    test("#1649: after Try again fails, Get help beside Troubleshooting says the engine isn't connected and offers Reconnect", async ({
+      page,
+    }) => {
+      await connecting(page, { status: "disconnected" });
+      await hold(page);
+      const failed = page.getByTestId("engine-failed");
+      await failed.getByRole("button", { name: "Try again" }).click();
+      await expect(page.getByTestId("engine-starting")).toBeVisible();
+      await set(page, { status: "disconnected" });
+      await expect(failed.locator(".actions > *")).toHaveText([
+        "Try again",
+        "Get help",
+        "Troubleshooting",
+      ]);
+      await failed.getByRole("button", { name: "Get help" }).click();
+      const panel = page.getByTestId("get-help-panel");
+      await expect(panel.getByTestId("help-engine")).toContainText(
+        "Clawtrate isn't connected to your bots' engine.",
+      );
+      await expect(panel.getByTestId("help-checks").getByRole("listitem")).toHaveCount(1);
+      await expect(panel.getByTestId("help-engine-fix")).toHaveText("Reconnect");
+      await noGateway(page);
+      await picture(page, `engine-connect-help-dark-${size.name}.png`);
+      await panel.getByTestId("help-engine-fix").click();
+      const sent = await page.evaluate(() =>
+        (
+          window as unknown as { clawtrateFixture: { sent: Array<{ type: string }> } }
+        ).clawtrateFixture.sent.map((command) => command.type),
+      );
+      expect(sent).toContain("retry");
+      // Connecting again starts the app's state afresh, and a failure does so once more: the panel
+      // still says what is so, and Check again still answers.
+      for (const status of ["connecting", "disconnected"] as const) {
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          };
+          clawtrateFixture.setState((state) => ({ ...state, help: null }));
+        });
+        await set(page, { status });
+        await expect(panel.getByTestId("help-status")).toHaveText(
+          status === "connecting" ? "Reconnecting…" : "",
+        );
+        await expect(panel.getByTestId("help-engine")).toContainText(
+          "Clawtrate isn't connected to your bots' engine.",
+        );
+      }
+      await expect(panel.getByTestId("help-check")).toBeEnabled();
     });
   });
 }

@@ -7,6 +7,7 @@
 // tests, which can read files.
 
 import { describe, expect, it } from "vitest";
+import { parseBridgeCommand } from "../src/bridge.ts";
 import {
   capId,
   enforce,
@@ -296,6 +297,32 @@ it("#4144: the line of Ask before changes turned off keeps an 80-character devic
   }
 });
 
+it("#4657: a bot's level on its Mac, and its line, card and request that name it, are kept", () => {
+  const engineLine = { kind: "mac-view-only", botId: "ada", changeId: "change", undone: false };
+  expect(enforce(TRANSCRIPT, { items: [{ engineLine }] }).items[0]?.engineLine).toEqual(engineLine);
+  for (const action of [
+    { kind: "access", computer: "consent", macLevel: "view" },
+    { kind: "access", macControl: "given" },
+  ])
+    expect(enforce(APPROVAL, { action }).action).toEqual(action);
+  const kept = enforce(STATE, { bots: [{ macLevel: "view" }] }) as ClawtrateState;
+  expect(kept.bots[0]?.macLevel).toBe("view");
+});
+
+it("#4657: a chat's own yes to the Mac is kept", () => {
+  const state = { tasksByBot: { ada: [{ mayUseMac: true }] } } as unknown as ClawtrateState;
+  expect(enforceState(state).tasksByBot.ada?.[0]?.mayUseMac).toBe(true);
+});
+
+it("#4657: the chat whose bot has the Mac is kept, and its Stop names it with the engine it was pressed on", () => {
+  const state = { tasksByBot: { ada: [{ usesMac: true }] } } as unknown as ClawtrateState;
+  const kept = enforceState(state);
+  expect(kept.tasksByBot.ada?.[0]?.usesMac).toBe(true);
+  const stop = { type: "stopMac", key: "t1", stamp: { gatewayId: "engine-1", target: 1 } };
+  expect(parseBridgeCommand({ ...stop, more: true })).toEqual(stop);
+  expect(() => parseBridgeCommand({ type: "stopMac", key: "t1" })).toThrow();
+});
+
 it("#3873: a line about a bot's own effort or fast mode keeps its 100-character levels whole", () => {
   for (const each of ["e", '"', "\\"]) {
     const level = each.repeat(100);
@@ -338,4 +365,17 @@ it("#3612: retaining a missed run keeps an 80-character name with multi-code-poi
 it("#4319: the runs a chat's line says are used stay with it", () => {
   const kept = enforce(TRANSCRIPT, { items: [{ runsUsed: 20 }] });
   expect(kept.items[0]?.runsUsed).toBe(20);
+});
+
+it("#4319: a bot's own change to its run limit stays with its line", () => {
+  const limitLowered = {
+    kind: "run-limit-lowered",
+    botId: "otto",
+    changeId: "c1",
+    from: 20,
+    to: 10,
+    undone: false,
+  };
+  const kept = enforce(TRANSCRIPT, { items: [{ limitLowered }] });
+  expect(kept.items[0]?.limitLowered).toEqual(limitLowered);
 });

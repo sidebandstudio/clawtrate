@@ -27,6 +27,22 @@ export type CallListening = SpeechListening & {
 export type CallSpeechSource = Pick<SpeechSource, "openSettings"> & {
   /** Ask the system for the microphone and speech recognition, the first time only, then listen. */
   listen(report: (event: SpeechEvent) => void): CallListening;
+  /**
+   * The call is over, also one that was muted: nothing listens or reads again before the next press
+   * of Call. Only a host that keeps the call itself needs to hear it.
+   */
+  over?(): void;
+  /**
+   * Hears the host end the call itself, with why, or null when there is nothing to say: the Mac was
+   * locked, or the app is quitting. The microphone and the voice have stopped by then.
+   */
+  onStopped?(listener: (why: string | null) => void): () => void;
+  /**
+   * Where present, Call shows only once this is on: the host checks in the background that the
+   * device can hold a call, and it is off until the host answers. The first `subscribe` asks.
+   * Its functions may be called unbound.
+   */
+  offered?: { on(): boolean; subscribe(listener: () => void): () => void };
 };
 
 /** What a voice reports while it reads words aloud, in order. */
@@ -56,12 +72,21 @@ export type VoiceSettings = { voice: string | null; pace: number };
 export type VoiceSource = {
   /** Read `text` aloud. Everything comes to `report`, which may be called before this returns. */
   speak(text: string, settings: VoiceSettings, report: (event: VoiceEvent) => void): VoicePlayback;
+  /**
+   * The names of the device's voices a person can choose from, read anew each time. Absent where
+   * there is no choice. Rejects when they can't be read.
+   */
+  voices?(): Promise<readonly string[]>;
+  /** Read a sample aloud for Settings. It fails while a call is on or the person dictates. */
+  sample?: VoiceSource["speak"];
 };
 
 /** A scripted voice, with what a check reads back from it. */
 export type ScriptedVoice = VoiceSource & {
   /** The texts it was asked to read, in order. */
   readonly spoken: readonly string[];
+  /** The voice and the pace it was given for each. */
+  readonly given: readonly VoiceSettings[];
   /** How many readings were stopped before their end. */
   readonly stops: number;
   /** Whether it is reading now. */
@@ -79,12 +104,14 @@ export const SCRIPTED_CHARS_PER_SECOND = 15;
  */
 export function scriptedVoice({ fail }: { fail?: string } = {}): ScriptedVoice {
   const spoken: string[] = [];
+  const given: VoiceSettings[] = [];
   let stops = 0;
   type Reading = { timer: ReturnType<typeof setTimeout> | null };
   let current: Reading | null = null;
   return {
     speak(text, settings, report) {
       spoken.push(text);
+      given.push({ ...settings });
       if (current?.timer != null) clearTimeout(current.timer);
       const mine: Reading = { timer: null };
       current = mine;
@@ -144,6 +171,9 @@ export function scriptedVoice({ fail }: { fail?: string } = {}): ScriptedVoice {
     get spoken() {
       return spoken;
     },
+    get given() {
+      return given;
+    },
     get stops() {
       return stops;
     },
@@ -199,7 +229,7 @@ export function scriptedCallSpeech({
   readyAfterMs?: number;
   firstWords?: string;
   onCancel?: readonly SpeechEvent[];
-  failAfter?: { ms: number; message: string };
+  failAfter?: { ms: number; message: string; language?: true };
   pausedAfterMs?: number;
 } = {}): ScriptedCallSpeech {
   let listens = 0;
@@ -287,7 +317,7 @@ export function scriptedCallSpeech({
         if (failAfter)
           after(mine, failAfter.ms, () => {
             close();
-            report({ kind: "failed", message: failAfter.message });
+            report({ kind: "failed", message: failAfter.message, language: failAfter.language });
           });
       };
       if (readyAfterMs === 0) start();

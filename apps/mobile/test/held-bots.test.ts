@@ -374,41 +374,31 @@ const choose = (shown: HeldMenuShown | Sheet, words: string) =>
 
 describe("a bot's job beside its name (F-017)", () => {
   it("F-017: a bot's job shows beside its name on Home only when it fits whole", async () => {
-    const JOB = {
-      long: "Keeps the media box tidy and backed up",
-      short: "Nightly\nbackups",
-    };
+    const drawn = await draw(await phone({ ottoJob: "Nightly\nbackups" }));
+    const line = one(drawn, "bot-otto").find(
+      (node) => String(node.type) === "View" && typeof node.props.onLayout === "function",
+    );
     const layout = (width: number) => ({ nativeEvent: { layout: { width } } });
-    /** Home at 200 points with Otto's name 36 wide, its time 34, and its job as wide as `jobWidth`. */
-    const drawAt = async (job: string, jobWidth: number) => {
-      const made = await phone({ ottoJob: job });
-      const drawn = await draw(made);
-      const line = one(drawn, "bot-otto").find(
-        (node) => String(node.type) === "View" && typeof node.props.onLayout === "function",
-      );
-      await act(async () => line.props.onLayout(layout(200)));
+    const resize = async (width: number) => {
+      await act(async () => line.props.onLayout(layout(width)));
       const measured = line.findAll(
         (node) => String(node.type) === "Text" && typeof node.props.onLayout === "function",
       );
-      // The name, the time, the job, and the job cut to its first letter where a row may shorten it.
-      const widths = [36, 34, jobWidth, 20];
+      const widths = [36, 34, 40];
+      expect(measured).toHaveLength(widths.length);
       await act(async () => measured.forEach((node, i) => node.props.onLayout(layout(widths[i]!))));
-      return drawn;
+      expect(one(drawn, "bot-name-otto").children).toEqual(["Otto"]);
+      expect(one(drawn, "bot-time-otto").props.style[1]).toContainEqual({ marginLeft: "auto" });
     };
-    // 114 points are left for the job's pill, 16 of them its padding.
-    const long = await drawAt(JOB.long, 140);
-    expect(all(long, "bot-label-otto")).toHaveLength(0);
-    expect(one(long, "bot-name-otto").children).toEqual(["Otto"]);
-    expect(one(long, "bot-time-otto").props.style[1]).toContainEqual({ marginLeft: "auto" });
-
-    const short = await drawAt(JOB.short, 40);
-    // A line break in the job is a space, so the width measured is the whole job's.
-    expect(one(short, "bot-label-otto").children).toEqual(["Nightly backups"]);
-    let pill = one(short, "bot-label-otto");
+    // The name, time and whole job need 142 points including both gaps and the pill's padding.
+    await resize(141);
+    expect(all(drawn, "bot-label-otto")).toHaveLength(0);
+    await resize(142);
+    const label = one(drawn, "bot-label-otto");
+    expect(label.children).toEqual(["Nightly backups"]);
+    let pill = label;
     while (String(pill.type) !== "View") pill = pill.parent!;
     expect(pill.props.style[1]).toMatchObject({ width: 56 });
-    expect(one(short, "bot-name-otto").children).toEqual(["Otto"]);
-    expect(one(short, "bot-time-otto").props.style[1]).toContainEqual({ marginLeft: "auto" });
   });
 
   it("F-017: at a large text size a bot's job wraps whole in a rounded box under its name", async () => {

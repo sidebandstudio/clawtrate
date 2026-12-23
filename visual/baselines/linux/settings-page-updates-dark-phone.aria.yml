@@ -1,0 +1,22 @@
+- status
+- region "Updates":
+  - button "Back to settings"
+  - heading "Updates" [level=3]
+  - heading "Clawtrate on this device" [level=4]
+  - group "Update status":
+    - text: Clawtrate Version 0.1.0 · Up to date. Checked at 5:41 PM.
+    - button "Check for updates"
+  - text: Update track Use this track for the next check.
+  - radiogroup "Update track":
+    - radio "Stable" [checked]
+    - text: Stable
+    - radio "Beta"
+    - text: Beta
+  - text: Download updates in the background Downloads each newer build as soon as it's found.
+  - switch "Download updates in the background"
+  - group: Build details Mac · Stable
+  - status: Up to date. Checked at 5:41 PM.
+  - group "Your computers":
+    - heading "Your computers" [level=4]
+    - text: Devbox Engine 0.0.9 Up to date
+- status

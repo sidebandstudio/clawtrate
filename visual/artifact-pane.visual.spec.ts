@@ -12,6 +12,7 @@ import {
   expect,
   hold,
   openFixture,
+  openRunActions,
   OTTO_DISK,
   pressRowSettled,
   release,
@@ -123,6 +124,39 @@ for (const size of [WIDE, PHONE]) {
   });
 }
 
+test.describe("artifact pane, the chat behind it", () => {
+  test.use(contextFor(PHONE, "dark"));
+
+  test("#4730: a chat opens at its end with no Jump to latest, which shows once a file a screen up is scrolled to, and the file stays in its place as the pane opens and closes", async ({
+    page,
+  }) => {
+    await open(page);
+    const chat = page.getByTestId("transcript");
+    const jump = page.getByTestId("jump-latest");
+    const fromEnd = () =>
+      chat.evaluate((each) => each.scrollHeight - each.scrollTop - each.clientHeight);
+    await expect.poll(fromEnd).toBeLessThan(1);
+    await settle(page);
+    expect(await fromEnd()).toBeLessThan(1);
+    await expect(jump).toHaveCount(0);
+
+    const file = opener(page, "reviews-draft.pdf");
+    await settleRow(file);
+    expect(await fromEnd()).toBeGreaterThanOrEqual(
+      await chat.evaluate((each) => each.clientHeight),
+    );
+    await expect(jump).toBeVisible();
+    const at = (await file.boundingBox())!.y;
+    await file.click();
+    await expect(reader(page)).toHaveAttribute("data-state", "content");
+    const work = page.getByRole("dialog", { name: "Work" });
+    await work.getByRole("button", { name: "Close work panel" }).click();
+    await expect(work).toBeHidden();
+    await settle(page);
+    expect(Math.abs((await file.boundingBox())!.y - at)).toBeLessThan(1);
+  });
+});
+
 test.describe("artifact pane limits 1440", () => {
   test.use(contextFor(WIDE, "dark"));
   const limits = (page: Page) =>
@@ -199,6 +233,7 @@ test.describe("artifact pane behaviour", () => {
     await page.getByRole("button", { name: "Close work panel" }).click();
     await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");
     // The bot's write step names the PDF it wrote in its workspace: Open file opens that.
+    await openRunActions(page);
     const step = page.locator('.transcript [data-call="call_write_1"]');
     await step.locator(":scope > summary").click();
     await step.getByRole("button", { name: "Open reviews-draft.pdf in the Work pane" }).click();

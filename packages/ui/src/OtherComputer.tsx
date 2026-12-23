@@ -15,6 +15,7 @@ import {
   type ConnectionState,
   type DiscoveryState,
   type KeptMachineEntry,
+  type KeyMissing,
   type MachineCheck,
   type MachineRun,
   type MachineWait,
@@ -36,12 +37,14 @@ import {
   type ReactNode,
 } from "react";
 import { Creature } from "./Avatar.tsx";
+import { backgroundStopped } from "./background-engine.ts";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
+import { KEY_WORDS } from "./EngineKey.tsx";
 import { ENGINE_RESTARTING } from "./engine-update.ts";
-import { usePressOnAsk } from "./PhoneCodeSheet.tsx";
+import { PHONE_SHEET_WORDS, usePressOnAsk } from "./PhoneCodeSheet.tsx";
 import { clockTime, daysAgo, fullDate, machineName } from "./format.ts";
 import { ChevronIcon, CloseIcon, MachineIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
@@ -507,6 +510,7 @@ export function useWait(connection: ConnectionState) {
   }, [since, now]);
   const stage = waitStage(connection, now, trying, seen);
   const tryNow = () => {
+    if (backgroundStopped(connection)) return void bridge.send({ type: "retry" });
     if (trying || wait?.stopped) return;
     // Restart engine: the host starts it again at once, and the window's wait starts afresh.
     if (wait === undefined && stage === "unreached" && connection.status !== "error") startAfresh();
@@ -1760,16 +1764,30 @@ export function EndedCard({
 /** A phone's code for the other computer, and where its sharing is turned off. */
 export function OtherPhone({
   other,
+  sharingOff = <p className="settings-note">{OTHER_WORDS.doneThere(other.name)}</p>,
   ask,
   onAsked,
 }: {
-  other: OtherComputer;
+  other: Pick<OtherComputer, "name">;
+  /** What says how its sharing is turned off. */
+  sharingOff?: ReactNode;
   /** Settings › Your iPhone's press (`usePressOnAsk`). */
   ask: number;
   onAsked: () => void;
 }) {
   const bridge = useBridge();
-  const [code, setCode] = useState<{ link: string } | "asking" | "failed" | null>(null);
+  const [code, setCode] = useState<
+    { link: string; expiresAtMs: number } | "asking" | "failed" | "expired" | KeyMissing | null
+  >(null);
+  const made = typeof code === "object" && code !== null && "link" in code ? code : null;
+  const noKey = typeof code === "object" && code !== null && "why" in code ? code : null;
+  // A code past its time is no use: Make a code takes its place.
+  useEffect(() => {
+    if (made === null) return;
+    const left = Math.max(0, made.expiresAtMs - Date.now());
+    const timer = setTimeout(() => setCode("expired"), left);
+    return () => clearTimeout(timer);
+  }, [made]);
   // One ask at a time, from the button or Your iPhone, until it settles: state alone lags a render.
   const asking = useRef(false);
   const make = () => {
@@ -1781,20 +1799,24 @@ export function OtherPhone({
       setCode(next);
     };
     bridge.invoke({ type: "otherComputerPhoneCode" }).then(
-      (answer) => settled(answer.kind === "made" ? { link: answer.link } : "failed"),
+      (answer) => settled(answer.kind === "made" || answer.kind === "no-key" ? answer : "failed"),
       () => settled("failed"),
     );
   };
-  usePressOnAsk(ask, code === null || code === "failed", make, onAsked);
+  usePressOnAsk(ask, made === null && code !== "asking", make, onAsked);
   return (
     <>
       <div className="facts settings-card" data-testid="other-phone">
         <div className="settings-card-row">
           <span className="settings-card-text">
             <span className="settings-card-title">{OTHER_WORDS.phone}</span>
-            <small>{OTHER_WORDS.phoneLine(other.name)}</small>
+            {code === "expired" ? (
+              <small role="status">{PHONE_SHEET_WORDS.expired}</small>
+            ) : (
+              <small>{OTHER_WORDS.phoneLine(other.name)}</small>
+            )}
           </span>
-          {(code === null || code === "asking" || code === "failed") && (
+          {made === null && (
             <button
               type="button"
               className="button"
@@ -1806,18 +1828,18 @@ export function OtherPhone({
             </button>
           )}
         </div>
-        {typeof code === "object" && code !== null && (
+        {made && (
           <div className="other-code">
-            <CommandLine command={code.link} label={OTHER_WORDS.copyCode} />
+            <CommandLine command={made.link} label={OTHER_WORDS.copyCode} />
           </div>
         )}
-        {code === "failed" && (
+        {(code === "failed" || noKey) && (
           <p className="form-error" role="alert">
-            {OTHER_WORDS.problems.phone}
+            {noKey ? KEY_WORDS.there[noKey.why](other.name) : OTHER_WORDS.problems.phone}
           </p>
         )}
       </div>
-      <p className="settings-note">{OTHER_WORDS.doneThere(other.name)}</p>
+      {sharingOff}
     </>
   );
 }

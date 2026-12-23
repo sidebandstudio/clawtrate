@@ -24,6 +24,7 @@ import {
   type EngineRecord,
 } from "../src/index.ts";
 import {
+  answerableApproval,
   createPushNotifier,
   pushAllowed,
   pushKindOf,
@@ -549,6 +550,13 @@ describe("briefOf", () => {
     expect(finished(" \n ")).toBeUndefined();
   });
 
+  it("#4731: a question's notification has a link's words and never its address", () => {
+    const address = `https://plants.example.com/${"seedlings".repeat(70)}`;
+    expect(asked(`Read [the guide](${address}). Move the pots?`)).toBe(
+      "Read the guide. Move the pots?",
+    );
+  });
+
   it("F-709: fits whole graphemes and adds an ellipsis only when cut", () => {
     expect(finished("\n".repeat(8185) + "First e\u0301 and more")).toBe("First…");
     expect(finished("[".repeat(30_000))).toBe("[".repeat(BRIEF_MAX_CHARS - 1) + "…");
@@ -578,6 +586,17 @@ describe("briefOf", () => {
     expect(asked("Ada wants to use this Mac", "approval", mac)).toBe(
       "Wants to use the Mac it runs on",
     );
+  });
+
+  it("#4325: a notification offers no answer to a card that lists files", () => {
+    const request = {
+      kind: "approval",
+      options: [{ id: "allow", label: "Allow" }],
+      files: [{ name: "report.pdf", size: 12 }],
+    };
+    const event = { payload: { turnId: "u1", requestId: "r1" } } as unknown as StoredEvent;
+    const state = { request: () => request } as unknown as StateView;
+    expect(answerableApproval(event, state)).toBeUndefined();
   });
 
   it("F-709: sends no brief for a failure", () => {

@@ -5,7 +5,7 @@
 // of a bot to another model ("Otto moved Pip to Opus on Claude Code.", "Undo: back to Codex"), as
 // the desktop's `RunsOnLine`, its change to its own job, instructions or Ask before changes
 // ("Otto changed its job.", the new job in grey, Undo) or to its effort or fast mode ("Otto turned
-// off fast mode.", Undo), as the desktop's `SettingLine`, or its change to a routine ("Otto paused
+// off fast mode.", Undo) or to View only of its Mac, as the desktop's `SettingLine`, or its change to a routine ("Otto paused
 // the routine “Rounds”.", Undo), as the desktop's `RoutineLine`. The words and when each part shows
 // are the shared ones (`engine-lines.ts`, `line-words.ts`); the look is `EngineLine`'s quiet
 // centred line, its buttons wrapped under it. A line is part of the task's record: no Close.
@@ -20,6 +20,7 @@ import { useContext, useEffect, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import {
   engineLineWords,
+  macViewOnlyLineWords,
   routineLineWords,
   runSettingLineWords,
   runsOnLineWords,
@@ -47,6 +48,7 @@ import {
   requestSetupAsk,
   type SetupAsk,
 } from "../../../../packages/ui/src/bots/setup-ask.ts";
+import { availableMac } from "../../../../packages/ui/src/format.ts";
 import type { BotOwnLine } from "../presentation/engine-lines.ts";
 import { useClawtrateState, useRuntime } from "../runtime.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
@@ -99,7 +101,9 @@ export function BotLine({
                 ? { type: "undoBotSetting", botId: line.botId, changeId: line.changeId, stamp }
                 : line.kind === "run-setting-changed"
                   ? { type: "undoRunSetting", botId: line.botId, changeId: line.changeId, stamp }
-                  : { type: "undoRoutineChange", messageId: line.messageId, stamp },
+                  : line.kind === "mac-view-only"
+                    ? { type: "undoMacLevel", botId: line.botId, changeId: line.changeId, stamp }
+                    : { type: "undoRoutineChange", messageId: line.messageId, stamp },
     ).then(
       // A routine's Undo stays under way until its line says it is undone, as the desktop's does.
       () => !routine && setPressed(null),
@@ -244,14 +248,23 @@ export function BotLine({
       </Frame>
     );
   }
-  if (line.kind === "bot-setting-changed" || line.kind === "run-setting-changed") {
-    const shows = skillLineShows(line, mine, canChange);
+  if (
+    line.kind === "bot-setting-changed" ||
+    line.kind === "run-setting-changed" ||
+    line.kind === "mac-view-only"
+  ) {
+    // Its access to the Mac: only who may change that may put it back.
+    const mayUndo =
+      canChange && (line.kind !== "mac-view-only" || availableMac(state.connection) !== undefined);
+    const shows = skillLineShows(line, mine, mayUndo);
     const words =
       line.kind === "run-setting-changed"
         ? runSettingLineWords(line, maker, shows.undoing)
-        : settingLineWords(line, maker, shows.undoing);
+        : line.kind === "mac-view-only"
+          ? macViewOnlyLineWords(line, maker, shows.undoing)
+          : settingLineWords(line, maker, shows.undoing);
     const job =
-      line.kind === "run-setting-changed" || line.undone || shows.undoing
+      line.kind !== "bot-setting-changed" || line.undone || shows.undoing
         ? null
         : settingJobWords(line);
     return (

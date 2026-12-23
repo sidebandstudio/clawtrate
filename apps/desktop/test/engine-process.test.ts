@@ -25,6 +25,7 @@ import {
 import { windowlessComputer } from "@clawtrate/engine/mac";
 import { startHostRuntime } from "../src/host/runtime.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { freePort } from "../../../packages/engine/test/socket.ts";
 import {
   EnginePortTakenError,
   KILL_WAIT_MS,
@@ -799,7 +800,7 @@ describe("what the app says when its engine can't start", () => {
 
 // The desktop's whole path behind the fakes: the main process's side, the engine's process run in
 // this one on the port it is handed, and the runtime's client.
-function inProcessEngine(home: string) {
+function inProcessEngine(home: string, firstPort?: number) {
   /** Each start's end of the channel, which closes as a process's does when it ends. */
   const ports: FakePort[] = [];
   /** What each start was sent, its secret with it. */
@@ -810,7 +811,8 @@ function inProcessEngine(home: string) {
       postMessage(message: EngineStart, transfer: FakePort[]) {
         ports.push(transfer[0]!);
         starts.push(message);
-        parent.emit("message", { data: message, ports: transfer });
+        const data = message.port === undefined ? { ...message, port: firstPort } : message;
+        parent.emit("message", { data, ports: transfer });
       },
       kill: () => true,
     });
@@ -986,7 +988,8 @@ describe("the desktop app on its engine", () => {
   });
 
   it("after the engine's process ends unasked, starts it again where it was and reconnects", async () => {
-    const engine = inProcessEngine(join(tempDir("engine-process-"), "home"));
+    // One the system gives to nobody: another test's server could take its port in between.
+    const engine = inProcessEngine(join(tempDir("engine-process-"), "home"), await freePort());
     const desktop = startDesktopEngine({ ...engine, version: "0.2.0" });
     onTestFinished(() => desktop.stop());
     const runtime = await desktop.started;
@@ -1100,10 +1103,12 @@ function refuseRemoving(path: string): { end(): void } {
   };
 }
 
-describe("the desktop app on an engine whose kept port is taken", () => {
-  it("says so, and on Try again starts again in the same home with a new secret", async () => {
-    quietErrors();
-    // An engine that kept its port, as it does once a tunnel entry is on record.
+/**
+ * A home whose engine kept its port, as it does once a tunnel entry is on record, that port, and
+ * another program of the test's on it.
+ */
+async function homeWithHeldPort() {
+  for (let round = 1; ; round += 1) {
     const home = join(tempDir("engine-process-"), "home");
     mkdirSync(home, { recursive: true });
     const added = { httpsPort: 443, target: "http://127.0.0.1:1", confirmed: true, writtenAt: 0 };
@@ -1116,8 +1121,30 @@ describe("the desktop app on an engine whose kept port is taken", () => {
     });
     const { port } = kept;
     await kept.close();
-    const holder: Server = createServer();
-    await new Promise<void>((resolve) => holder.listen(port, "127.0.0.1", resolve));
+    const holder = await listenOn(port);
+    if (holder !== undefined) return { home, port, holder };
+    // A test running beside this one took the port as the engine let it go, and won't free it
+    // when told: start over on another port. Five in a row is the engine keeping them.
+    if (round === 5)
+      throw new Error(`Port ${port} stayed taken after its engine closed, five in a row.`);
+  }
+}
+
+/** A server on `port`, or undefined when another program has it. */
+function listenOn(port: number) {
+  const server = createServer();
+  return new Promise<Server | undefined>((resolve, reject) => {
+    server.once("error", (error: NodeJS.ErrnoException) =>
+      error.code === "EADDRINUSE" ? resolve(undefined) : reject(error),
+    );
+    server.listen(port, "127.0.0.1", () => resolve(server));
+  });
+}
+
+describe("the desktop app on an engine whose kept port is taken", () => {
+  it("says so, and on Try again starts again in the same home with a new secret", async () => {
+    quietErrors();
+    const { home, port, holder } = await homeWithHeldPort();
     let freed: Promise<void> | undefined;
 
     const engine = inProcessEngine(home);

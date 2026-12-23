@@ -2,7 +2,14 @@
 // parts shows, for any screen: plain text and rules, no React and no DOM, so the phone takes them
 // too. The sentences themselves are `engineLineWords`'s; the desktop's lines are `MadeLine` and
 // `OwnRenameLine`.
-import type { Bot, BotBinding, ConnectionState, EngineLine, GatewayAccount } from "@clawtrate/core";
+import type {
+  Bot,
+  BotBinding,
+  ConnectionState,
+  EngineLine,
+  GatewayAccount,
+  LimitLowered,
+} from "@clawtrate/core";
 
 export const OPEN = "Open";
 export const UNDO = "Undo";
@@ -80,14 +87,23 @@ export function renameLineShows(
   };
 }
 
-type Undoable = Extract<
-  EngineLine,
-  { kind: "skill-learned" | "runs-on-changed" | "bot-setting-changed" | "run-setting-changed" }
->;
+type Undoable =
+  | Extract<
+      EngineLine,
+      {
+        kind:
+          | "skill-learned"
+          | "runs-on-changed"
+          | "bot-setting-changed"
+          | "run-setting-changed"
+          | "mac-view-only";
+      }
+    >
+  | LimitLowered;
 
 /**
  * What a learned skill's row, a bot's move to another model, or its change to its own settings,
- * effort or fast mode shows. `pressed` is this view's Undo of this line (its `changeId`'s), or
+ * effort, fast mode or one of its limits shows. `pressed` is this view's Undo of this line (its `changeId`'s), or
  * null; `canChange` `canChangeBots`. Undo goes while it runs and once the record says it is undone;
  * a refusal is said after the row, and Undo goes, unless pressing it `again` may work. A skill's
  * row whose line has `noUndo` offers none.

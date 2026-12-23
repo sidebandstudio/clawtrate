@@ -326,12 +326,20 @@ const unspokenAs = (version: string | null, app: string): HereEngine =>
     : { state: "too-old", version };
 
 /** What the windows are told of it: nothing of where it is, or of the app's session there. */
-function shownOf({ engine, offer }: HereStatus, on: boolean): BackgroundEngine | undefined {
+function shownOf(
+  { engine, offer }: HereStatus,
+  on: boolean,
+  /** The program's link on the person's `PATH` is there: what a command in Terminal names. */
+  launcher: boolean,
+): BackgroundEngine | undefined {
   if (engine.state === "none") return undefined;
   const shown: BackgroundEngine = { state: engine.state, app: on ? "on" : "beside" };
   if ("version" in engine && engine.version !== null) shown.version = engine.version;
   if (engine.state === "held" && engine.why !== null) shown.why = engine.why;
-  if (engine.state === "open") shown.sharing = engine.sharing;
+  if (engine.state === "open") {
+    shown.sharing = engine.sharing;
+    if (launcher) shown.launcher = true;
+  }
   if (engine.state === "stopped") {
     shown.service = engine.service;
     shown.launcher = engine.launcher;
@@ -515,6 +523,8 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   const status: HereStatus = { engine: { state: "no-answer" }, joined: false, offer: null };
   /** The engine this start is about, once known: another one in its place is never followed. */
   let engineId: string | null = null;
+  /** Whether the program's link on the person's `PATH` was there at the last look. */
+  let launcher = false;
   /**
    * The one session there this module holds, out of the list the rest of the app gets: the app
    * opens on it, or the person opened without it, or it was made once the list was handed. Null:
@@ -537,13 +547,14 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
 
   /** The app quits: nothing more is done. */
   let closed = false;
+  const quit = new AbortController();
   /** The app opens on it, with no engine of its own. */
   let on = false;
   let told = () => {};
   let said = "";
   /** Tells the follower, when what it is told of changed. */
   const tell = () => {
-    const now = JSON.stringify([shownOf(status, on), engineId]);
+    const now = JSON.stringify([shownOf(status, on, launcher), engineId]);
     if (now === said) return;
     said = now;
     told();
@@ -640,6 +651,27 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       return saved;
     });
 
+  /**
+   * Takes `gone` out of the list, before it is handed, and answers `stays` as written; null when
+   * that failed, and nothing changed. A name the person typed for one of `gone` goes to `stays`,
+   * which keeps its own, in the same write.
+   */
+  const drop = (gone: KeptComputer[], stays: KeptComputer) =>
+    inTurn(async () => {
+      const ids = new Set(gone.map(({ device }) => device.id));
+      const all = listOf(await store.load());
+      const called = all.find(
+        (kept) => ids.has(kept.device.id) && kept.called !== undefined,
+      )?.called;
+      const named = (kept: KeptComputer) =>
+        kept.device.id === stays.device.id && kept.called === undefined && called !== undefined
+          ? { ...kept, called }
+          : kept;
+      const list = all.filter(({ device }) => !ids.has(device.id)).map(named);
+      if (!(await store.save(listed(list)))) return null;
+      return list.find(({ device }) => device.id === stays.device.id) ?? stays;
+    }).catch(() => null);
+
   /** The person added this engine (`live`), with a setup link or by another address. */
   const listedAgain = (live: KeptComputer[]) => {
     const here = live.some((kept) => isLoopback(kept.host));
@@ -723,6 +755,9 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       code,
       name: deviceName,
       expired: () => false,
+      // This Mac's own background engine, by the id its control socket gave.
+      here: true,
+      quit: quit.signal,
     });
     if ("refused" in outcome) {
       const mismatch = outcome.error?.code === "PROTOCOL_MISMATCH";
@@ -796,17 +831,19 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   /** Looks, and puts what it found on `status.engine`: null for another engine in its place. */
   const seen = async () => {
     const found = await lookAt(home, platform, lookMs);
+    launcher = existsSync(launcherFile(options.personHome));
     const known = engineId ?? notes.latest()?.engineId ?? null;
     if (found.state === "none")
       status.engine =
-        known === null
+        // The app open on it knows it is there, though it never said which it is.
+        known === null && !on
           ? { state: "none" }
           : found.folder
             ? {
                 state: "stopped",
                 // Whether each file is there, and nothing more: neither is opened or run.
                 service: existsSync(macServiceFile(options.personHome)),
-                launcher: existsSync(launcherFile(options.personHome)),
+                launcher,
               }
             : { state: "gone" };
     else if (found.state === "open" && engineId !== null && found.engineId !== engineId) {
@@ -851,13 +888,32 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
         ? here.find(({ device }) => device.id === mark!.device)
         : undefined;
       const inList = here.filter((kept) => kept !== without);
-      if (inList.length > 0 && markHere(id)) {
-        // This Mac was listed since, with a setup link: nothing is kept out of the list any more.
+      // This Mac was listed since, with a setup link: nothing is kept out of the list any more,
+      // once the list says so. Until then the choice stays, and so does the session it kept.
+      const out =
+        inList.length > 0 &&
+        markHere(id) &&
+        (without === undefined || (await keep(null, without).catch(() => false)));
+      if (out) {
         forgetWithout();
-        if (without !== undefined && (await keep(null, without).catch(() => false)))
-          void letGoOf(without);
+        if (without !== undefined) void letGoOf(without);
       }
-      session = inList[0] ?? without ?? null;
+      // The one the app's own code made stays before any other: it is for this Mac at any port.
+      const { device: made } = notes.read(id) ?? {};
+      const listedOne = inList.find(({ device }) => device.id === made) ?? inList[0];
+      session = (out || !markHere(id) ? listedOne : undefined) ?? without ?? null;
+      // One engine is one computer, whatever address it was added by: the others there go, once it
+      // is open to end their sessions.
+      const extra =
+        session === null || session === without
+          ? []
+          : live.filter((kept) => kept !== session && kept !== without);
+      const merges = !handed && found.state === "open" && extra.length > 0;
+      const stays = merges && session !== null ? await drop(extra, session) : null;
+      if (stays !== null) {
+        session = stays;
+        for (const kept of extra) void letGoOf(kept);
+      }
       // One another engine's answer ended says nothing of a removal at this one.
       if (session === null && (live.length > 0 || its.some((kept) => kept.replaced)))
         return void (status.offer = "added-elsewhere");
@@ -960,7 +1016,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
    */
   const refreshed = () => inLook(() => looked(null).finally(tell));
   const drawnNow = (drawn: BackgroundEngineDrawn) => {
-    const now = shownOf(status, on);
+    const now = shownOf(status, on, launcher);
     return now?.state === drawn.state && now.offer === drawn.offer && now.app === drawn.app;
   };
   /** The app's own engine holds nothing, as `holdsNothing` read it, and nothing came since. */
@@ -975,8 +1031,13 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       state.engineWork?.move?.state !== "moving"
     );
   };
-  const restarted = ({ restart }: ThisMacHooks): Done =>
-    restart() === "working" ? "working" : "done";
+  /** Clawtrate was asked to restart, and does. */
+  let restarting = false;
+  const restarted = ({ restart }: ThisMacHooks): Done => {
+    const said = restart();
+    if (said === "restarting") restarting = true;
+    return said === "working" ? "working" : "done";
+  };
   /**
    * Lets go of a session of this app's there: the device asks for its own removal, and for that of
    * the earlier sessions it was still to end, as the list's Remove does.
@@ -985,9 +1046,18 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     const client = createEngineClient({
       device: kept.device,
       open: (url) => open(url, kept),
+      here: true,
       reconnect: false,
     });
-    void client.connect({ url: engineUrl(kept.host) });
+    // One the app's own code made is for this Mac at any port; a typed code's, for its address.
+    const now = status.engine;
+    const ours =
+      kept.engineId !== undefined && notes.read(kept.engineId)?.device === kept.device.id;
+    const host =
+      ours && now.state === "open" && now.engineId === kept.engineId
+        ? `127.0.0.1:${now.port}`
+        : kept.host;
+    void client.connect({ url: engineUrl(host) });
     return revokeDevice(client, [...(kept.toEnd ?? []), kept.device.id], REVOKE_WAIT_MS);
   };
   const forgetWithout = () => {
@@ -1072,6 +1142,11 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
         const joins = on ? undefined : async (found: Open) => void (joinable = found);
         await inLook(() => looked(joins).finally(tell));
         if (on) return (void (await kick?.()), "done");
+        // A session made once the list was handed is in no list: it is listed as a join would be.
+        const now = status.engine;
+        const unlisted = held !== null && mark === null && !restarting;
+        if (joinable === null && unlisted && status.offer === null)
+          if (now.state === "open") joinable = now;
         if (joinable === null) return "done";
         // The next start joins it by itself.
         if (ownEmpty(given)) return restarted(given);
@@ -1145,7 +1220,11 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   const late = new Promise<void>(
     (resolve) => (expire = setTimeout(resolve, options.startMs ?? START_MS)),
   );
-  const first = step().finally(searched.resolve);
+  let firstLooked = false;
+  const first = step().finally(() => {
+    firstLooked = true;
+    searched.resolve();
+  });
   await Promise.race([first, late]);
 
   handed = true;
@@ -1155,7 +1234,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     if (!on && !markHere()) held = null;
     return {
       status: () => ({ ...status }),
-      shown: () => shownOf(status, on),
+      shown: () => shownOf(status, on, launcher),
       get engineId() {
         return engineId;
       },
@@ -1174,7 +1253,9 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   // The app's own engine starts when it holds something, when there is no other, when joining the
   // other is the person's to choose, and when the other may be in the list already. A session still
   // being made is then kept, and the app lists it from its next start.
-  if (!empty || status.engine.state === "none" || status.offer !== null || unsure) {
+  // The person opened without it once: not until the look says whether that was this engine.
+  const choosing = mark !== null && !firstLooked;
+  if (!empty || status.engine.state === "none" || status.offer !== null || unsure || choosing) {
     clearTimeout(expire);
     return made(null);
   }
@@ -1196,8 +1277,13 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       // The session is given with each connect: there may be none yet.
       device: { id: "", token: "" },
       open: (url) => open(url, held!),
+      here: true,
       reconnect: false,
       fileLimits: ENGINE_SEND_LIMITS,
+      showsFiles: true,
+      showsMailFiles: true,
+      readsProgress: true,
+      showsServiceWaits: true,
       liveness: true,
     });
     let attempt = 0;
@@ -1295,6 +1381,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     /** The app quits. */
     async function stop() {
       closed = true;
+      quit.abort();
       end();
     }
     function end() {

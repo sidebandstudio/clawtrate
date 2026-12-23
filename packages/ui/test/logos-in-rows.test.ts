@@ -23,6 +23,7 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { AccountChoices } from "../src/bots/AccountChoices.tsx";
 import { Settings } from "../src/Settings.tsx";
 import { BotSettingsWithUsage } from "../src/usage/BotUsage.tsx";
+import { UsageNotes } from "../src/usage/ConversationUsage.tsx";
 
 // Drawn once on the server: a store's snapshot is its current one.
 vi.mock("react", async (importOriginal) => {
@@ -71,7 +72,7 @@ const tiles = (html: string) =>
   }));
 
 const account = (provider: string): GatewayAccount => ({
-  id: `${provider}:default`,
+  id: `${provider}:${provider}`,
   provider,
   label: null,
   type: null,
@@ -122,16 +123,16 @@ describe("the account picker (New bot, Change account)", () => {
       { size: "b-agent-logo", logo: "codex", hidden: true },
     ]);
     // The tile is inside the claude and codex rows, before their words; the row's name is its own.
-    for (const [provider, logo, plan] of [
-      ["claude", "claude-code", "Claude"],
-      ["codex", "codex", "ChatGPT"],
+    for (const [provider, logo, name] of [
+      ["claude", "claude-code", "Claude Code"],
+      ["codex", "codex", "Codex"],
     ])
       expect(html).toMatch(
         new RegExp(
-          `aria-label="Your ${plan} plan, Through ${provider} on this Mac"[^>]*data-value="${provider}:default"[^>]*><span class="agent-tile b-agent-logo" data-logo="${logo}"`,
+          `aria-label="${name}"[^>]*data-value="${provider}:${provider}"[^>]*><span class="agent-tile b-agent-logo" data-logo="${logo}"`,
         ),
       );
-    expect(html).toMatch(/data-value="acme:default"[^>]*><span class="b-choice-text">/);
+    expect(html).toMatch(/data-value="acme:acme"[^>]*><span class="b-choice-text">/);
     expect(tiles(picker(false))).toEqual([]);
   });
 });
@@ -199,9 +200,9 @@ describe("a bot's Runs on row on its Settings tab", () => {
 
   it("on the engine, the bot's agent's logo beside its name; its spoken name the same", () => {
     for (const [agent, logo, name] of [
-      // The agent's only one: its plan's name alone.
-      ["claude", "claude-code", "Your Claude plan"],
-      ["codex", "codex", "Your ChatGPT plan"],
+      // The agent's own: its program's name alone.
+      ["claude", "claude-code", "Claude Code"],
+      ["codex", "codex", "Codex"],
     ] as const) {
       const html = row(tab(true, folded(agent)));
       expect(tiles(html), agent).toEqual([{ size: "b-value-logo", logo, hidden: true }]);
@@ -220,6 +221,45 @@ describe("a bot's Runs on row on its Settings tab", () => {
       bindings: codex.bindings.map((each) => ({ ...each, provider: "acme" })),
     };
     expect(tiles(row(tab(true, other)))).toEqual([]);
+  });
+});
+
+describe("the note above the composer for a limit near its end", () => {
+  const note = (engine: boolean) => {
+    const work = { ...account("codex"), id: "codex:work", label: "Work" };
+    const window = { label: "Weekly", usedPercent: 92, resetAt: null };
+    const limits = {
+      status: "ok" as const,
+      updatedAt: null,
+      refreshing: false,
+      providers: [
+        {
+          provider: "codex",
+          displayName: engine ? "Work" : "OpenAI",
+          windows: [window],
+          error: null,
+          ...(engine && { account: work.id }),
+        },
+      ],
+    };
+    const state: ClawtrateState = {
+      ...initialState,
+      connection: connectionOf(engine),
+      accounts: { ...initialAccountsState, accounts: engine ? [...LIST, work] : [] },
+      usage: { ...initialUsage, limits },
+    };
+    const bot = { id: "ada", name: "Ada", model: "codex/model-a" } as unknown as Bot;
+    const html = draw(state, createElement(UsageNotes, { bot }));
+    return /data-testid="limit-note"><p>([^<]*)</.exec(html)?.[1];
+  };
+
+  it("#4656: names the engine's subscription by its program and given name, and a gateway's as before", () => {
+    expect(note(true)).toMatch(
+      /^Codex\u00a0·\u00a0Work reports 92% of its weekly limit used, [^.]*\.$/,
+    );
+    expect(note(false)).toMatch(
+      /^OpenAI reports 92% .*\. It doesn&#x27;t say which of your OpenAI accounts\.$/,
+    );
   });
 });
 
@@ -273,18 +313,19 @@ describe("Usage's limits", () => {
     );
   };
 
-  it("on the engine, each plan's card beside its agent's logo; one without, and a gateway's, as before", () => {
+  it("on the engine, each plan's row beside its agent's logo; one without, and a gateway's, as before", () => {
     const html = usage(true);
     const limits = /data-testid="limits"[\s\S]*$/.exec(html)![0];
-    expect(tiles(limits)).toEqual([
-      { size: "b-value-logo", logo: "claude-code", hidden: true },
-      { size: "b-value-logo", logo: "codex", hidden: true },
-      { size: "b-value-logo", logo: "codex", hidden: true },
-    ]);
-    expect(limits).toContain('<span class="c-limit-which settings-card-title">acme<');
+    expect(
+      [
+        ...limits.matchAll(/<span class="sp-icon"[^>]*data-logo="([^"]+)" aria-hidden="true">/g),
+      ].map(([, logo]) => logo),
+    ).toEqual(["claude-code", "codex", "codex"]);
+    expect(limits).toContain('<span class="u-plan-name"><span><b><bdi>acme<');
     expect(limits).toMatch(
-      /data-logo="codex"[^>]*>.*?<\/span>Your ChatGPT plan\u00a0·\u00a0Work<\/span>/,
+      /data-logo="codex"[^>]*>(?:(?!u-plan-name).)*<bdi>Codex\u00a0·\u00a0Work<\/bdi>/,
     );
+    expect(html).not.toContain("agent-tile");
     expect(tiles(usage(false))).toEqual([]);
   });
 });

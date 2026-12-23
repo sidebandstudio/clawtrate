@@ -247,7 +247,7 @@ describe("#55: how a run ended, in the chat's rows", () => {
     expect(noteOf(also, [{ ...BOT, id: "marlow", name: "Marlow" }])).toBe(
       [
         "Stopped after 12s. Completed actions are not undone.",
-        "Stopped with it: 1 helper run and Marlow's run for this message.",
+        "Also stopped: 1 helper run and Marlow.",
         "The message to pip may or may not have been delivered.",
       ].join("\n"),
     );
@@ -848,6 +848,7 @@ describe("#1649: Get help on a failed run, on iPhone", () => {
       "program",
       "subscription",
       "folder",
+      "space",
       "attempt",
     ]);
     for (const check of checks) {

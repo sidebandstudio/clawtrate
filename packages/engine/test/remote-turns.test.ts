@@ -66,6 +66,7 @@ import {
   NO_FILES_THERE,
   OPEN_ASKS,
   OUTSIDE_A_TURN_A_MINUTE,
+  RulesNotHeldThereError,
   SENT_TOO_MUCH,
   SESSION_CLOSED,
   SHOWN_A_TURN,
@@ -201,7 +202,8 @@ function homeAgent(opened: OpenSessionInput[], reply: { text: string }): AgentAd
  * A home with Pip, which works on a machine that joined it, and that machine's `work` running with
  * `machineAgent` as its own Codex. `set` is written to Pip's row while the home is stopped; `before`
  * runs while Pip still works at home, on `options.first` as its Codex when given. With a null set,
- * Pip keeps working at home. The bots `options.there` lists work on the machine too.
+ * Pip keeps working at home. The bots `options.there` lists work on the machine too. `options.record`
+ * is given the home's record while it is stopped.
  */
 async function machineAndHome(
   machineAgent: AgentAdapter,
@@ -212,6 +214,7 @@ async function machineAndHome(
     computerHost?: ComputerHost;
     there?: string[];
     name?: string;
+    record?: (db: DatabaseSync) => void;
   } = {},
 ) {
   const engineHome = join(tempDir("engine-home-"), "home");
@@ -222,7 +225,12 @@ async function machineAndHome(
     const running = await startEngine({
       home: engineHome,
       remoteTurns: true,
-      google: { clientId: "test", groups: ["mail", "calendar"], keychain: memoryKeychain() },
+      google: {
+        clientId: "test",
+        clientSecret: "made-up",
+        groups: ["mail", "calendar"],
+        keychain: memoryKeychain(),
+      },
       ownerSecret: SECRET,
       agents: new Map([["codex", agent]]),
       env: { ONLY_AT_HOME: "home-value" },
@@ -265,6 +273,7 @@ async function machineAndHome(
     const db = new DatabaseSync(join(engineHome, "record.sqlite"));
     for (const id of [botId, ...(options.there ?? [])])
       db.prepare(`UPDATE bots SET works_on = ?, ${set} WHERE id = ?`).run(machineId, id);
+    options.record?.(db);
     db.close();
   }
 
@@ -483,7 +492,12 @@ function proxyCall(
 }
 
 /** Pip and Ada, each with a finished task; with `adaThere`, Ada works on Pip's machine too, run by it. */
-async function withWork(agent: ScriptedAgent, local = false, adaThere?: AgentAdapter) {
+async function withWork(
+  agent: ScriptedAgent,
+  local = false,
+  adaThere?: AgentAdapter,
+  record?: (db: DatabaseSync) => void,
+) {
   let other = "";
   let own = "";
   const there: string[] = [];
@@ -527,16 +541,23 @@ async function withWork(agent: ScriptedAgent, local = false, adaThere?: AgentAda
       ).toBeUndefined();
     }
   };
-  const at = await machineAndHome(machine, local ? null : undefined, setUp, { there });
+  const at = await machineAndHome(machine, local ? null : undefined, setUp, {
+    there,
+    ...(record && { record }),
+  });
   return { ...at, own, other };
 }
 
-async function reading(local = false, adaThere?: AgentAdapter) {
+async function reading(
+  local = false,
+  adaThere?: AgentAdapter,
+  record?: (db: DatabaseSync) => void,
+) {
   const agent = scripted(
     [{ type: "ask", id: "q1", kind: "question", prompt: "Ready?" }],
     [{ type: "ask", id: "q2", kind: "question", prompt: "Done?" }],
   );
-  const at = await withWork(agent, local, adaThere);
+  const at = await withWork(agent, local, adaThere, record);
   await command(at.me, "message.send", {
     taskId: at.taskId,
     text: "Report.",
@@ -723,6 +744,25 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect((await next.call("read_task", { message_id })).error).toBe(true);
   });
 
+  it("#4324: the full text of another bot's long answer counts by the words of the run that gave it", async () => {
+    const long = "A".repeat(9000) + "End.";
+    const ada = new ScriptedAgent({ turns: [[{ type: "say", pieces: [long] }]] });
+    // As if someone who may only send messages had spoken there: the record is the engine's alone
+    // while it runs.
+    const { call } = await reading(false, ada, (db) =>
+      db.exec(`CREATE TRIGGER visitor AFTER INSERT ON messages WHEN NEW.text = 'Details?'
+        BEGIN UPDATE messages SET allowed = 'operate' WHERE id = NEW.id; END`),
+    );
+    expect((await call("rename_bot", { name: "Rex" })).error).toBe(false);
+    const sent = await call("message_bot", { bot: "Ada", message: "Details?", wait: true });
+    const message_id = /message_id "([^"]+)"/.exec(sent.text)?.[1];
+    expect((await call("read_task", { message_id })).text).toContain("End.");
+    expect(await call("rename_bot", { name: "Otto" })).toMatchObject({
+      error: true,
+      text: expect.stringContaining("Someone whose words you were given"),
+    });
+  });
+
   it("#2531: a remote session has no tools for accounts connected at home", async () => {
     const { client } = await reading();
     const names = (await client.listTools()).tools.map((tool) => tool.name);
@@ -770,7 +810,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(await command(me, "bot.update", { botId, model: "gpt-x" })).toMatchObject({ ok: true });
     expect(await call("set_bot_model", { subscription: "codex", model: "default" })).toMatchObject({
       error: false,
-      text: "Pip now runs on your ChatGPT plan, Codex's own choice of model.",
+      text: "Pip now runs on Codex, with the model Codex picks.",
     });
     expect(
       await call("set_bot_model", { bot: "Pip", subscription: "codex", model: "default" }),
@@ -796,7 +836,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     });
     expect(
       (await call("set_bot_model", { bot: "Ada", subscription: "codex", model: "default" })).text,
-    ).toMatch(/^Ada now runs on your ChatGPT plan, Codex's own choice of model\./);
+    ).toMatch(/^Ada now runs on Codex, with the model Codex picks\./);
   });
 
   it("#2531: at home a bot keeps the profile, other bots' jobs, linked tasks and their work in briefs", async () => {
@@ -1475,7 +1515,11 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     const reply = "w".repeat(256 * 1024);
     const replies = KEPT_A_TURN / reply.length + 2;
     const program = scripted(
-      Array.from({ length: replies }, () => ({ type: "say", pieces: [reply] }) as const),
+      // Each its own: the same words right after themselves are written once.
+      Array.from(
+        { length: replies },
+        (_, at) => ({ type: "say", pieces: [`${at} ${reply}`] }) as const,
+      ),
     );
     let closed = false;
     const agent: AgentAdapter = {
@@ -1784,6 +1828,54 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     );
   });
 
+  it("#4320: a turn a rule stopped on another machine says what one stopped here says", async () => {
+    const line = notHeldLine("Codex", ["using docs"]);
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => scripted().capabilities(),
+      openSession: async () => {
+        throw new RulesNotHeldError(line, ["mcp__docs"]);
+      },
+    };
+    const at = await machineAndHome(agent);
+    await command(at.me, "bot.update", { botId: at.botId, rules: { deny: ["mcp__docs"] } });
+    await at.send("Plan the launch.");
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        { status: "failed", failureMessage: line, failureDetail: line, failureChoice: "rules" },
+      ]),
+    );
+    // The bot's Rules page says the same as the card.
+    at.me.send({ t: "follow", stream: "shell" });
+    const shell = await until(at.me, (frame) => frame.t === "shell");
+    expect(shell.bots).toContainEqual(
+      expect.objectContaining({
+        id: at.botId,
+        ruleStatus: { deny: { mcp__docs: "not-enforced" } },
+      }),
+    );
+  });
+
+  it("#4320: a machine says a rule stopped it beside the same reason, which a home from before reads as it did", async () => {
+    const line = notHeldLine("Codex", ["using docs"]);
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => scripted().capabilities(),
+      openSession: async () => {
+        throw new RulesNotHeldError(line, ["mcp__docs"]);
+      },
+    };
+    const at = await machineAndFakeHome(agent);
+    const answer = await at.open("s1")();
+    expect(answer).toMatchObject({
+      kind: "answer",
+      ok: false,
+      reason: line,
+      rulesNotHeld: true,
+      unheld: ["mcp__docs"],
+    });
+  });
+
   it("#2531: a session there is told only of the bots its bot can message", async () => {
     const agent = scripted([{ type: "say", pieces: ["Hi."] }]);
     const there: string[] = [];
@@ -1875,6 +1967,31 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       .filter((message) => message.role === "system")
       .map((message) => message.text);
     expect(lines).toEqual([carriedOnLine("codex")]);
+  });
+
+  it("#4322: a bot there asked from a bot team's open chat is given what was said in it", async () => {
+    const agent = scripted([{ type: "say", pieces: ["There."] }]);
+    let chat = "";
+    const at = await machineAndHome(agent, undefined, async (me, _taskId, botId) => {
+      const make = async (kind: string, payload: Frame) =>
+        ((await command(me, kind, payload)).made as string[])[0]!;
+      const lead = await make("bot.create", { name: "Ada", job: "Leads.", agent: "codex" });
+      await settle(async () => expect(await botNow(me, "Ada")).toMatchObject({ status: "ready" }));
+      const members = [{ botId: lead }, { botId }];
+      const team = { name: "Homes", leadBotId: lead, members, route: "open" };
+      chat = await make("botTeam.chat", { teamId: await make("botTeam.create", team) });
+      await make("message.send", { taskId: chat, text: "The launch is on Friday." });
+      await settle(async () =>
+        expect((await snapshot(me, chat)).turns).toMatchObject([{ status: "finished" }]),
+      );
+    });
+    const asked = { taskId: chat, botId: at.botId, text: "Is it ready?" };
+    expect(await command(at.me, "task.handTo", asked)).toMatchObject({ ok: true });
+    await settle(() => expect(agent.started).toHaveLength(1));
+    const { text, context } = agent.started[0]!;
+    expect(text).toBe("Is it ready?");
+    expect(context).toMatch(/\[The person, [^\]]+\]\n> The launch is on Friday\./u);
+    expect(context).toMatch(/\[The bot Ada, [^\]]+\]\n> At home/u);
   });
 
   it("#4332: a turn there whose conversation is too long goes on in a new one there, handed what was said", async () => {
@@ -2241,6 +2358,27 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
     expect(agent.started).toHaveLength(1);
   });
 
+  it("#1649: Get help on a bot on another machine says whether it is connected, and none of this computer's program or sign-in", async () => {
+    const at = await machineAndHome(scripted());
+    const help = async (payload: Frame = {}) =>
+      (await ask(at.me, "read", "help.check", { botId: at.botId, ...payload })).value as Frame;
+    const elsewhere = {
+      agents: [{ agent: "codex", state: "unknown", signInCommand: null }],
+      bot: expect.objectContaining({
+        elsewhere: true,
+        computer: { name: "Spare laptop", connected: true },
+      }),
+    };
+    expect(await help()).toMatchObject(elsewhere);
+    // Check again looks at nothing here for it.
+    expect(await help({ fresh: true })).toMatchObject(elsewhere);
+    await at.drop();
+    expect(await help()).toMatchObject({
+      agents: elsewhere.agents,
+      bot: expect.objectContaining({ computer: { name: "Spare laptop", connected: false } }),
+    });
+  });
+
   it("#4509: a run cut off by a machine that disconnected names it without .local", async () => {
     const agent = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
     const at = await machineAndHome(agent, undefined, undefined, { name: "Spare laptop.local" });
@@ -2435,6 +2573,63 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
     expect(agent.started).toHaveLength(1);
   });
 
+  it("#2532: a routine due just after its machine's link was lost waits for it rather than being skipped", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Planned."] }]);
+    const at = await machineAndHome(agent);
+    // Long after the home's start, so only the lost link counts.
+    at.clock.advance(3_600_000);
+    await at.drop();
+    const created = await command(at.me, "checkin.create", {
+      botId: at.botId,
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "once", at: at.clock.now() + 30_000 },
+    });
+    const checkInId = (created.made as string[])[0]!;
+    const runs = async () =>
+      ((await ask(at.me, "read", "checkin.runs", { checkInId })).value as { runs: Frame[] }).runs;
+    at.clock.advance(30_000);
+    await settle(async () => expect(await runs()).toMatchObject([{ status: "sent" }]));
+    expect(agent.started).toEqual([]);
+    await at.back();
+    await settle(async () =>
+      expect(await runs()).toMatchObject([{ status: "sent", turn: { state: "done" } }]),
+    );
+    expect(agent.started).toHaveLength(1);
+  });
+
+  it("#2532: a routine due once its machine has connected, before it says what its agents can do, waits for that rather than being skipped", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Planned."] }]);
+    const at = await machineAndHome(agent);
+    await at.drop();
+    const created = await command(at.me, "checkin.create", {
+      botId: at.botId,
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+    });
+    const checkInId = (created.made as string[])[0]!;
+    const runs = async () =>
+      ((await ask(at.me, "read", "checkin.runs", { checkInId })).value as { runs: Frame[] }).runs;
+    // The machine's session, welcomed, that says nothing more.
+    const machine = await connect(at.running.port);
+    machine.send({
+      t: "hello",
+      protocol: ENGINE_PROTOCOL,
+      credential: readWork(at.work).home!.token,
+    });
+    expect(await machine.next()).toMatchObject({ t: "welcome" });
+    at.clock.advance(3_600_000);
+    await settle(async () => expect(await runs()).toMatchObject([{ status: "sent" }]));
+    expect(agent.started).toEqual([]);
+    machine.socket.close();
+    await at.back();
+    await settle(async () =>
+      expect(await runs()).toMatchObject([{ status: "sent", turn: { state: "done" } }]),
+    );
+    expect(agent.started).toHaveLength(1);
+  });
+
   it("#2532: a question left open outlives a machine's cut-off until it is answered, and an approval can't be granted after it", async () => {
     const agent = sessionsOf(
       [
@@ -2544,6 +2739,22 @@ describe("the home's remote adapter", () => {
     engineToolCard: () => "card",
     model: "gpt",
   };
+
+  it("#4320: takes a rule's refusal there as one only when the machine says so, as one from before doesn't", async () => {
+    const line = notHeldLine("Codex", ["using docs"]);
+    for (const [mark, Kind] of [
+      [{ rulesNotHeld: true }, RulesNotHeldThereError],
+      [{}, Error],
+    ] as const) {
+      const { sent, link, adapter } = linked();
+      const opening = adapter.openSession(input);
+      link.receive({ kind: "answer", id: sent[0]!.id, ok: false, reason: line, ...mark });
+      const error = await opening.catch((thrown: unknown) => thrown);
+      expect(error).toBeInstanceOf(Kind);
+      expect(error instanceof RulesNotHeldThereError).toBe(Kind === RulesNotHeldThereError);
+      expect((error as Error).message).toBe(line);
+    }
+  });
 
   it("#2531: sends the machine no folder, environment, program home or token of the home's", async () => {
     const { sent, link, adapter } = linked();
@@ -3642,6 +3853,7 @@ describe("a machine's own checks, whatever its home asks", () => {
     { kind: "file_change" },
     { kind: "command", command: "cat > ../../../work.json" },
     { kind: "access" },
+    { kind: "access", paths: ["../../.."] },
   ] as const)(
     "#4484: the home cannot approve a change to this computer's work settings, %j",
     async (action) => {
@@ -3681,6 +3893,36 @@ describe("a machine's own checks, whatever its home asks", () => {
         expect.objectContaining({ event: expect.objectContaining({ type: "request" }) }),
       );
       expect(readWork(at.work).limit).toBe("ask");
+    },
+  );
+
+  it.each([
+    { kind: "command", command: "cd sub && ls *.ts" },
+    { kind: "access", paths: [] },
+  ] as const)(
+    "#4484: the home can approve what can't change this computer's work settings, %j",
+    async (action) => {
+      const agent = scripted([
+        { type: "ask", id: "a1", kind: "approval", prompt: "Go ahead?", action },
+      ]);
+      const at = await machineAndFakeHome(agent);
+      setWork(at.work, { limit: "ask" });
+      expect(await at.open("s1", { permissionMode: "full-access" })()).toMatchObject({ ok: true });
+      expect(await at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] })).toMatchObject({
+        ok: true,
+      });
+      await settle(() =>
+        expect(at.heard).toContainEqual(
+          expect.objectContaining({
+            event: expect.objectContaining({ type: "request", id: "a1", status: "open", action }),
+          }),
+        ),
+      );
+      const allowed = await at.call("s1", "respond", {
+        requestId: "a1",
+        answer: { optionId: "allow" },
+      });
+      expect(allowed).toMatchObject({ ok: true });
     },
   );
 

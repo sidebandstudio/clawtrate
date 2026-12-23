@@ -1,0 +1,38 @@
+- status
+- region "Bot teams":
+  - button "Back to settings"
+  - heading "Bot teams" [level=3]
+  - button "Describe a team"
+  - button "New team"
+  - heading "No bot teams" [level=4]
+  - paragraph: Choose two or more bots and give each a part of the job.
+  - dialog "New team":
+    - heading "New team" [level=2]
+    - button "Close"
+    - text: Team name
+    - textbox "Team name":
+      - /placeholder: e.g. Real estate
+      - text: Release check
+    - text: Shared goal
+    - textbox "Shared goal":
+      - /placeholder: What should the team deliver?
+      - text: Say whether this week's version is ready.
+    - group "Choose 2 to 6 bots":
+      - heading "Choose 2 to 6 bots 2 selected" [level=3]
+      - button "Select all"
+      - checkbox "Juniper"
+      - text: Juniper research
+      - checkbox "Marlow" [checked]
+      - text: Marlow editing
+      - checkbox "Otto" [checked]
+      - text: Otto home server operations
+      - checkbox "Pip"
+      - text: Pip planning
+      - checkbox "Quartermaster of the Family Calendar and Errands"
+      - text: Quartermaster of the Family Calendar and Errands household logistics
+    - text: Example task (optional)
+    - textbox "Example task (optional)"
+    - button "Cancel"
+    - button "Set roles"
+  - status
+- status

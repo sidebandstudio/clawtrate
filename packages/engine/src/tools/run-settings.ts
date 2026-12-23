@@ -1,11 +1,20 @@
-// The tools a bot changes its own effort and fast mode with (#3873), each with the write its
-// settings make (`bots/run-settings.ts`), said in a line with Undo, then read back. Both change
-// only the bot itself, from its next run. `set_fast_mode` turns fast mode off and never on: on
+// The tools a bot changes its own effort and fast mode with (#3873), and lowers its daily run limit
+// with (#4319) and sets or lowers its weekly limit in tokens (#4659), each with the write its
+// settings make (`bots/run-settings.ts`), said in a line with Undo, then read back. Each changes only the bot itself, effort and fast mode from its next run. `set_fast_mode` turns fast mode off and never on: on
 // uses the person's plan faster, and only the person turns it on, with its switch.
 import { z } from "zod";
-import { modelOf } from "../bots/run-settings.ts";
+import { modelOf, ONLY_LOWER, weekLimitText } from "../bots/run-settings.ts";
 import { effortOn } from "../agents/models.ts";
-import { isOffered, MODEL_TEXT_MAX_CHARS } from "../wire/frames.ts";
+import { dayOf, ownZone } from "../turns/run-limit.ts";
+import { tokensText } from "../turns/week-limit.ts";
+import {
+  isOffered,
+  MODEL_TEXT_MAX_CHARS,
+  RUNS_A_DAY_MAX,
+  WEEK_TOKENS_MAX,
+  WEEK_TOKENS_MIN,
+  type BotWeek,
+} from "../wire/frames.ts";
 import { defineTool, refuse, type Tool, type ToolContext } from "./tool.ts";
 
 const NOT_READY = "Your settings can't be changed now. Nothing was changed.";
@@ -25,10 +34,11 @@ function own(context: ToolContext) {
 }
 
 /** Commits the bot's own change, or refuses in the engine's words. */
-function commit(context: ToolContext, payload: Record<string, unknown>): void {
+function commit(context: ToolContext, payload: Record<string, unknown>) {
   const { botId, taskId } = context;
   const result = context.commit("bot.run-setting.change", { botId, taskId, ...payload });
   if (result.receipt.status === "refused") refuse(result.receipt.error ?? NOT_SAVED);
+  return result;
 }
 
 /**
@@ -148,5 +158,107 @@ export const setFastMode = defineTool({
   },
 });
 
-/** The tools of a bot's own effort and fast mode, each an action of its settings. */
-export const RUN_SETTING_TOOLS: readonly Tool[] = [setEffort, setFastMode];
+export const setRunLimit = defineTool({
+  name: "set_run_limit",
+  description:
+    "Lowers your own daily run limit, Runs a day in your settings, or sets a first one: only when " +
+    "the person asks you to in the chat. At the limit your routines are skipped and other bots " +
+    "can't message you until the next day; the person's own messages always run. Only the person " +
+    "can raise the limit or turn it off, in your settings. It holds at once. The task shows a line " +
+    "saying you changed it, and the person can undo it. Returns your limit as it is saved now and " +
+    "how many runs you have used today, or why nothing was changed.",
+  input: {
+    runs_a_day: z
+      .number()
+      .int()
+      .min(0)
+      .max(RUNS_A_DAY_MAX)
+      .describe("How many runs you may have in a day, fewer than your limit now."),
+  },
+  run({ runs_a_day: runsADay }, context) {
+    const { bot } = own(context);
+    const { turnId } = context;
+    // 0 asks to turn it off, which only the person does.
+    const asked = runsADay === 0 ? null : runsADay;
+    if (bot.runsADay === asked) {
+      return `Your daily run limit is already ${asked ?? "off"}. Nothing was changed.`;
+    }
+    if (asked === null) return refuse(ONLY_LOWER(bot.runsADay!).refused);
+    const at = commit(context, { setting: "runs", runsADay, turnId }).events[0]!.occurredAt;
+    const [now, used] = context.record.view((state) => [
+      state.bot(context.botId)?.runsADay ?? null,
+      state.runsBetween(context.botId, dayOf(at)),
+    ]);
+    if (now !== runsADay) return `Your daily run limit is ${now ?? "off"} now, not ${runsADay}.`;
+    return (
+      `Your daily run limit is now ${now}. You have used ${used} today` +
+      `${used < now ? "." : ", so routines and other bots can't start you again until tomorrow."}`
+    );
+  },
+});
+
+export const setWeekLimit = defineTool({
+  name: "set_week_limit",
+  description:
+    "Sets your own weekly limit in tokens, or lowers the one you have: only when the person asks " +
+    "you to in the chat. A first one holds every week and pauses new work when it is reached; of " +
+    "one you have, only the number changes. Only a person can raise or remove the limit, have it " +
+    "only warn, or have it hold for one week only, in Settings › Usage: when that is what they " +
+    "ask for, tell them so and don't call this. It holds at once. The task shows a line saying " +
+    "you changed it, and the person can undo it. Returns your limit as it is saved now, what you " +
+    "have used this week and when the week ends, or why nothing was changed.",
+  input: {
+    // Its range is checked with the change, which refuses it in the words the person's dialog has.
+    tokens: z
+      .number()
+      .describe(
+        `How many tokens you may use in a week, from ${WEEK_TOKENS_MIN} to ${WEEK_TOKENS_MAX}: ` +
+          "fewer than your limit now, if you have one.",
+      ),
+  },
+  run({ tokens }, context) {
+    own(context);
+    const { botId, turnId } = context;
+    const [changed] = commit(context, { setting: "week", tokens, turnId }).events;
+    if (changed === undefined) {
+      const kept = context.record.view((state) => state.bot(botId)?.weekLimit);
+      const now =
+        tokens === 0 || !kept
+          ? "You have no weekly limit"
+          : `Your weekly limit is already ${weekLimitText(kept)}`;
+      return `${now}. Nothing was changed.`;
+    }
+    const week = context.record.readers()["bot.week"]!({ botId, now: changed.occurredAt });
+    if ("refused" in week) return refuse(week.refused);
+    const { limit, used, reached, unreported, partly, countedFrom, resetsAt } =
+      week.value as unknown as BotWeek;
+    if (limit === null) return "You have no weekly limit now.";
+    const atLeast = unreported + partly > 0 || countedFrom !== null ? "at least " : "";
+    const ends = new Date(resetsAt).toLocaleString("en-US", {
+      timeZone: ownZone(),
+      weekday: "long",
+      month: "long",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      timeZoneName: "short",
+    });
+    return (
+      `Your weekly limit is now ${weekLimitText({ until: null, ...limit })}. You have used ` +
+      `${atLeast}${tokensText(used)} tokens this week, which ends ${ends}. ` +
+      (!reached
+        ? "This run is counted once it ends."
+        : limit.pause
+          ? "That reaches the limit, so new work pauses now. This run still finishes."
+          : "That reaches the limit, which is only a warning, so you can go on.")
+    );
+  },
+});
+
+/** The tools of a bot's own effort, fast mode and limits, each an action of its settings. */
+export const RUN_SETTING_TOOLS: readonly Tool[] = [
+  setEffort,
+  setFastMode,
+  setRunLimit,
+  setWeekLimit,
+];

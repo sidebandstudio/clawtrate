@@ -18,6 +18,7 @@ import type {
   StartedTaskState,
   StepRaw,
   Task,
+  Transcript,
   TranscriptItem,
 } from "@clawtrate/core";
 import {
@@ -32,6 +33,8 @@ import {
 } from "@clawtrate/core";
 import { BOT_MESSAGES_LABEL } from "../bots/bot-messages.ts";
 import { THREAD_STATE_WORDS } from "../thread-links.ts";
+import { macControlOutcome, macControlWords } from "./mac-control-words.ts";
+import { titleWords } from "./question-draft.ts";
 import { stopAskingOutcome, stopAskingWords } from "./stop-asking-words.ts";
 import type { RawContent } from "./raw.ts";
 import { timeOf, tookOf } from "./raw-format.ts";
@@ -129,8 +132,10 @@ export type ApprovalView = {
   };
   /** Who is asking, when it is not the task's own bot. */
   askerLine: string | null;
-  /** Why the agent says it asks, when it gave a reason; or what a `stopAsking` card does. */
+  /** Why the agent says it asks, when it gave a reason; or what an `ownSetting` card does. */
   reason: string | null;
+  /** What allowing it ends, where the engine says so. */
+  ends: string | null;
   warnings: string[];
   /** The exact text decided on, and its label. */
   exact: { label: string; text: string } | null;
@@ -152,8 +157,11 @@ export type ApprovalView = {
    * "Always allow" the engine's own, with no form.
    */
   engine: boolean;
-  /** The bot asks to turn its Ask before changes off: `notHere` where only another person may. */
-  stopAsking?: { notHere: string };
+  /**
+   * The bot asks for a setting of its own, its Ask before changes off or control of its Mac:
+   * `notHere` where only another person may.
+   */
+  ownSetting?: { notHere: string };
 };
 
 export function approvalView(
@@ -166,11 +174,18 @@ export function approvalView(
   const own = taskBot?.name ?? "The bot";
   const asker = nameOf(bots, card.agentId, own);
   const asking = card.relation === "helper" ? `A helper of ${own}` : asker;
-  const asks = card.stopAsking === undefined ? null : stopAskingWords(asker);
+  const asks =
+    card.stopAsking !== undefined
+      ? stopAskingWords(asker)
+      : card.action?.macControl !== undefined
+        ? macControlWords(asker, on)
+        : null;
   // A plugin's request names its action in the plugin's own words, shown as sent in the summary;
   // an engine request whose call the engine recorded, in the shared plain words.
   const headline =
-    card.action && card.plugin ? approvalHeadline(card.action, card.plugin.title ?? "") : null;
+    card.action && card.plugin && !asks
+      ? approvalHeadline(card.action, card.plugin.title ?? "")
+      : null;
   const title = asks
     ? asks.title
     : headline
@@ -293,6 +308,9 @@ export function approvalView(
     summary,
     askerLine,
     reason: asks ? asks.line : (headline && card.action?.reason) || null,
+    ends: card.action?.closesAccounts
+      ? `If you allow this, ${own} can't use your accounts in this chat any more.`
+      : null,
     warnings: approvalWarnings(card),
     exact,
     argv,
@@ -308,7 +326,7 @@ export function approvalView(
     },
     noun: card.kind === "exec" ? "command" : "action",
     engine: headline !== null || asks !== null,
-    ...(asks && { stopAsking: { notHere: asks.notHere } }),
+    ...(asks && { ownSetting: { notHere: asks.notHere } }),
   };
 }
 
@@ -392,6 +410,11 @@ export function resolvedView(
     const restarted = card.reason === "engine-restarted" || run?.restarted === true;
     const outcome = stopAskingOutcome(card, name, restarted);
     const tone = card.status === "allowed" ? "accent" : null;
+    return { ...outcome, tone, saved: null, winner: null };
+  }
+  if (card.action?.macControl !== undefined) {
+    const outcome = macControlOutcome(card, name, on);
+    const tone = outcome.tag === "Allowed" ? "accent" : null;
     return { ...outcome, tone, saved: null, winner: null };
   }
   const grant = standingGrant(card);
@@ -575,7 +598,7 @@ export function questionNote(card: QuestionCard, run: Pick<Run, "state"> | undef
 /** The card's accessible name. */
 export function questionName(card: QuestionCard, botName: string): string {
   const first = card.questions[0];
-  return `${botName} asks: ${first?.question || first?.header || "a question"}`;
+  return `${botName} asks: ${(first && titleWords(card, first)) || "a question"}`;
 }
 
 // Messaged cards --------------------------------------------------------------------
@@ -1093,6 +1116,27 @@ export function recipientTask(card: BotMessageCard): { botId: string; key: strin
   return card.recipient.source === "result" && card.recipient.sessionKey !== null && id !== null
     ? { botId: id, key: card.recipient.sessionKey }
     : null;
+}
+
+/**
+ * Whether the run an engine's Messaged card's message went to waits on the person now, as the
+ * recipient's row in the list says: what else that task asks, from a run of its own, is not this
+ * message's. Where a later message joined the same run, only the later card has it.
+ */
+export function waitsHere(
+  card: BotMessageCard,
+  theirs: Task | undefined,
+  transcript: Pick<Transcript, "runs"> | undefined,
+): boolean {
+  const runId = card.recipientRunId;
+  if (!card.engine || runId === null || theirs?.waitingFor === undefined) return false;
+  // A request's id begins with its run's (`cardId` in the engine client).
+  const open = theirs.openRequests ?? [theirs.asking?.requestId ?? ""];
+  if (!open.some((id) => id.startsWith(`${runId}:`))) return false;
+  const last = transcript?.runs
+    .flatMap((run) => run.steps)
+    .findLast((step) => step.messaged?.turnId === runId);
+  return last === undefined || last.id === card.stepId;
 }
 
 /** What a card says of a task the list here doesn't hold, which it can't open. */

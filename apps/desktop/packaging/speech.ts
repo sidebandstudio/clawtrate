@@ -7,14 +7,16 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CALLS } from "../../../packages/engine/src/calls/on.ts";
 import { APP_ID } from "../src/main/identity.ts";
+import { checkUniversal } from "./mac-slices.ts";
 
 export const SPEECH_FILE = "ClawtrateSpeech";
 export const SPEECH_ID = `${APP_ID}.speech`;
 
 /** What macOS shows a person when it asks for each, word for word: in the app's and the helper's Info.plist. */
 export const USAGE_STRINGS = {
-  NSMicrophoneUsageDescription: "Clawtrate listens only while you call or dictate to a bot.",
+  NSMicrophoneUsageDescription: `Clawtrate listens only while you ${CALLS ? "call or dictate" : "dictate"} to a bot.`,
   NSSpeechRecognitionUsageDescription: "Clawtrate turns what you say into text on this Mac.",
 } as const;
 
@@ -28,7 +30,7 @@ const LIBRARIES = new Set([
   "/usr/lib/libobjc.A.dylib",
   "/usr/lib/libSystem.B.dylib",
 ]);
-/** Speech stays on this Mac. The helper must never import a way to the network. */
+/** Only the app sends a recording anywhere. The helper must never import a way to the network. */
 const NETWORK =
   /^_(?:socket|connect|getaddrinfo|sendto|OBJC_CLASS_\$_NSURL(?:Session|Connection))$/;
 
@@ -79,6 +81,7 @@ export function buildSpeech(helpers: string): void {
         join(import.meta.dirname, "mac", "speech.m"),
         join(import.meta.dirname, "mac", "speech-words.m"),
         join(import.meta.dirname, "mac", "speech-session.m"),
+        join(import.meta.dirname, "mac", "speech-sound.m"),
         join(import.meta.dirname, "mac", "speech-voice.m"),
         "-o",
         join(helpers, SPEECH_FILE),
@@ -151,7 +154,7 @@ export function checkSpeech(app: string): void {
   const stat = lstatSync(file);
   if (!stat.isFile() || !(stat.mode & 0o100))
     throw new Error(`${SPEECH_FILE} is not an executable file.`);
-  execFileSync("/usr/bin/lipo", [file, "-verify_arch", "arm64", "x86_64"]);
+  checkUniversal(file);
   execFileSync("codesign", ["--verify", "--strict", "--all-architectures", file]);
   const binary = readFileSync(file);
   for (const [key, text] of Object.entries({ CFBundleIdentifier: SPEECH_ID, ...USAGE_STRINGS }))

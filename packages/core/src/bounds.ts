@@ -543,7 +543,7 @@ export function worstCase(bound: Bound, pools: Map<string, number> = new Map()):
         const items = bound.max * (worstCase(bound.item, inner) + 1);
         let pooled = 0;
         for (const [name, count] of Object.entries(bound.pools)) {
-          pooled += count * (worstCase(pooledItem(bound.item, name)!, pools) + 1);
+          pooled += count * (worstCase(pooledItem(bound.item, name)!, inner) + 1);
         }
         return 2 + items + pooled;
       }

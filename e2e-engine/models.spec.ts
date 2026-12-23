@@ -38,7 +38,7 @@ const LATER: AgentModel = {
   efforts: [],
   fast: false,
 };
-const CODEX = "Your ChatGPT plan, Through Codex on this computer";
+const CODEX = /^Codex(,|$)/;
 
 test.describe.configure({ mode: "serial" });
 
@@ -138,7 +138,7 @@ test("F-588: New bot's Model menu lists the program's models by name; Refresh sa
   await dialog.getByRole("button", { name: "Next" }).click();
   await dialog
     .getByRole("radiogroup", { name: "Subscriptions" })
-    .getByRole("radio", { name: CODEX, exact: true })
+    .getByRole("radio", { name: CODEX })
     .click();
   await dialog.getByTestId("model-select").click();
   const menu = page.getByRole("menu", { name: "Model" });

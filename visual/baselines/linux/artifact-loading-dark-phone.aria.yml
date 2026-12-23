@@ -70,6 +70,7 @@
     - button "Save cleanup.log": Save
     - status
     - status
+  - button "Jump to latest"
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]

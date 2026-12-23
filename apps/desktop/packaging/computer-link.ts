@@ -9,14 +9,13 @@ import { APP_ID } from "../src/main/identity.ts";
 import type { ComputerProof } from "./computer-proof.ts";
 import type { EngineTarget } from "./engine-pins.ts";
 import { nodeHeaders } from "./haptics.ts";
+import { checkUniversal } from "./mac-slices.ts";
 
 export const NODE_IDENTIFIER = "dev.clawtrate.engine.node";
 export const LINK_IDENTIFIER = "dev.clawtrate.engine.computer-link";
 export const LINK_FILE = "ClawtrateLink";
 export const LINK_MODULE = "ClawtrateLink.node";
 const native = join(import.meta.dirname, "mac");
-// A regular release keeps both ends dormant and declares no protocol.
-export const LINK_ENABLED: boolean = false;
 
 /** Apply the same checked selection to the two peers and the desktop console. */
 export function linkDefinitions(
@@ -29,7 +28,7 @@ export function linkDefinitions(
   if (proof && (!team || proof.team !== team || proof.kind !== kind))
     throw new Error("The Mac connection needs its selected release team.");
   return [
-    `-DLINK_ENABLED=${team && (proof || LINK_ENABLED) ? 1 : 0}`,
+    `-DLINK_ENABLED=${team ? 1 : 0}`,
     `-DTEAM_REQUIREMENT=${JSON.stringify(teamRequirement(team ?? "UNSIGNED00").slice(1))}`,
     `-DAPP_ID="${APP_ID}"`,
   ];
@@ -129,7 +128,7 @@ export function buildLinkModule(helpers: string, team: string | null, proof?: Co
 /** Check both slices and load only. Calling the exports would start accepting invitations. */
 export function checkLinkModule(app: string) {
   const file = join(app, "Contents", "Helpers", LINK_MODULE);
-  execFileSync("/usr/bin/lipo", [file, "-verify_arch", "arm64", "x86_64"]);
+  checkUniversal(file);
   const loaded = { exports: {} as { directory?: unknown; accept?: unknown } };
   process.dlopen(loaded, file);
   if (typeof loaded.exports.directory !== "function" || typeof loaded.exports.accept !== "function")

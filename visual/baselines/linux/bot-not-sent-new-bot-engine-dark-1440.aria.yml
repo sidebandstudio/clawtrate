@@ -136,7 +136,7 @@
   - radiogroup "Subscriptions":
     - list:
       - listitem:
-        - radio "Your ChatGPT plan, Through Codex on this Mac" [checked]: Your ChatGPT plan Through Codex on this Mac.
+        - radio "Codex" [checked]
   - heading "Model" [level=4]
   - paragraph: Codex picks
   - heading "Ask before changes" [level=4]

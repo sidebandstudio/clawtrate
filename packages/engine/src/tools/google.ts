@@ -1,9 +1,12 @@
 // A bot's use of a connected Google account. Each call names the account, and the engine checks
 // this bot's grant for that capability on it at the moment of use, before each request to Google.
-// Every attempt on a known account, allowed or refused, goes in its access history, which keeps
-// no content. Nothing here sends mail: `send_gmail` (google-send.ts) asks the person first. A run
-// tried again after a usage limit saves no draft the runs before it saved already, and no run saves
-// again one Gmail never confirmed in it or in those, until the person has spoken since.
+// Every attempt, allowed or refused, goes in the account's access history, which keeps no content;
+// one on an account that isn't connected goes in a history of its own, without what the bot called
+// it. For a bot that asks before changes, a switch that is on is the yes for reading, and a
+// call it has no access for is refused before any card. Nothing here sends mail: `send_gmail`
+// (google-send.ts) asks the person first. A run tried again after a usage limit saves no draft the
+// runs before it saved already, and no run saves again one Gmail never confirmed in it or in those,
+// until the person has spoken since.
 import { z } from "zod";
 import { KeychainUnavailable, type GoogleUse } from "../connections/accounts.ts";
 import type { GrantUse } from "../connections/record.ts";
@@ -14,10 +17,12 @@ import {
   MAX_EVENTS,
   MAX_MESSAGES,
 } from "../connections/google-api.ts";
+import type { EngineRecord } from "../record.ts";
 import type { StateView } from "../types.ts";
 import type { ConnectionCapability } from "../wire/frames.ts";
+import { allFromConnector } from "../turns/speaker.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
-import { sendGmail, wordsMay } from "./google-send.ts";
+import { elsewhere, hasAccess, notTheirs, sendGmail, WHERE, wordsMay } from "./google-send.ts";
 import {
   askedIn,
   askId,
@@ -64,6 +69,9 @@ type Why =
   | Exclude<GrantUse, "allow">
   | "changed"
   | "changed-after-draft"
+  | "asks"
+  | "connected-again"
+  | "several-people"
   | "someone-else"
   | "someone-else-after-draft";
 
@@ -75,7 +83,7 @@ class Blocked extends Error {
   }
 }
 
-function refusal(why: Blocked["why"], ability: Ability, address: string): string {
+function refusal(why: Exclude<Why, "off">, ability: Ability, address: string): string {
   const what = ABILITY[ability];
   switch (why) {
     case "ask":
@@ -88,40 +96,118 @@ function refusal(why: Blocked["why"], ability: Ability, address: string): string
       return `${address} is not connected. The owner needs to reconnect it.`;
     case "missing-scope":
       return `${address} was connected without permission to ${what}. The owner needs to reconnect it and allow that.`;
-    case "off":
-      return `You may not ${what} on ${address}. Only the owner can allow it.`;
     case "changed":
       return `The owner changed your permission to ${what} on ${address} while this ran, so Clawtrate held back the result. Try again.`;
     // Only once a draft's request was sent: it may have landed, so a second try could save another.
     case "changed-after-draft":
       return `The owner changed your permission to ${what} on ${address} while this ran. A draft may already be saved there, so the owner should check Gmail before you try again.`;
-    // These two never name the account: the words came from someone else.
+    case "asks":
+      return `A message came while this ran, so the person decides whether you ${what} here. Clawtrate held back the result. Try again, and it asks them.`;
+    case "several-people":
+      return `Several people use this engine now, so the person decides whether you ${what} here. Clawtrate held back the result. Try again, and it asks them.`;
+    case "connected-again":
+      return `${address} was connected again while this ran, so Clawtrate held back the result. Try again.`;
+    // These two never name the account: the words may be someone else's.
     case "someone-else":
-      return `Someone other than the person who connected this account spoke in this task, so you may not ${what} on it here.`;
+      return notTheirs(what);
     case "someone-else-after-draft":
-      return `Someone other than the person who connected this account spoke in this task while this ran. A draft may already be saved, so tell the person who connected it to check Gmail before anyone tries again.`;
+      return `Not everything said in this task is known to be from the person who connected this account, so this was stopped while it ran. A draft may already be saved, so tell the person who connected it to check Gmail before anyone tries again.`;
   }
 }
 
+/** `elsewhere` for `ability`. */
+const usable = (context: ToolContext, ability: Ability): string =>
+  elsewhere(
+    context,
+    ability,
+    ABILITY[ability],
+    (addresses) =>
+      `Name the Google account by its address. You may ${ABILITY[ability]} on: ${addresses}.`,
+    `No Google account lets you ${ABILITY[ability]}. The owner can turn it on in ${WHERE}.`,
+  );
+
 /**
- * The accounts this bot may use for `ability` now, for a call that named none it knows: none these
- * words may not use.
+ * What the bot is told when it may not use the account. A call that never began on it hears what it
+ * would of any address: only one under a grant is told of the account.
  */
-function usable(context: ToolContext, ability: Ability): string {
-  const { botId, record } = context;
-  const addresses = (record.shell().connections ?? [])
-    .filter((account) => record.view((s) => s.grantUse(account.id, botId, ability)) === "allow")
-    .filter((account) => wordsMay(context, account.id))
-    .map((account) => account.address);
-  return addresses.length
-    ? `Name the Google account by its address. You may ${ABILITY[ability]} on: ${addresses.join(", ")}.`
-    : `No Google account lets you ${ABILITY[ability]}. Only the owner can allow it.`;
+const told = (
+  context: ToolContext,
+  why: Why,
+  ability: Ability,
+  named: string,
+  began = false,
+): string =>
+  why === "off" || (why === "someone-else" && !began)
+    ? usable(context, ability)
+    : refusal(why, ability, named);
+
+/**
+ * Why the bot may not use the account now, for every word in the call's turn and in the running one,
+ * those that joined meanwhile included; undefined when it may. `began`: the call began under a
+ * grant, so it is told what became of the account too.
+ */
+function blockedNow(
+  context: ToolContext,
+  use: GoogleUse,
+  ability: Ability,
+  connectionId: string,
+  began = false,
+): Why | undefined {
+  if (!began && (context.noAccess || !hasAccess(context, connectionId, ability))) return "off";
+  // The words before the grant.
+  if (!wordsMay(context, connectionId)) return "someone-else";
+  // A confirmed disconnect under way stops the account here, as its record does.
+  if (use.stopping(connectionId)) return "disconnected";
+  const why = context.record.view((s) => s.grantUse(connectionId, context.botId, ability, began));
+  return why === "allow" ? undefined : why;
 }
+
+/**
+ * What a read with no card is held to, beside its switch: that one person uses the engine, and
+ * whose words its chat holds. Why it needs one; undefined when it doesn't.
+ */
+const needsCard = (
+  { record, taskId, turnId }: ToolContext,
+  connectionId: string,
+): "several-people" | "asks" | undefined =>
+  record.view((state) => {
+    if (state.severalPeople()) return "several-people";
+    const connector = state.connector(connectionId);
+    return allFromConnector(state, taskId, turnId, connector) ? undefined : "asks";
+  });
+
+const connectionOf = ({ record }: ToolContext, address: string) =>
+  record.view((state) => {
+    const found = state.connectionFor(address.trim());
+    return found && state.connection(found.id);
+  });
+
+/** `Tool.refusal` of a tool that uses an account for `ability`: nobody is asked about no access. */
+const refusedFirst =
+  (use: GoogleUse, ability: Ability) =>
+  (input: { account: string }, context: ToolContext): string | undefined => {
+    const found = connectionOf(context, input.account);
+    if (found === undefined) return usable(context, ability);
+    const why = blockedNow(context, use, ability, found.id);
+    return why && told(context, why, ability, found.address);
+  };
+
+/** `Tool.allowed` of a tool that only reads: this bot's switch for it is on, on that account. */
+const switchedOn =
+  (use: GoogleUse, ability: Exclude<Ability, "draft">) =>
+  (input: { account: string }, context: ToolContext): boolean => {
+    const found = connectionOf(context, input.account);
+    return (
+      found !== undefined &&
+      blockedNow(context, use, ability, found.id) === undefined &&
+      needsCard(context, found.id) === undefined
+    );
+  };
 
 /**
  * Runs `work` as this bot on the named account, with the account's own address. `access` checks
  * the grant again and gives the token, so call it right before each request. `invalid`, what is
- * wrong with the call's own input: on an account it names, the attempt is logged as blocked and
+ * wrong with the call's own input: whatever address it names, the attempt is logged as blocked and
  * nothing reaches Google, whatever the grant. `to`, who a draft is to: the title of a refusal once
  * Gmail may have saved it.
  */
@@ -136,26 +222,35 @@ async function using(
 ): Promise<string> {
   const { botId, record, signal } = context;
   const found = record.view((state) => state.connectionFor(address.trim()));
-  if (!found) return refuse(usable(context, ability));
+  if (!found) {
+    record.logUnknownAccount(botId, ability);
+    return refuse(invalid ?? usable(context, ability));
+  }
   const connectionId = found.id;
   const named = record.view((state) => state.connection(connectionId))!.address;
   const finish = record.beginConnectionAccess({ connectionId, botId, capability: ability });
   if (invalid !== undefined) {
-    finish({ outcome: "blocked", count: 0, itemIds: [] });
+    finish({ outcome: "blocked", count: 0, itemIds: [], atOnce: true });
     return refuse(invalid);
   }
   // Held to the grant this call began under: one turned off and on again, or set again after the
   // account was reconnected, while it ran is another grant, and this call gets nothing under it.
   const since = record.view((state) => state.grantSince(connectionId, botId, ability));
+  // A read gives nothing of a sign-in that was replaced while it ran.
+  const connectedAt = () => record.view((state) => state.connection(connectionId)?.connectedAt);
+  const signedIn = connectedAt();
+  // Set once the call began under an allowing grant: a grant the owner turns off or to Ask after
+  // that changed while this ran, and says so, as a grant replaced does.
+  let began = false;
   const check = () => {
-    // Every word in the running turn, those that joined while this ran included, before the grant.
-    if (!wordsMay(context, connectionId)) throw new Blocked("someone-else");
-    // A confirmed disconnect under way stops the account here, as its record does.
-    if (use.stopping(connectionId)) throw new Blocked("disconnected");
-    const why = record.view((state) => state.grantUse(connectionId, botId, ability));
-    if (why !== "allow") throw new Blocked(why);
+    const why = blockedNow(context, use, ability, connectionId, began);
+    if (why !== undefined) throw new Blocked(why);
+    // With no card, what `Tool.allowed` looked at still has to hold.
+    const card = context.unasked && needsCard(context, connectionId);
+    if (card) throw new Blocked(card);
     if (record.view((state) => state.grantSince(connectionId, botId, ability)) !== since)
       throw new Blocked("changed");
+    if (ability !== "draft" && connectedAt() !== signedIn) throw new Blocked("connected-again");
   };
   // Before each request: the grant as it stands now, and a token fresh enough for it, renewed when
   // it runs short partway through a call.
@@ -171,7 +266,7 @@ async function using(
     return token;
   };
   // The grant as it stands now, as a reason this call is held back; undefined while it allows it.
-  const blockedNow = (): Blocked | undefined => {
+  const heldBack = (): Blocked | undefined => {
     try {
       check();
       return undefined;
@@ -180,9 +275,6 @@ async function using(
       throw error;
     }
   };
-  // Set once the call began under an allowing grant: a grant the owner turns off or to Ask after
-  // that changed while this ran, and says so, as a grant replaced does.
-  let began = false;
   try {
     check();
     began = true;
@@ -199,7 +291,7 @@ async function using(
     if (error instanceof KeychainUnavailable && !wordsMay(context, connectionId))
       error = new Blocked("someone-else");
     if (!(error instanceof Blocked) && !(error instanceof KeychainUnavailable)) {
-      const now = blockedNow();
+      const now = heldBack();
       const token = error instanceof GoogleRefused && (error.status === -1 || error.status === 401);
       if (now !== undefined && !(token && now.why === "disconnected")) error = now;
     }
@@ -211,10 +303,17 @@ async function using(
         error.why === "someone-else" ? "someone-else-after-draft" : "changed-after-draft",
       );
     const blocked = error instanceof Blocked;
-    finish({ outcome: blocked ? "blocked" : "failed", count: 0, itemIds: [] });
+    finish(
+      blocked && !began
+        ? { outcome: "blocked", count: 0, itemIds: [], atOnce: true }
+        : { outcome: blocked ? "blocked" : "failed", count: 0, itemIds: [] },
+    );
     if (error instanceof Blocked) {
       const maybe = error.why === "changed-after-draft" || error.why === "someone-else-after-draft";
-      throw new ToolRefusal(refusal(error.why, ability, named), maybe ? { title: to } : {});
+      throw new ToolRefusal(
+        told(context, error.why, ability, named, began),
+        maybe ? { title: to } : {},
+      );
     }
     if (error instanceof KeychainUnavailable)
       return refuse(
@@ -234,7 +333,7 @@ async function using(
       // Words can join while that is waited for, and each line below names the account.
       if (!wordsMay(context, connectionId)) return refuse(refusal("someone-else", ability, named));
     }
-    const lost = record.view((state) => state.grantUse(connectionId, botId, ability));
+    const lost = record.view((state) => state.grantUse(connectionId, botId, ability, true));
     if ((status === -1 || status === 401) && lost === "disconnected")
       return refuse(`${named} needs the owner to reconnect it before you can use it.`);
     if (status === 404) return refuse(`Nothing with that ID is on ${named}.`);
@@ -282,6 +381,8 @@ const readCalendar = (use: GoogleUse) =>
       query: z.string().max(200).optional().describe("Words the events must contain."),
       max: z.number().int().min(1).max(MAX_EVENTS).optional().describe("At most this many events."),
     },
+    refusal: refusedFirst(use, "calendar-read"),
+    allowed: switchedOn(use, "calendar-read"),
     run({ account: address, event_id, from, to, query, max }, context) {
       const start = instant(from, Date.now());
       const end = start === undefined ? undefined : instant(to, Date.parse(start) + 7 * DAY_MS);
@@ -335,6 +436,8 @@ const readGmail = (use: GoogleUse) =>
         .optional()
         .describe("At most this many messages."),
     },
+    refusal: refusedFirst(use, "read"),
+    allowed: switchedOn(use, "read"),
     run({ account: address, message_id, query, max }, context) {
       return using(context, use, "read", address, async (access, named) => {
         const { signal } = context;
@@ -404,10 +507,7 @@ function saveDraft(use: GoogleUse) {
    * To, Cc, the subject and the text, to the character and in order.
    */
   const wordsOf = (context: ToolContext, { account, to, cc = [], subject, body }: DraftWords) => {
-    const connection = context.record.view((state) => {
-      const found = state.connectionFor(account.trim());
-      return found && state.connection(found.id);
-    });
+    const connection = connectionOf(context, account);
     const same = [connection?.id, to, cc, subject, body];
     return { connection, same, key: JSON.stringify([context.taskId, same]) };
   };
@@ -447,6 +547,7 @@ function saveDraft(use: GoogleUse) {
       subject: z.string().max(300).describe("The subject."),
       body: z.string().max(20_000).describe("The text of the message."),
     },
+    refusal: refusedFirst(use, "draft"),
     // While the same draft is still with Gmail nothing is known yet, so the call is asked about.
     doneBefore(input, context) {
       const { connection, same, key } = wordsOf(context, input);
@@ -516,11 +617,96 @@ function saveDraft(use: GoogleUse) {
   });
 }
 
+/** Each tool that uses a connected account, by its name, with what it uses the account for. */
+export const ACCOUNT_TOOLS: Readonly<Record<string, ConnectionCapability>> = {
+  read_calendar: "calendar-read",
+  read_gmail: "read",
+  [DRAFT_TOOL]: "draft",
+  send_gmail: "send",
+};
+
+/**
+ * A row in the access history of the account a call of `tool` names, for a call refused before it
+ * began, by the bot's rules or before its card: the bot, what the call would use the account for,
+ * and `blocked`, never anything the call holds. One that names no account the engine knows goes in
+ * the history of those. A call of another tool has none to go in.
+ */
+export function refusedAccess(
+  record: EngineRecord,
+  botId: string,
+  tool: string,
+  input: unknown,
+): void {
+  const capability = Object.hasOwn(ACCOUNT_TOOLS, tool) ? ACCOUNT_TOOLS[tool] : undefined;
+  const named = typeof input === "object" && input !== null ? Reflect.get(input, "account") : null;
+  if (capability === undefined || typeof named !== "string") return;
+  const found = record.view((state) => state.connectionFor(named.trim()));
+  try {
+    if (!found) return record.logUnknownAccount(botId, capability);
+    const finish = record.beginConnectionAccess({ connectionId: found.id, botId, capability });
+    finish({ outcome: "blocked", count: 0, itemIds: [], atOnce: true });
+  } catch {
+    // A bot removed meanwhile has no row to keep. The call is refused all the same.
+  }
+}
+
+/** Whether the bot has access to the account and these words may use it. */
+const usesIt = (context: ToolContext, connectionId: string, capability: ConnectionCapability) =>
+  hasAccess(context, connectionId, capability) && wordsMay(context, connectionId);
+
+/**
+ * The tool, held to what its turn read (`turn-reads.ts`). An address the engine doesn't know, one
+ * the bot has no access to and one these words may not use are refused by the tool itself.
+ */
+const heldToReads = (tool: Tool, capability: ConnectionCapability): Tool => ({
+  ...tool,
+  ...(tool.refusal && {
+    refusal(input, context) {
+      const found = connectionOf(context, (input as { account: string }).account);
+      if (found !== undefined && usesIt(context, found.id, capability)) {
+        const use = context.turnReads?.use(context);
+        if (use !== undefined && "refused" in use) return use.refused;
+        // Only looked at: nothing is used yet.
+        use?.end(false);
+      }
+      return tool.refusal!(input, context);
+    },
+  }),
+  async run(input, context) {
+    const { record, botId, turnReads } = context;
+    const { account: address } = input as { account: string };
+    const found = record.view((state) => state.connectionFor(address.trim()));
+    if (!found || !usesIt(context, found.id, capability))
+      return tool.run(input, { ...context, noAccess: true });
+    if (turnReads === undefined) return tool.run(input, context);
+    const use = turnReads.use(context);
+    if ("refused" in use) {
+      const finish = record.beginConnectionAccess({ connectionId: found.id, botId, capability });
+      finish({ outcome: "blocked", count: 0, itemIds: [], atOnce: true });
+      return refuse(use.refused);
+    }
+    let used = false;
+    try {
+      const result = await tool.run(input, context);
+      used = true;
+      return result;
+    } finally {
+      use.end(used);
+    }
+  },
+});
+
 /** The tools for the groups sign-in is configured for; none without configuration. */
 export function googleTools(use: GoogleUse | undefined): Tool[] {
   if (!use) return [];
   return [
-    ...(use.groups.includes("calendar") ? [readCalendar(use)] : []),
-    ...(use.groups.includes("mail") ? [readGmail(use), saveDraft(use), sendGmail(use)] : []),
+    ...(use.groups.includes("calendar") ? [heldToReads(readCalendar(use), "calendar-read")] : []),
+    ...(use.groups.includes("mail")
+      ? [
+          heldToReads(readGmail(use), "read"),
+          heldToReads(saveDraft(use), "draft"),
+          heldToReads(sendGmail(use), "send"),
+        ]
+      : []),
   ];
 }

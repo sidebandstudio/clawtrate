@@ -8,7 +8,7 @@ import { EventEmitter } from "node:events";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import type * as NodeFs from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
-import { createServer } from "node:net";
+import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -17,13 +17,16 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { CLOSED_MS } from "../../../packages/engine/src/record-switch.ts";
 import { openDatabase } from "../../../packages/engine/src/schema.ts";
 import { BEFORE_LAST_MIGRATION } from "../../../packages/engine/test/helpers.ts";
+import { EARLY_GOOGLE_FILE } from "../../../packages/engine/src/connections/mac.ts";
+import { ENGINE_PROTOCOL } from "../../../packages/engine/src/wire/frames.ts";
+import { EARLY_BUILD, googleFrom } from "../../../packages/engine/test/google-module.ts";
+import { connect } from "../../../packages/engine/test/socket.ts";
 import {
   fileNotRemovedTo,
   serveEngine,
   type EngineFileNotRemoved,
   type EnginePortTaken,
   type EngineReady,
-  type FromThisComputer,
   type MainPort,
   type ParentPort,
 } from "../src/engine/utility.ts";
@@ -66,7 +69,7 @@ class FakeMainPort extends EventEmitter implements MainPort {
 /** Starts `serveEngine` on fake ports and hands it `start`, as the main process does. */
 function serve(
   start: object,
-  machine: () => FromThisComputer = () => ({}),
+  machine: Parameters<typeof serveEngine>[3] = () => ({}),
   main: FakeMainPort = new FakeMainPort(),
 ) {
   const parent = new EventEmitter();
@@ -118,11 +121,32 @@ async function homeWithKeptPort() {
   return { where, port };
 }
 
-/** Another program on `port`, until the test ends. */
-async function hold(port: number) {
-  const holder = createServer();
-  await new Promise<void>((resolve) => holder.listen(port, "127.0.0.1", resolve));
-  onTestFinished(() => new Promise<void>((resolve) => holder.close(() => resolve())));
+/** Such a home, and another program of the test's on its port until `free` or the test's end. */
+async function homeWithHeldPort() {
+  for (let round = 1; ; round += 1) {
+    const { where, port } = await homeWithKeptPort();
+    const holder = await listenOn(port);
+    if (holder !== undefined) {
+      const free = () => new Promise<void>((resolve) => holder.close(() => resolve()));
+      onTestFinished(free);
+      return { where, port, free };
+    }
+    // A test running beside this one took the port as the engine let it go, and won't free it
+    // when told: start over on another port. Five in a row is the engine keeping them.
+    if (round === 5)
+      throw new Error(`Port ${port} stayed taken after its engine closed, five in a row.`);
+  }
+}
+
+/** A server on `port`, or undefined when another program has it. */
+function listenOn(port: number) {
+  const server = createServer();
+  return new Promise<Server | undefined>((resolve, reject) => {
+    server.once("error", (error: NodeJS.ErrnoException) =>
+      error.code === "EADDRINUSE" ? resolve(undefined) : reject(error),
+    );
+    server.listen(port, "127.0.0.1", () => resolve(server));
+  });
 }
 
 describe("the engine's process", () => {
@@ -183,25 +207,36 @@ describe("the engine's process", () => {
   });
 
   it("listens again on the port it is given, and elsewhere when that is taken", async () => {
-    const first = serve({ home: home(), secret: secret() });
-    const { port } = await first.main.ready();
-    // Taken by the first engine: the second listens elsewhere.
-    const second = serve({ home: home(), secret: secret(), port });
-    expect((await second.main.ready()).port).not.toBe(port);
-    first.main.emit("close");
-    await first.closed;
-    second.main.emit("close");
-    await second.closed;
-    // Free again: the next one is back on it.
-    const third = serve({ home: home(), secret: secret(), port });
-    expect((await third.main.ready()).port).toBe(port);
-    third.main.emit("close");
-    await third.closed;
+    for (let round = 1; ; round += 1) {
+      const first = serve({ home: home(), secret: secret() });
+      const { port } = await first.main.ready();
+      // Taken by the first engine: the second listens elsewhere.
+      const second = serve({ home: home(), secret: secret(), port });
+      expect((await second.main.ready()).port).not.toBe(port);
+      first.main.emit("close");
+      await first.closed;
+      second.main.emit("close");
+      await second.closed;
+      // Free again: the next one is back on it.
+      const third = serve({ home: home(), secret: secret(), port });
+      const back = (await third.main.ready()).port;
+      third.main.emit("close");
+      await third.closed;
+      if (back !== port) {
+        // Free, the engine passed it by. Taken, a test running beside this one took it as the first
+        // engine let it go: start over on another port.
+        const probe = await listenOn(port);
+        if (probe !== undefined) await new Promise<void>((resolve) => probe.close(() => resolve()));
+        else if (round < 5) continue;
+        else throw new Error(`Port ${port} stayed taken after its engine closed, five in a row.`);
+      }
+      expect(back).toBe(port);
+      return;
+    }
   });
 
   it("says when the port it kept is taken, tries nowhere else, and ends on the main process's stop", async () => {
-    const { where, port } = await homeWithKeptPort();
-    await hold(port);
+    const { where, port } = await homeWithHeldPort();
     // Asked for no port, and for the port it had before a restart: the same answer.
     for (const start of [{}, { port }]) {
       const { main, closed } = serve({ home: where, secret: secret(), ...start });
@@ -228,6 +263,22 @@ describe("the engine's process", () => {
     await vi.waitFor(() => expect(run).toHaveBeenCalled());
     main.emit("close");
     await closed;
+  });
+
+  it("#4249: offers a build's early Google client only when the engine's own home asks for it", async () => {
+    const where = home();
+    for (const groups of [[], ["calendar"]]) {
+      const owner = secret();
+      const { main, closed } = serve({ home: where, secret: owner }, (_reaches, _env, at) =>
+        googleFrom(EARLY_BUILD, at),
+      );
+      const peer = await connect((await main.ready()).port);
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: owner });
+      expect((await peer.next()).google).toEqual({ groups, disconnect: true });
+      main.emit("close");
+      await closed;
+      writeFileSync(join(where, EARLY_GOOGLE_FILE), "");
+    }
   });
 
   it("refuses a start without its home, its secret or the main process's port", async () => {
@@ -499,10 +550,8 @@ describe("the app's own engine after an app update that changes its record", () 
   });
 
   it("ends held by its code when its start keeps failing, never says it listens, and tries again at the next start", async () => {
-    const { where, port } = await homeWithKeptPort();
+    const { where, port, free } = await homeWithHeldPort();
     fromBefore(where);
-    const holder = createServer();
-    await new Promise<void>((resolve) => holder.listen(port, "127.0.0.1", resolve));
     for (let failure = 1; failure <= 3; failure += 1) {
       const { main, closed } = serve({ home: where, secret: secret() }, () => ({
         clock: handClock(),
@@ -523,7 +572,7 @@ describe("the app's own engine after an app update that changes its record", () 
     expect(held.main.sent).toHaveLength(1);
     held.main.emit("message", { data: { type: "stop" } });
     await expect(held.closed).rejects.toMatchObject({ code: "ENGINE_HELD", why: "failing" });
-    await new Promise<void>((resolve) => holder.close(() => resolve()));
+    await free();
     // The cause gone, the app's Try again starts it again: it tries again, and opens.
     const clock = handClock();
     const again = serve({ home: where, secret: secret() }, () => ({ clock }));

@@ -1,0 +1,29 @@
+- status
+- region "Google":
+  - button "Back to Connections": Connections
+  - heading "Google" [level=3]
+  - button "Manage Google"
+  - text: desk@example.com Google account
+  - button "Switch, desk@example.com": Switch
+  - group "Permissions":
+    - heading "Permissions" [level=4]
+    - tablist "Bot":
+      - tab "main"
+      - tab "Juniper"
+      - tab "Marlow"
+      - tab "Otto" [selected]
+      - tab "Pip"
+      - tab "Quartermaster of the Family Calendar and Errands"
+    - tabpanel "Otto":
+      - text: Read Gmail Reads messages without asking each time.
+      - switch "Read Gmail"
+      - text: Save drafts
+      - button "About Save drafts"
+      - text: Write drafts in Gmail without sending them.
+      - switch "Save drafts"
+      - text: Read calendar Reads events without asking each time.
+      - switch "Read calendar" [checked]
+      - text: Send email Not available yet. Off
+      - button "Remove Otto's access"
+  - status
+- status

@@ -1,21 +1,27 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Search"
   - button "Collapse sidebar"
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Your plan"
-    - button "Subscriptions"
-    - button "Allowed without asking"
-    - button "Computers"
-    - button "Your iPhone"
-    - button "General"
-    - button "Appearance"
-    - button "Updates"
-    - button "Advanced"
-    - paragraph: Clawtrate 0.1.0
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
   - status
   - button "This Mac, running."
   - button "Settings"
@@ -25,13 +31,13 @@
   - heading "This Mac Your bots" [level=3]
   - text: Bots work while this Mac is on. Running
   - button "Bring your bots over None found on this Mac yet"
-  - button "Move bots They go to the computer this one joined, and keep working here."
+  - button "Move bots They go to office, and keep working on this Mac."
   - dialog "Move bots":
     - heading "Move bots" [level=2]
     - button "Close"
     - status:
-      - strong: 2 bots are on the computer this one joined
-      - text: They run on this computer whenever it's connected to the one it joined, and their routines are on.
+      - strong: 2 bots are on office
+      - text: They run on this Mac whenever this Mac is connected to office, and their routines are on.
     - list:
       - listitem:
         - paragraph: Otto

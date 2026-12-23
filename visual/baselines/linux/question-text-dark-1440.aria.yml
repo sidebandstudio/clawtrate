@@ -1,0 +1,94 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, working, 1 task, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 15 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Tidy the transcode cache, working": Tidy the transcode cache
+              - button "Settle Tidy the transcode cache" [disabled]
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+            - listitem:
+              - button "Show 12 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Tidy the transcode cache. Show details.": Otto ·Tidy the transcode cache
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Tidy the transcode cache" [level=1]
+    - text: Today 5:37 PM
+    - group "You":
+      - paragraph: Check that last night's backups finished, and tidy the transcode cache on media-box if it is still in /srv/media.
+    - 'region "Otto asks: I read the planting guide, and it says to wait. Should I move the pots inside before the frost on Friday?"':
+      - heading "I read the planting guide, and it says to wait. Should I move the pots inside before the frost on Friday?" [level=2]:
+        - text: I read
+        - link "the planting guide":
+          - /url: https://plants.example.com/seedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingsseedlingss
+        - text: ", and it says to"
+        - strong: wait
+        - text: . Should I move the pots inside before the frost on Friday?
+      - button "Dismiss Otto's question"
+      - radiogroup "I read the planting guide, and it says to wait. Should I move the pots inside before the frost on Friday?":
+        - listitem:
+          - radio "A week Delete it next Monday"
+        - listitem:
+          - radio "A month"
+        - listitem:
+          - radio "Until I say so Keep it and remind me"
+        - listitem:
+          - radio "Delete it now"
+      - textbox "Type your own answer"
+      - button "Send this answer" [disabled]
+    - group "Otto, waiting for you.": Waiting for you
+    - status
+  - text: Otto asked you a question
+  - button "Review"
+  - button "Attach files"
+  - textbox "Type your answer, or pick one above"
+  - button "Stop Otto"
+  - button "Send answer" [disabled]
+  - status: "Otto asks: I read the planting guide, and it says to wait. Should I move the pots inside before the frost on Friday?"
+- status

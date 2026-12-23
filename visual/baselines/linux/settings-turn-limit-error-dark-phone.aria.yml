@@ -2,11 +2,15 @@
 - region "General":
   - button "Back to settings"
   - heading "General" [level=3]
-  - heading "Conversation" [level=4]
-  - text: Stop a reply that runs longer than
-  - button "About stopping a long reply"
-  - text: For every bot, whichever device started the reply.
-  - spinbutton "Stop a reply that runs longer than minutes" [invalid]: "0"
-  - alert: Use a whole number of minutes from 1 to 1440.
+  - group "Personalization":
+    - heading "Personalization" [level=4]
+    - button "About you 2 facts": About you What your bots remember across chats. 2 facts
+  - group "Conversation":
+    - heading "Conversation" [level=4]
+    - text: Stop a reply that runs longer than
+    - button "About stopping a long reply"
+    - text: For every bot, whichever device started the reply.
+    - spinbutton "Stop a reply that runs longer than minutes" [invalid]: "0"
+    - alert: Use a whole number of minutes from 1 to 1440.
   - status
 - status

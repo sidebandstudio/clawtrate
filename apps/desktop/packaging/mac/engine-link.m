@@ -50,10 +50,15 @@ static BOOL verifiedProgram(NSURL *url, NSString *identifier) {
     return valid;
 }
 
-static bool trusted(NSURL *url) {
-    if (!verifiedProgram(url, @APP_ID)) return false;
-    NSDictionary *info = [NSDictionary dictionaryWithContentsOfURL:
+// What the app says of itself, once it is certainly ours; nil for any other.
+static NSDictionary *verifiedInfo(NSURL *url) {
+    if (!verifiedProgram(url, @APP_ID)) return nil;
+    return [NSDictionary dictionaryWithContentsOfURL:
         [url URLByAppendingPathComponent:@"Contents/Info.plist"] error:nil];
+}
+
+static bool trusted(NSURL *url) {
+    NSDictionary *info = verifiedInfo(url);
     return supportsLink(info, @APP_ID);
 }
 
@@ -101,8 +106,11 @@ static const char *inspectDesktop(Connection *connection) {
     NSString *path = onlyDesktop(folders, &missing);
     if (!uniqueDesktop(path) || (!path && !missing))
         return whyRefused(folders, knownDesktops(), runningDesktops());
-    if (!path) return !access("/Applications", W_OK | X_OK) ? "missing" : "failed";
-    if (!trusted([NSURL fileURLWithPath:path isDirectory:YES])) return "failed";
+    // "missing" is one the installer could put there. "absent": there is none either, and this
+    // account can't write to Applications.
+    if (!path) return !access("/Applications", W_OK | X_OK) ? "missing" : "absent";
+    NSURL *app = [NSURL fileURLWithPath:path isDirectory:YES];
+    if (!trusted(app)) return beforeLink(verifiedInfo(app), @APP_ID) ? "old" : "failed";
     connection->desktop = path;
     return "ready";
 }

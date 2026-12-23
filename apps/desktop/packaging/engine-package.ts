@@ -40,7 +40,7 @@ import { zstdDecompressSync } from "node:zlib";
 import type { KeyObject } from "node:crypto";
 import { MACOS_OLDEST } from "@clawtrate/machines";
 import { REPOSITORY, TEAM_ID } from "./beta-files.ts";
-import { buildConnections } from "./connections.ts";
+import { buildConnections, connectionVariableProblem, takeConnections } from "./connections.ts";
 import { buildEngineLink, LINK_FILE } from "./computer-link.ts";
 import {
   MAC_TARGETS,
@@ -582,13 +582,16 @@ export function parseOptions(argv: string[], root = ROOT): Options {
 
 /** What a run reaches outside itself; the tests pass stand-ins. */
 export interface Deps {
-  buildConnections(file: string, env: NodeJS.ProcessEnv): void;
+  buildConnections(file: string, env: NodeJS.ProcessEnv): Promise<void>;
   runner: Run;
   buildLink: typeof buildEngineLink;
   fetch: Fetch;
   platform: NodeJS.Platform;
   now: () => Date;
+  /** What tools get, without the sign-in settings. */
   env: NodeJS.ProcessEnv;
+  /** The sign-in settings, as `takeConnections` gives them: only for `buildConnections`. */
+  connections: NodeJS.ProcessEnv;
   root: string;
   /** This user's release state folder, for the lock and the signing folder. */
   state: string;
@@ -603,8 +606,11 @@ export interface Deps {
   exit: (code: number) => void;
 }
 
-/** The real tools and places: what `pnpm engine:package` runs with. */
-export const DEPS = (): Deps => ({
+/**
+ * The real tools and places: what `pnpm engine:package` runs with. Whoever took the sign-in
+ * settings out of the environment already, as a release does, gives them.
+ */
+export const DEPS = (connections = takeConnections(process.env)): Deps => ({
   buildConnections,
   runner: run,
   buildLink: buildEngineLink,
@@ -612,6 +618,7 @@ export const DEPS = (): Deps => ({
   platform: process.platform,
   now: () => new Date(),
   env: process.env,
+  connections,
   root: ROOT,
   state: releaseStateFolder(),
   feedPublicKeys: FEED_PUBLIC_KEYS,
@@ -687,9 +694,8 @@ async function buildEngine(
     stop(`The built engine does not say it is ${version}.`);
   if (reported.team !== team) stop(`The built engine does not say its team is ${team ?? "null"}.`);
   if (
-    proof
-      ? reported.feed !== proof.origin + "/engine/feed.json" || reported.computerLink !== 1
-      : reported.computerLink !== undefined
+    (proof && reported.feed !== proof.origin + "/engine/feed.json") ||
+    reported.computerLink !== (team ? 1 : undefined)
   )
     stop("The engine has the wrong computer connection or feed.");
   return engine;
@@ -809,6 +815,8 @@ async function writePackage(
   const linkTargets = targets.filter(
     (target) => !isLinuxTarget(target) && (!unsigned || deps.platform === "darwin"),
   );
+  const problem = linkTargets.length && !unsigned && connectionVariableProblem(deps.connections);
+  if (problem) stop(problem);
   const stopping = session?.stopping ?? new Stopping(deps.exit);
   if (existsSync(out) && (!statSync(out).isDirectory() || readdirSync(out).length))
     stop(`${out} already holds files. Remove it, or pass another --out.`);
@@ -906,7 +914,7 @@ async function writePackage(
     const firstMac = linkTargets[0];
     if (team && firstMac) {
       const file = join(work, "connections.node");
-      deps.buildConnections(file, deps.env);
+      await deps.buildConnections(file, deps.connections);
       connections = macProgram(firstMac, "connections.node", file);
       programs.push(connections);
       await stopping.checkpoint();

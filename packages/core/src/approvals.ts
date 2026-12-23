@@ -17,7 +17,7 @@ import {
 } from "./runs.ts";
 export { withRecords } from "./runs.ts";
 import { APPROVAL, MAX_SENT_DECISIONS } from "./state-bounds.ts";
-import type { AllowedAction } from "./types.ts";
+import type { AllowedAction, MessageFile } from "./types.ts";
 
 export type ApprovalKind = "exec" | "plugin" | "system-agent";
 export type ApprovalDecision = "allow-once" | "allow-always" | "deny";
@@ -59,6 +59,8 @@ export type PluginApprovalDetail = {
   detail: string | null;
   /** The engine kept only the first part of the detail: the call's text is longer. */
   detailCut?: true;
+  /** On the engine, the files a yes would send, by name and size. */
+  files?: MessageFile[];
   severity: string | null;
   pluginId: string | null;
   toolName: string | null;
@@ -101,11 +103,24 @@ export type ApprovalMail = {
     | "declined"
     | "refused";
   sentAt?: number;
+  /**
+   * The files that go with it, in order, each by its whole name and its size. One with an id opens
+   * as a file a bot handed over does: while the email waits or goes, and once it was sent or may
+   * have been. Once it ended any other way the engine keeps no copy, and each is its name and size.
+   */
+  files?: MessageFile[];
 };
 
 /** What an engine approval asks to do, as the engine recorded it from the agent's call. */
 export type ApprovalAction = {
   computer?: "consent" | "accessibility" | "recording";
+  /** With `consent`: the bot may only look at the Mac, and so may what is allowed here. */
+  macLevel?: "view";
+  /**
+   * A bot that may only look at its Mac asks to control it. `given` once the engine's record says
+   * it may: an answer alone doesn't.
+   */
+  macControl?: "asked" | "given";
   mail?: ApprovalMail;
   installClawtrate?: true;
   macAccess?: "checking" | "granted";
@@ -118,6 +133,8 @@ export type ApprovalAction = {
   reason?: string;
   /** It can be answered with "Always allow": the engine keeps this one exact action for the bot. */
   exact?: true;
+  /** Allowed, it closes the person's connected accounts, which the bot could use, for its chat. */
+  closesAccounts?: true;
 };
 
 /** A tool by its own name, as a person reads it: "Skill", "mail's send", "mail". */
@@ -332,6 +349,16 @@ export type ApprovalCard = {
    * change bots may allow it. `changed` once a change to that setting made elsewhere closed it.
    */
   stopAsking?: "asked" | "changed";
+  /**
+   * On the engine, whether it takes a yes and a no from this connection, on an open email always
+   * and on another request with a team. None from an engine that doesn't say.
+   */
+  you?: { answer: boolean; decline: boolean };
+  /**
+   * With `you.answer` false, who can say yes, the owner first (`you`, when this device is theirs).
+   * None when the engine can't say whether that is the person here.
+   */
+  canAnswer?: { name?: string; owner?: true; you?: true }[];
   systemAgent: SystemAgentApprovalDetail | null;
   /** The approval's `scope` (message send, payment, external post, standing grant), as sent. */
   scope: unknown;

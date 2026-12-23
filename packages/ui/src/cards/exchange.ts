@@ -22,8 +22,12 @@ export type ExchangeRequest = {
   cardId: string;
 };
 
-/** The messages held, and where the ones before them end. */
-export type HeldExchange = { messages: ExchangeMessage[]; earlier: ExchangePlace | null };
+/** The messages held, where the ones before them end, and whether older ones aren't shown. */
+export type HeldExchange = {
+  messages: ExchangeMessage[];
+  earlier: ExchangePlace | null;
+  older?: true;
+};
 
 /**
  * What is held with the newest page read again: each message the page has as it is now, after the
@@ -34,7 +38,7 @@ export function withNewest(held: HeldExchange | null, page: HeldExchange): HeldE
   const first = page.messages[0]?.id;
   const at = held?.messages.findIndex((each) => each.id === first) ?? -1;
   if (held === null || at <= 0) return page;
-  return { messages: [...held.messages.slice(0, at), ...page.messages], earlier: held.earlier };
+  return { ...held, messages: [...held.messages.slice(0, at), ...page.messages] };
 }
 
 /**
@@ -46,13 +50,12 @@ export async function backTo(
   newest: HeldExchange,
   read: (before: ExchangePlace) => Promise<HeldExchange>,
 ): Promise<HeldExchange> {
-  let { messages, earlier } = newest;
-  while (earlier && !messages.some((each) => known.has(each.id))) {
-    const page = await read(earlier);
-    messages = [...page.messages, ...messages];
-    earlier = page.earlier;
+  let held = newest;
+  while (held.earlier && !held.messages.some((each) => known.has(each.id))) {
+    const page = await read(held.earlier);
+    held = { ...page, messages: [...page.messages, ...held.messages] };
   }
-  return { messages, earlier };
+  return held;
 }
 
 /**

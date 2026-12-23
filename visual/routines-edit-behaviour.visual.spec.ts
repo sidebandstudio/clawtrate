@@ -6,6 +6,7 @@
 import type { ClawtrateState, ConnectionState } from "../packages/core/src/index.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { contextFor, moveTarget, NOW, openFixture, sentStamp, SIZES } from "./fixture.ts";
+import { framesAtOnce, timesSaid, watchLiveRegions } from "./live-regions.ts";
 import { onEngine } from "./routines-helpers.ts";
 
 const ADMIN = "scene=main&routines=on&access=admin";
@@ -865,6 +866,18 @@ test.describe("1440", () => {
       "aria-checked",
       "true",
     );
+  });
+
+  test("#4560: a routine queued twice is said twice, however late the page is drawn", async ({
+    page,
+  }) => {
+    await openPage(page, "Morning digest");
+    await watchLiveRegions(page);
+    for (const times of [1, 2]) {
+      if (times === 2) await framesAtOnce(page);
+      await view(page).getByRole("button", { name: "Run now" }).click();
+      await expect.poll(() => timesSaid(page, "Queued Morning digest")).toBe(times);
+    }
   });
 
   test("F-351: Run now runs it; one in progress or refused says so", async ({ page }) => {

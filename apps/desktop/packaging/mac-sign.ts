@@ -16,6 +16,7 @@ import { closeSync, lstatSync, openSync, readdirSync, readFileSync, readSync } f
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { PRODUCT_NAME } from "../src/main/identity.ts";
+import { slices } from "./mac-slices.ts";
 import { SPEECH_FILE, SPEECH_ID } from "./speech.ts";
 
 export const AUDIO_INPUT = "com.apple.security.device.audio-input";
@@ -112,11 +113,6 @@ export function entitlementKeys(target: string, arch?: string): string[] {
     throw new Error(`codesign could not read ${target}'s entitlements: ${shown.stderr.trim()}`);
   }
   return trueKeys(shown.stdout);
-}
-
-/** The architectures of a Mach-O file's slices. */
-export function slices(file: string): string[] {
-  return execFileSync("/usr/bin/lipo", ["-archs", file], { encoding: "utf8" }).trim().split(/\s+/);
 }
 
 /** The entitlements an entitlements file turns on. */

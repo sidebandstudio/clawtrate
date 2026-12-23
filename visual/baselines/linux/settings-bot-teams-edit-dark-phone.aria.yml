@@ -1,0 +1,53 @@
+- status
+- region "Bot teams":
+  - button "Back to settings"
+  - heading "Bot teams" [level=3]
+  - button "Describe a team"
+  - button "New team"
+  - 'button "Choose team: Real estate"': Real estate
+  - button "Remove team"
+  - region "Real estate":
+    - heading "Real estate" [level=4]
+    - paragraph: 3 bots · Pip leads
+    - button "Open chat"
+  - group "How they work":
+    - heading "How they work" [level=4]
+    - button "Edit team"
+    - paragraph: Decide whether a listing is worth a tour and explain the price.
+    - text: Pip Lead Write one buyer brief with a recommendation. Otto Find homes that fit the buyer's brief. Marlow Compare asking prices with nearby sales. Example task Compare 14 Willow Lane with recent sales and tell me whether to book a tour.
+    - button "Try in chat"
+  - group "Collaboration":
+    - heading "Collaboration" [level=4]
+    - text: Messages Each bot sends its replies to Pip only. Through the lead
+    - button "Ask a bot to change this team": Ask a bot to change this team Review a new goal, lead or role.
+  - paragraph: Each bot keeps its own permissions. Joining a team shares no logins or private chats.
+  - dialog "Edit team":
+    - heading "Edit team" [level=2]
+    - button "Close"
+    - text: Team name
+    - textbox "Team name":
+      - /placeholder: e.g. Real estate
+      - text: Real estate
+    - text: Shared goal
+    - textbox "Shared goal":
+      - /placeholder: What should the team deliver?
+      - text: Decide whether a listing is worth a tour and explain the price.
+    - group "Choose 2 to 6 bots":
+      - heading "Choose 2 to 6 bots 3 selected" [level=3]
+      - button "Select all"
+      - checkbox "Juniper"
+      - text: Juniper research
+      - checkbox "Marlow" [checked]
+      - text: Marlow editing
+      - checkbox "Otto" [checked]
+      - text: Otto home server operations
+      - checkbox "Pip" [checked]
+      - text: Pip planning
+      - checkbox "Quartermaster of the Family Calendar and Errands"
+      - text: Quartermaster of the Family Calendar and Errands household logistics
+    - text: Example task (optional)
+    - textbox "Example task (optional)": Compare 14 Willow Lane with recent sales and tell me whether to book a tour.
+    - button "Cancel"
+    - button "Set roles"
+  - status
+- status

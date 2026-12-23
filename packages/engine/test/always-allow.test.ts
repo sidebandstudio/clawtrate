@@ -336,6 +336,28 @@ describe("#4315: when a bot was allowed an action", () => {
     expect(await bot()).not.toHaveProperty("allowedAt");
   });
 
+  it("#4486: two devices each remove one action from the same list, and the one left keeps its time", async () => {
+    const LOG: RequestAction = { kind: "command", command: "git log", exact: true };
+    const { peer, botId, taskId, send, bot } = await engineWith([
+      [ask("repo", GIT_STATUS), ok],
+      [ask("web", WEB), ok],
+      [ask("log", LOG), ok],
+    ]);
+    for (const [at, text] of ["Check the repo", "Look it up", "Read the log"].entries()) {
+      await send(text);
+      await answerOpen(peer, taskId, allow);
+      await snapshotWhen(peer, taskId, turnsEnded(at + 1));
+    }
+    const { allowed, allowedAt } = (await bot()) as { allowed: Frame[]; allowedAt: number[] };
+    expect(allowed).toHaveLength(3);
+    // The second names one the first has taken off too: gone already, it is no error.
+    for (const remove of [[allowed[0]], [allowed[2], allowed[0]]])
+      expect(
+        await command(peer, "bot.update", { botId, edit: { allowed: { remove } } }),
+      ).toMatchObject({ ok: true });
+    expect(await bot()).toMatchObject({ allowed: [allowed[1]], allowedAt: [allowedAt[1]] });
+  });
+
   it("#4315: an action allowed before the update has no time, one allowed after it has its own, and connector tools go", async () => {
     const { engine, home, botId, peer, taskId, send } = await engineWith([
       [ask("first", GIT_STATUS), ok],

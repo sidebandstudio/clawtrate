@@ -43,6 +43,18 @@ describe("an exchange held in the view", () => {
     expect(withNewest(held, joined)).toEqual(page("abcdefgh"));
   });
 
+  it("#4444: once it reaches the first page, keeps that older messages aren't shown", async () => {
+    const first = { ...page("ab"), older: true as const };
+    const joined = await backTo(new Set("x"), page("cd", { at: 3, n: 3 }), () =>
+      Promise.resolve(first),
+    );
+    expect(joined).toEqual({ ...page("abcd"), older: true });
+    expect(withNewest(joined, page("de", { at: 4, n: 4 }))).toEqual({
+      ...page("abcde"),
+      older: true,
+    });
+  });
+
   it("#4326: reads nothing more when the newest page has a message it holds, or is all there is", async () => {
     const never = () => Promise.reject(new Error("Read."));
     const near = page("cd", { at: 3, n: 3 });

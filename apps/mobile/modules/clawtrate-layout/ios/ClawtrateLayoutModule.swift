@@ -14,5 +14,6 @@ public final class ClawtrateLayoutModule: Module {
         view.bodyID = id
       }
     }
+    View(ClawtrateKeyboardRoom.self) {}
   }
 }

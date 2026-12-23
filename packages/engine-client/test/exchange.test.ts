@@ -2,6 +2,7 @@
 // scripted agents message each other, and the files it names, opened with their task not open here.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent } from "@clawtrate/agents";
 import { fromBase64, type ExchangeRead } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
@@ -76,7 +77,7 @@ async function exchanged() {
         .flatMap((run) => run.steps)
         .filter((step) => step.messaged?.replied).length === 2,
   );
-  return { me, key, adaId, juneId, address: server.address };
+  return { me, key, adaId, juneId, address: server.address, server };
 }
 
 const read = (me: Peer, key: string, botId: string, more = {}) =>
@@ -125,6 +126,15 @@ describe("readExchange", () => {
     ).pieces())
       pieces.push(piece);
     expect(Buffer.concat(pieces)).toEqual(PLAN);
+    // The card shows it in the task that asked, and it is read from June's all the same.
+    const onCard = await me.apply({
+      type: "readChatFile",
+      key,
+      artifactId,
+      stamp: stamp(me.client),
+    });
+    if (onCard.status !== "content") throw new Error(onCard.status);
+    expect(Buffer.from(fromBase64(onCard.transfer.data)!)).toEqual(PLAN);
     // Any other file of a task not open stays closed.
     await expect(
       me.apply({ type: "readChatFile", key: taskKey, artifactId: "f-0", stamp: stamp(me.client) }),
@@ -146,6 +156,22 @@ describe("readExchange", () => {
     const older = (await read(me, key, juneId, { before: newest.earlier })) as ReadPage;
     expect(older.messages.map((each) => each.text)).toEqual(["Where first?"]);
     expect(older).toMatchObject({ asked: 2, earlier: null });
+  });
+
+  it("#4444: says that older messages than the engine can place aren't given", async () => {
+    const { me, key, juneId, server } = await exchanged();
+    const all = (await read(me, key, juneId)) as ReadPage;
+    expect(all).not.toHaveProperty("older");
+    await server.close();
+    // The first as an engine before migration 37 left it: with nothing that says which turn asked.
+    const db = new DatabaseSync(join(server.home, "record.sqlite"));
+    db.prepare("DELETE FROM handoffs WHERE task_id = ?").run(all.messages[0]!.taskKey);
+    db.close();
+    const again = await peer((await engine([], { home: server.home })).address);
+    await until(again.client, (state) => state.connection.status === "connected");
+    await again.apply({ type: "openSession", key });
+    const messages = all.messages.slice(2);
+    expect(await read(again, key, juneId)).toEqual({ ...all, asked: 1, messages, older: true });
   });
 
   it("#4326: a reply Ada waited for, once June's task is deleted, is said to be gone", async () => {

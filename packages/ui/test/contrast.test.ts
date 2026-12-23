@@ -121,6 +121,29 @@ describe("text contrast (C6)", () => {
     });
   }
 
+  // The switch (bots.css): its fill off is the text colour's share below, on the accent; its knob is
+  // white off and the accent's own ink on. Each reaches 3:1, on a card and on a page.
+  const OFF = Number(
+    /\.b-switch \{[^}]*var\(--text\) (\d+)%/.exec(
+      readFileSync(join(import.meta.dirname, "../src/bots/bots.css"), "utf8"),
+    )![1],
+  );
+  for (const [name, tokens] of Object.entries(charts))
+    it(`#4654: ${name} a switch and its knob reach 3:1, off and on`, () => {
+      for (const surface of ["bg-bubble", "bg-pane", "bg-raised"]) {
+        const under = parse(tokens[surface]!, parse(tokens["bg-pane"]!, [0, 0, 0]));
+        const text = parse(tokens.text!, under);
+        const off = text.map((v, at) => (v * OFF + under[at]! * (100 - OFF)) / 100) as Rgb;
+        const on = parse(tokens.accent!, under);
+        expect(contrast(off, under), `off on ${surface}`).toBeGreaterThanOrEqual(3);
+        expect(contrast([255, 255, 255], off), `its knob on ${surface}`).toBeGreaterThanOrEqual(3);
+        expect(contrast(on, under), `on on ${surface}`).toBeGreaterThanOrEqual(3);
+        expect(contrast(parse(tokens["accent-on"]!, on), on), "its knob on").toBeGreaterThanOrEqual(
+          3,
+        );
+      }
+    });
+
   it("keeps --bg-inset distinct from --bg-bubble and --bg in every theme", () => {
     for (const [name, tokens] of Object.entries(charts)) {
       expect(tokens["bg-inset"], `${name} vs --bg-bubble`).not.toBe(tokens["bg-bubble"]);

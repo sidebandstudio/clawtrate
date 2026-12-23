@@ -245,7 +245,7 @@ describe("the app on an engine", () => {
     for (const each of refused) await expect(each).rejects.toThrow(NOT_AVAILABLE);
     // "@" lists the engine's bots.
     expect(await runtime.send({ type: "readComposerMenu", key: null, trigger: "@" })).toEqual([
-      { kind: "bot", name: "Ada", description: null, insert: "@Ada" },
+      { kind: "bot", name: "Ada", description: null, insert: "@Ada", botId },
     ]);
     // The engine stays connected: a refusal is the command's alone.
     expect(runtime.client.state.connection.status).toBe("connected");

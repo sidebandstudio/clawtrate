@@ -16,7 +16,7 @@
   <a href="https://github.com/sidebandstudio/clawtrate/releases">Releases</a>
 </p>
 
-**Clawtrate** is a free, open-source Mac app for running your own team of bots. Give each bot a job, ask a question in Slack or Discord, and [see what it brings back](https://clawtrate.dev/#claws).
+**Clawtrate** is a free, open-source Mac app for running your own team of bots. Give each bot a job and [see what it brings back](https://clawtrate.dev/#claws). Follow its work on your iPhone.
 
 Choose [Claude Code](https://clawtrate.dev/integrations/#provider-claude), [Codex](https://clawtrate.dev/integrations/#provider-codex), [OpenCode](https://clawtrate.dev/integrations/#provider-opencode), [Kiro](https://clawtrate.dev/integrations/#provider-kiro) or [GitHub Copilot](https://clawtrate.dev/integrations/#provider-copilot) for each bot. For [Gemini](https://clawtrate.dev/integrations/#provider-gemini), connect Google in OpenCode and select a Gemini model for your bot.
 
@@ -63,7 +63,7 @@ To take a task with you, [install the iPhone beta on TestFlight](https://testfli
 
 <a href="https://clawtrate.dev/#task-slack"><img src=".github/readme/threads.webp" alt="Otto works out how many boxes the bakery can sell in a team thread." width="100%"></a>
 
-Mention a bot in [Slack](https://clawtrate.dev/integrations/#slack) or [Discord](https://clawtrate.dev/integrations/#discord). Get its reply in the thread, open the full task on your Mac or pick it up on your [paired iPhone](https://clawtrate.dev/integrations/#iphone).
+[Slack](https://clawtrate.dev/integrations/#slack) and [Discord](https://clawtrate.dev/integrations/#discord) are coming soon. A bot will reply when you mention it in a thread, and you can open the full task on your Mac or [paired iPhone](https://clawtrate.dev/integrations/#iphone).
 
 ## Where work happens
 

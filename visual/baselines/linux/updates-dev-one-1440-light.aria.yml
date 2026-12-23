@@ -1,6 +1,9 @@
 - region "Updates":
   - heading "Updates" [level=3]
   - heading "Clawtrate on this device" [level=4]
-  - group "Update status": Clawtrate 0.1.0 A development build. It doesn't update itself.
-  - group: Build details
+  - group "Update status": Clawtrate Version 0.1.0 · A development build. It doesn't update itself.
+  - group: Build details Stable
   - status: A development build. It doesn't update itself.
+  - group "Your computers":
+    - heading "Your computers" [level=4]
+    - text: This Mac Engine 0.1.0

@@ -10,14 +10,19 @@ import {
   type RequestOption,
   runsWithNoCard,
 } from "@clawtrate/agents";
+import { ENGINE_CARD } from "../chat/tables.ts";
 import { usableTimeZone } from "../situation.ts";
 import { subscriptionName } from "../subscriptions/record.ts";
 import type { StateView } from "../types.ts";
 import { DECLINE } from "../turns/commands.ts";
 import { isOffered } from "../wire/frames.ts";
+import type { ComputerRequests } from "../computer-requests.ts";
+import { COMPUTERS_WORDS } from "./computers.ts";
+import { refusedAccess } from "./google.ts";
 import { botNamed } from "./message-bot.ts";
 import { SIGN_IN_WORDS, signInFor } from "./sign-in.ts";
-import { refuse, runningTurn, type Tool, ToolRefusal, type ToolContext } from "./tool.ts";
+import type { OutgoingFile } from "./outgoing.ts";
+import { goesOn, refuse, runningTurn, type Tool, ToolRefusal, type ToolContext } from "./tool.ts";
 import { WRITE_TOOL } from "./written.ts";
 
 const ALLOW = "allow_once";
@@ -56,14 +61,20 @@ export const asksFirst = (tool: Tool, count?: number): boolean =>
 /**
  * A card's words for the call, with each name as it is now: the bot a message goes to, the bot
  * whose effort changes, the subscription a bot moves to, or the bot's own routine a change is for or
- * task a message goes to; or the subscription whose sign-in opens.
+ * task a message goes to; or the subscription whose sign-in opens, or the computer connected again.
  */
 function cardWords(
   state: StateView,
   botId: string,
   tool: string,
   input: Record<string, unknown>,
+  computers: ComputerRequests | undefined,
 ): string {
+  if (tool === "connect_computer_again") {
+    // An id no list gave was refused before this.
+    const name = computers?.nameOf(String(input.computer));
+    if (name !== undefined) return COMPUTERS_WORDS.card(name);
+  }
   if (tool === "sign_in_agent" && isOffered(input.agent)) {
     // One the record doesn't have was refused before this.
     const target = signInFor(state, input.agent, input.subscription);
@@ -88,7 +99,7 @@ function cardWords(
     timeZone: usableTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone),
     ...(bot && { botName: bot.name }),
     ...(routine?.botId === botId && { routineName: routine.name }),
-    ...(subscription && { subscriptionName: subscriptionName(state, subscription, "inside") }),
+    ...(subscription && { subscriptionName: subscriptionName(subscription) }),
     ...(task?.botId === botId && { taskTitle: task.title }),
   });
 }
@@ -114,35 +125,36 @@ function standsFor(
  * else is a refusal the agent reads, with nothing done. `held` throws why the call can't run for a
  * reason that isn't the tool's own. The card closes with the call, the turn or a Stop, and an answer
  * after that is refused. The request names the call's work item when the call came with its ticket.
+ * Returns the files the call would send, as the card listed them: the yes is for those alone.
  */
 export async function askPerson(
   tool: Tool,
   input: Record<string, unknown>,
   context: ToolContext,
   held: () => void,
-): Promise<void> {
-  const { record, botId, taskId, signal } = context;
-  const turnId = runningTurn(context);
-  /** Whether the call's run is still going and isn't being stopped. */
-  const runs = () =>
-    context.turnId === turnId &&
-    record.view((state) => {
-      const turn = state.turn(turnId);
-      return (
-        turn?.status === "running" &&
-        !turn.stopRequested &&
-        state.task(taskId)?.archivedAt === null &&
-        state.bot(botId)?.status === "ready"
-      );
-    });
+): Promise<readonly OutgoingFile[] | undefined> {
+  const { record, botId, signal } = context;
+  /** A call that ran nothing and had no card: a try on an account all the same. */
+  const notRun = (error: unknown): never => {
+    refusedAccess(record, botId, tool.name, input);
+    throw error;
+  };
+  let turnId: string;
+  try {
+    turnId = runningTurn(context);
+  } catch (error) {
+    return notRun(error);
+  }
+  const approved = await tool.outgoing?.(input, context);
+  const asked = approved === undefined ? context : { ...context, approved };
   /** Checks all that must hold for the call to run, and gives its card's words and their meaning. */
   const checked = () => {
-    if (signal.aborted || !runs()) return notAllowed(STOPPED);
+    if (signal.aborted || !goesOn(context)) return notRun(new NotAllowed(STOPPED));
     held();
-    const refused = tool.refusal?.(input, context);
-    if (refused !== undefined) return refuse(refused);
+    const refused = tool.refusal?.(input, asked);
+    if (refused !== undefined) return notRun(new ToolRefusal(refused));
     return record.view((state) => ({
-      prompt: cardWords(state, botId, tool.name, input),
+      prompt: cardWords(state, botId, tool.name, input, context.computers),
       meant: standsFor(state, botId, tool.name, input),
     }));
   };
@@ -150,7 +162,7 @@ export async function askPerson(
   const { prompt, meant } = checked();
   const details = cardDetails(tool.name, input);
   if (details?.textCut) return refuse(TOO_LONG);
-  const requestId = `tool-${randomUUID()}`;
+  const requestId = `${ENGINE_CARD}${randomUUID()}`;
   const request = {
     turnId,
     requestId,
@@ -161,6 +173,7 @@ export async function askPerson(
     // Only a call known by its item from its start: a receipt comes with the answer, too late here.
     ...(context.itemId !== undefined && { itemId: context.itemId }),
     ...details,
+    ...(approved !== undefined && { files: approved.map(({ name, size }) => ({ name, size })) }),
   };
   const answer = await context.awaitAnswer(
     turnId,
@@ -172,11 +185,12 @@ export async function askPerson(
     if (record.view((state) => state.request(turnId, requestId))?.status === "open")
       context.commit("turn.request", { ...request, status: "dismissed" });
     // A Stop can come right after the yes: then the run was stopped, not left without an answer.
-    return notAllowed(runs() ? NOT_ANSWERED : STOPPED);
+    return notAllowed(goesOn(context) ? NOT_ANSWERED : STOPPED);
   }
   if (!("optionId" in answer) || answer.optionId !== ALLOW) return notAllowed(DECLINED);
   const now = checked();
   // A task a message goes to is the one its id names, whatever its agent calls it meanwhile.
   const reworded = now.prompt !== prompt && tool.name !== WRITE_TOOL;
   if (reworded || now.meant !== meant) return notAllowed(CHANGED);
+  return approved;
 }

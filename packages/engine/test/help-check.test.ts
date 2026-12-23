@@ -1,6 +1,9 @@
 // Get help on the engine (#1649): `help.check` answers from the record and the last look at each
-// agent program, and starts, signs in or asks nothing.
+// agent program, and signs in or asks nothing; with `fresh` (Check again) it first has the program
+// looked at again, as `agents.look` does.
 import { describe, expect, it } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { LOW_SPACE_BYTES, lowOnSpace } from "../src/help.ts";
 import type { EngineRecord, Payload } from "../src/index.ts";
 import type { ShellAgent } from "../src/wire/frames.ts";
 import { testRecord } from "./helpers.ts";
@@ -94,5 +97,79 @@ describe("help.check", () => {
     expect(await read(peer, { botId: "nobody" })).toEqual({
       refused: "That bot is not on this engine.",
     });
+  });
+
+  it("#1649: Check again looks at the bot's program again and answers once that look ends", async () => {
+    const record = testRecord();
+    let state: "not-signed-in" | "ready" = "not-signed-in";
+    let finish: (answer: { value: unknown }) => void = () => {};
+    const looks: Payload[] = [];
+    const server = await serve(record, {
+      programs: {
+        list: () => [row("codex", "ready")],
+        signInOf: () => ({ state, signingIn: false, lastSignIn: null }),
+        subscribe: () => () => {},
+        followed: () => {},
+        endSignInsBy: () => {},
+      },
+      callers: {
+        "agents.look": (payload: Payload) => {
+          looks.push(payload);
+          return new Promise<{ value: unknown }>((resolve) => (finish = resolve));
+        },
+      },
+    });
+    const peer = await owner(server.port);
+    const program = async (payload: Frame) =>
+      ((await read(peer, payload)) as { agents: Frame[] }).agents[0];
+
+    // Opened: the last look, and nothing looked at.
+    expect(await program({ botId: "bot-1" })).toMatchObject({ state: "not-signed-in" });
+    expect(looks).toEqual([]);
+
+    // Check again: the answer waits for the look, then says what it found.
+    const again = program({ botId: "bot-1", fresh: true });
+    await expect.poll(() => looks).toEqual([{ subscription: "codex", fresh: true }]);
+    state = "ready";
+    finish({ value: { subscription: "codex", agent: "codex", state: "ready" } });
+    expect(await again).toMatchObject({ state: "ready" });
+
+    // A look that didn't finish keeps an earlier state: Check again says it isn't known.
+    const cut = program({ botId: "bot-1", fresh: true });
+    await expect.poll(() => looks).toHaveLength(2);
+    finish({
+      value: { subscription: "codex", agent: "codex", state: "ready", checkFailed: "timed-out" },
+    });
+    expect(await cut).toMatchObject({ state: "unknown" });
+
+    // Asked about no bot, every program is looked at, each said by its own look.
+    const all = read(peer, { fresh: true });
+    await expect.poll(() => looks.at(-1)).toEqual({ fresh: true });
+    finish({ value: { agents: [] } });
+    expect(await all).toEqual({
+      agents: [{ agent: "codex", state: "ready", version: "0.98.0", signInCommand: "codex login" }],
+    });
+  });
+
+  it("#1649: Get help says whether the engine's computer is almost out of space", async () => {
+    let low: boolean | undefined = true;
+    const server = await serve(testRecord(), { lowOnSpace: () => low });
+    const peer = await owner(server.port);
+    expect(await read(peer, { botId: "bot-1" })).toMatchObject({ lowOnSpace: true });
+    low = false;
+    expect(await read(peer, {})).toMatchObject({ lowOnSpace: false });
+    // Where it can't tell, it says nothing of it, as an engine before it.
+    low = undefined;
+    expect(await read(peer, {})).not.toHaveProperty("lowOnSpace");
+
+    // Almost out: less than a gigabyte, or than a copy of the record needs.
+    const home = tempDir("help-space-");
+    expect(lowOnSpace(home, () => LOW_SPACE_BYTES * 2)).toBe(false);
+    expect(lowOnSpace(home, () => LOW_SPACE_BYTES - 1)).toBe(true);
+    expect(
+      lowOnSpace(home, () => {
+        throw new Error("unreadable");
+      }),
+    ).toBeUndefined();
   });
 });

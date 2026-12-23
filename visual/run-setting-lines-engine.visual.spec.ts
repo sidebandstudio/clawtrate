@@ -3,9 +3,11 @@
 // hard it thinks from Medium to High and turned off fast mode, each line with Undo and a gap
 // between the two; then each undone, as the record says it. Undo says what it is doing while it
 // runs, sends the line's change, and says a refusal in the engine's words. The items are the engine
-// client's (packages/engine-client/src/fold/transcript.ts); Undo's answer is the fixture's.
+// client's (packages/engine-client/src/fold/transcript.ts); Undo's answer is the fixture's. Then its
+// own daily run limit (#4319), lowered and set for the first time, the same way, and its weekly limit
+// (#4659), with a long name and the largest number, and Undo from the keyboard.
 import { test, type Page } from "@playwright/test";
-import type { ClawtrateState, EngineLine } from "../packages/core/src/index.ts";
+import type { ClawtrateState, EngineLine, LimitLowered } from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, settle, SIZES, type Theme } from "./fixture.ts";
 import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 
@@ -22,27 +24,56 @@ const lines = (undone: boolean): EngineLine[] => [
   { kind: "run-setting-changed", botId: "otto", changeId: "c2", setting: "fast", undone },
 ];
 
-/** The lines after the task's last message. */
-async function withLines(page: Page, shown: EngineLine[], theme: Theme = "dark") {
+/** Otto lowered its limit from 20 to 10; and, in another chat, set a first one of 10. */
+const limits = (undone: boolean): LimitLowered[] => {
+  const line = { kind: "run-limit-lowered" as const, botId: "otto", to: 10, undone };
+  return [
+    { ...line, changeId: "c3", from: 20 },
+    { ...line, changeId: "c4" },
+  ];
+};
+
+/** The same of its weekly limit: from 2,000,000 tokens, and a first one of the most there can be. */
+const weekLimits = (undone: boolean): LimitLowered[] => {
+  const line = { kind: "week-limit-lowered" as const, botId: "otto", undone };
+  return [
+    { ...line, changeId: "c5", from: 2_000_000, to: 1_000_000 },
+    { ...line, changeId: "c6", to: 1_000_000_000_000 },
+  ];
+};
+/** The longest a bot's name may be, with no space to break at. */
+const LONG_NAME =
+  "Neighbourhood-newsletter-and-greenhouse-watering-planner-for-the-whole-community";
+
+/** The lines after the task's last message, of a bot called `name`. */
+async function withLines(
+  page: Page,
+  shown: (EngineLine | LimitLowered)[],
+  theme: Theme = "dark",
+  name = "Otto",
+) {
   await openFixture(page, OPEN, theme);
   await onEngine(page);
   await page.evaluate(
-    ({ task, lines }) => {
+    ({ task, lines, name }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
       clawtrateFixture.setState((state: ClawtrateState) => {
         const transcript = state.transcripts[task]!;
         const at = (transcript.items.at(-1)?.timestamp ?? 0) + 60_000;
-        const items = lines.map((engineLine, n) => ({
+        const items = lines.map((line, n) => ({
           id: `run-setting-${n}`,
           role: "system" as const,
           timestamp: at,
           blocks: [],
           model: null,
           messageId: `run-setting-${n}`,
-          engineLine,
+          ...(line.kind === "run-limit-lowered" || line.kind === "week-limit-lowered"
+            ? { limitLowered: line as LimitLowered }
+            : { engineLine: line as EngineLine }),
         }));
         return {
           ...state,
+          bots: state.bots.map((bot) => (bot.id === "otto" ? { ...bot, name } : bot)),
           transcripts: {
             ...state.transcripts,
             [task]: { ...transcript, items: [...transcript.items, ...items] },
@@ -50,7 +81,7 @@ async function withLines(page: Page, shown: EngineLine[], theme: Theme = "dark")
         };
       });
     },
-    { task: TASK, lines: shown },
+    { task: TASK, lines: shown, name },
   );
   const found = page.getByTestId("engine-line");
   await expect(found).toHaveCount(shown.length);
@@ -123,6 +154,76 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         ]);
         await expect(found.getByRole("button")).toHaveCount(0);
         await shoot(page, found, `engine-run-setting-lines-undone-${theme}-${size.name}.png`);
+      });
+
+      test("#4319: a daily run limit the bot lowered, or set for the first time, is Clawtrate's line with Undo, and says so once undone", async ({
+        page,
+      }) => {
+        const found = await withLines(page, limits(false), theme);
+        await expect(found.getByRole("status")).toHaveText([
+          "Otto lowered its daily run limit from 20 to 10.",
+          "Otto set its daily run limit to 10.",
+        ]);
+        await expect(found.getByRole("button")).toHaveText(["Undo", "Undo"]);
+        await shoot(page, found, `engine-run-limit-lines-${theme}-${size.name}.png`);
+        const undone = await withLines(page, limits(true), theme);
+        await expect(undone.getByRole("status")).toHaveText([
+          "Otto's daily run limit is 20 again.",
+          "Otto's daily run limit is off again.",
+        ]);
+        await expect(undone.getByRole("button")).toHaveCount(0);
+        await shoot(page, undone, `engine-run-limit-lines-undone-${theme}-${size.name}.png`);
+      });
+
+      test("#4659: a weekly limit the bot lowered, or set for the first time, is Clawtrate's line with Undo from the keyboard, with a long name and the largest number too", async ({
+        page,
+      }) => {
+        const found = await withLines(page, weekLimits(false), theme);
+        const words = [
+          "Otto lowered its weekly limit from 2,000,000 to 1,000,000 tokens.",
+          "Otto set its weekly limit to 1,000,000,000,000 tokens.",
+        ];
+        await expect(found.getByRole("status")).toHaveText(words);
+        await expect(found.getByRole("button")).toHaveText(["Undo", "Undo"]);
+        await shoot(page, found, `engine-week-limit-lines-${theme}-${size.name}.png`);
+
+        await undoAnswers(page, null);
+        const [first, second] = [0, 1].map((n) => found.nth(n).getByRole("button"));
+        await expect(second!).toHaveAccessibleName(`Undo: ${words[1]}`);
+        await first!.focus();
+        await page.keyboard.press("Tab");
+        await expect(second!).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(found.nth(1).getByRole("status")).toHaveText("Removing Otto's weekly limit…");
+        const sent = await page.evaluate(() => (window as unknown as { undos: unknown[] }).undos);
+        expect(sent).toEqual([{ type: "undoRunSetting", botId: "otto", changeId: "c6" }]);
+
+        const undone = await withLines(page, weekLimits(true), theme);
+        await expect(undone.getByRole("status")).toHaveText([
+          "Otto's weekly limit is 2,000,000 tokens again.",
+          "Otto has no weekly limit again.",
+        ]);
+        await expect(undone.getByRole("button")).toHaveCount(0);
+        await shoot(page, undone, `engine-week-limit-lines-undone-${theme}-${size.name}.png`);
+
+        const long = await withLines(page, weekLimits(false), theme, LONG_NAME);
+        await expect(long.nth(1).getByRole("status")).toHaveText(
+          `${LONG_NAME} set its weekly limit to 1,000,000,000,000 tokens.`,
+        );
+        // Nothing of either line is cut or pushed out of it.
+        for (const line of await long.all()) {
+          const past = await line.evaluate((box) => {
+            const { left, right } = box.getBoundingClientRect();
+            const parts = [box, ...box.querySelectorAll("*")];
+            return parts.some((part) => {
+              const at = part.getBoundingClientRect();
+              const cut = part.clientWidth > 0 && part.scrollWidth > part.clientWidth + 1;
+              return cut || at.left < left || at.right > right;
+            });
+          });
+          expect(past).toBe(false);
+        }
+        await shoot(page, long, `engine-week-limit-lines-long-${theme}-${size.name}.png`);
       });
     });
   }

@@ -22,6 +22,7 @@ import {
   type SentAttachment,
   type TaskCreation,
   type Transcript,
+  type WorkMachine,
 } from "@clawtrate/core";
 import {
   couldNotStart,
@@ -33,6 +34,7 @@ import {
   steersOutside,
 } from "../../../../packages/ui/src/live.ts";
 import { atStart } from "../../../../packages/ui/src/format.ts";
+import { waitingComputer } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import type { ChatRow } from "../transcript.ts";
 import { endPlaces, endingRows } from "./endings.ts";
 
@@ -126,8 +128,9 @@ export function outgoingRow(
   sendNow = false,
   /** On the engine, its machine's name. */
   on?: string,
+  machines?: readonly WorkMachine[],
 ): OutgoingRow {
-  const row = drawnRow(message, connected, answersHere, sendNow, on);
+  const row = drawnRow(message, connected, answersHere, sendNow, on, machines);
   const W = OUTBOX_WORDS;
   return {
     ...row,
@@ -151,6 +154,7 @@ function drawnRow(
   answersHere: boolean,
   sendNow: boolean,
   on: string | undefined,
+  machines: readonly WorkMachine[] | undefined,
 ): OutgoingRow {
   const row: OutgoingRow = {
     kind: "outgoing",
@@ -208,20 +212,22 @@ function drawnRow(
         ],
       };
     }
-    case "queued":
+    case "queued": {
+      // A file can't join this phone's draft, and a reply needs the message it answers.
+      const canEdit = on !== undefined && message.attachments.length === 0 && !message.replyToId;
+      const wait = waitingComputer(machines, message.waitsFor, canEdit);
       return {
         ...row,
-        caption: W.queued,
+        caption: wait?.label ?? W.queued,
         actions: [
-          // The engine takes a queued message back; a file it keeps can't join this phone's draft,
-          // and a reply's words would come back without the message it answers.
-          ...(on !== undefined && message.attachments.length === 0 && !message.replyToId
-            ? [{ label: "Edit", command: "takeBackMessage" } as const]
+          ...(canEdit ? [{ label: "Edit", command: "takeBackMessage" } as const] : []),
+          ...(sendNow && !wait?.removed
+            ? [{ label: sendName("steer"), command: "sendQueuedNow" } as const]
             : []),
-          ...(sendNow ? [{ label: sendName("steer"), command: "sendQueuedNow" } as const] : []),
           { label: "Cancel", command: "cancelQueued" },
         ],
       };
+    }
     case "held":
       return {
         ...row,
@@ -260,10 +266,12 @@ export function spokenState(
   historyRead: boolean,
   answersHere = false,
   on?: string,
+  machines?: readonly WorkMachine[],
 ): string | null {
   // Cancelled: it was never sent, and nothing more is said of it.
   if (message?.status === "cancelled") return null;
-  if (message) return outgoingRow(message, connected, true, answersHere, false, on).status;
+  if (message)
+    return outgoingRow(message, connected, true, answersHere, false, on, machines).status;
   const W = outboxWords(on);
   const onItsWay = said === W.sending || said === W.reconnect || said === W.checking;
   if (onItsWay && !historyRead) return said;
@@ -346,6 +354,8 @@ export function withOutgoing(
   on?: string,
   /** The engine takes a queued message's Tell it now: no turn runs, or the running one takes it. */
   sendsNow = true,
+  /** On the engine, the machines bots work on: a message waits for one that isn't connected. */
+  machines?: readonly WorkMachine[],
 ): ShownRow[] {
   const active = activeRun(transcript);
   const { foot, resent } = endPlaces(transcript);
@@ -426,7 +436,7 @@ export function withOutgoing(
     ...withFootEndings(shown, transcript, foot, joined, steersWithoutReply, bot, writes, bots, on),
     ...rows.slice(end),
     ...shelfMessages(transcript).map((message) =>
-      outgoingRow(message, connected, writes, answersHere, sendNow, on),
+      outgoingRow(message, connected, writes, answersHere, sendNow, on, machines),
     ),
   ];
 }

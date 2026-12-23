@@ -1,0 +1,49 @@
+// Which Claude Code can be held to answer from what it is given alone (`answersOnly`), and to put
+// every call to the person (`asksEveryTime`). It goes by the version the program itself says, and
+// what was read is good only for the file it was read of.
+
+import { realpathSync, statSync } from "node:fs";
+
+/** The oldest version a limited session was checked on (`test/claude/limited-real.test.ts`). */
+export const ANSWERS_ONLY_FROM = "2.1.337";
+
+/** The oldest version a whole session was checked on (`test/claude/hooks-real.test.ts`). */
+export const ASKS_EVERY_TIME_FROM = "2.1.337";
+
+/** How long the program has to say its version before a session; a look has its own limit. */
+export const VERSION_READ_MS = 10_000;
+
+const partsOf = (version: string) =>
+  /^(\d{1,9})\.(\d{1,9})\.(\d{1,9})$/.exec(version)?.slice(1).map(Number);
+
+/** Whether `version` is `from` or later; false for any that isn't three numbers. */
+function isFrom(from: string, version: string | undefined): boolean {
+  const parts = version === undefined ? undefined : partsOf(version);
+  if (parts === undefined) return false;
+  const oldest = partsOf(from)!;
+  const at = parts.findIndex((part, n) => part !== oldest[n]);
+  return at === -1 || parts[at]! > oldest[at]!;
+}
+
+/** Whether `version` is `ANSWERS_ONLY_FROM` or later; false for any that isn't three numbers. */
+export const answersOnlyOn = (version: string | undefined): boolean =>
+  isFrom(ANSWERS_ONLY_FROM, version);
+
+/** Whether `version` is `ASKS_EVERY_TIME_FROM` or later; false for any that isn't three numbers. */
+export const asksEveryTimeOn = (version: string | undefined): boolean =>
+  isFrom(ASKS_EVERY_TIME_FROM, version);
+
+/** The same, with a no for a known older version said as "needs-update": a newer one can. */
+export const askingOn = (version: string): boolean | "needs-update" =>
+  asksEveryTimeOn(version) || (partsOf(version) === undefined ? false : "needs-update");
+
+/** What tells the file at `path` from the one there before: where it leads, its size and times. */
+export function stampOf(path: string): string | undefined {
+  try {
+    const real = realpathSync(path);
+    const { dev, ino, size, mtimeNs, ctimeNs } = statSync(real, { bigint: true });
+    return [dev, ino, size, mtimeNs, ctimeNs, real].join(" ");
+  } catch {
+    return undefined;
+  }
+}

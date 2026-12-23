@@ -31,6 +31,7 @@ import {
   safeStorage,
   systemPreferences,
   powerMonitor,
+  powerSaveBlocker,
   session,
   shell,
   utilityProcess,
@@ -43,8 +44,15 @@ import {
   type EngineClient,
   type HostClient,
 } from "@clawtrate/engine-client";
+import { CALLS } from "@clawtrate/engine/calls";
 import { botComputer } from "@clawtrate/engine/computer";
-import { acceptComputer, appComputer, installedComputer } from "@clawtrate/engine/mac";
+import {
+  acceptComputer,
+  appComputer,
+  installedComputer,
+  macPermissions,
+  openPermission,
+} from "@clawtrate/engine/mac";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { lstatSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import {
@@ -67,6 +75,12 @@ import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
 import { watchLowPower } from "./low-power.ts";
 import { dictateSwitch, macSpeech, type StartHelper } from "./dictate.ts";
 import { bindDictate, hideWhenAway } from "./dictate-window.ts";
+import { speechLanguage, type SpeechLanguage } from "./speech-language.ts";
+import { requestsWith } from "./speech-request.ts";
+import { bindSpeechServices, speechServices, type SpeechServiceStore } from "./speech-services.ts";
+import { callSounds } from "./call-sound.ts";
+import { bindCall, callCheck, type CallCheck } from "./call-window.ts";
+import { sandboxCalls } from "../setup/call.ts";
 import { sandboxSpeech } from "../setup/dictate.ts";
 import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
@@ -90,8 +104,9 @@ import {
 } from "./window-frame.ts";
 import { menuKeys } from "../window-keys.ts";
 import { APP_ID, windowsAppUserModelId } from "./identity.ts";
-import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
+import { givesSwitch, LinkInbox, linkArgument, receiveLink } from "./links.ts";
 import { fromFramedPage } from "./framed.ts";
+import { ServicePages } from "./service-pages.ts";
 import { loadNotices } from "./notices.ts";
 import {
   electronNotifier,
@@ -110,9 +125,17 @@ import {
   loginItemKeeper,
   opensWindow,
 } from "./login-item.ts";
-import { menuBarOf, quitQuestion, staysOnLastClose } from "./menu-bar.ts";
+import {
+  backgroundBots,
+  caughtUp,
+  menuBarOf,
+  quitAsker,
+  quitQuestion,
+  worksWithoutWindow,
+} from "./menu-bar.ts";
 import { createMenuBarItem } from "./menu-bar-item.ts";
 import { computerInvitation, computerLaunch, installedOffers } from "./computer-launch.ts";
+import { heldKeyboard } from "./computer-keyboard.ts";
 import { computerMode } from "./computer-mode.ts";
 import {
   answerOtherComputerCommand,
@@ -121,13 +144,18 @@ import {
 } from "./other-computer-commands.ts";
 import { answerMachineCommand, isMachineCommand } from "./machine-commands.ts";
 import { answerPhoneWifiCommand, isPhoneWifiCommand } from "./phone-wifi-commands.ts";
+import { googleCommands, isGoogleCommand } from "./google-commands.ts";
+import type { googleHost } from "../host/google.ts";
 import {
   answerBackgroundEngineCommand,
   isBackgroundEngineCommand,
 } from "./background-engine-commands.ts";
 import type { ThisMac } from "../host/this-mac.ts";
 import { answerPairedDeviceCommand, isPairedDeviceCommand } from "./paired-device-commands.ts";
+import { answerOwnMarkCommand, isOwnMarkCommand } from "./own-mark-commands.ts";
+import { terminalFiles } from "./open-terminal.ts";
 import { pairedDevicesHost } from "../host/paired-devices.ts";
+import { ownMarkHost } from "../host/owner-mark.ts";
 import { phoneWifiHost, type OwnerEngine, type PhoneWifiHost } from "../host/phone-wifi.ts";
 import { ENGINE_PACKAGE } from "./engine-package.ts";
 import { machineTransport } from "./machines/transport.ts";
@@ -151,8 +179,9 @@ import {
   usesSecureStorage,
 } from "./secret-box.ts";
 import { deviceNameOf, sealedComputerStore, withOtherComputer } from "../host/other-computer.ts";
-import { dialSameComputer } from "../host/same-computer.ts";
+import { dialSameComputer, runsBeside } from "../host/same-computer.ts";
 import { sealedMachineStore, withMachines, type MachinesRuntime } from "../host/machines.ts";
+import { carryComputers } from "../host/computer-requests.ts";
 import { savedViews } from "../host/saved-view.ts";
 import { windowRecovery } from "../host/window-recovery.ts";
 import {
@@ -236,12 +265,20 @@ let thisMac: HostClient | null = null;
 let engine: MachinesRuntime | null = null;
 /** A phone on the same Wi-Fi, on this computer's own engine, whichever computer's bots show. */
 let thisMacPhone: PhoneWifiHost | null = null;
+/** Google sign-in and removal, on this computer's own engine, while its window shows it. */
+let thisMacGoogle: ReturnType<typeof googleHost> | null = null;
+const google = googleCommands({
+  host: () => thisMacGoogle ?? null,
+  own: () => thisMac?.state ?? null,
+  shown: () => engine?.client.state ?? null,
+});
 /** This Mac's background engine, while this launch looks for it (`this-mac.ts`). */
 let backgroundEngine: ThisMac | null = null;
 /** Paired devices, on the engine in use while there is one. */
-const pairedDevices = pairedDevicesHost(() =>
-  engine?.closed === false ? engine.devicesOn() : null,
-);
+const devicesInUse = () => (engine?.closed === false ? engine.devicesOn() : null);
+const pairedDevices = pairedDevicesHost(devicesInUse);
+/** This device's own mark there; the start gives it this Mac's Terminal. */
+let ownMark = ownMarkHost(devicesInUse);
 
 let window: BrowserWindow | null = null;
 /** Set once the IPC handlers are in place, so a window can be opened for a link. */
@@ -253,14 +290,41 @@ let openAsked = false;
  * or comes forward.
  */
 let quitting = false;
+/**
+ * On a Mac the window the person closed is only put away, its page kept as it was (#4760): the
+ * same chat and the words not yet sent come back with it. Away, it counts as no window open.
+ */
+let putAway = false;
+/**
+ * Told as the window is put away and as it is back: what a closed window ends, and whether its page
+ * reads what it holds open. Set once the app has started.
+ */
+let windowAway: ((on: boolean) => void) | undefined;
 /** The notification Clawtrate was opened with, by its id: one an earlier launch left (macOS). */
 let openedWith: string | null = null;
 app.on("ready", (_event, launch) => {
   if (typeof launch?.identifier === "string") openedWith = launch.identifier;
 });
-/** Dictate's helper, and the person's switch for it: read once at launch, off until they turn it on. */
-let speech: { start: StartHelper; choice: ReturnType<typeof dictateSwitch> } | undefined;
+/**
+ * Dictate's helper, the person's switch for it, read once at launch and off until they turn it on,
+ * the language it and calls listen for, and the speech services of the person's own.
+ */
+let speech:
+  | {
+      start: StartHelper;
+      choice: ReturnType<typeof dictateSwitch>;
+      language: SpeechLanguage;
+      services: SpeechServiceStore;
+    }
+  | undefined;
+/** This launch's secure storage, once the engine's start has settled it; null while it uses none. */
+let secureBox: ReturnType<typeof safeStorageBox> | null = null;
 let dictation: ReturnType<typeof bindDictate> | undefined;
+let serviceSettings: ReturnType<typeof bindSpeechServices> | undefined;
+/** Calls, where this launch has the Mac's speech helper: offered once its one check has passed. */
+let calls: CallCheck | undefined;
+let calling: ReturnType<typeof bindCall> | undefined;
+const callChecks = new AbortController();
 let endingSession = false;
 let refreshMenuBar: (() => void) | undefined;
 
@@ -268,6 +332,8 @@ let refreshMenuBar: (() => void) | undefined;
 const links = new LinkInbox(() => {
   if (window && !window.isDestroyed()) window.webContents.send("clawtrate:link");
 });
+/** The one link whose values no window gets: the browser's way back from Slack or Discord. */
+const servicePages = new ServicePages((url) => shell.openExternal(url));
 
 /**
  * The one page the window loads, and the address it is checked against: the dev server's when
@@ -313,6 +379,7 @@ const lastSentState = new WeakMap<WebContents, ClawtrateState>();
 function trackPage(contents: WebContents): void {
   contents.on("did-navigate", (_event, url) => {
     pageCommits += 1;
+    google.check();
     lastSentState.delete(contents);
     if (documentUrl(url) === APP_DOCUMENT && APP_DOCUMENT !== null)
       committedPage = { contents, frame: contents.mainFrame, computerKeys: false, unsent: false };
@@ -424,7 +491,10 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     ...(process.platform === "darwin" ? {} : { icon: join(RESOURCES, "icon.png") }),
     webPreferences: {
       preload: join(import.meta.dirname, "../preload/index.cjs"),
-      ...(speech && { additionalArguments: ["--clawtrate-dictate-ready"] }),
+      additionalArguments: [
+        ...(speech ? ["--clawtrate-dictate-ready"] : []),
+        ...(calls ? ["--clawtrate-call-ready"] : []),
+      ],
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -436,6 +506,8 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     win.webContents.setIgnoreMenuShortcuts(isMenuShortcut(input));
   });
   if (speech) {
+    const { services } = speech;
+    serviceSettings = bindSpeechServices(win, services, stillAppPage);
     dictation = bindDictate(
       win,
       speech.start,
@@ -444,14 +516,60 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
       // The setup sandbox never opens System Settings.
       SETUP.kind === "sandbox" ? async () => {} : (url) => shell.openExternal(url),
       speech.choice,
+      speech.language,
+      () => calling?.stopSample(),
+      services,
+      // Chromium's network, for the system's proxy and the certificates the Mac trusts. A session
+      // of its own, in memory: the page's (`lockDownSession`) reaches no address.
+      requestsWith(services.key, (url, init) =>
+        session.fromPartition("speech-services", { cache: false }).fetch(url, init),
+      ),
+    );
+  }
+  if (calls) {
+    let awake: number | undefined;
+    calling = bindCall(
+      win,
+      calls,
+      stillAppPage,
+      () => quitting,
+      SETUP.kind === "sandbox" ? async () => {} : (url) => shell.openExternal(url),
+      (on) => {
+        // The Mac stays up; its screen still turns off and locks as usual, and a lock ends the call.
+        if (on) awake = powerSaveBlocker.start("prevent-app-suspension");
+        else if (awake !== undefined) powerSaveBlocker.stop(awake);
+      },
+      () => dictation?.on() ?? false,
+      // Only the installed app, whose microphone is real, makes a sound.
+      realMac
+        ? callSounds(() =>
+            systemPreferences.getUserDefault("com.apple.sound.uiaudio.enabled", "string"),
+          )
+        : () => {},
+      process.env.CLAWTRATE_CALL_TIMES ? (line) => console.log(line) : undefined,
     );
   }
   rememberWindowBounds(win, boundsPath);
   if (process.platform === "darwin") {
+    // A quit, an update, a start that isn't through, the Mac shutting down and a page that has gone
+    // close it for real.
+    win.on("close", (event) => {
+      if (quitting || endingSession || !started || win.webContents.isCrashed()) return;
+      if (process.env.CLAWTRATE_SCREENSHOT) return;
+      event.preventDefault();
+      putAwayWindow(win);
+    });
+    // A page that goes while the window is away is closed with it: the Dock opens a new one.
+    win.webContents.on("render-process-gone", () => {
+      if (putAway && window === win) win.destroy();
+    });
+    // Shown in any way, by macOS's own menus too, the window is back.
+    win.on("show", cameBack);
     win.on("show", menuItem.windowChanged);
     win.on("hide", menuItem.windowChanged);
     win.on("minimize", menuItem.windowChanged);
     win.on("restore", menuItem.windowChanged);
+    followColorAlone(win);
   } else if (process.platform === "win32") {
     // Keep the application menu and its accelerators. Only Menu, F10 or Alt should open it.
     win.setMenuBarVisibility(false);
@@ -462,10 +580,14 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
   win.on("closed", () => {
     if (window !== win) return;
     window = null;
+    putAway = false;
     dictation = undefined;
+    serviceSettings = undefined;
+    calling = undefined;
     menuItem.windowChanged();
+    google.check();
   });
-  // The Dock icon comes back with a window (`menu-bar.ts`).
+  // After a start at login the Dock icon comes with the first window, and stays (`menu-bar.ts`).
   if (process.platform === "darwin" && app.dock?.isVisible() === false) void app.dock.show();
   win.once("ready-to-show", async () => {
     if (hostReady) await hostReady;
@@ -590,6 +712,25 @@ function followFullScreen(win: BrowserWindow): void {
   win.on("enter-full-screen", tell);
   win.on("leave-full-screen", tell);
   win.webContents.on("did-finish-load", tell);
+}
+
+/**
+ * Whether macOS asks that colour never stands alone (Accessibility's "Differentiate without
+ * colour"), which no media query says: a chart's lines get dashes then. Told to a page that has
+ * just loaded, when the system's look changes, and on the way back from System Settings.
+ */
+function followColorAlone(win: BrowserWindow): void {
+  const tell = () => {
+    if (!win.isDestroyed())
+      win.webContents.send(
+        "clawtrate:differentiate-color",
+        nativeTheme.shouldDifferentiateWithoutColor,
+      );
+  };
+  nativeTheme.on("updated", tell);
+  win.on("focus", tell);
+  win.webContents.on("did-finish-load", tell);
+  win.on("closed", () => nativeTheme.off("updated", tell));
 }
 
 /**
@@ -821,13 +962,25 @@ async function saveHandedFiles(
   }
 }
 
+/** A bot starting on this Mac doesn't take the keyboard from a person writing here. */
+const keyboard = heldKeyboard(
+  () => BrowserWindow.getFocusedWindow(),
+  () => app.focus({ steal: true }),
+);
+
+/** The signed helpers beside the app, on a Mac. */
+const helpers = () => join(process.resourcesPath, "..", "Helpers");
+/** `false`: a look, never macOS's own question. */
+const accessible = () => systemPreferences.isTrustedAccessibilityClient(false);
+
 function localComputer(stopped?: () => void) {
   return appComputer(
     APP_ID,
-    join(process.resourcesPath, "..", "Helpers"),
-    () => systemPreferences.isTrustedAccessibilityClient(false),
+    helpers(),
+    accessible,
     (url) => shell.openExternal(url),
     stopped,
+    keyboard,
   );
 }
 
@@ -863,6 +1016,7 @@ async function startOnEngine(): Promise<boolean> {
         process.platform,
       )
     : null;
+  secureBox = box;
   if (box !== null && KEYCHAIN_CHECK) console.log(KEYCHAIN_CHECK_SIGNALS.box);
   const computers = sealedComputerStore(join(app.getPath("userData"), "other-computer"), box);
   // An automated launch's own data folder, never a person's (`engineHome`).
@@ -870,6 +1024,8 @@ async function startOnEngine(): Promise<boolean> {
   // This computer's background engine, which `open` asks before it dials this computer's own address.
   const background = backgroundEngineHome(SETUP.kind, STARTUP.userData, () => app.getPath("home"));
   const open = dialSameComputer({ home: background });
+  // Where this app runs, for every engine it reaches: whether or not the app looks for its own.
+  const runsHere = runsBeside({ home: background });
   // Looked for and joined only by a person's own launch, and by none while `JOINS_THIS_MAC` is off.
   const here = joinsThisMac(JOINS_THIS_MAC, SETUP.kind, process.platform)
     ? await (
@@ -930,15 +1086,19 @@ async function startOnEngine(): Promise<boolean> {
   if (!started.joined) {
     thisMac = started.client;
     thisMacPhone = phoneWifiHost(started.client as unknown as OwnerEngine);
+    thisMacGoogle = started.google ?? null;
+    started.client.store.subscribe(google.check);
   }
   engine = await withMachines({
     computers: await withOtherComputer({
       local: started,
       store: here?.store ?? computers,
       open,
+      runsHere,
       deviceName: deviceNameOf(hostname()),
       ...(here && { left: here.left, background: here }),
     }),
+    runsHere,
     // The person's own `ssh`, settings and agent; the home and account as the system has them.
     transport: machineTransport({
       env: process.env,
@@ -951,6 +1111,10 @@ async function startOnEngine(): Promise<boolean> {
     pkg: ENGINE_PACKAGE,
     deviceName: deviceNameOf(hostname()),
   });
+  // A window that turns to another computer ends a Google sign-in on this one.
+  engine.client.store.subscribe(google.check);
+  // A change to the person's computers a bot asked an engine for, carried out by this app itself.
+  carryComputers(engine);
   if (here) {
     here.attach({
       restart: restartForThisMac,
@@ -999,8 +1163,10 @@ async function main(): Promise<void> {
     });
     // The updater closes windows before before-quit. It already asked before staging.
     autoUpdater.on("before-quit-for-update", () => {
-      // With no window open, the new version comes back to the menu bar alone (#4317).
-      if (!window) closedForUpdate(closedForUpdatePath());
+      // With no window open, the new version opens none, and has its Dock icon if this one had it.
+      // A window put away counts as none: its unsent words held the install until they went.
+      if (!window || putAway)
+        closedForUpdate(closedForUpdatePath(), app.dock?.isVisible() === true);
       quitting = true;
       computer?.close();
       menuItem.quit();
@@ -1029,14 +1195,21 @@ async function startInterface(): Promise<void> {
     process.platform,
     app.isPackaged,
     (shortcut) => {
-      if (window && !window.isDestroyed()) window.webContents.send("clawtrate:shortcut", shortcut);
+      // A window put away takes no command, as none open would.
+      if (window && !window.isDestroyed() && !putAway)
+        window.webContents.send("clawtrate:shortcut", shortcut);
     },
     openExternally,
     () => {
       // Edit › Undo and Cmd/Ctrl+Z: the app's window runs the Undo it offers, or else its own text
       // undo (`clawtrate:undo-in-page`). Another focused page (developer tools) undoes its own text.
       const focused = allWebContents.getFocusedWebContents();
-      if (window && !window.isDestroyed() && (focused === null || focused === window.webContents))
+      if (
+        window &&
+        !window.isDestroyed() &&
+        !putAway &&
+        (focused === null || focused === window.webContents)
+      )
         window.webContents.send("clawtrate:menu-undo");
       else focused?.undo();
     },
@@ -1067,11 +1240,23 @@ async function startInterface(): Promise<void> {
     },
   );
   // Nothing starts the helper until a press of Dictate with the person's switch on.
+  const macHelper = macSpeech(realMac, process.resourcesPath);
   const helper =
-    sandboxSpeech(process.platform, SETUP.kind, hasSwitch("clawtrate-test-dictate")) ??
-    macSpeech(realMac, process.resourcesPath);
+    sandboxSpeech(process.platform, SETUP.kind, hasSwitch("clawtrate-test-dictate")) ?? macHelper;
   if (helper) {
-    speech = { start: helper, choice: dictateSwitch(join(app.getPath("userData"), "dictate")) };
+    const kept = (name: string) => join(app.getPath("userData"), name);
+    const services = speechServices(
+      app.getPath("userData"),
+      () => secureBox,
+      () => dictation?.sourceChanged(),
+    );
+    const shown = dictateSwitch(kept("dictate"));
+    speech = {
+      start: helper,
+      choice: { on: () => shown.on() && services.dictation() !== "off", set: shown.set },
+      services,
+      language: speechLanguage(helper, kept("speech-language"), () => calling?.recheck()),
+    };
     hideWhenAway(powerMonitor, () => dictation?.hide());
     // Hiding the entire app (Command-H) need not hide each window separately.
     const id = systemPreferences.subscribeLocalNotification(
@@ -1079,6 +1264,14 @@ async function startInterface(): Promise<void> {
       () => dictation?.hide(),
     );
     app.on("will-quit", () => systemPreferences.unsubscribeLocalNotification(id));
+  }
+  // Nothing checks for calls before a window is up: its page asks once it shows a task.
+  const callHelper = CALLS
+    ? (sandboxCalls(process.platform, SETUP.kind, hasSwitch("clawtrate-test-call")) ?? macHelper)
+    : undefined;
+  if (callHelper) {
+    calls = callCheck(callHelper, callChecks.signal, () => speech?.language.chosen() ?? null);
+    hideWhenAway(powerMonitor, () => calling?.stop("This Mac was locked or went to sleep."));
   }
   if (quitting) return;
   // The update handlers are in place before the page loads, as hello is: an ask that comes before
@@ -1090,7 +1283,7 @@ async function startInterface(): Promise<void> {
       use(await updater.promise, ...args);
   ipcMain.handle(
     "clawtrate:update:restart",
-    withUpdates((updates, id: unknown) => updates.restart(id, confirmQuit)),
+    withUpdates((updates, id: unknown) => updates.restart(id, () => confirmQuit(true))),
   );
   ipcMain.handle(
     "clawtrate:update:get",
@@ -1118,19 +1311,20 @@ async function startInterface(): Promise<void> {
   );
   const starting = startOnEngine();
   // Opened by macOS at login (#4123), or again by its updater after a quit with no window (#4317):
-  // as after the last window closed, with no window and no Dock icon, until the person opens it.
+  // with no window until the person opens it, and at login with no Dock icon until then either.
+  const cameBack = realMac ? cameBackClosed(closedForUpdatePath()) : null;
   const atLogin = !opensWindow(
     realMac,
-    realMac &&
-      (cameBackClosed(closedForUpdatePath()) || app.getLoginItemSettings().wasOpenedAtLogin),
+    realMac && (cameBack !== null || app.getLoginItemSettings().wasOpenedAtLogin),
   );
-  if (atLogin) app.dock?.hide();
+  if (atLogin && cameBack !== "dock") app.dock?.hide();
   const firstWindow = atLogin ? null : createWindow(ready.promise);
   if (!(await starting)) {
     if (atLogin) app.quit();
     return;
   }
-  const { client, info, policy } = engine!;
+  const { client, info } = engine!;
+  const policy = { ...engine!.policy, openService: servicePages.open };
   const userDir = app.getPath("userData");
   const updates = await startDesktopUpdates({
     version: app.getVersion(),
@@ -1212,8 +1406,11 @@ async function startInterface(): Promise<void> {
       command.type !== "useBotHome" &&
       command.type !== "retryBotHome" &&
       origin !== originOf(client.state)
-    )
+    ) {
+      // A Google sign-in or removal always answers with a kind.
+      if (isGoogleCommand(command)) return { kind: "failed" };
       throw new NotAvailable();
+    }
     const ids =
       "attachmentIds" in command
         ? command.attachmentIds
@@ -1235,6 +1432,7 @@ async function startInterface(): Promise<void> {
       });
       session = engine!.session(policy, recovery);
       sessions.set(id, session);
+      if (putAway && window?.webContents === contents) session.away?.(true);
     }
     // This Mac's background engine: the same guard, and none once the app quits.
     if (isBackgroundEngineCommand(command)) {
@@ -1253,9 +1451,14 @@ async function startInterface(): Promise<void> {
     // This computer on the same Wi-Fi, and Turn off sharing: the same guard, on its own engine.
     if (isPhoneWifiCommand(command))
       return answerPhoneWifiCommand(command, thisMacPhone, stillAppPage(event));
+    // A Google sign-in or removal: the same guard, on its own engine, for the connection drawn.
+    if (isGoogleCommand(command)) return google.answer(command, stillAppPage(event));
     // A device let in to the engine in use, renamed or removed: the same guard, on the list read.
     if (isPairedDeviceCommand(command))
       return answerPairedDeviceCommand(command, pairedDevices, stillAppPage(event));
+    // This app's own device there, marked as the person's own: the same guard.
+    if (isOwnMarkCommand(command))
+      return answerOwnMarkCommand(command, ownMark, stillAppPage(event));
     // Only the command's plain-data answer crosses back to the renderer. A refusal that names its
     // task crosses as a value, as IPC keeps only an error's words; any other error as it is.
     return session.apply(command).catch(crossedRefusal);
@@ -1402,6 +1605,19 @@ async function startInterface(): Promise<void> {
     (path) => shell.openPath(path),
   );
   app.on("will-quit", () => pictures.clear());
+  // The line that marks this Mac as the person's own on another computer, opened in Terminal: a file
+  // of this process's making, as above, and none in the setup sandbox.
+  const terminal = terminalFiles({
+    root: join(app.getPath("userData"), "open-terminal"),
+    openPath: (path) => shell.openPath(path),
+  });
+  terminal.clear();
+  app.on("will-quit", () => terminal.clear());
+  ownMark = ownMarkHost(devicesInUse, {
+    windows: process.platform === "win32",
+    ...(process.platform === "darwin" &&
+      SETUP.kind !== "sandbox" && { openTerminal: terminal.open }),
+  });
   // Paste in Connect to another computer: only a setup link leaves the clipboard, only for the
   // app's own page; the page itself can't read the clipboard.
   ipcMain.handle("clawtrate:pasteSetupLink", async (event) => {
@@ -1475,6 +1691,16 @@ async function startInterface(): Promise<void> {
     { notifications: systemPreferences },
   );
   ipcMain.handle("clawtrate:low-power:get", (event) => fromAppPage(event) && lowPower);
+  // The two Mac permissions, for Settings (#4657). Reading them never asks macOS for one; a press
+  // on one not given does, and opens its page. Only the person gives it there. Nothing to tell
+  // where no bot can use this Mac.
+  ipcMain.handle("clawtrate:mac-permissions:get", (event) =>
+    macMode && fromAppPage(event) ? macPermissions(helpers(), accessible) : {},
+  );
+  ipcMain.on("clawtrate:mac-permissions:open", (event, raw: unknown) => {
+    if (macMode && fromAppPage(event) && (raw === "recording" || raw === "accessibility"))
+      void openPermission(helpers(), raw, accessible, (url) => shell.openExternal(url));
+  });
   ipcMain.on("clawtrate:badge", (_event, raw: unknown) => {
     const count = parseBadgeCount(raw);
     if (count === null) return;
@@ -1516,7 +1742,8 @@ async function startInterface(): Promise<void> {
     ),
     file: notificationFileAt(join(userDir, "notifications.json")),
     platform: process.platform,
-    focused: () => !!window && !window.isDestroyed() && window.isFocused(),
+    // A window put away is no one reading, also while it leaves full screen.
+    focused: () => !!window && !window.isDestroyed() && !putAway && window.isFocused(),
     current: () => client.state,
     homes: engine!,
     ownEngine: engine!.local.state.connection.gatewayId,
@@ -1539,6 +1766,14 @@ async function startInterface(): Promise<void> {
   followEngine(notifications, client);
   // The engine still notifies with the window closed. No renderer can clear its call then.
   app.on("window-all-closed", () => notifications.calling(null));
+  windowAway = (on) => {
+    if (on) {
+      notifications.calling(null);
+      refreshMenuBar?.();
+    }
+    // Nobody reads the chat open in a window put away: a reply there is unread on every device.
+    if (window && !window.isDestroyed()) sessions.get(window.webContents.id)?.away?.(on);
+  };
   // On macOS as the quit begins, while the computers a waiting question may be on are still known.
   if (process.platform === "darwin")
     app.on("before-quit", () => {
@@ -1591,13 +1826,14 @@ async function startInterface(): Promise<void> {
   started = true;
   window = firstWindow;
   dictation?.tell();
+  serviceSettings?.tell();
   ready.resolve();
   // At login: the window the person asked for meanwhile, the menu bar, or, with nothing to keep
-  // working here, it goes, as the last window's close would.
+  // working here, it goes. After an update, an app that was in the Dock stays there.
   if (atLogin) {
     const next = afterLoginStart(
       openAsked,
-      staysOnLastClose(process.platform, menuState(), menuItem.active),
+      cameBack === "dock" || worksWithoutWindow(process.platform, menuState(), menuItem.active),
     );
     if (next === "quit") {
       app.quit();
@@ -1606,18 +1842,21 @@ async function startInterface(): Promise<void> {
     if (next === "window") window = createWindow();
   }
   // Local routines keep running even when the window is reading a remote chat.
-  if (thisMac) {
+  if (thisMac || backgroundEngine?.engine) {
     const refresh = () =>
-      menuItem.show(menuBarOf(process.platform, menuState()), {
+      menuItem.show(menuBarOf(process.platform, thisMac?.state ?? null, inBackground()), {
         open: openWindow,
         quit: () => app.quit(),
         choose: notifications.choose,
       });
     refreshMenuBar = refresh;
-    batchSnapshots(thisMac.store.subscribe, refresh);
+    if (thisMac) batchSnapshots(thisMac.store.subscribe, refresh);
+    if (backgroundEngine) batchSnapshots(client.store.subscribe, refresh);
     app.on("window-all-closed", refresh);
     app.on("browser-window-created", refresh);
     refresh();
+  }
+  if (thisMac) {
     // Once bots live here, Clawtrate opens at login so they can keep using this Mac (#4123).
     const keepAtLogin = loginItemKeeper(
       realMac,
@@ -1636,21 +1875,30 @@ async function startInterface(): Promise<void> {
   if (process.env.CLAWTRATE_SCREENSHOT && window)
     void captureAndQuit(window, process.env.CLAWTRATE_SCREENSHOT);
 
+  // The Dock icon brings back a window put away; a minimized one stays in the Dock, as before.
   app.on("activate", () => {
-    if (!quitting && !window) window = createWindow();
+    if (quitting) return;
+    if (!window) window = createWindow();
+    else if (putAway) bringForward();
   });
 }
 
+/** This Mac's background bots, once the app has started with them. */
+function inBackground() {
+  return backgroundEngine && engine ? backgroundBots(backgroundEngine, engine) : null;
+}
+
+/** The bots the app works for with no window: its own engine's, or the background ones it opened on. */
 function menuState(): ClawtrateState | null {
-  return thisMac?.state ?? null;
+  return thisMac?.state ?? inBackground()?.client.state ?? null;
 }
 
 const menuItem = createMenuBarItem(
   () => !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized(),
   () => {
-    // The session may have been the only reason to stay after the last window closed.
-    if (!started || window || quitting) return;
-    if (!staysOnLastClose(process.platform, menuState())) app.quit();
+    if (!started || window || quitting || app.dock?.isVisible()) return;
+    // Opened at login and never since: the session may have been the only reason to stay.
+    if (!worksWithoutWindow(process.platform, menuState())) app.quit();
     else if (!menuItem.present) void app.dock?.show();
   },
 );
@@ -1662,10 +1910,8 @@ const computer =
         (socket, ended) =>
           acceptComputer(
             socket,
-            (stop) =>
-              botComputer(
-                installedComputer(APP_ID, join(process.resourcesPath, "..", "Helpers"), stop),
-              ),
+            (stop, waits) =>
+              botComputer(installedComputer(APP_ID, helpers(), stop, keyboard, waits)),
             menuItem.activity,
             ended,
           ),
@@ -1687,10 +1933,11 @@ function promote() {
   return true;
 }
 
+// On a Mac closing the window never quits, wherever the bots are: the Dock icon stays and opens one
+// again. Only a start that isn't through goes with its window.
 app.on("window-all-closed", () => {
-  const stays = staysOnLastClose(process.platform, menuState(), menuItem.active);
-  if (stays && !process.env.CLAWTRATE_SCREENSHOT) app.dock?.hide();
-  else app.quit();
+  const stays = process.platform === "darwin" && (started || menuItem.active);
+  if (!stays || process.env.CLAWTRATE_SCREENSHOT) app.quit();
 });
 
 /** Open Clawtrate, from the menu bar: the window comes forward, or one opens. */
@@ -1706,20 +1953,43 @@ function openWindow(): void {
   else bringForward();
 }
 
-function confirmQuit(): "keep" | "stop" | "cancel" | undefined {
-  if (process.platform !== "darwin" || endingSession || !thisMac) return;
-  const message = quitQuestion(thisMac.state);
-  if (!message) return;
-  const answer = dialog.showMessageBoxSync({
-    message,
-    buttons: ["Keep working", "Quit and stop", "Cancel"],
-    defaultId: 0,
-    cancelId: 2,
-  });
-  if (answer === 1) return "stop";
-  if (answer !== 0) return "cancel";
-  window?.close();
-  return "keep";
+const askQuit = quitAsker({
+  now: () => ({ own: thisMac?.state ?? null, background: inBackground() }),
+  // This Mac began to shut down while the quit was held: it goes ahead, with nothing asked.
+  show: (question) =>
+    quitting || endingSession
+      ? 1
+      : dialog.showMessageBoxSync({ ...question, defaultId: 0, cancelId: 2 }),
+  caughtUp: () => {
+    const background = inBackground();
+    return caughtUp([
+      ...(engine ? [engine.local] : []),
+      ...(background ? [background.client] : []),
+    ]);
+  },
+  quit: () => app.quit(),
+  stayed(choice) {
+    if (quitting) return;
+    if (choice === "keep") window?.close();
+    stayOpen(choice);
+  },
+});
+
+/** `update`: Restart to Update asks, which comes back by itself. */
+function confirmQuit(update = false): "keep" | "stop" | "cancel" | undefined {
+  if (process.platform !== "darwin" || endingSession) return;
+  const choice = askQuit(update);
+  if (choice === "keep") window?.close();
+  return choice;
+}
+
+/** A quit that was asked about, and isn't one. */
+function stayOpen(choice: "keep" | "cancel"): void {
+  // Stop can request a quit after the last window has already closed. No close
+  // event remains to show local work, and the temporary item has gone.
+  if (window && !putAway) return;
+  if (choice === "keep") refreshMenuBar?.();
+  if (!menuItem.present) void app.dock?.show();
 }
 
 /** Set once the engine has closed and its process has ended: quitting then goes ahead. */
@@ -1731,12 +2001,7 @@ app.on("before-quit", (event) => {
     const choice = confirmQuit();
     if (choice === "keep" || choice === "cancel") {
       event.preventDefault();
-      // Stop can request a quit after the last window has already closed. No close
-      // event remains to show local work, and the temporary item has gone.
-      if (!window) {
-        if (choice === "keep") refreshMenuBar?.();
-        if (!menuItem.present) void app.dock?.show();
-      }
+      stayOpen(choice);
       return;
     }
     quitting = true;
@@ -1744,6 +2009,8 @@ app.on("before-quit", (event) => {
     menuItem.quit();
   }
   dictation?.hide();
+  callChecks.abort();
+  calling?.stop(null);
   // The engine stops with the app: asked first, its process ended only past the deadline. A
   // machine's forward, an `ssh` of its own, closes before it, waited for at most 5 seconds (past
   // the transport's own grace before it kills one).
@@ -1765,14 +2032,40 @@ app.on("before-quit", (event) => {
 /** Bring the window forward, for a second launch or a link. */
 function bringForward(): void {
   if (!window) return;
+  cameBack();
   if (window.isMinimized()) window.restore();
   window.show();
   window.focus();
 }
 
+/**
+ * The window closed on a Mac goes out of sight as it is. The person has gone: a call ends and a
+ * voice sample stops, as a closed window's would; Dictate ends by itself, its words in the box.
+ */
+function putAwayWindow(win: BrowserWindow): void {
+  putAway = true;
+  calling?.stop(null);
+  windowAway?.(true);
+  // Hidden in full screen, the window would leave its empty space behind.
+  if (!win.isFullScreen()) win.hide();
+  else {
+    win.once("leave-full-screen", () => {
+      if (putAway && !win.isDestroyed()) win.hide();
+    });
+    win.setFullScreen(false);
+  }
+}
+
+/** The window put away is back: its page reads what it holds open again. */
+function cameBack(): void {
+  if (!putAway) return;
+  putAway = false;
+  windowAway?.(false);
+}
+
 /** A link from the system: held for the window, which comes forward, or opens if there is none. */
 function openLink(raw: string): void {
-  links.receive(raw);
+  receiveLink(raw, servicePages, links);
   if (!started) {
     openAsked = true;
     return;

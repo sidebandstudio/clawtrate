@@ -14,14 +14,14 @@ import { CHAT_LINK_SCHEME } from "../../../packages/core/src/chat-link.ts";
 import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
 import { COMPUTER_USE } from "../../../packages/engine/src/computer.ts";
 import { stageComputer } from "./computer.ts";
-import { buildConnections } from "./connections.ts";
+import { buildConnections, connectionVariableProblem } from "./connections.ts";
 import { buildLinkModule, LINK_MODULE } from "./computer-link.ts";
 import { checkDesktopTrial, type ComputerProof } from "./computer-proof.ts";
 import { buildModules, MODULE_FILES } from "./haptics.ts";
 import { APP_ID, PRODUCT_NAME } from "../src/main/identity.ts";
 import { APP_ENTITLEMENTS, electronBuilderSign, signAdHoc, signDeveloperId } from "./mac-sign.ts";
 import { packageOutput } from "./output.ts";
-import { macSigningRequested, notarizeWith, signingPlan, type Env } from "./signing.ts";
+import { linkTeam, macSigningRequested, notarizeWith, signingPlan, type Env } from "./signing.ts";
 import { buildSpeech, SPEECH_FILE, USAGE_STRINGS } from "./speech.ts";
 
 export { APP_ID, macSigningRequested, PRODUCT_NAME, type Env };
@@ -59,17 +59,19 @@ export function afterPack(env: Env, proof?: ComputerProof) {
       if (platform !== "darwin" || !COMPUTER_USE)
         throw new Error("The private trial needs the Mac computer host.");
     }
+    const problem = platform === "darwin" && connectionVariableProblem(env);
+    if (problem) throw new Error(problem);
     await context.packager.addElectronFuses(context, fuses(platform));
     // Built before the app is signed, so its signature covers the modules and the speech helper too.
     if (platform === "darwin") {
       const helpers = join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers");
       buildModules(helpers);
-      buildConnections(join(helpers, "connections.node"), env);
+      await buildConnections(join(helpers, "connections.node"), env);
       buildSpeech(helpers);
       // The release passes the team it pinned for this engine. Other builds have no trusted peer.
-      const team = macSigningRequested(env) ? env.CLAWTRATE_ENGINE_TEAM_ID?.trim() : null;
-      buildLinkModule(helpers, team || null, proof);
-      if (COMPUTER_USE) stageComputer(helpers, proof);
+      const team = linkTeam(env);
+      buildLinkModule(helpers, team, proof);
+      if (COMPUTER_USE) stageComputer(helpers, team, proof);
     }
     if (platform === "darwin" && macSigningRequested(env)) {
       const helpers = join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers");
@@ -176,7 +178,7 @@ export function builderConfig(
       // The app's alone: nested code keeps electron-builder's default entitlements.
       entitlements: APP_ENTITLEMENTS,
       // What macOS shows when the speech helper asks for the microphone and speech recognition.
-      extendInfo: { ...USAGE_STRINGS, ...(proof && { ClawtrateComputerLink: "1" }) },
+      extendInfo: { ...USAGE_STRINGS, ...(linkTeam(env) && { ClawtrateComputerLink: "1" }) },
       notarize: signMac && notarizeWith(env) !== null,
       // A trial shares the regular app's identifier and could take its links.
       ...(!proof && { protocols: [{ name: "Clawtrate link", schemes: [CHAT_LINK_SCHEME] }] }),

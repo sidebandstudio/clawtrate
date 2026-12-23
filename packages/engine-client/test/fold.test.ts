@@ -1268,9 +1268,37 @@ describe("the shell and the connection", () => {
     expect(foldShell(off, shell("Garden"), read).connection).not.toHaveProperty("lan");
   });
 
+  it("#4124: carries whether Tailscale serves the engine and could, once the engine has looked", () => {
+    const tunnelOf = (state: typeof initialState) => state.connection.tunnel;
+    const with$ = (
+      tunnel: { on: boolean; available: boolean; reason?: "not-found" | "failed" } | undefined,
+      from = initialState,
+    ) =>
+      foldShell(
+        from,
+        {
+          ...shell("Garden"),
+          ...(tunnel && { tunnel: { looking: false, working: false, command: "", ...tunnel } }),
+        },
+        read,
+      );
+    // Not looked yet: neither there nor missing.
+    expect(with$({ on: false, available: false }).connection).not.toHaveProperty("tunnel");
+    const missing = with$({ on: false, available: false, reason: "not-found" });
+    expect(tunnelOf(missing)).toEqual({ on: false, available: false });
+    const ready = with$({ on: false, available: true }, missing);
+    expect(tunnelOf(ready)).toEqual({ on: false, available: true });
+    expect(with$({ on: false, available: true }, ready)).toBe(ready);
+    // A look that failed says nothing of it, and an engine that can't look gives none.
+    const failed = with$({ on: false, available: false, reason: "failed" }, ready);
+    expect(failed.connection).not.toHaveProperty("tunnel");
+    expect(with$(undefined, ready).connection).not.toHaveProperty("tunnel");
+  });
+
   it("F-713 #2535: carries whether this computer joined another engine, and its move there", () => {
     const moving = {
       joined: true,
+      computer: "office.local",
       move: {
         id: "move-1",
         bots: [{ id: "wren", name: "Wren" }],
@@ -1282,7 +1310,7 @@ describe("the shell and the connection", () => {
     const on = foldShell(initialState, { ...shell("Garden"), work: moving }, read);
     expect(on.engineWork).toEqual(moving);
     expect(foldShell(on, { ...shell("Garden"), work: moving }, read)).toBe(on);
-    const moved = { joined: true, move: { ...moving.move, moved: 1, state: "moved" as const } };
+    const moved = { ...moving, move: { ...moving.move, moved: 1, state: "moved" as const } };
     delete (moved.move as { waitsForAllow?: true }).waitsForAllow;
     expect(foldShell(on, { ...shell("Garden"), work: moved }, read).engineWork).toEqual(moved);
     // An engine that moves no bots of this computer, as another computer's, gives no `work`.

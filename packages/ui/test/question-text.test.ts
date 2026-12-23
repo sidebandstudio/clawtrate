@@ -1,0 +1,152 @@
+// A bot's question on its card and wherever its words stand, drawn to markup: read as the bot's
+// messages are, with only what can stand inside a line, while an approval's text stays plain.
+import { initialState, type LateQuestion, type QuestionCard } from "@clawtrate/core";
+import { createElement, type ReactElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { questionCard } from "../../engine-client/src/fold/cards.ts";
+import type { AgentRequest } from "../../engine/src/wire/frames.ts";
+import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
+import { LateQuestionCard } from "../src/cards/LateQuestionCard.tsx";
+import { questionName } from "../src/cards/model.ts";
+import { answersOf, chooseOption, draftOf, settledName } from "../src/cards/question-draft.ts";
+import { QuestionCardView } from "../src/cards/QuestionCard.tsx";
+import { QuestionText } from "../src/Markdown.tsx";
+
+vi.mock("../src/bridge.tsx", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  useBridge: () => ({}),
+}));
+
+const ADDRESS = `https://plants.example.com/${"seedlings".repeat(68)}`;
+const PROMPT = `Read [the guide](${ADDRESS}), it says **wait**. Move the pots?`;
+const WORDS = "Read the guide, it says wait. Move the pots?";
+
+const card = (more: Partial<AgentRequest> = {}): QuestionCard =>
+  questionCard({
+    id: "q1",
+    turnId: "t1",
+    taskId: "task-1",
+    kind: "question",
+    prompt: PROMPT,
+    options: [
+      { id: "yes", label: "Yes, **all** of [them](https://example.com)" },
+      { id: "no", label: "No" },
+    ],
+    status: "open",
+    answer: null,
+    createdAt: 1,
+    ...more,
+  });
+
+const env = {
+  taskKey: "task-1",
+  bot: undefined,
+  bots: [],
+  connection: {
+    ...initialState.connection,
+    status: "connected",
+    engine: true,
+    canAnswer: true,
+    canOperate: true,
+  },
+  connected: true,
+  runOf: () => undefined,
+} as unknown as CardEnv;
+
+const drawn = (element: ReactElement): string =>
+  renderToStaticMarkup(createElement(CardEnvContext.Provider, { value: env }, element));
+const shown = (of: QuestionCard): string =>
+  drawn(createElement(QuestionCardView, { card: of, domId: "card" }));
+const text = (question: string): string =>
+  renderToStaticMarkup(createElement(QuestionText, { text: question }));
+
+describe("a question's text on its card", () => {
+  it("#4731: its link and bold are drawn as in the chat, more than one sentence isn't all bold, and its name has only words", () => {
+    const html = shown(card());
+    expect(html).toContain(
+      `<a href="${ADDRESS}" target="_blank" rel="noreferrer noopener">the guide</a>`,
+    );
+    expect(html).toContain("<strong>wait</strong>");
+    expect(html).toContain('<h2 class="request-title" data-prose="true">');
+    expect(html).toContain(`aria-label="The bot asks: ${WORDS}"`);
+    expect(html).toContain(`role="radiogroup" aria-label="${WORDS}"`);
+    expect(shown(card({ prompt: "Move the pots?" }))).not.toContain("data-prose");
+  });
+
+  it("#4731: a choice's label stays plain, and what is sent back is the choice as it was", () => {
+    const of = card();
+    expect(shown(of)).toContain("Yes, **all** of [them](https://example.com)");
+    const item = of.questions[0]!;
+    const drafts = { [item.id]: chooseOption(item, draftOf({}, item.id), 0) };
+    expect(answersOf(of.questions, drafts)).toEqual({ [item.id]: [{ option: 0 }] });
+    expect(item.question).toBe(PROMPT);
+  });
+
+  it("#4731: an approval drawn as a question keeps its text as written, on the card and in its name", () => {
+    const of = card({ kind: "approval" });
+    const html = shown(of);
+    expect(html).not.toContain("<a ");
+    expect(html).not.toContain("<strong>");
+    expect(html).toContain(`[the guide](${ADDRESS})`);
+    expect(questionName(of, "Fern")).toBe(`Fern asks: ${PROMPT}`);
+  });
+
+  it("#4731: settled, its card draws the link and its name has only words", () => {
+    const of = card({ status: "answered", answer: { optionId: "no" } });
+    expect(shown(of)).toContain(">the guide</a>");
+    expect(settledName(of)).toBe(`Question, answered: ${WORDS}`);
+  });
+
+  it("#4731: a late question reads the same, and folded to one line it has only words", () => {
+    const late: LateQuestion = {
+      id: "late:t1:c1",
+      runId: "t1",
+      toolCallId: "c1",
+      stepId: "s1",
+      kind: "needs",
+      questions: [{ id: "needs_pots", question: PROMPT, options: ["Yes", "No"] }],
+      waitMs: 60_000,
+      state: "open",
+      askedAt: 1,
+      gatewayIds: [],
+    };
+    const view = (state: LateQuestion["state"]) =>
+      drawn(
+        createElement(LateQuestionCard, {
+          card: { ...late, state },
+          sessionId: "session",
+          domId: "late",
+        }),
+      );
+    expect(view("open")).toContain(">the guide</a>");
+    expect(view("closed")).toContain(`<span>${WORDS}</span>`);
+  });
+});
+
+describe("what a question's text may draw", () => {
+  it("#4731: no heading, list, table, picture or HTML, and none of their words lost", () => {
+    const html = text(
+      "# Beds\n\n- one\n- two\n\n| a | b |\n| - | - |\n\n![a rose](https://example.com/r.png) <b>x</b>",
+    );
+    expect(html).not.toMatch(/<(h\d|ul|ol|li|table|img|b|p|div)\b/);
+    for (const words of ["# Beds", "- one\n- two", "| a | b |", "[image: a rose]", "&lt;b&gt;x"])
+      expect(html).toContain(words);
+  });
+
+  it("#4731: a fenced block's opening line is drawn, whatever stands on it", () => {
+    expect(text("Run this?\n```rm -rf build\n```")).toContain("<code>rm -rf build</code>");
+    expect(text("~~~ Delete the old backups?")).toContain("<code>Delete the old backups?</code>");
+  });
+
+  it("#4731: a link the chat refuses is words here too", () => {
+    for (const address of ["javascript:alert(1)", "file:///etc/hosts", "mailto:fern@example.com"])
+      expect(text(`Open [this](${address})?`)).not.toContain("<a ");
+  });
+
+  it("#4731: Markdown nested too deep is shown as it was written", () => {
+    const deep = `${"*a ".repeat(100)}x${" b*".repeat(100)}`;
+    expect(text(deep)).toContain(deep);
+    expect(settledName(card({ prompt: deep, status: "skipped" }))).toContain(deep);
+  });
+});

@@ -1,10 +1,15 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
+import { broughtByCalls, broughtByYes } from "../chat/tables.ts";
+import { localPerson } from "../connections/record.ts";
 import { callOf } from "../calls/record.ts";
 import { ITEM_CHANGES_MAX, recordChanges } from "./changes.ts";
 import { GAVE_UP, REPLY_GIVEN, TASK_ONLY } from "./task-result.ts";
+import { speakerColumns } from "./speaker.ts";
 import type {
   AgentRequest,
+  AskedFile,
   FailureKind,
   Handoff,
   HandoffOutcome,
@@ -17,10 +22,14 @@ import type {
   Turn,
   TurnAttempt,
   TurnStatus,
+  TaskFile,
   WorkItem,
 } from "../types.ts";
-import { askedOfCall, keptInput } from "./call-asked.ts";
+import { askedOfCall, keptInput, type Asked } from "./call-asked.ts";
+import { keptMadeOn, readMadeOn } from "./made-on.ts";
 import { conversationUsage, keepBegun, keepUsed } from "./usage.ts";
+import { keepRunUse } from "./use.ts";
+import { T3_CALL_OF_ITEM, toT3Call } from "../t3code/record.ts";
 import {
   recoveryOf,
   type ReferenceRead,
@@ -28,6 +37,7 @@ import {
   type TargetEnd,
   type TaskChange,
   type TurnRecovery,
+  type FilesRefused,
 } from "../wire/frames.ts";
 
 type Row = Record<string, unknown>;
@@ -48,6 +58,14 @@ const HANDED = `(EXISTS (SELECT 1 FROM messages
 const HANDOFFS = `(SELECT json_group_array(json_object('taskId', task_id, 'botId', bot_id,
     'stop', stop)) FROM (SELECT task_id, bot_id, stop FROM handoffs
     WHERE handoffs.source_turn_id = turns.id AND stop IS NOT NULL ORDER BY rowid))`;
+
+/**
+ * The latest attempt at what the handoff `h` asked for: its first turn, or the last retry of it
+ * after a plan's limit (`askedInTeam`).
+ */
+export const latestAttempt = (h: string) => `(SELECT latest.id FROM turns AS first
+    JOIN turns AS latest ON latest.task_id = first.task_id AND latest.message_id = first.message_id
+    WHERE first.id = ${h}.turn_id ORDER BY latest.rowid DESC LIMIT 1)`;
 
 /** The failed turn's retry, as one JSON object; null with none. */
 const RETRY = `(SELECT json_object('at', at, 'subscriptionId', subscription_id, 'state', state,
@@ -83,7 +101,9 @@ const TARGET_END = `CASE WHEN h.tool <> 'message_bot' OR t.id IS NULL THEN NULL
 export const ITEMS = `SELECT items.*, (SELECT json_object(
     'turnId', h.turn_id, 'botId', CASE WHEN h.tool = 'message_bot' THEN h.bot_id END,
     'state', CASE WHEN t.id IS NULL THEN 'gone' WHEN t.archived_at IS NOT NULL THEN 'archived' ELSE 'open' END,
-    'end', ${TARGET_END})
+    'end', ${TARGET_END},
+    'files', json((SELECT m.files_json FROM turns r JOIN messages m ON m.id = r.message_id
+      WHERE r.id = h.turn_id AND h.tool = 'message_bot')))
     FROM handoffs h LEFT JOIN tasks t ON t.id = h.task_id
     WHERE h.task_id = items.started_task_id AND h.source_turn_id = items.turn_id)
   AS handoff,
@@ -91,7 +111,7 @@ export const ITEMS = `SELECT items.*, (SELECT json_object(
     WHEN EXISTS (SELECT 1 FROM handoffs h WHERE h.task_id = items.started_task_id
       AND h.tool = 'message_bot' AND h.source_task_id = items.task_id) THEN 'asked'
     WHEN EXISTS (SELECT 1 FROM handoffs h WHERE h.task_id = items.started_task_id) THEN 'other'
-  END AS asked_handoff FROM items`;
+  END AS asked_handoff, ${T3_CALL_OF_ITEM} FROM items`;
 
 /** A row of `TURNS`. */
 export const toTurn = (row: Row): Turn => ({
@@ -164,8 +184,8 @@ function handoffsOfRow(row: Row): { handoffs?: HandoffOutcome[] } {
 const toHandoff = (row: Row): Handoff => ({
   taskId: String(row.task_id),
   sourceTaskId: String(row.source_task_id),
-  sourceTurnId: String(row.source_turn_id),
-  tool: row.tool === "start_task" ? "start_task" : "message_bot",
+  sourceTurnId: orNull(row.source_turn_id, String),
+  tool: row.tool === "start_task" || row.tool === "person" ? row.tool : "message_bot",
   botId: String(row.bot_id),
   turnId: orNull(row.turn_id, String),
   stop: orNull(row.stop, String) as HandoffStop | null,
@@ -187,7 +207,7 @@ function destination(row: Row): Partial<WorkItem> {
 
 /** A row's `asked` and `askedBot`, as `askedOf` gives them; nothing for none. */
 /** What a row's call asked: the one rule the live event uses, on the input the row keeps. */
-const askedOfRow = (row: Row): Pick<WorkItem, "asked" | "askedBot"> =>
+const askedOfRow = (row: Row): Asked =>
   askedOfCall({
     status: row.status,
     engineTool: row.engine_tool,
@@ -196,9 +216,16 @@ const askedOfRow = (row: Row): Pick<WorkItem, "asked" | "askedBot"> =>
         ? row.asked_handoff
         : undefined,
     input: () => keptInput(row.input_json),
+    sent: () =>
+      row.handoff == null
+        ? []
+        : ((JSON.parse(String(row.handoff)) as { files: TaskFile[] | null }).files ?? []),
   });
 
-/** items.engine_existed: 1 when the call found its item already there, this when it was refused. */
+/**
+ * items.engine_existed: 1 when the call found its item already there, this when it was refused. A
+ * refused call has no title: its engine_title is its `refusedFiles` as JSON, when it has one.
+ */
 const REFUSED = 2;
 
 /** A row of `ITEMS`. */
@@ -222,12 +249,15 @@ export const toItem = (row: Row): WorkItem => ({
   ...(row.engine_tool == null ? {} : { engineTool: String(row.engine_tool) }),
   ...(row.engine_tool == null || row.engine_title == null
     ? {}
-    : { engineTitle: String(row.engine_title) }),
+    : row.engine_existed === REFUSED
+      ? { refusedFiles: JSON.parse(String(row.engine_title)) as FilesRefused }
+      : { engineTitle: String(row.engine_title) }),
   ...(row.engine_tool != null && row.engine_existed === 1 ? { existed: true as const } : {}),
   ...(row.engine_tool != null && row.engine_existed === REFUSED ? { refused: true as const } : {}),
   ...(row.files_read_json == null
     ? {}
     : { filesRead: JSON.parse(String(row.files_read_json)) as ReferenceRead[] }),
+  ...(row.t3_call == null ? {} : { t3Call: toT3Call(JSON.parse(String(row.t3_call)) as Row) }),
 });
 
 export const toRequest = (row: Row): AgentRequest => ({
@@ -248,36 +278,42 @@ export const toRequest = (row: Row): AgentRequest => ({
 
 /**
  * What a request keeps beside its words, in `action_json`: its action, and the whole text its
- * words cut (`text`, `textCut`), which only an approval with no action has, `ownerOnly` and
- * `stopAsking`.
+ * words cut (`text`, `textCut`), which only an approval with no action has, `ownerOnly`,
+ * `stopAsking` and the files a yes would send.
  */
 function keptDetails(
   json: unknown,
-): Pick<AgentRequest, "action" | "text" | "textCut" | "ownerOnly" | "stopAsking"> {
+): Pick<
+  AgentRequest,
+  "action" | "text" | "textCut" | "ownerOnly" | "byOwner" | "stopAsking" | "files"
+> {
   if (json == null) return {};
-  const { text, textCut, ownerOnly, stopAsking, ...action } = JSON.parse(String(json)) as Record<
-    string,
-    unknown
-  >;
+  const { text, textCut, ownerOnly, byOwner, stopAsking, files, ...action } = JSON.parse(
+    String(json),
+  ) as Record<string, unknown>;
   return {
     ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
     ...(typeof text === "string" ? { text } : {}),
     ...(textCut === true ? { textCut: true as const } : {}),
     ...(ownerOnly === true ? { ownerOnly: true as const } : {}),
+    ...(byOwner === true ? { byOwner: true as const } : {}),
     ...(stopAsking === "asked" || stopAsking === "changed" ? { stopAsking } : {}),
+    ...(Array.isArray(files) ? { files: files as AskedFile[] } : {}),
   };
 }
 
 /** `action_json` as `keptDetails` reads it, from a request's event. */
 function detailsJson(payload: Record<string, unknown>): string | null {
-  const { action, text, textCut, ownerOnly, stopAsking } = payload;
+  const { action, text, textCut, ownerOnly, byOwner, stopAsking, files } = payload;
   const kept = {
     ...(typeof action === "object" && action !== null ? action : {}),
     ...(typeof text === "string" ? { text } : {}),
     ...(textCut === true ? { textCut } : {}),
     ...(ownerOnly === true ? { ownerOnly } : {}),
+    ...(byOwner === true ? { byOwner } : {}),
     // The engine's own mark: never from an action, which an agent's program words.
     stopAsking,
+    ...(Array.isArray(files) ? { files } : {}),
   };
   const json = JSON.stringify(kept);
   return json === "{}" ? null : json;
@@ -295,6 +331,7 @@ export const requestsOf = (db: DatabaseSync, taskId: string): AgentRequest[] =>
 type TurnView = Pick<
   StateView,
   | "agentHome"
+  | "agentGiven"
   | "conversationUsage"
   | "turn"
   | "runningTurn"
@@ -316,8 +353,11 @@ type TurnView = Pick<
   | "request"
   | "personSpokeIn"
   | "openRequests"
+  | "requestsOf"
   | "stopAskingCard"
   | "stopAskingRefused"
+  | "macControlCard"
+  | "macControlRefused"
   | "mailAsked"
   | "sendingMail"
   | "unfinishedTurns"
@@ -339,6 +379,12 @@ export function turnView(db: DatabaseSync): TurnView {
     agentHome(taskId) {
       const row = db.prepare("SELECT agent_home FROM tasks WHERE id = ?").get(taskId);
       return row?.agent_home == null ? null : String(row.agent_home);
+    },
+    agentGiven(taskId) {
+      const row = db.prepare("SELECT agent_subscription FROM tasks WHERE id = ?").get(taskId);
+      return row?.agent_subscription == null
+        ? null
+        : readMadeOn(String(row.agent_subscription)).given;
     },
     conversationUsage: (taskId, conversation) => conversationUsage(db, taskId, conversation),
     turn: (id) => turn(`${TURNS} WHERE id = ?`, id),
@@ -492,6 +538,34 @@ export function turnView(db: DatabaseSync): TurnView {
                AND messages.created_at >= requests.answered_at)`,
         )
         .get(taskId, STOP_ASKING) !== undefined,
+    macControlCard(botId) {
+      const row = db
+        .prepare(
+          `SELECT requests.* FROM tasks JOIN requests ON requests.task_id = tasks.id
+           WHERE tasks.bot_id = ? AND requests.status = 'open'
+             AND json_extract(requests.action_json, '$.macControl') = 'asked' LIMIT 1`,
+        )
+        .get(botId);
+      return row === undefined ? undefined : toRequest(row);
+    },
+    // A skip keeps no time of its own: its card's stands for it.
+    macControlRefused: (taskId) =>
+      db
+        .prepare(
+          `SELECT 1 FROM requests WHERE task_id = ? AND status IN ('answered', 'skipped')
+             AND json_extract(action_json, '$.macControl') = 'asked'
+             AND COALESCE(json_extract(answer_json, '$.optionId'), '') <> ?
+             AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.task_id = requests.task_id
+               AND messages.role = 'person' AND messages.by_client = 1
+               AND messages.answers_json IS NULL
+               AND messages.created_at >= COALESCE(requests.answered_at, requests.created_at))`,
+        )
+        .get(taskId, GIVE_CONTROL) !== undefined,
+    requestsOf: (turnId) =>
+      db
+        .prepare("SELECT * FROM requests WHERE turn_id = ? ORDER BY rowid")
+        .all(turnId)
+        .map(toRequest),
     openRequests: (taskId) =>
       db
         .prepare("SELECT * FROM requests WHERE task_id = ? AND status = 'open' ORDER BY rowid")
@@ -753,6 +827,14 @@ export function queueTurn(
   ).run(messageId);
 }
 
+/** The event's task keeps no conversation of its agent to go on with. */
+function forgetConversation(db: DatabaseSync, { taskId }: StoredEvent): void {
+  db.prepare(
+    `UPDATE tasks SET agent_session_id = NULL, agent_subscription = NULL, agent_home = NULL
+     WHERE id = ?`,
+  ).run(taskId);
+}
+
 /** Each changes its rows, then the task's status. */
 const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void> = {
   "turn.queued"(db, event) {
@@ -799,6 +881,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       event.payload.fastUnavailable === true ? 1 : 0,
       event.taskId,
     );
+    if (event.payload.apart === true) forgetConversation(db, event);
     beginAttempt(db, event);
   },
   /** What a restart did to a turn, told on its own: a put-back turn its agent took again. */
@@ -836,10 +919,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
    */
   "turn.afresh"(db, event) {
     const turnId = value(event, "turnId");
-    db.prepare(
-      `UPDATE tasks SET agent_session_id = NULL, agent_subscription = NULL, agent_home = NULL
-       WHERE id = ?`,
-    ).run(event.taskId);
+    forgetConversation(db, event);
     attemptTo(db, turnId, "ended", event.occurredAt);
     db.prepare(
       `INSERT INTO turn_attempts (turn_id, generation, phase, started_at, subscription_id, model,
@@ -866,6 +946,18 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
          AND subscriptions.home_changed = 0
          AND NOT EXISTS (SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id)`,
     ).run(value(event, "turnId"));
+    // Its bot is told the task's name here, which stays in what it was given when it changes later.
+    db.prepare(
+      `UPDATE turns SET read_unproven = 1 WHERE id = ? AND EXISTS (SELECT 1 FROM tasks
+         WHERE tasks.id = turns.task_id AND title_person IS NOT NULL AND title_person IS NOT ?)`,
+    ).run(value(event, "turnId"), localPerson(db));
+    // Given again, in a new conversation that holds them too: what was given late with the turn's
+    // own message keeps the mark they share.
+    db.prepare(
+      `UPDATE messages SET handed_at = ?1 WHERE ${givenLate("messages")}
+         AND (task_id, handed_at) = (SELECT asked.task_id, asked.handed_at FROM turns
+           JOIN messages AS asked ON asked.id = turns.message_id WHERE turns.id = ?2)`,
+    ).run(event.occurredAt, value(event, "turnId"));
     db.prepare(
       "UPDATE messages SET handed_at = ? WHERE id = (SELECT message_id FROM turns WHERE id = ?)",
     ).run(event.occurredAt, value(event, "turnId"));
@@ -906,12 +998,14 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     );
     keepRecovery(db, turnId, event.payload.recovery);
     keepUsed(db, event);
+    keepRunUse(db, event);
     attemptTo(db, turnId, "ended", event.occurredAt);
     // Whatever the turn left open ends with it, but a question: it never expires.
     db.prepare(
       `UPDATE items SET status = 'interrupted', ended_at = ?
        WHERE turn_id = ? AND status = 'running'`,
     ).run(event.occurredAt, turnId);
+    broughtByCalls(db, String(event.taskId), turnId);
     // An approval the engine's restart closed says so on its own row, every one of them.
     db.prepare(
       `UPDATE requests SET status = 'closed', closed_by_restart = ?
@@ -923,14 +1017,18 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   },
   "turn.cancelled"(db, event) {
     const messageId = value(event, "messageId");
-    // The folder it began in goes with it.
-    db.prepare("DELETE FROM turn_homes WHERE turn_id = ?").run(value(event, "turnId"));
-    db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "turnId"));
+    // The folder it began in goes with it. The copy of a person's message handed to another bot,
+    // removed, has no turn here.
+    const { turnId } = event.payload;
+    if (typeof turnId === "string") {
+      db.prepare("DELETE FROM turn_homes WHERE turn_id = ?").run(turnId);
+      db.prepare("DELETE FROM turns WHERE id = ?").run(turnId);
+    }
     // An answer an archive set aside stays, its question answered, for the task's next turn.
     if (event.payload.answerKept === true) return;
     // An answer the agent never had: its question is open again, as before it was answered.
     db.prepare(
-      `UPDATE requests SET status = 'open', answer_json = NULL, answered_at = NULL
+      `UPDATE requests SET status = 'open', answer_json = NULL, answered_at = NULL, answered_by = NULL
        WHERE status = 'answered' AND (turn_id, id) =
          (SELECT json_extract(answers_json, '$.turnId'), json_extract(answers_json, '$.requestId')
           FROM messages WHERE id = ?)`,
@@ -1026,13 +1124,21 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     // following, reopening and pruning project nothing). Were events ever projected again later,
     // the folder read here would be the one confirmed then: the folder the session was opened in
     // would have to be carried to this write instead.
-    const { subscription, inFolder } = event.payload;
+    const { subscription, inFolder, givenHash } = event.payload;
     const named = typeof subscription === "string" ? subscription : null;
     db.prepare(
       `UPDATE tasks SET agent_session_id = ?, agent_subscription = ?,
          agent_home = CASE WHEN ? THEN (SELECT home_identity FROM subscriptions WHERE id = ?) END
        WHERE id = ?`,
-    ).run(value(event, "agentSessionId"), named, inFolder === true ? 1 : 0, named, event.taskId);
+    ).run(
+      value(event, "agentSessionId"),
+      named === null
+        ? null
+        : keptMadeOn(named, typeof givenHash === "string" ? givenHash : undefined),
+      inFolder === true ? 1 : 0,
+      named,
+      event.taskId,
+    );
     if (event.payload.begun === true)
       keepBegun(db, String(event.taskId), value(event, "agentSessionId"));
   },
@@ -1101,9 +1207,15 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       event.payload.status === "running" ? null : event.occurredAt,
       event.payload.changes === undefined ? null : JSON.stringify(event.payload.changes),
       typeof event.payload.engineTool === "string" ? event.payload.engineTool : null,
-      typeof event.payload.engineTool === "string" && typeof event.payload.engineTitle === "string"
-        ? event.payload.engineTitle
-        : null,
+      typeof event.payload.engineTool !== "string"
+        ? null
+        : event.payload.engineRefused === true
+          ? event.payload.refusedFiles === undefined
+            ? null
+            : JSON.stringify(event.payload.refusedFiles)
+          : typeof event.payload.engineTitle === "string"
+            ? event.payload.engineTitle
+            : null,
       typeof event.payload.engineTool !== "string"
         ? null
         : event.payload.engineExisted === true
@@ -1116,6 +1228,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     if (event.payload.status === "completed") {
       recordChanges(db, event, Number(event.payload.changesTotal) > ITEM_CHANGES_MAX);
     }
+    if (event.payload.status !== "running")
+      broughtByCalls(db, String(event.taskId), turnId, value(event, "itemId"));
   },
   /** More of a completed item's changes than its `item.changed` event carries. */
   "item.files"(db, event) {
@@ -1124,7 +1238,10 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   "request.changed"(db, event) {
     const key = [value(event, "turnId"), value(event, "requestId")];
     const action = event.payload.action as RequestAction | undefined;
-    if (event.payload.status === "answered" && action?.macAccess === "granted") {
+    if (
+      event.payload.status === "answered" &&
+      (action?.macAccess === "granted" || action?.macControl === "given")
+    ) {
       db.prepare(
         "UPDATE requests SET action_json = ? WHERE turn_id = ? AND id = ? AND status = 'answered'",
       ).run(JSON.stringify(action), ...key);
@@ -1169,15 +1286,25 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     }
   },
   "request.answered"(db, event) {
-    db.prepare(
-      `UPDATE requests SET status = 'answered', answer_json = ?, answered_at = ?
-       WHERE turn_id = ? AND id = ?`,
-    ).run(
-      JSON.stringify(event.payload.answer),
-      event.occurredAt,
-      value(event, "turnId"),
-      value(event, "requestId"),
-    );
+    const answered = db
+      .prepare(
+        `UPDATE requests SET status = 'answered', answer_json = ?, answered_at = ?, answered_by = ?
+         WHERE turn_id = ? AND id = ? RETURNING kind, action_json`,
+      )
+      .get(
+        JSON.stringify(event.payload.answer),
+        event.occurredAt,
+        speakerColumns(db, event.payload.speaker)[0],
+        value(event, "turnId"),
+        value(event, "requestId"),
+      );
+    if (answered === undefined) return;
+    broughtByYes(db, String(event.taskId), {
+      id: value(event, "requestId"),
+      kind: answered.kind as AgentRequest["kind"],
+      ...keptDetails(answered.action_json),
+      optionId: (event.payload.answer as { optionId?: unknown } | null)?.optionId,
+    });
   },
   "request.closed"(db, event) {
     db.prepare(
@@ -1186,13 +1313,13 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     ).run(value(event, "turnId"), value(event, "requestId"));
   },
   // The target task's own event projects its state. This copy reaches the sender's followers, and
-  // keeps that a call was given the reply, which nothing else says.
-  "handoff.target"(db, { payload }) {
+  // keeps that a call was given the reply, and whose words it holds, which nothing else says.
+  "handoff.target"(db, { payload, occurredAt }) {
     if (payload.targetEnd !== "replied") return;
-    db.prepare("UPDATE handoffs SET reply_back = ? WHERE task_id = ? AND reply_back = 0").run(
-      REPLY_GIVEN,
-      String(payload.taskId),
-    );
+    db.prepare(
+      `UPDATE handoffs SET reply_back = ?, person_id = ?, allowed = ?, unproven = ?, given_at = ?
+       WHERE task_id = ?`,
+    ).run(REPLY_GIVEN, ...speakerColumns(db, payload.speaker), occurredAt, String(payload.taskId));
   },
   /** What a Stop did to a started task's first turn, on the task of the turn that started it. */
   "handoff.stop"(db, event) {
@@ -1208,6 +1335,25 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     );
   },
 };
+
+/**
+ * In SQL, whether the message is the line that says its task's bot is given what was said in a bot
+ * team's open chat (`chat-note.ts`).
+ */
+export const isChatNote = (message: string) => `(${message}.role = 'system'
+             AND ${message}.from_task IS NOT NULL AND ${message}.line_json IS NOT NULL
+             AND json_extract(${message}.line_json, '$.kind') = 'team-chat-given')`;
+
+/**
+ * What a turn is given late, as a condition on the message `late`: a reply that came back, a
+ * person's message handed straight to another bot, an answer an archive set aside, or what was
+ * said in a bot team's open chat (`isChatNote`, which has a `from_task` too), never one a turn
+ * began with. The same condition says whose words count in the turn (`turns/speaker.ts`).
+ */
+export const givenLate = (late: string) => `(${late}.from_task IS NOT NULL
+               OR ${late}.handed_to_json IS NOT NULL
+               OR (${late}.answers_json IS NOT NULL AND ${late}.turn_id IS NULL))
+             AND NOT EXISTS (SELECT 1 FROM turns AS own WHERE own.message_id = ${late}.id)`;
 
 export const TURN_PROJECTORS: Record<string, Projector> = Object.fromEntries(
   Object.entries(projectors).map(([kind, project]) => [

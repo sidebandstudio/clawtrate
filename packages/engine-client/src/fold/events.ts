@@ -9,12 +9,16 @@ import {
   MAX_STARTED_TASK_ID_CHARS,
   recoveryOf,
   type AgentRequest,
+  type AskedFile,
+  type FilesRefused,
   type Call,
   type Brief,
+  type HandedTo,
   type ReferenceRead,
   type HandoffStop,
   type Message,
   type Payload,
+  type PersonShown,
   type RequestAction,
   type StoredEvent,
   type TaskChange,
@@ -69,6 +73,17 @@ const isTargetState = (value: unknown): value is NonNullable<WorkItem["targetSta
 const isTargetEnd = (value: unknown): value is NonNullable<WorkItem["targetEnd"]> =>
   value === "replied" || value === "failed" || value === "stopped";
 
+const isHandedEnd = (value: unknown): value is NonNullable<HandedTo["end"]> =>
+  value === "failed" || value === "stopped" || value === "no-reply";
+
+/** Where a person's message went straight to, as `message.sent` names it; nothing otherwise. */
+function handedToOf(value: unknown): Pick<Message, "handedTo"> {
+  const handed = (typeof value === "object" && value !== null ? value : {}) as Partial<HandedTo>;
+  const { botId, taskId, state } = handed;
+  if (!startedId(taskId) || !startedId(botId) || !isTargetState(state)) return {};
+  return { handedTo: { botId, taskId, state } };
+}
+
 /** An item's started task and that task's first turn as an event names them; nothing for others. */
 const startedTask = (
   payload: Payload,
@@ -90,14 +105,20 @@ const startedTask = (
  * `item` with what a `message_bot` call asked as this event says it. Each event says it anew: the
  * bot it named goes once a task is started, and an event that says nothing leaves nothing.
  */
-const asking = (item: WorkItem, { asked, askedBot }: Payload): WorkItem => {
+const asking = (item: WorkItem, { asked, askedBot, askedFiles }: Payload): WorkItem => {
   const next = { ...item };
   delete next.asked;
   delete next.askedBot;
+  delete next.askedFiles;
   if (typeof asked !== "string" || asked === "" || asked.length > MAX_ASKED_CHARS) return next;
   const named =
     typeof askedBot === "string" && askedBot !== "" && askedBot.length <= MAX_ASKED_BOT_CHARS;
-  return { ...next, asked, ...(named ? { askedBot } : {}) };
+  return {
+    ...next,
+    asked,
+    ...(named ? { askedBot } : {}),
+    ...(Array.isArray(askedFiles) ? { askedFiles: askedFiles as AskedFile[] } : {}),
+  };
 };
 
 /**
@@ -107,7 +128,7 @@ const asking = (item: WorkItem, { asked, askedBot }: Payload): WorkItem => {
  */
 const engineCallOf = (
   payload: Payload,
-): Pick<WorkItem, "engineTool" | "engineTitle" | "existed" | "refused"> => {
+): Pick<WorkItem, "engineTool" | "engineTitle" | "existed" | "refused" | "refusedFiles"> => {
   const tool = payload.engineTool;
   if (typeof tool !== "string" || !ENGINE_TOOL_NAME.test(tool)) return {};
   const title = payload.engineTitle;
@@ -118,6 +139,9 @@ const engineCallOf = (
     ...(titled ? { engineTitle: title } : {}),
     ...(payload.engineExisted === true ? { existed: true } : {}),
     ...(payload.engineRefused === true ? { refused: true } : {}),
+    ...(payload.engineRefused === true && payload.refusedFiles !== undefined
+      ? { refusedFiles: payload.refusedFiles as FilesRefused }
+      : {}),
   };
 };
 
@@ -296,6 +320,18 @@ export const PROJECT: Record<string, Projector> = {
         missedRun: payload.missedRun as NonNullable<Message["missedRun"]>,
       }),
       ...(typeof payload.runsUsed === "number" && { runsUsed: payload.runsUsed }),
+      ...(payload.limitLowered != null && {
+        limitLowered: payload.limitLowered as NonNullable<Message["limitLowered"]>,
+      }),
+      ...(payload.weekLowered != null && {
+        weekLowered: payload.weekLowered as NonNullable<Message["weekLowered"]>,
+      }),
+      ...(payload.unfinished != null && {
+        unfinished: payload.unfinished as NonNullable<Message["unfinished"]>,
+      }),
+      ...(payload.chatStopped != null && {
+        chatStopped: payload.chatStopped as NonNullable<Message["chatStopped"]>,
+      }),
       line:
         typeof payload.line === "object" && payload.line !== null
           ? (payload.line as Message["line"])
@@ -314,6 +350,7 @@ export const PROJECT: Record<string, Projector> = {
       ...callsBeforeOf(payload.callsBefore),
       ...answersOf(payload.answers),
       ...callOf(payload.call),
+      ...handedToOf(payload.handedTo),
     };
     const at =
       message.status === "steered" && message.turnId !== null
@@ -492,22 +529,57 @@ export const PROJECT: Record<string, Projector> = {
       ),
     };
   },
+  // The same for a proposed bot team's card, once the team was saved from it.
+  "botTeam.proposal.receipt": (record, event) => {
+    const messageId = text(event.payload, "messageId");
+    return {
+      ...record,
+      messages: change(
+        record.messages,
+        (message) =>
+          message.id === messageId &&
+          message.line?.kind === "bot-team-proposed" &&
+          message.line.receipt === null,
+        (message) => ({
+          ...message,
+          line: { ...message.line!, receipt: event.payload.receipt } as Message["line"],
+        }),
+      ),
+    };
+  },
   "bot.setting.undone": (record, event) =>
     lineUndone(
       record,
       (line) =>
         line.kind === "bot-setting-changed" && line.changeId === text(event.payload, "changeId"),
     ),
+  "computer.level.undone": (record, event) =>
+    lineUndone(
+      record,
+      (line) => line.kind === "mac-view-only" && line.changeId === text(event.payload, "changeId"),
+    ),
   // With the level that applies from the Undo, as the projector keeps it; an engine from before it
   // says none, and the line keeps the one it named.
   "bot.run-setting.undone": (record, event) => {
     const { fromShown } = event.payload;
-    return lineUndone(
+    const changeId = text(event.payload, "changeId");
+    const undone = lineUndone(
       record,
-      (line) =>
-        line.kind === "run-setting-changed" && line.changeId === text(event.payload, "changeId"),
+      (line) => line.kind === "run-setting-changed" && line.changeId === changeId,
       typeof fromShown === "string" || fromShown === null ? { fromShown } : {},
     );
+    return {
+      ...undone,
+      messages: change(
+        undone.messages,
+        ({ limitLowered, weekLowered }) => (limitLowered ?? weekLowered)?.changeId === changeId,
+        ({ limitLowered, weekLowered, ...message }) => ({
+          ...message,
+          ...(limitLowered && { limitLowered: { ...limitLowered, undone: true } }),
+          ...(weekLowered && { weekLowered: { ...weekLowered, undone: true } }),
+        }),
+      ),
+    };
   },
   "turn.queued": (record, event) =>
     queue(record, event, text(event.payload, "turnId"), text(event.payload, "messageId")),
@@ -568,7 +640,19 @@ export const PROJECT: Record<string, Projector> = {
         return next;
       },
     );
-    return items === record.items ? record : { ...record, items };
+    // A person's message sent straight to that task's bot: what has become of it, the same way.
+    const messages = change(
+      record.messages,
+      (message) => message.handedTo?.taskId === payload.taskId,
+      (message): Message => {
+        const { end: was, ...handedTo } = message.handedTo!;
+        const end = isHandedEnd(payload.targetEnd) ? payload.targetEnd : was;
+        const kept = targetState !== "gone" && end !== undefined;
+        return { ...message, handedTo: { ...handedTo, state: targetState, ...(kept && { end }) } };
+      },
+    );
+    if (items === record.items && messages === record.messages) return record;
+    return { ...record, items, messages };
   },
   /**
    * What a person's Stop of the turn did to a run its `message_bot` call started: kept in the
@@ -822,7 +906,10 @@ export const PROJECT: Record<string, Projector> = {
           ...(item.engineTool !== undefined &&
           engine.engineTool === item.engineTool &&
           engine.refused === true
-            ? { refused: true as const }
+            ? {
+                refused: true as const,
+                ...(engine.refusedFiles === undefined ? {} : { refusedFiles: engine.refusedFiles }),
+              }
             : {}),
           ...(item.endedAt === undefined ? ended : {}),
         }),
@@ -850,7 +937,10 @@ export const PROJECT: Record<string, Projector> = {
   "request.changed"(record, event) {
     const { payload } = event;
     const action = payload.action as RequestAction | undefined;
-    if (payload.status === "answered" && action?.macAccess === "granted")
+    if (
+      payload.status === "answered" &&
+      (action?.macAccess === "granted" || action?.macControl === "given")
+    )
       return editRequest(record, payload, (request) =>
         request.status === "answered" ? { ...request, action } : request,
       );
@@ -873,6 +963,13 @@ export const PROJECT: Record<string, Projector> = {
         ...(typeof payload.text === "string" ? { text: payload.text } : {}),
         ...(payload.textCut === true ? { textCut: true as const } : {}),
         ...(payload.stopAsking === "asked" ? { stopAsking: "asked" as const } : {}),
+        ...(Array.isArray(payload.files) ? { files: payload.files as AskedFile[] } : {}),
+        ...(payload.you === undefined
+          ? {}
+          : { you: payload.you as NonNullable<AgentRequest["you"]> }),
+        ...(Array.isArray(payload.canAnswer)
+          ? { canAnswer: payload.canAnswer as PersonShown[] }
+          : {}),
       };
       next = { ...record, requests: [...record.requests, request] };
     } else if (action?.mail !== undefined) {

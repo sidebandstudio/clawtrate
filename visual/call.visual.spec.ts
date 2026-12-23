@@ -38,10 +38,10 @@ const ENDED = "Call ended. The microphone is off.";
 const DROPPED = "Call ended: the connection dropped.";
 
 type Scripted = { listens: number; cancels: number; microphoneOn: boolean };
-type Voice = { spoken: string[]; stops: number; speaking: boolean };
+type Voice = { spoken: string[]; given: unknown[]; stops: number; speaking: boolean };
 type Host = {
   clawtrateFixture: Fixture & { badge?: number };
-  clawtrateCallSpeech: Scripted & { say(text: string): boolean };
+  clawtrateCallSpeech: Scripted & { say(text: string): boolean; offer(): void };
   clawtrateVoice: Voice;
   clawtrateNotifications: { callingTask: string | null } | null;
 };
@@ -178,20 +178,41 @@ test.describe("Call in the composer", () => {
     await expect(page.getByRole("button", { name: "Call again" })).toHaveCount(0);
   });
 
-  test("#3535: on an engine from before calls, Call is disabled with the update it needs, and starts nothing", async ({
+  test("#3665: Call comes into its place once the device says it can hold a call, and the draft, focus and buttons beside it stay", async ({
+    page,
+  }) => {
+    await open(page, "&calls=history&callspeech=later");
+    await expect(callButton(page)).toHaveCount(0);
+    await page.locator('[data-call="call-subject"] .call-row-toggle').click();
+    await expect(page.getByRole("button", { name: "Call again" })).toHaveCount(0);
+    await field(page).fill("A draft");
+    await field(page).evaluate((el) => void Object.assign(el, { kept: true }));
+    const attach = composer(page).getByRole("button", { name: "Attach files" });
+    const send = composer(page).getByTestId("send");
+    const before = [await attach.boundingBox(), await send.boundingBox()];
+    await page.evaluate(() => (window as unknown as Host).clawtrateCallSpeech.offer());
+    await run(page, 100);
+    await expect(callButton(page)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Call again" })).toBeVisible();
+    // The same field, never made again: its words and focus stay, and nothing beside Call moved.
+    await expect(field(page)).toHaveValue("A draft");
+    await expect(field(page)).toBeFocused();
+    expect(await field(page).evaluate((el) => "kept" in el)).toBe(true);
+    expect([await attach.boundingBox(), await send.boundingBox()]).toEqual(before);
+  });
+
+  test("#4658: on an engine that takes no calls there is no Call and no Call again, and a past call stays", async ({
     page,
   }) => {
     await open(page, "&calls=history&callspeech=on");
+    const past = page.locator('[data-testid="call-row"][data-call="call-subject"]');
+    await past.locator(".call-row-toggle").click();
+    await expect(callButton(page)).toBeVisible();
+    await expect(page.getByTestId("call-again").first()).toBeVisible();
     await connect(page, { calls: false });
-    await expect(callButton(page)).toHaveAttribute("aria-disabled", "true");
-    await expect(callButton(page)).toHaveAttribute(
-      "title",
-      "Update the engine on this Mac to call.",
-    );
-    // Disabled by `aria-disabled`, so it keeps its tooltip and focus: pressed anyway, nothing starts.
-    await callButton(page).click({ force: true });
-    await run(page, 300);
-    expect(await listener(page)).toMatchObject({ listens: 0 });
+    await expect(callButton(page)).toHaveCount(0);
+    await expect(page.getByTestId("call-again")).toHaveCount(0);
+    await expect(past).toBeVisible();
     expect(await sent(page)).toEqual([]);
   });
 
@@ -294,6 +315,26 @@ test.describe("a call", () => {
     await expectThinkingJump(page);
   });
 
+  test("#4658: a call is made and its replies are read in the voice and speed chosen in Settings", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("clawtrate.voice", "Samantha");
+      localStorage.setItem("clawtrate.voicePace", "1.15");
+    });
+    await open(page);
+    await callOn(page);
+    const chosen = { voice: "Samantha", pace: 1.15 };
+    expect(await sent(page)).toEqual([{ type: "startCall", key: TASK, ...chosen }]);
+    await say(page);
+    await run(page, SAY_MS + 50);
+    await run(page, WORK_MS + 100);
+    await expect(state(page)).toContainText("Speaking");
+    expect(await page.evaluate(() => (window as unknown as Host).clawtrateVoice.given)).toEqual([
+      chosen,
+    ]);
+  });
+
   test("#3535: Speaking to Listening: what is said goes as the task's message, its reply is read, then the call listens", async ({
     page,
   }) => {
@@ -337,6 +378,72 @@ test.describe("a call", () => {
     expect(await voice(page)).toMatchObject({ speaking: false, stops: 1 });
     expect((await sent(page)).at(-1)).toMatchObject({ type: "heard" });
     expect(await listener(page)).toMatchObject({ microphoneOn: true, listens: 1 });
+  });
+
+  test("#4658: Escape stops the reading, but with the transcript open closes that first", async ({
+    page,
+  }) => {
+    await open(page);
+    await callOn(page);
+    await toSpeaking(page);
+    const stop = page.getByRole("button", { name: "Stop reading" });
+    await expect(stop).toHaveAttribute("title", "Stop reading (Esc)");
+    await strip(page).getByRole("button", { name: "Transcript" }).click();
+    await expect(sheet(page)).toBeVisible();
+    await expect(stop).not.toHaveAttribute("title");
+    await page.keyboard.press("Escape");
+    await expect(sheet(page)).toHaveCount(0);
+    await expect(state(page)).toContainText("Speaking");
+    expect(await voice(page)).toMatchObject({ speaking: true, stops: 0 });
+    await page.keyboard.press("Escape");
+    await expect(stop).toHaveCount(0);
+    await expect(state(page)).toContainText("Listening");
+    expect(await voice(page)).toMatchObject({ speaking: false, stops: 1 });
+    expect((await sent(page)).at(-1)).toMatchObject({ type: "heard" });
+  });
+
+  test("#4658: Escape in the empty message box while the bot still writes stops the reading, and only a second one its run", async ({
+    page,
+  }) => {
+    await open(page);
+    await callOn(page);
+    expect(await say(page)).toBe(true);
+    await run(page, SAY_MS + 50);
+    await expect(state(page)).toContainText("Otto is working");
+    // The run goes on after its reply has come.
+    await page.evaluate((key) => {
+      const { clawtrateFixture: fixture } = window as unknown as Host;
+      fixture.setState((state) => {
+        const held = state.transcripts[key]!;
+        const runs = held.runs.map((run) => ({ ...run, id: `${run.id}-on` }));
+        return { ...state, transcripts: { ...state.transcripts, [key]: { ...held, runs } } };
+      });
+    }, TASK);
+    await run(page, WORK_MS + 100);
+    await expect(state(page)).toContainText("Speaking");
+    await field(page).focus();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Stop reading" })).toHaveCount(0);
+    expect(await voice(page)).toMatchObject({ speaking: false, stops: 1 });
+    await expect(state(page)).toContainText("Otto is working");
+    expect(await sent(page, ["stopRun"])).toEqual([]);
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.press("Escape");
+    expect(await sent(page, ["stopRun"])).toHaveLength(1);
+  });
+
+  test("#4658: Escape in the message box with a draft stops only the reading, and the draft stays", async ({
+    page,
+  }) => {
+    await open(page);
+    await callOn(page);
+    await toSpeaking(page);
+    await field(page).fill("Next");
+    await page.keyboard.press("Escape");
+    await expect(state(page)).toContainText("Listening");
+    await expect(field(page)).toHaveValue("Next");
+    expect(await voice(page)).toMatchObject({ speaking: false, stops: 1 });
+    expect(await sent(page, ["stopRun", "endCall"])).toEqual([]);
   });
 
   test("#3535: two replies waiting are read one after the other, then the call listens", async ({
@@ -1101,7 +1208,7 @@ test("#3535: losing the connection while Calling cancels even before a record ex
   await open(page);
   await callButton(page).click();
   await expect(page.getByTestId("call-calling")).toBeVisible();
-  await connect(page, { status: "reconnecting", canOperate: false, calls: false });
+  await connect(page, { status: "reconnecting" });
   await run(page, 300);
   expect(await listener(page)).toMatchObject({ microphoneOn: false, cancels: 1 });
   expect(await sent(page)).toEqual([]);

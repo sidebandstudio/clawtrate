@@ -1,5 +1,6 @@
 export {
   createEngineClient,
+  type DeviceMarked,
   type EngineClient,
   type EngineClientOptions,
   type PairedDevice,
@@ -22,7 +23,7 @@ export {
   type EngineClock,
 } from "./clock.ts";
 export { RESTART_WAIT_MS } from "./engine-update.ts";
-export { EngineRefusal, NOT_CONNECTED, type Committed } from "./requests.ts";
+export { EngineRefusal, keyMissing, NOT_CONNECTED, type Committed } from "./requests.ts";
 export { createEngineSession, ANSWERED, type Kind } from "./session.ts";
 export { createStartRecovery, type StartRecovery } from "./start-recovery.ts";
 export { START_ELSEWHERE } from "./commands/imports.ts";
@@ -46,5 +47,5 @@ export {
   savedEngineUrl,
   type EngineLink,
 } from "./link.ts";
-export type { EngineSocket } from "./socket.ts";
+export type { EngineSocket, MarkEnd } from "./socket.ts";
 export type { BotPurged, DeviceCode, DevicePaired } from "@clawtrate/engine/wire";

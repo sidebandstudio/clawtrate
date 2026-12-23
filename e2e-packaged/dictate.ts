@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import type { DesktopHostApi } from "../apps/desktop/src/preload/index.ts";
 
-async function openBot(page: Page) {
+export async function openBot(page: Page) {
   await page.evaluate(async () => {
     const host = (window as unknown as { clawtrateHost: DesktopHostApi }).clawtrateHost;
     const { gatewayId, target } = (await host.hello()).state.connection;
@@ -42,12 +42,25 @@ export async function checkDictate(page: Page) {
   // Off until the person turns it on in Settings, and the press of the switch must be theirs.
   await expect(mic).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+,");
-  const choice = page.getByRole("switch", { name: "Dictate", exact: true });
-  await page.getByRole("button", { name: "General", exact: true }).click();
+  const choice = page.getByRole("switch", { name: "Show microphone", exact: true });
+  await page.getByRole("button", { name: "Voice", exact: true }).click();
   await choice.evaluate((button) => (button as HTMLButtonElement).click());
   await expect(choice).toHaveAttribute("aria-checked", "false");
   await choice.click();
   await expect(choice).toHaveAttribute("aria-checked", "true");
+  // A chosen language that is gone by the press: it is named, and the line leads to the choice.
+  const language = page.getByRole("combobox", { name: "Language" });
+  await language.selectOption({ label: "Deutsch" });
+  await expect(language).toHaveValue("de-DE");
+  await page.keyboard.press("Escape");
+  await mic.click();
+  await expect(line).toContainText(
+    "This Mac can’t recognize German (Germany). Choose another language.",
+  );
+  await line.getByRole("button", { name: "Change language" }).click();
+  await expect(language).toBeFocused();
+  await language.selectOption("");
+  await expect(language).toHaveValue("");
   await page.keyboard.press("Escape");
   await expect(mic).toBeVisible();
   await expect(page.getByTestId("composer").getByTestId("call")).toHaveCount(0);

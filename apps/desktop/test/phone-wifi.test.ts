@@ -5,6 +5,7 @@
 // published on Bonjour.
 import type { ClawtrateState } from "@clawtrate/core";
 import { startEngine, type LanSetUp } from "@clawtrate/engine";
+import { KEY_GONE, KEY_UNREADABLE } from "@clawtrate/engine/key-words";
 import { lanPortTaken } from "@clawtrate/engine/wire";
 import {
   createEngineClient,
@@ -14,10 +15,11 @@ import {
   type EngineSocket,
 } from "@clawtrate/engine-client";
 import { createHash, createPublicKey } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
+import { freePort } from "../../../packages/engine/test/socket.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   addressHost,
@@ -277,6 +279,84 @@ describe("a phone on the same Wi-Fi, on the desktop host", () => {
   });
 });
 
+describe("#4551: the engine's own key, which devices check, on the desktop host", () => {
+  const page = () => true;
+
+  it.each([
+    [KEY_GONE, "gone"],
+    [KEY_UNREADABLE, "unreadable"],
+  ])(
+    "#4551: a key that is missing is said as a kind, wherever it stops a code: %s",
+    async (words, why) => {
+      const { engine } = engineOf({ "lan.on": refuse(words), "device.code.create": refuse(words) });
+      for (const command of [
+        { type: "phoneWifiOn" },
+        { type: "phoneWifiCode" },
+        { type: "phoneAddressCode", address: "https://mac.example.com" },
+      ] as const)
+        expect(await answerPhoneWifiCommand(command, engine, page)).toEqual({
+          kind: "no-key",
+          why,
+        });
+      const { engine: on } = engineOf({ "lan.on": listening, "device.code.create": refuse(words) });
+      expect(await answerPhoneWifiCommand({ type: "phoneWifiCode" }, on, page)).toEqual({
+        kind: "no-key",
+        why,
+      });
+    },
+  );
+
+  it("#4551: a code's link names the key the engine gave with it, and an older engine's names none", async () => {
+    const linkOf = async (key?: string) => {
+      const { engine } = engineOf({
+        "device.code.create": () => ({
+          ...made(),
+          host: "mac.example.com",
+          pin: undefined,
+          ...(key && { key }),
+        }),
+      });
+      const answer = await answerPhoneWifiCommand(
+        { type: "phoneAddressCode", address: "https://mac.example.com" },
+        engine,
+        page,
+      );
+      return parseEngineLink((answer as { link: string }).link);
+    };
+    expect(await linkOf(PIN)).toMatchObject({ key: PIN });
+    expect(await linkOf()).not.toHaveProperty("key");
+  });
+
+  it("#4551: Make a new key is asked of the engine only by the app's own page, and says made, by hand or failed", async () => {
+    const renew = async (answer: () => unknown, caller = page) => {
+      const { engine, calls } = engineOf({ "key.renew": answer });
+      const said = await answerPhoneWifiCommand({ type: "engineKeyRenew" }, engine, caller);
+      return { said, calls };
+    };
+    expect(await renew(() => ({ key: PIN }))).toEqual({
+      said: { kind: "made" },
+      calls: [["key.renew", {}]],
+    });
+    expect((await renew(() => ({ byHand: "sudo mv a b" }))).said).toEqual({
+      kind: "by-hand",
+      command: "sudo mv a b",
+    });
+    // An engine from before the call refuses it.
+    expect((await renew(refuse("The engine does not know that."))).said).toEqual({
+      kind: "failed",
+    });
+    expect(
+      await renew(
+        () => ({ key: PIN }),
+        () => false,
+      ),
+    ).toEqual({
+      said: { kind: "failed" },
+      calls: [],
+    });
+  });
+});
+
 function until<T>(
   store: { get(): ClawtrateState; subscribe(listener: () => void): () => void },
   pick: (state: ClawtrateState) => T | undefined | false,
@@ -333,6 +413,7 @@ describe("on a real engine, its local network on loopback alone", () => {
       .update(key.export({ type: "spki", format: "der" }))
       .digest("base64url");
     expect(link.pin).toBe(pin);
+    expect(link.key).toBe(pin);
     // The shell says it listens, and nothing of the state carries the pin.
     const state = await until(owner.store, (now) => now.connection.lan?.listening && now);
     // To its owner, the port it keeps there too; never its addresses.
@@ -349,6 +430,64 @@ describe("on a real engine, its local network on loopback alone", () => {
       kind: "off",
     });
     await until(owner.store, (now) => now.connection.lan?.on === false);
+  });
+});
+
+describe("#4551: on a real engine that lost its key", () => {
+  it("#4551: the Wi-Fi stays off until the person makes a new key, and then listens and makes codes by itself", async () => {
+    const home = join(tempDir("phone-key-"), "home");
+    const lan: LanSetUp = {
+      bonjour: {
+        publish: async (service) => ({ hostname: () => service.name, end: async () => {} }),
+        close: async () => {},
+      },
+      addresses: () => ["127.0.0.1"],
+      bindHost: "127.0.0.1",
+      // Its next start takes the same one: no other test may be given it in between (#4773).
+      firstPort: await freePort(),
+    };
+    const start = async () => {
+      const engine = await startEngine({
+        home,
+        ownerSecret: SECRET,
+        agents: new Map(),
+        env: {},
+        lan,
+      });
+      onTestFinished(() => engine.close());
+      const owner = createEngineClient({
+        credential: SECRET,
+        open: (url) => new WebSocket(url) as unknown as EngineSocket,
+      });
+      onTestFinished(() => owner.stop());
+      void owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
+      await until(owner.store, (state) => state.connection.lan);
+      return { engine, owner };
+    };
+    const page = () => true;
+    const before = await start();
+    const first = await phoneWifiCode(before.owner, page);
+    before.owner.stop();
+    await before.engine.close();
+    rmSync(join(home, "lan", "key.pem"));
+
+    const { owner } = await start();
+    expect(owner.state.connection.lan).toMatchObject({
+      on: true,
+      listening: false,
+      reason: "no-certificate",
+    });
+    const phone = phoneWifiHost(owner);
+    onTestFinished(() => phone.stop());
+    const ask = (type: "phoneWifiCode" | "engineKeyRenew") =>
+      answerPhoneWifiCommand({ type }, phone, page);
+    expect(await ask("phoneWifiCode")).toEqual({ kind: "no-key", why: "gone" });
+    expect(await ask("engineKeyRenew")).toEqual({ kind: "made" });
+    await until(owner.store, (state) => state.connection.lan?.listening);
+    const next = await ask("phoneWifiCode");
+    const keyOf = (answer: unknown) => parseEngineLink((answer as { link: string }).link)!.key;
+    expect(keyOf(next)).toMatch(PIN_PATTERN);
+    expect(keyOf(next)).not.toBe(keyOf(first));
   });
 });
 

@@ -85,6 +85,11 @@ export interface HandoffParts {
   readonly readTask: boolean;
   /** The most characters it may hold; `HANDOFF_MAX_CHARS` when not given. */
   readonly max?: number;
+  /**
+   * Each line that was said begins with ">", so only a line without it is Clawtrate's, and no
+   * message is kept for being the first: a bot team's open chat (`chat-note.ts`).
+   */
+  readonly quoted?: boolean;
 }
 
 /**
@@ -134,10 +139,17 @@ function stamp(at: number, zone: string): string {
   return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
 }
 
-function rendered(entry: HandoffEntry, zone: string): string {
-  // Cut once its marks are guarded, which can lengthen it.
-  const text = cutUnits(guardMarks(entry.text.trim()), HANDOFF_MESSAGE_CHARS);
-  const files = entry.files.length === 0 ? [] : [`Files: ${entry.files.map(named).join(", ")}`];
+/** Every line of `text` after ">", whatever ends a line in it. */
+const quotedLines = (text: string): string =>
+  text === "" ? "" : `> ${text.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/u).join("\n> ")}`;
+
+function rendered(entry: HandoffEntry, zone: string, inQuotes = false): string {
+  // Cut once its marks are guarded, which can lengthen it, and so can quoting its lines.
+  const guarded = guardMarks(entry.text.trim());
+  const text = cutUnits(inQuotes ? quotedLines(guarded) : guarded, HANDOFF_MESSAGE_CHARS);
+  // Each name in quotation marks, as whoever sent a file chose its name.
+  const names = `Files: ${entry.files.map((name) => JSON.stringify(named(name))).join(", ")}`;
+  const files = entry.files.length === 0 ? [] : [inQuotes ? quotedLines(names) : names];
   return [
     `[${named(entry.who)}, ${entry.attempt ? "in an earlier attempt, " : ""}${stamp(entry.at, zone)}]`,
     ...(text ? [text] : []),
@@ -173,10 +185,14 @@ function leftOutLine(
  * entry), and one line for those left out between them. At most `max` code units, everything it
  * says counted. Pure.
  */
-export function buildHandoff(parts: HandoffParts): string | undefined {
-  const { entries, timeZone } = parts;
+export const buildHandoff = (parts: HandoffParts): string | undefined => fitHandoff(parts)?.text;
+
+/** `buildHandoff`, with how many of the newest messages it has besides the opening request. */
+export function fitHandoff(parts: HandoffParts): { text: string; kept: number } | undefined {
+  const { entries, timeZone, quoted: inQuotes = false } = parts;
   // The opening request: what the task is for, kept whatever came after it.
-  const inWindow = !parts.earlier && entries[0]?.who === PERSON ? entries[0] : undefined;
+  const inWindow =
+    !parts.earlier && !inQuotes && entries[0]?.who === PERSON ? entries[0] : undefined;
   const opening = parts.opening ?? inWindow;
   // An opening read on its own is also the first entry when the line it follows is just before
   // the messages read: it is said once.
@@ -209,7 +225,7 @@ export function buildHandoff(parts: HandoffParts): string | undefined {
   };
   const openingText = opening === undefined ? undefined : rendered(opening, timeZone);
   const pinned = openingText !== undefined && take(openingText);
-  const texts = rest.map((entry) => rendered(entry, timeZone));
+  const texts = rest.map((entry) => rendered(entry, timeZone, inQuotes));
   let from = rest.length;
   while (from > 0 && take(texts[from - 1]!)) from -= 1;
   // An opening from the window that did not fit is the first of those left out.
@@ -219,11 +235,13 @@ export function buildHandoff(parts: HandoffParts): string | undefined {
   const leftOut = said === undefined ? undefined : cutUnits(said, LEFT_OUT_CHARS);
   const kept = [...(pinned ? [openingText] : []), ...texts.slice(from)];
   const head = [parts.intro, leftOut, filesLine].filter((line) => line !== undefined).join("\n");
-  return [HISTORY_OPEN, head, ...kept, HISTORY_CLOSE].join("\n\n");
+  const text = [HISTORY_OPEN, head, ...kept, HISTORY_CLOSE].join("\n\n");
+  return { text, kept: rest.length - from };
 }
 
 /** Who said `message` in a task of `botId`'s. */
 function whoOf(record: EngineRecord, botId: string, message: Message): string {
+  if (message.handedTo !== undefined) return handedWho(record, message.handedTo);
   if (message.fromBot === null) return message.role === "bot" ? "You" : PERSON;
   if (message.checkInId !== null && message.fromBot === botId) {
     const id = message.checkInId;
@@ -234,7 +252,8 @@ function whoOf(record: EngineRecord, botId: string, message: Message): string {
   if (record.view((state) => ownWritten(state, message))) return "You, from another task of yours";
   const fromBot = message.fromBot;
   const bot = record.view((state) => state.bot(fromBot));
-  return bot === undefined ? "A bot since removed" : `The bot ${bot.name}`;
+  const who = bot === undefined ? "A bot since removed" : `The bot ${bot.name}`;
+  return message.unfinished === undefined ? who : aboutBot(who);
 }
 
 /** A changed file's row, as `task.changes` reads it. */
@@ -338,14 +357,20 @@ const quoted = (text: string): string => `"${named(text)}"`;
 const botWho = (name: string | undefined): string =>
   name === undefined ? "A bot since removed" : `The bot ${named(name)}`;
 
+/** Who says that a bot's run ended without finishing: the engine, never that bot. */
+const aboutBot = (who: string): string =>
+  `Clawtrate, about ${who[0]!.toLowerCase()}${who.slice(1)}`;
+
 /**
  * The intro of a brief another bot sent with `message_bot`, which a task it started opens with. It
  * names nothing of the sender's task, neither its name, often made from what the person said
- * there, nor a way to read it: only the brief travels.
+ * there, nor a way to read it: only the brief travels, and from a bot team's open chat what was
+ * said there, ahead of it (`withChat`).
  */
-export const briefIntro = (bot: string | undefined): string =>
+export const briefIntro = (bot: string | undefined, withChat = false): string =>
   `${botWho(bot)} started this task for you. ` +
-  "This is its brief: the message it chose to send you. You are not given its conversation.";
+  "This is its brief: the message it chose to send you." +
+  (withChat ? "" : " You are not given its conversation.");
 
 /** The intro of a reply that came back to the task whose `message_bot` call started its task. */
 export const replyIntro = (
@@ -358,16 +383,24 @@ export const replyIntro = (
   `${quoted(title)} (task_id ${taskId}). This is its reply.` +
   (read ? ` ${readTask.name} with that task_id reads that task.` : "");
 
+/** The intro of the engine's word that a run this task asked for ended without finishing. */
+export const unfinishedIntro = (bot: string | undefined): string =>
+  `This is from Clawtrate, not from the person. ${botWho(bot)} didn't answer the message you sent it ` +
+  "from this task.";
+
 /** What a turn whose message is a brief says after it: the brief itself is in the handoff. */
 export const briefTurnText = "Answer the brief above.";
 /** What a turn whose message is a reply that came back says after it. */
 export const replyTurnText = "The reply above answers what you asked. Carry on with this task.";
+/** What a turn says after the word of a run that didn't finish. */
+export const unfinishedTurnText = "Finish this task with what you have, and say what is missing.";
 
 /**
  * A brief from another bot, as the turn whose message it is gives it: through `buildHandoff`, with
  * its own intro and none of the sending bot's conversation. Either the message that opens a task
  * that bot started (the task's `startedBy`), or its reply that came back to the task whose call
- * started its own (the message's `fromTask`). Undefined for any other message. From the record.
+ * started its own (the message's `fromTask`), or the engine's word that none came. Undefined for
+ * any other message. From the record.
  */
 export function briefHandoff(
   record: EngineRecord,
@@ -377,6 +410,8 @@ export function briefHandoff(
     timeZone: string;
     readTask: boolean;
     machine: string | undefined;
+    /** What was said in the bot team's chat it comes from goes ahead of it. */
+    withChat?: boolean;
   },
 ): { handoff: string; text: string } | undefined {
   const { message } = input;
@@ -391,24 +426,26 @@ export function briefHandoff(
   if (!reply && task.startedBy?.botId !== sender) return undefined;
   const name = record.view((state) => state.bot(sender))?.name;
   const intro = !reply
-    ? briefIntro(name)
-    : input.machine !== undefined
-      ? `${botWho(name)} answered the message you sent it from this task. This is its reply.` +
-        (input.readTask && record.view((state) => replyFrom(state, fromTask, input.machine))
-          ? ` For the full reply, call read_task with message_id "${message.id}" and no task_id.`
-          : "")
-      : replyIntro(
-          name,
-          record.view((state) => state.task(fromTask))?.title ?? "",
-          fromTask,
-          input.readTask,
-        );
+    ? briefIntro(name, input.withChat)
+    : message.unfinished !== undefined
+      ? unfinishedIntro(name)
+      : input.machine !== undefined
+        ? `${botWho(name)} answered the message you sent it from this task. This is its reply.` +
+          (input.readTask && record.view((state) => replyFrom(state, fromTask, input.machine))
+            ? ` For the full reply, call read_task with message_id "${message.id}" and no task_id.`
+            : "")
+        : replyIntro(
+            name,
+            record.view((state) => state.task(fromTask))?.title ?? "",
+            fromTask,
+            input.readTask,
+          );
   const handoff = buildHandoff({
     intro,
     entries: [
       {
         id: message.id,
-        who: botWho(name),
+        who: message.unfinished === undefined ? botWho(name) : aboutBot(botWho(name)),
         text: message.text,
         at: message.createdAt,
         files: [...message.files, ...(message.file === null ? [] : [message.file])].map(
@@ -423,8 +460,39 @@ export function briefHandoff(
     readTask: false,
   });
   if (handoff === undefined) return undefined;
+  if (message.unfinished !== undefined) return { handoff, text: unfinishedTurnText };
   return { handoff, text: reply ? replyTurnText : briefTurnText };
 }
+
+/**
+ * Who wrote a person's message handed from the task straight to another bot, as its bot is told:
+ * the person, to that bot, which you did not run for.
+ */
+function handedWho(record: EngineRecord, to: NonNullable<Message["handedTo"]>): string {
+  const name = record.view((state) => state.bot(to.botId))?.name;
+  const bot = name === undefined ? "a bot since removed" : `the bot ${named(name)}`;
+  return `${PERSON}, to ${bot} in its task_id ${to.taskId}, not to you`;
+}
+
+/**
+ * The intro of what came to a task with no turn when the person handed a message from it to another
+ * bot: that message, its reply, or both. Each other kind given with them adds its own sentence
+ * (`HANDED_WITH`), and `HANDED_CLOSE` ends it.
+ */
+export const HANDED_INTRO =
+  "These came to this task from Clawtrate's record. Messages the person sent from it straight " +
+  "to other bots, which you did not run for, and the replies that came back to them are not " +
+  "requests to you.";
+
+/** What the intro says of each other kind given with a handed message or its reply. */
+export const HANDED_WITH = {
+  replies: "Replies from other bots you messaged came back too: they are not new requests.",
+  answers:
+    "The person's answers to your questions reached this task after you had stopped waiting.",
+  own: "Results of your own tasks were already delivered in this chat: use read_task with the task_id for one if needed.",
+} as const;
+
+export const HANDED_CLOSE = "Use them as you need with the message that follows.";
 
 /** The intro of the replies that came back to a task with no turn of their own. */
 export const LATE_REPLIES_INTRO =
@@ -448,25 +516,50 @@ export function lateRepliesHandoff(
   const bots = record.view((state) => state.bots());
   const own = input.replies.some((message) => message.role === "bot");
   const answers = input.replies.every((message) => message.answers !== undefined);
+  // The person's message handed to another bot, or that bot's reply to it.
+  const isHanded = ({ handedTo, fromTask, role }: Message) =>
+    handedTo !== undefined ||
+    (role === "person" &&
+      fromTask !== undefined &&
+      record.view((state) => state.handoffOf(fromTask))?.tool === "person");
+  const handed = input.replies.some(isHanded);
+  // With one, each kind given says what it is in its own sentence.
+  const with_ = (kind: keyof typeof HANDED_WITH, is: (message: Message) => boolean) =>
+    input.replies.some((message) => !isHanded(message) && is(message)) ? [HANDED_WITH[kind]] : [];
+  const handedIntro = [
+    HANDED_INTRO,
+    ...with_("replies", (message) => message.role === "person" && message.fromTask !== undefined),
+    ...with_("answers", (message) => message.answers !== undefined),
+    ...with_("own", (message) => message.role === "bot"),
+    HANDED_CLOSE,
+  ].join(" ");
   return buildHandoff({
-    intro: own
-      ? "These results have already been delivered in this chat. Use them as context for the person's next message. Use read_task with the task_id for a result from your own task if needed."
-      : answers
-        ? LATE_ANSWERS_INTRO
-        : LATE_REPLIES_INTRO,
+    intro: handed
+      ? handedIntro
+      : own
+        ? "These results have already been delivered in this chat. Use them as context for the person's next message. Use read_task with the task_id for a result from your own task if needed."
+        : answers
+          ? LATE_ANSWERS_INTRO
+          : LATE_REPLIES_INTRO,
     entries: input.replies.map((message) => ({
       id: message.id,
       who:
-        message.answers !== undefined
-          ? PERSON
-          : message.role === "bot"
-            ? `Your task, from task_id ${message.fromTask ?? ""}`
-            : botWho(bots.find((each) => each.id === message.fromBot)?.name) +
-              (input.readRepliesFrom === undefined
-                ? `, from task_id ${message.fromTask ?? ""}`
-                : record.view((state) => replyFrom(state, message.fromTask, input.readRepliesFrom))
-                  ? `, read_task with message_id "${message.id}" for the full reply`
-                  : ""),
+        message.handedTo !== undefined
+          ? handedWho(record, message.handedTo)
+          : message.answers !== undefined
+            ? PERSON
+            : message.role === "bot"
+              ? `Your task, from task_id ${message.fromTask ?? ""}`
+              : message.unfinished !== undefined
+                ? aboutBot(botWho(bots.find((each) => each.id === message.fromBot)?.name))
+                : botWho(bots.find((each) => each.id === message.fromBot)?.name) +
+                  (input.readRepliesFrom === undefined
+                    ? `, from task_id ${message.fromTask ?? ""}`
+                    : record.view((state) =>
+                          replyFrom(state, message.fromTask, input.readRepliesFrom),
+                        )
+                      ? `, read_task with message_id "${message.id}" for the full reply`
+                      : ""),
       text: message.text,
       at: message.createdAt,
       files: message.file === null ? [] : [message.file.name],

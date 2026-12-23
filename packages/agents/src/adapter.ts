@@ -29,6 +29,24 @@ export interface AgentCapabilities {
    * gives back on the done item (`WorkItemEvent.engineReceipt`). Not given: no receipts.
    */
   readonly engineReceipts?: boolean;
+  /**
+   * A session can be held to answer from what it is given alone (`OpenSessionInput.answersOnly`),
+   * by a program recent enough. Not given: it can't.
+   */
+  readonly answersOnly?: true;
+  /**
+   * A session in the `ask` mode can be held to ask before every change
+   * (`OpenSessionInput.asksEveryTime`). Not given: it can't. Of a program whose
+   * version decides it, as it was last looked at: "needs-update" where it can't because it is an
+   * older version than one that can, and "unknown" before a look and once it has changed since,
+   * when `asksEveryTimeNow` asks it.
+   */
+  readonly asksEveryTime?: boolean | "unknown" | "needs-update";
+  /**
+   * A session that asks every time can be kept to the bot's folder too
+   * (`OpenSessionInput.ownFolderOnly`). Not given: it can't.
+   */
+  readonly ownFolderOnly?: true;
 }
 
 export interface ToolServer {
@@ -69,6 +87,34 @@ export interface OpenSessionInput {
   /** Only true runs the program in its faster, costlier mode; otherwise it is told standard. */
   readonly fast?: boolean;
   readonly permissionMode?: PermissionMode;
+  /**
+   * The session answers from what it is given alone: `instructions` are all its instructions, and a
+   * turn's text reaches it as written. A picture sent with a turn goes in its message; any other
+   * file is named there and nothing more, never by its path. Its program gets no tool of any kind,
+   * no tool server, skill or plugin, and nothing of the person's own hooks, settings, instructions
+   * or memory, in `cwd`, an empty folder of the caller's. Hooks an administrator set for the
+   * computer still run. It saves nothing, so the session says no id to resume. A turn is one
+   * answer, and none is given where the program says it was started with more. Only for an agent
+   * whose capabilities say `answersOnly`: opening fails with `CantAnswerOnlyError` when its
+   * program, as it is then, can't be held to it.
+   */
+  readonly answersOnly?: true;
+  /**
+   * In the `ask` mode, every call is put to the person, whatever the program's own settings say, but
+   * for the engine's own tools and those known only to read or keep notes. Nothing is left to run
+   * later by the program itself, and the hooks set up there don't run. Only for an agent whose
+   * capabilities say `asksEveryTime`: opening fails with `CantAskEveryTimeError` when its program,
+   * as it is then, can't be held to it.
+   */
+  readonly asksEveryTime?: boolean;
+  /**
+   * With `asksEveryTime`: every web address and search is put to the person too, no file outside
+   * `cwd` and no skill but the bot's own is read, only a file in `filesFolder`, and a turn's text
+   * reaches the program as written. The person's own settings, instructions, memory and connectors
+   * aren't there, nor any tool server but `toolServer`. Only for an agent whose capabilities say
+   * `ownFolderOnly`: opening fails with `CantAskEveryTimeError` when it can't be held to it.
+   */
+  readonly ownFolderOnly?: true;
   /**
    * The bot's rules, which the adapter holds in every mode or refuses to open the session: only an
    * agent whose kind `RULES_ENFORCED` lists the rules' kinds for is given them. One about the
@@ -125,6 +171,8 @@ export interface NameTaskInput {
   readonly home?: string;
   /** The folder the program runs in. */
   readonly cwd: string;
+  /** The bot's rules: they decide which settings the program runs with, as in a session. */
+  readonly rules?: BotRules;
   /** How long the program has to answer; `NAME_DEADLINE_MS` when not given. */
   readonly deadlineMs?: number;
   /** Ends the program the call started and rejects. */
@@ -187,6 +235,9 @@ export type AskOnceAnswer =
         | { readonly kind: "declined" | "incomplete"; readonly answerChars?: number };
     };
 
+/** Where an agent's program runs for a short question to the program itself. */
+export type ProgramInput = Pick<OpenSessionInput, "env" | "cwd" | "home">;
+
 export interface AgentAdapter {
   readonly kind: string;
   /** Only programs that can report when a reply starts can use the long wait. */
@@ -194,6 +245,13 @@ export interface AgentAdapter {
   /** This question call takes previews without enabling any tools. */
   readonly acceptsAskImages?: boolean;
   capabilities(): AgentCapabilities;
+  /**
+   * For an agent whose `asksEveryTime` goes by its program's version: whether it holds of the
+   * program as it is now. Only a yes of the same file is answered without asking its version
+   * again: one started through another program stays the same file when it is updated. Never
+   * rejects.
+   */
+  asksEveryTimeNow?(input: ProgramInput): Promise<boolean>;
   openSession(input: OpenSessionInput): Promise<AgentSession>;
   /**
    * One short call of the agent's own program, with no tools, nothing saved and no tool server,
@@ -219,6 +277,8 @@ export interface AgentAdapter {
    * Nothing the program printed is in the answer.
    */
   look?(input: LookInput): Promise<AgentLook>;
+  /** A look can ask the program for its plan's limits (`LookInput.readLimits`). */
+  readonly readsLimits?: true;
   /**
    * The agent program's own sign-in, with no flags, of the program a session would start, on
    * `home` when one is given; undefined when there is no program. It starts nothing. With `away`,
@@ -268,6 +328,11 @@ export interface LookInput {
    * the look would not otherwise start: whether to read them now. Not given: they are read.
    */
   readonly readModels?: (seen: ProgramSeen) => boolean;
+  /**
+   * Asked at most once, when the program is running and could be asked for its plan's limits:
+   * whether to ask it now. Not given: it isn't asked.
+   */
+  readonly readLimits?: () => boolean;
 }
 
 /** What a look found of the program before reading its models. */
@@ -299,6 +364,8 @@ export type AgentLook =
       readonly signedOutBecause?: "unreachable";
       readonly plan?: string;
       readonly models?: readonly AgentModel[];
+      /** Only when `readLimits` said to ask and the program answered. */
+      readonly limits?: AgentLimits;
     };
 
 /** What a look answers when the program is there but could not be looked at. */
@@ -344,12 +411,14 @@ export interface ProgramLaunch {
   readonly windowsVerbatimArguments?: true;
 }
 
-/** A file the person sent with the turn, at an absolute path. */
+/** A file sent with the turn, by the person or by another bot, at an absolute path. */
 export interface TurnFile {
   readonly path: string;
   readonly mimeType?: string;
-  /** The person's name for it; the path's last part when not given. */
+  /** Its sender's name for it; the path's last part when not given. */
   readonly name?: string;
+  /** Another bot sent it: the path is the bot's own copy, in its folder. */
+  readonly fromBot?: true;
 }
 
 /** A task of the application's that the person linked in the message, which the agent may read. */
@@ -402,6 +471,11 @@ export interface AgentSession {
   interruptTurn(): Promise<void>;
   respond(input: { readonly requestId: string; readonly answer: RequestAnswer }): Promise<void>;
   close(): Promise<void>;
+  /**
+   * Asks the running program for its plan's limits, sending nothing to a model. Undefined when it
+   * gives none, refuses or is slow; it never rejects and never disturbs a turn.
+   */
+  readLimits?(): Promise<AgentLimits | undefined>;
 }
 
 export type SessionStatus = "starting" | "ready" | "closed";
@@ -513,6 +587,7 @@ export type RequestStatus = "open" | "answered" | "dismissed";
 export interface RequestAction {
   readonly kind: "command" | "file_change" | "tool" | "access";
   readonly command?: string;
+  /** The files a change makes; for more access, every place it would let the program write. */
   readonly paths?: readonly string[];
   readonly tool?: string;
   /**
@@ -562,10 +637,16 @@ export interface LimitWindow {
   /** An ISO 8601 time. */
   readonly resetsAt?: string;
   readonly windowMinutes?: number;
+  /** What the program calls it, for a window of one model. */
+  readonly name?: string;
 }
 
 export interface AgentLimits {
   readonly windows: readonly LimitWindow[];
+  /** The program gives no plan limits for this sign-in; the plan can still have some. */
+  readonly none?: true;
+  /** In an answer to being asked: these are all the windows it has, so any other is over. */
+  readonly whole?: true;
   /** The plan's name, when the program says it. */
   readonly plan?: string;
 }

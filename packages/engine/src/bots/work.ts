@@ -4,9 +4,12 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
+import { ownSettingsOnly } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
+import type { Caller } from "../devices/devices.ts";
 import type { DirectCall } from "../server.ts";
 import type { BotSetup, TurnRunner } from "../turns/runner.ts";
+import { chatMayUseProfile } from "../turns/speaker.ts";
 import { typeOf } from "../tools/send-file.ts";
 import type { Payload, StateView } from "../types.ts";
 import { TASK_FILES_PAGE } from "../turns/changes.ts";
@@ -66,6 +69,7 @@ import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned
 import { undoSetting, UndoUnfinished } from "./own-settings.ts";
 import { addSkill, removeSkill, restoreSkill } from "./skill-edits.ts";
 import { splitSkill } from "./skill-file.ts";
+import type { LibraryCopies } from "../library/copies.ts";
 import { isSkillName } from "./skills.ts";
 import {
   addReferenceFile,
@@ -82,10 +86,16 @@ import {
 } from "./references.ts";
 import {
   addItem,
+  addProfileItem,
   changeItem,
+  changeProfileItem,
   type ChangeRef,
   listMemory,
+  listProfile,
   memoryChange,
+  type MemoryPlace,
+  profileHidden,
+  profileShut,
   restore,
   revert,
   seeMemory,
@@ -171,6 +181,9 @@ export function botEffectHandlers(
     if (row === undefined) throw new BotError("not-found", "no such bot");
     return heldBot(row);
   };
+  /** A bot missing its folder: only its own `bot.json` there may be written over. */
+  const missing = (botId: string) =>
+    record.view((state) => state.bot(botId)?.failure === "missing");
   const handlers: Record<string, EffectHandler> = {
     "bot.create": report("create", async (payload) => {
       const copyOf = typeof payload.copyOf === "string" ? payload.copyOf : undefined;
@@ -236,13 +249,14 @@ export function botEffectHandlers(
       if (typeof name === "string") next.name = name;
       if (next.label === null) delete next.label;
       return {
-        ...writeBot(botsRoot, botId, next as unknown as Bot),
+        ...writeBot(botsRoot, botId, next as unknown as Bot, missing(botId)),
         ...(payload.rename === undefined ? {} : { rename: payload.rename }),
       };
     }),
     "bot.picture": report("change", (payload) => {
       const botId = text(payload, "botId");
-      const written = setPicture(botsRoot, botId, pictureInput(payload.picture), heldNow(botId));
+      const input = pictureInput(payload.picture);
+      const written = setPicture(botsRoot, botId, input, heldNow(botId), missing(botId));
       return { ...written, pictureSet: true };
     }),
     "bot.remove": report("remove", async (payload) => {
@@ -320,11 +334,16 @@ function folderChanged(
   });
 }
 
-/** Marks a bot that was missing its folder ready again once its own folder is back at its path. */
+/**
+ * Marks a ready bot whose folder is gone missing, and a bot that was missing its folder ready again
+ * once its own folder is back at its path.
+ */
 export function recheckFolder(record: EngineRecord, botsRoot: string, botId: string): void {
   const row = record.view((state) => state.bot(botId));
-  if (row?.failure === "missing" && folderIdentity(botsRoot, row) === "own")
-    folderChanged(record, botId, "own");
+  if (row?.status !== "ready" && row?.failure !== "missing") return;
+  const identity = folderIdentity(botsRoot, row);
+  if (identity === (row.failure === "missing" ? "own" : "missing"))
+    folderChanged(record, botId, identity);
 }
 
 /** What a bot runs on, as the record has it: everything of `BotSetup` but its folder and text. */
@@ -359,7 +378,7 @@ export function botSettingsOf(state: StateView, botId: string): BotSettings | un
  * The agents whose program reads the bot's `AGENTS.md` from its folder itself: Claude Code through
  * the engine's `CLAUDE.md`, which imports it, and Codex, Kiro and GitHub Copilot in the folder
  * they work in. OpenCode reads no setup from its folder, so the engine hands it the file with the
- * bot's instructions.
+ * bot's instructions, and hands it to Codex for a bot with rules (`loadsOf`).
  */
 const READS_OWN_INSTRUCTIONS: readonly string[] = ["claude", "codex", "kiro", "copilot"];
 
@@ -370,6 +389,10 @@ const PROGRAM_LOADS: Readonly<Record<string, readonly string[]>> = Object.fromEn
     agent === "claude" ? ["CLAUDE.md", "AGENTS.md"] : ["AGENTS.md"],
   ]),
 );
+
+/** Those its program loads for this bot: none when it runs with the person's own settings alone. */
+const loadsOf = ({ agent, botRules }: Pick<BotSettings, "agent" | "botRules">) =>
+  ownSettingsOnly(agent, botRules) ? [] : (PROGRAM_LOADS[agent] ?? []);
 
 /**
  * A bot resolver, for a turn of the task `taskId` when given; with `current`, the record's settings
@@ -387,10 +410,10 @@ export interface BotResolver {
 /**
  * Answers how a ready bot runs, or undefined when the bot is not ready. Its instructions are the
  * text of its own files, with its memory: the person's profile in the folder `profile` too, when
- * this engine keeps one and the bot uses it, and the notes of the task it runs for. `rules`, the
- * engine's own, go with them; for a bot on another machine, `elsewhereRules` when given, which name
- * only the tools it has there. Its settings are `botSettingsOf`'s, which `current` answers again
- * for the runner to hold a setup to.
+ * this engine keeps one, the bot uses it and the task's words may (`chatMayUseProfile`), and the
+ * notes of the task it runs for. `rules`, the engine's own, go with them; for a bot on another
+ * machine, `elsewhereRules` when given, which name only the tools it has there. Its settings are
+ * `botSettingsOf`'s, which `current` answers again for the runner to hold a setup to.
  */
 export function createBotResolver(options: {
   record: EngineRecord;
@@ -423,10 +446,10 @@ export function createBotResolver(options: {
       const files = referenceFiles(join(botsRoot, botId), record.referencesGiven(botId));
       parts = turnParts(botsRoot, botId, {
         // A folder on another machine has no copy of it yet (#2531), so its program is given it.
-        agentsMd: elsewhere || !READS_OWN_INSTRUCTIONS.includes(settings.agent),
+        agentsMd: elsewhere || !loadsOf(settings).includes("AGENTS.md"),
         references: { files, ever: record.everGivenReferences(botId) },
         ...(taskId !== undefined && { taskId }),
-        ...(row.usesProfile && shared),
+        ...(row.usesProfile && record.view((state) => chatMayUseProfile(state, taskId)) && shared),
       });
     } catch (error) {
       if (look && error instanceof BotError && error.code === "not-found")
@@ -487,13 +510,13 @@ const changeRef = (payload: Payload): ChangeRef => {
 /** A request about one ready bot; any other bot is refused the same, whatever its folder holds. */
 function aboutReadyBot(
   record: EngineRecord,
-  answer: (botId: string, payload: Payload) => unknown,
+  answer: (botId: string, payload: Payload, caller: Caller | undefined) => unknown,
 ): DirectRequest {
-  return (payload) => {
+  return (payload: Payload, _signal?: AbortSignal, caller?: Caller) => {
     try {
       const botId = payloadText(payload, "botId");
       if (!isReady(record, botId)) return { refused: NO_SUCH_BOT };
-      return { value: answer(botId, payload) };
+      return { value: answer(botId, payload, caller) };
     } catch (error) {
       return refusalOf(error);
     }
@@ -507,6 +530,45 @@ function listedOf({ listed }: Payload): ListedReference | undefined {
   if (typeof addedAt !== "number" || typeof missing !== "boolean")
     throw new BotError("invalid", asMessage(LISTED_REFUSED));
   return { addedAt, missing };
+}
+
+/** Whether `caller` may see and change the person's profile: with a team, only its owner may. */
+const seesProfile = (record: EngineRecord, caller: Caller | undefined): boolean =>
+  caller === undefined || caller.owner === true || !record.view((state) => state.team());
+
+/** Where the bot's memory is for `caller`: shut from the profile for one who may not see it. */
+function placeFor(
+  { record, botsRoot, profile }: { record: EngineRecord; botsRoot: string; profile?: string },
+  caller: Caller | undefined,
+): MemoryPlace {
+  if (profile === undefined) return { record, botsRoot };
+  return seesProfile(record, caller)
+    ? { record, botsRoot, profile }
+    : { record, botsRoot, shutProfile: profile };
+}
+
+/** A request about the person's profile alone; whoever may not see it is refused with `shut`. */
+function aboutProfile(
+  options: { record: EngineRecord; botsRoot: string; profile?: string },
+  shut: () => BotError,
+  answer: (place: MemoryPlace, payload: Payload) => unknown,
+): DirectRequest {
+  return (payload: Payload, _signal?: AbortSignal, caller?: Caller) => {
+    try {
+      if (!seesProfile(options.record, caller)) throw shut();
+      return { value: answer(options, payload) };
+    } catch (error) {
+      return refusalOf(error);
+    }
+  };
+}
+
+/** A memory item's new text, or null to remove it. */
+function itemTextOf({ text }: Payload): string | null {
+  if (text !== null && typeof text !== "string") {
+    throw new BotError("invalid", "the text is the item's new text, or null to remove it");
+  }
+  return text;
 }
 
 /** Why the file work refused, as a request's answer; any other failure is thrown again. */
@@ -658,9 +720,15 @@ export function botReaders(options: {
         return refusalOf(error);
       }
     },
-    "bot.memory": aboutReadyBot(record, (botId) => listMemory(options, botId)),
+    "bot.memory": aboutReadyBot(record, (botId, _payload, caller) =>
+      listMemory(placeFor(options, caller), botId),
+    ),
+    // The person's profile alone, for the page about them in Settings (#4658).
+    "profile.memory": aboutProfile(options, profileHidden, listProfile),
     // What the bot has of what a person gave it (#3857).
-    "bot.references": aboutReadyBot(record, (botId) => botReferences(options, botId)),
+    "bot.references": aboutReadyBot(record, (botId, _payload, caller) =>
+      botReferences(placeFor(options, caller), botId),
+    ),
     // How the files an answer read stand now, for the ones on screen alone (#3867).
     "bot.references.check": aboutReadyBot(record, (botId, { names }) => {
       if (
@@ -685,11 +753,11 @@ export function botReaders(options: {
     }),
     // One item the bot replaced in a turn, by its call's work item (`itemId`), or else the text it
     // replaced it with while that tells it apart.
-    "bot.memory.change": aboutReadyBot(record, (botId, payload) =>
-      memoryChange(options, botId, changeRef(payload)),
+    "bot.memory.change": aboutReadyBot(record, (botId, payload, caller) =>
+      memoryChange(placeFor(options, caller), botId, changeRef(payload)),
     ),
     // What the bot gets when its next turn starts in the task, its main one when none is named.
-    async "task.context"(payload: Payload) {
+    async "task.context"(payload: Payload, _signal: AbortSignal, caller?: Caller) {
       const { botId, taskId: asked } = payload;
       if (typeof botId !== "string" || (asked !== undefined && typeof asked !== "string")) {
         return { refused: BAD_READ };
@@ -703,7 +771,7 @@ export function botReaders(options: {
       const seen = await options.preview?.(task.id, unnamed ? NAME_PLACEHOLDER : undefined);
       if (seen === undefined) return { refused: NO_SUCH_BOT };
       const folder = join(botsRoot, botId);
-      const loads = (PROGRAM_LOADS[seen.bot.agent] ?? []).flatMap((name) => {
+      const loads = loadsOf(seen.bot).flatMap((name) => {
         const stat = lstatSync(join(folder, name), { throwIfNoEntry: false });
         return stat?.isFile() === true ? [{ name, size: stat.size }] : [];
       });
@@ -715,10 +783,13 @@ export function botReaders(options: {
           : reported.commands
               .filter((entry) => entry.kind === "skill")
               .map(({ name, source }) => ({ name, source }));
+      const shown = seesProfile(record, caller)
+        ? seen.parts
+        : seen.parts.filter((part) => part.kind !== "memory" || part.scope !== "personal");
       const value: TurnContext = {
         taskId: task.id,
         // A part past `CONTEXT_PART_MAX_CHARS` is shortened, so the answer fits a viewer's.
-        parts: seen.parts.map((part) =>
+        parts: shown.map((part) =>
           part.text.length <= CONTEXT_PART_MAX_CHARS
             ? part
             : {
@@ -727,7 +798,11 @@ export function botReaders(options: {
                 fullSize: Buffer.byteLength(part.text),
               },
         ),
-        note: seen.note,
+        // Longer only with changed instructions in it.
+        note:
+          seen.note.length <= CONTEXT_PART_MAX_CHARS
+            ? seen.note
+            : `${seen.note.slice(0, CONTEXT_PART_MAX_CHARS)}…`,
         loads,
         skills,
         ...(unnamed && { placeholder: NAME_PLACEHOLDER }),
@@ -892,14 +967,17 @@ function botReferences(
 /**
  * The calls on a ready bot's own files. `bot.file.write` is held to the hash the caller read:
  * when the file changed since, it is refused with `stale` and nothing is written. Its memory
- * items, and those `bot.memory.item` changes and `bot.memory.add` items, are the person's.
+ * items, and those `bot.memory.item` changes and `bot.memory.add` items, are the person's, as are
+ * those of their profile that `profile.memory.item` and `profile.memory.add` change.
  */
 export function botCallers(options: {
   record: EngineRecord;
   botsRoot: string;
   profile?: string;
+  /** The shared skills in the bots' folders: one removed here is off for the bot. */
+  shared?: LibraryCopies;
 }): Record<string, DirectRequest> {
-  const { record, botsRoot } = options;
+  const { record, botsRoot, shared } = options;
   return {
     "bot.file.write": aboutReadyBot(record, (botId, payload) => {
       // Never in the folder of a bot a newer build made on an agent this one doesn't offer.
@@ -920,36 +998,34 @@ export function botCallers(options: {
       record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
       return { hash: written };
     }),
-    "bot.memory.item": aboutReadyBot(record, (botId, payload) => {
+    "bot.memory.item": aboutReadyBot(record, (botId, payload, caller) => {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
-      const { text } = payload;
-      if (text !== null && typeof text !== "string") {
-        throw new BotError("invalid", "the text is the item's new text, or null to remove it");
-      }
-      changeItem(options, botId, payloadText(payload, "id"), text, Date.now());
+      const text = itemTextOf(payload);
+      changeItem(placeFor(options, caller), botId, payloadText(payload, "id"), text, Date.now());
       // As `bot.file.write`: a bot a bot made can no longer be undone once the person changed it.
       const id = `bot-file-written:${randomUUID()}`;
       record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
       return {};
     }),
-    "bot.memory.restore": aboutReadyBot(record, (botId, payload) => {
+    "bot.memory.restore": aboutReadyBot(record, (botId, payload, caller) => {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
-      restore(options, botId, payloadText(payload, "turnId"), payloadText(payload, "text"));
+      const place = placeFor(options, caller);
+      restore(place, botId, payloadText(payload, "turnId"), payloadText(payload, "text"));
       return {};
     }),
     // Undo of a bot's `replace_memory`: refused, with what it reads now, once it changed since.
-    "bot.memory.revert": aboutReadyBot(record, (botId, payload) => {
+    "bot.memory.revert": aboutReadyBot(record, (botId, payload, caller) => {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
-      revert(options, botId, changeRef(payload), Date.now());
+      revert(placeFor(options, caller), botId, changeRef(payload), Date.now());
       return {};
     }),
-    "bot.memory.add": aboutReadyBot(record, (botId, payload) => {
+    "bot.memory.add": aboutReadyBot(record, (botId, payload, caller) => {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
@@ -960,10 +1036,23 @@ export function botCallers(options: {
       if (taskId !== undefined && typeof taskId !== "string") {
         throw new BotError("invalid", "the task is the id of one of the bot's tasks");
       }
+      if (scope === "personal" && !seesProfile(record, caller)) {
+        throw profileShut();
+      }
       const from = originOf(payload);
-      addItem(options, botId, scope, payloadText(payload, "text"), taskId, Date.now(), from);
+      const place = placeFor(options, caller);
+      addItem(place, botId, scope, payloadText(payload, "text"), taskId, Date.now(), from);
       const id = `bot-file-written:${randomUUID()}`;
       record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
+      return {};
+    }),
+    // An item of the person's profile changed, removed or added, with no bot named (#4658).
+    "profile.memory.item": aboutProfile(options, profileShut, (place, payload) => {
+      changeProfileItem(place, payloadText(payload, "id"), itemTextOf(payload), Date.now());
+      return {};
+    }),
+    "profile.memory.add": aboutProfile(options, profileShut, (place, payload) => {
+      addProfileItem(place, payloadText(payload, "text"), Date.now());
       return {};
     }),
     // A new skill of the bot's own, from its settings: refused for a name it or its agent has.
@@ -1035,13 +1124,14 @@ export function botCallers(options: {
       return {};
     }),
     // Archives one of the bot's own skills, never deleting it; `bot.skill.undo` puts it back.
-    "bot.skill.remove": aboutReadyBot(record, (botId, payload) => {
+    "bot.skill.remove": aboutReadyBot(record, (botId, payload, caller) => {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
       const name = payloadText(payload, "name");
       const at = Date.now();
-      const archived = removeSkill(botsRoot, botId, name, at);
+      const archived =
+        shared?.remove(botId, name, at, caller?.from) ?? removeSkill(botsRoot, botId, name, at);
       record.commit({
         id: `skill-removed:${botId}:${archived}`,
         kind: "bot.skill.removed",
@@ -1052,12 +1142,15 @@ export function botCallers(options: {
     }),
     // Archives a skill the bot made or changed in a turn, or puts back one Remove archived (by the
     // `archived` it answered): nothing outside the bot's folder changes.
-    "bot.skill.undo": aboutReadyBot(record, (botId, payload) => {
+    "bot.skill.undo": aboutReadyBot(record, (botId, payload, caller) => {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
       if (payload.archived !== undefined) {
-        const name = restoreSkill(botsRoot, botId, payloadText(payload, "archived"));
+        const archived = payloadText(payload, "archived");
+        const name =
+          shared?.restore(botId, archived, Date.now(), caller?.from) ??
+          restoreSkill(botsRoot, botId, archived);
         const id = `bot-file-written:${randomUUID()}`;
         record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
         return { name };
@@ -1073,6 +1166,10 @@ export function botCallers(options: {
       if (value.botId !== botId) throw new BotError("invalid", asMessage(SKILL_NOTHING_TO_UNDO));
       const at = Date.now();
       undoLearned(botsRoot, botId, value.change, at);
+      const { name, path, change } = value.change;
+      if (change === "made" && path === `skills/${name}/SKILL.md`) {
+        shared?.undone(botId, name, `${name}-${at}`, at, caller?.from);
+      }
       record.commit({
         id: `skill-undo:${changeId}`,
         kind: "skill.undo",

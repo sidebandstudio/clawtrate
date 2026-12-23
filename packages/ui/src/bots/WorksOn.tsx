@@ -14,15 +14,14 @@ import { screenStamp, shownStamp } from "../stamp.ts";
 import { Dialog } from "./Dialog.tsx";
 import { Select } from "./parts.tsx";
 import { requestBotSettings } from "./settings-request.ts";
+import { openLabel, providerName, RUNS_ON_WORDS } from "./runs-on-words.ts";
 import {
-  openLabel,
-  RUNS_ON_WORDS,
-  signedOut,
-  subscriptionGroups,
-  subscriptionName,
-} from "./runs-on-words.ts";
-import { engineState } from "./words.ts";
-import { agentWord, awayLine, seenWords, WORKS_ON_WORDS as W } from "./works-on-words.ts";
+  agentWord,
+  machineNote,
+  machineRunsOnLine,
+  moveSheet,
+  WORKS_ON_WORDS as W,
+} from "./works-on-words.ts";
 
 /** Where `bot` works, and what it runs on there; `homeRunsOn` is the Runs on row of this engine's computer. */
 export function WhereItWorks({
@@ -58,7 +57,7 @@ export function WhereItWorks({
             ...machines.map((each) => ({
               value: each.id,
               label: each.name,
-              note: each.connected ? W.connected : W.lastSeen(seenWords(each.lastSeenAt)),
+              note: machineNote(each),
             })),
           ]}
           onChoose={(id) => {
@@ -114,14 +113,7 @@ function MachineRunsOn({
   onOpen: () => void;
 }) {
   const logo = engineAgentLogo(agent);
-  const state = machine.agents?.find((each) => each.agent === agent)?.state;
-  const line = !machine.connected
-    ? awayLine(machine)
-    : machine.agents === undefined
-      ? W.notReported(machine.name)
-      : state === "ready"
-        ? W.signedInOn(machine.name)
-        : W.notSignedIn(agentWord(agent), machine.name);
+  const line = machineRunsOnLine(agent, machine);
   return (
     <div>
       <button
@@ -147,12 +139,7 @@ function MachineRunsOn({
   );
 }
 
-/**
- * What is signed in at `to` (null: this engine's computer), as it was said: one there is chosen
- * already; with several, none is, until the person picks. A machine not connected, or that hasn't
- * said, can't be moved to. Move is the engine's to refuse, in its own words, when what was chosen
- * went away before it came. Each state is plain words; only a refusal is an alert.
- */
+/** `moveSheet`'s sheet: Move is the engine's to refuse, in its own words; only that is an alert. */
 function MoveSheet({
   bot,
   to,
@@ -171,58 +158,21 @@ function MoveSheet({
   onClose: () => void;
 }) {
   const bridge = useBridge();
-  // In a sentence: "this Mac", or the engine's computer by its name.
-  const home = machineName(connection);
-  const target = to === null ? undefined : machines.find((each) => each.id === to);
-  const name = to === null ? home : (target?.name ?? "");
-  const from = machines.find((each) => each.id === bot.worksOn)?.name ?? home;
-  // Another of the sign-ins on the machine it works on: its Runs on.
-  const same = to === (bot.worksOn ?? null);
-  const computer = connection.computer ?? "this computer";
-  const choices =
-    to === null
-      ? subscriptionGroups(accounts.accounts)
-          .flatMap((group) => group.accounts)
-          .filter((each) => engineState(each, computer) === null && !signedOut(each))
-          .map((each) => ({
-            account: each.id,
-            agent: each.provider,
-            name: subscriptionName(each, accounts.accounts),
-          }))
-      : target?.connected
-        ? (target.agents ?? [])
-            .filter((each) => each.state === "ready")
-            .map(({ agent }) => ({ account: `${agent}:${agent}`, agent, name: agentWord(agent) }))
-        : [];
-  const current = same
-    ? (accounts.bindings.find((each) => each.botId === bot.id)?.account ?? null)
-    : null;
-  const [picked, setPicked] = useState<string | null>(current);
+  const [picked, setPicked] = useState<string | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const away = target !== undefined && !target.connected ? awayLine(target) : null;
-  const kept = choices.find((each) => each.account === picked);
-  // The one picked went from the list before Move: it says why, and nothing is chosen in its place.
-  const gone =
-    away === null && picked !== null && picked !== current && kept === undefined
-      ? W.notSignedIn(agentWord(picked.split(":")[0]!), name)
-      : null;
-  const chosen =
-    kept?.account ?? (picked === null && choices.length === 1 ? choices[0]!.account : null);
-  const notReported = target?.connected === true && target.agents === undefined;
-  const states =
-    away !== null
-      ? [away]
-      : notReported
-        ? [W.notReported(name)]
-        : choices.length > 0
-          ? [gone]
-          : target?.agents?.length
-            ? target.agents.map(({ agent }) => W.notSignedIn(agentWord(agent), name))
-            : [W.nothingSignedIn(name)];
-  const canMove = chosen !== null && chosen !== current && !busy && connection.canManage;
+  const { name, choices, chosen, states, away, title, lead, confirm, ...sheet } = moveSheet({
+    bot,
+    to,
+    machines,
+    accounts,
+    connection,
+    picked,
+    nameOf: providerName,
+  });
+  const canMove = sheet.canMove && !busy;
   const move = async () => {
-    if (!canMove) return;
+    if (!canMove || chosen === null) return;
     setBusy(true);
     setError(null);
     try {
@@ -240,7 +190,6 @@ function MoveSheet({
       setBusy(false);
     }
   };
-  const title = same ? RUNS_ON_WORDS.sheetTitle(bot.name) : W.moveTitle(bot.name, name);
   return (
     <Dialog kind="create" labelledBy="b-move-title" onClose={onClose} testId="move-bot">
       <div className="b-sheet" aria-busy={busy}>
@@ -260,7 +209,7 @@ function MoveSheet({
         </header>
         <div className="b-body">
           <p className="b-lead" style={{ textAlign: "left" }}>
-            {same ? W.runsOnLead(bot.name) : W.moveLead(bot.name, name, from)}
+            {lead}
           </p>
           {choices.length > 0 && (
             <ul className="b-choices" role="radiogroup" aria-label={RUNS_ON_WORDS.row}>
@@ -290,14 +239,11 @@ function MoveSheet({
               })}
             </ul>
           )}
-          {states.map(
-            (line) =>
-              line !== null && (
-                <p key={line} className="b-hint">
-                  {line}
-                </p>
-              ),
-          )}
+          {states.map((line) => (
+            <p key={line} className="b-hint">
+              {line}
+            </p>
+          ))}
           {away === null && error !== null && (
             <p className="b-field-error" role="alert">
               {error}
@@ -314,7 +260,7 @@ function MoveSheet({
             onClick={() => void move()}
             data-testid="move-bot-confirm"
           >
-            {same ? RUNS_ON_WORDS.confirm : W.moveTo(name)}
+            {confirm}
           </button>
         </footer>
       </div>
