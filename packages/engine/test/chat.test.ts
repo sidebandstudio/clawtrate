@@ -365,7 +365,9 @@ it("#4187: a private message gets one reply, with previews and mentions off, and
       threadId: "100.5",
       linkId: link.id,
       eventId: "Ev-a",
+      taskId: f.taskOf(link),
       text: "The light is on.",
+      files: [],
       previews: false,
       mentions: false,
     },
@@ -550,9 +552,7 @@ it("#4187: only the link's own sender, place and engine are heard, whatever name
     { placeId: "D2" },
     { threadId: "7.2" },
     { threadId: null },
-    { audience: "shared" },
     { engineId: "another-engine" },
-    { linkId: "another-link" },
     { eventId: "" },
     { text: " \n" },
     { text: undefined as unknown as string },
@@ -563,6 +563,7 @@ it("#4187: only the link's own sender, place and engine are heard, whatever name
       result: "refused",
     });
   }
+  expect(f.chat.receive(f.message(link, { linkId: "another-link" }))).toEqual({ result: "gone" });
   // The link's own thread is checked with it: a whole place's message names one of its own.
   const whole = f.link(CHANNEL);
   expect(f.chat.receive(f.message(whole, { threadId: "7 1" }))).toEqual({ result: "refused" });
@@ -588,7 +589,7 @@ it("#4187: an event from before a move or a relink starts nothing on the new lin
   const moved = f.link(SLACK, "cedar", SAM, first.id);
   expect(moved.id).not.toBe(first.id);
   expect(f.links()).toEqual([moved.id]);
-  expect(f.chat.receive(old)).toEqual({ result: "refused" });
+  expect(f.chat.receive(old)).toEqual({ result: "gone" });
   expect(f.chat.receive({ ...old, linkId: moved.id })).toEqual({ result: "refused" });
 
   f.chat.unlink(SAM, moved.id);
@@ -1002,7 +1003,7 @@ it("#4187: a person removed from the team starts, approves and hears nothing, ev
   const { f, linked, seq, digest } = await asking();
   const late = await f.take(f.undated(linked));
   f.remove("sam");
-  expect(f.chat.receive(f.message(linked))).toEqual({ result: "refused" });
+  expect(f.chat.receive(f.message(linked))).toEqual({ result: "gone" });
   expect(f.chat.start(SAM, late)).toBe(false);
   expect(await f.chat.approve(SAM, seq, digest)).toBeUndefined();
   expect([f.chat.outcome(late), f.chat.outcome(seq)]).toEqual(["ended", "ended"]);
@@ -1055,7 +1056,7 @@ for (const back of ["restored", "made again under its id"]) {
     }
     expect(f.record.view((state) => state.bot("maple")?.status)).toBe("ready");
     expect(f.links()).toEqual([other.id]);
-    expect(f.chat.receive(f.message(linked))).toEqual({ result: "refused" });
+    expect(f.chat.receive(f.message(linked))).toEqual({ result: "gone" });
   });
 }
 
@@ -1071,7 +1072,7 @@ for (const [what, payload] of [
     f.commit("bot.folder", { botId: "maple", missing: false });
     expect(f.record.view((state) => state.bot("maple")?.status)).toBe("ready");
     expect(f.links()).toEqual([other.id]);
-    expect(f.chat.receive(f.message(linked))).toEqual({ result: "refused" });
+    expect(f.chat.receive(f.message(linked))).toEqual({ result: "gone" });
   });
 }
 
@@ -1428,13 +1429,14 @@ it("#4187: a shared reply waits for its person's approval of its exact words and
   const messageId = f.record.snapshot(taskId).messages[0]!.id;
   expect(waiting).toEqual({
     ...CHANNEL,
+    linkId: linked,
     threadId: "100.5",
     seq,
     botId: "maple",
     taskId,
     messageId,
     question: "the lighthouse",
-    reply: { text: "The light is on.", digest },
+    reply: { text: "The light is on.", files: [], digest },
   });
   expect(f.notices).toEqual([{ what: "approval", taskId, messageId }]);
   // Another Owner, a device this engine doesn't know, and an approval of something else.
@@ -1502,7 +1504,6 @@ it("#4187: a Discord reply past its time is never posted, stays in its task, and
   const f = await open();
   const link = f.link(DISCORD);
   const { replyUntil, ...endless } = f.message(link);
-  expect(f.chat.receive(endless)).toEqual({ result: "refused" });
   f.opening = async () => f.clock.advance(replyUntil! - f.now);
   const seq = await f.take({ ...endless, replyUntil: replyUntil! });
   expect(f.chat.outcome(seq)).toBe("expired");

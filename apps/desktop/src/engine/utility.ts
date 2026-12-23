@@ -135,6 +135,7 @@ function readStart(data: unknown): EngineStart | null {
 export type FromThisComputer = Pick<
   StartEngineOptions,
   | "google"
+  | "chat"
   | "computerHost"
   | "computer"
   | "importFrom"
@@ -154,7 +155,7 @@ export const realLan = (platform: NodeJS.Platform): LanSetUp => ({
 
 /**
  * What a start gets of this computer: every one, what it is; only one that reaches the person's
- * own home, that home to import from, their Trash, the installs and sign-ins of agents' programs
+ * own home, the build's service for Slack and Discord, that home to import from, their Trash, the installs and sign-ins of agents' programs
  * there, the person's tunnel program, run with `programs`, the environment the engine's programs
  * get, and, except on Windows, the local network, where the engine can't listen there, and the
  * `work` home `clawtrate-engine work join` keeps the engine this computer joined in.
@@ -167,11 +168,12 @@ export function fromThisComputer(
   platform: NodeJS.Platform = process.platform,
 ): FromThisComputer {
   if (!reachesHome) return { computer: real.thisComputer() };
-  const { importFrom, computer, trash } = real.realEngineOptions(env);
+  const { importFrom, computer, trash, chat } = real.realEngineOptions(env);
   return {
     computer,
     importFrom,
     trash,
+    ...(chat && { chat }),
     setUp: { home: importFrom.home, start: real.setUpStarter() },
     tunnel: real.tailscaleStarter(programs),
     // `work` runs on macOS and Linux.

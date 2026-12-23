@@ -162,7 +162,7 @@ export interface DevicesOptions {
    * `machines` are those of them that were machines'.
    */
   ended(ids: readonly string[], machines: readonly string[]): void;
-  /** What `sharing()` says has changed. */
+  /** What `sharing()` says has changed, or whether a device is the owner's own. */
   sharingChanged(): void;
   /** What `joins()` says has changed. */
   joinsChanged?(): void;
@@ -578,8 +578,11 @@ export function createDevices(options: DevicesOptions): Devices {
     setOwnerDevice(id, ownerDevice) {
       const session = live().find((each) => each.id === id && !isMachine(each));
       if (session === undefined || !rows.setOwnerDevice(id, ownerDevice)) return false;
-      if (session.ownerDevice !== ownerDevice) session.markVersion = (session.markVersion ?? 0) + 1;
+      if (session.ownerDevice === ownerDevice) return true;
+      session.markVersion = (session.markVersion ?? 0) + 1;
       session.ownerDevice = ownerDevice;
+      // The shell tells an owner's own device more than another.
+      sharingChanged();
       return true;
     },
     ownerApproval(id) {

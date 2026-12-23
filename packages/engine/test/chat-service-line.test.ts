@@ -1,0 +1,145 @@
+// The engine's one connection to the channel service (#4187): when it is there at all, whom it
+// speaks to, and what a cut, a sleep or a lie does to it. Stand-ins only, on loopback.
+import { chmodSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { CHAT_FRAME_MAX_BYTES } from "@clawtrate/core/chat-service";
+import { expect, it } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { CHAT_KEY_FILE, chatKey } from "../src/chat/service-key.ts";
+import { chatEngine, chatService, DIRECT, soon } from "./chat-service-stand-in.ts";
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+it("#4187: an engine whose build names no service offers neither Slack nor Discord and answers no call of them", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service, { config: null });
+  expect(engine.links()).toBeUndefined();
+  const asked = await engine.ask("call", "serviceLinks.start", { service: "slack" });
+  expect(asked.ok).toBe(false);
+  expect(service.tried).toBe(0);
+});
+
+it("#4187: Discord is offered only by a build that has its key", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  await expect(engine.call("start", { service: "discord" })).rejects.toThrow("doesn't offer");
+  expect(service.tried).toBe(0);
+});
+
+it("#4187: the engine connects for a link alone, and leaves once the last is gone", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  await pause(50);
+  expect(service.tried).toBe(0);
+  const linkId = await engine.link();
+  expect(service.signedIn).toHaveLength(1);
+  await engine.call("unlink", { linkId });
+  await soon(() => expect(service.links.size).toBe(0));
+  await soon(() => expect(service.socket?.readyState).toBe(3));
+  await soon(() => expect(engine.links()).toMatchObject({ links: [], reachable: false }));
+  engine.clock.advance(120_000);
+  await pause(50);
+  expect(service.tried).toBe(1);
+});
+
+it("#4187: the key is made once, for its user alone, and one that others can read is never used", async () => {
+  const home = tempDir("chat-key-");
+  const first = chatKey(home);
+  const path = join(home, CHAT_KEY_FILE);
+  expect(statSync(path).mode & 0o777).toBe(0o600);
+  const kept = readFileSync(path, "utf8");
+  expect(chatKey(home).engineId).toBe(first.engineId);
+  expect(readFileSync(path, "utf8")).toBe(kept);
+  chmodSync(path, 0o644);
+  expect(() => chatKey(home)).toThrow();
+  chmodSync(path, 0o600);
+  writeFileSync(path, "not a key");
+  expect(() => chatKey(home)).toThrow();
+  expect(readFileSync(path, "utf8")).toBe("not a key");
+});
+
+it("#4187: a service that says it is another address, or takes the engine for another, gets nothing", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  service.hello = { origin: "https://other.example" };
+  const refused = engine.call("start", { service: "slack" });
+  await soon(() => expect(service.tried).toBeGreaterThan(0));
+  engine.clock.advance(11_000);
+  await expect(refused).rejects.toThrow("can't reach");
+  expect(service.signedIn).toEqual([]);
+
+  service.hello = {};
+  service.ready = { engineId: "another-engine" };
+  const again = engine.call("start", { service: "slack" });
+  await soon(() => expect(service.signedIn.length).toBeGreaterThan(0));
+  engine.clock.advance(11_000);
+  await expect(again).rejects.toThrow("can't reach");
+  expect(service.calls).toEqual([]);
+});
+
+it("#4187: a cut line comes back, and what was said meanwhile is taken once", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const linkId = await engine.link();
+  service.cut();
+  await soon(() => expect(engine.links()?.reachable).toBe(false));
+  engine.clock.advance(2_000);
+  await soon(() => expect(service.signedIn).toHaveLength(2));
+  expect(new Set(service.signedIn).size).toBe(1);
+  const eventId = service.deliver(linkId, { eventId: "Ev-again" });
+  expect(await service.got(eventId)).toBe("running");
+  service.gots.length = 0;
+  service.deliver(linkId, { eventId: "Ev-again" });
+  expect(await service.got(eventId)).toBe("duplicate");
+  await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+});
+
+it("#4187: a silent line is dead after 45 seconds, and a Mac that slept looks at once", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  await engine.link();
+  // Asleep for an hour: its first look says so, long before any wait would end.
+  engine.clock.advance(60 * 60_000);
+  await soon(() => expect(service.signedIn).toHaveLength(2));
+  await soon(() => expect(engine.links()?.reachable).toBe(true));
+});
+
+it("#4187: a frame too large, or one that is no frame, ends the line and nothing else", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const linkId = await engine.link();
+  service.frame({ t: "event", text: "x".repeat(CHAT_FRAME_MAX_BYTES) });
+  await soon(() => expect(engine.links()?.reachable).toBe(false));
+  engine.clock.advance(2_000);
+  await soon(() => expect(engine.links()?.reachable).toBe(true));
+  service.socket!.send("not json");
+  await soon(() => expect(engine.links()?.reachable).toBe(false));
+  engine.clock.advance(4_000);
+  await soon(() => expect(engine.links()?.reachable).toBe(true));
+  // A frame of a kind it doesn't know is a newer service's, and harmless.
+  service.frame({ t: "weather", rain: true });
+  expect(await service.got(service.deliver(linkId))).toBe("running");
+});
+
+it("#4187: both sides end what the other no longer has, and the person sees why", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const linkId = await engine.link();
+  service.cut();
+  service.links.clear();
+  service.links.set("someone-elses", DIRECT);
+  service.ended.push({ linkId, why: "app-removed" });
+  engine.clock.advance(2_000);
+  await soon(() =>
+    expect(engine.links()?.links).toMatchObject([{ id: linkId, trouble: "app-removed" }]),
+  );
+  await soon(() =>
+    expect(service.calls).toContainEqual(
+      expect.objectContaining({ kind: "end", linkId: "someone-elses" }),
+    ),
+  );
+  await soon(() => expect(service.gots.at(-1)).toMatchObject({ linkId, result: "gone" }));
+  // It stays on the list until its person takes it off.
+  await engine.call("unlink", { linkId });
+  await soon(() => expect(engine.links()?.links).toEqual([]));
+});

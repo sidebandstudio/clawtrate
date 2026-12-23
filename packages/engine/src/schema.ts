@@ -7,6 +7,8 @@ export const LIBRARY_MIGRATION = 93;
 export const RUN_USE_MIGRATION = 98;
 /** The migration of Slack and Discord chats (`chat/`). Its number is given here alone. */
 export const CHAT_MIGRATION = 102;
+/** That of the channel service's own rows (`chat/service.ts`). */
+export const CHAT_SERVICE_MIGRATION = CHAT_MIGRATION + 1;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -1829,7 +1831,7 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
   {
     version: CHAT_MIGRATION,
     // Slack and Discord chats (`chat/`), off in every release. Times are in ms. A link is never
-    // changed: a move ends it and makes another, under a new id. `chat_threads` has the task each
+    // changed but for its bot, when its person moves it. `chat_threads` has the task each
     // thread goes on in, `''` for what is in none, and when its last message came. It goes with its
     // link or its task. `person_id` is who linked it: the original owner's reference
     // (`local_person`) or one of `people`. `name` is what the place is called. `chat_events` keeps
@@ -1890,6 +1892,68 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       );
       CREATE INDEX chat_events_open ON chat_events (seq) WHERE state <> 'settled';
       CREATE INDEX chat_events_by_link ON chat_events (link_id, received_at);
+    `,
+  },
+  {
+    version: CHAT_SERVICE_MIGRATION,
+    // What the engine keeps about the channel service (`chat/service.ts`). `chat_service_links`:
+    // each link the service may still have (`held`), its place as the service named it, and, once
+    // the service ended it, why (`ended`), until its person takes it off the list. `chat_posts`:
+    // each post of a reply, under the id it is sent with, written before it is sent; `digest` is of
+    // its words, which are the task's. `chat_cards`: each reply shown to its person for a yes, and
+    // when a copy they asked to see runs out (`until`). A
+    // message keeps who sees the reply to it (`audience`), its link's own when null, and whether its
+    // words or files are someone else's (`others`). `chat_files`: the files a message came with, as
+    // the service names them, and whether they wait (0), are being fetched (1) or came (2).
+    // `chat_offers`: each line that offered a new chat, or began one, by the id its button names.
+    sql: `
+      ALTER TABLE chat_events ADD COLUMN audience TEXT
+        CHECK (audience IN ('private', 'shared'));
+      ALTER TABLE chat_events ADD COLUMN others INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE chat_service_links (
+        id TEXT PRIMARY KEY,
+        service TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        workspace TEXT,
+        place_id TEXT NOT NULL,
+        place TEXT,
+        audience TEXT NOT NULL,
+        person_id TEXT NOT NULL,
+        bot_id TEXT NOT NULL,
+        linked_at INTEGER NOT NULL,
+        held INTEGER NOT NULL DEFAULT 1,
+        trouble TEXT CHECK (trouble IN ('app-removed', 'sign-in-ended', 'permission-missing',
+          'place-gone', 'moved', 'ended'))
+      );
+      CREATE TABLE chat_posts (
+        send_id TEXT PRIMARY KEY,
+        seq INTEGER NOT NULL REFERENCES chat_events (seq) ON DELETE CASCADE,
+        part INTEGER NOT NULL,
+        digest TEXT NOT NULL,
+        state TEXT NOT NULL
+          CHECK (state IN ('written', 'sending', 'posted', 'failed', 'uncertain')),
+        why TEXT,
+        UNIQUE (seq, part)
+      );
+      CREATE TABLE chat_files (
+        seq INTEGER PRIMARY KEY REFERENCES chat_events (seq) ON DELETE CASCADE,
+        files TEXT NOT NULL,
+        begun INTEGER NOT NULL
+      );
+      CREATE TABLE chat_offers (
+        card TEXT PRIMARY KEY,
+        link_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        seq INTEGER REFERENCES chat_events (seq) ON DELETE CASCADE,
+        line TEXT NOT NULL,
+        used INTEGER NOT NULL,
+        at INTEGER NOT NULL
+      );
+      CREATE TABLE chat_cards (
+        seq INTEGER PRIMARY KEY REFERENCES chat_events (seq) ON DELETE CASCADE,
+        gone INTEGER NOT NULL DEFAULT 0,
+        until INTEGER
+      );
     `,
   },
 ];

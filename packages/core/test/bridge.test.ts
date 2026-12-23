@@ -156,6 +156,66 @@ describe("parseBridgeCommand", () => {
       expect(() => parseBridgeCommand({ ...answer, ...wrong }), JSON.stringify(wrong)).toThrow();
   });
 
+  it("#4187: a link command names one service, place, bot or link, and nothing else gets through", () => {
+    const stamp = { gatewayId: "engine", target: 1, hello: 2 };
+    const commands = [
+      { type: "startServiceLink", service: "slack", stamp },
+      { type: "startServiceLink", service: "discord", stamp },
+      { type: "cancelServiceLink", stamp },
+      {
+        type: "confirmServiceLink",
+        request: "request-1",
+        placeId: "D01",
+        botId: "otto",
+        replaces: null,
+        reviewed: 7,
+        stamp,
+      },
+      {
+        type: "confirmServiceLink",
+        request: "request-1",
+        placeId: "D01",
+        botId: "pip",
+        replaces: "link-1",
+        reviewed: 7,
+        stamp,
+      },
+      { type: "changeServiceLinkBot", linkId: "link-1", botId: "pip", reviewed: 7, stamp },
+      { type: "setServiceLinkUse", linkId: "link-1", on: true, reviewed: 1, stamp },
+      { type: "retryServiceLinks", stamp },
+      { type: "unlinkService", linkId: "link-1", reviewed: 7, stamp },
+    ];
+    for (const command of commands) {
+      expect(parseBridgeCommand(command)).toEqual(command);
+      // A field it doesn't take makes it another command: refused, never dropped.
+      for (const extra of [{ token: "x" }, { channel: "C1" }, { history: true }, { all: true }])
+        expect(() => parseBridgeCommand({ ...command, ...extra }), command.type).toThrow(
+          "invalid link",
+        );
+    }
+    for (const service of ["telegram", "Slack", "", null, ["slack"]])
+      expect(() => parseBridgeCommand({ type: "startServiceLink", service, stamp })).toThrow();
+    const [, , , confirm] = commands;
+    for (const wrong of [
+      { botId: ["otto", "pip"] },
+      { botId: undefined },
+      { placeId: undefined },
+      { request: undefined },
+      { replaces: undefined },
+      { replaces: ["link-1", "link-2"] },
+      { reviewed: -1 },
+      { stamp: undefined },
+    ])
+      expect(() => parseBridgeCommand({ ...confirm, ...wrong }), JSON.stringify(wrong)).toThrow();
+    expect(() =>
+      parseBridgeCommand({ type: "unlinkService", linkId: ["a", "b"], reviewed: 7, stamp }),
+    ).toThrow();
+    for (const on of [undefined, null, "on", 1])
+      expect(() =>
+        parseBridgeCommand({ type: "setServiceLinkUse", linkId: "link-1", on, reviewed: 7, stamp }),
+      ).toThrow("invalid link");
+  });
+
   it("#4026: Remove names one bot and one account, and nothing that would narrow or widen it", () => {
     const stamp = { gatewayId: "engine", target: 1, hello: 2 };
     const at = { connectionId: "desk", botId: "otto", reviewed: 7, stamp };

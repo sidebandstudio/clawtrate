@@ -7,8 +7,12 @@ import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 
+/** Before theirs (`CHAT_SERVICE_MIGRATION`), no record kept the channel service's rows. */
+export const BEFORE_CHAT_SERVICE = `DROP TABLE chat_cards; DROP TABLE chat_posts;
+  DROP TABLE chat_offers; DROP TABLE chat_files; DROP TABLE chat_service_links;
+  ALTER TABLE chat_events DROP COLUMN others; ALTER TABLE chat_events DROP COLUMN audience;`;
 /** Before their migration (`CHAT_MIGRATION`), no record kept Slack or Discord chats. */
-export const BEFORE_CHATS = `DROP TABLE chat_events; DROP TABLE chat_threads; DROP TABLE chat_links;
+export const BEFORE_CHATS = `${BEFORE_CHAT_SERVICE} DROP TABLE chat_events; DROP TABLE chat_threads; DROP TABLE chat_links;
   DROP INDEX messages_by_service; ALTER TABLE messages DROP COLUMN via;`;
 /** Before migration 99, no record kept when a waiting call was given its reply. */
 export const BEFORE_GIVEN_AT = `${BEFORE_CHATS} ALTER TABLE handoffs DROP COLUMN given_at;`;
@@ -129,7 +133,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_CHATS;
+export const BEFORE_LAST_MIGRATION = BEFORE_CHAT_SERVICE;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

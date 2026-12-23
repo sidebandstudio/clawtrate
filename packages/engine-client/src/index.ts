@@ -29,6 +29,7 @@ export { START_ELSEWHERE } from "./commands/imports.ts";
 export { NOT_AVAILABLE, NotAvailable, OutcomeUnknownError } from "./errors.ts";
 export { ACCOUNT_GONE, CHANGED_SINCE_READ } from "./commands/bots.ts";
 export { accountIdOf, AGENT_NAMES, DEFAULT_MODEL, defaultModelName } from "./fold/accounts.ts";
+export { finishServiceLink } from "./commands/service-links.ts";
 export { ENGINE_ATTACHMENTS, fileTooLarge, NO_FILES } from "./commands/files.ts";
 export { handedForSave } from "./commands/handed.ts";
 export { runningTurn } from "./fold/record.ts";

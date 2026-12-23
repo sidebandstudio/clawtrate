@@ -8,6 +8,7 @@ import {
 } from "@clawtrate/agents";
 import type {
   BridgeCommand,
+  BridgePolicy,
   BridgeResultFor,
   BridgeSession,
   ClawtrateState,
@@ -93,6 +94,8 @@ export async function engine(
     update?: StartEngineOptions["update"];
     /** Google sign-in on a test's own stand-in (packages/engine/test/google-server.ts). */
     google?: StartEngineOptions["google"];
+    /** Slack and Discord through a test's own stand-in (packages/engine/test/chat-service-stand-in.ts). */
+    chat?: StartEngineOptions["chat"];
     remoteTurns?: boolean;
     workHome?: string;
   } = {},
@@ -115,6 +118,7 @@ export async function engine(
     ...(options.trash === undefined ? {} : { trash: options.trash }),
     ...(options.update === undefined ? {} : { update: options.update }),
     ...(options.google === undefined ? {} : { google: options.google }),
+    ...(options.chat && { chat: options.chat }),
     ...(options.remoteTurns && { remoteTurns: true }),
     ...(options.workHome === undefined ? {} : { workHome: options.workHome }),
   });
@@ -224,6 +228,8 @@ export async function peer(
     liveness?: boolean;
     /** The host's starts for this viewer's window (`createStartRecovery`). */
     recovery?: StartRecovery;
+    /** What the host gives this viewer. */
+    policy?: BridgePolicy;
     /** Frames recorded as sent that never reach the engine. */
     withhold?: (frame: Record<string, unknown>) => boolean;
     /** Changes each frame the client is sent before it reaches it, as another engine would send it. */
@@ -265,7 +271,7 @@ export async function peer(
     },
   });
   onTestFinished(() => client.stop());
-  const session = createEngineSession(client, {}, clock, options.recovery);
+  const session = createEngineSession(client, options.policy, clock, options.recovery);
   await client.connect({ url: address });
   return {
     client,

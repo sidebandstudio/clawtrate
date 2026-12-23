@@ -1,0 +1,198 @@
+// Files between a chat and its bot's task (#4187), over HTTPS beside the socket, each request
+// signed with the engine's key. A person's file goes in by the way every sent file does
+// (`tools/uploads.ts`), so the same bounds and checks hold and it goes with its task.
+import {
+  CHAT_FILE_MAX_BYTES,
+  CHAT_FILES_MAX,
+  chatFilePath,
+  chatFileText,
+  type ChatFileSend,
+  type ChatSendOutcome,
+  type ChatServiceFile,
+} from "@clawtrate/core/chat-service";
+import type { ServerClock } from "../server.ts";
+import type { Uploads } from "../tools/uploads.ts";
+import type { Payload } from "../types.ts";
+import { MAX_PUT_PIECE_BYTES, type ChatService, type TaskFile } from "../wire/frames.ts";
+import { stable } from "./chat.ts";
+import type { ChatKey } from "./service-key.ts";
+
+/** One file, either way, takes at most this long. */
+export const CHAT_FILE_MS = 5 * 60_000;
+/** A file that didn't come is asked for once more, after this long. */
+const AGAIN_MS = 3_000;
+
+/** The file's own name as a sent file's can be (`nameRefusal`): its end is kept, with the ending. */
+function nameOf({ name }: ChatServiceFile): string {
+  const letters = [...name.replace(/[/\\:\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim()];
+  while (Buffer.byteLength(letters.join("")) > 200) letters.shift();
+  const kept = letters.join("").trim();
+  return /^\.{0,2}$/.test(kept) ? "file" : kept;
+}
+
+/** Which of an answer's files can go to the place, and which stay in Clawtrate alone. */
+export function filesGoing(
+  service: ChatService,
+  alone: boolean,
+  files: readonly TaskFile[],
+): { go: TaskFile[]; stay: TaskFile[] } {
+  // At Slack, what only one person sees can carry no file.
+  const none = service === "slack" && alone;
+  const go = files
+    .filter((file) => !none && file.size > 0 && file.size <= CHAT_FILE_MAX_BYTES[service])
+    .slice(0, CHAT_FILES_MAX);
+  return { go, stay: files.filter((file) => !go.includes(file)) };
+}
+
+export const staysLine = (files: readonly TaskFile[]): string =>
+  `${files.map(({ name }) => name).join(", ")} can't be sent here. ` +
+  `${files.length === 1 ? "It's" : "They're"} in Clawtrate.`;
+
+export interface ChatFilesOptions {
+  origin: string;
+  key: () => ChatKey;
+  clock: ServerClock;
+  uploads: Pick<Uploads, "callers">;
+  /** The bytes of a file in a task. */
+  bytes: (taskId: string, fileId: string) => Uint8Array | undefined;
+  /** Resolves once the service can be reached, or false after a while. */
+  reach: () => Promise<boolean>;
+}
+
+/** What came of a hand-over: `unsent` surely never left. */
+export type HandedOver = ChatSendOutcome | { id: string } | "unsent";
+
+export class ChatFiles {
+  readonly #options: ChatFilesOptions;
+
+  constructor(options: ChatFilesOptions) {
+    this.#options = options;
+  }
+
+  #request(
+    method: "GET" | "POST",
+    path: string,
+    signal: AbortSignal,
+    given: { name?: string; size?: string; send?: string } = {},
+    body?: Uint8Array,
+  ): Promise<Response> {
+    const { clock, key, origin } = this.#options;
+    const at = clock.now();
+    const { key: id, sign } = key();
+    const headers: Record<string, string> = {
+      "x-clawtrate-key": id,
+      "x-clawtrate-at": String(at),
+      "x-clawtrate-signature": sign(chatFileText({ origin, method, path, at, ...given })),
+    };
+    for (const [name, value] of Object.entries(given)) headers[`x-clawtrate-${name}`] = value;
+    return fetch(`${origin}${path}`, {
+      method,
+      headers,
+      redirect: "error",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(CHAT_FILE_MS)]),
+      ...(body && { body: body as Uint8Array<ArrayBuffer> }),
+    });
+  }
+
+  /** Brings the person's files into the task, in order; `missing` names those that didn't come. */
+  async take(
+    { linkId, service, taskId }: { linkId: string; service: ChatService; taskId: string },
+    files: readonly ChatServiceFile[],
+    signal: AbortSignal,
+  ): Promise<{ ids: string[]; missing: string[] }> {
+    const ids: string[] = [];
+    const missing: string[] = [];
+    for (const file of files) {
+      const name = nameOf(file);
+      let id: string | undefined;
+      if (file.size <= CHAT_FILE_MAX_BYTES[service])
+        for (let tries = 0; id === undefined && tries < 2 && !signal.aborted; tries++) {
+          if (tries > 0) await this.#pause(AGAIN_MS);
+          if (await this.#options.reach())
+            id = await this.#one(linkId, taskId, { ...file, name }, signal).catch(() => undefined);
+        }
+      if (id === undefined) missing.push(name);
+      else ids.push(id);
+    }
+    return { ids, missing };
+  }
+
+  #pause(ms: number): Promise<void> {
+    return new Promise((resolve) => this.#options.clock.after(ms, resolve));
+  }
+
+  async #one(linkId: string, taskId: string, file: ChatServiceFile, signal: AbortSignal) {
+    const response = await this.#request("GET", chatFilePath(linkId, file.id), signal);
+    if (response.status !== 200 || response.body === null) {
+      await response.body?.cancel();
+      return undefined;
+    }
+    // An upload of its own, which goes with everything of it when this ends before it is whole.
+    const own = new AbortController();
+    const { callers } = this.#options.uploads;
+    const call = async (kind: string, payload: Payload): Promise<Payload> => {
+      const answered = await callers[kind]!(payload, own.signal, undefined);
+      if (!("value" in answered)) throw new Error("The file was refused.");
+      return answered.value as Payload;
+    };
+    try {
+      const { name, size } = file;
+      const { uploadId } = await call("file.put.begin", { taskId, name, size });
+      let offset = 0;
+      for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>)
+        for (let from = 0; from < chunk.byteLength; from += MAX_PUT_PIECE_BYTES) {
+          const piece = Buffer.from(chunk.subarray(from, from + MAX_PUT_PIECE_BYTES));
+          await call("file.put.piece", { uploadId, offset, bytes: piece.toString("base64") });
+          offset += piece.byteLength;
+        }
+      const { fileId } = await call("file.put.end", { uploadId });
+      return String(fileId);
+    } finally {
+      own.abort();
+    }
+  }
+
+  /** The file was brought and nothing will carry it. */
+  drop(fileIds: readonly string[]): void {
+    const { signal } = new AbortController();
+    for (const fileId of fileIds)
+      void this.#options.uploads.callers["file.drop"]!({ fileId }, signal, undefined);
+  }
+
+  /**
+   * Hands one of the bot's files over. For Slack that posts nothing yet, so whatever goes wrong
+   * surely posted nothing. For Discord it is the post, `send`.
+   */
+  async give(
+    linkId: string,
+    taskId: string,
+    { id, name }: Pick<TaskFile, "id" | "name">,
+    send?: ChatFileSend,
+  ): Promise<HandedOver> {
+    const bytes = this.#options.bytes(taskId, id);
+    if (bytes === undefined || bytes.byteLength === 0) return { outcome: "failed", why: "refused" };
+    const given = {
+      name: encodeURIComponent(name),
+      size: String(bytes.byteLength),
+      ...(send && { send: JSON.stringify(send) }),
+    };
+    let value: unknown;
+    try {
+      const { signal } = new AbortController();
+      const response = await this.#request("POST", chatFilePath(linkId), signal, given, bytes);
+      if (response.status !== 200) {
+        await response.body?.cancel();
+        // Every other answer comes before the post is tried.
+        return response.status < 500 || send === undefined
+          ? { outcome: "failed", why: response.status === 413 ? "too-long" : "refused" }
+          : { outcome: "uncertain" };
+      }
+      value = await response.json();
+    } catch {
+      return send === undefined ? "unsent" : { outcome: "uncertain" };
+    }
+    if (send !== undefined) return value as ChatSendOutcome;
+    const { id: handed } = (value ?? {}) as { id?: unknown };
+    return stable(handed) ? { id: handed } : { outcome: "failed", why: "refused" };
+  }
+}

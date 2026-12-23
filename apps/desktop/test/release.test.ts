@@ -514,6 +514,8 @@ describe("the engine the app bundles, and the engine package its release ships",
 
   it("without the variables, leaves the version undefined, the team empty and the package null", () => {
     expect(engineDefines({}, () => expect.unreachable("no file is read"))).toEqual({
+      __CLAWTRATE_ENGINE_CHAT_URL__: '""',
+      __CLAWTRATE_ENGINE_DISCORD_KEY__: '""',
       __CLAWTRATE_ENGINE_TEAM_ID__: '""',
       __CLAWTRATE_ENGINE_PACKAGE__: "null",
     });
@@ -524,11 +526,16 @@ describe("the engine the app bundles, and the engine package its release ships",
       engineDefines({ CLAWTRATE_ENGINE_VERSION: VERSION, CLAWTRATE_ENGINE_TEAM_ID: "ABCDE12345" }),
     ).toEqual({
       __CLAWTRATE_ENGINE_VERSION__: JSON.stringify(VERSION),
+      __CLAWTRATE_ENGINE_CHAT_URL__: '""',
+      __CLAWTRATE_ENGINE_DISCORD_KEY__: '""',
       __CLAWTRATE_ENGINE_TEAM_ID__: '"ABCDE12345"',
       __CLAWTRATE_ENGINE_PACKAGE__: "null",
     });
     expect(() => engineDefines({ CLAWTRATE_ENGINE_VERSION: "latest" })).toThrow(
       "CLAWTRATE_ENGINE_VERSION is not a version",
+    );
+    expect(() => engineDefines({ CLAWTRATE_ENGINE_CHAT_URL: "http://chat.example" })).toThrow(
+      "CLAWTRATE_ENGINE_CHAT_URL",
     );
     expect(() => engineDefines({ CLAWTRATE_ENGINE_TEAM_ID: "abc" })).toThrow(
       "CLAWTRATE_ENGINE_TEAM_ID is not a team identifier",

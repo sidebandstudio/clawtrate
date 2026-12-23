@@ -4,8 +4,23 @@
 import type { Decider } from "../types.ts";
 import { cancelRetriesForMessage } from "../turns/retry.ts";
 import { namedBy, queueTurn, sendToTask } from "../turns/commands.ts";
-import { carriedRoutine, chatOfRoutine, waitsForStart } from "../turns/speaker.ts";
+import { messageFiles } from "../tools/put.ts";
+import { carriedRoutine, chatOfRoutine, SERVICE_NAMES, waitsForStart } from "../turns/speaker.ts";
 import type { ChatService } from "../wire/frames.ts";
+
+/** Removes a message that has no turn. */
+const goes = ({ id, taskId }: { id: string; taskId: string }) => ({
+  kind: "turn.cancelled",
+  taskId,
+  payload: { turnId: id, messageId: id },
+});
+
+const missingLine = (names: readonly string[], via: ChatService): string =>
+  `[Clawtrate couldn't get ${names.join(", ")} from ${SERVICE_NAMES[via]}.]`;
+
+/** The words of a message without that line. */
+export const withoutMissing = (text: string): string =>
+  text.replace(/\s*\[Clawtrate couldn't get [^\n]* from (?:Slack|Discord)\.\]$/, "");
 
 const GONE = { refused: "That message is gone." };
 
@@ -44,12 +59,32 @@ export const CHAT_DECIDERS: Record<string, Decider> = {
     return { events: [...created, ...events], effects: [] };
   },
 
-  /** A message that waited gets its turn, and names its task as any other does. */
+  /**
+   * A message that waited gets its turn, and names its task as any other does. One with files,
+   * which came after it did, is sent again with them in its place, saying which didn't come.
+   */
   "chat.start"(state, { payload }, newId) {
     const message = state.message(String(payload.messageId));
     if (message === undefined || !waitsForStart(state, message)) return GONE;
     const task = state.task(message.taskId);
     if (task === undefined || task.archivedAt !== null) return GONE;
+    const { files: ids = [], missing = [] } = payload as { files?: string[]; missing?: string[] };
+    if (ids.length > 0 || missing.length > 0) {
+      const { botId, person, via } = payload as { botId: string; person: string; via: ChatService };
+      const carried = messageFiles(state, task.id, ids);
+      if ("refused" in carried) return carried;
+      const text = [message.text.trim(), missing.length > 0 && missingLine(missing, via)];
+      const speaker = carriedRoutine(state, { person, allowed: "operate" });
+      const from = { via, botId, files: carried.files, ...(speaker && { speaker }) };
+      const said = text.filter(Boolean).join("\n\n");
+      const sent = sendToTask(state, task.id, said, newId, from);
+      const names = carried.files.map(({ name }) => name).join(", ");
+      const naming = namedBy(state, task, message.id, message.text.trim() || names);
+      return {
+        events: [goes(message), ...sent.events, ...naming.events],
+        effects: [...sent.effects, ...naming.effects],
+      };
+    }
     const retries = cancelRetriesForMessage(state, task.id);
     const queued = queueTurn(state, task.id, message.id, newId);
     const naming = namedBy(state, task, message.id, message.text);
@@ -63,10 +98,6 @@ export const CHAT_DECIDERS: Record<string, Decider> = {
   "chat.dismiss"(state, { payload }) {
     const message = state.message(String(payload.messageId));
     if (message === undefined || !waitsForStart(state, message)) return GONE;
-    const gone = { turnId: message.id, messageId: message.id };
-    return {
-      events: [{ kind: "turn.cancelled", taskId: message.taskId, payload: gone }],
-      effects: [],
-    };
+    return { events: [goes(message)], effects: [] };
   },
 };
