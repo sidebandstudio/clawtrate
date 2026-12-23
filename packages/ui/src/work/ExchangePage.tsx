@@ -21,11 +21,11 @@ import {
   type ExchangeRequest,
   type HeldExchange,
 } from "../cards/exchange.ts";
+import { MessageWords } from "../cards/MessagedCard.tsx";
 import { MessageFiles } from "../cards/MessageFiles.tsx";
 import { botFor } from "../cards/model.ts";
 import { stampTime } from "../format.ts";
 import { CloseIcon } from "../icons.tsx";
-import { Markdown } from "../Markdown.tsx";
 import { CUT_WORDS } from "../message-words.ts";
 import { shownStamp } from "../stamp.ts";
 import { ArtifactReader } from "./ArtifactReader.tsx";
@@ -296,7 +296,7 @@ export function ExchangePage({
                           </p>
                           {message.text !== "" && (
                             <div className="exchange-words">
-                              <Markdown text={message.text} reply />
+                              <MessageWords text={message.text} />
                             </div>
                           )}
                           {message.cut && <p className="exchange-cut">{CUT_WORDS.notice}</p>}

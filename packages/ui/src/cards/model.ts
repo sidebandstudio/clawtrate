@@ -1071,21 +1071,27 @@ export function callRaw(
   error: string | null,
   running: boolean,
   truncated: boolean,
+  /** The message the call sent, to the letter, where its arguments may not have it. */
+  message: string | null = null,
 ): RawContent {
   if (read.state !== "available") return read.content;
   const raw = read.raw;
   // The engine's record names its own tool (`call.tool`) and keeps no input; a gateway's names none.
   const own = (raw?.call as Record<string, unknown> | null | undefined)?.tool;
   const engine = typeof own === "string" ? own : null;
+  const args = rawArgs(raw);
   return {
     state: "loaded",
     ...(read.cut ? { notes: [read.cut] } : {}),
     tool: engine ?? step.toolName,
     ...(engine === null
-      ? { args: rawArgs(raw) ?? null }
+      ? args === undefined && message !== null
+        ? {}
+        : { args: args ?? null }
       : { missing: [{ label: "Arguments", text: "Arguments weren't kept." }] }),
     result: rawResult(raw),
     error,
+    ...(message === null ? {} : { events: [["Message", message]] }),
     running,
     truncated: truncated || read.cut !== undefined,
     timing: [
@@ -1307,14 +1313,19 @@ export function receivedNote(
 /**
  * Raw for a message from another session. The engine keeps the message's text
  * and where it came from, not the history row itself, so Raw says so and shows
- * the identifiers it does keep; it invents no record.
+ * the identifiers it does keep, and the `text` to the letter where it is given; it invents no record.
  */
-export function incomingRaw(message: InterSessionMessage, run: Run | undefined): RawContent {
+export function incomingRaw(
+  message: InterSessionMessage,
+  run: Run | undefined,
+  text: string | null = null,
+): RawContent {
   return {
     state: "loaded",
     notes: [
-      "This app does not keep the history row this message came from: only its text, shown above, and the identifiers below.",
+      "This app does not keep the history row this message came from: only its text and the identifiers below.",
     ],
+    ...(text === null ? {} : { events: [["Message", text]] }),
     ids: [
       { label: "Message", value: message.itemId },
       ...(message.sourceSessionKey

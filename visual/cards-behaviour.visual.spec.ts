@@ -1525,7 +1525,8 @@ test.describe("Messaged cards", () => {
     await expect(line.locator("summary")).toHaveText("Message from Marlow");
     await line.locator("summary").click();
     await expect(line.locator(".exchange-text")).toHaveText(/^Nov 16/);
-    await expect(line.getByRole("button", { name: "Raw" })).toBeVisible();
+    await line.getByRole("button", { name: "Raw" }).click();
+    await expect(line.locator(".raw-panel pre")).toHaveText(/^Nov 16/);
   });
 
   test("F-122 F-134: while the connection is lost a Working card reads Last seen working, and with reduced motion nothing on a card moves", async ({
@@ -1596,7 +1597,7 @@ test.describe("Messaged T3 Code cards", () => {
     }
   });
 
-  test("#48: open, it shows the whole text, where it went and how it ended, and offers nothing to press", async ({
+  test("#48: open, it shows the whole text, where it went and how it ended, and offers nothing to press but Raw, which has the text to the letter", async ({
     page,
   }) => {
     const card = page.getByTestId("t3-card");
@@ -1610,7 +1611,11 @@ test.describe("Messaged T3 Code cards", () => {
     // The project's id says nothing to a person, so only the thread and the computer stand here.
     await expect(chips).toHaveText(["Thread Weekly check", "Computer studio"]);
     await expect(note).toHaveText(["T3 Code got it and started on it in that thread."]);
-    await expect(card.locator("button, a")).toHaveCount(0);
+    await expect(card.locator("button, a")).toHaveText(["Raw"]);
+    await card.getByRole("button", { name: "Raw" }).click();
+    await expect(card.locator(".raw-panel pre").last()).toContainText(
+      "Leave the monthly report as it is.",
+    );
 
     const ends: Record<string, string> = {
       "t3-sending": "T3 Code hasn't answered yet.",

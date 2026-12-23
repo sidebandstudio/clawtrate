@@ -786,7 +786,8 @@
 }
 
 /* A bot's words drawn as a reply: their blocks set their own lines. */
-.card .exchange-text > .md {
+.card .exchange-text > .md,
+.exchange-words > .md {
   white-space: normal;
 }
 

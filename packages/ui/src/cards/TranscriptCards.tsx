@@ -26,6 +26,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import { scrollToMessage } from "../reading-line.ts";
 import { useBridge, useClawtrateState, useEngineMachine } from "../bridge.tsx";
 import { ApprovalCardView } from "./ApprovalCard.tsx";
@@ -223,9 +224,13 @@ export function CardScope({
         `details[data-target="from"][data-run-id="${CSS.escape(pending.runId)}"]`,
       );
       if (!element) return false;
-      element.open = true;
-      scrollToMessage(element, "center");
-      element.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
+      // Once this commit is over, when React can draw the opened message before it is centred.
+      queueMicrotask(() => {
+        element.open = true;
+        flushSync(() => element.dispatchEvent(new Event("toggle")));
+        scrollToMessage(element, "center");
+        element.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
+      });
       return true;
     };
     if (open()) arriving.current = null;

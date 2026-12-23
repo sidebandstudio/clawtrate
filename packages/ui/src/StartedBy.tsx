@@ -1,7 +1,7 @@
 // A task a bot started (F-565): a line under the task's name saying which bot started it and
 // from which task, with a way to open that task, and the bot's brief in place of the first
-// message. Who started it comes from the gateway's own fields (`Task.startedBy`); the label and
-// the brief are the bot's words, drawn as text.
+// message. Who started it comes from the gateway's own fields (`Task.startedBy`); the label is
+// the bot's words, drawn as text, and the brief is drawn as a reply is.
 
 import type { Bot, Task } from "@clawtrate/core";
 import { Avatar } from "./Avatar.tsx";

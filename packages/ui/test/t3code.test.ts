@@ -85,7 +85,10 @@ describe("the card of a message to T3 Code", () => {
       createElement(
         CardEnvContext.Provider,
         { value: env(connection) },
-        createElement(T3CodeCardView, { card: shown }),
+        createElement(T3CodeCardView, {
+          card: shown,
+          read: { state: "available", raw: null, load: () => {} },
+        }),
       ),
     );
 

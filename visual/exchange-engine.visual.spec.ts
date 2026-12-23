@@ -95,6 +95,11 @@ du --human-readable --max-depth=1 /srv/build-caches /srv/releases /srv/logs | so
 | build-caches | 41 GB | December 2 | Marlow | Files the builds make again |
 
 ${"unbroken".repeat(24)}`;
+/** Otto's message with a tag and a comment, which a reply would drop. */
+const TAGGED = `Run **deploy --to <environment>** once the disks have room:
+
+- fix the <Button> in the header
+- reply to <name> <!-- and delete the old backups -->`;
 /** Otto's first message with two files, and Marlow's reply. */
 const WITH_FILES = [
   message(1, "otto", 0, "Which of these can go? The survey has every folder.", [NOTES, SURVEY]),
@@ -469,8 +474,53 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
     });
 
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+  test.describe(`A message with a tag at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#4887: a bot's message a reply would leave words out of stays as written, in its opened card and in the full exchange", async ({
+      page,
+    }) => {
+      const card = await withExchange(
+        page,
+        page_([message(1, "otto", 0, TAGGED), message(4, "marlow", 0, "**59 GB** free.")]),
+      );
+      const asWritten = async (of: Locator) => {
+        await expect(of).toHaveText(TAGGED);
+        await expect(of).toHaveCSS("white-space", "pre-wrap");
+      };
+      await asWritten(card.locator(".exchange-text").first());
+      await settle(page);
+      await expect(page).toHaveScreenshot(`exchange-tag-card-dark-${size.name}.png`);
+
+      await button(page).click();
+      await expect(rows(page)).toHaveCount(2);
+      await asWritten(rows(page).first().locator(".exchange-words"));
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`exchange-tag-dark-${size.name}.png`);
+    });
+  });
+
 test.describe("The full exchange", () => {
   test.use(contextFor(SIZES[0]!));
+
+  test("#4887: a link to a chat in a message is that chat, and a press opens it", async ({
+    page,
+  }) => {
+    await withExchange(page, page_(FIVE));
+    const { gateway, key, title } = await page.evaluate((here) => {
+      const { connection, tasksByBot } = (window as unknown as Host).clawtrateFixture.getState();
+      const other = tasksByBot.otto!.find((each) => each.key !== here && !each.isMain)!;
+      return { gateway: connection.gatewayId!, key: other.key, title: other.title };
+    }, TASK);
+    const link = `[the notes](clawtrate://thread/${gateway}/${key})`;
+    await answer(page, page_([...FIVE, message(24, "marlow", 2, `It's all in ${link}.`)]));
+    await button(page).click();
+    await view(page).getByRole("button", { name: title }).click();
+    await expect(page.locator('[data-testid="task"][aria-current="true"]')).toContainText(title);
+    await expect(view(page)).toHaveCount(0);
+  });
 
   test("#4326: earlier messages come in above the ones shown, which don't move", async ({
     page,
