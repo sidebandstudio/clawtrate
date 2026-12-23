@@ -1,12 +1,14 @@
 // The bot teams as the client keeps them and the page's commands on them, against a real engine in
 // this process; and what an engine from before the teams looks like to the app.
 import {
+  BOT_TEAMS_FULL,
   BOT_TEAM_GOAL_MAX_CHARS,
   BOT_TEAM_MAX_BOTS,
   BOT_TEAM_MIN_BOTS,
   BOT_TEAM_NAME_MAX_CHARS,
   BOT_TEAM_ROLE_MAX_CHARS,
   BOT_TEAM_WORDS,
+  MAX_BOT_TEAMS,
   reviewOf,
   type BotTeamSettings,
 } from "@clawtrate/core";
@@ -78,8 +80,62 @@ describe("a person's bot teams in the app", () => {
     const open = () => me.apply({ type: "openBotTeamChat", teamId, stamp: stamp(me.client) });
     const { key } = await open();
     expect(me.client.state.tasksByBot[pip]?.map((task) => task.key)).toContain(key);
+    expect(await open()).toEqual({ key, botId: pip });
     expect(teams(me)?.[0]?.chatKey).toBe(key);
-    expect(await open()).toEqual({ key });
+  });
+
+  it("#4322: Open chat says whose chat it is, also once another device changed who leads", async () => {
+    const { address } = await engine([]);
+    const [me, other] = [await peer(address), await peer(address)];
+    const [pip, june] = [await bot(me, "Pip"), await bot(me, "June")];
+    const members = [pip, june].map((botId) => ({ botId, role: "Reads" }));
+    const { teamId } = await me.apply({
+      type: "createBotTeam",
+      team: settings({ members }),
+      stamp: stamp(me.client),
+    });
+    const open = () => me.apply({ type: "openBotTeamChat", teamId, stamp: stamp(me.client) });
+    const first = await open();
+    expect(first.botId).toBe(pip);
+    await until(other.client, () => teams(other)?.length === 1);
+    await other.apply({
+      type: "updateBotTeam",
+      teamId,
+      revision: teams(other)![0]!.revision,
+      team: settings({ members, leadBotId: june }),
+      stamp: stamp(other.client),
+    });
+    await until(me.client, () => teams(me)?.[0]?.leadBotId === june);
+    const next = await open();
+    expect(next.botId).toBe(june);
+    expect(next.key).not.toBe(first.key);
+    expect(me.client.state.tasksByBot[june]?.map((task) => task.key)).toContain(next.key);
+  });
+
+  it("#4322: a team past the most an app shows is made by nobody and put back by nobody, in plain words", async () => {
+    const { me, members } = await setUp();
+    const make = (name: string) =>
+      me.apply({
+        type: "createBotTeam",
+        team: settings({ name, members }),
+        stamp: stamp(me.client),
+      });
+    const { teamId } = await make("Gone");
+    await me.apply({ type: "removeBotTeam", teamId, stamp: stamp(me.client) });
+    for (let at = 1; at <= MAX_BOT_TEAMS; at += 1) await make(`Homes ${at}`);
+    await expect(make("One more")).rejects.toThrow(BOT_TEAMS_FULL);
+    await expect(
+      me.apply({ type: "restoreBotTeam", teamId, stamp: stamp(me.client) }),
+    ).rejects.toThrow(BOT_TEAMS_FULL);
+    expect(teams(me)).toHaveLength(MAX_BOT_TEAMS);
+    // One fewer, and there is room again.
+    await me.apply({
+      type: "removeBotTeam",
+      teamId: teams(me)![0]!.id,
+      stamp: stamp(me.client),
+    });
+    await make("One more");
+    expect(teams(me)?.at(-1)?.name).toBe("One more");
   });
 
   it("#4322: a removed bot keeps its place in the team under the name it had", async () => {
