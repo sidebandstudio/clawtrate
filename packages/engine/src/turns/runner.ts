@@ -840,6 +840,10 @@ interface Running {
   readonly whole: Set<string>;
   /** What of its words is the answer, and what progress on the way. */
   readonly answer: TaskAnswer;
+  /** A message held unwritten while its words so far repeat the turn's last (`onMessage`). */
+  echo?: string;
+  /** The held message is whole: only the start of the turn's last words, as a cut one closes. */
+  echoWhole?: true;
   /** Its answer goes back to its original conversation. */
   replyBack?: true;
   /** The model it asked its agent for, once known: a refusal of it names it. */
@@ -1187,6 +1191,20 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       later.write();
     }
   };
+  /**
+   * As its run ends: words held back while they repeat the turn's last, with nothing between, are
+   * left out, and the words said first stand for them (#4745). After a person's words they are new.
+   */
+  const dropEcho = (turn: Running): void => {
+    if (turn.echo !== undefined && turn.answer.said !== undefined) dropUnwritten(turn, turn.echo);
+  };
+  /** Whole words held as the start of the turn's last are written once it goes on or finishes. */
+  const releaseEcho = (turn: Running): void => {
+    const held = turn.echo === undefined ? undefined : turn.unwritten.get(turn.echo);
+    if (held === undefined || !turn.echoWhole) return;
+    dropUnwritten(turn, turn.echo);
+    held.write();
+  };
   /** Its pieces not written yet are never written: the one id's, or all of the turn's. */
   const dropUnwritten = (turn: Running, id?: string): void => {
     for (const [each, later] of turn.unwritten) {
@@ -1220,7 +1238,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn.ended = true;
     turn.stopWait?.();
     turn.delegated?.cancel();
-    // However it ends: what was shown live, its last piece included, stays.
+    // However it ends: what was shown live, its last piece included, stays. A repeat held back
+    // was not shown. Whole words of a run that finished were not cut short: they are its own.
+    if (status === "finished") releaseEcho(turn);
+    dropEcho(turn);
     writeUnwritten(turn);
     // A time without its zone would be read in this computer's: it is taken as none.
     const resetsAt = failure?.kind === "usage_limit" ? zonedTime(failure.resetsAt) : NaN;
@@ -1350,6 +1371,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn.prefix = `${turn.id}~${turn.generation}`;
     turn.left = held;
     dropUnwritten(turn);
+    turn.answer.heard();
     // As before its session opened: a Stop, a steer or its machine's going finds it so.
     delete turn.session;
     delete turn.told;
@@ -1609,6 +1631,38 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // Each attempt's replies are its own: one a restart put back never takes an earlier one's.
     const messageId = `${turn.prefix}/${event.id}`;
     if (turn.whole.has(messageId)) return;
+    // Words that so far repeat the turn's last words, with nothing between, wait until they are
+    // whole: the same words again are left out, and the words said first stand for them (#4745).
+    // Words that turn out to be new are shown and written from then on, all of them so far.
+    const said = turn.answer.said;
+    if (
+      said !== undefined &&
+      !turn.written.has(messageId) &&
+      (turn.echo ?? messageId) === messageId &&
+      said.startsWith(event.text)
+    ) {
+      if (!event.streaming && event.text === said) {
+        dropUnwritten(turn, messageId);
+        turn.whole.add(messageId);
+        markProgress(turn, turn.answer.repeated(event.phase), false);
+        return;
+      }
+      // Held: written if anything else comes first, left out if the run ends first. A program
+      // closes the words a run cut short as whole ones, before its end.
+      turn.echo = messageId;
+      if (event.streaming) delete turn.echoWhole;
+      else turn.echoWhole = true;
+      turn.unwritten.set(messageId, {
+        write: () => store(turn, event, messageId),
+        cancel: () => {
+          if (turn.echo !== messageId) return;
+          delete turn.echo;
+          delete turn.echoWhole;
+        },
+      });
+      return;
+    }
+    if (turn.echo === messageId) dropUnwritten(turn, messageId);
     if (event.streaming) {
       live.publish({ taskId: turn.taskId, turnId: turn.id, messageId, text: event.text });
       // Stored now and then, so the log grows with a reply's duration, not its pieces.
@@ -1878,6 +1932,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       turn.usage.set(held.sessionId, { ...said, conversation: held.sessionId });
       return;
     }
+    if (
+      event.type !== "turn_ended" &&
+      (event.type !== "message" || `${turn.prefix}/${event.id}` !== turn.echo)
+    )
+      releaseEcho(turn);
     // Only the receipt for the accepted start can still add to this turn. In particular,
     // never let another message, command or question turn into a second attempt at the work.
     if (
@@ -2833,6 +2892,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             // whatever follows. Under this steer's own id, as the requeue below is: a message sent
             // now after a refusal is steered again, and each attempt writes its own events.
             mustCommit(turn.taskId, `${effect.effectId}:handed`, "message.hand", { messageId });
+            // Words the bot says after it are no repeat of its words before.
+            turn.answer.heard();
             // Steered, it works: the place the worker gave it back is never given away meanwhile.
             turn.stirred = true;
             noteWait(turn);
@@ -2964,7 +3025,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       unsubscribe();
       stopLimitCheck();
       // A run still going as the engine closes keeps what it showed, as one that ends now does.
-      for (const turn of active.values()) writeUnwritten(turn);
+      for (const turn of active.values()) {
+        dropEcho(turn);
+        writeUnwritten(turn);
+      }
       let cancel = () => {};
       const giveUp = new Promise<void>(
         (resolve) => (cancel = clock.after(SESSION_OPEN_WAIT_MS, resolve)),

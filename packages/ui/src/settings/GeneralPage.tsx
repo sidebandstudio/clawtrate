@@ -1,16 +1,52 @@
-// Settings › General: how long a reply may run before Clawtrate stops it.
+// Settings › General: what the bots remember about the person, and how long a reply may run before
+// Clawtrate stops it.
 
+import type { MemoryItems } from "@clawtrate/core";
 import { useState } from "react";
 import { useClawtrateState, useCommand } from "../bridge.tsx";
 import { TimerIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { machineName } from "../format.ts";
-import { SettingsCard, SettingsGroup, SettingsPage, SettingsRow } from "./parts.tsx";
+import { ABOUT_YOU } from "../memory/memory-groups.ts";
+import { ABOUT_YOU_ROW_LINE, factsWord } from "./AboutYouPage.tsx";
+import { AboutYouIcon } from "./page-icons.tsx";
+import {
+  SettingsCard,
+  SettingsGroup,
+  SettingsOpenRow,
+  SettingsPage,
+  SettingsRow,
+} from "./parts.tsx";
 import "./GeneralPage.css";
 
-export function GeneralPage({ announce }: { announce: (text: string) => void }) {
+export function GeneralPage({
+  announce,
+  aboutYou,
+  onOpenAboutYou,
+}: {
+  announce: (text: string) => void;
+  /** What is kept about the person; null, and no row, where the engine doesn't say. */
+  aboutYou: MemoryItems | null;
+  onOpenAboutYou: () => void;
+}) {
   return (
     <SettingsPage>
+      {aboutYou && (
+        <SettingsGroup heading="Personalization">
+          <SettingsCard>
+            <SettingsOpenRow
+              icon={<AboutYouIcon />}
+              title={ABOUT_YOU}
+              line={ABOUT_YOU_ROW_LINE}
+              // A file it couldn't read holds an unknown number: the page says why.
+              value={aboutYou.unread.length > 0 ? null : factsWord(aboutYou.items.length)}
+              onOpen={onOpenAboutYou}
+              testId="about-you-row"
+              page="about-you"
+            />
+          </SettingsCard>
+        </SettingsGroup>
+      )}
       <SettingsGroup heading="Conversation">
         <SettingsCard>
           <TurnLimitRow announce={announce} />

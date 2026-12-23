@@ -9,7 +9,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createBot } from "../src/bots/index.ts";
 import { botCallers, botReaders, createBotResolver } from "../src/bots/work.ts";
-import { ENGINE_PROTOCOL, type EngineRecord } from "../src/index.ts";
+import { CALL_SCOPES, ENGINE_PROTOCOL, READ_SCOPES, type EngineRecord } from "../src/index.ts";
 import {
   forgetTool,
   MEMORY_TOOLS_ELSEWHERE,
@@ -895,5 +895,105 @@ describe("#3617: the owner's profile on a shared engine", () => {
       ok: false,
       reason: "That memory changed since it was listed.",
     });
+  });
+});
+
+describe("#4658: the owner's profile read on its own, for Settings", () => {
+  /** An engine whose Ada remembers a plan, its owner's profile, the owner and a paired phone. */
+  async function setUp() {
+    const e = engine();
+    const { record, botsRoot, profile } = e;
+    const options = { record, botsRoot, profile };
+    const server = await serve(record, {
+      readers: botReaders(options),
+      callers: botCallers(options),
+    });
+    const me = await owner(server.port);
+    const made = await request(me, "call", "device.code.create", {});
+    const { code } = made.value as { code: string };
+    const phone = await welcomed(server.port, { pair: { code, name: "Phone" } });
+    type List = { items: MemoryEntry[]; unread: unknown[] };
+    const list = async (peer: Peer) =>
+      (await request(peer, "read", "profile.memory", {})).value as List;
+    return { ...e, me, phone, list };
+  }
+
+  it("#4658: a device that isn't the owner's is refused the list, each change and each addition, and told nothing of what is kept", async () => {
+    const e = await setUp();
+    const { peer, id } = e.phone;
+    // This phone may see it so far, as it may a bot's memory.
+    const [tea] = (await e.list(peer)).items;
+    expect(tea).toMatchObject({ scope: "personal", text: TEA });
+    addPerson(e.db);
+    const before = e.aboutOwner();
+    const read = await request(peer, "read", "profile.memory", {});
+    expect(read).toMatchObject({ ok: false, reason: "Only the owner can see their profile." });
+    expect(read).not.toHaveProperty("value");
+    const shut = { ok: false, reason: "Only the owner can change their profile." };
+    for (const [kind, payload] of [
+      ["profile.memory.item", { id: tea!.id, text: null }],
+      ["profile.memory.item", { id: tea!.id, text: "Likes milk." }],
+      // The same whatever it guesses.
+      ["profile.memory.item", { id: "guess", text: null }],
+      ["profile.memory.add", { text: TEA }],
+    ] as const)
+      expect(await request(peer, "call", kind, payload), kind).toMatchObject(shut);
+    expect(e.aboutOwner()).toBe(before);
+    expect((await e.list(e.me)).items).toHaveLength(1);
+
+    // The phone the owner marks as theirs has all three again.
+    const mark = { deviceId: id, ownerDevice: true };
+    expect(await request(e.me, "call", "device.owner.set", mark)).toMatchObject({ ok: true });
+    expect((await e.list(peer)).items).toHaveLength(1);
+    expect(
+      await request(peer, "call", "profile.memory.add", { text: "Likes milk." }),
+    ).toMatchObject({ ok: true });
+  });
+
+  it("#4658: the list never holds a bot's own memory, and changes only the profile's items", async () => {
+    const e = await setUp();
+    writeFileSync(join(e.botsRoot, e.ada, "USER.md"), "- Calls them Sam.\n");
+    const all = await request(e.me, "read", "bot.memory", { botId: e.ada });
+    const { items } = all.value as { items: MemoryEntry[] };
+    expect(items.map((item) => item.text)).toEqual([TEA, "Calls them Sam.", PLAN]);
+    // The very items a bot's Memory page shows under About you, ids and all.
+    expect(await e.list(e.me)).toEqual({ items: [items[0]], unread: [] });
+    const own = items.find((item) => item.text === PLAN)!.id;
+    expect(
+      await request(e.me, "call", "profile.memory.item", { id: own, text: null }),
+    ).toMatchObject({ ok: false, reason: "That memory changed since it was listed." });
+    expect(e.memory()).toContain(PLAN);
+  });
+
+  it("#4658: a fact is changed, removed and put back as the person's", async () => {
+    const e = await setUp();
+    const [tea] = (await e.list(e.me)).items;
+    const change = (id: string, text: string | null) =>
+      request(e.me, "call", "profile.memory.item", { id, text });
+    expect(await change(tea!.id, "Likes green tea.")).toMatchObject({ ok: true });
+    const [green] = (await e.list(e.me)).items;
+    expect(green).toMatchObject({ text: "Likes green tea.", source: { by: "person" } });
+    expect(await change(green!.id, null)).toMatchObject({ ok: true });
+    expect(await e.list(e.me)).toEqual({ items: [], unread: [] });
+    const add = { text: "Likes green tea." };
+    expect(await request(e.me, "call", "profile.memory.add", add)).toMatchObject({ ok: true });
+    expect((await e.list(e.me)).items).toMatchObject([
+      { id: green!.id, text: "Likes green tea.", source: { by: "person" } },
+    ]);
+  });
+
+  it("#4658: a profile that can't be read lists nothing and says why", async () => {
+    const e = await setUp();
+    writeFileSync(join(e.profile, "USER.md"), `- ${TEA}\n`.repeat(100_000));
+    expect(await e.list(e.me)).toEqual({
+      items: [],
+      unread: [{ scope: "personal", file: "USER.md", reason: "The file is too large." }],
+    });
+  });
+
+  it("#4658: reading needs `read`, and changing it `manage`", () => {
+    expect(READ_SCOPES["profile.memory"]).toBe("read");
+    expect(CALL_SCOPES["profile.memory.item"]).toBe("manage");
+    expect(CALL_SCOPES["profile.memory.add"]).toBe("manage");
   });
 });

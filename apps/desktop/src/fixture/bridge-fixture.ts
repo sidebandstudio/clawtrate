@@ -1029,7 +1029,11 @@ export function createFixtureBridge(
   // And the usage the gateway reports, with this person's budgets.
   const usageParams = options.usage ?? NO_USAGE_PARAMS;
   if (state.bots.length > 0) state = { ...state, usage: fixtureUsage(now, usageParams) };
-  if (options.skills) state = { ...state, connection: { ...state.connection, library: true } };
+  if (options.skills)
+    state = {
+      ...state,
+      connection: { ...state.connection, library: true, libraryOwn: true },
+    };
   const gatewaySettings = fixtureGatewaySettings(
     options.settings ?? null,
     now,
@@ -1391,10 +1395,14 @@ export function createFixtureBridge(
     if (
       command.type === "listMemoryItems" ||
       command.type === "changeMemoryItem" ||
-      command.type === "addMemoryItem"
+      command.type === "addMemoryItem" ||
+      command.type === "listProfileItems" ||
+      command.type === "changeProfileItem" ||
+      command.type === "addProfileItem"
     ) {
       sent.push(command);
-      if (command.type !== "listMemoryItems" && !state.connection.canManage)
+      const reads = command.type === "listMemoryItems" || command.type === "listProfileItems";
+      if (!reads && !state.connection.canManage)
         throw new Error("Changing memory requires admin access.");
       return memoryItems(command);
     }
@@ -2239,7 +2247,8 @@ export function createFixtureBridge(
         return read as unknown as BridgeResultFor<C>;
       }
       case "pairedDeviceRename":
-      case "pairedDeviceRemove": {
+      case "pairedDeviceRemove":
+      case "pairedDeviceMark": {
         sent.push({ ...command });
         return { kind: "done" } as unknown as BridgeResultFor<C>;
       }

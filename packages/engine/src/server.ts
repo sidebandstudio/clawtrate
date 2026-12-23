@@ -519,7 +519,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const readTable: Readonly<Record<string, DirectRequest | DirectCall>> = {
     ...recordReads,
     "devices.list": (_payload: Payload, _signal?: AbortSignal, caller?: Caller) => ({
-      value: devices.list(deviceConnected, caller?.localOwner ? "owner" : "devices"),
+      value: devices.list(
+        deviceConnected,
+        caller?.localOwner ? "owner" : "devices",
+        record.view((state) => state.team()),
+      ),
     }),
     "machines.list": () => ({ value: devices.list(deviceConnected, "machines") }),
     // Today is the engine's clock's, as it is where a run is stopped.

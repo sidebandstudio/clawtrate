@@ -215,6 +215,11 @@ export type ConnectionState = {
    */
   library?: boolean;
   /**
+   * There a bot's own skill can step aside for the shared one, what a bot changed can be read and
+   * shared, and both can be undone (its welcome's `libraryOwn`). False on an engine from before.
+   */
+  libraryOwn?: boolean;
+  /**
    * True while the connection holds `operate`, so questions can be answered. On a gateway it is
    * `operator.questions`.
    */

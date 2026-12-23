@@ -37,6 +37,15 @@ export const memberWrote = (task: string): string => `(EXISTS (SELECT 1 FROM mes
     AND (handoffs.person_id = '${SEVERAL}' OR EXISTS (SELECT 1 FROM people))))`;
 
 /**
+ * What of a run's messages goes back as its answer, to a bot that asked or a task that handed it
+ * on: all but its progress notes, in order (#4745). A run that said nothing else gives what it said.
+ */
+export function answerOf<T extends { progress?: true; text: string }>(messages: readonly T[]): T[] {
+  const answer = messages.filter((message) => message.progress !== true);
+  return answer.some((message) => message.text.trim() !== "") ? answer : [...messages];
+}
+
+/**
  * Select whole blocks of the last answer without guessing from the words of a message, and tell
  * the turn's progress notes from it: words the program calls commentary, and words another action
  * of the turn followed.
@@ -51,13 +60,19 @@ export class TaskAnswer {
   #before: string[] = [];
   /** The actions already reported: a later report of one is no new action. */
   readonly #actions = new Set<string>();
+  /** The turn's last whole words, while nothing has come after them, and whether they are a note. */
+  #last: { id: string; text: string; note: boolean } | undefined;
 
   /** True for words that are a progress note as soon as they are whole. */
   add(id: string, { phase, responseId, text }: MessageEvent): boolean {
-    if (phase === "commentary") return text.trim() !== "";
     if (!text.trim()) return false;
+    if (phase === "commentary") {
+      this.#last = { id, text, note: true };
+      return true;
+    }
     if (phase === "partial_answer") {
       this.#parts.push(id);
+      this.#last = undefined;
       return false;
     }
     // Claude Code can split a single reply into several text blocks. Programs that do
@@ -66,13 +81,44 @@ export class TaskAnswer {
     this.#responseId = responseId;
     this.#final.push(id);
     this.#since.push(id);
+    this.#last = { id, text, note: false };
     return false;
+  }
+
+  /**
+   * The words the turn said last, while no action, other words or a person's words came after
+   * them: whole words that repeat them are the same words again (#4745).
+   */
+  get said(): string | undefined {
+    return this.#last?.text;
+  }
+
+  /**
+   * The turn's last words were said again (`said`), and the repeat is left out: the words said
+   * first stand for it. When the repeat was no note, those words are the answer now. Their id when
+   * that takes away their mark.
+   */
+  repeated(phase: MessageEvent["phase"]): string[] {
+    const last = this.#last;
+    if (last === undefined || !last.note || phase === "commentary") return [];
+    last.note = false;
+    this.#final.length = 0;
+    this.#final.push(last.id);
+    this.#responseId = undefined;
+    this.#since.push(last.id);
+    return [last.id];
+  }
+
+  /** A person's words came into the turn, or it goes on in another conversation. */
+  heard(): void {
+    this.#last = undefined;
   }
 
   /** An action started: the words before it were on the way to the answer. Their ids. */
   act(itemId: string): string[] {
     if (this.#actions.has(itemId)) return [];
     this.#actions.add(itemId);
+    this.#last = undefined;
     if (this.#since.length === 0) return [];
     this.#before = this.#since;
     this.#since = [];
@@ -179,7 +225,8 @@ export function taskResult(
     (answer) => !answer.file && answer.status === "whole" && answer.text.trim() !== "",
   );
   const ids = Array.isArray(answerIds) ? new Set(answerIds) : undefined;
-  const final = ids ? words.filter((answer) => ids.has(answer.id)) : words.slice(-1);
+  const chosen = ids ? words.filter((answer) => ids.has(answer.id)) : words.slice(-1);
+  const final = chosen.length > 0 ? chosen : answerOf(words);
   if (final.length > 0) {
     const prefix = `clawtrate://file/${encodeURIComponent(state.engineId)}/`;
     const here = prefix + encodeURIComponent(source.id) + "/";

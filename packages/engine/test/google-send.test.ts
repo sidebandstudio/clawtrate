@@ -61,7 +61,7 @@ const until = (record: EngineRecord, match: (event: StoredEvent) => boolean) =>
 /** The computer the engine says it runs on. */
 const STUDIO = "studio";
 /** What a device that is nobody's is told of a Send. */
-const NOBODYS = `Only the person who connected ${DESK} can send this email. If that's you, use Clawtrate on ${STUDIO}.`;
+const NOBODYS = `Only the person who connected ${DESK} can send this email. If that's you, use Clawtrate on ${STUDIO}, or mark this device as yours there.`;
 
 /** Its app shows emails, as the engine's client says before it follows a task. */
 async function readsMail(peer: Peer) {

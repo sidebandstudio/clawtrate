@@ -245,6 +245,23 @@ describe("a request handed to a task of the same bot", () => {
     expect(ada.prompts[3]).not.toContain("A later, separate answer.");
   });
 
+  it("#4745: a task that only said notes on the way hands back what it said", async () => {
+    const ada = agent([
+      [[delegate("here")]],
+      [[{ type: "say", pieces: ["Still looking at the numbers."], phase: "commentary" }]],
+    ]);
+    const e = await engine(ada.adapter, agent([]).adapter);
+    const taskId = await e.task(e.adaId);
+    await command(e.peer, "message.send", { taskId, text: "Start a task and put it here." });
+    const source = await e.settled(taskId, 1);
+    const child = String((source.items as Frame[])[0]!.startedTaskId);
+    await e.settled(child, 1);
+    const after = await e.shown(taskId);
+    expect(
+      (after.messages as Frame[]).filter((message) => message.fromTask === child),
+    ).toMatchObject([{ text: "Still looking at the numbers.", role: "bot" }]);
+  });
+
   it("#4318: the run that handed it off keeps what it used till then, apart from the task's own", async () => {
     const used = (read: number): ScriptStep => ({
       type: "usage",
@@ -313,7 +330,7 @@ describe("a request handed to a task of the same bot", () => {
   for (const end of [
     { type: "end", outcome: "stopped" },
     { type: "end", outcome: "failed", failure: { kind: "other", message: "Could not finish." } },
-    { type: "end", outcome: "finished" },
+    // A finished one hands back what it said (#4745).
   ] as const) {
     it(`leaves progress in the task when its turn is ${end.outcome} without an answer`, async () => {
       const ada = agent([
@@ -807,6 +824,46 @@ describe("a task one bot starts on another", () => {
     expect(ada.opened[1]!.instructions).toContain("started by the bot Ada");
     expect(ada.opened[1]!.instructions).not.toContain("moved on");
     expect(ada.opened[1]!.instructions).not.toContain(LAST_MESSAGE_TEXT);
+  });
+
+  it("#4745: a reply that comes back, and one a call waited for, are the answer without the notes on the way to it", async () => {
+    const worked: ScriptStep[] = [
+      say("I'll look at the list first."),
+      { type: "work", id: "look", kind: "command", title: "look", status: "completed" },
+      say("42"),
+    ];
+    const ada = agent([
+      [
+        [{ type: "tool", id: "ask", tool: "message_bot", input: { bot: "Bo", message: BRIEF } }],
+        [say("Thanks.")],
+      ],
+      [
+        [
+          {
+            type: "tool",
+            id: "wait",
+            tool: "message_bot",
+            input: { bot: "Bo", message: BRIEF, wait: true },
+            tell: true,
+          },
+        ],
+      ],
+    ]);
+    const bo = agent([[worked], [worked]]);
+    const e = await engine(ada.adapter, bo.adapter);
+    const back = await e.task(e.adaId);
+    await command(e.peer, "message.send", { taskId: back, text: "Ask Bo." });
+    const after = await e.settled(back, 2);
+    const reply = (after.messages as Frame[]).find((message) => message.fromBot === e.boId);
+    expect(reply?.text).toBe("42");
+    expect(handedIn(ada.prompts[1])).not.toContain("list first");
+
+    const waited = await e.task(e.adaId);
+    await command(e.peer, "message.send", { taskId: waited, text: "Ask Bo and wait." });
+    const told = await e.settled(waited, 1);
+    const said = (told.messages as Frame[]).filter((message) => message.role === "bot");
+    expect(String(said.at(-1)?.text)).toContain("42");
+    expect(String(said.at(-1)?.text)).not.toContain("list first");
   });
 
   it("refuses the receiving bot the sender's task from any of its tasks", async () => {

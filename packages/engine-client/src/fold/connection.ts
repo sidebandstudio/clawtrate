@@ -104,6 +104,7 @@ export function welcomed(
     queueSends: frame.queueSends === true,
     handTo: operate && frame.handTo !== undefined,
     library: frame.library === true,
+    libraryOwn: frame.libraryOwn === true,
     canAnswer: operate,
     canApprove: operate,
     canManage: frame.scopes.includes("manage"),

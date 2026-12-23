@@ -23,6 +23,7 @@ import {
   type BotRuns,
   type ReferenceNow,
   type MemoryEntry,
+  type MemoryItems,
   type MemoryUnread,
   type MemoryFile,
   type TurnContext,
@@ -414,6 +415,18 @@ export const BOT_COMMANDS = {
       ...(taskId === undefined ? {} : { taskId }),
       ...(from === undefined ? {} : { from }),
     });
+  },
+  async listProfileItems(_command, { client }) {
+    return (await client.read("profile.memory", {})) as MemoryItems;
+  },
+  async changeProfileItem(command, { client }) {
+    heldTo(client, command.stamp);
+    const { id, text } = command;
+    await client.call("profile.memory.item", { id, text });
+  },
+  async addProfileItem(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.call("profile.memory.add", { text: command.text });
   },
   // What a person gave the bot (#3857): its `references/` files, and what it remembers or follows
   // from one.

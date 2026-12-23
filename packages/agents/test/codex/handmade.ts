@@ -412,6 +412,63 @@ function processEnded(): Entry[] {
   ];
 }
 
+/**
+ * A sentence said while a command runs, under the command's own id, and the same sentence again as
+ * the answer when the turn ends (#4745).
+ */
+function saidTwice(): Entry[] {
+  const { threadId, turnId } = ids(9);
+  const both = { threadId, turnId };
+  const words = "The tests pass.";
+  const said = (id: string, text: string, phase: "commentary" | "final_answer"): ThreadItem => ({
+    type: "agentMessage",
+    id,
+    text,
+    phase,
+    moderation: null,
+    memoryCitation: null,
+    delivery: null,
+    questions: null,
+  });
+  return [
+    ...opening(threadId),
+    ...startTurn(3, threadId, turnId, "Run the tests.", {
+      approvalPolicy: "never",
+      sandboxPolicy: FULL,
+    }),
+    note("item/started", {
+      item: commandItem("call-1", "npm test", null),
+      ...both,
+      startedAtMs: later(),
+    }),
+    note("item/started", { item: said("call-1", "", "commentary"), ...both, startedAtMs: later() }),
+    note("item/completed", {
+      item: said("call-1", words, "commentary"),
+      ...both,
+      completedAtMs: later(),
+    }),
+    note("item/completed", {
+      item: commandItem("call-1", "npm test", "12 passed\n"),
+      ...both,
+      completedAtMs: later(),
+    }),
+    note("item/started", {
+      item: said("msg-2", "", "final_answer"),
+      ...both,
+      startedAtMs: later(),
+    }),
+    note("item/agentMessage/delta", { ...both, itemId: "msg-2", delta: "The tests " }),
+    note("item/agentMessage/delta", { ...both, itemId: "msg-2", delta: "pass." }),
+    note("item/completed", {
+      item: said("msg-2", words, "final_answer"),
+      ...both,
+      completedAtMs: later(),
+    }),
+    note("turn/completed", { threadId, turn: turn(turnId, "completed") }),
+    exit("success"),
+  ];
+}
+
 /** A late frame of a finished turn arrives after the next turn was asked for, before its answer. */
 function lateItem(): Entry[] {
   const { threadId, turnId } = ids(4);
@@ -627,6 +684,11 @@ export const HAND_MADE: Record<
   secrets_in_output: {
     description: "Secrets in a command's output and in streamed text split across two pieces.",
     entries: secretsInOutput,
+  },
+  said_twice: {
+    description:
+      "A sentence said while a command runs, under the command's id, and again as the answer.",
+    entries: saidTwice,
   },
   program_notices: {
     description:

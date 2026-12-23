@@ -8,7 +8,9 @@ import {
   type ClawtrateState,
   type OwnSkill,
   type SharedSkill,
+  type SkillFiles,
   type SkillLibrary,
+  type SkillPlace,
   type SkillStanding,
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
@@ -80,6 +82,8 @@ async function mount(
     says?: { versionId: string; text: string };
     /** Refuses the next read of a skill's text. */
     unread?: { next: boolean };
+    /** What a skill's files are, for What's different. */
+    files?: (of: SkillPlace) => SkillFiles | Promise<SkillFiles>;
   } = {},
 ) {
   const says = options.says ?? { versionId: "v-1", text: "How." };
@@ -118,6 +122,10 @@ async function mount(
         }
         return { ...says, hash: says.versionId, description: "What for." };
       }
+      if (command.type === "readSkillFiles") {
+        if (!options.files) throw new Error("Can't read its files.");
+        return options.files(command.of);
+      }
       sent.push(command);
       return options.answer?.(command, library);
     },
@@ -127,7 +135,7 @@ async function mount(
       ...{ bots: state.bots, toNav: null, shown: true, announce: (text) => said.push(text) },
       onClose: () => (closed += 1),
     });
-    return createElement("main", null, view.title, view.back, view.body) as ReactNode;
+    return createElement("main", null, view.title, view.back, view.body, view.foot) as ReactNode;
   }
   let tree!: ReturnType<typeof create>;
   const settle = async (work: () => void) =>
@@ -163,7 +171,8 @@ async function mount(
     row: (id: string) => {
       const { name } = state.bots.find((each) => each.id === id)!;
       const rows = all((node) => /(^| )sp-row( |$)/.test(String(node.props.className)));
-      return text(rows.find((row) => text(row).startsWith(name))!);
+      const its = rows.map(text).filter((row) => row.startsWith(name));
+      return its.find((row) => row !== `${W.changedItself(name)}${W.see}`)!;
     },
     toggle: (id: string) =>
       settle(() =>
@@ -707,5 +716,266 @@ describe("Settings › Skills", () => {
     ]);
     expect(page.said).toEqual([W.added("moon")]);
     expect(page.shown()).not.toContain(W.onBots);
+  });
+
+  /** An engine where a bot's own skill can give way. */
+  const giving = stateOf(BOTS, { libraryOwn: true });
+  const filesOf = (text: string, hash: string): SkillFiles => ({
+    ...{ hash, files: [] },
+    main: { description: "What for.", text, rest: "", head: "", executable: false },
+  });
+  /** Otto keeps a tide of its own until a switch or a share says it gives way; Undo brings it back. */
+  const clashing = () => {
+    let before: SkillLibrary | undefined;
+    return (command: BridgeCommand, library: SkillLibrary) => {
+      if (command.type === "undoSharedSkill") return void Object.assign(library, before);
+      if (command.type !== "switchSharedSkill" && command.type !== "shareSkill") return undefined;
+      if (!command.archiveOwn)
+        throw Object.assign(new Error("Otto has its own."), { kind: "own-skill" });
+      before = structuredClone(library);
+      library.shared = [
+        shared("tide", stands("wren"), stands("otto", { current: false, changed: false })),
+      ];
+      library.own = [];
+      return { skillId: "s-tide", versionId: "v-tide" };
+    };
+  };
+
+  it("#4321: a bot with its own skill of the name is asked about: Keep sends nothing more, Use the shared one says its own gives way, with Undo", async () => {
+    const page = await mount(
+      { shared: [shared("tide", stands("wren"))], own: [own("otto", "tide")] },
+      { state: giving, answer: clashing() },
+    );
+    await page.open("shared:s-tide");
+    await page.toggle("otto");
+    expect(page.shown()).toContain(W.which("tide", "Otto"));
+    expect(page.shown()).not.toContain("Otto has its own.Open");
+    await page.press(W.keep("Otto"));
+    expect(page.shown()).not.toContain(W.which("tide", "Otto"));
+    expect(page.said).toEqual([W.kept("Otto", "tide")]);
+    expect(page.sent).toHaveLength(1);
+
+    await page.toggle("otto");
+    await page.press(W.takeOf(W.theShared));
+    expect(page.sent.at(-1)).toMatchObject({
+      ...{ type: "switchSharedSkill", skillId: "s-tide", botId: "otto", on: true },
+      archiveOwn: true,
+    });
+    expect(page.shown()).toContain(W.uses("Otto", W.theShared));
+    expect(page.shown()).not.toContain(W.which("tide", "Otto"));
+    expect(page.switched("otto")).toEqual([true, false]);
+    await page.press(W.undo);
+    expect(page.sent.at(-1)).toMatchObject({ type: "undoSharedSkill", what: { botId: "otto" } });
+    expect(page.switched("otto")).toEqual([false, false]);
+    expect(page.row("otto")).toContain(W.hasOwn("tide"));
+  });
+
+  it("#4321: a refused answer to that question is said inside it, and it stays open", async () => {
+    let refusal = Object.assign(new Error("Otto has its own."), { kind: "own-skill" });
+    const page = await mount(
+      { shared: [shared("tide", stands("wren"))], own: [own("otto", "tide")] },
+      { state: giving, answer: () => Promise.reject(refusal) },
+    );
+    await page.open("shared:s-tide");
+    await page.toggle("otto");
+    refusal = Object.assign(new Error("Otto is gone."), { kind: "" });
+    await page.press(W.takeOf(W.theShared));
+    const [dialog] = page.all((node) => node.props["data-testid"] === "skill-ask");
+    expect(page.text(dialog!)).toContain("Otto is gone.");
+  });
+
+  it("#4321: one bot's own used in place of another's shares it, and Undo gives each its own again", async () => {
+    const library: SkillLibrary = { shared: [], own: [own("wren", "tide"), own("otto", "tide")] };
+    const page = await mount(library, { state: giving, answer: clashing() });
+    await page.open("own:wren:tide");
+    await page.toggle("otto");
+    expect(page.shown()).toContain(W.whichText("Otto", "Wren's"));
+    await page.press(W.takeOf("Wren's"));
+    expect(page.sent.at(-1)).toMatchObject({
+      ...{ type: "shareSkill", name: "tide", from: { botId: "wren" }, botIds: ["otto"] },
+      archiveOwn: true,
+    });
+    expect(page.switched("wren")).toEqual([true, false]);
+    expect(page.shown()).toContain(W.uses("Otto", "Wren's"));
+    // Undo is there only while the skill is as it was shared.
+    library.shared[0]!.versionId = "v-later";
+    await page.focus();
+    expect(page.shown()).toContain(W.uses("Otto", "Wren's"));
+    expect(page.all((node) => node.props.children === W.undo)).toEqual([]);
+    library.shared[0]!.versionId = "v-tide";
+    await page.focus();
+    await page.press(W.undo);
+    expect(page.sent.at(-1)).toMatchObject({ type: "undoSharedSkill", what: "share" });
+    expect(page.row("wren")).toBe(`Wren${W.itsOwn}`);
+  });
+
+  it("#4321: What's different shows a bot's own beside the skill, and its answer leaves it for the skill's page", async () => {
+    const page = await mount(
+      { shared: [shared("tide", stands("wren"))], own: [own("otto", "tide")] },
+      {
+        state: giving,
+        answer: clashing(),
+        files: (of) => ("name" in of ? filesOf("Ask when.", "b") : filesOf("Ask where.", "a")),
+      },
+    );
+    await page.open("shared:s-tide");
+    await page.toggle("otto");
+    await page.press(W.see);
+    expect(page.shown()).toContain(W.different);
+    expect(page.shown()).toContain("The shared one: Ask where.");
+    expect(page.shown()).toContain("Otto's own: Ask when.");
+    await page.press("Back to tide");
+    expect(page.shown()).toContain(W.onBots);
+    await page.toggle("otto");
+    await page.press(W.see);
+    await page.press(W.takeOf(W.theShared));
+    expect(page.sent.at(-1)).toMatchObject({ botId: "otto", on: true, archiveOwn: true });
+    expect(page.shown()).toContain(W.onBots);
+    expect(page.shown()).toContain(W.uses("Otto", W.theShared));
+  });
+
+  /** The skill is at another version once a bot's change is used for every bot. */
+  const takes = (command: BridgeCommand, { shared: [skill] }: SkillLibrary) => {
+    if (command.type !== "shareBotsChange") return undefined;
+    skill!.versionId = "v-new";
+    return { versionId: "v-new" };
+  };
+
+  it("#4321: what a bot changed for itself is followed again or used for every bot as it was read, each with Undo", async () => {
+    const copy = filesOf("Ask when.", "b".repeat(64));
+    const page = await mount(
+      { shared: [shared("tide", stands("wren", { changed: true }), stands("otto"))], own: [] },
+      {
+        state: giving,
+        files: (of) => ("botId" in of ? copy : filesOf("Ask where.", "a")),
+        answer: takes,
+      },
+    );
+    await page.open("shared:s-tide");
+    const see = `${W.see}: Wren`;
+    await page.press(see);
+    expect(page.shown()).toContain(W.everyFoot("Otto", 1, "Wren", false));
+    await page.press(W.useEvery);
+    expect(page.sent.at(-1)).toMatchObject({
+      ...{ type: "shareBotsChange", skillId: "s-tide", versionId: "v-tide", botId: "wren" },
+      hash: copy.hash,
+    });
+    expect(page.shown()).toContain(W.usesNow("Otto", 1, "Wren"));
+    await page.press(W.undo);
+    expect(page.sent.at(-1)).toMatchObject({ what: { versionId: "v-new" } });
+
+    await page.press(see);
+    await page.press(W.takeOf(W.theShared));
+    expect(page.sent.at(-1)).toMatchObject({
+      ...{ type: "switchSharedSkill", botId: "wren", on: true, archiveOwn: true },
+    });
+    expect(page.shown()).toContain(W.followsAgain("Wren"));
+    await page.press(W.undo);
+    expect(page.sent.at(-1)).toMatchObject({ what: { botId: "wren" } });
+  });
+
+  it("#4321: Undo of a bot's change goes away once the skill changed since, and of any switch once that bot is deleted", async () => {
+    const copy = filesOf("Ask when.", "b".repeat(64));
+    const library = {
+      ...{ shared: [shared("tide", stands("wren", { changed: true }), stands("otto"))], own: [] },
+    };
+    const page = await mount(library, {
+      ...{ state: giving, answer: takes },
+      files: (of) => ("botId" in of ? copy : filesOf("Ask where.", "a")),
+    });
+    const undos = () => page.all((node) => node.props.children === W.undo).length;
+    await page.open("shared:s-tide");
+    await page.press(`${W.see}: Wren`);
+    await page.press(W.useEvery);
+    expect(undos()).toBe(1);
+    // Edited on another device.
+    library.shared[0]!.versionId = "v-later";
+    await page.focus();
+    expect(page.shown()).toContain(W.usesNow("Otto", 1, "Wren"));
+    expect(undos()).toBe(0);
+
+    await page.press(`${W.see}: Wren`);
+    await page.press(W.takeOf(W.theShared));
+    expect(undos()).toBe(1);
+    await page.become({ ...giving, bots: BOTS.filter(({ id }) => id !== "wren") });
+    expect(page.shown()).toContain(W.followsAgain("Wren"));
+    expect(undos()).toBe(0);
+  });
+
+  it("#4321: nothing can be taken while a skill that changed is compared anew; keeping its own can", async () => {
+    const library = { shared: [shared("tide", stands("wren"))], own: [own("otto", "tide")] };
+    let answer: (() => void) | undefined;
+    let held = false;
+    const page = await mount(library, {
+      ...{ state: giving, answer: clashing() },
+      files: (of) => {
+        const files = filesOf("name" in of ? "Ask when." : "Ask where.", "a");
+        if (!held) return files;
+        return new Promise((done) => {
+          const before = answer;
+          answer = () => (before?.(), done(files));
+        });
+      },
+    });
+    const isOff = (name: string) => page.button(name).props["aria-disabled"] === true;
+    await page.open("shared:s-tide");
+    await page.toggle("otto");
+    await page.press(W.see);
+    const take = W.takeOf(W.theShared);
+    expect(isOff(take)).toBe(false);
+    expect(page.shown()).not.toContain(W.comparing);
+    held = true;
+    library.shared[0]!.versionId = "v-later";
+    await page.focus();
+    expect(page.shown()).toContain(W.comparing);
+    expect([isOff(take), isOff(W.keep("Otto"))]).toEqual([true, false]);
+    const sent = page.sent.length;
+    await page.press(take);
+    expect(page.sent).toHaveLength(sent);
+    await page.settle(() => answer!());
+    expect(page.shown()).not.toContain(W.comparing);
+    await page.press(take);
+    expect(page.sent.at(-1)).toMatchObject({ type: "switchSharedSkill", archiveOwn: true });
+  });
+
+  it("#4321: a change that couldn't be used says why beside it; one that can't be read says so, with Try again", async () => {
+    let readable = false;
+    const page = await mount(
+      { shared: [shared("tide", stands("wren", { changed: true }))], own: [] },
+      {
+        state: giving,
+        files: () => {
+          if (!readable) throw new Error("Can't read its files.");
+          return filesOf("Ask.", "a".repeat(64));
+        },
+        answer: () => Promise.reject(new Error("It changed again.")),
+      },
+    );
+    await page.open("shared:s-tide");
+    await page.press(`${W.see}: Wren`);
+    expect(page.shown()).toContain("Can't read its files.");
+    readable = true;
+    await page.press(W.again);
+    expect(page.shown()).toContain(W.nothing);
+    expect(page.shown()).toContain(W.noOther);
+    await page.press(W.useEvery);
+    expect(page.shown()).toContain(W.different);
+    const foot = page.all((node) => node.props["data-testid"] === "skill-diff-foot")[0]!;
+    expect(page.text(foot)).toContain("It changed again.");
+  });
+
+  it("#4321: a device that only reads sees what's different and nothing to press; an engine from before offers none of it", async () => {
+    const library = { shared: [shared("tide", stands("wren", { changed: true }))], own: [] };
+    const reading = await mount(library, {
+      state: stateOf(BOTS, { libraryOwn: true, canManage: false }),
+      files: () => filesOf("Ask.", "a"),
+    });
+    await reading.open("shared:s-tide");
+    await reading.press(`${W.see}: Wren`);
+    expect(reading.shown()).toContain(W.different);
+    expect(reading.shown()).not.toContain(W.useEvery);
+    const before = await mount(library);
+    await before.open("shared:s-tide");
+    expect(before.shown()).not.toContain(W.see);
   });
 });

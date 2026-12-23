@@ -38,7 +38,7 @@ function whoSends(from: string, machine: string, { you, canAnswer }: Whose): str
   if (you === undefined || who?.you)
     return `Only Clawtrate on ${machine}, where ${from} was connected, can send this email.`;
   if (who !== undefined) return `Only ${who.name ?? "the owner"} can send this email.`;
-  return `Only the person who connected ${from} can send this email. If that's you, use Clawtrate on ${machine}.`;
+  return `Only the person who connected ${from} can send this email. If that's you, use Clawtrate on ${machine}, or mark this device as yours there.`;
 }
 
 /**

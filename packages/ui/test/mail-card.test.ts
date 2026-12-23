@@ -123,7 +123,7 @@ it.each([
     "the device is nobody's",
     { you: { answer: false, decline: true } },
     ["Don’t send"],
-    "Only the person who connected desk@example.com can send this email. If that's you, use Clawtrate on Studio.",
+    "Only the person who connected desk@example.com can send this email. If that's you, use Clawtrate on Studio, or mark this device as yours there.",
   ],
   [
     "it is someone else's",

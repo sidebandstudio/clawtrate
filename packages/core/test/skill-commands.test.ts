@@ -11,6 +11,11 @@ const share = {
   botIds: ["otto"],
   stamp,
 };
+/** What a bot changed for itself, made the shared one. */
+const change = {
+  type: "shareBotsChange",
+  ...{ skillId: "s-1", versionId: "v-1", botId: "otto", hash: "a".repeat(64) },
+};
 
 describe("Settings › Skills' commands", () => {
   it("#4321: each command passes as it was sent, and nothing else in it does", () => {
@@ -22,6 +27,22 @@ describe("Settings › Skills' commands", () => {
       { ...share, from: text, botIds: [] },
       { type: "saveSharedSkill", skillId: "s-1", versionId: "v-1", ...text, stamp },
       { type: "switchSharedSkill", skillId: "s-1", botId: "otto", on: false, stamp },
+      { ...share, archiveOwn: true },
+      {
+        type: "switchSharedSkill",
+        skillId: "s-1",
+        botId: "otto",
+        on: true,
+        archiveOwn: true,
+        stamp,
+      },
+      { type: "readSkillFiles", of: { skillId: "s-1", versionId: "v-1" } },
+      { type: "readSkillFiles", of: { skillId: "s-1", botId: "otto" } },
+      { type: "readSkillFiles", of: { botId: "otto", name: "tide" } },
+      { ...change, stamp },
+      { type: "undoSharedSkill", skillId: "s-1", what: { botId: "otto" }, stamp },
+      { type: "undoSharedSkill", skillId: "s-1", what: { versionId: "v-2" }, stamp },
+      { type: "undoSharedSkill", skillId: "s-1", what: "share", stamp },
     ])
       expect(parseBridgeCommand({ ...command, more: 1 })).toEqual(command);
   });
@@ -34,6 +55,12 @@ describe("Settings › Skills' commands", () => {
       { ...share, from: { description: "Two\nlines", text: "" } },
       { type: "switchSharedSkill", skillId: "s-1", botId: "otto", on: "yes", stamp },
       { type: "saveSharedSkill", skillId: "s-1", description: "", text: "", stamp },
+      { ...share, archiveOwn: false },
+      { type: "readSkillFiles", of: { botId: "otto", name: "../tide" } },
+      { type: "readSkillFiles", of: { skillId: "s-1" } },
+      { ...change, hash: "short", stamp },
+      { ...change },
+      { type: "undoSharedSkill", skillId: "s-1", what: "everything", stamp },
     ])
       expect(() => parseBridgeCommand(command), JSON.stringify(command).slice(0, 80)).toThrow();
   });
