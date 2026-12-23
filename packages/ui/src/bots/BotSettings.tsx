@@ -5,6 +5,7 @@
 
 import {
   accountWord,
+  EFFORT_CHANGED_ELSEWHERE,
   listedBots,
   type AccountsState,
   type Bot,
@@ -40,6 +41,7 @@ import { NameChanges } from "./NameLine.tsx";
 import { JobRow } from "./JobRow.tsx";
 import { useHasUnsaved } from "./Instructions.tsx";
 import { InstructionsTab } from "../work/InstructionsTab.tsx";
+import { forgetSkillEdit } from "./page-drafts.ts";
 import { AddSkillPage, SkillPage, SkillsSection, type RemovedSkill } from "./BotSkills.tsx";
 import { KnowledgePage } from "./BotKnowledge.tsx";
 import { KNOWLEDGE } from "./knowledge-words.ts";
@@ -147,6 +149,15 @@ export function BotSettings({
   // The skill its page shows, and the one Remove archived last, which Undo puts back.
   const [skill, setSkill] = useState<string | null>(null);
   const [removedSkill, setRemovedSkill] = useState<RemovedSkill | null>(null);
+  // The change typed over it goes once Undo is over: another was removed, or this page closed.
+  const undoneSkill = useRef<RemovedSkill | null>(null);
+  useEffect(() => {
+    if (removedSkill === null) return;
+    const { on, botId, name } = removedSkill;
+    return () => {
+      if (undoneSkill.current !== removedSkill) forgetSkillEdit(on, botId, name);
+    };
+  }, [removedSkill]);
   // The page's clock: an account's state ages while the page stays open, and with every change of
   // the connection.
   const [now, setNow] = useState(() => Date.now());
@@ -623,6 +634,7 @@ export function BotSettings({
         go("skill");
       }}
       onAdd={() => go("skill-add", null)}
+      onUndo={() => (undoneSkill.current = removedSkill)}
       onUndone={() => setRemovedSkill(null)}
       announce={announce}
     />
@@ -765,12 +777,15 @@ export function BotSettings({
           botId: bot.id,
           ...drawn,
           effort: nextEffort,
+          shownEffort: binding.effort,
           stamp: await screenStamp(bridge, shownOn),
         });
         announce(EFFORT_SAVED);
       } catch (failure) {
+        const said = failure instanceof Error ? failure.message : String(failure);
+        // Electron puts its own words before the host's: only the sentence is said.
         setError(
-          `Couldn't save the effort: ${failure instanceof Error ? failure.message : String(failure)}`,
+          `Couldn't save the effort: ${said.endsWith(EFFORT_CHANGED_ELSEWHERE) ? EFFORT_CHANGED_ELSEWHERE : said}`,
         );
       }
     };

@@ -126,7 +126,9 @@ import type { UsageReading } from "./usage.ts";
 import { chatNoteText, taskHistory } from "./chat-note.ts";
 import { briefHandoff, lateRepliesHandoff } from "./handoff.ts";
 import { TaskAnswer } from "./task-result.ts";
+import type { ChatReadOf } from "@clawtrate/core/chat-service";
 import type { LimitedInput, LimitedTurn } from "../chat/limited.ts";
+import { withoutAsks } from "../chat/reading.ts";
 import { CANT_WORK, WORK_OFF } from "../chat/work.ts";
 import type { Live } from "./live.ts";
 import {
@@ -389,9 +391,13 @@ export interface TurnRunnerOptions {
    * pictures (`chat/limited.ts`). Without it such a turn fails.
    */
   onlyAnswers?(turn: LimitedTurn): LimitedInput;
-  /** Looks at a bot's own files as a turn begins, and keeps what the turn changed as it ends. */
+  /**
+   * Looks at a bot's own files as a turn begins, and keeps what the turn changed as it ends.
+   * `outside`, before it begins, keeps what changed while no turn ran, and hands on what it saw.
+   */
   changes?: {
-    look(botId: string, turnId: string): ReturnType<typeof lookAt>;
+    outside(botId: string): ReturnType<typeof lookAt>;
+    look(botId: string, turnId: string, seen: ReturnType<typeof lookAt>): ReturnType<typeof lookAt>;
     keep(before: ReturnType<typeof lookAt>, turnId: string, beside: string[]): void;
   };
   /** Runs a turn on the machine it was sent for. Without it such a turn fails. */
@@ -849,6 +855,8 @@ interface Begun {
   readonly briefIds: RunIds;
   /** For a turn that only answers: the text files on its message, which go with it as text. */
   readonly attached: LimitedInput["attached"];
+  /** For one of a message from a Slack channel: what it goes on with once its bot asks for it. */
+  readonly more?: LimitedInput["more"];
 }
 
 /** A turn its handler is running. */
@@ -882,8 +890,12 @@ interface Running {
    * session's conversation held anything yet, and whether it runs a command.
    */
   before?: { ran: number; held: boolean; command: boolean };
-  /** The session whose conversation was too long, to be closed before the turn goes on. */
+  /** The session it left, to be closed before the turn goes on in another. */
   left?: Held | undefined;
+  /** Whether its session may ask for more by its whole answer (`LimitedInput.more`). */
+  more?: boolean;
+  /** In a turn that only answers: what its bot asked to be given, and whether it said more. */
+  asks?: { of?: ChatReadOf | undefined; said?: true };
   /** The agent's requests it is waiting on, each with the work item it names. */
   readonly asking: Map<string, AskedCall>;
   /** The agent's work items under way, each with the one it was made in (`WorkItemEvent.within`). */
@@ -1471,6 +1483,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (event === undefined) return false;
     turn.generation = Number(event.payload.generation);
     turn.prefix = `${turn.id}~${turn.generation}`;
+    delete turn.asks;
+    leaves(turn, held);
+    return true;
+  };
+
+  /** The turn goes on in another session than `held` (`give`). */
+  const leaves = (turn: Running, held: Held): void => {
     turn.left = held;
     dropUnwritten(turn);
     turn.answer.heard();
@@ -1484,7 +1503,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     Object.assign(turn, newMarks());
     markStarted();
     markEnded();
-    return true;
   };
 
   /**
@@ -1777,6 +1795,19 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (held === undefined) return;
     awaitStop(turn);
     void held.session.interruptTurn().catch(() => unconfirmed(turn, held));
+  };
+
+  /**
+   * The words of a session that only answers, without the line it asks for more with, which nobody
+   * is ever shown; undefined when nothing is left.
+   */
+  const answered = (turn: Running, event: MessageEvent): MessageEvent | undefined => {
+    const { asks, text } = withoutAsks(event.text, event.streaming);
+    turn.asks ??= {};
+    turn.asks.of ??= asks;
+    if (text.trim() !== "") turn.asks.said = true;
+    else if (asks !== undefined || event.streaming) return undefined;
+    return { ...event, text };
   };
 
   const onMessage = (turn: Running, event: MessageEvent): void => {
@@ -2082,7 +2113,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // Kept as the turn ends, in that commit, whatever ends it.
     if (event.type === "usage") {
       const { type: _type, turnId: _turnId, ...said } = event;
-      turn.usage.set(held.sessionId, { ...said, conversation: held.sessionId });
+      // Each session that only answers is one of its own, whose conversation the record has no id of.
+      turn.usage.set(held.ownFolder ?? held.sessionId, { ...said, conversation: held.sessionId });
       return;
     }
     if (
@@ -2109,11 +2141,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         // A stop sent before the agent had the turn is given once it has it.
         if (turn.stopRequested) interrupt(turn);
         return;
-      case "message":
+      case "message": {
         markAnswered(turn);
         turn.stirred = true;
         noteWait(turn);
-        return onMessage(turn, event);
+        if (held.ownFolder === undefined) return onMessage(turn, event);
+        const words = answered(turn, event);
+        return words && onMessage(turn, words);
+      }
       case "work_item": {
         markAnswered(turn);
         const { id: itemId, kind, status } = event;
@@ -2138,7 +2173,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         });
         const files = kind === "file_change";
         const title = files ? fileChangeTitle(changes ?? []) : event.title;
-        const detail = files ? withoutPaths(held, event.changes ?? [], event.detail) : event.detail;
+        const said = files ? withoutPaths(held, event.changes ?? [], event.detail) : event.detail;
+        const detail =
+          held.ownFolder === undefined || typeof said !== "string"
+            ? said
+            : withoutAsks(said, status === "running").text;
         const changed =
           changes === undefined
             ? {}
@@ -2227,6 +2266,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ...(event.textCut === true ? { textCut: true } : {}),
           ...(event.ownerOnly === true ? { ownerOnly: true } : {}),
           ...(event.ruleAsked === true ? { ruleAsked: true } : {}),
+          ...(event.secret === true ? { secret: true } : {}),
           ...(event.unanswered === true ? { unanswered: true } : {}),
         });
         return;
@@ -2234,6 +2274,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       case "turn_ended":
         if (event.outcome === "failed" && isTooLong(event.failure)) {
           return tooLong(turn, held, event.failure);
+        }
+        // All it said was the line that asks for more: once, the turn goes on with that.
+        if (event.outcome === "finished" && turn.more && turn.asks?.of && !turn.asks.said) {
+          return turn.stopRequested ? finish(turn, "stopped") : leaves(turn, held);
         }
         return finish(
           turn,
@@ -2682,6 +2726,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return finish(turn, "failed", { kind: "other", rulesNotHeld: true }, line);
     }
     let inText: LimitedInput["attached"];
+    let more: LimitedInput["more"];
     if (work !== undefined) {
       if (record.view((state) => state.workOf(message.id))?.holds !== true)
         return finish(turn, "failed", { kind: "other" }, WORK_OFF);
@@ -2696,14 +2741,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (adapter.capabilities().answersOnly !== true || options.onlyAnswers === undefined) {
         return finish(turn, "failed", { kind: "other" }, CANT_ONLY_ANSWER);
       }
-      const { attached, instructions } = options.onlyAnswers({
+      const limited = options.onlyAnswers({
         id: turn.id,
         botId: task.botId,
         taskId: task.id,
         timeZone,
         now: clock.now(),
       });
-      inText = attached;
+      const { instructions } = limited;
+      inText = limited.attached;
+      more = limited.more;
       const { permissions: _permissions, parts: _parts, rules: _rules, ...setup } = bot;
       bot = { ...setup, instructions, onlyAnswers: turn.id };
     }
@@ -2741,6 +2788,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // What a restart's attempt resumes on, as the record has it now: held to it again before its
     // input goes, whatever changed while its session opened.
     const resumedOn = record.view((state) => settingsOf(state, task.id, task.botId));
+    const looked = onlyAnswers ? undefined : changes?.outside(task.botId);
     const begun = resuming
       ? mustCommit(turn.taskId, `${turn.prefix}:${++turn.count}`, "turn.resume", on)
       : mustCommit(turn.taskId, `${turn.prefix}:${++turn.count}`, "turn.begin", {
@@ -2784,7 +2832,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const seen = onlyAnswers ? undefined : readSkills(task.botId);
     if (seen !== undefined) turn.skillsBefore = { botId: task.botId, skills: seen };
     // One that only answers has nothing to write to the bot's files with.
-    turn.filesBefore = onlyAnswers ? undefined : changes?.look(task.botId, turn.id);
+    turn.filesBefore = onlyAnswers
+      ? undefined
+      : changes?.look(task.botId, turn.id, placing ? undefined : looked);
     for (const other of turn.filesBefore === undefined ? [] : active.values()) {
       if (other === turn || other.filesBefore?.botId !== task.botId) continue;
       other.beside.add(turn.id);
@@ -2802,16 +2852,34 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       resumedOn,
       briefIds,
       attached: inText,
+      ...(more && { more }),
     });
   };
 
   /** Opens the begun turn's session, gives it its input, and waits until the turn ends. */
-  const give = async (turn: Running, begun: Begun): Promise<void> => {
-    const { task, messages, message, bot, adapter, choice, machine, resuming, resumedOn } = begun;
+  const give = async (turn: Running, first: Begun): Promise<void> => {
+    let begun = first;
+    const { task, messages, message, adapter, choice, machine, resuming, resumedOn } = begun;
     const { briefIds } = begun;
+    let { bot } = begun;
     const asks = briefIds.asksChanges === true;
     const { whenEnded } = turn;
     try {
+      const wanted = turn.asks?.of;
+      if (begun.more !== undefined && wanted !== undefined) {
+        const { more, ...rest } = begun;
+        const { attached, instructions } = await more(wanted, turn.opening.signal);
+        if (turn.ended) return;
+        turn.opening.signal.throwIfAborted();
+        if (record.view((state) => state.turn(turn.id)?.stopRequested) === true)
+          return finish(turn, "stopped");
+        bot = { ...bot, instructions };
+        begun = { ...rest, bot, attached };
+        // It asks once: the line is still taken out of what it says from here on.
+        delete turn.asks;
+        turn.whole.clear();
+      }
+      turn.more = begun.more !== undefined;
       checkHome(turn, bot);
       const held = (turn.session = await sessionFor(
         task,

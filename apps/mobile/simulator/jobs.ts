@@ -22,6 +22,7 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: F-091 F-093 F-293 F-429 F-430 F-431:", // 15
     "on the engine: F-668:", // 13
     "on the engine: F-015 F-017 F-019:", // 5
+    "on the engine: #3222:", // 32
   ],
   [
     "on the engine: the bot profile:", // 36
@@ -45,6 +46,7 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: F-665:", // 13
     "on the engine: F-557:", // 12
     "on the engine: F-618:", // 3
+    "#3824: on the engine:", // 34
   ],
   [
     "on the engine: F-003 F-009:", // 21, connecting, can't reach and Machines
@@ -135,18 +137,46 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: F-647:", // not timed
   ],
   [
-    "on the engine: F-252:", // 5
-    "on the engine: F-684:", // 12
+    "on the engine: F-252:", // 3
+    "on the engine: F-684:", // 14
     "on the engine: F-685:", // 13
-    "on the engine: F-791:", // not timed
-    "on the engine: F-048 F-049 F-265:", // not timed
-    "on the engine: F-043: fast mode", // not timed
-    "on the engine: F-670 F-671:", // not timed
-    "on the engine: F-423 F-090 F-429:", // not timed
-    "on the engine: F-068 F-073 F-097 F-106:", // not timed
-    "on the engine: #3736:", // not timed
+    "on the engine: F-791:", // 3
+    "on the engine: F-048 F-049 F-265:", // 7
+    "on the engine: F-043: fast mode", // 6
+    "on the engine: F-423 F-090 F-429:", // 6
+    "on the engine: F-068 F-073 F-097 F-106:", // 9
+    "on the engine: #3736:", // 6
     "on the engine: #4531:", // not timed
-    "on the engine: #4647:", // not timed
+    "on the engine: #4647:", // 7
+  ],
+  [
+    "on the engine: memory on iPhone:", // 31
+    "#3742: on the engine:", // 12
+    "on the engine: F-670 F-671:", // 12
+    "on the engine: #3599:", // 10
+    "#1649: on the engine: on iPhone, a joined phone's", // 6
+    "on the engine: #3563:", // 5
+    "on the engine: #3705:", // 4
+    "#1649: on the engine: on iPhone, a failed run's", // 3
+    "#4632: on the engine:", // open on iPhone Duo: not timed
+  ],
+  [
+    "#3369: on the engine: Home", // 11
+    "#3369: on the engine: open Duo", // open on iPhone Duo: not timed
+    "on the engine: F-046:", // 10
+    "on the engine: issue 3216:", // 9
+    "on the engine: #3602:", // 7
+    "#3823: on the engine:", // 6
+    "#3550: on the engine:", // 5
+    "on the engine: #3227:", // 5
+    "#3748: on the engine:", // 4
+    "#3548: on the engine: a bot's rules:", // 4
+    "on the engine: #3224:", // 4
+    "on the engine: #4142:", // 4
+    "on the engine: learned skill row:", // 3
+    "on the engine: #4125:", // 3
+    "on the engine: #4277:", // 3
+    "#3548: on the engine: a blocked call:", // 3
     "on the engine: #1837:", // not timed
   ],
 ];

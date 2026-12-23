@@ -1089,6 +1089,19 @@ export function readBotSkill(root: string, id: string, name: string): string | u
 }
 
 /**
+ * Which skill of its name the bot's own skill at `file` (`ownSkillFiles`) is: when its folder was
+ * made, which a change of its text, its archive and Undo all leave as it was. Undefined where the
+ * disk doesn't say.
+ */
+export function skillMade(root: string, id: string, file: string): string | undefined {
+  return guard(label(id), () => {
+    const { folder } = openBot(root, id, "read");
+    const at = lstatSync(join(folder, ...file.split("/").slice(0, -1)), { bigint: true });
+    return at.birthtimeNs === 0n ? undefined : String(at.birthtimeNs);
+  });
+}
+
+/**
  * The bot's own files that are there, by name, with their sizes and hashes; a skill the agent wrote
  * in `.claude/skills/` or `.agents/skills/` among them.
  */

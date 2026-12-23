@@ -397,6 +397,8 @@ export const PROJECT: Record<string, Projector> = {
       ...answersOf(payload.answers),
       ...callOf(payload.call),
       ...handedToOf(payload.handedTo),
+      ...(payload.from != null && { from: payload.from as NonNullable<Message["from"]> }),
+      ...(payload.cantChange === true && { cantChange: true as const }),
     };
     const at =
       message.status === "steered" && message.turnId !== null
@@ -1064,6 +1066,7 @@ export const PROJECT: Record<string, Projector> = {
         ...(typeof payload.itemId === "string" ? { itemId: payload.itemId } : {}),
         ...(typeof payload.text === "string" ? { text: payload.text } : {}),
         ...(payload.textCut === true ? { textCut: true as const } : {}),
+        ...(payload.secret === true ? { secret: true as const } : {}),
         ...(payload.stopAsking === "asked" ? { stopAsking: "asked" as const } : {}),
         ...(payload.byOwner === true ? { byOwner: true as const } : {}),
         ...(payload.t3Code === "send" || payload.t3Code === "start"
@@ -1076,6 +1079,8 @@ export const PROJECT: Record<string, Projector> = {
         ...(Array.isArray(payload.canAnswer)
           ? { canAnswer: payload.canAnswer as PersonShown[] }
           : {}),
+        ...(payload.ownerOnly === true ? { ownerOnly: true as const } : {}),
+        ...(payload.ruleAsked === true ? { ruleAsked: true as const } : {}),
       };
       next = { ...record, requests: [...record.requests, request] };
     } else if (action?.mail !== undefined) {

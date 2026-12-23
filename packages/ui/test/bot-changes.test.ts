@@ -131,6 +131,20 @@ it("#3617: what changed during a run says who started the run, and never who cha
   );
 });
 
+it("#3617: what changed outside a bot's runs is said with nobody's name", () => {
+  const outside = (...changes: Line["changes"]) =>
+    words(changes, { people: [], unknown: true, outside: true });
+  expect(outside({ what: "instructions" })).toBe("Otto's instructions changed outside its runs.");
+  expect(outside({ what: "instructions" }, { what: "job" })).toBe(
+    "Otto's instructions and job changed outside its runs.",
+  );
+  expect(outside({ what: "allowed" })).toBe(
+    "What Otto may do without asking changed outside its runs.",
+  );
+  const change: BotChange = { what: "instructions", at: MONDAY, outside: true };
+  expect(changedByWords(change, NOW)).toBe("Changed outside its runs, Monday");
+});
+
 it("#3617: a bot's Settings say who last changed a thing, and who removed one", () => {
   const change = (rest: Partial<BotChange>): BotChange => ({ what: "skill", at: MONDAY, ...rest });
   expect(changedByWords(change({ by: { name: "Kit" } }), NOW)).toBe("Changed by Kit, Monday");

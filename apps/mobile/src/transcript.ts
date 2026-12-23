@@ -115,7 +115,14 @@ export type ChatRow =
       streaming?: true;
       cut?: "local" | "gateway";
     }
-  | { kind: "thought"; id: string; thought: Thought; revision: number }
+  | {
+      kind: "thought";
+      id: string;
+      thought: Thought;
+      revision: number;
+      /** The run its history item names, for a thought whose step the run hasn't matched. */
+      runId?: string;
+    }
   /** The files a bot handed over, under the message that carried them (F-115). */
   | { kind: "files"; id: string; files: readonly BotAttachment[] }
   | {
@@ -544,6 +551,7 @@ function rowsOf(
   run: Run | undefined,
   botName: string,
   botId: string,
+  machine: string | undefined,
 ): ChatRow[] {
   const rows: ChatRow[] = [];
   if (item.engineLine) {
@@ -561,7 +569,7 @@ function rowsOf(
       rows.push({ kind: "bot-line", id: item.id, line, maker: botName, makerId: botId });
       return rows;
     }
-    const words = shownEngineLine(line, botName);
+    const words = shownEngineLine(line, botName, machine);
     if (words) rows.push({ kind: "engine-line", id: item.id, ...words });
     return rows;
   }
@@ -617,6 +625,7 @@ function rowsOf(
         id: value.id,
         thought: value,
         revision: run?.reasoningRevision ?? 0,
+        ...(item.runId ? { runId: item.runId } : {}),
       });
   };
   for (const group of groupFeed(entriesOf(item, index, given, showThinking, run), ctx)) {
@@ -817,6 +826,7 @@ export function chatRows(
       transcript.workspaceRoot,
       botName,
       task.botId,
+      ends.on,
       ...steps,
     ];
     rows.push(
@@ -833,6 +843,7 @@ export function chatRows(
           thoughtRun,
           botName,
           task.botId,
+          ends.on,
         ),
       ),
     );

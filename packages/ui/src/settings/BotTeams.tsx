@@ -51,6 +51,7 @@ import { addLinkWords } from "../link-words.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
 import { CoveredBot } from "../settings-close.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
+import { holdWords } from "../unsent-here.ts";
 import homes from "../assets/team-homes.webp";
 import outreach from "../assets/team-outreach.webp";
 import release from "../assets/team-release.webp";
@@ -727,6 +728,18 @@ export function BotTeamSheet({
       ? changesOf(opened, team, bots)
       : [];
   const [busy, setBusy] = useState(false);
+  // What was typed on a step that isn't drawn now.
+  const was = [start?.name, start?.goal, start?.example].map((text) => text ?? "");
+  const typed =
+    [name, goal, example].some((text, at) => text !== was[at]) ||
+    Object.entries(roles).some(
+      ([botId, role]) =>
+        role !== (start?.members.find((member) => member.botId === botId)?.role ?? ""),
+    );
+  useEffect(() => {
+    holdWords("bot-team", typed);
+    return () => holdWords("bot-team", false);
+  }, [typed]);
   const gone = suggested?.gone ?? null;
   const sheet = useRef<HTMLFormElement>(null);
   // The step's first field takes the keyboard, once it is drawn. Back on Review team it is the

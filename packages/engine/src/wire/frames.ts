@@ -344,8 +344,18 @@ export interface ServiceLink extends Omit<ServiceLinkPlace, "placeId"> {
   use: "off" | "on" | "codex" | null;
   /** Its program is too old for `use`: it can't be turned on, and nothing works there, till updated. */
   needsUpdate?: true;
-  /** Whether the bot may read the channel: no engine offers it yet. */
-  read: null;
+  /**
+   * Whether the bot may read the last messages of its linked public Slack channel, or of the thread
+   * a message is in, when that needs them (`serviceLinks.read`). `asking`: Slack is open in the
+   * browser for its permission. Null in any other place, for a bot on another computer, and where
+   * the channel service can't.
+   */
+  read: "off" | "asking" | "on" | null;
+  /**
+   * Why turning it on last changed nothing. `other-account`: someone else's account at Slack was
+   * used. Only on this connection's person's own, until they turn it on or off again.
+   */
+  readEnded?: "expired" | "admin" | "refused" | "other-account";
   /**
    * Why it doesn't answer there. `moved`: its person linked the place from another engine.
    * `ended`: the service has it no more and said no reason. `cleanup`: unlinked here, and the
@@ -463,6 +473,8 @@ export interface ServiceWaiting {
    * them for a request there ends that. A new chat always does.
    */
   readFirst?: { accounts: string[]; canAllow?: true };
+  /** Its bot was given the last messages of the channel, or of the message's thread, to write it. */
+  read?: "channel" | "thread";
 }
 
 /** A brief's sections, in the order they are read. */
@@ -1038,7 +1050,8 @@ export interface ChangedPart {
  * The last change of a part of what a bot goes by, as `bot.changes` answers the owner, newest
  * first; empty to anyone else. Only changes made with a team are kept. `by` is absent when it isn't
  * known who made it. With `run` it was found as a run ended, and nobody is known to have made it:
- * `run.by` is who started that run, absent when it isn't known.
+ * `run.by` is who started that run, absent when it isn't known. With `outside` it was found to have
+ * changed while no run of the bot went, and nobody is known to have made it.
  */
 export interface BotChange extends ChangedPart {
   at: number;
@@ -1046,6 +1059,7 @@ export interface BotChange extends ChangedPart {
   removed?: true;
   by?: PersonShown;
   run?: { by?: PersonShown };
+  outside?: true;
 }
 
 /** What a `bot-changed` line says of some changes: whose, what, and when the first and last was. */
@@ -1165,9 +1179,10 @@ export type TaskLine =
    * `bot-changed`: what other people changed of what the bot goes by since the owner was last told,
    * said once, to the owner's devices alone. `runs` are those found in its files as runs ended, by
    * the `people` who started the runs, as who made them isn't known. With those alone, `people` and
-   * `changes` are empty, and `since` and `at` are theirs.
+   * `changes` are empty, and `since` and `at` are theirs. With `outside`, a line of its own, it all
+   * changed while no run of the bot went, and nobody is known to have made it.
    */
-  | ({ kind: "bot-changed"; botId: string; runs?: BotChangesSaid } & BotChangesSaid)
+  | ({ kind: "bot-changed"; botId: string; runs?: BotChangesSaid; outside?: true } & BotChangesSaid)
   /**
    * `run-stopped`: with a team, who stopped the turn `turnId`: the owner (`owner`), or the person
    * `name` was then. None is kept for a device nobody was given.
@@ -2079,6 +2094,11 @@ export interface AgentRequest {
   address?: string;
   /** It was asked because the bot asks about this tool before each use (`ShellBot.askFirst`). */
   ruleAsked?: true;
+  /**
+   * A question whose answer the agent's program says is a secret, such as a key: an app keeps what
+   * is typed for it nowhere. An older engine never says so, and an app from before it ignores it.
+   */
+  secret?: true;
   /** An approval nobody answered before its run ended, so what it asked for never ran. */
   unanswered?: true;
   /**
@@ -2359,6 +2379,8 @@ export const BOT_NAME_CHANGED = "That bot was renamed since its name was read.";
 export const SETTING_UNDO_UNFINISHED = "the change couldn't be saved. Try again.";
 /** Why `bot.update` with `labelWas` is refused: the label is no longer the one the field opened on. */
 export const BOT_LABEL_CHANGED = "That bot's label changed since it was read.";
+/** Why `bot.update` with `effortWas` is refused: the effort is no longer the one the menu showed. */
+export const BOT_EFFORT_CHANGED = "That bot's effort changed since it was read.";
 /** Why `computer.input` that would land in Clawtrate is refused. The device keeps control. */
 export const MAC_OWN_WINDOW = "Clawtrate can't be used through the screen. Use it on this device.";
 
@@ -3688,7 +3710,7 @@ export interface Shell {
   /** With a team, whose device this connection's is; none for nobody's. */
   you?: PersonShown;
   /** Tailscale on the engine's computer, as last looked at; absent from an engine that cannot look. */
-  tunnel?: ShellTunnel;
+  tunnel?: ShellTunnel | DeviceTunnel;
   /** The engine on the local network; absent from an engine that cannot listen there. */
   lan?: ShellLan;
   /**
@@ -3832,7 +3854,8 @@ export type TunnelReason =
  * dials (the name, with the port unless it is 443) and whether the engine added it (`ours`; one it
  * did not is removed only by hand). `command`: what a person runs by hand to add the entry, as text
  * to show. `leftover`: an entry the engine added for another of its ports, which it never removes,
- * with the command that removes it by hand.
+ * with the command that removes it by hand. Only to the owner, who alone may turn it on and off;
+ * a device gets `DeviceTunnel`.
  */
 export interface ShellTunnel {
   looking: boolean;
@@ -3844,6 +3867,17 @@ export interface ShellTunnel {
   ours?: boolean;
   command: string;
   leftover?: { httpsPort: number; command: string };
+}
+
+/**
+ * What a device is sent of Tailscale on the engine's computer: whether it is on and available.
+ * `reason` is one word for every reason, there only once a look found it not available: apps tell
+ * that by it from a look that failed or hasn't ended.
+ */
+export interface DeviceTunnel {
+  on: boolean;
+  available: boolean;
+  reason?: "unavailable";
 }
 
 export interface Sharing {
@@ -3926,8 +3960,10 @@ export interface BotPurged {
  * has the name, null for the computer's own, and its Undo the name that must still stand, `was`. An
  * add has the name the app's own list gave of a computer it finds, `found`, and where the person was
  * asked first, the `address` the app gave of it for the card. A removal has the `kind` of computer
- * it is, which says what a removal does. The app decides what it does, and answers with
- * `computers.answer`.
+ * it is, which says what a removal does. An app on another computer is sent `ask-add` or
+ * `ask-remove` with the name the bot gave, `found`, for a removal of a computer it listed also with
+ * its own id for it, `computer`, and `withdraw` with that request's own id once
+ * nobody waits for it. The app decides what it does, and answers with `computers.answer`.
  */
 export interface ComputersRequest {
   requestId: string;

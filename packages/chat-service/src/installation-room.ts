@@ -40,6 +40,8 @@ export interface Link {
   channelId?: string;
   /** Someone of another company was seen there: nothing said there is private any more. */
   outside?: boolean;
+  /** Its person lets the bot read this channel, and Slack was asked. A new link starts without. */
+  reads?: true;
   face: ChatFace;
   at: number;
 }
@@ -50,6 +52,8 @@ export interface Hold {
   until: number;
   /** Their own link that proved who they are, when they didn't sign in again. */
   through?: string;
+  /** It keeps the sign-in while Read channel is turned on, and chooses no place. */
+  reads?: true;
   /** Where the person first mentioned the app while linking. */
   shared?: { placeId: string; workspaceId: string; at: number };
 }
@@ -141,6 +145,13 @@ export abstract class InstallationRoom implements InstallationPort {
     return null;
   }
   async removed(_: number): Promise<void> {}
+  async readOn(..._: Parameters<InstallationPort["readOn"]>): Promise<string | false | null> {
+    return null;
+  }
+  async readOff(..._: Parameters<InstallationPort["readOff"]>): Promise<void> {}
+  async read(..._: Parameters<InstallationPort["read"]>): ReturnType<InstallationPort["read"]> {
+    return { messages: null, why: "off" };
+  }
 
   // --- Links ---------------------------------------------------------------------------------
 
@@ -164,10 +175,13 @@ export abstract class InstallationRoom implements InstallationPort {
     this.keepHold(request, { engineId, senderId, workspaceId, until, through: linkId });
     return true;
   }
-  /** In the place of an older one of theirs from the same engine, which was given up. */
+  /**
+   * In the place of an older one of theirs from the same engine, which was given up. One for Read
+   * channel takes the place of none: Slack may answer for it once they are linking something else.
+   */
   protected keepHold(request: string, hold: Hold): void {
     const { kept } = this.host;
-    for (const [name, { engineId, senderId }] of kept.list<Hold>("hold:"))
+    for (const [name, { engineId, senderId }] of hold.reads ? [] : kept.list<Hold>("hold:"))
       if (engineId === hold.engineId && senderId === hold.senderId) kept.delete(name);
     kept.put(`hold:${request}`, hold);
     this.plan(hold.until);
@@ -296,7 +310,7 @@ export abstract class InstallationRoom implements InstallationPort {
     const now = this.parts.now();
     const found = this.host.kept
       .list<Hold>("hold:")
-      .filter(([, one]) => one.senderId === senderId && one.until > now)
+      .filter(([, one]) => one.senderId === senderId && one.until > now && !one.reads)
       .toSorted(([, a], [, b]) => b.until - a.until)[0];
     return found && [found[0].slice("hold:".length), found[1]];
   }

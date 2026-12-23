@@ -12195,11 +12195,11 @@ describe("the iOS app", () => {
           most: 12 * sent.length,
           perFlow,
           shown,
+          // Own answer in parts too: folded, at the largest size, it takes more than half of what
+          // shows, and by where the drags leave it no one layout has it whole.
           done: (at) => {
-            const area = shown(at);
-            rows.add(at, area);
-            const own = at.get("question-own")?.[0];
-            return !!own && own.y1 >= area.top - 1 && own.y2 <= area.bottom + 1;
+            rows.add(at, shown(at));
+            return rows.ownAnswer;
           },
         });
         if (!end) throw new Error(`${name}: Own answer out of reach after ${rows.letters}`);
@@ -13021,6 +13021,11 @@ describe("the iOS app", () => {
       const other = await engineTask(url, credential, fennel!, "Is the shed locked?", "Shed check");
       const line = { id: "thought-line", text: "Thought.*" };
       const body = { id: "thought-text", text: lit(ENGINE_THOUGHT) };
+      // F-423: Raw is the reasoning step as the engine's record keeps it, its kind and title.
+      const raw = {
+        id: "action-raw-block-text",
+        text: lit(JSON.stringify({ kind: "thinking", title: "Thinking" }, null, 2)),
+      };
       const task = { id: `task-${key}` };
       launch({ fresh: true, engine: true });
       await steps("engine-thought-reply", [
@@ -13058,10 +13063,14 @@ describe("the iOS app", () => {
       await shoot("engine-thought-open");
       await picturedSteps("engine-thought-return", [
         tap({ id: "thought-raw-toggle" }),
-        ...scrollToChat({ id: "action-raw" }, "DOWN"),
+        ...scrollToChat(raw, "DOWN", TRANSCRIPT_SCROLL_MS),
         capture("engine-thought-raw"),
 
-        // Another task, then this one again: the thought is still open.
+        // Scrolled away and back, its Raw is still open.
+        scrollTo({ id: "transcript-start" }, "UP", TRANSCRIPT_SCROLL_MS),
+        ...scrollToChat(raw, "DOWN", TRANSCRIPT_SCROLL_MS),
+
+        // Another task, then this one again: the thought is still open, on Raw.
         navBack(),
         waitFor({ id: `bot-tasks-${fennel}` }, 20_000),
         tap({ id: `task-${other}` }),
@@ -13071,6 +13080,7 @@ describe("the iOS app", () => {
         waitFor(task),
         tap(task),
         ...scrollToChat(body, "UP", TRANSCRIPT_SCROLL_MS),
+        ...scrollToChat(raw, "DOWN", TRANSCRIPT_SCROLL_MS),
       ]);
     },
   );

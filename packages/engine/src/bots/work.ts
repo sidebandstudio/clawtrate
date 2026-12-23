@@ -46,6 +46,7 @@ import {
   listBots,
   moveBot,
   ownSkillFiles,
+  skillMade,
   ownSkills,
   purgeRemovedBot,
   readBot,
@@ -67,7 +68,7 @@ import {
 import { worksElsewhere } from "./bot.ts";
 import { asMessage, BotError, inTurns } from "./files.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
-import { keepChanges, lookAt } from "./changes.ts";
+import { keepChanges, lookOutside } from "./changes.ts";
 import { undoSetting, UndoUnfinished } from "./own-settings.ts";
 import { addSkill, removeSkill, restoreSkill } from "./skill-edits.ts";
 import { splitSkill } from "./skill-file.ts";
@@ -132,6 +133,7 @@ function report(
     const before = settingsBefore(effect.payload);
     const asked = {
       ...(work === "remove" && { removedBy: effect.payload.removedBy }),
+      ...(work === "purge" && { by: effect.payload.by }),
       ...(typeof requestId === "string" ? { requestId } : {}),
       // An undo's removal: its report marks the make's line undone.
       ...(typeof makeId === "string" ? { makeId } : {}),
@@ -871,7 +873,11 @@ export function botReaders(options: {
       const read = file === undefined ? undefined : readBotFile(botsRoot, botId, file);
       if (read?.hash == null) throw new BotError("invalid", AGENTS_OWN_SKILL);
       const description = splitSkill(read.text).description || (entry?.description ?? "");
-      return { name, description, text: read.text, hash: read.hash, file };
+      const made = skillMade(botsRoot, botId, file!);
+      return {
+        ...{ name, description, text: read.text, hash: read.hash, file },
+        ...(made !== undefined && { made }),
+      };
     }),
     // One folder of the bot's folder a level at a time, and a piece of a file in it.
     // One read of a folder at a time a connection: a second is refused while the first reads.
@@ -1249,7 +1255,7 @@ export function botCallers(options: {
       (payload: Payload, ...rest: [signal?: AbortSignal, caller?: Caller]) => {
         const { botId } = payload;
         const ready = typeof botId === "string" && isReady(record, botId);
-        const before = lookAt(record, botsRoot, ready ? botId : undefined);
+        const before = lookOutside(record, botsRoot, ready ? botId : undefined);
         const about = before && skillOf(kind, payload);
         const answered = (answer as (...given: unknown[]) => ReturnType<DirectRequest>)(
           payload,

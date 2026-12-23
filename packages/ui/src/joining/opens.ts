@@ -1,7 +1,6 @@
-// When the question about a device that waits opens by itself: for one request only, in the window
-// in use, and never over what the person is doing. Any other request is a row of "Needs you" alone.
-import type { Joining, JoinRequest } from "@clawtrate/core";
-
+// When the question about a device that waits, or about a change to the computers, opens by itself:
+// for one request only, in the window in use, and never over what the person is doing. Any other
+// request is a row of "Needs you" alone.
 /** After a no, a device that asks within this has a row only. */
 export const QUIET_AFTER_NO_MS = 10 * 60_000;
 /** Something typed within this counts as typing. */
@@ -22,11 +21,11 @@ export type Moment = {
  * taken note of, and the one whose question opens. Nothing is taken note of in a window that isn't
  * in use, or while this device can only say no: it is looked at again when that changes.
  */
-export function opensItself(
-  { letIn, requests }: Joining,
+export function opensItself<Request extends { id: string }>(
+  { letIn, requests }: { letIn: boolean; requests: readonly Request[] },
   seen: ReadonlySet<string>,
   { now, inUse, busy, noAt }: Moment,
-): { noted: JoinRequest[]; open: JoinRequest | null } {
+): { noted: Request[]; open: Request | null } {
   const fresh = requests.filter(({ id }) => !seen.has(id));
   if (!letIn || !inUse || fresh.length === 0) return { noted: [], open: null };
   const quiet = noAt !== null && now - noAt < QUIET_AFTER_NO_MS;

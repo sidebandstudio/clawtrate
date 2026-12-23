@@ -71,6 +71,8 @@ type RequestOf = Pick<
 type RequestNotice = RequestOf & Pick<HomeNotice, "card">;
 
 const REQUEST_ID = "clawtrate-request:";
+/** What the id of one about the app itself starts with in Notification Center (`showOwn`). */
+const OWN_ID = "clawtrate-own:";
 
 const partsOf = (notice: RequestOf) => [
   notice.homeId ?? "",
@@ -423,6 +425,8 @@ export function startNotifications(options: {
   // that many notices and that many handles, no more. On macOS only ones that count toward the
   // bound wait.
   const waiting: HomeNotice[] = [];
+  /** What takes each notification about the app itself away (`showOwn`), while it is up. */
+  const own = new Set<() => void>();
   let stopped = false;
   const platform = platformOf(options.platform);
   const windows = platform === "win32";
@@ -468,7 +472,7 @@ export function startNotifications(options: {
     }
     if (late.size > 0) options.setTimer(lookAgain, LATE_LOOK_MS);
   };
-  const close = ({ handle, id }: Kept) => {
+  const close = ({ handle, id }: Pick<Kept, "handle" | "id">) => {
     handle?.close();
     if (id === undefined) return;
     if (late.size === 0) options.setTimer(lookAgain, LATE_LOOK_MS);
@@ -943,6 +947,52 @@ export function startNotifications(options: {
     showing(raw: unknown): void {
       showing = raw === null ? null : parseBotId(raw);
     },
+    /**
+     * One about the app itself, no bot or task: under this device's own switch and quiet hours, and
+     * only while no window has the keyboard. What it returns takes it away; null for none shown.
+     */
+    showOwn(body: string, chosen: () => void): (() => void) | null {
+      if (stopped || !loaded || !enabled || options.focused() || clockSaysQuiet()) return null;
+      const id = mac ? `${OWN_ID}${randomUUID()}` : undefined;
+      let handle: { close(): void } | null = null;
+      let [made, over, gone] = [false, false, false];
+      const end = () => {
+        over = true;
+        own.delete(end);
+        // One not made yet is closed once it is (`shown`): a close now would miss it.
+        if (made && !gone) close({ handle, id });
+      };
+      const done = () => {
+        gone = true;
+        own.delete(end);
+      };
+      // The events can come before `show` returns.
+      handle = options.system.show(
+        { title: "Clawtrate", body, ...(id !== undefined && { id }) },
+        {
+          chosen: () => {
+            done();
+            if (!over && !stopped) chosen();
+          },
+          shown: () => {
+            made = true;
+            if (over) close({ handle, id });
+            else setSystem("on");
+          },
+          failed: () => {
+            done();
+            if (!stopped) setSystem("off");
+          },
+          // On Windows a banner that goes leaves its toast in Action Center.
+          closed: () => {
+            if (!windows) done();
+          },
+        },
+      );
+      if (handle === null || gone) return null;
+      own.add(end);
+      return end;
+    },
     /** The task the window has a call on, from the window; anything else is none. */
     calling(raw: unknown): void {
       calling = raw === null ? null : parseNotifyId(raw, MAX_NOTIFY_TASK_ID_CHARS);
@@ -971,6 +1021,7 @@ export function startNotifications(options: {
       dropChoice();
       early = null;
       waiting.splice(0);
+      for (const end of [...own]) end();
       for (const { notifier } of notifiers.values()) notifier.stop();
       notifiers.clear();
       // One not made yet is closed once it is (`shown`): a close now would miss it.

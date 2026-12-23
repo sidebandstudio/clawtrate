@@ -396,10 +396,10 @@ describe("#3873: a bot changes a setting from its chat", () => {
       {
         requestId: expect.stringMatching(/^tool-setting:new-bots-start:codex:/),
         prompt: ASKS("Work"),
-        // Allow and Decline only: never Always allow.
+        // Allow and Don't allow only: never Always allow.
         options: [
           { id: "allow_once", label: "Allow" },
-          { id: "decline", label: "Decline" },
+          { id: "decline", label: "Don't allow" },
         ],
       },
     ]);
@@ -1306,7 +1306,7 @@ describe("#3873: who may answer a setting's card and undo its line", () => {
       prompt: ASKS("Work"),
       options: [
         { id: "allow_once", label: "Allow" },
-        { id: "decline", label: "Decline" },
+        { id: "decline", label: "Don't allow" },
       ],
     });
     for (const given of [ALLOW, { ...ALLOW, always: true }])

@@ -170,6 +170,8 @@ export type KeptMachine = {
   device: PairedDevice;
   current: boolean;
   id?: string;
+  /** The engine it was last let in to: what is typed for its bots is kept by it. */
+  engineId?: string;
   /** Written before Clawtrate is removed there, until that failed or the machine is let in again. */
   removing?: boolean;
   /** Its session ended because another engine answers there now (`BotHome.replaced`). */
@@ -196,6 +198,7 @@ const isKept = (value: unknown): value is KeptMachine => {
     typeof kept.device.token === "string" &&
     typeof kept.current === "boolean" &&
     (kept.id === undefined || typeof kept.id === "string") &&
+    (kept.engineId === undefined || typeof kept.engineId === "string") &&
     (kept.removing === undefined || typeof kept.removing === "boolean") &&
     (kept.replaced === undefined || typeof kept.replaced === "boolean")
   );
@@ -208,6 +211,7 @@ const keptFields = ({
   device,
   current,
   id,
+  engineId,
   removing,
   replaced,
 }: KeptMachine): KeptMachine => ({
@@ -216,6 +220,7 @@ const keptFields = ({
   device: { id: device.id, token: device.token },
   current,
   ...(id === undefined ? {} : { id }),
+  ...(engineId === undefined ? {} : { engineId }),
   ...(removing ? { removing } : {}),
   ...(replaced ? { replaced } : {}),
 });
@@ -318,6 +323,8 @@ export type MachinesRuntime = OtherComputerRuntime & {
   tries(homeId: string): MachineTries | null;
   /** Removes the phone that joined the machine in use with a code made there, and no other device. */
   phoneRemove(deviceId: string): Promise<PhoneRemoval>;
+  /** Shows every window what a bot on another computer asks for; undefined for nothing. */
+  showComputerAsks(asks: ClawtrateState["computerAsks"]): void;
   /** Set once `close` is called: after it every machine command is refused. */
   readonly closed: boolean;
   /** Ends what runs on each machine and closes its forward, for good: before the app quits. */
@@ -712,6 +719,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     ownName: machine.name,
     ownShown: shownComputer(machine.name, knownNames(machine.id)),
     ...(machine.kept?.called === undefined ? {} : { called: machine.kept.called }),
+    ...(state.connection.gatewayId === null &&
+      machine.kept?.engineId !== undefined && { engineId: machine.kept.engineId }),
   });
 
   /** What the windows see: the engine of the machine in use, else the other runtime's. */
@@ -930,7 +939,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       saying = { id: mark.id, name: mark.name, computer, app: mark.app };
     return { ...state, deviceMarked: saying };
   };
-  const snapshot = () => withMarked(withHomes(withShownWork(shown())));
+  /** What a bot on another computer asks of the person (`computerAsking`), whichever is shown. */
+  let computerAsks: ClawtrateState["computerAsks"];
+  const snapshot = (): ClawtrateState => {
+    const state = withMarked(withHomes(withShownWork(shown())));
+    return computerAsks === undefined ? state : { ...state, computerAsks };
+  };
   const withHomes = (state: ClawtrateState): ClawtrateState => {
     const homes = state.botHomes;
     if (sidebars.size) {
@@ -987,6 +1001,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           home.current !== last.current ||
           home.connected !== last.connected ||
           home.gatewayId !== last.gatewayId ||
+          home.engineId !== last.engineId ||
+          home.tasksRead !== last.tasksRead ||
           home.engineVersion !== last.engineVersion ||
           home.engineUpdate !== last.engineUpdate ||
           home.ended !== last.ended ||
@@ -1591,8 +1607,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     if (changed) {
       const written = await (
         fresh
-          ? keep((list) => [...list, { name, device, current: false, id }])
-          : keepEntry(machine, (each) => ({ ...settledEntry(each), device, replaced: false }))
+          ? keep((list) => [...list, { name, device, current: false, id, engineId }])
+          : keepEntry(machine, (each) => ({
+              ...settledEntry(each),
+              ...{ device, engineId, replaced: false },
+            }))
       ).then(
         () => true,
         () => false,
@@ -1614,6 +1633,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         device,
         current: machine.kept?.current === true,
         id,
+        engineId,
       };
       if (!machines.includes(machine)) machines.push(machine);
     }
@@ -1639,7 +1659,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     before.client?.stop();
     void before.forward?.close();
     // The same session there, as it was: the list written again as the store holds it, after.
-    const writing = changed ? Promise.resolve() : keepEntry(machine, settledEntry);
+    const settled = (each: KeptMachine) => ({ ...settledEntry(each), engineId });
+    if (!changed) machine.kept = settled(machine.kept!);
+    const writing = changed ? Promise.resolve() : keepEntry(machine, settled);
     // The same machine's engine again, the one its last client or its kept view had (read now: the
     // view may have been read meanwhile).
     if (machine.kept?.current === true) {
@@ -2663,6 +2685,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     },
     local: computers.local,
     homeClients,
+    showComputerAsks(asks) {
+      computerAsks = asks;
+      store.set(snapshot());
+    },
     get closed() {
       return closed;
     },

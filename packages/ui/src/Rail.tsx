@@ -184,7 +184,10 @@ import { addLinkWords } from "./link-words.ts";
 import { chatLinkTarget, LINK_WORDS, type ChatDelivery } from "./chat-links.ts";
 import { chatLinkUnready, chatLinkWaitsFor, useChatLinkWait } from "./chat-link-ready.ts";
 import { dropQuotes } from "./quotes.ts";
+import { taskDeleted } from "./unsent-here.ts";
+import { forgetWords } from "./kept-drafts.ts";
 import { dragThread } from "./thread-links.ts";
+import { useComputerQuestion } from "./joining/ComputerQuestion.tsx";
 import { useJoinQuestion } from "./joining/JoinQuestion.tsx";
 import { needsYouRows } from "./needs-you/fold.ts";
 import { NeedsYou } from "./needs-you/NeedsYou.tsx";
@@ -1661,7 +1664,7 @@ export const Rail = memo(function Rail({
       : taskLinkMarkdown({ key: task.key, title: "" }, listedOn().gatewayId);
   /**
    * A task's link with its title, as the client builds it: on the gateway its row was read from,
-   * and nothing copied for a title that carries a credential the client holds.
+   * without the credential the client uses there. Nothing is copied when it gives none.
    */
   const copyLink = (task: Task) => {
     const gateway = listedOn().gatewayId;
@@ -1786,8 +1789,10 @@ export const Rail = memo(function Rail({
           key: task.key,
           stamp: await screenStamp(bridge, shown),
         });
-        // Its passages quoted with "Ask about this" go with it.
+        // Its passages quoted with "Ask about this" go with it, and what was typed in it.
         dropQuotes(shown.gatewayId, task.key);
+        forgetWords(shown.gatewayId, task.key);
+        taskDeleted(shown.gatewayId, task.key);
         setAnnouncement(TASK_SAID.deleted(task.title));
         if (listed) await afterRemoval(bot, task as Task, remaining, next);
         else {
@@ -3101,14 +3106,17 @@ export const Rail = memo(function Rail({
     />
   );
   // The one thing that waits opens as a press on its row does. Of several, the list shows, and also
-  // where a device waits to be let in: a link never goes past that question, nor opens it. With
-  // another machine's row pressed just before, that one opens and this doesn't.
+  // where a device waits to be let in or a change to the computers waits: a link never goes past
+  // that question, nor opens it. With another machine's row pressed just before, that one opens and
+  // this doesn't.
   const { requests: joins } = useJoinQuestion();
+  const { ask: computerAsk } = useComputerQuestion();
+  const above = joins.length + (computerAsk === null ? 0 : 1);
   const [needsAsked, setNeedsAsked] = useState(false);
   const openWaiting = useEffectEvent(() => {
     const rows = needsYouRows(bots, tasksByBot);
-    const only = rows.length === 1 && joins.length === 0 ? rows[0]! : null;
-    if (rows.length + joins.length === 0 || visit || !onShowWaiting(only)) return;
+    const only = rows.length === 1 && above === 0 ? rows[0]! : null;
+    if (rows.length + above === 0 || visit || !onShowWaiting(only)) return;
     if (only) return openTask(only.botId, only.taskKey);
     setMenu(null);
     setQuery(null);

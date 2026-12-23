@@ -140,21 +140,23 @@ function stamp(at: number, zone: string): string {
 }
 
 /** Every line of `text` after ">", whatever ends a line in it. */
-const quotedLines = (text: string): string =>
+export const quotedLines = (text: string): string =>
   text === "" ? "" : `> ${text.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/u).join("\n> ")}`;
 
 function rendered(entry: HandoffEntry, zone: string, inQuotes = false): string {
-  // Cut once its marks are guarded, which can lengthen it, and so can quoting its lines.
-  const guarded = guardMarks(entry.text.trim());
-  const text = cutUnits(inQuotes ? quotedLines(guarded) : guarded, HANDOFF_MESSAGE_CHARS);
+  // Cut once its lines are quoted, which lengthens it. A ">" of ours could part a mark someone wrote
+  // or end one they began, so its marks are guarded on both sides of that.
+  const said = guardMarks(entry.text.trim());
+  const text = cutUnits(inQuotes ? quotedLines(said) : said, HANDOFF_MESSAGE_CHARS);
   // Each name in quotation marks, as whoever sent a file chose its name.
   const names = `Files: ${entry.files.map((name) => JSON.stringify(named(name))).join(", ")}`;
   const files = entry.files.length === 0 ? [] : [inQuotes ? quotedLines(names) : names];
-  return [
+  const lines = [
     `[${named(entry.who)}, ${entry.attempt ? "in an earlier attempt, " : ""}${stamp(entry.at, zone)}]`,
     ...(text ? [text] : []),
     ...files,
-  ].join("\n");
+  ];
+  return guardMarks(lines.join("\n"));
 }
 
 /** The line that says what was left out and, when the bot can, how to read it. */

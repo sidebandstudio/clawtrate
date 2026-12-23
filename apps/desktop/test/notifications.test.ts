@@ -2926,3 +2926,42 @@ describe("notifications across launches on macOS", () => {
     }
   });
 });
+
+it("#3873: one about the app itself follows this device's switch and quiet hours, and comes only with no window in use", async () => {
+  const chosen = vi.fn();
+  const app = await host();
+  const end = app.notifications.showOwn("A bot on mini-2 wants to change your computers.", chosen);
+  const [one] = app.shown;
+  expect(one!.text).toMatchObject({
+    ...{ title: "Clawtrate", body: "A bot on mini-2 wants to change your computers." },
+  });
+  // Taken away before the system made it, it is closed once it is.
+  end!();
+  expect(one!.closed).toBe(false);
+  one!.events.shown();
+  expect(one!.closed).toBe(true);
+  one!.events.chosen();
+  expect(chosen).not.toHaveBeenCalled();
+  app.notifications.showOwn("Again", chosen);
+  app.shown[1]!.events.shown();
+  app.shown[1]!.events.chosen();
+  expect(chosen).toHaveBeenCalledTimes(1);
+
+  const quiet = JSON.stringify({
+    quiet: { on: true, from: { hour: 22, minute: 0 }, to: { hour: 7, minute: 0 } },
+  });
+  const midnight = new Date(2026, 6, 1, 23, 30).getTime();
+  for (const options of [
+    { focused: true },
+    { file: JSON.stringify({ enabled: false }) },
+    { file: quiet, at: midnight },
+  ]) {
+    const silent = await host(options);
+    expect(silent.notifications.showOwn("Nothing", chosen)).toBeNull();
+    expect(silent.shown).toEqual([]);
+  }
+  const left = await host({ answer: "shown" });
+  left.notifications.showOwn("Left", chosen);
+  left.notifications.stop();
+  expect(left.shown[0]!.closed).toBe(true);
+});

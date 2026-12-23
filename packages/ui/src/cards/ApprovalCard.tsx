@@ -18,7 +18,7 @@ import {
   approvalView,
   decisionPhase,
   expiryLine,
-  ownerAllows,
+  whoAllows,
   resolvedView,
   sendableDecisions,
   type ApprovalView,
@@ -637,6 +637,8 @@ function PendingApproval({
 
   // ⌘↵ inside the card is Allow once, or Allow and save with the form open. Deny has no shortcut.
   const onKeyDown = (event: KeyboardEvent) => {
+    // A key pressed while an input method composes the days is its own: nothing is decided on it.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       event.stopPropagation();
@@ -890,7 +892,7 @@ function PendingApproval({
           {notHere && <p className="request-ended">{notHere}</p>}
           {notOwners && (
             <p className="request-ended">
-              {ownerAllows(card, allowedOn(env.connection) ?? machineName(env.connection))}
+              {whoAllows(card, allowedOn(env.connection) ?? machineName(env.connection))}
             </p>
           )}
           {view.ends && <p className="request-foot">{view.ends}</p>}

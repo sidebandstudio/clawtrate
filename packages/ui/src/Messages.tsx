@@ -1494,6 +1494,7 @@ export function ThreadView({
               placeholder="Reply…"
               aria-label="Reply in this thread"
               data-testid="thread-input"
+              data-keeps-words=""
               onChange={(event) => setText(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)

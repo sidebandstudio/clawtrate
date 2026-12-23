@@ -195,8 +195,14 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       return { kind: line.kind, botId, renameId, from, to, undone };
     }
     case "bot-changed": {
-      const { kind, botId, runs } = line;
-      return { kind, botId, ...changesSaid(line), ...(runs && { runs: changesSaid(runs) }) };
+      const { kind, botId, runs, outside } = line;
+      return {
+        kind,
+        botId,
+        ...changesSaid(line),
+        ...(runs && { runs: changesSaid(runs) }),
+        ...(outside && { outside }),
+      };
     }
     case "skill-learned": {
       const { botId, changeId, name, change, noUndo, undone } = line;
@@ -294,6 +300,15 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
         ...(answered && { answered }),
       };
     }
+    case "run-stopped": {
+      const { turnId, name, owner } = line;
+      return {
+        kind: line.kind,
+        turnId,
+        ...(name !== undefined && { name }),
+        ...(owner && { owner }),
+      };
+    }
     default:
       return null;
   }
@@ -308,6 +323,20 @@ function senderOf(message: Message): NonNullable<TranscriptItem["sender"]> | nul
   if (message.role !== "person") return null;
   if (message.checkInId !== null) return "check-in";
   return message.fromBot !== null ? "bot" : null;
+}
+
+/** Who sent a person's message, and whether it isn't this person's to change, as the engine says. */
+function whoseOf({ from, cantChange }: Message): Pick<TranscriptItem, "from" | "cantChange"> {
+  return {
+    ...(from && {
+      from: {
+        ...(typeof from.name === "string" && { name: from.name }),
+        ...(from.owner === true && { owner: true as const }),
+        ...(from.you === true && { you: true as const }),
+      },
+    }),
+    ...(cantChange === true && { cantChange }),
+  };
 }
 
 /** What a reply answers, as the engine kept it when the reply was sent. */
@@ -620,7 +649,7 @@ function itemOf(
   const item: TranscriptItem = {
     id: message.id,
     role,
-    timestamp: message.createdAt,
+    timestamp: line?.kind === "run-stopped" ? null : message.createdAt,
     blocks: [
       bot
         ? { kind: "text", text: message.text, messageId: message.id }
@@ -634,6 +663,7 @@ function itemOf(
     // In the person's place, sent by a routine or a bot: said, so nothing takes it as the person's.
     ...(sender === null ? {} : { sender }),
     ...(message.via !== undefined && CHAT_SERVICES.includes(message.via) && { via: message.via }),
+    ...whoseOf(message),
     ...(brief ? { brief: true as const } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
@@ -961,6 +991,7 @@ function outgoing(
     ...(message.call && { callId: message.call.id }),
     // Where its turn was bound as it was queued, whatever its bot moved to since.
     ...(turn.worksOn !== undefined && { waitsFor: turn.worksOn }),
+    ...whoseOf(message),
   };
 }
 

@@ -10,12 +10,15 @@ import {
   removalStop,
   wayBack,
   type BotHome,
+  type ComputerAddStop,
+  type ComputerNotDone,
   type MachineCall,
   type MachineResult,
   type MachineRun,
   type RemovalStop,
 } from "@clawtrate/core";
 import type { EngineClient } from "@clawtrate/engine-client";
+import type { AskEnd, Change, ComputerAsking } from "./computer-asks.ts";
 import type { MachinesRuntime, MachineTries } from "./machines.ts";
 
 /** Which engine asked: this Mac's own, or one on another computer this app is connected to. */
@@ -24,7 +27,8 @@ export type Origin = "this-mac" | "elsewhere";
 /**
  * Each action the app carries out, the fields besides `requestId` and `action` it takes (`may`:
  * those it can come without), and how one asked by another computer's engine is carried out: at
- * once (`now`), or not at all (`never`). Anything else, or with another field, is refused.
+ * once (`now`), or not at all (`never`). `asks`: only for such an engine, and only on the person's
+ * yes to this app's own question. Anything else, or with another field, is refused.
  */
 export const CARRIED = {
   list: { fields: [], may: [], elsewhere: "now" },
@@ -34,9 +38,11 @@ export const CARRIED = {
   add: { fields: ["found"], may: ["address"], elsewhere: "never" },
   removal: { fields: ["computer"], may: [], elsewhere: "never" },
   remove: { fields: ["computer", "kind"], may: [], elsewhere: "never" },
+  "ask-add": { fields: ["found"], may: [], elsewhere: "asks" },
+  "ask-remove": { fields: ["found"], may: ["computer"], elsewhere: "asks" },
 } as const satisfies Record<
   string,
-  { fields: readonly Field[]; may: readonly Field[]; elsewhere: "now" | "never" }
+  { fields: readonly Field[]; may: readonly Field[]; elsewhere: "now" | "never" | "asks" }
 >;
 type Field = "computer" | "name" | "was" | "found" | "address" | "kind";
 type Action = keyof typeof CARRIED;
@@ -48,7 +54,13 @@ export type Carried =
   | { action: "find"; found: string }
   | { action: "add"; found: string; address?: string }
   | { action: "removal"; computer: string }
-  | { action: "remove"; computer: string; kind: Kind };
+  | { action: "remove"; computer: string; kind: Kind }
+  /**
+   * The computer by the name the bot gave: what it is called here is this app's to say. `computer`:
+   * its id in this app's list too, where the bot named one the app listed.
+   */
+  | { action: "ask-add"; found: string }
+  | { action: "ask-remove"; found: string; computer?: string };
 /** How a computer was added: over SSH, Remove takes Clawtrate off it; with a code, off the list. */
 type Kind = "ssh" | "code";
 
@@ -115,8 +127,10 @@ export type Answer =
    * removal is of the other kind.
    * `elsewhere`: only this Mac's own engine may ask for it.
    */
-  | { refused: "not-allowed" | "not-found" | "busy" | "too-soon" | "changed" | "elsewhere" };
-type AddStep = "reach" | "look" | "install" | "keep-running" | "connect" | "time" | "app";
+  | { refused: "not-allowed" | "not-found" | "busy" | "too-soon" | "changed" | "elsewhere" }
+  /** How the person's own question ended (`computer-asks.ts`), and nothing else of it. */
+  | AskEnd;
+type AddStep = ComputerAddStop;
 type Called = { name: string; called: string | null };
 
 type Found = { name: string; names: readonly string[] };
@@ -148,6 +162,8 @@ export interface ComputersHere {
   add(name: string): Promise<Answer>;
   /** Removes `home`, as Remove on its page does for a computer of its kind, until that has ended. */
   remove(home: BotHome): Promise<Answer>;
+  /** Where the last removal of `home` stopped, as its page says it. */
+  stoppedAt(home: BotHome): RemovalStop;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -206,6 +222,14 @@ export function carriedAction(request: unknown): Carried | undefined {
       return { action: "removal", computer: computer as string };
     case "remove":
       return { action: "remove", computer: computer as string, kind: kind as Kind };
+    case "ask-add":
+      return { action: "ask-add", found: found as string };
+    case "ask-remove":
+      return {
+        action: "ask-remove",
+        found: found as string,
+        ...(computer !== undefined && { computer: computer as string }),
+      };
   }
 }
 
@@ -256,9 +280,112 @@ const calledToo = (here: ComputersHere, home: BotHome) => {
     );
 };
 
+/** What Remove does for `home`: this app's own facts of it. */
+const removalOf = (here: ComputersHere, home: BotHome) => {
+  const { name, called, ownName, ownShown = ownName, current } = home;
+  const alike = calledToo(here, home);
+  return {
+    name: alike ? calledOnly(home) : name,
+    kind: home.kind as Kind,
+    ...(called !== undefined &&
+      ownShown !== undefined &&
+      ownShown !== name && { ownName: ownShown }),
+    ...(current && { shown: true as const }),
+    ...(alike && { alike: true as const }),
+  };
+};
+
+/** Why an add the person allowed didn't work, by its answer; null when the computer is added. */
+function notAdded(name: string, answer: Answer): ComputerNotDone | null {
+  const add = { what: "add", name } as const;
+  if ("added" in answer) return null;
+  if ("refused" in answer) return { ...add, why: answer.refused === "busy" ? "busy" : "changed" };
+  if (!("outcome" in answer)) return { ...add, why: "app" };
+  // Added meanwhile, by the person.
+  if (answer.outcome === "already") return null;
+  if (answer.outcome === "needs-person")
+    return { ...add, why: "needs-person", ...(answer.installed && { installed: true }) };
+  return { ...add, why: answer.outcome === "not-added" ? answer.step : "app" };
+}
+
+/** The same of a removal of the computer `id`; null also when it is off the whole list by then. */
+function notRemoved(
+  here: ComputersHere,
+  id: string,
+  { name, kind }: { name: string; kind: Kind },
+  answer: Answer,
+): ComputerNotDone | null {
+  const removal = { what: "remove", name, kind } as const;
+  if ("removed" in answer) return null;
+  if ("refused" in answer) {
+    if (answer.refused === "not-found") {
+      // One the person removed meanwhile can still be listed: its page only offers Remove again.
+      const left = here.shown().find((home) => home.id === id);
+      return left === undefined ? null : { ...removal, why: here.stoppedAt(left) };
+    }
+    return { ...removal, why: answer.refused === "busy" ? "busy" : "changed" };
+  }
+  const stopped = "outcome" in answer && answer.outcome === "not-removed";
+  return { ...removal, why: stopped ? answer.stop : "unknown" };
+}
+
+/**
+ * The change a bot on the computer `asker` asks for, for the person to be asked about; null when the
+ * name it gave is no computer here that can be added or removed, or is more than one, or isn't what
+ * the computer it gave an id of is called.
+ */
+async function changeAsked(
+  asked: Carried & { action: "ask-add" | "ask-remove" },
+  asker: string,
+  here: ComputersHere,
+): Promise<Change | null> {
+  const named = lower(asked.found.trim());
+  if (asked.action === "ask-add") {
+    const machines = await here.found().catch(() => []);
+    const [machine, other] = machines.filter(({ name }) => lower(name) === named);
+    if (machine === undefined || other !== undefined) return null;
+    if (listedAs(here, machine.names) !== undefined) return null;
+    const { name } = machine;
+    const address = await here.address(machine);
+    if (address === null) return null;
+    const add = { action: "add", found: name, address } as const;
+    return {
+      facts: { what: "add", name, address },
+      make: () =>
+        carriedOut(add, "this-mac", here, undefined).then(
+          (answer) => notAdded(name, answer),
+          () => ({ what: "add", name, why: "app" }),
+        ),
+    };
+  }
+  const { computer } = asked;
+  const [home, other] = others(here).filter(
+    (each) =>
+      (computer === undefined || each.id === computer) &&
+      [each.name, calledOnly(each)].some((name) => lower(name) === named),
+  );
+  if (home === undefined || other !== undefined) return null;
+  const { alike, ...facts } = removalOf(here, home);
+  // The person couldn't tell from the question which of them it is about.
+  if (alike) return null;
+  const { name, kind } = facts;
+  const remove = { action: "remove", computer: home.id, kind } as const;
+  return {
+    facts: {
+      ...{ what: "remove" as const, ...facts },
+      ...(home.id === asker && kind === "ssh" && { asker: true as const }),
+    },
+    make: () =>
+      carriedOut(remove, "this-mac", here, undefined).then(
+        (answer) => notRemoved(here, home.id, facts, answer),
+        () => ({ what: "remove", name, kind, why: "unknown" }),
+      ),
+  };
+}
+
 /** What the app answers a request it carries out, from `origin`. */
 async function carriedOut(
-  carried: Carried,
+  carried: Exclude<Carried, { action: "ask-add" | "ask-remove" }>,
   origin: Origin,
   here: ComputersHere,
   limit: AgainLimit | undefined,
@@ -301,21 +428,7 @@ async function carriedOut(
   // Only an id of the app's own list: nothing else of the request names a computer.
   const home = homes.find((each) => each.id === carried.computer);
   if (home === undefined) return { refused: "not-found" };
-  if (carried.action === "removal") {
-    const { name, called, ownName, ownShown = ownName, current } = home;
-    const alike = calledToo(here, home);
-    return {
-      removal: {
-        name: alike ? calledOnly(home) : name,
-        kind: home.kind as Kind,
-        ...(called !== undefined &&
-          ownShown !== undefined &&
-          ownShown !== name && { ownName: ownShown }),
-        ...(current && { shown: true }),
-        ...(alike && { alike: true }),
-      },
-    };
-  }
+  if (carried.action === "removal") return { removal: removalOf(here, home) };
   // What the person allowed is what Remove does for that kind of computer.
   if (carried.action === "remove")
     return carried.kind === home.kind ? here.remove(home) : { refused: "changed" };
@@ -330,20 +443,32 @@ async function carriedOut(
 /**
  * The one limit on what engines on other computers have this app try, all of them and every
  * computer together: one try at a time, and none until `AGAIN_EVERY_MS` after the last one ended, so
- * the person's own presses in Computers find the app free.
+ * the person's own presses in Computers find the app free. A request that asks the person counts
+ * as one too.
  */
 export interface AgainLimit {
   /** Runs `again` when a try may start now, else says why not; only one that `started` counts. */
   run(again: (started: () => void) => Promise<Answer>): Promise<Answer>;
+  /** Counts a request that asks the person, whatever comes of it, or says why none may now. */
+  take(): "busy" | "too-soon" | undefined;
 }
 
 export function againLimit(now: () => number = Date.now): AgainLimit {
   let running = false;
   let ended: number | null = null;
+  const why = () => {
+    if (running) return "busy";
+    return ended !== null && now() - ended < AGAIN_EVERY_MS ? "too-soon" : undefined;
+  };
   return {
+    take() {
+      const refused = why();
+      if (refused === undefined) ended = now();
+      return refused;
+    },
     async run(again) {
-      if (running) return { refused: "busy" };
-      if (ended !== null && now() - ended < AGAIN_EVERY_MS) return { refused: "too-soon" };
+      const refused = why();
+      if (refused !== undefined) return { refused };
       running = true;
       let tried = false;
       try {
@@ -370,24 +495,47 @@ const TURN_OF: Record<Action, "rename" | "computer" | null> = {
   "connect-again": "computer",
   add: "computer",
   remove: "computer",
+  // One at a time for the whole app (`computerAsking`).
+  "ask-add": null,
+  "ask-remove": null,
 };
+
+/** An engine on another computer, as this app has it: what a question about its request needs. */
+export interface Elsewhere {
+  asking: ComputerAsking;
+  limit: AgainLimit;
+  /** That computer's id in the app's list, and its name here now. */
+  id: string;
+  name(): string;
+  /** Calls `gone` once its connection is gone, until the returned function is called. */
+  whenGone(gone: () => void): () => void;
+}
 
 /**
  * Carries out on `client` what its engine asks, as `origin`: each request once, and one change at a
  * time (`TURN_OF`).
- * `limit`: how often one is tried for an engine elsewhere. What it returns stops that.
+ * `limit`: how often one is tried for an engine elsewhere. `elsewhere`: what asks the person about a
+ * change such an engine asks for; without it, none is. What it returns stops all that.
  */
 export function carryOn(
   client: Pick<EngineClient, "carryComputers">,
   origin: Origin,
   here: ComputersHere,
   limit?: AgainLimit,
+  elsewhere?: Elsewhere,
 ): () => void {
   // Bound: at most MAX_KEPT_REQUESTS ids, the oldest dropped first.
   const kept: string[] = [];
   const running = new Set<string>();
-  return client.carryComputers((request, answer) => {
+  /** The requests that ask the person, by their ids, each until it ended. */
+  const asks = new Map<unknown, AbortController>();
+  const actions = Object.keys(CARRIED).filter(
+    (action) => elsewhere !== undefined || CARRIED[action as Action].elsewhere !== "asks",
+  );
+  const stop = client.carryComputers((request, answer) => {
     const requestId = isRecord(request) ? request.requestId : undefined;
+    // The bot that asked was stopped: that request's own answer says how it ended.
+    if (isRecord(request) && request.action === "withdraw") return asks.get(requestId)?.abort();
     if (typeof requestId === "string" && kept.includes(requestId)) return;
     if (typeof requestId === "string") {
       kept.push(requestId);
@@ -395,6 +543,23 @@ export function carryOn(
     }
     const carried = carriedAction(request);
     if (carried === undefined) return answer({ refused: "not-allowed" });
+    if (carried.action === "ask-add" || carried.action === "ask-remove") {
+      if (elsewhere === undefined) return answer({ refused: "not-allowed" });
+      const { asking, id, name } = elsewhere;
+      const over = new AbortController();
+      asks.set(requestId, over);
+      const unfollow = elsewhere.whenGone(() => over.abort());
+      const look = () => changeAsked(carried, id, here);
+      void asking
+        .ask(name(), look, elsewhere.limit, over.signal)
+        .catch((): Answer => ({ refused: "not-allowed" }))
+        .then((value) => {
+          asks.delete(requestId);
+          unfollow();
+          answer(value);
+        });
+      return;
+    }
     const turn = TURN_OF[carried.action];
     if (turn !== null && running.has(turn)) return answer({ refused: "busy" });
     if (turn !== null) running.add(turn);
@@ -405,7 +570,11 @@ export function carryOn(
         if (turn !== null) running.delete(turn);
         answer(value);
       });
-  }, Object.keys(CARRIED));
+  }, actions);
+  return () => {
+    stop();
+    for (const over of asks.values()) over.abort();
+  };
 }
 
 /** Whether a try's failure needs the person: a password, or a key that is new or changed. */
@@ -663,6 +832,10 @@ export function computersHere(
     },
     add: pressAdd,
     remove: pressRemove,
+    stoppedAt({ id }) {
+      const removal = entryOf(id)?.removal;
+      return removal ? removalStop(removal) : "unknown";
+    },
     async rename({ id, name: shown, ownName, ownShown, called = null }, name, was) {
       let from: Called = { name: shown, called };
       if (name === called) return { renamed: { from, to: from } };
@@ -685,25 +858,36 @@ export function computersHere(
 /**
  * Carries out what each engine the app is connected to asks, for as long as its client is held:
  * this Mac's engine (`local`) as `this-mac`, every other computer's as `elsewhere`, those sharing
- * one limit on their tries. What it returns stops all of it.
+ * one limit on their tries, and one question to the person at a time (`asking`). What it returns
+ * stops all of it.
  */
-export function carryComputers(runtime: MachinesRuntime): () => void {
+export function carryComputers(runtime: MachinesRuntime, asking: ComputerAsking): () => void {
   const here = computersHere(runtime);
   const limit = againLimit();
   const carrying = new Map<EngineClient, () => void>();
   const look = () => {
-    const clients = new Set(runtime.homeClients().values());
+    const homes = runtime.homeClients();
+    const clients = new Set(homes.values());
     for (const [client, stop] of carrying)
       if (!clients.has(client)) {
         stop();
         carrying.delete(client);
       }
-    for (const client of clients) {
+    for (const [id, client] of homes) {
       if (carrying.has(client)) continue;
-      const local = client === runtime.local;
+      const elsewhere: Elsewhere = {
+        ...{ asking, limit, id },
+        name: () => here.shown().find((home) => home.id === id)?.name ?? "another computer",
+        whenGone: (gone) =>
+          client.store.subscribe(({ connection }) => {
+            if (connection.status !== "connected") gone();
+          }),
+      };
       carrying.set(
         client,
-        local ? carryOn(client, "this-mac", here) : carryOn(client, "elsewhere", here, limit),
+        client === runtime.local
+          ? carryOn(client, "this-mac", here)
+          : carryOn(client, "elsewhere", here, limit, elsewhere),
       );
     }
   };

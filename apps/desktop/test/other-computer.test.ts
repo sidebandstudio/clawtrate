@@ -847,6 +847,10 @@ describe("bots on another computer", () => {
       { kind: "here", current: true },
       { kind: "code", name: "studio", current: false, connected: false, ended: true, bots: [] },
     ]);
+    // Which engine it was is still said, so what was typed for it can go with it (#4124).
+    const { engineId } = (await store.load())!;
+    expect(engineId).toEqual(expect.any(String));
+    expect(runtime.client.state.botHomes?.[1]).toMatchObject({ gatewayId: null, engineId });
     expect(await store.load()).toMatchObject({
       name: "studio",
       device: { id: device!.id, token: "" },

@@ -19,7 +19,7 @@ import {
   type AgentWork,
 } from "./agents/setup.ts";
 import { linkBotSkills, removeHalfMade } from "./bots/index.ts";
-import { keepChanges, keepCutOff, lookAt, lookKept } from "./bots/changes.ts";
+import { keepBefore, keepChanges, keepCutOff, lookAt, lookOutside } from "./bots/changes.ts";
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
 import { canAsk } from "./bots/can-ask.ts";
@@ -141,6 +141,8 @@ export interface StartEngineOptions {
   waitForYes?: WaitForYes;
   /** What the administrator types to let a device in with no yes (`servedCommand`). */
   administratorCommand?: string;
+  /** Where no app holds the owner's credential: what the person types there to turn sharing off. */
+  sharingOffCommand?: string;
   /** Whether the administrator's Terminal can confirm a device as the owner's (`sudoTerminal`). */
   markTerminal?: () => Promise<TerminalWay>;
   /** Whether the bots' account is an administrator, as far as that is known (`administratorsGroup`). */
@@ -789,6 +791,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       record,
       programs,
       computers,
+      devices: () => server?.pairedDevices,
       ...(IN_APP_UPDATE && { updates: asked }),
       botsRoot,
       home: folder,
@@ -1029,6 +1032,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.administratorCommand && {
         administratorCommand: options.administratorCommand,
       }),
+      ...(options.sharingOffCommand !== undefined && {
+        sharingOffCommand: options.sharingOffCommand,
+      }),
       ...(options.markTerminal && { markTerminal: options.markTerminal }),
       ...(options.markAdministrator && { markAdministrator: options.markAdministrator }),
       ...(options.markProgram !== undefined && { markProgram: options.markProgram }),
@@ -1119,13 +1125,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           read: (botId) => readSkills(botsRoot, botId),
           place: shared.place,
         },
-        onlyAnswers: (turn) => limitedInput(made.record, botsRoot, turn, fileBytes),
+        onlyAnswers: (turn) => limitedInput(made.record, botsRoot, turn, fileBytes, chats?.channel),
         changes: {
-          look: (botId, turnId) => {
-            const look = lookAt(record, botsRoot, botId);
-            record.keepLook(turnId, lookKept(look));
-            return look;
-          },
+          outside: (botId) => lookOutside(record, botsRoot, botId, clock.now()),
+          look: (botId, turnId, seen) =>
+            keepBefore(record, turnId, seen ?? lookAt(record, botsRoot, botId)),
           keep: (before, turnId, beside) => {
             if (before === undefined) return;
             keepChanges(record, botsRoot, before, { turnId, beside, found: true });

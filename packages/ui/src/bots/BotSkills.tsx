@@ -14,8 +14,8 @@ import { usePageDraft, type DraftKind } from "./page-drafts.ts";
 import { SKILLS_GROUP } from "./settings-sections.ts";
 import type { ShownChanges } from "./use-changes.ts";
 
-/** A skill Remove archived, and the name Undo puts it back by. */
-export type RemovedSkill = { name: string; archived: string };
+/** A skill Remove archived, and the name Undo puts it back by, of the bot on its engine `on`. */
+export type RemovedSkill = { name: string; archived: string; botId: string; on: string | null };
 
 const message = (failure: unknown) =>
   failure instanceof Error ? failure.message : String(failure);
@@ -36,6 +36,7 @@ export function SkillsSection({
   changes,
   onOpen,
   onAdd,
+  onUndo,
   onUndone,
   announce,
 }: {
@@ -53,6 +54,8 @@ export function SkillsSection({
   changes: ShownChanges;
   onOpen: (skill: string) => void;
   onAdd: () => void;
+  /** Undo was pressed. */
+  onUndo: () => void;
   onUndone: () => void;
   announce: (text: string) => void;
 }) {
@@ -74,6 +77,7 @@ export function SkillsSection({
 
   const undo = async (skill: RemovedSkill) => {
     setUndoing(true);
+    onUndo();
     setError(null);
     try {
       await bridge.invoke({
@@ -292,7 +296,7 @@ export function SkillPage({
         stamp: await screenStamp(bridge, shownStamp(connection)),
       });
       announce(`Removed ${skill}`);
-      onRemoved({ name: skill, archived });
+      onRemoved({ name: skill, archived, botId, on: connection.gatewayId });
     });
 
   const text = draft ?? read?.text ?? "";

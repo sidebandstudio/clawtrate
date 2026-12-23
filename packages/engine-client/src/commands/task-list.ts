@@ -63,6 +63,8 @@ function archived(task: Task): ArchivedTask {
     preview: null,
     archivedAt: task.archivedAt,
     updatedAt: task.updatedAt,
+    ...(task.cantChange === true && { cantChange: true as const }),
+    ...(task.cantDelete === true && { cantDelete: true as const }),
   };
 }
 

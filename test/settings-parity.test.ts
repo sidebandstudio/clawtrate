@@ -22,8 +22,9 @@ import { RUN_SETTING_TOOLS } from "../packages/engine/src/tools/run-settings.ts"
 import { ACCESS_TOOLS } from "../packages/engine/src/tools/access-settings.ts";
 import { ASKED_BOT_TOOLS } from "../packages/engine/src/tools/asked-bots.ts";
 import { SETTING_CHANGE_TOOLS } from "../packages/engine/src/tools/change-setting.ts";
-import { COMPUTERS_TOOLS } from "../packages/engine/src/tools/remove-computer.ts";
+import { DEVICE_TOOLS } from "../packages/engine/src/tools/devices.ts";
 import { installAgent } from "../packages/engine/src/tools/install-agent.ts";
+import { COMPUTERS_TOOLS } from "../packages/engine/src/tools/remove-computer.ts";
 import { TOOLS } from "../packages/engine/src/tools/server.ts";
 import { signInAgent } from "../packages/engine/src/tools/sign-in.ts";
 import { UPDATE_TOOLS } from "../packages/engine/src/tools/update-clawtrate.ts";
@@ -48,6 +49,7 @@ const SETTINGS_TOOLS = [
   ...ACCESS_TOOLS,
   // What Settings does to one of the person's bots, when they ask for it in a chat.
   ...ASKED_BOT_TOOLS,
+  ...DEVICE_TOOLS,
   ...UPDATE_TOOLS,
 ];
 /** What the engine offers: its own list, and what it adds on a Mac its bots may use. */
@@ -80,7 +82,7 @@ const OTHER_SCREENS = ["Messages.tsx", "TaskModel.tsx", "RailActions.tsx", "Thre
 
 // How many actions still wait for a tool. A change that gives one its tool lowers this number in
 // the same commit; an action put on the list instead of given a tool fails here.
-const NOT_YET = 33;
+const NOT_YET = 27;
 
 interface Parity {
   // A tool may do only the half a bot is allowed: `set_asking` turns Ask before changes on, and only
@@ -432,7 +434,11 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
 
   it("#4093: only actions the engine doesn't answer are listed as the gateway's", () => {
     for (const action of parity.gateway) expect(action in ANSWERED, action).toBe(false);
-    for (const action of Object.keys(parity.tools)) expect(action in ANSWERED, action).toBe(true);
+    // The desktop app makes a person's change of a paired device itself, with the engine's own calls,
+    // which are the ones a bot's tool for it makes (#3873).
+    const devices: string[] = DEVICE_TOOLS.map((tool) => tool.name);
+    for (const [action, tool] of Object.entries(parity.tools))
+      expect(action in ANSWERED, action).toBe(!devices.includes(tool));
     // Which engine this app opens on, and which computer a window shows, are the desktop app's own
     // to change, so no engine answers them.
     const is = (own: (command: BridgeCommand) => boolean) => (type: string) =>

@@ -74,25 +74,33 @@ const whose = ({ people, others, unknown }: BotChangesSaid): string | undefined 
  * "Otto's instructions changed during a run that Kit started."
  */
 function runsWords(runs: BotChangesSaid, bot: string): string {
-  const { people, unknown, changes, more, since, at } = runs;
-  const [only] = changes;
-  const did =
-    thingsIn(runs) === 1 && only?.removed && only.name !== undefined ? "was removed" : "changed";
+  const { people, unknown, since, at } = runs;
   const one = since === at && people.length + (unknown ? 1 : 0) < 2;
   const who = whose(runs);
-  const parts = partsWords(bot, changes, more).replace(/^what /, "What ");
-  return `${parts} ${did} during ${one ? "a run" : "runs"}${who ? ` that ${who} started` : ""}.`;
+  return `${foundWords(runs, bot)} during ${one ? "a run" : "runs"}${who ? ` that ${who} started` : ""}.`;
+}
+
+/** What was found changed, or gone, with nobody known to have done it. */
+function foundWords({ changes, more }: BotChangesSaid, bot: string): string {
+  const [only] = changes;
+  const did =
+    thingsIn({ changes, more }) === 1 && only?.removed && only.name !== undefined
+      ? "was removed"
+      : "changed";
+  return `${partsWords(bot, changes, more).replace(/^what /, "What ")} ${did}`;
 }
 
 /**
  * What the owner's chat says once of the bot `bot`: what others changed of it, then what changed
- * during the runs others started.
+ * during the runs others started; or what changed outside its runs.
  */
 export const botChangedWords = (line: ChangedLine, bot: string, now: number): string =>
-  [
-    ...(line.runs === undefined || thingsIn(line) > 0 ? [madeWords(line, bot, now)] : []),
-    ...(line.runs === undefined ? [] : [runsWords(line.runs, bot)]),
-  ].join(" ");
+  line.outside
+    ? `${foundWords(line, bot)} outside its runs.`
+    : [
+        ...(line.runs === undefined || thingsIn(line) > 0 ? [madeWords(line, bot, now)] : []),
+        ...(line.runs === undefined ? [] : [runsWords(line.runs, bot)]),
+      ].join(" ");
 
 /**
  * What others changed: "Kit changed Otto's instructions on Monday.", "Kit has changed Otto's
@@ -135,10 +143,12 @@ const duringRun = ({ by }: NonNullable<BotChange["run"]>): string => {
 
 /**
  * Under a changed thing in the bot's Settings: "Changed by Kit, Monday", or "Changed during a run
- * that Kit started, Monday" when who made it isn't known.
+ * that Kit started, Monday" or "Changed outside its runs, Monday" when who made it isn't known.
  */
-export const changedByWords = (change: BotChange, now: number): string =>
-  `Changed ${change.run ? duringRun(change.run) : `by ${whoOf(change)}`}, ${changedDay(change.at, now)}`;
+export function changedByWords(change: BotChange, now: number): string {
+  const how = change.run ? duringRun(change.run) : `by ${whoOf(change)}`;
+  return `Changed ${change.outside ? "outside its runs" : how}, ${changedDay(change.at, now)}`;
+}
 
 /**
  * Under a list, for one of its things that is gone: "Kit removed Invoices, Monday", or "Invoices was

@@ -9,7 +9,7 @@ import { movedBefore } from "./bots/index.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
 import { macLevelOf } from "./bots/mac-level.ts";
 import { markClientUse } from "./bots/make.ts";
-import { listBotRows, toShellBot } from "./bots/record.ts";
+import { forgetLastLook, lastLookOf, listBotRows, toShellBot } from "./bots/record.ts";
 import { withTeamChats } from "./bots/team-chat.ts";
 import { shellBotTeams } from "./bots/teams.ts";
 import * as access from "./connections/log.ts";
@@ -118,7 +118,7 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
 export type MarkTurn = (
   turnId: string,
   what: "read_service" | "read_unproven" | "used_account",
-  on?: boolean,
+  on?: boolean | number,
 ) => void;
 
 export class EngineRecord {
@@ -181,7 +181,10 @@ export class EngineRecord {
   viewMarking<T>(read: (state: StateView, mark: MarkTurn) => T): T {
     return this.view((state) =>
       read(state, (turnId, what, on = true) => {
-        this.#db.prepare(`UPDATE turns SET ${what} = ? WHERE id = ?`).run(Number(on), turnId);
+        const value = what === "read_unproven" ? "MAX(read_unproven, ?)" : "?";
+        this.#db
+          .prepare(`UPDATE turns SET ${what} = ${value} WHERE id = ?`)
+          .run(Number(on), turnId);
       }),
     );
   }
@@ -426,6 +429,30 @@ export class EngineRecord {
       .prepare("SELECT id, files_before FROM turns WHERE files_before IS NOT NULL ORDER BY rowid")
       .all()
       .map((row) => ({ turnId: String(row.id), look: String(row.files_before) }));
+  }
+
+  /**
+   * The last look at a bot's files outside its runs, or as one ended, to tell what changed outside
+   * them since; null drops it.
+   */
+  lastLook(botId: string): string | undefined {
+    return readMeta(this.#db, lastLookOf(botId));
+  }
+  keepLastLook(botId: string, look: string | null): void {
+    if (look === null) forgetLastLook(this.#db, botId);
+    else writeMeta(this.#db, lastLookOf(botId), look);
+  }
+
+  /** Whether a turn of the bot is running that keeps the look it began with. */
+  runsWithLook(botId: string): boolean {
+    return (
+      this.#db
+        .prepare(
+          `SELECT 1 FROM turns JOIN tasks ON tasks.id = turns.task_id
+           WHERE tasks.bot_id = ? AND turns.status = 'running' AND files_before IS NOT NULL LIMIT 1`,
+        )
+        .get(botId) !== undefined
+    );
   }
 
   /** Whether a turn of one of the bot's tasks is running. */

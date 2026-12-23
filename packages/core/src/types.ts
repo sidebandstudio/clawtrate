@@ -36,6 +36,7 @@ import type { MachineState } from "./ssh-machines.ts";
 import type { LanState, PhoneJoined } from "./phone-wifi.ts";
 import type { MarkedNotice } from "./paired-devices.ts";
 import type { EngineWork } from "./move-bots.ts";
+import type { ComputerAsks } from "./computer-asks.ts";
 import type { Joining, JoinWait } from "./joining.ts";
 
 export type ConnectionStatus =
@@ -585,6 +586,10 @@ export type Bot = {
    * starts nothing until one is. Present and true only then.
    */
   needsSubscription?: true;
+  /** On the engine, with a team, to a Member: it takes no message of theirs. */
+  cantChat?: true;
+  /** On the engine, with a team, to a Member: they can't start a new main chat with it. */
+  cantStartMain?: true;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
   cut?: string[];
 };
@@ -826,6 +831,13 @@ export type Task = {
    * ahead there without asking. Present only on a connection that may change Mac access.
    */
   mayUseMac?: true;
+  /**
+   * On the engine, with a team, to a Member: the chat isn't theirs to rename, pin, archive, bring
+   * back or give another model.
+   */
+  cantChange?: true;
+  /** On the engine, with a team, to a Member: they can't delete the chat, their own either. */
+  cantDelete?: true;
   /** Paths of fields cut to their bound. */
   cut?: string[];
 };
@@ -1037,6 +1049,16 @@ export type LimitLowered = {
   undone: boolean;
 };
 
+/** On the engine, someone of a team, as this connection is told of them. */
+export type PersonShown = {
+  /** None for the original owner until they gave one. */
+  name?: string;
+  /** The original owner. */
+  owner?: true;
+  /** The person this connection's device belongs to. */
+  you?: true;
+};
+
 export type TranscriptItem = {
   /** Stable display key. */
   id: string;
@@ -1164,6 +1186,13 @@ export type TranscriptItem = {
   sender?: "bot" | "check-in";
   /** On the engine, a person's message that came from Slack or Discord, and which of them. */
   via?: ChatServiceName;
+  /** On the engine, with a team, on a message a person sent: who. None when nobody is known to. */
+  from?: PersonShown;
+  /**
+   * On the engine, with a team, to a Member: the message isn't theirs to cancel, take back, send
+   * now, delete or unlink.
+   */
+  cantChange?: true;
   /**
    * On the engine, a system line the screen draws from these fields, in its own words; the item
    * has no blocks. Only the engine sets it, and only for a kind this build draws.
@@ -1666,7 +1695,8 @@ export type BotChangedPart = {
 };
 /**
  * The last change of a part, for the owner; `by` absent when it isn't known who made it. With `run`
- * only that it came during a run is known, and `run.by` is who started it.
+ * only that it came during a run is known, and `run.by` is who started it; with `outside` only that
+ * it came while no run went.
  */
 export type BotChange = BotChangedPart & {
   at: number;
@@ -1674,6 +1704,7 @@ export type BotChange = BotChangedPart & {
   removed?: boolean;
   by?: { name?: string; owner?: boolean; you?: boolean };
   run?: { by?: { name?: string; owner?: boolean; you?: boolean } };
+  outside?: boolean;
 };
 /**
  * What a `bot-changed` line says of some changes: at most two `people` by name and how many `others`,
@@ -1754,10 +1785,15 @@ export type EngineLine =
    * `bot-changed`: what others changed of what the bot `botId` goes by, said once, to the owner's
    * devices alone. `people` by name; `unknown` when some of it is from nobody known. `runs` are
    * those of which only that they came during runs is known, by the `people` who started the runs;
-   * with those alone, `people` and `changes` are empty. The first change was at `since`, the last
-   * at `at`.
+   * with those alone, `people` and `changes` are empty. With `outside`, all of it came while no run
+   * went. The first change was at `since`, the last at `at`.
    */
-  | ({ kind: "bot-changed"; botId: string; runs?: BotChangesSaid } & BotChangesSaid)
+  | ({
+      kind: "bot-changed";
+      botId: string;
+      runs?: BotChangesSaid;
+      outside?: boolean;
+    } & BotChangesSaid)
   /**
    * `skill-learned`: the task's bot made (`made`) or changed (`changed`) its own skill `name` in a
    * turn; `undoLearnedSkill` naming `changeId` archives it. `undone` once the record says so.
@@ -1904,7 +1940,12 @@ export type EngineLine =
       mark?: "can" | "done";
       works?: "here" | "marked";
       answered?: true;
-    };
+    }
+  /**
+   * `run-stopped`: with a team, who stopped the run `turnId`: the owner (`owner`), or the person
+   * `name` was then. Its item has no time: it belongs to the run.
+   */
+  | { kind: "run-stopped"; turnId: string; name?: string; owner?: true };
 
 /**
  * What a press on a proposal's card wrote (`brief-proposed` `receipt`): a brief turned on, or the
@@ -2116,6 +2157,10 @@ export type BotHome = {
    */
   connecting?: true;
   gatewayId?: string | null;
+  /** The engine it was last let in to, by its id, where `gatewayId` says none: ended, or offline. */
+  engineId?: string;
+  /** `tasksByBot` is its engine's own list, read since it connected. */
+  tasksRead?: true;
   /** Its engine's version, as that engine says it, while it is connected. */
   engineVersion?: string;
   /** Where that engine's own update stands, as `engineUpdate` says it where the bots live. */
@@ -2192,6 +2237,8 @@ export type ClawtrateState = {
   engineWork?: EngineWork;
   /** To a connection that may change settings, on an engine where a device waits: those waiting. */
   joining?: Joining;
+  /** On the desktop app: a bot on another computer asks for a change to its computers. */
+  computerAsks?: ComputerAsks;
   /** On the engine, to its owner alone: the Google accounts and what each bot may do on them. */
   connections?: ConnectionsState;
   /** On the engine, to an Owner: Slack and Discord, where the engine offers them (`ServiceLinksState`). */
@@ -2732,6 +2779,11 @@ export interface ServiceLink extends Omit<ServiceLinkPlace, "placeId"> {
    */
   read: "off" | "asking" | "on" | null;
   /**
+   * Why the last try to turn that on changed nothing, until the next one. `other-account`: it was
+   * another account at Slack than the one that linked it.
+   */
+  readEnded?: "expired" | "admin" | "refused" | "other-account";
+  /**
    * Why the bot no longer answers there. `app-removed`, `sign-in-ended`, `permission-missing` and
    * `place-gone` are the channel service's own answers. `moved`: its person linked the place from
    * another engine. `ended`: the service has the link no more and said no reason. `cleanup`:
@@ -2812,6 +2864,8 @@ export interface ServiceWaitCard extends Omit<TaskServiceWait, "stands"> {
    * these accounts first. `canAllow`: allowing them for a request there ends that.
    */
   readFirst?: { accounts: string[]; canAllow: boolean };
+  /** The bot was given the last messages of the channel, or of the message's thread, to write it. */
+  read?: "channel" | "thread";
 }
 
 /** Why a reply isn't there, as the channel service says it. */

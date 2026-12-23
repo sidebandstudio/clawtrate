@@ -1320,20 +1320,70 @@ for (const team of [false, true]) {
     expect(e.marked()).toEqual([next.turnId]);
   });
 
-  if (team)
-    it("#4187: with a team, what a run hands on once it read a chat with nothing from Slack or Discord goes by its own words as ever", async () => {
+  if (team) {
+    it("#3617: what a run hands on once it read a chat someone else wrote in isn't taken as the owner's, nor said with more than those words were", async () => {
       const e = await inTeam();
-      const lead = await e.lead();
-      const hands = () => e.record.view((state) => carriedFrom(state, lead.turnId));
-      const before = hands();
-      for (const heard of [false, true]) {
-        if (heard) e.linked();
-        expect(await lead.read(e.wrote(SAMS))).toMatchObject(OK);
-        // From the same person, with the same rights: it only says that others' words are behind it.
-        expect(hands()).toEqual({ ...before, unproven: true });
+      addPerson(e.db, "kit", "manager");
+      for (const [from, allowed] of [
+        [SAMS, "operate"],
+        [KITS, "manage"],
+      ] as const) {
+        const lead = await e.lead();
         expect(e.may(e.ask(lead))).toEqual(OWNS);
+        expect(await lead.read(e.wrote(OWNERS))).toMatchObject(OK);
+        expect(e.may(e.ask(lead))).toEqual(OWNS);
+        const theirs = e.wrote(from);
+        expect(await lead.read(theirs)).toMatchObject(OK);
+        const hands = () => e.record.view((state) => carriedFrom(state, lead.turnId));
+        expect(hands()).toEqual({ several: true, allowed });
+        expect(e.may(e.ask(lead))).toEqual([false, false, from === KITS, false]);
+        // Also once that chat is gone; the next message starts clean.
+        e.commit("task.delete", { taskId: theirs }, OWNERS);
+        expect(hands()).toEqual({ several: true, allowed });
+        e.end(lead.turnId);
+        const next = e.begin(e.send(lead.taskId, OWNERS));
+        expect(e.may(e.ask({ taskId: lead.taskId, turnId: next }))).toEqual(OWNS);
       }
     });
+
+    for (const how of ["read", "brief"] as const)
+      it(`#3617: a run tried again after a restart can't use the owner's accounts once its first try was given someone else's chat by ${how === "read" ? "read_task" : "a brief"}, also when that chat is deleted`, async () => {
+        const before = await inTeam();
+        const sams = before.wrote(SAMS);
+        const lead = await before.lead();
+        expect(await (how === "read" ? lead.read(sams) : lead.brief())).toMatchObject(OK);
+        const { e, run } = await before.limited(lead);
+        e.commit("task.delete", { taskId: sams }, OWNERS);
+        const again = await e.session(run.taskId);
+        expect(await again.calendar()).toEqual(refused(readBy("someone else")));
+        expect(e.may(e.ask(run))).toEqual(NOTHING);
+        expect(e.fake.api).toEqual([]);
+        // It can go on reading.
+        expect(await again.read(e.wrote(SAMS))).toMatchObject(OK);
+      });
+
+    it("#3617: a routine's run that used the owner's accounts is handed no brief made from someone else's chat", async () => {
+      for (const from of [SAMS, OWNERS]) {
+        const e = await inTeam();
+        e.wrote(from);
+        const schedule = { kind: "once", at: 86_400_000 };
+        const plain = { botId: BOT, name: "Morning", text: "Plan", target: "new-task", schedule };
+        const checkInId = e.commit("checkin.create", plain, OWNERS).receipt.made[0]!;
+        const { events } = e.commit("checkin.run", { checkInId }, OWNERS);
+        const sent = events.find((event) => event.kind === "message.sent")!;
+        const [taskId, turnId] = [String(sent.taskId), e.begin(String(sent.payload.messageId))];
+        expect(await (await e.session(taskId)).calendar()).toMatchObject(OK);
+        // Made a brief's while its run is on, which a restart then starts again as one.
+        const brief = { purpose: "brief", reads: [{ kind: "overnight" }] };
+        const deliver = { chat: true, phone: false };
+        e.commit("checkin.update", { checkInId, ...brief, deliver }, OWNERS);
+        const ids = { botId: BOT, taskId, turnId, asksChanges: true };
+        freezeBrief(e.record, ids, (given) => e.commit("brief.hand", given));
+        const handed = e.record.view((state) => state.briefHandoff(turnId));
+        expect(handed === undefined).toBe(from === SAMS);
+      }
+    });
+  }
 
   if (!team)
     it("#4187: with no team, a chat a phone with fewer rights wrote in is read as ever once a message came from Slack", async () => {

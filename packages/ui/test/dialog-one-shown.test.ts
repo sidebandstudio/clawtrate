@@ -78,6 +78,7 @@ const opener = { isConnected: true, closest: () => null, focus: vi.fn() };
 beforeEach(async () => {
   dialogs = {};
   drawn = true;
+  opener.isConnected = true;
   opener.focus.mockClear();
   vi.stubGlobal("document", { activeElement: opener });
   vi.stubGlobal("requestAnimationFrame", (work: () => void) => work());
@@ -148,4 +149,23 @@ it("#4187: a sheet opened in a pane that shows just after it takes the keyboard 
   drawn = true;
   nextFrame();
   expect(asks.focus).toHaveBeenCalledOnce();
+});
+
+it("#4996: with what opened it gone, closing a sheet gives the keyboard to the chat's message field", async () => {
+  const field = {
+    isConnected: true,
+    closest: () => null,
+    getClientRects: () => [{}],
+    focus: vi.fn(),
+  };
+  const body = {};
+  opener.isConnected = false;
+  vi.stubGlobal("document", {
+    activeElement: body,
+    body,
+    querySelector: (selector: string) => (selector === ".composer-input" ? field : null),
+  });
+  await draw([]);
+  expect(opener.focus).not.toHaveBeenCalled();
+  expect(field.focus).toHaveBeenCalledOnce();
 });

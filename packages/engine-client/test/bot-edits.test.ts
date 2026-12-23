@@ -1,7 +1,12 @@
 // A change to one of a bot's lists sends only what the person added or removed, so what another
 // device changed in between stays: against a real engine in this process, two devices on it.
 import type { BridgeCommand, ConnectionState } from "@clawtrate/core";
-import { initialState, parseBridgeCommand } from "@clawtrate/core";
+import {
+  CHANGED_WHILE_CHOOSING,
+  EFFORT_CHANGED_ELSEWHERE,
+  initialState,
+  parseBridgeCommand,
+} from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { OutcomeUnknownError } from "../src/errors.ts";
 import { welcomed } from "../src/fold/connection.ts";
@@ -373,4 +378,58 @@ describe("#4608: a change is worked out from the list the person saw", () => {
       expect(denied(mac, ada)).toEqual(["shell"]);
     },
   );
+});
+
+describe("#1707: the effort menu's choice", () => {
+  const choose = (
+    me: Peer,
+    botId: string,
+    effort: string,
+    shownEffort: string | null,
+    at = stamp(me.client),
+  ) =>
+    me.apply(
+      parseBridgeCommand({
+        type: "setBotEffort",
+        botId,
+        provider: "codex",
+        model: "gpt-a",
+        effort,
+        shownEffort,
+        stamp: at,
+      }),
+    );
+
+  it("#1707: an effort chosen from a menu drawn before another device's choice is refused, and that choice stays", async () => {
+    const { phone, mac, ada } = await twoDevices();
+    await choose(mac, ada, "low", null);
+    await until(phone.client, () => phone.client.bot(ada)?.effort === "low");
+    // Sent at once, as when the phone hasn't yet heard of the other device's choice.
+    await choose(mac, ada, "medium", "low");
+    await expect(choose(phone, ada, "high", "low")).rejects.toThrow(EFFORT_CHANGED_ELSEWHERE);
+    await until(phone.client, () => phone.client.bot(ada)?.effort === "medium");
+    expect(mac.client.bot(ada)?.effort).toBe("medium");
+    // Held to the effort it shows now, it is taken.
+    await choose(phone, ada, "high", "medium");
+    await until(mac.client, () => mac.client.bot(ada)?.effort === "high");
+  });
+
+  it("#1707: an effort chosen again after its reply was lost is taken, though the menu still shows the old one", async () => {
+    const { phone, mac, ada } = await twoDevices();
+    await choose(mac, ada, "low", null);
+    await until(phone.client, () => phone.client.bot(ada)?.effort === "low");
+    await choose(phone, ada, "high", "low");
+    // The reply never reached the menu, so the second tap sends the effort it still shows.
+    await choose(phone, ada, "high", "low");
+    await until(mac.client, () => mac.client.bot(ada)?.effort === "high");
+  });
+
+  it("#1707: an effort chosen on a screen drawn on another engine sends nothing", async () => {
+    const { phone, ada, sent } = await twoDevices();
+    const elsewhere = { ...stamp(phone.client), gatewayId: "0f0e0d0c-0b0a-4908-8706-050403020100" };
+    await expect(choose(phone, ada, "high", null, elsewhere)).rejects.toThrow(
+      CHANGED_WHILE_CHOOSING,
+    );
+    expect(sent()).toEqual([]);
+  });
 });

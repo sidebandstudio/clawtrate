@@ -280,6 +280,11 @@ export interface StateView
   chatService(taskId: string): ChatService | undefined;
   /** Whether the turn was given words from Slack or Discord of another chat, by a tool or a brief's list. */
   readService(turnId: string): boolean;
+  /**
+   * With a team, the lowest right someone else's words were said with that the turn was given from
+   * another chat, by a tool or a brief's list; undefined when it was given none.
+   */
+  readOthers(turnId: string): "manage" | "operate" | undefined;
   /** Whether the turn used one of the owner's connected accounts, one under way among them. */
   usedAccount(turnId: string): boolean;
   /**

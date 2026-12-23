@@ -74,7 +74,8 @@ export interface Person {
   holdsFiles(): () => void;
 }
 
-export async function bothEnds() {
+/** `reads`: the service lets a bot read its linked Slack channel. */
+export async function bothEnds({ reads }: { reads?: true } = {}) {
   const journal = createJournal();
   let port = (): number => 0;
   const open = new Set<Socket>();
@@ -102,7 +103,7 @@ export async function bothEnds() {
   });
   await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${(relay.address() as AddressInfo).port}`;
-  const server = await createServer({ origin });
+  const server = await createServer({ origin, ...(reads && { reads }) });
   const { world } = server;
   port = () => world.host.port;
   journal.also(() => [
@@ -358,7 +359,10 @@ export function atSlack(ends: Ends): Person {
     async opens(url) {
       const { there, cookie } = await world.open(url);
       const state = there!.searchParams.get("state")!;
-      return (await world.comeBack(state, cookie, world.approve())).code!;
+      const code = world.approve();
+      // They allow all of what is asked for.
+      slack.codes.get(code)!.scope = there!.searchParams.get("scope")!;
+      return (await world.comeBack(state, cookie, code)).code!;
     },
     async chooses(where) {
       await say(where, "here", {});

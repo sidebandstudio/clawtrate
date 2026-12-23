@@ -673,6 +673,33 @@ describe("the transcript", () => {
     });
     expect(transcript.items.map((item) => [item.role, item.id])).toEqual([["user", "m1"]]);
   });
+
+  it("#4124: a question that arrives in an open chat keeps its program's mark that the answer is a secret", () => {
+    const asked = (requestId: string, more: Record<string, unknown>) =>
+      event("request.changed", {
+        turnId: "u2",
+        requestId,
+        kind: "question",
+        prompt: "Which key?",
+        options: [],
+        status: "open",
+        ...more,
+      });
+    const record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Hi",
+        ordinal: 1,
+        startsTurn: "u2",
+      }),
+      event("turn.began", { turnId: "u2", canSteer: false }),
+      asked("key", { secret: true }),
+      asked("other", {}),
+    ]);
+    const { questions } = transcriptOf("t1", record, 5);
+    expect(questions.map((card) => card.questions[0]?.secret)).toEqual([true, undefined]);
+  });
 });
 
 describe("F-721: an approval's action and when it was answered", () => {
@@ -721,6 +748,33 @@ describe("F-721: an approval's action and when it was answered", () => {
       expect.objectContaining({ id: "u3:a", answeredAt: answered.occurredAt }),
     ]);
   });
+});
+
+it("#5046: an approval that arrives in an open chat says why the bot asks and that only the owner may allow it, as after a reload", () => {
+  const options = [
+    { id: "accept", label: "Allow" },
+    { id: "decline", label: "Decline" },
+  ];
+  const asked = (requestId: string, more: Record<string, unknown>) =>
+    event("request.changed", {
+      ...{ turnId: "u3", requestId, kind: "approval", prompt: "Open the garden calendar" },
+      ...{ options, status: "open", ...more },
+    });
+  const record = applyEvents(empty, [
+    event("message.sent", {
+      ...{ messageId: "m1", role: "person", text: "Hi", ordinal: 1, startsTurn: "u3" },
+    }),
+    event("turn.began", { turnId: "u3", canSteer: false }),
+    asked("rule", { ruleAsked: true }),
+    asked("owner", { ownerOnly: true }),
+    asked("other", {}),
+  ]);
+  const cards = transcriptOf("t1", record, 5).approvals;
+  expect(cards.map(({ ruleAsked, ownerOnly }) => [ruleAsked, ownerOnly])).toEqual([
+    [true, undefined],
+    [undefined, true],
+    [undefined, undefined],
+  ]);
 });
 
 it("#4211: a call waiting for approval is its waiting card, then runs again once answered", () => {
@@ -1330,7 +1384,9 @@ describe("the shell and the connection", () => {
   it("#4124: carries whether Tailscale serves the engine and could, once the engine has looked", () => {
     const tunnelOf = (state: typeof initialState) => state.connection.tunnel;
     const with$ = (
-      tunnel: { on: boolean; available: boolean; reason?: "not-found" | "failed" } | undefined,
+      tunnel:
+        | { on: boolean; available: boolean; reason?: "not-found" | "failed" | "unavailable" }
+        | undefined,
       from = initialState,
     ) =>
       foldShell(
@@ -1345,6 +1401,8 @@ describe("the shell and the connection", () => {
     expect(with$({ on: false, available: false }).connection).not.toHaveProperty("tunnel");
     const missing = with$({ on: false, available: false, reason: "not-found" });
     expect(tunnelOf(missing)).toEqual({ on: false, available: false });
+    // As a paired device is told it (#5015).
+    expect(with$({ on: false, available: false, reason: "unavailable" }, missing)).toBe(missing);
     const ready = with$({ on: false, available: true }, missing);
     expect(tunnelOf(ready)).toEqual({ on: false, available: true });
     expect(with$({ on: false, available: true }, ready)).toBe(ready);

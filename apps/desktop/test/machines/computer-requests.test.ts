@@ -8,6 +8,7 @@ import type { EngineClient } from "@clawtrate/engine-client";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
+import { ASK_MS, computerAsking, QUIET_AFTER_NO_MS } from "../../src/host/computer-asks.ts";
 import {
   AGAIN_EVERY_MS,
   againLimit,
@@ -18,6 +19,7 @@ import {
   computersHere,
   type Answer,
   type ComputersHere,
+  type Elsewhere,
 } from "../../src/host/computer-requests.ts";
 import {
   sealedMachineStore,
@@ -100,6 +102,7 @@ const standHere = (
   rename: async () => ({ refused: "not-allowed" }),
   add,
   remove: async () => ({ refused: "not-allowed" }),
+  stoppedAt: () => "unknown",
 });
 
 describe("#3873: the requests the Mac app carries out", () => {
@@ -1150,6 +1153,324 @@ describe("#3873: a bot's removal of a computer, as the app makes it", () => {
   });
 });
 
+describe("#3873: a bot on another computer asks, and the person answers in this app", () => {
+  const MINUTE = 60_000;
+  const OFFICE = {
+    ...home("home-1", "Office", "ssh", true),
+    ...{ called: "Office", ownName: "mini-2", current: true },
+  };
+  const STUDIO = home("home-2", "Studio", "code", true);
+  const DONE = { asked: "done" };
+
+  /** The app with OFFICE and STUDIO listed, asked by the engine on `from`, at a time the test moves. */
+  function asked(from: BotHome = STUDIO, homes = [OFFICE, STUDIO]) {
+    const clock = { at: 1_000_000 };
+    const asking = computerAsking(() => clock.at);
+    const here = standHere(homes, undefined, async (name) => ({
+      added: { name, connected: false },
+    }));
+    here.remove = async ({ name, kind }) => ({ removed: { name, kind: kind as "ssh" | "code" } });
+    const [add, remove] = [vi.spyOn(here, "add"), vi.spyOn(here, "remove")];
+    const limit = againLimit(() => clock.at);
+    let gone = () => {};
+    const elsewhere = (id: string, name: string): Elsewhere => ({
+      ...{ asking, limit, id, name: () => name },
+      whenGone(listener) {
+        gone = listener;
+        return () => (gone = () => {});
+      },
+    });
+    const stand = standClient();
+    const leave = carryOn(
+      ...([stand.client, "elsewhere", here, limit, elsewhere(from.id, from.name)] as const),
+    );
+    let sent = 0;
+    const wants = (action: "ask-add" | "ask-remove", found: string, computer?: string) =>
+      stand.ask({
+        ...{ requestId: `r${(sent += 1)}`, action, found },
+        ...(computer !== undefined && { computer }),
+      });
+    /** The question that waits, once the app has looked up what it is about. */
+    const question = () => vi.waitFor(() => asking.now!.ask ?? Promise.reject(new Error("none")));
+    const say = async (yes: boolean) => asking.answer((await question()).id, yes);
+    return {
+      ...{ clock, asking, here, add, remove, limit, elsewhere, stand, leave, wants, question, say },
+      lost: () => gone(),
+      last: () => `r${sent}`,
+    };
+  }
+
+  it("#3873: an add is asked with this Mac's own facts, and made only on a yes; the engine is told only that it was done", async () => {
+    const e = asked();
+    const answer = e.wants("ask-add", " PI ");
+    expect(await e.question()).toEqual({
+      ...{ id: "ask-1", from: "Studio", what: "add", name: "pi", address: "pi.example" },
+      ...{ askedAt: e.clock.at, expiresAt: e.clock.at + ASK_MS },
+    });
+    expect(e.add).not.toHaveBeenCalled();
+    expect(await e.say(true)).toEqual({ kind: "answered" });
+    expect(await answer).toEqual(DONE);
+    expect(e.add.mock.calls).toEqual([["pi"]]);
+    expect(e.asking.now).toBeUndefined();
+    // A second press of the same button.
+    expect(e.asking.answer("ask-1", true)).toEqual({ kind: "gone" });
+    expect(e.add).toHaveBeenCalledTimes(1);
+  });
+
+  it("#3873: a removal says which of the two it is, what the app shows, and where the bot that asks works", async () => {
+    const own = asked(OFFICE);
+    const removing = own.wants("ask-remove", "office");
+    expect(await own.question()).toMatchObject({
+      ...{ what: "remove", from: "Office", name: "Office", kind: "ssh" },
+      ...{ ownName: "mini-2", shown: true, asker: true },
+    });
+    await own.say(true);
+    expect(await removing).toEqual(DONE);
+    expect(own.remove.mock.calls).toEqual([[OFFICE]]);
+    // One that only leaves the list stops no bot.
+    const code = asked(STUDIO);
+    void code.wants("ask-remove", "Studio");
+    const { id: _, askedAt: __, expiresAt: ___, ...facts } = await code.question();
+    expect(facts).toEqual({ what: "remove", from: "Studio", name: "Studio", kind: "code" });
+  });
+
+  it("#3873: a name that is no computer here, one listed already, or more than one is only not found, with nobody asked", async () => {
+    const twins = [
+      { ...home("home-3", "Attic · 1A2B", "ssh"), ownName: "Attic" },
+      { ...home("home-4", "Attic · 3C4D", "ssh"), ownName: "Attic" },
+    ];
+    const added = home("home-5", "mini-2", "ssh");
+    const thisMac = { ...home("home-6", "Den", "code"), thisMac: true as const };
+    for (const [action, found] of [
+      ["ask-add", "nothing"],
+      ["ask-add", "pi.example"],
+      ["ask-add", "mini-2"],
+      ["ask-remove", "nothing"],
+      ["ask-remove", "home-1"],
+      ["ask-remove", "Attic"],
+      ["ask-remove", "Attic · 1A2B"],
+      ["ask-remove", "Den"],
+    ] as const) {
+      const e = asked(STUDIO, [STUDIO, ...twins, added, thisMac]);
+      const shown = vi.fn();
+      e.asking.follow(shown);
+      expect(await e.wants(action, found), found).toEqual({ refused: "not-found" });
+      expect(shown).not.toHaveBeenCalled();
+    }
+  });
+
+  it("#3873: an id and a name that don't belong together are not found, and together they ask of that one", async () => {
+    for (const [found, computer] of [
+      ["Office", "home-2"],
+      ["Studio", "home-1"],
+      ["Office", "home-9"],
+    ] as const) {
+      const e = asked();
+      const answer = await e.wants("ask-remove", found, computer);
+      expect(answer, `${found} ${computer}`).toEqual({ refused: "not-found" });
+      expect(e.asking.now).toBeUndefined();
+    }
+    const e = asked();
+    void e.wants("ask-remove", "Studio", "home-2");
+    expect(await e.question()).toMatchObject({ what: "remove", name: "Studio", kind: "code" });
+  });
+
+  it("#3873: a no changes nothing, and the next one within ten minutes doesn't open by itself", async () => {
+    const e = asked();
+    const first = e.wants("ask-add", "pi");
+    await e.say(false);
+    expect(await first).toEqual({ asked: "declined" });
+    expect(e.add).not.toHaveBeenCalled();
+    e.clock.at += QUIET_AFTER_NO_MS - 1;
+    const second = e.wants("ask-add", "pi");
+    expect((await e.question()).quiet).toBe(true);
+    await e.say(true);
+    expect(await second).toEqual(DONE);
+    e.clock.at += QUIET_AFTER_NO_MS;
+    void e.wants("ask-remove", "Office");
+    expect(await e.question()).not.toHaveProperty("quiet");
+  });
+
+  it("#3873: one question at a time for every computer, and one request a minute, also when a name wasn't found", async () => {
+    const e = asked();
+    const other = standClient();
+    carryOn(other.client, "elsewhere", e.here, e.limit, e.elsewhere("home-1", "Office"));
+    let sent = 0;
+    const second = () =>
+      other.ask({ requestId: `o${(sent += 1)}`, action: "ask-add", found: "pi" });
+    expect(await e.wants("ask-add", "nothing")).toEqual({ refused: "not-found" });
+    expect(await second()).toEqual({ refused: "too-soon" });
+    // A computer isn't tried again for another engine in that minute either.
+    const again = { requestId: "a1", action: "connect-again", computer: "home-1" };
+    OFFICE.connected = false;
+    expect(await other.ask(again)).toEqual({ refused: "too-soon" });
+    OFFICE.connected = true;
+    e.clock.at += AGAIN_EVERY_MS;
+    const held = Promise.withResolvers<Answer>();
+    e.add.mockReturnValueOnce(held.promise);
+    const first = e.wants("ask-add", "pi");
+    await e.question();
+    e.clock.at += AGAIN_EVERY_MS;
+    expect(await second()).toEqual({ refused: "asking" });
+    // Allowed, it is being made.
+    await e.say(true);
+    expect(await second()).toEqual({ refused: "busy" });
+    held.resolve({ added: { name: "pi", connected: true } });
+    expect(await first).toEqual(DONE);
+    void second();
+    expect(await e.question()).toMatchObject({ from: "Office", name: "pi" });
+  });
+
+  it("#3873: a stopped bot's question goes, as does one whose computer's connection goes, and no yes comes after it", async () => {
+    for (const end of ["withdraw", "lost", "leave"] as const) {
+      const e = asked();
+      const answer = e.wants("ask-add", "pi");
+      const { id } = await e.question();
+      if (end === "withdraw") void e.stand.ask({ requestId: e.last(), action: "withdraw" });
+      else e[end]();
+      expect(await answer, end).toEqual({ asked: "declined" });
+      expect(e.asking.now).toBeUndefined();
+      expect(e.asking.answer(id, true)).toEqual({ kind: "gone" });
+      expect(e.add).not.toHaveBeenCalled();
+      // One that comes soon after it doesn't open by itself either.
+      if (end !== "withdraw") continue;
+      e.clock.at += MINUTE;
+      void e.wants("ask-add", "pi");
+      expect((await e.question()).quiet).toBe(true);
+    }
+  });
+
+  it("#3873: past its ten minutes a yes isn't taken, also while the question still stands", async () => {
+    const e = asked();
+    const answer = e.wants("ask-add", "pi");
+    const { id } = await e.question();
+    e.clock.at += ASK_MS;
+    expect(e.asking.answer(id, true)).toEqual({ kind: "gone" });
+    expect(await answer).toEqual({ asked: "declined" });
+    expect(e.add).not.toHaveBeenCalled();
+    expect(e.asking.now).toBeUndefined();
+    void e.wants("ask-add", "pi");
+    expect((await e.question()).quiet).toBe(true);
+  });
+
+  it("#3873: once allowed, a Stop doesn't end it, and one that didn't work says only that, here with its name and why", async () => {
+    const e = asked();
+    const held = Promise.withResolvers<Answer>();
+    e.add.mockReturnValueOnce(held.promise);
+    const answer = e.wants("ask-add", "pi");
+    await e.say(true);
+    void e.stand.ask({ requestId: e.last(), action: "withdraw" });
+    held.resolve({ outcome: "not-added", name: "pi", step: "reach" });
+    expect(await answer).toEqual({ asked: "not-done" });
+    expect(e.asking.now).toEqual({
+      notDone: { id: "ask-1", what: "add", name: "pi", why: "reach" },
+    });
+    // The next question takes its place.
+    e.clock.at += MINUTE;
+    void e.wants("ask-remove", "Office");
+    await e.question();
+    expect(e.asking.now).not.toHaveProperty("notDone");
+  });
+
+  it("#3873: why an allowed change didn't work is kept here, whatever stopped it, and never told", async () => {
+    const [NAME, ADD] = [{ name: "pi" }, { id: "ask-1", what: "add", name: "pi" }];
+    for (const [answer, why] of [
+      [{ outcome: "not-added", ...NAME, step: "install" }, { why: "install" }],
+      [{ outcome: "needs-person", ...NAME }, { why: "needs-person" }],
+      [
+        { outcome: "needs-person", ...NAME, installed: true },
+        { why: "needs-person", installed: true },
+      ],
+      [{ refused: "busy" }, { why: "busy" }],
+      [{ refused: "changed" }, { why: "changed" }],
+      [null, { why: "app" }],
+      [{ outcome: "already", ...NAME }, null],
+    ] as [Answer | null, object | null][]) {
+      const e = asked();
+      e.add.mockImplementationOnce(async () => answer ?? Promise.reject(new Error("x")));
+      const told = e.wants("ask-add", "pi");
+      await e.say(true);
+      expect(await told).toEqual(why === null ? DONE : { asked: "not-done" });
+      expect(e.asking.now).toEqual(why === null ? undefined : { notDone: { ...ADD, ...why } });
+    }
+    const REMOVE = { id: "ask-1", what: "remove", name: "Office", kind: "ssh" };
+    for (const [answer, why] of [
+      ...(["list", "unknown", "reach", "half", "there"] as const).map(
+        (stop) => [{ outcome: "not-removed", name: "Office", stop }, stop] as const,
+      ),
+      [{ refused: "busy" }, "busy"],
+      [null, "unknown"],
+      // Off the list already.
+      [{ refused: "not-found" }, null],
+    ] as (readonly [Answer | null, string | null])[]) {
+      const homes = [OFFICE, STUDIO];
+      const e = asked(STUDIO, homes);
+      e.remove.mockImplementationOnce(async () => answer ?? Promise.reject(new Error("x")));
+      const told = e.wants("ask-remove", "Office");
+      await e.question();
+      if (why === null) homes.shift();
+      await e.say(true);
+      expect(await told).toEqual(why === null ? DONE : { asked: "not-done" });
+      expect(e.asking.now).toEqual(why === null ? undefined : { notDone: { ...REMOVE, why } });
+    }
+  });
+
+  it("#3873: a computer the person removed meanwhile whose entry stayed in the list isn't said as removed", async () => {
+    const gone = { ...OFFICE, connected: false, ended: true as const };
+    const homes: BotHome[] = [OFFICE, STUDIO];
+    const list = [{ id: "home-1", removal: { state: "save-failed" } } as KeptMachineEntry];
+    const { runtime, set } = standRuntime(gone);
+    set((now) => ({
+      ...now,
+      connection: { ...now.connection, machine: { ...now.connection.machine!, list } },
+    }));
+    const e = asked(STUDIO, homes);
+    const page = computersHere(runtime);
+    e.here.wayBack = page.wayBack;
+    e.here.stoppedAt = page.stoppedAt;
+    const told = e.wants("ask-remove", "Office");
+    await e.question();
+    // Clawtrate is off it, and the list couldn't be written: its page offers only Remove.
+    homes[0] = gone;
+    await e.say(true);
+    expect(await told).toEqual({ asked: "not-done" });
+    expect(e.remove).not.toHaveBeenCalled();
+    expect(e.asking.now).toEqual({
+      notDone: { id: "ask-1", what: "remove", name: "Office", kind: "ssh", why: "list" },
+    });
+  });
+
+  it("#3873: after ten minutes with no answer the question goes, and the engine is told no", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const e = asked();
+    const answer = e.wants("ask-add", "pi");
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(ASK_MS - 1);
+    expect(e.asking.now?.ask).toBeDefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await answer).toEqual({ asked: "declined" });
+    expect(e.asking.now).toBeUndefined();
+  });
+
+  it("#3873: what it is asked is a name, for a removal with its own id, and nothing else, and this Mac's own engine asks no question this way", async () => {
+    const id = "6f1d0c2e-9a7b-4c1d-8e2f-0a1b2c3d4e5f";
+    for (const action of ["ask-add", "ask-remove"] as const) {
+      const asks = { requestId: id, action, found: "pi" };
+      expect(carriedAction(asks)).toEqual({ action, found: "pi" });
+      const own = { computer: "home-1" };
+      if (action === "ask-remove")
+        expect(carriedAction({ ...asks, ...own })).toEqual({ action, found: "pi", ...own });
+      const noId = action === "ask-add" ? own : { computer: "home 1" };
+      for (const wrong of [{ address: "pi.example" }, noId, { found: "" }])
+        expect(carriedAction({ ...asks, ...wrong }), JSON.stringify(wrong)).toBeUndefined();
+      const { client, ask } = standClient();
+      carryOn(client, "this-mac", standHere([OFFICE]));
+      expect(await ask(asks)).toEqual({ refused: "not-allowed" });
+    }
+  });
+});
+
 describe("#3873: which engine asks is known from the client it came on", () => {
   it("#3873: this Mac's engine and a machine's engine over SSH are each carried for, as what they are", async () => {
     const { runtime } = await withBox();
@@ -1160,10 +1481,14 @@ describe("#3873: which engine asks is known from the client it came on", () => {
     });
     const onLocal = vi.spyOn(runtime.local, "carryComputers");
     const onBox = vi.spyOn(boxClient, "carryComputers");
-    const stop = carryComputers(runtime);
+    const asking = computerAsking();
+    asking.follow((asks) => runtime.showComputerAsks(asks));
+    const stop = carryComputers(runtime, asking);
     onTestFinished(stop);
-    // Each engine is told what this app carries, so it asks nothing else.
-    for (const spy of [onLocal, onBox]) expect(spy.mock.calls[0]![1]).toEqual(Object.keys(CARRIED));
+    // Each engine is told what this app carries for it, so it asks nothing else.
+    const every = Object.keys(CARRIED);
+    expect(onBox.mock.calls[0]![1]).toEqual(every);
+    expect(onLocal.mock.calls[0]![1]).toEqual(every.filter((action) => !action.startsWith("ask-")));
     const ask = (spy: typeof onLocal) =>
       new Promise<unknown>((resolve) =>
         spy.mock.calls[0]![0]({ requestId: "r1", action: "list" } as never, resolve),
@@ -1173,5 +1498,22 @@ describe("#3873: which engine asks is known from the client it came on", () => {
     expect(fromBox.listed).toEqual([expect.objectContaining({ name: "box", kind: "ssh" })]);
     const fromHere = (await ask(onLocal)) as Answer & { found: unknown[] };
     expect(Array.isArray(fromHere.found)).toBe(true);
+    // The question stands in the state every window reads, with the asking computer's name here.
+    const answered = new Promise<unknown>((resolve) =>
+      onBox.mock.calls[0]![0](
+        { requestId: "r2", action: "ask-remove", found: "BOX" } as never,
+        resolve,
+      ),
+    );
+    const question = await until(
+      runtime.client.store,
+      () => runtime.client.state.computerAsks?.ask,
+    );
+    expect(question).toMatchObject({
+      ...{ what: "remove", from: "box", name: "box", kind: "ssh", asker: true },
+    });
+    expect(asking.answer(question.id, false)).toEqual({ kind: "answered" });
+    expect(await answered).toEqual({ asked: "declined" });
+    expect(runtime.client.state).not.toHaveProperty("computerAsks");
   });
 });

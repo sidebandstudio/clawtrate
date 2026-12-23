@@ -6,6 +6,7 @@
 // characters (`bounds.ts`).
 
 import { MAX_QUOTES, MAX_QUOTE_CHARS, type ReplyQuote } from "./quotes.ts";
+import type { ComputerAsk, ComputerAsks } from "./computer-asks.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
 import type { LanState, PhoneJoined } from "./phone-wifi.ts";
@@ -25,6 +26,7 @@ import {
 import {
   MAX_KEPT_MACHINES,
   MAX_MACHINE_RESULTS_CHARS,
+  MAX_SSH_NAME_CHARS,
   type KeptMachineEntry,
   type KeptMachineState,
   type MachineCheck,
@@ -286,6 +288,7 @@ import type {
   MissedRun,
   MessageReaction,
   PairingRequest,
+  PersonShown,
   ReplyReference,
   AnsweredQuestion,
   ScopeUpgradeState,
@@ -849,6 +852,7 @@ const replyQuote = object<ReplyQuote>()({
   cut: FLAG,
   from: NAME,
 });
+const person = object<PersonShown>()({ name: NAME, owner: FLAG, you: FLAG });
 export const OUTGOING: Bound = object<OutgoingMessage>()({
   id: ID,
   retryGatewayId: ID,
@@ -875,6 +879,8 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   onItsWay: FLAG,
   unmarked: FLAG,
   gatewayId: ID,
+  from: person,
+  cantChange: FLAG,
 });
 const questionOption = object<QuestionOption>()({
   index: NUMBER,
@@ -890,6 +896,7 @@ const questionItem = object<QuestionItem>()({
   optionsOmitted: NUMBER,
   multiSelect: FLAG,
   allowsOther: FLAG,
+  secret: FLAG,
 });
 /** A record the gateway sent that settled a request, and where it came from. */
 const settlingRecord = object<SettlingRecord>()({ via: NAME, record: json(MAX_RECORD_CHARS) });
@@ -1180,6 +1187,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
     botId: ID,
     ...changesSaid,
     runs: object<BotChangesSaid>()(changesSaid),
+    outside: FLAG,
   }),
   "skill-learned": object<Extract<EngineLine, { kind: "skill-learned" }>>()({
     kind: ENUM,
@@ -1300,6 +1308,12 @@ const engineLine = union<EngineLine, "kind">("kind")({
     mark: ENUM,
     works: ENUM,
     answered: FLAG,
+  }),
+  "run-stopped": object<Extract<EngineLine, { kind: "run-stopped" }>>()({
+    kind: ENUM,
+    turnId: ID,
+    name: LINE_NAME,
+    owner: FLAG,
   }),
 });
 const briefSource = union<BriefSource, "kind">("kind")({
@@ -1439,6 +1453,8 @@ const item = flagged<TranscriptItem>()({
   sessionNoticeAfter: NUMBER,
   sender: ENUM,
   via: ENUM,
+  from: person,
+  cantChange: FLAG,
   engineLine,
   missedRun,
   runsUsed: NUMBER,
@@ -1772,6 +1788,8 @@ const bot = flagged<Bot>()({
   archivedTasks: NUMBER,
   worksOn: ID,
   needsSubscription: FLAG,
+  cantChat: FLAG,
+  cantStartMain: FLAG,
 });
 const nameLine = object<NameLine>()({
   botId: ID,
@@ -1964,6 +1982,8 @@ const task = flagged<Task>()({
   personAtMac: FLAG,
   usesMac: FLAG,
   mayUseMac: FLAG,
+  cantChange: FLAG,
+  cantDelete: FLAG,
 });
 /** The rail's arrangement as the gateway keeps it (`sidebar.ts`). */
 const sidebarId = id(MAX_SIDEBAR_ID_CHARS);
@@ -2028,6 +2048,7 @@ const providerLimit = object<ProviderLimit>()({
   account: ID,
   none: FLAG,
   endedAt: NUMBER,
+  notTold: FLAG,
 });
 /** OpenClaw's settings (`gateway-settings.ts`): the waiting edits and the last write. */
 const settingText = text(MAX_SETTING_PATH_CHARS + 2);
@@ -2646,6 +2667,11 @@ export const HELP: Bound = object<HelpState>()({
 });
 
 /** Every part of the state but the transcripts, and the transcripts as one map. */
+/** The fields of each kind of a type that has several. */
+type AnyOf<T> = { [K in T extends unknown ? keyof T : never]: unknown };
+/** A computer's name as this app shows it: at its longest, an SSH name. */
+const COMPUTER_NAME = text(MAX_SSH_NAME_CHARS + 2);
+
 /** Where a Slack or Discord link answers (`ServiceLinkPlace`). */
 const SERVICE_LINK_PLACE = {
   service: ENUM,
@@ -2785,6 +2811,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         use: ENUM,
         needsUpdate: FLAG,
         read: ENUM,
+        readEnded: ENUM,
         trouble: ENUM,
       }),
     ),
@@ -2870,6 +2897,31 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       }),
     ),
     answered: object<NonNullable<Joining["answered"]>>()({ id: ID, yes: FLAG }),
+  }),
+  computerAsks: object<ComputerAsks>()({
+    ask: object<AnyOf<ComputerAsk>>()({
+      id: ID,
+      from: COMPUTER_NAME,
+      askedAt: NUMBER,
+      expiresAt: NUMBER,
+      quiet: FLAG,
+      chosen: FLAG,
+      name: COMPUTER_NAME,
+      what: ENUM,
+      address: text(302),
+      kind: ENUM,
+      ownName: COMPUTER_NAME,
+      shown: FLAG,
+      asker: FLAG,
+    }),
+    notDone: object<AnyOf<NonNullable<ComputerAsks["notDone"]>>>()({
+      id: ID,
+      name: COMPUTER_NAME,
+      what: ENUM,
+      why: ENUM,
+      installed: FLAG,
+      kind: ENUM,
+    }),
   }),
   engineWork: object<EngineWork>()({
     joined: FLAG,

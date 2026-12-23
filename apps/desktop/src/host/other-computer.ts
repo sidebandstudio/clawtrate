@@ -701,8 +701,12 @@ export function botHome(
   current: boolean,
   state: ClawtrateState,
 ): BotHome {
-  const { connection, engineUpdate, bots, tasksByBot, sidebar } = state;
+  const { connection, discovery, engineUpdate, bots, tasksByBot, sidebar } = state;
   const connected = connection.status === "connected" && connection.gatewayId !== null;
+  const { tasksRead } = discovery;
+  const read =
+    tasksRead?.gatewayId === connection.gatewayId &&
+    tasksRead.connectedAt === connection.connectedAt;
   return {
     id,
     name,
@@ -710,6 +714,7 @@ export function botHome(
     current,
     connected,
     gatewayId: connection.gatewayId,
+    ...(connected && read && { tasksRead: true as const }),
     ...(connected && connection.serverVersion && { engineVersion: connection.serverVersion }),
     ...(engineUpdate && { engineUpdate }),
     ...(sidebar && { sidebar }),
@@ -1183,6 +1188,7 @@ export async function withOtherComputer(
       const gone = ended(remote);
       // Its bots go with its session.
       const own = remote === focused ? state : gone ? initialState : remote.client.state;
+      const { engineId } = remote.kept;
       botHomes.push({
         ...botHome(
           remote.id,
@@ -1193,6 +1199,7 @@ export async function withOtherComputer(
           own,
         ),
         ownName: ownName(remote.kept),
+        ...(own.connection.gatewayId === null && engineId !== undefined && { engineId }),
         ...(isHere(remote.kept) && { thisMac: true as const }),
         ...(remote.kept.called !== undefined && { called: remote.kept.called }),
         ...(gone ? { ended: true as const } : remote.fresh && { connecting: true as const }),

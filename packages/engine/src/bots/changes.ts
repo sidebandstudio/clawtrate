@@ -2,16 +2,18 @@
 // memory, a skill, a file it was given to keep, or its program's settings, and in the record its
 // rules, what it may do without asking, Ask before changes, and what a bot team tells it, which is
 // one of its instructions. With a team each change is kept with the person, or with nobody when it
-// isn't known who; never the text. A write from Settings and a bot's own tool are looked at around
+// isn't known who; never what those files say. A write from Settings and a bot's own tool are looked at around
 // the write itself, and what an agent wrote to the files directly as its turn ends, or as the engine
 // starts again when a restart cut the turn off. Of what is found in the files so (`found`), only who
-// started the run is known, and that is all that is said. A change to a skill bots share is one of
+// started the run is known, and that is all that is said. Of its instructions, its job and its
+// program's settings, what changed while no run of it went and nobody saved it here is kept too, as
+// changed outside its runs (`lookOutside`). A change to a skill bots share is one of
 // each bot it is on for. The owner sees the last change of each on the bot's page, and in a chat one
 // line (`bot-changed`) as a turn of theirs begins that may use an account they connected.
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { hashText } from "./files.ts";
-import { keyOf, ownFiles, partOf, type OwnFiles } from "./own-files.ts";
+import { BELOW, keyOf, LOOKED_AT, ownFiles, partOf, UNREAD, type OwnFiles } from "./own-files.ts";
 import type { EngineRecord } from "../record.ts";
 import type { LibraryRows } from "../library/rows.ts";
 import type { KeptBotTeam } from "./teams.ts";
@@ -38,7 +40,8 @@ const OWN_GAVE_WAY = ":given";
 
 /**
  * What differs between two looks at a bot's files. Where one couldn't see all, only what both saw
- * is told apart, and that there is too much to see is itself a change of the instructions.
+ * is told apart, and that there is too much to see of what it goes by is itself a change of the
+ * instructions.
  */
 function changedIn(before: OwnFiles, after: OwnFiles): Change[] {
   const unseen = new Set([...before.unseen, ...after.unseen]);
@@ -55,8 +58,8 @@ function changedIn(before: OwnFiles, after: OwnFiles): Change[] {
     const now = states.get(part)!;
     return { ...partOf(part), state: now.length === 0 ? null : hashText(now.join("\n")) };
   });
-  const cut = after.unseen.length > 0 && before.unseen.length === 0;
-  if (cut && !parts.has(keyOf({ what: "instructions" })))
+  const [wasCut, cut] = [before, after].map((look) => look.unseen.some((path) => path !== BELOW));
+  if (cut && !wasCut && !parts.has(keyOf({ what: "instructions" })))
     changes.push({ what: "instructions", state: "cut" });
   return changes;
 }
@@ -101,6 +104,65 @@ export function keepCutOff(record: EngineRecord, root: string): void {
   }
 }
 
+/** The parts of which a change outside the bot's runs is kept: no work of the engine's own is theirs. */
+const OUTSIDE: ReadonlySet<ChangedPart["what"]> = new Set(["instructions", "job", "allowed"]);
+
+/** Of a look, what a change outside runs is told by: what it read. */
+function forOutside({ files, unseen }: OwnFiles): OwnFiles {
+  const own = [...files].filter(([, { part }]) => OUTSIDE.has(partOf(part).what));
+  const unread = own.flatMap(([path, { state }]) => (state === UNREAD ? [path] : []));
+  return { files: new Map(own), unseen: [...unseen, ...unread] };
+}
+
+/** Keeps the look as the bot's last, which what changes outside its runs is told by. */
+function keepLast(record: EngineRecord, look: ReturnType<typeof lookAt>): void {
+  if (look === undefined) return;
+  const { files, unseen } = forOutside(look.files);
+  const kept = JSON.stringify({ of: LOOKED_AT, files: [...files], unseen });
+  if (kept !== record.lastLook(look.botId)) record.keepLastLook(look.botId, kept);
+}
+
+/**
+ * Looks at a bot's files as one of its turns is about to begin, or before a write from Settings.
+ * While no run of it goes that tells its own changes, what is not as the last look left it changed
+ * outside its runs, and is kept so, with nobody's name.
+ */
+export function lookOutside(
+  record: EngineRecord,
+  root: string,
+  botId: string | undefined,
+  at = Date.now(),
+): ReturnType<typeof lookAt> {
+  const look = lookAt(record, root, botId);
+  if (look === undefined || record.runsWithLook(look.botId)) return look;
+  const last = JSON.parse(record.lastLook(look.botId) ?? "{}");
+  const here = record.view((state) => state.bot(look.botId)?.worksOn) === null;
+  if (here && last.of === LOOKED_AT && look.files.files.size > 0) {
+    const before = { files: new Map(last.files), unseen: last.unseen } as OwnFiles;
+    // Only what was seen is said.
+    const changes = changedIn(before, forOutside(look.files)).filter(
+      ({ state }) => state !== "cut",
+    );
+    const payload = { botId: look.botId, changes, outside: true };
+    const id = `bot-changed:${randomUUID()}`;
+    if (changes.length > 0) record.commit({ id, kind: "bot.files.changed", payload, at });
+  }
+  if (here) keepLast(record, look);
+  else record.keepLastLook(look.botId, null);
+  return look;
+}
+
+/** The look a turn's change is told by, kept with the turn (`lookKept`) and as the bot's last. */
+export function keepBefore(
+  record: EngineRecord,
+  turnId: string,
+  look: ReturnType<typeof lookAt>,
+): ReturnType<typeof lookAt> {
+  record.keepLook(turnId, lookKept(look));
+  keepLast(record, look);
+  return look;
+}
+
 /** Who a change is from: a client's connection, or the words of the turn it was made in. */
 type By =
   | { from: From | undefined }
@@ -123,6 +185,7 @@ export function keepChanges(
   if (before === undefined) return;
   const { botId } = before;
   const now = lookAt(record, root, botId);
+  keepLast(record, now);
   const changes = now === undefined ? [] : changedIn(before.files, now.files);
   const unseen =
     sure !== undefined && !changes.some(({ what, name }) => what === "skill" && name === sure.name);
@@ -191,6 +254,8 @@ interface Kept extends ChangedPart {
   person: string | null;
   /** Found in the files as a run ended: who made it isn't known. */
   found: boolean;
+  /** Found in them while no run went (`lookOutside`): nor is that. */
+  outside: boolean;
   state: string | null;
   /** When the first of these changes was made that no line said yet. */
   since: number;
@@ -206,6 +271,10 @@ export interface ChangesView {
   botChanges(botId: string): Kept[];
 }
 
+/** `bot_changes.found`: 0 for a change someone made, or how else it was found. */
+const FOUND = 1;
+const FOUND_OUTSIDE = 2;
+
 export const changesView = (db: DatabaseSync): ChangesView => ({
   botChanges: (botId) =>
     db
@@ -215,7 +284,8 @@ export const changesView = (db: DatabaseSync): ChangesView => ({
         what: String(row.what) as ChangedPart["what"],
         ...(row.name !== "" && { name: String(row.name) }),
         person: row.person_id === "" ? null : String(row.person_id),
-        found: row.found === 1,
+        found: row.found === FOUND,
+        outside: row.found === FOUND_OUTSIDE,
         state: row.state === null ? null : String(row.state),
         since: Number(row.since),
         at: Number(row.changed_at),
@@ -234,10 +304,10 @@ function lastChanges(state: StateView, botId: string): Kept[] {
 
 /**
  * `bot.changes`, for the owner alone: the last change of each part, and who made it, or of one that
- * was found who started the run (`run`).
+ * was found who started the run (`run`), or that no run went (`outside`).
  */
 export const botChanges = (state: StateView, botId: string): BotChange[] =>
-  lastChanges(state, botId).map(({ what, name, person, found, state: now, at }) => {
+  lastChanges(state, botId).map(({ what, name, person, found, outside, state: now, at }) => {
     const known = person === null ? undefined : state.person(person)?.name;
     const by: Pick<BotChange, "by"> =
       person !== null && person === state.ownerPerson()
@@ -251,6 +321,7 @@ export const botChanges = (state: StateView, botId: string): BotChange[] =>
       ...(now === null && { removed: true as const }),
       at,
       ...(found ? { run: by } : by),
+      ...(outside && { outside: true as const }),
     };
   });
 
@@ -292,8 +363,8 @@ function saidOf(state: StateView, kept: readonly Kept[]): BotChangesSaid {
 /**
  * With a team, the line of what other people changed of the bot since the owner was last told, as
  * a turn begins that works for the owner and may use an account they connected. What was found as a
- * run ended is told apart, with who started that run. Only the owner's
- * devices are sent it.
+ * run ended is told apart, with who started that run, and what changed outside its runs in a line of
+ * its own. Only the owner's devices are sent them.
  */
 export function ownerTold(
   state: StateView,
@@ -317,26 +388,31 @@ export function ownerTold(
   // What the bot remembers alone waits until the last line of any kind is a week old.
   const told = Math.max(...all.map(({ toldAt }) => toldAt ?? -Infinity));
   if (kept.every(({ what }) => what === "memory") && now - told < MEMORY_ALONE_MS) return [];
-  const [made, runs] = [false, true].map((found) => {
-    const each = kept.filter((one) => one.found === found);
-    return each.length === 0 ? undefined : saidOf(state, each);
-  });
-  const { since, at } = (made ?? runs)!;
-  const line: TaskLine = {
-    kind: "bot-changed",
-    botId: bot.id,
-    ...(made ?? { people: [], changes: [], since, at }),
-    ...(runs && { runs }),
-  };
+  const [made, runs, outside] = [
+    kept.filter((each) => !each.found && !each.outside),
+    kept.filter((each) => each.found),
+    kept.filter((each) => each.outside),
+  ].map((each) => (each.length === 0 ? undefined : saidOf(state, each)));
+  const lines: TaskLine[] = [];
+  const kind = "bot-changed";
+  const first = made ?? runs;
+  if (first !== undefined) {
+    const { since, at } = first;
+    const said = made ?? { people: [], changes: [], since, at };
+    lines.push({ kind, botId: bot.id, ...said, ...(runs && { runs }) });
+  }
+  // An app from before it was told apart reads it as what someone changed.
+  if (outside) lines.push({ kind, botId: bot.id, ...outside, outside: true });
   const ordinal = (state.messages(turn.taskId).at(-1)?.ordinal ?? 0) + 1;
   // For a reader of the record: an app that doesn't draw the line leaves it out.
   const text = `${bot.name} was changed.`;
+  const message = { role: "system", status: "whole", text };
   return [
-    {
+    ...lines.map((line, index) => ({
       kind: "message.sent",
       taskId: turn.taskId,
-      payload: { messageId: newId(), role: "system", status: "whole", ordinal, text, line },
-    },
+      payload: { messageId: newId(), ...message, ordinal: ordinal + index, line },
+    })),
     {
       kind: "bot.changes.said",
       payload: { botId: bot.id, sequence: Math.max(...kept.map(({ sequence }) => sequence)) },
@@ -358,7 +434,27 @@ function teamChanged(state: StateView, { kind, payload }: NewEvent): NewEvent[] 
   const given = payload.team as KeptBotTeam | undefined;
   const id = given?.id ?? String(payload.teamId);
   const was = state.botTeams().find((team) => team.id === id);
-  const now = kind === "botTeam.restored" ? state.removedBotTeam(id)?.team : given;
+  return toldAnew(state, was, kind === "botTeam.restored" ? state.removedBotTeam(id)?.team : given);
+}
+
+/** The other bots of the bot teams that a bot deleted for good leaves, from who deleted it. */
+function teamsLeft(state: StateView, botId: string, by: unknown): NewEvent[] {
+  return state.botTeams().flatMap((team) => {
+    const members = team.members.filter((member) => member.botId !== botId);
+    if (members.length === team.members.length) return [];
+    const leadBotId = team.leadBotId === botId ? null : team.leadBotId;
+    return toldAnew(state, team, { ...team, leadBotId, members }).flatMap(({ kind, payload }) =>
+      payload.botId === botId ? [] : [{ kind, payload: { ...payload, speaker: by } }],
+    );
+  });
+}
+
+/** The bots told something else once a bot team is `now` in the place of `was`. */
+function toldAnew(
+  state: StateView,
+  was: KeptBotTeam | undefined,
+  now: KeptBotTeam | undefined,
+): NewEvent[] {
   const bots = new Set([was, now].flatMap((team) => team?.members.map(({ botId }) => botId) ?? []));
   return [...bots].flatMap((botId) => {
     if (toldBy(was, botId) === toldBy(now, botId)) return [];
@@ -392,6 +488,8 @@ export function settingsChanged(
   return events.flatMap((event) => {
     const { kind, payload } = event;
     if (TEAM_EVENTS.has(kind)) return state.team() ? teamChanged(state, event) : [];
+    if (kind === "bot.purged")
+      return state.team() ? teamsLeft(state, String(payload.botId), command.payload.by) : [];
     if (!SETTING_EVENTS.has(kind)) return [];
     const bot = state.bot(String(payload.botId));
     if (!state.team() || bot === undefined) return [];
@@ -424,9 +522,12 @@ export const CHANGE_DECIDERS: Record<string, Decider> = {
    * is that change, made while this turn ran, not another; but for the skill that is `sure`.
    */
   "bot.files.changed"(state, { payload }) {
-    const { botId, turnId, beside, found } = payload as { botId: string; turnId?: string } & {
+    const { botId, turnId, beside, found, outside } = payload as {
+      botId: string;
+      turnId?: string;
       beside?: string[];
       found?: true;
+      outside?: true;
     };
     const last = new Map(lastChanges(state, botId).map((each) => [keyOf(each), each.state]));
     const changes = (payload.changes as Change[]).filter(
@@ -445,6 +546,7 @@ export const CHANGE_DECIDERS: Record<string, Decider> = {
       changes,
       ...(speaker && one && { speaker }),
       ...(found && { found }),
+      ...(outside && { outside }),
     };
     return { events: [{ kind: "bot.changed", payload: kept }], effects: [] };
   },
@@ -467,7 +569,7 @@ export const CHANGE_PROJECTORS: Record<string, Projector> = {
         what,
         name,
         person ?? "",
-        payload.found === true ? 1 : 0,
+        payload.outside === true ? FOUND_OUTSIDE : payload.found === true ? FOUND : 0,
         state,
         occurredAt,
         occurredAt,

@@ -1200,6 +1200,7 @@ async function withTunnel(host: () => string | undefined | Promise<string | unde
     clock: manualClock(),
     tunnel: {
       shell: () => shell,
+      deviceShell: () => ({ on: false, available: true }),
       subscribe: () => () => {},
       followed() {},
       host: () => "engine.tailnet.example",

@@ -71,6 +71,7 @@ import {
 } from "./bot.ts";
 import {
   BOT_CONTENT_TOO_LARGE,
+  BOT_EFFORT_CHANGED,
   BOT_LABEL_CHANGED,
   BOT_NAME_CHANGED,
   missingFolderWords,
@@ -92,6 +93,7 @@ import {
   type SettingChange,
 } from "../wire/frames.ts";
 import { asMessage, BotError, isDeviceName } from "./files.ts";
+import { senderOf } from "../turns/sender.ts";
 import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { shownList } from "../agents/models.ts";
@@ -1291,6 +1293,11 @@ export const duplicateBot = (
     };
   });
 
+/** Where the last look at a bot's files is kept (`lookOutside` in `changes.ts`). */
+export const lastLookOf = (botId: string): string => `bot-look:${botId}`;
+export const forgetLastLook = (db: DatabaseSync, botId: string): void =>
+  void db.prepare("DELETE FROM meta WHERE key = ?").run(lastLookOf(botId));
+
 export const BOT_DECIDERS: Record<string, Decider> = {
   /** What the turn runner reports, when `toolsReported` says it changes the list. */
   "bot.tools.report"(state, command) {
@@ -1423,6 +1430,15 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       // `labelWas`, the label the field opened on (null for none): only the label is held to it.
       if ("labelWas" in payload && payload.labelWas !== row.label) {
         return { refused: BOT_LABEL_CHANGED };
+      }
+      // `effortWas`, the effort the menu showed (null for none): another device's choice stays. One
+      // the bot already has is taken, as a second tap after a lost reply sends.
+      if (
+        "effortWas" in payload &&
+        payload.effortWas !== row.effort &&
+        change.effort !== row.effort
+      ) {
+        return { refused: BOT_EFFORT_CHANGED };
       }
       // A newer build's bot on an agent this one doesn't offer: its row is never changed here, a
       // move between subscriptions included.
@@ -1650,7 +1666,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if (state.botTurnRunning(botId)) return { refused: WORKING };
       return requestWrite(state.bot(botId), ["removed"], ({ id, removedEntry }) => ({
         kind: "bot.purge",
-        payload: { botId: id, entry: removedEntry },
+        // Who sent it goes no further than what its teams tell their other bots (`changes.ts`).
+        payload: { botId: id, entry: removedEntry, ...(state.team() && { by: senderOf(command) }) },
       }));
     }),
 
@@ -2228,6 +2245,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     // The files it was given go with it: a bot made later under its id was given none.
     db.prepare("DELETE FROM bot_references WHERE bot_id = ?").run(id);
     db.prepare("DELETE FROM bot_changes WHERE bot_id = ?").run(id);
+    forgetLastLook(db, id);
     // Its makes go with it, made or making: their lines went with its tasks.
     db.prepare("DELETE FROM bot_makes WHERE bot_id = ? OR maker_id = ?").run(id, id);
     // A bot made later under its id gets none of its shared skills' switches, copies or credit.
