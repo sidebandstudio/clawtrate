@@ -133,6 +133,8 @@ export type ApprovalAction = {
   reason?: string;
   /** It can be answered with "Always allow": the engine keeps this one exact action for the bot. */
   exact?: true;
+  /** Allowed, it closes the person's connected accounts, which the bot could use, for its chat. */
+  closesAccounts?: true;
 };
 
 /** A tool by its own name, as a person reads it: "Skill", "mail's send", "mail". */

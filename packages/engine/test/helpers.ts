@@ -9,9 +9,18 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 import type { Scope } from "../src/wire/frames.ts";
 
+/** Before theirs (`MAIL_HISTORY_MIGRATION`), no entry of an access log knew its email's card. */
+export const BEFORE_MAIL_HISTORY = `DROP INDEX connection_log_by_press;
+  ALTER TABLE connection_log DROP COLUMN request_id;
+  ALTER TABLE connection_log DROP COLUMN pressed_by;
+  ALTER TABLE connection_log DROP COLUMN unconfirmed;`;
+/** Before theirs (`WORK_MIGRATION`), no message from Slack or Discord started real work. */
+export const BEFORE_CHAT_WORK = `${BEFORE_MAIL_HISTORY} DROP INDEX chat_events_by_message; DROP INDEX turns_under_way;
+  ALTER TABLE chat_links DROP COLUMN work; ALTER TABLE messages DROP COLUMN work;
+  ALTER TABLE tasks DROP COLUMN outside;`;
 /** Before its migration (`MAC_LEVEL_MIGRATION`), every bot that could use its Mac could control it. */
-export const BEFORE_MAC_LEVEL =
-  "ALTER TABLE bots DROP COLUMN mac_view_only; ALTER TABLE bots DROP COLUMN mac_level_change;";
+export const BEFORE_MAC_LEVEL = `${BEFORE_CHAT_WORK}
+  ALTER TABLE bots DROP COLUMN mac_view_only; ALTER TABLE bots DROP COLUMN mac_level_change;`;
 /** No call to T3 Code was kept, nor its switch, before its migration (`T3_CODE_MIGRATION`). */
 export const BEFORE_T3_CODE = `${BEFORE_MAC_LEVEL}
   DROP TABLE t3_calls; ALTER TABLE settings DROP COLUMN t3_code;`;
@@ -202,7 +211,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_MAC_LEVEL;
+export const BEFORE_LAST_MIGRATION = BEFORE_MAIL_HISTORY;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

@@ -12,6 +12,7 @@ import {
   soon,
 } from "../../engine/test/chat-service-stand-in.ts";
 import { SECRET } from "../../engine/test/socket.ts";
+import { serviceWaitCardOf } from "../src/fold/service-links.ts";
 import { peer, until, type Peer } from "./engine.ts";
 
 const stampOf = ({ client }: Peer) => {
@@ -83,6 +84,17 @@ it("#4187: a reply that waits is on its chat, with its place and no word of it, 
     },
   });
   expect(await read(me, tasksOf(me).find((each) => each.key !== key)!.key)).toEqual([]);
+});
+
+it("#4187: why an answer waits is on its card as the engine said it", async () => {
+  const { engine } = await asked();
+  const [waits] = await engine.waiting();
+  const card = (readFirst?: { accounts: string[]; canAllow?: true }) =>
+    serviceWaitCardOf({ ...waits!, ...(readFirst && { readFirst }) }, [], (text) => text);
+  expect(card()).not.toHaveProperty("readFirst");
+  const accounts = ["desk@example.com"];
+  expect(card({ accounts, canAllow: true })?.readFirst).toEqual({ accounts, canAllow: true });
+  expect(card({ accounts })?.readFirst).toEqual({ accounts, canAllow: false });
 });
 
 it("#4187: Post sends the reply once, and each window of its person says so", async () => {

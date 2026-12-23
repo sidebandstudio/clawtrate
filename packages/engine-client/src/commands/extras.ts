@@ -39,6 +39,11 @@ const waitingSearches = (viewer: Viewer): Set<Waiting> => {
 };
 
 export const EXTRA_COMMANDS = {
+  async stopMac(command, { client }) {
+    heldTo(client, command.stamp);
+    // The task need not be open here: the engine stops only the bot that still has the Mac.
+    return (await client.call("computer.stop", { taskId: command.key })) === true;
+  },
   async viewMac(command, { client, mine }) {
     heldToHello(client, command.stamp);
     const result = await client.call("computer.view", {

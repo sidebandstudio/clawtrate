@@ -124,6 +124,7 @@ export const SERVICE_WORDS = {
       : []),
   ],
   useCodex: "Not possible with Codex yet.",
+  useUpdate: "Claude Code on this bot's computer needs an update first.",
   ownToolsOn: (bot: string, service: ChatServiceName) =>
     `${bot} can use its tools and accounts from ${SERVICE_NAMES[service]}`,
   ownToolsOff: (bot: string, service: ChatServiceName) =>

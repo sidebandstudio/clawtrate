@@ -68,6 +68,20 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bot-names.ts:NAME_WRITES": "static, the tools that write the name line",
   "packages/core/src/approvals.ts:JOINING_SCRIPTS": "static, the scripts whose letters join",
   "packages/core/src/send-marker.ts:ABORT_WORDS": "static, the gateway's 43 stop words",
+  "packages/core/src/open-chat.ts:OPEN": "static, the states a bot asked in a team's chat works in",
+  "packages/core/src/open-chat.ts:URGENT": "static, the states of a bot, which counts first",
+  "packages/core/src/open-chat.ts:SILENT":
+    "static, the states a bot asked in a team's chat ends in with no answer",
+  "packages/core/src/open-chat.ts:closingsOf>haltedAt":
+    "one drawing of a team's chat, one for each bot its retained Stops name",
+  "packages/core/src/open-chat.ts:openChat>from":
+    "one drawing of a team's chat, MAX_INTER_SESSION entries",
+  "packages/core/src/open-chat.ts:openChat>index":
+    "one drawing of a team's chat, MAX_HISTORY_ITEMS entries",
+  "packages/core/src/open-chat.ts:openChat>stepAt":
+    "one drawing of a team's chat, two for each retained step",
+  "packages/core/src/open-chat.ts:openChat>starts":
+    "one drawing of a team's chat, one for each retained run",
   "packages/core/src/openclaw-update.ts:UPDATE_PHASES": "static, the gateway's eight update phases",
   "apps/desktop/src/main/mac-install.ts:RESULTS": "static, the helper's eight result lines",
   "apps/desktop/src/main/mac-install.ts:HELPER_STEPS": "static, the helper's eleven step names",

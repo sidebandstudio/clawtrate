@@ -22,8 +22,12 @@ const postTitle = (wait: Place): string => `Post this in ${whereOf(wait)}?`;
 export const waitTitle = (wait: Pick<ServiceWaitCard, "stands"> & Place): string =>
   wait.stands === "start" ? "Answer this now?" : postTitle(wait);
 
-export const whoSees = ({ place }: Place): string =>
-  place === null ? "Everyone there sees it." : `Everyone in ${place} sees it.`;
+export const whoSees = ({ direct, place }: Pick<ServiceWaitCard, "direct"> & Place): string =>
+  direct
+    ? "Only you see it there."
+    : place === null
+      ? "Everyone there sees it."
+      : `Everyone in ${place} sees it.`;
 
 const joined = (names: readonly string[]): string =>
   names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
@@ -33,6 +37,19 @@ export function staysLine(files: readonly { name: string; stays: boolean }[]): s
   const names = files.filter(({ stays }) => stays).map(({ name }) => name);
   if (names.length === 0) return null;
   return `${joined(names)} can't be sent there. ${names.length === 1 ? "It stays" : "They stay"} here.`;
+}
+
+/** Why an answer the person didn't ask to read waits for them, and what ends that. */
+export function readFirstLine({
+  accounts,
+  canAllow,
+}: NonNullable<ServiceWaitCard["readFirst"]>): string {
+  const read = accounts.length === 0 ? "answers" : `answers with ${joined(accounts)}`;
+  const account = accounts.length > 1 ? "accounts" : "account";
+  const ends = canAllow
+    ? `Allow the ${account} for a request, or start a new chat, to end that.`
+    : "To end that, start a new chat.";
+  return `You asked to read ${read} first, so answers in this chat wait for you. ${ends}`;
 }
 
 const when = (at: number, now: number): string => {

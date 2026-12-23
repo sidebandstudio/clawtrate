@@ -1,0 +1,8 @@
+- region "Post this in Slack?":
+  - heading "Post this in Slack?" [level=2]
+  - paragraph: Only you see it there.
+  - article "The reply":
+    - paragraph: The disks on the rack are at 71% after Tuesday's cleanup. The next check is on Monday.
+  - paragraph: You asked to read answers with desk@example.com first, so answers in this chat wait for you. Allow the account for a request, or start a new chat, to end that.
+  - button "Post"
+  - button "Don’t post"

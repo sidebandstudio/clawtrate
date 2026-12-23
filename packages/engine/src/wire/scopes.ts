@@ -213,6 +213,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "serviceLinks.confirm": "manage",
   "serviceLinks.cancel": "manage",
   "serviceLinks.bot": "manage",
+  "serviceLinks.use": "manage",
   "serviceLinks.unlink": "manage",
   "serviceLinks.retry": "manage",
   "serviceLinks.waiting": "manage",
@@ -221,6 +222,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "serviceLinks.dismiss": "manage",
   "serviceLinks.again": "manage",
   ...MAC_CALLS,
+  // The menu bar's Stop computer use, from Settings: never a paired manager's.
+  "computer.stop": "owner",
   "bot.file.write": "manage",
   // One memory item changed or removed, saved as the person's.
   "bot.memory.item": "manage",

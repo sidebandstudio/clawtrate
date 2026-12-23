@@ -53,6 +53,8 @@ export interface ToolContext {
    * file of the folder here is read for it (`botFile`).
    */
   readonly elsewhere?: true;
+  /** The session is one for real work from a person's private chat (`tools/work.ts`). */
+  readonly work?: true;
   /**
    * The session's program was opened to ask before changes. It goes on as it was opened, whatever
    * the bot's setting says since: a change of that counts from the next run. "never": it can't be

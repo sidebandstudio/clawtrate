@@ -105,11 +105,14 @@ export function PageAction({ children }: { children: ReactNode }) {
  */
 export function SettingsGroup({
   heading,
+  headingRef,
   action,
   foot,
   children,
 }: {
   heading?: ReactNode;
+  /** The heading, where the keyboard may be put once what it was on in the group has gone. */
+  headingRef?: Ref<HTMLHeadingElement> | undefined;
   /** A small control at the heading's right end. */
   action?: ReactNode;
   foot?: ReactNode;
@@ -125,7 +128,9 @@ export function SettingsGroup({
     >
       {named && (
         <div className="sp-group-head">
-          <h4 id={`${id}-heading`}>{heading}</h4>
+          <h4 id={`${id}-heading`} ref={headingRef} tabIndex={headingRef ? -1 : undefined}>
+            {heading}
+          </h4>
           {action}
         </div>
       )}

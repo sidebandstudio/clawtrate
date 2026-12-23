@@ -91,6 +91,7 @@ export function welcomed(
     pushKinds: frame.pushKinds === true,
     botTeams: frame.botTeams !== undefined,
     botTeamProposals: frame.botTeams?.proposals === true,
+    botTeamOpen: frame.botTeams?.open === true,
     routineRestore: frame.routineRestore === true,
     routineGuards: frame.routineGuards === true,
     macComputer: frame.macComputer === true && frame.scopes.includes("manage"),

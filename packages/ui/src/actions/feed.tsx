@@ -1492,10 +1492,13 @@ export function WorkingLine({
   taskKey,
   run,
   callId,
+  phrase = true,
   ...line
 }: Omit<ComponentProps<typeof StatusLine>, "folded"> & {
   taskKey: string;
   run: Run;
+  /** False where something else says who works: the line shows only while it opens to actions. */
+  phrase?: boolean;
   /** The action the run is on. */
   callId: string | null;
 }) {
@@ -1512,6 +1515,7 @@ export function WorkingLine({
   ) : !blocked && feeds?.toolRuns.has(run.id) ? (
     <LiveActions runId={run.id} callId={callId} />
   ) : null;
+  if (!body && !phrase) return null;
   return <StatusLine {...line} {...(body ? { folded: { taskKey, runId: run.id, body } } : {})} />;
 }
 

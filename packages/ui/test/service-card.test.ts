@@ -20,7 +20,13 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { pendingCards, placeCards } from "../src/cards/placement.ts";
 import { ServiceCardView } from "../src/cards/ServiceCard.tsx";
-import { lateLine, outcomeWords, startOf, staysLine } from "../src/cards/service-card-words.ts";
+import {
+  lateLine,
+  outcomeWords,
+  readFirstLine,
+  startOf,
+  staysLine,
+} from "../src/cards/service-card-words.ts";
 import {
   openWaits,
   useServiceWaits,
@@ -141,6 +147,39 @@ describe("a reply others would see", () => {
     expect(buttons(root).map(textOf)).toEqual(["Post", "Don’t post"]);
     await press(root, "Post");
     expect(decide).toHaveBeenCalledExactlyOnceWith(wait, "post");
+  });
+
+  it("#4187: an answer for the person's own direct messages says that only they see it", async () => {
+    const root = await draw(shown(card({ place: null, direct: true })));
+    expect(textOf(root.findAll((node) => node.type === "p")[0]!)).toBe("Only you see it there.");
+  });
+
+  it("#4187: an answer that waits because of an earlier request says why, and what ends that, while it waits", async () => {
+    const readFirst = { accounts: ["desk@example.com"], canAllow: true };
+    const line =
+      "You asked to read answers with desk@example.com first, so answers in this chat wait for " +
+      "you. Allow the account for a request, or start a new chat, to end that.";
+    const root = await draw(shown(card({ place: null, direct: true, readFirst })));
+    const lines = () => root.findAll((node) => node.type === "p").map(textOf);
+    expect(lines()).toEqual(["Only you see it there.", "The light is on.", line]);
+    await redraw(shown(card({ place: null, direct: true })));
+    expect(lines()).toEqual(["Only you see it there.", "The light is on."]);
+    await redraw(shown(card({ stands: "posting", place: null, direct: true, readFirst })));
+    expect(textOf(root)).not.toContain("You asked to read");
+
+    expect(readFirstLine({ ...readFirst, canAllow: false })).toBe(
+      "You asked to read answers with desk@example.com first, so answers in this chat wait for " +
+        "you. To end that, start a new chat.",
+    );
+    const accounts = ["desk@example.com", "home@example.com"];
+    expect(readFirstLine({ accounts, canAllow: true })).toBe(
+      "You asked to read answers with desk@example.com and home@example.com first, so answers in " +
+        "this chat wait for you. Allow the accounts for a request, or start a new chat, to end that.",
+    );
+    expect(readFirstLine({ accounts: [], canAllow: false })).toBe(
+      "You asked to read answers first, so answers in this chat wait for you. To end that, start a " +
+        "new chat.",
+    );
   });
 
   it.each([

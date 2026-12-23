@@ -8,6 +8,7 @@ import {
   type ClawtrateBridge,
   type ClawtrateState,
   type EngineLine,
+  type Task,
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
@@ -65,7 +66,7 @@ const textOf = (node: Instance | string): string =>
 async function show(
   bots: Bot[],
   page: (state: ClawtrateState, said: string[]) => unknown,
-  { scopes = OWNER, refuses = false, holds = false } = {},
+  { scopes = OWNER, refuses = false, holds = false, stops = true } = {},
 ) {
   let state = {
     ...initialState,
@@ -92,11 +93,11 @@ async function show(
     subscribe: (watcher: () => void) => (watchers.add(watcher), () => watchers.delete(watcher)),
     send: () => new Promise(() => {}),
     invoke: (command: BridgeCommand) => {
-      if (!/^(setBotMacLevel|setBotComputer|undoMacLevel)$/u.test(command.type))
+      if (!/^(setBotMacLevel|setBotComputer|undoMacLevel|stopMac)$/u.test(command.type))
         return new Promise(() => {});
       sent.push(command);
       if (holds) return new Promise(() => {});
-      return refuses ? Promise.reject(new Error("refused")) : Promise.resolve(undefined);
+      return refuses ? Promise.reject(new Error("refused")) : Promise.resolve(stops);
     },
   } as unknown as ClawtrateBridge;
   const drawn = () =>
@@ -126,9 +127,9 @@ async function show(
         await new Promise((resolve) => setTimeout(resolve, 0));
       }),
     /** What the engine says of its bots next. */
-    now: (next: Bot[]) =>
+    now: (next: Bot[], more: Partial<ClawtrateState> = {}) =>
       act(() => {
-        state = { ...state, bots: next };
+        state = { ...state, bots: next, ...more };
         for (const watcher of watchers) watcher();
       }),
   };
@@ -436,5 +437,145 @@ describe("#4657: the line of a bot's own change to View only", () => {
 
   it("#4657: a device that may not change Mac access has no Undo on it", async () => {
     expect(undo(await drawn(["read", "operate", "manage"]))).toBeUndefined();
+  });
+});
+
+describe("#4657: the session that runs, on Settings › Computer use", () => {
+  const task = (more: Partial<Task> = {}): Task =>
+    ({ key: "t1", title: "Garden plan", usesMac: true, ...more }) as Task;
+  const NONE = { tasksByBot: {} };
+  const by = (id: string, more: Partial<Task> = {}) => ({ tasksByBot: { [id]: [task(more)] } });
+  /** The page as `more` says of the session, and what Watch was pressed for. */
+  async function session(
+    more: Partial<ClawtrateState>,
+    options: Parameters<typeof show>[2] = {},
+    bots = [PIP, JUNE],
+  ) {
+    const watched: string[][] = [];
+    const shown = await show(
+      bots,
+      (_, said) =>
+        createElement(ComputerUsePage, {
+          announce: (text: string) => said.push(text),
+          onWatch: (...pressed: string[]) => watched.push(pressed),
+        }),
+      options,
+    );
+    await shown.now(bots, more);
+    const running = () =>
+      shown.find((node) => node.props["data-testid"] === "computer-use-running")[0];
+    return {
+      ...shown,
+      watched,
+      running,
+      words: () => (running() ? textOf(running()!) : null),
+      button: (name: string) =>
+        running()?.findAll((node) => node.type === "button" && textOf(node) === name)[0],
+    };
+  }
+
+  it("#4657: says which bot uses this Mac with its chat's title, or that it views it on View only", async () => {
+    const shown = await session(by("pip"));
+    expect(shown.words()).toBe("Pip is using this MacGarden planWatchStop");
+    await shown.now([{ ...PIP, macLevel: "view" }, JUNE]);
+    expect(shown.words()).toBe("Pip is viewing this MacGarden planWatchStop");
+    // It stands first in its group, above how a session is watched.
+    const rows = shown
+      .find((node) => /^computer-use-(running|session)$/u.test(String(node.props["data-testid"])))
+      .map((node) => node.props["data-testid"]);
+    expect(rows).toEqual(["computer-use-running", "computer-use-session"]);
+  });
+
+  it("#4657: while the bot waits for the person at the Mac, the line says so instead", async () => {
+    const shown = await session(by("pip", { personAtMac: true }));
+    expect(shown.words()).toContain("Waiting while you use the Mac");
+    expect(shown.words()).not.toContain("Garden plan");
+    await shown.now([PIP, JUNE], by("pip"));
+    expect(shown.words()).toContain("Garden plan");
+  });
+
+  it("#4657: with no session there is no row and no words about one", async () => {
+    const shown = await session(NONE);
+    expect(shown.running()).toBeUndefined();
+    const before = shown.text();
+    await shown.now([PIP, JUNE], by("pip"));
+    expect(shown.running()).toBeDefined();
+    await shown.now([PIP, JUNE], NONE);
+    expect(shown.text()).toBe(before);
+  });
+
+  it("#4657: an added Mac's page has no row, nor has one whose engine doesn't answer", async () => {
+    for (const change of [
+      { otherComputer: { current: true } },
+      { status: "reconnecting" },
+    ] as unknown as Partial<ClawtrateState["connection"]>[]) {
+      const shown = await session(by("pip"));
+      const connection = {
+        ...initialState.connection,
+        status: "connected",
+        engine: true,
+        gatewayId: "engine-1",
+        target: 1,
+        connectedAt: 1,
+        computer: "this Mac",
+        scopes: OWNER,
+        ...change,
+      } as ClawtrateState["connection"];
+      await shown.now([PIP, JUNE], { connection });
+      expect(shown.running()).toBeUndefined();
+      expect(shown.text()).not.toContain("is using");
+      await act(() => tree!.unmount());
+      tree = null;
+    }
+  });
+
+  it("#4657: Watch opens the chat of the bot that has the Mac, and changes nothing", async () => {
+    const shown = await session(by("june"));
+    await shown.press(shown.button("Watch"));
+    expect(shown.watched).toEqual([["june", "t1"]]);
+    expect(shown.sent).toEqual([]);
+  });
+
+  it("#4657: Stop is one write for the chat in the row, asks nothing, and says once it stopped", async () => {
+    const shown = await session(by("pip"));
+    await shown.press(shown.button("Stop"));
+    expect(shown.sent).toEqual([
+      { type: "stopMac", key: "t1", stamp: { gatewayId: "engine-1", target: 1 } },
+    ]);
+    expect(shown.said).toEqual(["Computer use stopped."]);
+  });
+
+  it("#4657: Stop pressed as another bot takes the Mac says nothing was stopped by saying nothing", async () => {
+    const shown = await session(by("pip"), { stops: false });
+    await shown.press(shown.button("Stop"));
+    expect(shown.sent).toHaveLength(1);
+    expect(shown.said).toEqual([]);
+    expect(shown.words()).toContain("Garden plan");
+  });
+
+  it("#4657: a second press while it stops writes nothing more", async () => {
+    const shown = await session(by("pip"), { holds: true });
+    await shown.press(shown.button("Stop"));
+    await shown.press(shown.button("Stop"));
+    expect(shown.sent).toHaveLength(1);
+    expect(shown.button("Stop")!.props.disabled).not.toBe(true);
+  });
+
+  it("#4657: a Stop that didn't go through says so in the row and aloud, and can be pressed again", async () => {
+    const shown = await session(by("pip"), { refuses: true });
+    await shown.press(shown.button("Stop"));
+    expect(shown.said).toEqual(["Couldn’t stop computer use."]);
+    expect(shown.words()).toContain("Couldn’t stop computer use.");
+    await shown.press(shown.button("Stop"));
+    expect(shown.sent).toHaveLength(2);
+    // The next session has nothing of it.
+    await shown.now([PIP, JUNE], by("june", { key: "t2" }));
+    expect(shown.words()).toBe("June is using this MacGarden planWatchStop");
+  });
+
+  it("#4657: a device that may only watch has Watch and no Stop", async () => {
+    const shown = await session(by("pip"), { scopes: ["read", "operate", "manage"] });
+    expect(shown.button("Watch")).toBeDefined();
+    expect(shown.button("Stop")).toBeUndefined();
   });
 });

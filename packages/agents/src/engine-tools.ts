@@ -395,6 +395,13 @@ export function engineToolPrompt(
       return joined(`Change when ${routine} runs`, newTimes(input));
     case "change_routine_message":
       return joined(`Change the message of ${routine}`, firstWords(input.message));
+    // Asked about only in real work from a private chat: elsewhere these run with no card.
+    case "remember":
+      return joined("Save a note", firstWords(input.text));
+    case "forget":
+      return joined("Forget a note", firstWords(input.item));
+    case "replace_memory":
+      return joined("Change a note to", firstWords(input.text));
   }
   const text = firstWords(Object.values(input).find((value) => firstWords(value)));
   return text === undefined
@@ -445,7 +452,12 @@ function wholeOf(tool: string, input: Record<string, unknown>): unknown {
     case "make_bot":
       return input.job;
     case "schedule_check_in":
+    case "remember":
       return input.text;
+    case "forget":
+      return input.item;
+    case "replace_memory":
+      return `${String(input.item)}\n\n${String(input.text)}`;
     case "set_bot_model":
     case "set_effort":
     case "resume_routine":

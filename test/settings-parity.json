@@ -156,6 +156,7 @@
     "shareSkill",
     "startServiceLink",
     "switchSharedSkill",
+    "stopMac",
     "undoBotName",
     "undoSharedSkill",
     "unlinkService",

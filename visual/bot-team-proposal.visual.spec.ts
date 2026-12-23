@@ -158,6 +158,7 @@ for (const [size, theme] of [
         ),
       ).toBeAttached();
       await expect(sheet.getByRole("button", { name: "Create team" })).toBeInViewport();
+      await expect(sheet.getByRole("radio", { name: "Through the lead" })).toBeChecked();
       await shot(page, "sheet");
       await sheet.getByLabel("Team name").fill("Homes");
       await sheet.getByRole("button", { name: "Edit members" }).click();
@@ -509,6 +510,7 @@ test.describe("a proposed bot team, one size", () => {
       sheet.getByLabel("Team name"),
       sheet.getByLabel("Shared goal"),
       sheet.getByTestId("team-lead"),
+      sheet.getByRole("radio", { name: "Through the lead" }),
       ...NEW.team.members.map(({ name }) => sheet.getByRole("textbox", { name })),
       sheet.getByRole("button", { name: "Edit members" }),
       sheet.getByRole("button", { name: "Create team" }),

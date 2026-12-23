@@ -42,7 +42,8 @@ import { startEngine } from "../src/start.ts";
 import { createFileStore } from "../src/tools/files.ts";
 import { createUploads } from "../src/tools/uploads.ts";
 import { BEFORE_LAST_MIGRATION, recordPath, testConnection, testRecord } from "./helpers.ts";
-import { manualClock, SECRET, serve } from "./socket.ts";
+import type { ToolEndpoint } from "../src/tools/server.ts";
+import { manualClock, owner, SECRET, serve } from "./socket.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const RESET = 50_000;
@@ -2874,6 +2875,40 @@ describe.each(PINNED)(
           .snapshot(taskId)
           .messages.map((message) => message.text),
       ).toEqual(["Go"]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A task whose own yes to the engine's Mac stands (#4657) says so in its row of the list
+// (`mayUseMac`): an app from before that lists, opens and draws the task as any other.
+describe.each(PINNED)(
+  "$tag, listing a task that may use the Mac already",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4657: lists and opens it as before, holds nothing of the yes, and throws nothing", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      e.ok("message.send", { taskId, text: "Water the ferns" });
+      e.ok("computer.permission", { botId: "ada", taskId, on: true });
+      // An engine with a Mac to use, as far as the list goes.
+      const tools = { computer: {}, listening() {} } as unknown as ToolEndpoint;
+      const { port } = await serve(e.record(), { tools });
+      const now = await owner(port);
+      now.send({ t: "follow", stream: "shell" });
+      for (;;) {
+        const frame = await now.next();
+        if (frame.t !== "shell") continue;
+        expect(frame.tasks).toMatchObject([{ id: taskId, mayUseMac: true }]);
+        break;
+      }
+      const older = await app(dir, port, taskId);
+      const held = await holding(older);
+      expect(held.thrown).toEqual([]);
+      expect(held.tasks.ada).toEqual([taskId]);
+      const message = e.record().snapshot(taskId).messages[0]!.id;
+      await older.look((seen) => seen.history.concat(seen.outbox).includes(message));
       expect(older.errors()).not.toMatch(/TypeError|is not a function/);
     });
   },

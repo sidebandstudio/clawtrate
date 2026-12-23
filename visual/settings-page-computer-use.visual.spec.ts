@@ -124,6 +124,56 @@ const give = (page: Page) =>
     window.dispatchEvent(new Event("focus"));
   });
 
+/** This Mac's own engine, which offers its Mac, has given its bots: none, or none any more. */
+const noBots = (page: Page) =>
+  page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, macComputer: true },
+      bots: [],
+      tasksByBot: {},
+    }));
+  });
+
+/**
+ * One of Otto's chats that isn't the one open under Settings has this Mac, or none has it any more
+ * (`running` false). Stop frees it, as the engine does, and its screen is a plain picture.
+ */
+const session = (page: Page, running = true) =>
+  page.evaluate(
+    ({ task, running }) => {
+      const { clawtrateFixture: fixture } = window as unknown as {
+        clawtrateFixture: Fixture & { invoke(command: { type: string }): Promise<unknown> };
+      };
+      const use = (on: boolean) =>
+        fixture.setState((state) => {
+          const other = state.tasksByBot.otto!.find((each) => each.key !== task)!.key;
+          return {
+            ...state,
+            tasksByBot: {
+              ...state.tasksByBot,
+              otto: state.tasksByBot.otto!.map(({ usesMac: _, ...each }) =>
+                on && each.key === other ? { ...each, usesMac: true as const } : each,
+              ),
+            },
+          };
+        });
+      use(running);
+      if (!running) return;
+      const jpeg = document.createElement("canvas").toDataURL("image/jpeg").split(",")[1];
+      const invoke = fixture.invoke.bind(fixture);
+      fixture.invoke = async (command) => {
+        if (command.type === "viewMac")
+          return { status: "frame", working: true, control: false, jpeg };
+        if (command.type !== "stopMac") return invoke(command);
+        use(false);
+        return true;
+      };
+    },
+    { task: TASK, running },
+  );
+
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
   for (const theme of size.phone ? (["dark"] as const) : (["dark", "light"] as const)) {
     test.describe(`Settings › Computer use ${theme} ${size.name}`, () => {
@@ -217,6 +267,27 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("view-only"));
       });
 
+      test("#4657: while a bot uses this Mac, During a session starts with which bot, its chat, Watch and Stop", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme);
+        const group = section.getByRole("group", { name: "During a session" });
+        const row = group.getByTestId("computer-use-running");
+        await expect(row).toHaveCount(0);
+        await session(page);
+        await expect(row).toContainText("Otto is using this Mac");
+        const buttons = [
+          row.getByRole("button", { name: "Watch" }),
+          row.getByRole("button", { name: "Stop" }),
+        ];
+        for (const button of buttons) {
+          const box = (await button.boundingBox())!;
+          expect(box.x + box.width).toBeLessThanOrEqual(size.width);
+        }
+        await group.getByTestId("computer-use-session").scrollIntoViewIfNeeded();
+        await picture(page, name("running"));
+      });
+
       test("#4657: while a permission is missing the first card offers to set this Mac up, and Get started opens the steps", async ({
         page,
       }) => {
@@ -237,6 +308,43 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await page.keyboard.press("Escape");
         await expect(card).toHaveCount(0);
         await expect(start).toBeFocused();
+      });
+
+      test("#4657: with no bot yet the page is in the menu and says so, with the first card and the permissions as with bots", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme, "&mac-permissions=recording", null, () =>
+          noBots(page),
+        );
+        const bots = section.getByRole("group", { name: "Bots on this Mac" });
+        await expect(bots.getByText("No bots yet.", { exact: true })).toBeVisible();
+        await expect(section.getByRole("switch")).toHaveCount(0);
+        await expect(section.getByRole("button", { name: "Continue setup" })).toBeVisible();
+        await expect(
+          section
+            .getByRole("group", { name: "Mac permissions" })
+            .getByRole("button", { name: /^Accessibility/u }),
+        ).toContainText("Off");
+        await picture(page, name("no-bot"));
+      });
+
+      test("#4657: with no bot yet the setup card gives the permissions, and says to make a bot before trying it", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme, "&mac-permissions=", null, () =>
+          noBots(page),
+        );
+        await section.getByRole("button", { name: "Get started" }).click();
+        const card = page.getByRole("dialog", { name: "Set up this Mac" });
+        await expect(
+          card.getByRole("button", { name: "Open System Settings for Accessibility" }),
+        ).toBeVisible();
+        await expect(card.getByText("Make a bot first, then try it here.")).toBeVisible();
+        await expect(card.getByText("Let a bot go ahead without asking")).toHaveCount(0);
+        await picture(page, name("setup-no-bot"));
+        await give(page);
+        await expect(card.getByText("Turn on Clawtrate in the list that opens.")).toHaveCount(0);
+        await expect(card.getByRole("button", { name: "Try it" })).toBeDisabled();
       });
 
       test("#4657: with both permissions on and every bot asking, Try it opens the chat used last with the words in its message field, unsent", async ({
@@ -313,6 +421,64 @@ test.describe("#4657: View only and the keyboard", () => {
   });
 });
 
+for (const size of [SIZES[0]!, SIZES.find((each) => each.phone)!])
+  test.describe(`#4657: Watch, ${size.name}`, () => {
+    test.use({ ...contextFor(size), reducedMotion: "reduce" });
+
+    test("#4657: Watch closes Settings and opens that bot's chat with its Computer tab, on the keyboard", async ({
+      page,
+    }) => {
+      const section = await computerUse(page, "dark");
+      await session(page);
+      const title = await section
+        .getByTestId("computer-use-running")
+        .locator(".sp-line")
+        .textContent();
+      await section.getByRole("button", { name: "Watch" }).focus();
+      await page.keyboard.press("Enter");
+      await expect(settingsPage(page)).toHaveCount(0);
+      const tab = page.getByRole("tab", { name: "Computer" });
+      await expect(tab).toHaveAttribute("aria-selected", "true");
+      await expect(tab).toBeFocused();
+      await expect(tab).toBeInViewport();
+      // The list of chats is beside it on the desktop alone.
+      if (!size.phone)
+        await expect(page.locator('[data-testid="task"][aria-current="true"]')).toContainText(
+          title!,
+        );
+    });
+  });
+
+test.describe("#4657: the session that runs and the keyboard", () => {
+  test.use({ ...contextFor(SIZES[0]!), reducedMotion: "reduce" });
+
+  for (const how of ["Stop", "the bot itself"])
+    test(`#4657: when ${how} ends the session, the keyboard stays in the group`, async ({
+      page,
+    }) => {
+      const section = await computerUse(page, "dark");
+      await session(page);
+      const row = section.getByTestId("computer-use-running");
+      await row.getByRole("button", { name: "Stop" }).focus();
+      if (how === "Stop") await page.keyboard.press("Enter");
+      else await session(page, false);
+      await expect(row).toHaveCount(0);
+      await expect(section.getByRole("heading", { name: "During a session" })).toBeFocused();
+    });
+
+  test("#4657: a session that ends leaves the keyboard where it is, off the row", async ({
+    page,
+  }) => {
+    const section = await computerUse(page, "dark");
+    await session(page);
+    const otto = section.getByRole("switch", { name: "Otto" });
+    await otto.focus();
+    await session(page, false);
+    await expect(section.getByTestId("computer-use-running")).toHaveCount(0);
+    await expect(otto).toBeFocused();
+  });
+});
+
 test.describe("#4657: the setup card and the keyboard", () => {
   test.use({ ...contextFor(SIZES[0]!), reducedMotion: "reduce" });
 
@@ -328,6 +494,25 @@ test.describe("#4657: the setup card and the keyboard", () => {
     await expect(step).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(card.getByRole("button", { name: "Try it" })).toBeFocused();
+  });
+
+  test("#4657: as the last bot is deleted, the page stays in the menu and says so, and in the setup card the keyboard moves to the step left", async ({
+    page,
+  }) => {
+    const card = await setUp(page, "dark");
+    await card.getByRole("switch", { name: "Pip" }).focus();
+    await noBots(page);
+    await expect(card.getByText("Make a bot first, then try it here.")).toBeVisible();
+    await expect(card.getByRole("switch")).toHaveCount(0);
+    await expect(card.getByRole("heading", { name: "Try it" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(card).toHaveCount(0);
+    const section = page.getByTestId("computer-use");
+    await expect(section.getByText("No bots yet.", { exact: true })).toBeVisible();
+    await expect(settingsPage(page).getByRole("button", { name: "Computer use" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
   });
 
   test("#4657: closed once both permissions are on, the setup card leaves the keyboard on How it works", async ({
