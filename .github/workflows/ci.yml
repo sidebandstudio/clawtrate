@@ -47,7 +47,6 @@ jobs:
     timeout-minutes: 5
     outputs:
       quick: ${{ steps.plan.outputs.quick }}
-      pr-base: ${{ steps.plan.outputs.pr-base }}
       code: ${{ steps.plan.outputs.code }}
       lint: ${{ steps.plan.outputs.lint }}
       typecheck: ${{ steps.plan.outputs.typecheck }}
@@ -142,23 +141,9 @@ jobs:
           cache: pnpm
       - &install
         run: pnpm install --frozen-lockfile
-      # Two queue entries can land before the first saves its compiler data.
-      # Prefer the base, then the most recent main build with the same lockfile.
-      # Reruns on main and scheduled or manual runs start cold.
-      - uses: actions/cache/restore@v6
-        if: >-
-          github.event_name == 'pull_request' || github.event_name == 'merge_group' ||
-          (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1')
-        with:
-          path: node_modules/.cache/tsgo
-          key: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ needs.changes.outputs.pr-base || github.event.merge_group.base_sha || (github.event_name == 'push' && github.event.before) || github.sha }}
-          restore-keys: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
+      # From nothing: with an earlier run's compiler data, the errors a new file causes in
+      # files that didn't change stay unseen.
       - run: pnpm typecheck
-      - uses: actions/cache/save@v6
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        with:
-          path: node_modules/.cache/tsgo
-          key: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
 
   # App code, documentation and browser tests can use fewer unit runners.
   # After a verified client run, main checks the rest of the suite.
