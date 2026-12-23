@@ -2,7 +2,14 @@
 // itself, then what answering it changes, then the task it came from. Only the request's own
 // words and what the engine says it would do: nothing is guessed.
 
-import { fileName, toolUse, type TaskAsking, type TaskServiceWait } from "@clawtrate/core";
+import {
+  approvalHeadline,
+  fileName,
+  toolUse,
+  webAsk,
+  type TaskAsking,
+  type TaskServiceWait,
+} from "@clawtrate/core";
 import { questionStart } from "@clawtrate/engine/question-words";
 import { BOTS_COMPUTER } from "../bots-computer.ts";
 import { macControlTitle } from "../cards/mac-control-words.ts";
@@ -55,18 +62,33 @@ function allowing(asking: TaskAsking, bot: string, on: string | undefined): stri
       if (paths.length > 1) return `Allowing changes ${paths.length} files.`;
       return `Allowing lets ${bot} change files.`;
     }
-    case "tool":
+    case "tool": {
+      const site = webAsk(action, asking.prompt)?.site;
+      if (site) return `Allowing lets ${bot} open ${site}.`;
       return action.tool
         ? `Allowing lets ${bot} ${toolUse(action.tool).once}.`
         : `Allowing lets ${bot} use a tool.`;
+    }
     case "access":
       return `Allowing gives ${bot} more access.`;
   }
 }
 
-/** What it asks, in words. An engine from before `inWords` sends a question's Markdown. */
-const asksWords = ({ kind, prompt, inWords }: TaskAsking): string =>
-  kind === "question" && !inWords ? questionStart(prompt) : prompt;
+/** Characters of an address or a search in a row, and in one that no longer waits. */
+export const ROW_CHARS = 100;
+const SETTLED_ROW_CHARS = 40;
+
+/**
+ * What it asks, in words: a question's own (an engine from before `inWords` sends its Markdown), the
+ * file a change names, or an approval's call without the agent program's name for its tool.
+ */
+function asksWords({ kind, prompt, inWords, action }: TaskAsking, settled: boolean): string {
+  if (kind === "question") return inWords ? prompt : questionStart(prompt);
+  const web = webAsk(action, prompt);
+  if (web) return web.short(settled ? SETTLED_ROW_CHARS : ROW_CHARS);
+  if (action?.kind === "file_change") return approvalHeadline(action, prompt).words;
+  return action?.kind === "tool" ? approvalHeadline(action, prompt).call : prompt;
+}
 
 /** What a yes does to what waits from Slack or Discord. */
 const serviceChange = ({ place, service, stands }: TaskServiceWait, bot: string): string =>
@@ -90,7 +112,7 @@ export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
     ? stopAskingTitle(botName)
     : asking.action?.macControl
       ? macControlTitle(botName, on === undefined ? undefined : itsOwn(on))
-      : oneLine(question ?? asksWords(asking));
+      : oneLine(question ?? asksWords(asking, settled));
   const asked = asking.action?.computer === "consent" ? macAsk(prompt, on) : prompt;
   const decision = asked || (asking.kind === "approval" ? "Allow this?" : "");
   const change = row.service
@@ -105,6 +127,8 @@ export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
   const from = `${botName} · ${row.taskTitle}`;
   return {
     kind: settled ? NO_LONGER_WAITING : kind,
+    // It names a site, so the row shows it to its end.
+    ...(webAsk(asking.action, asking.prompt) && { whole: true }),
     decision,
     change: settled ? null : change,
     from,

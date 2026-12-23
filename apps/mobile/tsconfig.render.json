@@ -65,6 +65,7 @@
     "test/mail-card.test.ts",
     "test/approval-files.test.ts",
     "test/mac-control-card.test.ts",
+    "test/web-approval-card.test.ts",
     "test/messaged-engine-card.test.ts",
     "test/engine-bot-profile.test.ts",
     "test/engine-setup-asks.test.ts",

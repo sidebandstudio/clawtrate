@@ -18,6 +18,7 @@ import {
 export { withRecords } from "./runs.ts";
 import { APPROVAL, MAX_SENT_DECISIONS } from "./state-bounds.ts";
 import type { AllowedAction, MessageFile } from "./types.ts";
+import { cutMiddle, shortAddress, webAddress } from "./web-address.ts";
 
 export type ApprovalKind = "exec" | "plugin" | "system-agent";
 export type ApprovalDecision = "allow-once" | "allow-always" | "deny";
@@ -150,6 +151,9 @@ export function toolWords(tool: string): string {
 const KNOWN_TOOLS: Readonly<Record<string, ToolUse>> = {
   WebSearch: { once: "search the web", always: "search the web", does: "searches the web" },
   WebFetch: { once: "open a web page", always: "open web pages", does: "opens web pages" },
+  Agent: { once: "start a helper", always: "start helpers", does: "starts helpers" },
+  // The same tool, by the name it had before.
+  Task: { once: "start a helper", always: "start helpers", does: "starts helpers" },
 };
 type ToolUse = { once: string; always: string; does: string };
 
@@ -246,8 +250,57 @@ const codeOf = (char: string): string =>
 export const fileName = (path: string): string => path.split(/[\\/]/u).pop() || path;
 
 /**
+ * A request's own words without the agent program's name for its tool, where the plain words say
+ * what the tool does: "https://example.com", not "WebFetch: https://example.com". Any other
+ * request's stay as they are.
+ */
+function askedOf(tool: string | undefined, prompt: string): string {
+  if (tool === undefined || !Object.hasOwn(KNOWN_TOOLS, tool)) return prompt;
+  if (prompt === tool) return started(toolUse(tool).once);
+  return prompt.startsWith(`${tool}: `) ? prompt.slice(tool.length + 2) : prompt;
+}
+
+/** What a request to open a web page, or to search the web, is for: it stands on the card's face. */
+export type WebAsk = {
+  /** The site the address leads to, its port with it; none for a search or what can't be read as one. */
+  site: string | null;
+  /** The whole address, or the search's words, with what would not show as its code. */
+  whole: string;
+  /** The same on one line, a long one with its middle cut: never in a site's name. */
+  short(max: number): string;
+};
+
+/** Characters of an address or a search on the card's face; Details has all of it. */
+export const WEB_ASK_CHARS = 160;
+
+/** The words for "Always allow" where the title names one site: it allows every one. */
+export const ALWAYS_ANY_SITE = "Always allow any site";
+
+/** What a web request asks for, or null for any other request and for one in other words. */
+export function webAsk(action: ApprovalAction | undefined, prompt: string): WebAsk | null {
+  if (action?.kind !== "tool") return null;
+  const { tool } = action;
+  if ((tool !== "WebFetch" && tool !== "WebSearch") || !prompt.startsWith(`${tool}: `)) return null;
+  const asked = askedOf(tool, prompt);
+  const address = tool === "WebFetch" ? webAddress(asked) : null;
+  if (address === null) {
+    const whole = shownExactly(asked);
+    return { site: null, whole, short: (max) => cutMiddle(oneLine(whole), max) };
+  }
+  const shown = { ...address, after: shownExactly(address.after) };
+  return {
+    site: address.site,
+    whole: `${shown.before}${shown.site}${shown.after}`,
+    short: (max) => shortAddress({ ...shown, after: oneLine(shown.after) }, max),
+  };
+}
+
+const oneLine = (text: string): string => text.replace(/\s+/gu, " ").trim();
+
+/**
  * An engine approval in plain words, and the call itself under them: the command, the files one a
- * line, or, where the action holds neither, the request's own words (`prompt`).
+ * line, or, where the action holds neither, the request's own words (`prompt`). A request to open a
+ * web page names the site it leads to.
  */
 export function approvalHeadline(
   action: ApprovalAction,
@@ -266,11 +319,14 @@ export function approvalHeadline(
             : `Change ${paths.length} files`;
       return { words, call: paths.length === 0 ? prompt : paths.join("\n") };
     }
-    case "tool":
+    case "tool": {
+      const web = webAsk(action, prompt);
+      if (web?.site) return { words: `Open ${web.site}`, call: web.whole };
       return {
         words: action.tool ? started(toolUse(action.tool).once) : "Use a tool",
-        call: prompt,
+        call: web?.whole ?? askedOf(action.tool, prompt),
       };
+    }
     case "access":
       return action.mail
         ? { words: "Send an email", call: prompt }

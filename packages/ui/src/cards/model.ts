@@ -31,6 +31,8 @@ import {
   MAX_TITLE_CHARS,
   shownExactly,
   startedTaskOf,
+  WEB_ASK_CHARS,
+  webAsk,
 } from "@clawtrate/core";
 import { BOT_MESSAGES_LABEL } from "../bots/bot-messages.ts";
 import { THREAD_STATE_WORDS } from "../thread-links.ts";
@@ -132,6 +134,8 @@ export type ApprovalView = {
     middle: string;
     machine: string | null;
   };
+  /** The address or the search a web request is for, under the title; Details has all of a long one. */
+  asked: { text: string; address: boolean } | null;
   /** Who is asking, when it is not the task's own bot. */
   askerLine: string | null;
   /** Why the agent says it asks, when it gave a reason; or what a yes to one of the engine's own cards does. */
@@ -192,6 +196,7 @@ export function approvalView(
     card.action && card.plugin && !asks
       ? approvalHeadline(card.action, card.plugin.title ?? "")
       : null;
+  const web = headline && webAsk(card.action, card.plugin?.title ?? "");
   const title = asks
     ? asks.title
     : question
@@ -233,7 +238,7 @@ export function approvalView(
     if (card.agentId) rows.push({ label: "Asked by", value: asker });
     if (card.exec.warningText) rows.push({ label: "Warning", value: card.exec.warningText });
   } else if (headline) {
-    const code = compact(headline.call);
+    const code = web ? web.short(SUMMARY_COMMAND_CHARS) : compact(headline.call);
     summary = {
       lead: "",
       code,
@@ -319,6 +324,7 @@ export function approvalView(
   return {
     title,
     summary,
+    asked: web && { text: web.short(WEB_ASK_CHARS), address: web.site !== null },
     askerLine,
     reason: asks
       ? asks.line

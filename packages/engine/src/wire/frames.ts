@@ -2989,7 +2989,8 @@ export interface ShellOpenRequest {
 
 /**
  * The longest request words a waiting task's `asking` carries, one line, cut at a word. A question
- * to the owner alone (`byOwner`) keeps its two: what is asked, then what a yes allows.
+ * to the owner alone (`byOwner`) keeps its two: what is asked, then what a yes allows. A web
+ * address a bot asks to open is cut in its middle, never in its site.
  */
 export const ASKING_PROMPT_MAX_CHARS = 240;
 /** The longest command, path or tool name an `asking` carries, one line, cut at a word. */

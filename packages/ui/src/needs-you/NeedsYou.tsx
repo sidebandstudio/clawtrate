@@ -82,6 +82,7 @@ export function NeedsYou({
                 data-testid="rail-need"
                 data-kind={row.asking.kind}
                 data-settled={row.settled || undefined}
+                data-whole={words.whole}
                 aria-label={words.label}
                 onClick={() => choose(row)}
               >

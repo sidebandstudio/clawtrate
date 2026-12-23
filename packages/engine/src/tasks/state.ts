@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { shortAddress, webAddress } from "@clawtrate/core/web-address";
 import { cancelTaskEffects } from "../effects.ts";
 import { page } from "../log.ts";
 import type {
@@ -111,6 +112,9 @@ const BRIEF = `(tasks.started_by_bot = tasks.bot_id AND messages.role = 'person'
   AND messages.ordinal = (SELECT MIN(first.ordinal) FROM messages AS first
     WHERE first.task_id = messages.task_id))`;
 
+/** Claude Code's tool that opens a web page: its request says the tool, then the address. */
+const WEB_PAGE_TOOL = "WebFetch";
+
 /** One line of an agent's words, cut at a word: what an `asking` carries of them. */
 const cutLine = (text: unknown, max: number): string => cutAtWord(oneLine(String(text)), max);
 
@@ -120,6 +124,23 @@ function ownersQuestion(prompt: string): string {
   const allows = cutLine(rest.join(" "), ASKING_PROMPT_MAX_CHARS / 2);
   if (allows === "") return cutLine(question, ASKING_PROMPT_MAX_CHARS);
   return `${cutLine(question, ASKING_PROMPT_MAX_CHARS - allows.length - 1)}\n${allows}`;
+}
+
+/**
+ * A request's words, cut. The address in a request to open a web page keeps its site and its end:
+ * its middle is cut, unless its site alone leaves no room for that.
+ */
+function askedPrompt(prompt: string, action: RequestAction | undefined): string {
+  const name = `${WEB_PAGE_TOOL}: `;
+  const address =
+    action?.tool === WEB_PAGE_TOOL && prompt.startsWith(name)
+      ? webAddress(prompt.slice(name.length))
+      : null;
+  if (address !== null) {
+    const line = oneLine(name + shortAddress(address, ASKING_PROMPT_MAX_CHARS - name.length));
+    if (line.length <= ASKING_PROMPT_MAX_CHARS) return line;
+  }
+  return cutLine(prompt, ASKING_PROMPT_MAX_CHARS);
 }
 
 /** What an approval asks to do, as the list carries it: each part cut, and many files as none. */
@@ -201,7 +222,9 @@ function openRequests(db: DatabaseSync): {
       // A question's words, taken before the cut: cut inside a link, its Markdown shows the address.
       prompt: kept?.byOwner
         ? ownersQuestion(prompt)
-        : cutLine(approval ? prompt : questionStart(prompt), ASKING_PROMPT_MAX_CHARS),
+        : approval
+          ? askedPrompt(prompt, action)
+          : cutLine(questionStart(prompt), ASKING_PROMPT_MAX_CHARS),
       ...(!approval && { inWords: true }),
       createdAt: Number(row.created_at),
       ...(action === undefined ? {} : { action }),
