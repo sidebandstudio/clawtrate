@@ -25,8 +25,8 @@ import {
   soon,
   steppedClock,
   type ChatStandIn,
+  type Said,
 } from "../../engine/test/chat-service-stand-in.ts";
-import type { ScriptStep } from "../../agents/src/index.ts";
 
 type Engine = Awaited<ReturnType<typeof chatEngine>>;
 /** The person's own conversation with the app, a channel, or another one. */
@@ -126,7 +126,15 @@ export async function bothEnds() {
     },
     /** What each run was given, and what it says. */
     given: [] as string[],
-    answer: (_given: string): string | readonly ScriptStep[] => "The light is on.",
+    answer: (_given: string): Said | Promise<Said> => "The light is on.",
+    /** From now on it says this once the function given is called, however long a test takes. */
+    holds(said: Said) {
+      const { promise, resolve } = Promise.withResolvers<Said>();
+      ends.answer = () => promise;
+      const release = () => resolve(said);
+      onTestFinished(release);
+      return release;
+    },
     /** Files the bot hands over in its next runs. */
     hands: {} as Record<string, string>,
     /** The engine starts, or starts again over the same home, `ahead` of this computer's clock. */
@@ -184,6 +192,8 @@ export async function bothEnds() {
     async passes(ms: number) {
       world.pass(ms);
       engine.clock.advance(ms);
+      // The engine ends a socket that says nothing from one ping to the next.
+      await engine.waiting();
       await world.host.tick();
       await world.host.settled();
     },
