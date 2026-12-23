@@ -1,0 +1,5 @@
+- region "Let Otto control this Mac? Needs your answer.":
+  - heading "Let Otto control this Mac?" [level=2]
+  - paragraph: Otto could click and type on it, not only look. It asks before it uses this Mac again.
+  - button "Allow"
+  - button "Don't allow"

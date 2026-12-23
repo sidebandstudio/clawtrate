@@ -14,10 +14,12 @@ import {
 import { useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { askingTurnedOffWords } from "../cards/stop-asking-words.ts";
+import { availableMac } from "../format.ts";
 import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import {
   addedLineWords,
   limitLineWords,
+  macViewOnlyLineWords,
   runSettingLineWords,
   runsOnLineWords,
   runsOnUndoWords,
@@ -207,7 +209,8 @@ export function SubscriptionLine({
 /**
  * A bot's change to its own settings from its chat (#4094): its job, with the new job in grey under
  * the line, its instructions, or Ask before changes; or how hard it thinks, or its fast mode turned
- * off (#3873), or its daily run limit (#4319) or weekly limit (#4659) lowered. Undo, while this connection may change bots, puts back what was there; once the
+ * off (#3873), its daily run limit (#4319) or weekly limit (#4659) lowered, or itself on View
+ * only of its Mac (#4657). Undo, while this connection may change bots, puts back what was there; once the
  * record says so, the line says what it did, on every device. A refusal is said after the line, and
  * Undo goes; it stays after a failure that may pass, and comes back once the limit changes, since an
  * older line's holds again when a newer one is undone. While the bot's model doesn't offer the level
@@ -217,7 +220,9 @@ export function SettingLine({
   line,
   bot,
 }: {
-  line: Extract<EngineLine, { kind: "bot-setting-changed" | "run-setting-changed" }> | LimitLowered;
+  line:
+    | Extract<EngineLine, { kind: "bot-setting-changed" | "run-setting-changed" | "mac-view-only" }>
+    | LimitLowered;
   bot: string;
 }) {
   const bridge = useBridge();
@@ -237,6 +242,8 @@ export function SettingLine({
     line,
     stands ? pressed : null,
     canChangeBots(state.connection) &&
+      // Its access to the Mac: only who may change that may put it back.
+      !(line.kind === "mac-view-only" && availableMac(state.connection) === undefined) &&
       !(line.kind === "run-setting-changed" && levelGone(line, state.accounts.bindings)),
   );
   const undo = () => {
@@ -244,7 +251,12 @@ export function SettingLine({
     setPressed({ changeId, refused: null });
     bridge
       .invoke({
-        type: line.kind === "bot-setting-changed" ? "undoBotSetting" : "undoRunSetting",
+        type:
+          line.kind === "bot-setting-changed"
+            ? "undoBotSetting"
+            : line.kind === "mac-view-only"
+              ? "undoMacLevel"
+              : "undoRunSetting",
         botId: line.botId,
         changeId,
         stamp: gatewayStamp(state.connection),
@@ -265,7 +277,9 @@ export function SettingLine({
       ? runSettingLineWords(line, bot, shows.undoing)
       : line.kind === "bot-setting-changed"
         ? settingLineWords(line, bot, shows.undoing)
-        : limitLineWords(line, bot, shows.undoing);
+        : line.kind === "mac-view-only"
+          ? macViewOnlyLineWords(line, bot, shows.undoing)
+          : limitLineWords(line, bot, shows.undoing);
   const job =
     line.kind !== "bot-setting-changed" || line.undone || shows.undoing
       ? null

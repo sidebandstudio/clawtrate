@@ -18,8 +18,9 @@ import {
 import { TASK, type Fixture } from "./link-chips-helpers.ts";
 
 /**
- * The page with Otto allowed this Mac, or no bot (`on` null), and the others not. The fixture turns
- * a switch as the engine does, and keeps what it was sent in `window.sent`.
+ * The page with Otto allowed this Mac, or no bot (`on` null), and the others not, each on View and
+ * control. The fixture turns a switch and changes a level as the engine does, or refuses the level
+ * while `window.refuses`, and keeps what it was sent in `window.sent`.
  */
 async function computerUse(
   page: Page,
@@ -30,22 +31,41 @@ async function computerUse(
 ) {
   await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on${query}`, theme);
   await page.evaluate((on) => {
-    type Command = { type: string; botId?: string; on?: boolean };
+    type Command = { type: string; botId?: string; on?: boolean; level?: "control" | "view" };
     const shown = window as unknown as {
       clawtrateFixture: Fixture & { invoke(command: Command): Promise<unknown> };
       sent: Command[];
+      refuses?: boolean;
     };
     const fixture = shown.clawtrateFixture;
     fixture.setState((state) => ({
       ...state,
       connection: { ...state.connection, scopes: ["read", "operate", "manage", "owner"] },
-      bots: state.bots.map((bot) => ({ ...bot, canUseMac: bot.id === on })),
+      bots: state.bots.map((bot) => ({
+        ...bot,
+        canUseMac: bot.id === on,
+        macLevel: "control" as const,
+      })),
     }));
     shown.sent = [];
     const invoke = fixture.invoke.bind(fixture);
     fixture.invoke = async (command) => {
-      if (command.type !== "setBotComputer") return invoke(command);
+      if (command.type !== "setBotComputer" && command.type !== "setBotMacLevel")
+        return invoke(command);
       shown.sent.push(command);
+      const { level } = command;
+      if (level !== undefined) {
+        if (shown.refuses) throw new Error("refused");
+        fixture.setState((state) => ({
+          ...state,
+          bots: state.bots.map((bot) =>
+            bot.id !== command.botId
+              ? bot
+              : { ...bot, macLevel: level, ...(level === "control" && { canUseMac: false }) },
+          ),
+        }));
+        return;
+      }
       fixture.setState((state) => ({
         ...state,
         bots: state.bots.map((bot) =>
@@ -175,6 +195,28 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         ).toEqual([["setBotComputer", "pip", true]]);
       });
 
+      test("#4657: one bot on View only and the others not, with the sentence on commands once below them", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme);
+        const bots = section.getByRole("group", { name: "Bots on this Mac" });
+        const pip = bots.getByRole("radiogroup", { name: "What Pip may do on this Mac" });
+        const note = bots.getByText("View only covers the screen.");
+        await expect(note).toHaveCount(0);
+        await pip.getByRole("radio", { name: "View only" }).click();
+        await expect(pip.getByRole("radio", { name: "View only" })).toBeChecked();
+        await expect(bots.getByRole("radio", { name: "View only", checked: true })).toHaveCount(1);
+        await expect(note).toHaveCount(1);
+        // The choice is the row's own: beside its switch, or on phone width under the bot's name.
+        const row = (await pip.boundingBox())!;
+        const toggle = (await bots.getByRole("switch", { name: "Pip" }).boundingBox())!;
+        if (size.phone) expect(row.y).toBeGreaterThanOrEqual(toggle.y + toggle.height / 2);
+        else expect(row.x + row.width).toBeLessThanOrEqual(toggle.x);
+        expect(row.x + row.width).toBeLessThanOrEqual(size.width);
+        await note.scrollIntoViewIfNeeded();
+        await picture(page, name("view-only"));
+      });
+
       test("#4657: while a permission is missing the first card offers to set this Mac up, and Get started opens the steps", async ({
         page,
       }) => {
@@ -232,6 +274,44 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     });
   }
 }
+
+test.describe("#4657: View only and the keyboard", () => {
+  test.use({ ...contextFor(SIZES[0]!), reducedMotion: "reduce" });
+
+  test("#4657: the arrows choose, and to View and control the switch goes off and its row says why", async ({
+    page,
+  }) => {
+    const section = await computerUse(page, "dark");
+    const row = section.getByRole("group", { name: "Bots on this Mac" });
+    const otto = row.getByRole("radiogroup", { name: "What Otto may do on this Mac" });
+    const toggle = row.getByRole("switch", { name: "Otto" });
+    await otto.getByRole("radio", { name: "View and control" }).focus();
+    await page.keyboard.press("ArrowRight");
+    const only = otto.getByRole("radio", { name: "View only" });
+    await expect(only).toBeChecked();
+    await expect(only).toBeFocused();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await page.keyboard.press("ArrowLeft");
+    await expect(otto.getByRole("radio", { name: "View and control" })).toBeFocused();
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await expect(row.getByText("Asks again before it controls this Mac.")).toHaveCount(1);
+  });
+
+  test("#4657: a refused choice says so in the row and keeps the keyboard on it", async ({
+    page,
+  }) => {
+    const section = await computerUse(page, "dark");
+    await page.evaluate(() => void Object.assign(window, { refuses: true }));
+    const row = section.getByRole("group", { name: "Bots on this Mac" });
+    const otto = row.getByRole("radiogroup", { name: "What Otto may do on this Mac" });
+    const only = otto.getByRole("radio", { name: "View only" });
+    await only.focus();
+    await page.keyboard.press("Space");
+    await expect(row.getByText("Couldn’t change Mac access.")).toHaveCount(1);
+    await expect(only).toBeFocused();
+    await expect(otto.getByRole("radio", { name: "View and control" })).toBeChecked();
+  });
+});
 
 test.describe("#4657: the setup card and the keyboard", () => {
   test.use({ ...contextFor(SIZES[0]!), reducedMotion: "reduce" });

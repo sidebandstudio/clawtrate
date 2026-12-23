@@ -61,6 +61,8 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
     permissions: bot.permissions,
     ...(bot.closedTo !== undefined && { closedTo: bot.closedTo }),
     ...(bot.canUseMac !== undefined && { canUseMac: bot.canUseMac }),
+    // A level this build has no name for is none: it then offers no choice of it.
+    ...((bot.macLevel === "view" || bot.macLevel === "control") && { macLevel: bot.macLevel }),
     ...(bot.usesProfile !== undefined && { usesProfile: bot.usesProfile }),
     commandsRev: bot.commandsRev,
     ...(bot.instructionsRev !== undefined && { instructionsRev: bot.instructionsRev }),
@@ -167,6 +169,8 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
           action: {
             kind,
             ...(COMPUTER.includes(action.computer!) ? { computer: action.computer! } : {}),
+            ...(action.macLevel === "view" ? { macLevel: action.macLevel } : {}),
+            ...(action.macControl === "asked" ? { macControl: action.macControl } : {}),
             ...(words(action.command) ? { command: action.command } : {}),
             ...(Array.isArray(action.paths) && action.paths.every(words)
               ? { paths: [...action.paths] }

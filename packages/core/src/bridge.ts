@@ -167,6 +167,7 @@ import type {
   ImportResult,
   ClawtrateState,
   GatewayStamp,
+  MacLevel,
   PhoneStamp,
   HelloStamp,
   ImportStamp,
@@ -1272,6 +1273,8 @@ export type BridgeCommand =
       stamp: GatewayStamp;
     }
   | { type: "setBotComputer"; botId: string; on: boolean; stamp: GatewayStamp }
+  /** What the bot may do on the engine's Mac (`Bot.macLevel`); refused by an engine without it. */
+  | { type: "setBotMacLevel"; botId: string; level: MacLevel; stamp: GatewayStamp }
   /** On the engine: whether the person's profile goes into the bot's turns. */
   | { type: "setBotUsesProfile"; botId: string; on: boolean; stamp: GatewayStamp }
   /** The bot's fast mode switch: `agents.entries.<bot>.fastModeDefault` alone (`fast-mode.ts`). */
@@ -1353,6 +1356,12 @@ export type BridgeCommand =
    * the setting changed again; `refusedUndoUnfinished` when it failed and pressing it again may work.
    */
   | { type: "undoBotSetting"; botId: string; changeId: string; stamp: GatewayStamp }
+  /**
+   * On the engine: undo a bot's own change to View only, its `mac-view-only` line's `changeId`: it
+   * may control the Mac again, with the access it had then. Refused once the level changed again;
+   * `refusedUndoUnfinished` when it failed and pressing it again may work.
+   */
+  | { type: "undoMacLevel"; botId: string; changeId: string; stamp: GatewayStamp }
   /**
    * On the engine: undo a change the bot made to how hard it thinks, its fast mode or one of its
    * limits, its line's `changeId` (`run-setting-changed`, or an item's `limitLowered`): what was
@@ -2223,6 +2232,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   putBackModel: void;
   setBotEffort: void;
   setBotComputer: void;
+  setBotMacLevel: void;
   setBotUsesProfile: void;
   setBotRules: void;
   removeAllowedAction: void;
@@ -2243,6 +2253,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   undoRunsOn: void;
   undoSubscriptionAdd: void;
   undoBotSetting: void;
+  undoMacLevel: void;
   undoRunSetting: void;
   undoRoutineChange: void;
   listBotSkills: BotSkills;
@@ -4547,6 +4558,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         effort: id(command.effort, "effort"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "setBotMacLevel":
+      if (command.level !== "control" && command.level !== "view")
+        throw new Error("invalid Mac level");
+      return {
+        type: "setBotMacLevel",
+        botId: botId(command.botId),
+        level: command.level,
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "setBotComputer":
     case "setBotUsesProfile":
     case "setBotFastMode":
@@ -4660,6 +4680,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "undoLearnedSkill":
     case "undoBotSetting":
+    case "undoMacLevel":
     case "undoRunSetting":
       return {
         type: command.type,

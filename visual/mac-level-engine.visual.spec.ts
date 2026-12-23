@@ -1,0 +1,238 @@
+// A bot on View only of its engine's Mac (#4657), outside Settings › Computer use: the choice in
+// its own settings, the card with which it asks to see the Mac, the card with which it asks for
+// control, waiting and settled, and the line of its own change, with Undo and undone. The chat is
+// the engine client's fold of a made-up record (packages/engine-client/src/fold/transcript.ts), and
+// nothing here reads or asks for a real permission.
+import { test, type Page } from "@playwright/test";
+import type { Bot, ClawtrateState, Transcript } from "../packages/core/src/index.ts";
+import type { AgentRequest, Message, TaskLine } from "../packages/engine/src/wire/frames.ts";
+import type { TaskRecord } from "../packages/engine-client/src/fold/record.ts";
+import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  SIZES,
+  type Theme,
+} from "./fixture.ts";
+import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
+
+const AT = NOW.getTime();
+const TURN = "turn-1";
+
+const message = (fields: Partial<Message> & Pick<Message, "id" | "role" | "text">): Message => ({
+  taskId: TASK,
+  status: "whole",
+  turnId: null,
+  fromBot: null,
+  commandId: null,
+  file: null,
+  files: [],
+  links: [],
+  checkInId: null,
+  line: null,
+  reactions: [],
+  createdAt: AT - 60_000,
+  ordinal: 1,
+  ...fields,
+});
+
+/** Otto's record: what the person asked, with `request`'s card, or the `line` its turn left. */
+function record(asked: string, request?: AgentRequest, line?: TaskLine): TaskRecord {
+  const waits = request?.status === "open";
+  return {
+    sequence: 5,
+    task: { botId: "otto" } as TaskRecord["task"],
+    messages: [
+      message({ id: "asked", role: "person", text: asked }),
+      ...(line === undefined
+        ? []
+        : [message({ id: "line", role: "system", text: "", line, ordinal: 2 })]),
+    ],
+    turns: [
+      {
+        id: TURN,
+        taskId: TASK,
+        messageId: "asked",
+        status: waits ? "running" : "finished",
+        canSteer: false,
+        stopRequested: false,
+        createdAt: AT - 60_000,
+        startedAt: AT - 59_000,
+        endedAt: waits ? null : AT - 30_000,
+        failureKind: null,
+        failureMessage: null,
+        resetsAt: null,
+        stopReason: null,
+        handed: true,
+      },
+    ],
+    items: [],
+    requests: request === undefined ? [] : [request],
+    earlier: false,
+    live: {},
+  };
+}
+
+const base = { taskId: TASK, turnId: TURN, answer: null, createdAt: AT - 50_000 } as const;
+/** The card of a View only bot's screenshot. */
+const looks: AgentRequest = {
+  ...base,
+  id: "look",
+  kind: "approval",
+  status: "open",
+  prompt: "Otto wants to see this Mac",
+  action: { kind: "access", computer: "consent", macLevel: "view" },
+  options: [
+    { id: "allow_once", label: "Allow for this task" },
+    { id: "always_allow", label: "Always allow" },
+  ],
+};
+/** The card with which it asks for control, as the engine makes it (`macControlRequest`). */
+const controls = (more: Partial<AgentRequest> = {}): AgentRequest => ({
+  ...base,
+  id: "control",
+  kind: "approval",
+  status: "open",
+  prompt:
+    "Let Otto control this Mac? Otto could click and type on it, not only look. It asks before " +
+    "it uses this Mac again.",
+  action: { kind: "access", macControl: "asked" },
+  options: [
+    { id: "give_control", label: "Allow" },
+    { id: "decline", label: "Don't allow" },
+  ],
+  ...more,
+});
+const answered = (optionId: string, macControl: "asked" | "given") =>
+  controls({
+    status: "answered",
+    answer: { optionId },
+    answeredAt: AT - 40_000,
+    action: { kind: "access", macControl },
+  });
+
+/** The fixture as this Mac's own engine's owner sees it, with Otto as `otto` says. */
+const mine = (page: Page, otto: Partial<Bot>) =>
+  page.evaluate((otto) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, scopes: ["read", "operate", "manage", "owner"] },
+      bots: state.bots.map((bot) => (bot.id === "otto" ? { ...bot, ...otto } : bot)),
+    }));
+  }, otto);
+
+async function chat(page: Page, held: TaskRecord, theme: Theme) {
+  await openFixture(page, OPEN, theme);
+  await onEngine(page);
+  await mine(page, { canUseMac: false, macLevel: "view" });
+  await page.evaluate(
+    ({ task, folded }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state: ClawtrateState) => ({
+        ...state,
+        transcripts: {
+          ...state.transcripts,
+          [task]: {
+            ...state.transcripts[task]!,
+            ...folded,
+            sessionKey: task,
+            runsOn: state.connection.computer,
+          } as Transcript,
+        },
+      }));
+    },
+    { task: TASK, folded: transcriptOf(TASK, held, AT) },
+  );
+  return page.getByTestId("transcript");
+}
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  for (const theme of size.phone ? (["dark"] as const) : (["dark", "light"] as const)) {
+    test.describe(`A bot on View only at ${size.name}, ${theme}`, () => {
+      test.use({ ...contextFor(size, theme), reducedMotion: "reduce" });
+      const name = (state: string) => `mac-level-${state}-${theme}-${size.name}.png`;
+
+      test("#4657: its own settings have the choice under the Mac switch, with the sentence on commands", async ({
+        page,
+      }) => {
+        await openFixture(
+          page,
+          `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`,
+          theme,
+        );
+        await onEngine(page);
+        await mine(page, { canUseMac: true, macLevel: "view" });
+        const settings = page.getByTestId("bot-settings");
+        const choice = settings.getByRole("radiogroup", { name: "What Otto may do on this Mac" });
+        await expect(choice.getByRole("radio", { name: "View only" })).toBeChecked();
+        const note = settings.getByText("View only covers the screen.");
+        await note.scrollIntoViewIfNeeded();
+        await picture(page, name("bot-settings"));
+        await mine(page, { macLevel: "control" });
+        await expect(choice.getByRole("radio", { name: "View and control" })).toBeChecked();
+        await expect(note).toHaveCount(0);
+      });
+
+      test("#4657: its card asks to see this Mac, with the buttons the card has", async ({
+        page,
+      }) => {
+        const shown = await chat(page, record("What is on the screen?", looks), theme);
+        const card = shown.getByTestId("approval-card");
+        await expect(card.getByRole("heading")).toHaveText("Otto wants to see this Mac");
+        await expect(card.getByRole("button", { name: /allow/iu })).toHaveCount(2);
+        await picture(card, name("card"));
+      });
+
+      test("#4657: asked for more, it puts up a card with Allow and Don't allow", async ({
+        page,
+      }) => {
+        const asked = "You may click there too.";
+        const shown = await chat(page, record(asked, controls()), theme);
+        const card = shown.getByTestId("approval-card");
+        await expect(card.getByRole("button")).toHaveText(["Allow", "Don't allow"]);
+        await picture(card, name("control-card"));
+      });
+
+      test("#4657: its own change to View only is a line with Undo, and says once it was undone", async ({
+        page,
+      }) => {
+        const line = { kind: "mac-view-only", botId: "otto", changeId: "c1" } as const;
+        const asked = "Only look at the screen from now on.";
+        let shown = await chat(page, record(asked, undefined, { ...line, undone: false }), theme);
+        let said = shown.getByTestId("engine-line");
+        await expect(said.getByRole("status")).toHaveText(
+          "Otto changed itself to View only in Computer use.",
+        );
+        await expect(said.getByRole("button")).toHaveText(["Undo"]);
+        await picture(said, name("line"));
+        shown = await chat(page, record(asked, undefined, { ...line, undone: true }), theme);
+        said = shown.getByTestId("engine-line");
+        await expect(said.getByRole("status")).toHaveText(
+          "Otto is back to View and control in Computer use.",
+        );
+        await expect(said.getByRole("button")).toHaveCount(0);
+      });
+
+      for (const [state, request, tag] of [
+        ["given", answered("give_control", "given"), "Allowed"],
+        ["kept", answered("decline", "asked"), "Denied"],
+        ["closed", controls({ status: "closed" }), "Closed"],
+      ] as const)
+        test(`#4657: the card for control settled as ${tag} says what the record holds`, async ({
+          page,
+        }) => {
+          const shown = await chat(page, record("You may click there too.", request), theme);
+          const card = shown.getByTestId("approval-card");
+          await expect(card.locator(".tag")).toHaveText(tag);
+          await card.locator("summary").click();
+          await expect(card.locator(".request-resolved-body")).toBeVisible();
+          await picture(card, name(`control-${state}`));
+        });
+    });
+  }
+}

@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
 import { localPerson } from "../connections/record.ts";
 import { callOf } from "../calls/record.ts";
@@ -353,6 +354,8 @@ type TurnView = Pick<
   | "openRequests"
   | "stopAskingCard"
   | "stopAskingRefused"
+  | "macControlCard"
+  | "macControlRefused"
   | "mailAsked"
   | "sendingMail"
   | "unfinishedTurns"
@@ -533,6 +536,29 @@ export function turnView(db: DatabaseSync): TurnView {
                AND messages.created_at >= requests.answered_at)`,
         )
         .get(taskId, STOP_ASKING) !== undefined,
+    macControlCard(botId) {
+      const row = db
+        .prepare(
+          `SELECT requests.* FROM tasks JOIN requests ON requests.task_id = tasks.id
+           WHERE tasks.bot_id = ? AND requests.status = 'open'
+             AND json_extract(requests.action_json, '$.macControl') = 'asked' LIMIT 1`,
+        )
+        .get(botId);
+      return row === undefined ? undefined : toRequest(row);
+    },
+    // A skip keeps no time of its own: its card's stands for it.
+    macControlRefused: (taskId) =>
+      db
+        .prepare(
+          `SELECT 1 FROM requests WHERE task_id = ? AND status IN ('answered', 'skipped')
+             AND json_extract(action_json, '$.macControl') = 'asked'
+             AND COALESCE(json_extract(answer_json, '$.optionId'), '') <> ?
+             AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.task_id = requests.task_id
+               AND messages.role = 'person' AND messages.by_client = 1
+               AND messages.answers_json IS NULL
+               AND messages.created_at >= COALESCE(requests.answered_at, requests.created_at))`,
+        )
+        .get(taskId, GIVE_CONTROL) !== undefined,
     openRequests: (taskId) =>
       db
         .prepare("SELECT * FROM requests WHERE task_id = ? AND status = 'open' ORDER BY rowid")
@@ -1202,7 +1228,10 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   "request.changed"(db, event) {
     const key = [value(event, "turnId"), value(event, "requestId")];
     const action = event.payload.action as RequestAction | undefined;
-    if (event.payload.status === "answered" && action?.macAccess === "granted") {
+    if (
+      event.payload.status === "answered" &&
+      (action?.macAccess === "granted" || action?.macControl === "given")
+    ) {
       db.prepare(
         "UPDATE requests SET action_json = ? WHERE turn_id = ? AND id = ? AND status = 'answered'",
       ).run(JSON.stringify(action), ...key);

@@ -123,6 +123,8 @@ function askedAction(action: RequestAction | undefined): RequestAction | undefin
   return {
     kind: action.kind,
     ...(action.computer === undefined ? {} : { computer: action.computer }),
+    ...(action.macLevel === undefined ? {} : { macLevel: action.macLevel }),
+    ...(action.macControl === undefined ? {} : { macControl: action.macControl }),
     ...(action.command === undefined
       ? {}
       : { command: cutLine(action.command, ASKING_CALL_MAX_CHARS) }),

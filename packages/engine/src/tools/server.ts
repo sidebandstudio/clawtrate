@@ -33,7 +33,7 @@ import type { EngineRecord } from "../record.ts";
 import { ownerOnly as isOwnerOnly, ownersWords, wordsMayManage } from "../turns/speaker.ts";
 import type { EngineCall, GrantCalls, ToolGrants } from "../turns/runner.ts";
 import { TASK_FILES_FOLDER } from "../turns/files.ts";
-import type { FilesRefused } from "../wire/frames.ts";
+import type { FilesRefused, RequestAction } from "../wire/frames.ts";
 import type { StoredEvent } from "../types.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { BotError } from "../bots/files.ts";
@@ -66,6 +66,7 @@ import { listTasks } from "./list-tasks.ts";
 import { messageTask } from "./message-task.ts";
 import { renameBot } from "./rename-bot.ts";
 import { setAsking, setInstructions, setJob } from "./own-settings.ts";
+import { setMacLevel } from "./mac-level.ts";
 import { RUN_SETTING_TOOLS } from "./run-settings.ts";
 import { listRoutines, ROUTINE_TOOLS } from "./routines.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
@@ -172,6 +173,7 @@ const MANAGING: ReadonlySet<Tool> = new Set([
   setJob,
   setInstructions,
   setAsking,
+  setMacLevel,
   ...RUN_SETTING_TOOLS,
   setBotModel,
   setOwnModel,
@@ -386,6 +388,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     options.computerHost === undefined
       ? undefined
       : computerTool(options.computerHost, options.computerName);
+  // Its level is offered where a bot can use the Mac at all.
+  const macTools = computer ? [computer.tool, ...(options.computerHost ? [setMacLevel] : [])] : [];
   const google = googleTools(options.google);
   const files = options.files ?? createFileStore(options.home);
   const sweepFiles = (): void => sweepUnused(record, files);
@@ -425,6 +429,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     if (SWEPT_AFTER.has(event.kind)) sweepFiles();
     if (event.kind === "computer.changed" && event.payload.on === false)
       computer?.revoke(event.payload.botId);
+    if (event.kind === "computer.level.changed")
+      computer?.level(event.payload.botId, event.payload.level);
     if (event.kind === "request.skipped") computer?.skip(event.payload.requestId);
     if (event.kind === "task.deleted") computer?.end(event.taskId);
     if (event.kind === "turn.stopping" || event.kind === "turn.ended")
@@ -439,7 +445,12 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       });
     }
     // The card closed under the call that waits on it.
-    if (event.kind === "request.changed" && event.payload.stopAsking === "changed")
+    const asksControl = (event.payload.action as RequestAction | undefined)?.macControl;
+    if (
+      event.kind === "request.changed" &&
+      (event.payload.stopAsking === "changed" ||
+        (asksControl && event.payload.status === "dismissed"))
+    )
       waiters.get(`${turnId}\n${requestId}`)?.resolve(undefined);
     if (!["turn.stopping", "turn.ended", "task.deleted"].includes(event.kind)) return;
     if (event.kind !== "turn.stopping")
@@ -584,7 +595,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       ? TOOLS_ELSEWHERE
       : [
           ...TOOLS,
-          ...(computer ? [computer.tool] : []),
+          ...macTools,
           ...google,
           ...(options.t3Code === undefined ? [] : t3CodeTools(botId)),
         ];

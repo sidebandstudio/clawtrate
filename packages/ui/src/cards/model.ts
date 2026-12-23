@@ -33,6 +33,7 @@ import {
 } from "@clawtrate/core";
 import { BOT_MESSAGES_LABEL } from "../bots/bot-messages.ts";
 import { THREAD_STATE_WORDS } from "../thread-links.ts";
+import { macControlOutcome, macControlWords } from "./mac-control-words.ts";
 import { titleWords } from "./question-draft.ts";
 import { stopAskingOutcome, stopAskingWords } from "./stop-asking-words.ts";
 import type { RawContent } from "./raw.ts";
@@ -131,7 +132,7 @@ export type ApprovalView = {
   };
   /** Who is asking, when it is not the task's own bot. */
   askerLine: string | null;
-  /** Why the agent says it asks, when it gave a reason; or what a `stopAsking` card does. */
+  /** Why the agent says it asks, when it gave a reason; or what an `ownSetting` card does. */
   reason: string | null;
   warnings: string[];
   /** The exact text decided on, and its label. */
@@ -154,8 +155,11 @@ export type ApprovalView = {
    * "Always allow" the engine's own, with no form.
    */
   engine: boolean;
-  /** The bot asks to turn its Ask before changes off: `notHere` where only another person may. */
-  stopAsking?: { notHere: string };
+  /**
+   * The bot asks for a setting of its own, its Ask before changes off or control of its Mac:
+   * `notHere` where only another person may.
+   */
+  ownSetting?: { notHere: string };
 };
 
 export function approvalView(
@@ -168,11 +172,18 @@ export function approvalView(
   const own = taskBot?.name ?? "The bot";
   const asker = nameOf(bots, card.agentId, own);
   const asking = card.relation === "helper" ? `A helper of ${own}` : asker;
-  const asks = card.stopAsking === undefined ? null : stopAskingWords(asker);
+  const asks =
+    card.stopAsking !== undefined
+      ? stopAskingWords(asker)
+      : card.action?.macControl !== undefined
+        ? macControlWords(asker, on)
+        : null;
   // A plugin's request names its action in the plugin's own words, shown as sent in the summary;
   // an engine request whose call the engine recorded, in the shared plain words.
   const headline =
-    card.action && card.plugin ? approvalHeadline(card.action, card.plugin.title ?? "") : null;
+    card.action && card.plugin && !asks
+      ? approvalHeadline(card.action, card.plugin.title ?? "")
+      : null;
   const title = asks
     ? asks.title
     : headline
@@ -310,7 +321,7 @@ export function approvalView(
     },
     noun: card.kind === "exec" ? "command" : "action",
     engine: headline !== null || asks !== null,
-    ...(asks && { stopAsking: { notHere: asks.notHere } }),
+    ...(asks && { ownSetting: { notHere: asks.notHere } }),
   };
 }
 
@@ -394,6 +405,11 @@ export function resolvedView(
     const restarted = card.reason === "engine-restarted" || run?.restarted === true;
     const outcome = stopAskingOutcome(card, name, restarted);
     const tone = card.status === "allowed" ? "accent" : null;
+    return { ...outcome, tone, saved: null, winner: null };
+  }
+  if (card.action?.macControl !== undefined) {
+    const outcome = macControlOutcome(card, name, on);
+    const tone = outcome.tag === "Allowed" ? "accent" : null;
     return { ...outcome, tone, saved: null, winner: null };
   }
   const grant = standingGrant(card);

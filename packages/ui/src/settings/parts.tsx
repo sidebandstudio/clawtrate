@@ -325,7 +325,10 @@ export function SettingsSwitchRow({
   disabled = false,
   busy = false,
   describedBy,
+  beside,
 }: RowLook & {
+  /** A small choice before the switch; under the row's words where the column is narrow. */
+  beside?: ReactNode;
   on: boolean;
   onToggle: () => void;
   disabled?: boolean | undefined;
@@ -339,6 +342,7 @@ export function SettingsSwitchRow({
     <div className="sp-row">
       <RowIcon icon={icon} tile={tile} agent={agent} />
       <RowWords id={id} title={title} line={line} info={info} />
+      {beside && <span className="sp-beside">{beside}</span>}
       <button
         type="button"
         className="b-switch"

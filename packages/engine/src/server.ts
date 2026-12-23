@@ -1012,6 +1012,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           const permission = request?.action?.computer;
           const mayGrant =
             scopes.includes("owner") || (options.macComputer && scopes.includes("manage"));
+          // Giving a bot control of this Mac is the choice in Settings: whoever may make that may.
+          if (request?.action?.macControl && !declines && !mayGrant)
+            return { t: "result", id, ok: false, reason: "not allowed" };
           if (permission && (permission !== "consent" || !mayGrant))
             return { t: "result", id, ok: false, reason: "not allowed" };
         }

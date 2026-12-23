@@ -1,0 +1,4 @@
+- region "Otto wants to see this Mac":
+  - heading "Otto wants to see this Mac" [level=2]
+  - button "Allow for this task"
+  - button "Always allow"

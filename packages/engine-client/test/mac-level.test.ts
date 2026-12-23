@@ -1,0 +1,164 @@
+// What a bot may do on its engine's Mac, View and control or View only (#4657), as the client reads
+// and changes it: against a real engine in this process, one that names no level, and the card and
+// the line of a bot's own change folded from the record.
+import type { ComputerHost } from "@clawtrate/engine";
+import type { AgentRequest, Message, StoredEvent } from "@clawtrate/engine/wire";
+import { expect, it } from "vitest";
+import { NotAvailable } from "../src/errors.ts";
+import { drawnAs, optionFor } from "../src/fold/cards.ts";
+import { applyEvents, fromSnapshot } from "../src/fold/record.ts";
+import { transcriptOf } from "../src/fold/transcript.ts";
+import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+
+const computerHost: ComputerHost = { perform: async () => ({ status: "ready" }), close() {} };
+const botOf = (me: Peer, botId: string) => me.client.state.bots.find((each) => each.id === botId);
+/** The calls of `kind` that `me` sent, in order. */
+const calls = (me: Peer, kind: string) =>
+  me.sockets.flatMap(({ sent }) => sent).filter((frame) => frame.kind === kind);
+
+it("#4657: a press writes the level once, and every device reads it, with a standing yes gone as it goes up", async () => {
+  const { address } = await engine([], { computerHost });
+  const me = await peer(address);
+  const other = await peer(address);
+  const botId = await bot(me);
+  await until(other.client, () => botOf(other, botId)?.macLevel === "control");
+  await me.apply({ type: "setBotComputer", botId, on: true, stamp: stamp(me.client) });
+  await me.apply({ type: "setBotMacLevel", botId, level: "view", stamp: stamp(me.client) });
+  await until(other.client, () => botOf(other, botId)?.macLevel === "view");
+  expect(botOf(other, botId)?.canUseMac).toBe(true);
+  await me.apply({ type: "setBotMacLevel", botId, level: "control", stamp: stamp(me.client) });
+  await until(other.client, () => botOf(other, botId)?.macLevel === "control");
+  expect(botOf(other, botId)?.canUseMac).toBe(false);
+  expect(calls(me, "computer.level").map((frame) => frame.payload)).toEqual([
+    { botId, level: "view" },
+    { botId, level: "control" },
+  ]);
+});
+
+it("#4657: an engine that names no level is never sent the call, and keeps its switch", async () => {
+  const { address } = await engine([], { computerHost });
+  // As an engine from before the choice sends its bots.
+  const me = await peer(address, {
+    reshape(frame) {
+      for (const each of (frame.bots ?? []) as Record<string, unknown>[]) delete each.macLevel;
+      if (frame.bot) delete (frame.bot as Record<string, unknown>).macLevel;
+    },
+  });
+  const botId = await bot(me);
+  await until(me.client, () => botOf(me, botId)?.canUseMac === false);
+  expect(botOf(me, botId)).not.toHaveProperty("macLevel");
+  await expect(
+    me.apply({ type: "setBotMacLevel", botId, level: "view", stamp: stamp(me.client) }),
+  ).rejects.toThrow(new NotAvailable().message);
+  expect(calls(me, "computer.level")).toEqual([]);
+  await me.apply({ type: "setBotComputer", botId, on: true, stamp: stamp(me.client) });
+  await until(me.client, () => botOf(me, botId)?.canUseMac === true);
+});
+
+it("#4657: a level this app has no name for is none, so it offers no choice", async () => {
+  const { address } = await engine([], { computerHost });
+  const me = await peer(address, {
+    reshape(frame) {
+      for (const each of (frame.bots ?? []) as Record<string, unknown>[])
+        if (each.macLevel) each.macLevel = "something-newer";
+    },
+  });
+  const botId = await bot(me);
+  await until(me.client, () => botOf(me, botId)?.canUseMac === false);
+  expect(botOf(me, botId)).not.toHaveProperty("macLevel");
+});
+
+it("#4657: an engine with no Mac to use names no level", async () => {
+  const { address } = await engine([]);
+  const me = await peer(address);
+  const botId = await bot(me);
+  await until(me.client, () => botOf(me, botId));
+  expect(botOf(me, botId)).not.toHaveProperty("macLevel");
+});
+
+let sequence = 0;
+const event = (kind: string, payload: Record<string, unknown>): StoredEvent => ({
+  sequence: ++sequence,
+  eventId: `e${sequence}`,
+  commandId: `c${sequence}`,
+  taskId: "t1",
+  kind,
+  occurredAt: 100 + sequence,
+  payload,
+});
+const empty = fromSnapshot({
+  t: "task.snapshot",
+  taskId: "t1",
+  sequence: 0,
+  task: { id: "t1", botId: "ada", title: "Garden", status: "running" } as never,
+  messages: [],
+  turns: [],
+  items: [],
+  requests: [],
+  earlier: false,
+});
+
+it("#4657: a View only bot's card for control is an approval with Allow and Don't allow, and is given only as the engine says so", () => {
+  const ids = { turnId: "u1", requestId: "mac-level-1" };
+  const action = { kind: "access", macControl: "asked" };
+  const card = {
+    ...ids,
+    kind: "approval",
+    prompt: "Let Ada control this Mac?",
+    options: [
+      { id: "give_control", label: "Allow" },
+      { id: "decline", label: "Don't allow" },
+    ],
+  };
+  const opened = applyEvents(empty, [
+    event("message.sent", { messageId: "m1", role: "person", text: "Hi", startsTurn: "u1" }),
+    event("turn.began", { turnId: "u1", canSteer: false }),
+    event("request.changed", { ...card, status: "open", action }),
+  ]);
+  const shown = (record: typeof opened) => transcriptOf("t1", record, 5).approvals[0];
+  expect(shown(opened)).toMatchObject({
+    status: "pending",
+    action: { macControl: "asked" },
+    allowedDecisions: ["allow-once", "deny"],
+  });
+  const request: AgentRequest = opened.requests[0]!;
+  expect(optionFor(request, "allow-once")).toBe("give_control");
+  expect(optionFor(request, "deny")).toBe("decline");
+  expect(optionFor(request, "allow-always")).toBeUndefined();
+  // An app from before the card doesn't know the mark: the same two buttons, as a question's.
+  expect(drawnAs({ ...request, action: { kind: "access" } })).toBe("question");
+
+  const answered = applyEvents(opened, [
+    event("request.answered", { ...ids, answer: { optionId: "give_control" } }),
+  ]);
+  expect(shown(answered)?.action?.macControl).toBe("asked");
+  const given = applyEvents(answered, [
+    event("request.changed", {
+      ...ids,
+      status: "answered",
+      action: { ...action, macControl: "given" },
+    }),
+  ]);
+  expect(shown(given)).toMatchObject({ status: "allowed", action: { macControl: "given" } });
+});
+
+it("#4657: the line of a bot's own change to View only is drawn from its fields, and says once it was undone", () => {
+  const line = { kind: "mac-view-only", botId: "ada", changeId: "m9", undone: false } as const;
+  const said = applyEvents(empty, [
+    event("message.sent", {
+      messageId: "m9",
+      role: "system",
+      text: "Ada changed itself to View only in Computer use.",
+      line: line satisfies Message["line"],
+    }),
+  ]);
+  const lines = (record: typeof said) =>
+    transcriptOf("t1", record, 5).items.map((item) => item.engineLine);
+  expect(lines(said)).toEqual([line]);
+  expect(lines(applyEvents(said, [event("computer.level.undone", { changeId: "other" })]))).toEqual(
+    [line],
+  );
+  expect(lines(applyEvents(said, [event("computer.level.undone", { changeId: "m9" })]))).toEqual([
+    { ...line, undone: true },
+  ]);
+});

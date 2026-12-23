@@ -1809,6 +1809,8 @@ describe("migration 11", () => {
       works_on: null,
       subscription_chosen: 1,
       can_use_mac: 0,
+      mac_view_only: 0,
+      mac_level_change: null,
       uses_profile: 1,
       rules_json: null,
       tools_json: null,
