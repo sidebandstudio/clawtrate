@@ -103,6 +103,16 @@ export interface ChatReady {
   /** Links that ended while the engine was away, in the last day, with the reason. */
   ended: { linkId: string; why: ChatEnded }[];
 }
+/**
+ * After the last link of a workspace went: Slack never confirmed the end of the app's sign-in there.
+ * The service has deleted it, and only removing the app at Slack ends it for certain. Sent again
+ * after each `ready`, for a day.
+ */
+export interface ChatUnrevoked {
+  t: "unrevoked";
+  service: ChatServiceName;
+  workspaceId: string;
+}
 /** `moved`: the same person linked that place from another engine. */
 export type ChatEnded = "app-removed" | "sign-in-ended" | "place-gone" | "moved";
 
@@ -216,8 +226,10 @@ export interface ChatGot {
   result: "running" | "waiting" | "refused" | "duplicate" | "full" | "gone";
 }
 /**
- * The answer to a `got` that came after `CHAT_GOT_MS`: the person was told this won't run. The
- * engine doesn't start it by itself.
+ * The answer to a `got` nobody waits for any more, because it took longer than `CHAT_GOT_MS` or the
+ * service started again meanwhile: the person was told this won't run. The engine doesn't start it
+ * by itself, and stops it if it did. Never sent for a `duplicate`, for `removed` or for a second
+ * `got` of something the service has as running. The engine sends one `got` for each delivery.
  */
 export interface ChatLate {
   t: "late";
@@ -332,7 +344,8 @@ export type ChatAnswer =
       t: "answer";
       id: string;
       ok: false;
-      why: "expired" | "used" | "not-yours" | "full" | "refused";
+      /** `admin`, for `finish` alone: someone who runs that Slack workspace has to allow the app first. */
+      why: "expired" | "used" | "not-yours" | "full" | "refused" | "admin";
     };
 
 export type ChatFromService =
@@ -341,5 +354,6 @@ export type ChatFromService =
   | ChatPlaceSeen
   | ChatDelivery
   | ChatLate
+  | ChatUnrevoked
   | ChatAnswer;
 export type ChatFromEngine = ChatSignIn | ChatGot | ChatCall;

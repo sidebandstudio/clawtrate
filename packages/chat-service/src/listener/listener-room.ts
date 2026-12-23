@@ -46,15 +46,21 @@ export class ListenerRoom implements ListenerPort {
 
   opened(socket: RoomSocket): void {
     const now = this.#parts.now();
-    const unsigned = this.#host.sockets().filter((one) => one.state && !one.state.signed);
-    for (const one of unsigned)
-      if (now - (one.state?.at ?? 0) > SIGN_IN_MS) one.close(CLOSED.refused, "no sign-in");
-    if (unsigned.length >= MAX_UNSIGNED) return socket.close(CLOSED.busy, "busy");
+    const unsigned = this.#host
+      .sockets()
+      .filter((one) => one.state && !one.state.signed)
+      .toSorted((a, b) => a.state!.at - b.state!.at);
+    // The oldest ones make room: sockets that never sign in can't keep the listener out.
+    for (const one of unsigned.slice(0, Math.max(0, unsigned.length + 1 - MAX_UNSIGNED)))
+      one.close(CLOSED.busy, "busy");
     const nonce = randomToken();
     socket.state = { id: randomToken(12), nonce, signed: false, at: now };
     const { origin } = this.#parts.settings;
     this.#frame(socket, { t: "hello", protocol: CHAT_PROTOCOL, origin, nonce });
-    this.#host.kept.wakeAt(now + SIGN_IN_MS + 1_000);
+    // In memory: nothing is written for a socket that may be anyone's.
+    setTimeout(() => {
+      if (!socket.state?.signed) socket.close(CLOSED.refused, "no sign-in");
+    }, SIGN_IN_MS);
   }
 
   async message(socket: RoomSocket, data: unknown): Promise<void> {

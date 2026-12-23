@@ -47,6 +47,8 @@ const TOLD_MS = 60 * MINUTE;
 /** Slack takes answers to an "Ask" or a press this long. */
 const RESPONSE_MS = 30 * MINUTE;
 export const ASK_CALLBACK = "ask";
+/** A person's own messages: with a file, and an answer in a thread shown in the conversation too. */
+const SUBTYPES = new Set<unknown>(["file_share", "thread_broadcast"]);
 const MAX_REVOKES = 12;
 /** The longest line that comes with a button of its own. */
 const LINE_MAX = 500;
@@ -58,8 +60,10 @@ interface SignIn {
   botUserId: string;
   workspaceId: string;
   at: number;
-  /** The last link is gone and Slack hasn't confirmed the end yet. */
+  /** The last link is gone and Slack hasn't confirmed the end yet: how often it was asked. */
   revoking?: number;
+  /** The engine that had it. */
+  engineId?: string;
 }
 /** Where something happened, and how a line of the service's own gets there. */
 interface Spot {
@@ -81,6 +85,7 @@ export class SlackRoom extends InstallationRoom {
     "offer:": KEEP_MS,
     "upload:": KEEP_MS,
     "told:": TOLD_MS,
+    "response:": RESPONSE_MS,
   };
   readonly #slack: Slack;
   /** A pressed card's answer address, until the card is settled. */
@@ -111,12 +116,14 @@ export class SlackRoom extends InstallationRoom {
   }
 
   /** With no link and nobody linking, the sign-in is revoked at Slack and deleted here. */
-  protected override async leave(): Promise<void> {
+  protected override async leave(engineId?: string): Promise<void> {
     const { kept } = this.host;
     const signIn = kept.get<SignIn>("sign-in");
     if (!signIn || kept.list("link:").length > 0 || kept.list("hold:").length > 0) return;
     const tries = (signIn.revoking ?? 0) + 1;
-    kept.put("sign-in", { ...signIn, revoking: tries } satisfies SignIn);
+    const last = engineId ?? signIn.engineId;
+    const asked = { ...signIn, revoking: tries, ...(last !== undefined && { engineId: last }) };
+    kept.put("sign-in", asked satisfies SignIn);
     const answer = await this.#call("auth.revoke", {});
     // Someone began linking meanwhile: it is theirs now.
     if (kept.get<SignIn>("sign-in")?.sealed !== signIn.sealed) return;
@@ -125,8 +132,14 @@ export class SlackRoom extends InstallationRoom {
       (answer.ok === false && answer.why === "sign-in-ended") ||
       tries >= MAX_REVOKES
     ) {
-      if (!answer.ok && tries >= MAX_REVOKES) this.parts.log("A Slack sign-in wasn't revoked.");
       kept.delete("sign-in");
+      if (answer.ok || (answer.ok === false && answer.why === "sign-in-ended")) return;
+      this.parts.log("A Slack sign-in wasn't revoked.");
+      if (last !== undefined)
+        await this.parts
+          .engine(last)
+          .unrevoked("slack", signIn.workspaceId)
+          .catch(() => {});
     } else this.plan(this.parts.now() + tries * MINUTE);
   }
 
@@ -198,7 +211,7 @@ export class SlackRoom extends InstallationRoom {
     if (!direct && event.type !== "app_mention") return;
     // A bot's message, ours too, an edit, a join and every other notice.
     if (
-      (event.subtype !== undefined && event.subtype !== "file_share") ||
+      (event.subtype !== undefined && !SUBTYPES.has(event.subtype)) ||
       event.bot_id !== undefined ||
       event.app_id !== undefined ||
       event.edited !== undefined ||
@@ -275,6 +288,7 @@ export class SlackRoom extends InstallationRoom {
       // The link of that place, or else the person's private one: the answer is theirs alone.
       const link = this.at(channel, user) ?? this.at(user, user);
       if (!link) return this.host.background(this.#stranger(spot, ts));
+      this.#given(link, response);
       return this.host.background(
         this.#deliver(link, spot, sharedOutside(action, action.channel), {
           eventId,
@@ -304,6 +318,7 @@ export class SlackRoom extends InstallationRoom {
     if (!this.first(pressId)) return;
     const container = record(action.container);
     const thread = stableId(container?.thread_ts);
+    this.#given(link, response);
     this.#cards.set(card, { response, until: now + RESPONSE_MS });
     const spot: Spot = {
       channel,
@@ -342,7 +357,9 @@ export class SlackRoom extends InstallationRoom {
   ): Promise<void> {
     const bot = link.face.name;
     const works = what.kind === "message" || what.kind === "ask";
-    if (!this.events(link.linkId)) return this.#say(spot, LINES.busy(bot), link);
+    // A stop always gets through, also after many messages.
+    if (what.kind !== "stop" && !this.events(link.linkId))
+      return this.#say(spot, LINES.busy(bot), link);
     if ("text" in what && utf8Length(what.text) > CHAT_TEXT_MAX_BYTES)
       return this.#say(spot, LINES.refused(bot), link);
     const audience =
@@ -427,6 +444,19 @@ export class SlackRoom extends InstallationRoom {
     await this.#call("chat.delete", { channel: line.channel, ts: line.ts });
   }
 
+  /** Remembers, by its hash, an address Slack gave: an answer goes to no other one. */
+  #given(link: Link, response: string): void {
+    const now = this.parts.now();
+    this.host.kept.put(`response:${digest(response)}`, { at: now, linkId: link.linkId });
+    this.plan(now + RESPONSE_MS);
+  }
+  #isGiven(link: Link, response: string): boolean {
+    const given = this.host.kept.get<{ at: number; linkId: string }>(
+      `response:${digest(response)}`,
+    );
+    return given?.linkId === link.linkId && given.at + RESPONSE_MS > this.parts.now();
+  }
+
   /** One fixed line for this person, tried once. In a channel nobody else sees it. */
   async #say(spot: Spot, line: string, link?: Link): Promise<void> {
     await this.#line(spot, line, link);
@@ -474,14 +504,20 @@ export class SlackRoom extends InstallationRoom {
     const thread = stableId(threadId);
     const response = send.reply === undefined ? undefined : responseUrl(send.reply);
     if (response === null) return { outcome: "failed", why: "refused" };
+    if (response !== undefined && !this.#isGiven(link, response))
+      return { outcome: "failed", why: "too-late" };
     const channel = link.audience === "private" ? (link.channelId ?? link.placeId) : link.placeId;
     const look = { ...QUIET, ...dressed(link.face) };
     const inThread = thread !== null && { thread_ts: thread };
     switch (what.as) {
       case "status": {
-        if (!thread) return { outcome: "failed", why: "refused" };
         const { status } = what;
-        if (response !== undefined) return { outcome: "posted" };
+        if (response !== undefined) {
+          if (status !== "waiting") return { outcome: "posted" };
+          const line = plain(LINES.waiting(link.face.name));
+          return outcome(await this.#respond(response, { text: line, replace_original: false }));
+        }
+        if (!thread) return { outcome: "failed", why: "refused" };
         const spot: Spot = {
           channel,
           user: link.senderId,

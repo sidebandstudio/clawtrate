@@ -185,6 +185,25 @@ describe("A mention in a server", () => {
     await soon(() => expect(server.gateway.texts(message.id)).toEqual([LINES.noAnswer()]));
   });
 
+  it("#4187: Stop goes through however much was asked that minute", async () => {
+    const { message } = await mentioned();
+    await soon(() => expect(server.gateway.texts(message.id)).toEqual([LINES.serverWorking()]));
+    for (let one = 0; one < 35; one += 1)
+      expect(await server.press(`stop ${message.id}`, message.id)).toEqual({ type: 6 });
+  });
+
+  it("#4187: after an unlink and a day, nothing says that its person was ever there", async () => {
+    const { engine } = await ready();
+    expect(server.world.host.everything()).toContain(`discord:${BEA}`);
+    expect(await engine.call({ kind: "end", linkId: "link-1" })).toMatchObject({ ok: true });
+    for (let hour = 0; hour < 26; hour += 1) {
+      server.world.pass(60 * 60_000);
+      await server.world.host.tick();
+      await server.world.host.settled();
+    }
+    expect(server.world.host.everything()).not.toContain(BEA);
+  });
+
   it("#4187: a mention by someone else, or in another channel, gets one line and starts nothing", async () => {
     const engine = await server.engine();
     await server.link(engine, "channel");

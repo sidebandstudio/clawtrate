@@ -6,6 +6,7 @@ import { createSeal } from "./crypto.ts";
 import {
   createHandler,
   createInstallationRoom,
+  createSocketLimit,
   EngineRoom,
   engineIdOf,
   ListenerRoom,
@@ -51,6 +52,7 @@ const ENGINE_CALLS = [
   "openLink",
   "placeSeen",
   "returned",
+  "unrevoked",
 ] as const satisfies (keyof EnginePort)[];
 const LISTENER_CALLS = ["call"] as const satisfies (keyof ListenerPort)[];
 const INSTALLATION_CALLS = [
@@ -149,9 +151,13 @@ function partsOf(env: Env): Parts {
   };
 }
 
-const keptIn = (storage: ObjectStorage): Kept => ({
+/** The room's name goes in with the first thing it keeps: a room that keeps nothing leaves nothing. */
+const keptIn = (storage: ObjectStorage, id: string): Kept => ({
   get: <T>(key: string) => storage.kv.get(key) as T | undefined,
-  put: (key, value) => storage.kv.put(key, value),
+  put: (key, value) => {
+    if (storage.kv.get("room") === undefined) storage.kv.put("room", id);
+    storage.kv.put(key, value);
+  },
   delete: (key) => void storage.kv.delete(key),
   list: <T>(prefix: string) => [...storage.kv.list({ prefix })] as [string, T][],
   wakeAt: (time) => void storage.setAlarm(time),
@@ -170,13 +176,12 @@ abstract class RoomObject<Room extends { wake(): Promise<void> }> {
 
   protected abstract make(id: string, parts: Parts, host: RoomHost): Room;
 
-  protected room(request?: Request): Room | undefined {
+  protected room(given?: string | null): Room | undefined {
     if (this.#room) return this.#room;
-    const kept = keptIn(this.state.storage);
-    const given = request?.headers.get(ROOM);
-    const id = given ?? kept.get<string>("room");
+    const { storage } = this.state;
+    const id = given ?? (storage.kv.get("room") as string | undefined);
     if (!id) return undefined;
-    if (given) kept.put("room", id);
+    const kept = keptIn(storage, id);
     const background = (work: Promise<unknown>) =>
       this.state.waitUntil(work.catch(() => console.log("Work failed.")));
     this.#room = this.make(id, partsOf(this.#env), { kept, background });
@@ -185,8 +190,15 @@ abstract class RoomObject<Room extends { wake(): Promise<void> }> {
 
   async alarm(): Promise<void> {
     await this.room()?.wake();
+    const { storage } = this.state;
+    for (const [key] of storage.kv.list({ prefix: "" })) if (key !== "room") return;
+    await storage.deleteAll();
   }
 }
+
+/** What stays with a socket: whose room it is in, since the store may not know yet, and its state. */
+const attached = (socket: WorkerSocket) =>
+  socket.deserializeAttachment() as { room: string; state: SocketState } | null;
 
 interface SocketRoom {
   wake(): Promise<void>;
@@ -203,15 +215,15 @@ abstract class SocketObject<Room extends SocketRoom> extends RoomObject<Room> {
   protected sockets(): RoomSocket[] {
     return this.state.getWebSockets().map((socket) => this.#wrap(socket));
   }
-  #wrap(socket: WorkerSocket): RoomSocket {
+  #wrap(socket: WorkerSocket, room?: string): RoomSocket {
     let made = this.#sockets.get(socket);
     if (!made) {
       made = {
         get state() {
-          return socket.deserializeAttachment() as SocketState | null;
+          return attached(socket)?.state ?? null;
         },
-        set state(value) {
-          socket.serializeAttachment(value);
+        set state(state) {
+          socket.serializeAttachment({ room: attached(socket)?.room ?? room, state });
         },
         send: (data) => socket.send(data),
         close: (code, reason) => socket.close(code, reason),
@@ -222,21 +234,22 @@ abstract class SocketObject<Room extends SocketRoom> extends RoomObject<Room> {
   }
 
   async fetch(request: Request): Promise<Response> {
-    const room = this.room(request)!;
+    const id = request.headers.get(ROOM)!;
+    const room = this.room(id)!;
     if (new URL(request.url).pathname !== "/socket") return answerCall(room, this.calls, request);
     const { WebSocketPair } = globalThis as unknown as {
       WebSocketPair: new () => Record<0 | 1, WorkerSocket>;
     };
     const pair = new WebSocketPair();
     this.state.acceptWebSocket(pair[1]);
-    room.opened(this.#wrap(pair[1]));
+    room.opened(this.#wrap(pair[1], id));
     return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit);
   }
   async webSocketMessage(socket: WorkerSocket, data: unknown): Promise<void> {
-    await this.room()?.message(this.#wrap(socket), data);
+    await this.room(attached(socket)?.room)?.message(this.#wrap(socket), data);
   }
   async webSocketClose(socket: WorkerSocket): Promise<void> {
-    this.room()?.closed?.(this.#wrap(socket));
+    this.room(attached(socket)?.room)?.closed?.(this.#wrap(socket));
     socket.close();
   }
 }
@@ -262,7 +275,7 @@ export class ListenerObject extends SocketObject<ListenerRoom> {
     const given = request.headers.get(FILE);
     if (given === null || !request.body) return super.fetch(request);
     const file = JSON.parse(decodeURIComponent(given)) as Parameters<ListenerPort["file"]>[0];
-    return Response.json(await this.room(request)!.file(file, request.body));
+    return Response.json(await this.room(request.headers.get(ROOM))!.file(file, request.body));
   }
 }
 
@@ -271,11 +284,12 @@ export class InstallationObject extends RoomObject<ReturnType<typeof createInsta
     return createInstallationRoom(id, parts, host);
   }
   async fetch(request: Request): Promise<Response> {
-    return answerCall(this.room(request)!, INSTALLATION_CALLS, request);
+    return answerCall(this.room(request.headers.get(ROOM))!, INSTALLATION_CALLS, request);
   }
 }
 
 let handler: Handler | undefined;
+const sockets = createSocketLimit(Date.now);
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -285,6 +299,8 @@ export default {
     if (id !== null) {
       if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
         return new Response(null, { status: 426 });
+      if (!sockets(request.headers.get("cf-connecting-ip") ?? ""))
+        return new Response(null, { status: 429 });
       const rooms = listens ? env.LISTENER : env.ENGINES;
       return rooms.get(rooms.idFromName(id)).fetch("https://room/socket", {
         headers: { upgrade: "websocket", [ROOM]: id },

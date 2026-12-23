@@ -17,6 +17,8 @@ export interface ObjectStorage {
     list(options: { prefix: string }): Iterable<[string, unknown]>;
   };
   setAlarm(time: number): Promise<void>;
+  /** Everything, the alarm too: an object with an empty store is gone once it rests. */
+  deleteAll(): Promise<void>;
 }
 export interface ObjectState {
   storage: ObjectStorage;

@@ -39,6 +39,11 @@ export const PAGES = {
     text: "Clawtrate finishes the rest.",
     button: "Go back to Clawtrate",
   },
+  admin: {
+    title: "Your Slack admin has to approve Clawtrate first",
+    text: "Nothing was linked. Start again in Clawtrate once they approve it.",
+    button: "Go back to Clawtrate",
+  },
   refused: {
     title: "Nothing was linked",
     text: "You can start again in Clawtrate whenever you like.",

@@ -1,6 +1,6 @@
 import type { ChatDelivery } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EngineRoom, type Kept, type Parts, type RoomSocket } from "../src/handler.ts";
+import { EVENTS_A_MINUTE } from "../src/installation-room.ts";
 import { createSlack, toSlackText, type SlackMethod } from "../src/slack.ts";
 import { LINES } from "../src/words.ts";
 import { engineKey } from "./stand-ins.ts";
@@ -102,8 +102,11 @@ describe("a message from Slack", () => {
       await world.post(world.event(world.direct("not for the bot", more)));
     await world.post(world.event(world.direct("with a file", { subtype: "file_share" })));
     expect(await engine.seen("event")).toMatchObject({ text: "with a file" });
+    // An answer in a thread that the person also showed in the conversation.
+    await world.post(world.event(world.direct("for all", { subtype: "thread_broadcast" })));
     await world.host.settled();
-    expect(engine.deliveries).toHaveLength(1);
+    expect(engine.deliveries).toMatchObject([{ text: "with a file" }, { text: "for all" }]);
+    expect(world.slack.of("agents.sessions.setStatus")).toHaveLength(2);
   });
 
   it("#4187: from someone who isn't linked reaches no engine and gets one line an hour", async () => {
@@ -207,6 +210,58 @@ describe("a message from Slack", () => {
     expect(
       await engine.seen("event", (one: ChatDelivery) => one.kind === "ask" && one.own),
     ).toBeDefined();
+  });
+
+  it("#4187: Stop gets through also after more messages than a minute allows", async () => {
+    const engine = await world.engine();
+    await world.link(engine);
+    const one = world.direct("again");
+    for (let i = 0; i <= EVENTS_A_MINUTE; i += 1)
+      await world.post(world.event({ ...one, ts: world.stamp() }));
+    await world.host.settled();
+    expect(engine.deliveries).toHaveLength(EVENTS_A_MINUTE);
+    const stop = { type: "agent_session_stopped", channel: one.channel, user: ANA };
+    await world.post(world.event({ ...stop, thread_ts: one.ts }));
+    await world.host.settled();
+    expect(engine.deliveries.at(-1)).toMatchObject({ kind: "stop" });
+  });
+
+  it("#4187: an answer goes to no address Slack didn't give, and waiting is said at the one it gave", async () => {
+    const engine = await world.engine();
+    const linkId = await world.link(engine);
+    const reply = "https://hooks.slack.com/actions/T0/1/abc";
+    const send = (to: string, what: object) =>
+      engine.call({
+        kind: "send",
+        sendId: world.sendId(),
+        linkId,
+        threadId: "1700000009.000200",
+        at: world.now(),
+        reply: to,
+        what,
+      });
+    const post = { as: "post", text: "here" };
+    const late = { value: { outcome: "failed", why: "too-late" } };
+    expect(await send(reply, post)).toMatchObject(late);
+    await world.post(
+      world.slackAction({
+        type: "message_action",
+        callback_id: "ask",
+        trigger_id: "trigger-1",
+        response_url: reply,
+        channel: { id: "C0ELSE" },
+        message: { user: ANA, text: "this", ts: "1700000009.000200" },
+      }),
+    );
+    await world.host.settled();
+    expect(await send(`${reply}d`, post)).toMatchObject(late);
+    expect(await send(reply, { as: "status", status: "waiting" })).toMatchObject({
+      value: { outcome: "posted" },
+    });
+    expect(texts("respond")).toEqual([LINES.working("Otto"), LINES.waiting("Otto")]);
+    world.pass(30 * 60_000);
+    expect(await send(reply, post)).toMatchObject(late);
+    expect(world.host.everything()).not.toContain("hooks.slack.com");
   });
 
   it("#4187: 'Ask' in someone else's conversation doesn't change where the bot's posts go", async () => {
@@ -321,6 +376,32 @@ describe("a visible sign", () => {
       [late.ts, Number(late.ts) * 1000, "second"],
       [early.ts, Number(early.ts) * 1000, "first"],
     ]);
+  });
+
+  it("#4187: a word from an engine that comes after the service restarted is answered with late", async () => {
+    const own = engineKey();
+    const engine = await world.engine({ got: () => null }, own);
+    const linkId = await world.link(engine);
+    await world.post(world.event(world.direct("go")));
+    const { eventId } = await engine.seen("event");
+    await world.restart();
+    const again = await world.engine({}, own);
+    again.send({ t: "got", linkId, eventId, result: "duplicate" });
+    again.send({ t: "got", linkId, eventId: "ended-1", result: "running" });
+    again.send({ t: "got", linkId, eventId, result: "running" });
+    await again.seen("late");
+    expect(again.frames.filter(({ t }) => t === "late")).toMatchObject([{ linkId, eventId }]);
+  });
+
+  it("#4187: an engine that says twice what it took isn't stopped", async () => {
+    const engine = await world.engine();
+    const linkId = await world.link(engine);
+    await world.post(world.event(world.direct("go")));
+    const { eventId } = await engine.seen("event");
+    await world.host.settled();
+    engine.send({ t: "got", linkId, eventId, result: "running" });
+    await engine.call({ kind: "cancel", request: `${engine.id}.none` });
+    expect(engine.frames.filter(({ t }) => t === "late")).toEqual([]);
   });
 
   it("#4187: where Slack doesn't take the working line, the service says it in a line", async () => {
@@ -439,46 +520,24 @@ describe("a removal", () => {
     expect(await again.call({ kind: "end", linkId })).toMatchObject({ ok: true, value: null });
   });
 
-  it("#4187: is confirmed only once it is gone everywhere, and is seen through without the engine", async () => {
-    const store = new Map<string, unknown>([["link:link-1", { installationId: "slack:T0" }]]);
-    const told: string[] = [];
-    let reached = false;
-    const end = async (_: string, linkId: string) => {
-      if (!reached) throw new Error("away");
-      told.push(linkId);
-    };
-    const kept: Kept = {
-      get: <T>(key: string) => store.get(key) as T | undefined,
-      put: (key, value) => void store.set(key, value),
-      delete: (key) => void store.delete(key),
-      list: <T>(prefix: string) =>
-        [...store].filter(([key]) => key.startsWith(prefix)) as [string, T][],
-      wakeAt: () => {},
-    };
-    const answers: object[] = [];
-    const socket: RoomSocket = {
-      state: { id: "s", nonce: "", signed: true, at: 0 },
-      send: (data) => answers.push(JSON.parse(String(data))),
-      close: () => {},
-    };
-    const working: Promise<unknown>[] = [];
-    const parts = { now: Date.now, log: () => {}, installation: () => ({ end }) };
-    const room = new EngineRoom("engine", parts as unknown as Parts, {
-      kept,
-      background: (work) => void working.push(work),
-      sockets: () => [socket],
-    });
-    const ask = JSON.stringify({ t: "call", id: "c1", kind: "end", linkId: "link-1" });
-    await room.message(socket, ask);
-    expect(answers.at(-1)).toMatchObject({ ok: false });
-    expect(store.has("link:link-1")).toBe(false);
-    reached = true;
-    await room.wake();
-    await Promise.all(working);
-    expect(told).toEqual(["link-1"]);
-    expect([...store.keys()].filter((key) => key.includes("link-1"))).toEqual([]);
-    await room.message(socket, ask);
-    expect(answers.at(-1)).toMatchObject({ ok: true, value: null });
+  it("#4187: the engine hears when Slack never confirmed the end of the sign-in, also later", async () => {
+    const own = engineKey();
+    const engine = await world.engine({}, own);
+    const linkId = await world.link(engine);
+    const never = Array.from({ length: 12 }, () => ({ status: 500 }));
+    world.slack.next("auth.revoke", ...never);
+    await engine.call({ kind: "end", linkId });
+    for (let i = 0; i < 12; i += 1) {
+      expect(world.host.everything()).toContain("sign-in");
+      world.pass(15 * 60_000);
+      await world.host.tick();
+      await world.host.settled();
+      if (!world.host.everything().includes("sign-in")) break;
+    }
+    expect(world.host.everything()).not.toContain("sign-in");
+    expect(await engine.seen("unrevoked")).toMatchObject({ service: "slack", workspaceId: TEAM });
+    const again = await world.engine({}, own);
+    expect(await again.seen("unrevoked")).toMatchObject({ workspaceId: TEAM });
   });
 });
 
@@ -508,6 +567,31 @@ describe("what leaves for Slack", () => {
       "`**a**` and\n```\nconst a = b ** c;\n```",
     );
     expect(toSlackText("2 * 3 * 4 and snake_case_name")).toBe("2 * 3 * 4 and snake_case_name");
+  });
+});
+
+describe("a long text", () => {
+  it.each([
+    ["brackets", "[".repeat(11_500)],
+    ["links without an end", "[a](https://x".repeat(900)],
+    ["a heading and spaces", `# a${" ".repeat(11_000)}b`],
+    ["a heading and its marks", `# a${"#".repeat(11_000)}b`],
+    ["spaces alone", `# ${" ".repeat(11_000)}`],
+    ["bold without an end", "**a ".repeat(2_900)],
+    ["struck words without an end", "~~a ".repeat(2_900)],
+    ["stars", "*".repeat(11_500)],
+  ])("#4187: is formatted at once: %s", (_, text) => {
+    toSlackText(text.slice(0, 100));
+    const began = performance.now();
+    toSlackText(text);
+    // It took 250 to 750 ms. The bound leaves room for a busy computer.
+    expect(performance.now() - began).toBeLessThan(100);
+  });
+
+  it("#4187: keeps the words of a heading", () => {
+    expect(toSlackText("## The **big** plan ##  ")).toBe("*The big plan*");
+    expect(toSlackText("# C#")).toBe("*C#*");
+    expect(toSlackText("[a [b] c](https://example.com)")).toContain("https://example.com");
   });
 });
 
