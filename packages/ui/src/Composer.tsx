@@ -352,6 +352,8 @@ export type Notice = {
    * what the composer holds sent as it was (`how`).
    */
   week?: { refused: WeekLimitRefused } & ({ again: () => void } | { how: SendMode | "new-task" });
+  /** A page's edits that weren't sent, by the message whose version they were made on. */
+  edits?: string;
 };
 
 // A pure module's, so the phone says it in the same words (`live.ts`).
@@ -1235,6 +1237,9 @@ export function Composer({
     pageRequest,
     () =>
       async ({ text: words, replyTo, sendId, past, again }) => {
+        const unsent = { title: "Couldn't send these edits.", edits: replyTo ?? "" };
+        // What was said of this page's edits before no longer holds; another page's still does.
+        for (const notice of notices) if (notice.edits === unsent.edits) onDismissNotice(notice.id);
         if (
           !connected ||
           bot.missingFolder ||
@@ -1243,7 +1248,7 @@ export function Composer({
           submitting.current
         ) {
           onNotice({
-            title: "Couldn't send these edits.",
+            ...unsent,
             reason:
               "This conversation can't send a message right now. Apply them again in a moment.",
           });
@@ -1268,7 +1273,7 @@ export function Composer({
           if (unansweredSend(error)) return { messageId: null };
           const week = refusedWeekLimit(error);
           onNotice({
-            title: "Couldn't send these edits.",
+            ...unsent,
             reason: error instanceof Error ? error.message : String(error),
             ...(week && { week: { refused: week, again } }),
           });
@@ -1277,7 +1282,17 @@ export function Composer({
           submitting.current = false;
         }
       },
-    [connected, bot.missingFolder, bot.needsSubscription, holding, onNotice, bridge, taskKey],
+    [
+      connected,
+      bot.missingFolder,
+      bot.needsSubscription,
+      holding,
+      notices,
+      onDismissNotice,
+      onNotice,
+      bridge,
+      taskKey,
+    ],
   );
 
   /**
