@@ -45,6 +45,8 @@ On a person's own launch of a packaged Mac app, Dictate is off until they turn i
 
 ### Checking a call on a Mac
 
+Calls are [off](../decisions.md#calls-on-the-mac) for now: no build shows Call, and the packaged window check looks that none does. The rest of this section applies once `CALLS` in `packages/engine/src/calls/on.ts` is on.
+
 On a person's own launch of a packaged Mac app, the app's helper checks once, after the window is up and with no sound and no question from macOS, that the Mac recognizes the person's language on the device and has a voice. Call then shows beside the message box. If it can't, there is no Call. Each press of Call first runs `--call-probe`, then `--call-listen`, which asks macOS for access the first time.
 
 The packaged window check uses `--clawtrate-test-call` in a setup sandbox, which puts an in-memory stand-in in the helper's place. Only a person tries a call with a real microphone and voice; no check does. A development build has no helper, so it has no Call either.

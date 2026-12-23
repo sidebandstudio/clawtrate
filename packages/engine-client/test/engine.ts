@@ -75,7 +75,7 @@ export function manualClock(): EngineClock & { advance(ms: number): void; step(m
  * `computer` the computer the engine says it runs on. `agents`, `env` and `setUp` replace the one
  * scripted `codex`, the agents' environment and the engine's installs and sign-ins. A bot deleted
  * for good goes to `trash`, a test's own; without it, its folder is deleted. `update` stands in for
- * the engine's own update program.
+ * the engine's own update program. Calls are on, whatever `CALLS` says.
  */
 export async function engine(
   turns: (readonly ScriptStep[])[],
@@ -109,6 +109,7 @@ export async function engine(
     ownerSecret: SECRET,
     agents: options.agents ?? new Map([["codex", agent]]),
     env: options.env ?? {},
+    calls: true,
     ...(options.setUp === undefined ? {} : { setUp: options.setUp }),
     ...(options.importFrom === undefined ? {} : { importFrom: options.importFrom }),
     clock,

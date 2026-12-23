@@ -15,6 +15,7 @@ import {
   speechOptions,
 } from "../packaging/mac-sign.ts";
 import { checkSpeechImports, probeLine, USAGE_STRINGS } from "../packaging/speech.ts";
+import { CALLS } from "../../../packages/engine/src/calls/on.ts";
 
 /** The keys of an entitlements file, each set to true, read without the Mac's tools. */
 function keys(file: string): string[] {
@@ -38,7 +39,9 @@ const DEFAULTS = join(
 describe("the speech helper's packaging", () => {
   it("puts both usage strings in the app's Info.plist, word for word", () => {
     expect(USAGE_STRINGS).toEqual({
-      NSMicrophoneUsageDescription: "Clawtrate listens only while you call or dictate to a bot.",
+      NSMicrophoneUsageDescription: CALLS
+        ? "Clawtrate listens only while you call or dictate to a bot."
+        : "Clawtrate listens only while you dictate to a bot.",
       NSSpeechRecognitionUsageDescription: "Clawtrate turns what you say into text on this Mac.",
     });
     for (const env of [{}, { CSC_NAME: "Some Developer (TEAMID)" }])

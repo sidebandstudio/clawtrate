@@ -157,8 +157,8 @@ export type ConnectionState = {
   /** A read-only virtual display, available to a paired manager. */
   virtualScreen?: boolean;
   /**
-   * The engine keeps calls (its welcome's `calls`): a call can be started, said in and ended. False
-   * on a gateway and on an engine from before calls, which is sent nothing of one.
+   * The engine takes calls (its welcome's `calls`): one can be started and said in. False on a
+   * gateway, on an engine from before calls and on one with calls off. No screen offers one there.
    */
   calls?: boolean;
   /**

@@ -163,12 +163,14 @@ export interface DevicesOptions {
    * `machines` are those of them that were machines'.
    */
   ended(ids: readonly string[], machines: readonly string[]): void;
-  /** What `sharing()` says has changed, or whether a device is the owner's own. */
+  /** What `sharing()` says has changed. */
   sharingChanged(): void;
   /** What `joins()` says has changed. */
   joinsChanged?(): void;
   /** Read by `redeem` alone. "never" by default. */
   waitForYes?: WaitForYes;
+  /** The owner said a device is theirs, or no longer is. */
+  marked?(id: string): void;
 }
 
 /** The host a socket came in by, and whether only a device session may use it. */
@@ -579,11 +581,10 @@ export function createDevices(options: DevicesOptions): Devices {
     setOwnerDevice(id, ownerDevice) {
       const session = live().find((each) => each.id === id && !isMachine(each));
       if (session === undefined || !rows.setOwnerDevice(id, ownerDevice)) return false;
-      if (session.ownerDevice === ownerDevice) return true;
-      session.markVersion = (session.markVersion ?? 0) + 1;
+      const changed = session.ownerDevice !== ownerDevice;
+      if (changed) session.markVersion = (session.markVersion ?? 0) + 1;
       session.ownerDevice = ownerDevice;
-      // The shell tells an owner's own device more than another.
-      sharingChanged();
+      if (changed) options.marked?.(id);
       return true;
     },
     ownerApproval(id) {

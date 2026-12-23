@@ -9,6 +9,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./control": "./src/control-client.ts",
+    "./calls": "./src/calls/on.ts",
     "./computer": "./src/computer.ts",
     "./computer-name": "./src/computer-name.ts",
     "./desktop-transfer": "./src/desktop-transfer.ts",

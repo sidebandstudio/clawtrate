@@ -1,7 +1,7 @@
 // Bots on this Mac keep working with the window closed: while the app works with this Mac's own
-// engine, closing its last window leaves Clawtrate in the macOS menu bar, its engine running,
-// with the bots waiting and working. An active session using this Mac can also keep the app in
-// the menu bar until the person stops it. Windows and Linux quit when their last window closes.
+// engine, closing its last window leaves Clawtrate in the Dock and the macOS menu bar, its engine
+// running, with the bots waiting and working. An active session using this Mac can also keep the
+// app there until the person stops it. Windows and Linux quit when their last window closes.
 
 import { noticeName, type ClawtrateState, type NoticeTarget } from "@clawtrate/core";
 import type { ComputerActivity } from "@clawtrate/engine";
