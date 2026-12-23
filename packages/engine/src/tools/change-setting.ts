@@ -95,7 +95,7 @@ async function ask(context: ToolContext, key: string, words: SettingWords): Prom
   );
   if (answer === undefined) {
     if (record.view((state) => state.request(turnId, request.requestId))?.status === "open")
-      context.commit("turn.request", { ...request, status: "dismissed" });
+      context.commit("turn.request", { ...request, status: "dismissed", unanswered: true });
     return refuse(goesOn(context) ? NOT_ANSWERED : STOPPED);
   }
   if (!("optionId" in answer) || answer.optionId !== ALLOW) return refuse(DECLINED);

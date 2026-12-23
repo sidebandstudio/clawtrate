@@ -824,6 +824,52 @@ describe("the owner's devices", () => {
     expect(await iphones((await hello(port, iphone.token)).peer)).toEqual([]);
   });
 
+  it("#4146: the owner is told whether an iPhone's app can show a code, as it last said since the engine started", async () => {
+    const record = testRecord();
+    const first = await serve(record);
+    const me = await owner(first.port);
+    const pair = async (name: string) => paired(first.port, (await makeCode(me)).code, { name });
+    const iphone = await pair("iPhone Air");
+    await pair("iPhone 17 Pro");
+    await pair("Studio");
+    const told = async (from: Peer) =>
+      Object.fromEntries(
+        ((await ask(from, "read", "devices.list")) as { value: Frame[] }).value.map((device) => [
+          device.name,
+          device.markCode,
+        ]),
+      );
+    const unsaid = { "iPhone Air": false, "iPhone 17 Pro": false, Studio: undefined };
+    expect(await told(me)).toEqual(unsaid);
+    const { peer } = await hello(first.port, iphone.token);
+    expect(await ask(peer, "call", "connection.understands", { markCode: "yes" })).toEqual({
+      refused: "Bad call.",
+    });
+    expect(await told(me)).toEqual(unsaid);
+    expect(await ask(peer, "call", "connection.understands", { markCode: true })).toHaveProperty(
+      "value",
+    );
+    // It speaks for itself alone, and only the owner is told.
+    expect(await told(me)).toEqual({ ...unsaid, "iPhone Air": true });
+    expect(await told(peer)).toEqual({
+      "iPhone Air": undefined,
+      "iPhone 17 Pro": undefined,
+      Studio: undefined,
+    });
+    // Saying something else leaves it, and so does going away; saying no takes it back.
+    await ask(peer, "call", "connection.understands", { computers: true });
+    peer.socket.close();
+    await peer.closed;
+    expect(await told(me)).toEqual({ ...unsaid, "iPhone Air": true });
+    const again = (await hello(first.port, iphone.token)).peer;
+    await ask(again, "call", "connection.understands", { markCode: false });
+    expect(await told(me)).toEqual(unsaid);
+    await ask(again, "call", "connection.understands", { markCode: true });
+    await first.close();
+    const next = await serve(record);
+    expect(await told(await owner(next.port))).toEqual(unsaid);
+  });
+
   it("#4146: an iPhone marked before devices showed a code stays marked, and the owner takes it back without one", async () => {
     const path = recordPath();
     const record = testRecord(path);

@@ -5,6 +5,7 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <libproc.h>
 #import "own-window-rule.h"
+#import "sharing-sessions.h"
 
 static NSString *programOf(pid_t pid) {
     char path[PROC_PIDPATHINFO_MAXSIZE];
@@ -169,17 +170,18 @@ static void inputUse(void) {
         printf("%u ", CGEventSourceCounterForEventType(all, kinds[i]));
     for (size_t i = 0; i < sizeof(moves) / sizeof(*moves); i++)
         moved += CGEventSourceCounterForEventType(all, moves[i]);
-    printf("%u %.3f\n", moved, CGEventSourceSecondsSinceLastEventType(all, kCGAnyInputEventType));
+    printf("%u %.3f ", moved, CGEventSourceSecondsSinceLastEventType(all, kCGAnyInputEventType));
 }
 
 // `k` asks about a key. `p` and a point in screen points ask about a press. `f` asks whether the
-// driver is in front. `u` asks how much the keyboard and mouse were used. NO for anything else.
+// driver is in front. `u` asks how much the keyboard and mouse were used, and how many screen
+// sharing sessions are open. NO for anything else.
 static BOOL answerInput(int command) {
     double x, y;
     if (command == 'k') puts(keyFocus());
     else if (command == 'p') puts(scanf("%lf %lf%*c", &x, &y) == 2 ? pressAt(x, y) : "unknown");
     else if (command == 'f') puts(driverInFront() ? "driver" : "other");
-    else if (command == 'u') inputUse();
+    else if (command == 'u') { inputUse(); sharingSessions(); }
     else return NO;
     fflush(stdout);
     return YES;

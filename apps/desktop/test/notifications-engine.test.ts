@@ -14,7 +14,7 @@ import {
   startNotifications,
   type SystemNotifier,
 } from "../src/main/notifications.ts";
-import { notificationCenter } from "./notification-center.ts";
+import { notificationCenter, windowsToastCenter } from "./notification-center.ts";
 
 const SECRET = "owner-secret-3c1f-4e8a-9d27-b6a0-71e5";
 /** Noon on this device's clock: no quiet hours. */
@@ -110,7 +110,7 @@ async function startTask(runtime: EngineHostRuntime) {
 /** The app's notifications following `runtime`'s client, each shown one kept here. */
 async function notificationsOn(
   runtime: EngineHostRuntime,
-  options: { system?: SystemNotifier; ownEngine?: string } = {},
+  options: { system?: SystemNotifier; ownEngine?: string; platform?: string } = {},
 ) {
   const shown: { body: string; chosen(): void; closed: boolean }[] = [];
   const timers: { run: () => void; ms: number; cleared: boolean }[] = [];
@@ -125,7 +125,7 @@ async function notificationsOn(
       },
     },
     file: { read: async () => null, write: async () => {} },
-    platform: "darwin",
+    platform: options.platform ?? "darwin",
     focused: () => false,
     current: () => runtime.client.state,
     ...(options.ownEngine && { ownEngine: options.ownEngine }),
@@ -315,6 +315,112 @@ describe("system notifications on the engine", () => {
       expect(app.shown.map((entry) => entry.closed)).toEqual([true]);
     });
   }
+
+  it("#3924: on Windows a question answered on another device leaves Action Center, and an approval refused there before its toast was made goes once it is", async () => {
+    const engine = await engineAt(
+      join(tempDir("notify-engine-"), "home"),
+      [
+        [
+          {
+            type: "ask",
+            id: "q",
+            kind: "question",
+            prompt: "Which notes?",
+            options: [{ id: "all", label: "All of them" }],
+          },
+          { type: "say", pieces: ["Tidied."] },
+        ],
+      ],
+      undefined,
+      // With an action, the ask is an approval card the other device can refuse.
+      [
+        [
+          {
+            type: "ask",
+            id: "a",
+            kind: "approval",
+            prompt: "Delete them?",
+            options: [
+              { id: "accept", label: "Allow" },
+              { id: "decline", label: "Deny" },
+            ],
+            action: { kind: "file_change", paths: ["notes.md"] },
+          },
+        ],
+      ],
+    );
+    const runtime = await runtimeOn(engine);
+    const windows = windowsToastCenter();
+    await notificationsOn(runtime, {
+      system: electronNotifier(windows.Notification, notificationCenter().asked),
+      platform: "win32",
+    });
+    const { session, key } = await startTask(runtime);
+    await until(runtime, (state) => rowOf(state, key)?.waitingFor === "question");
+    // Another bot's, on the other agent: each task plays its agent's scripts from the first.
+    const { botId: other } = await session.apply({
+      type: "createBot",
+      name: "Tansy",
+      avatar: null,
+      account: null,
+      provider: "claude",
+      model: "",
+      effort: null,
+      job: "Files the notes.",
+      stamp: stamp(runtime),
+    });
+    const { key: filing } = await session.apply({
+      type: "createTask",
+      botId: other,
+      text: "File",
+      label: "Filing",
+    });
+    await until(runtime, (state) => rowOf(state, filing)?.waitingFor === "approval");
+    const [asked, approval] = windows.toasts;
+    expect(windows.toasts.map((each) => each.body)).toEqual([
+      "Notes\nHas a question for you.",
+      "Filing\nNeeds your approval.",
+    ]);
+    // The question's comes up and its banner times out into Action Center; the approval's isn't
+    // made yet.
+    windows.make(asked);
+    windows.timeOut(asked!);
+    expect(windows.states()).toEqual(["center", "coming"]);
+
+    // On another device: the question answered, and the approval refused.
+    const device = await runtimeOn(engine);
+    await until(device, (state) => rowOf(state, filing)?.status === "waiting");
+    const actor = device.session({});
+    await actor.apply({ type: "openSession", key });
+    const question = await until(device, (state) => state.transcripts[key]?.questions[0]);
+    await actor.apply({
+      type: "answerQuestion",
+      key,
+      questionId: question.id,
+      answers: { answer: [{ option: 0 }] },
+    });
+    await actor.apply({ type: "openSession", key: filing });
+    const card = await until(device, (state) => state.transcripts[filing]?.approvals[0]);
+    await actor.apply({
+      type: "resolveApproval",
+      key: filing,
+      approvalId: card.id,
+      decision: "deny",
+      expiresInDays: null,
+    });
+    await until(device, (state) => state.transcripts[filing]?.approvals[0]?.status === "denied");
+    await until(
+      runtime,
+      (state) => rowOf(state, key)?.status === "done" && rowOf(state, filing)?.status !== "waiting",
+    );
+
+    // The question's is out of Action Center. The approval's is closed only once Windows makes it.
+    expect(asked!.state).toBe("gone");
+    expect(approval).toMatchObject({ state: "coming" });
+    expect(approval!.heard?.deref()).toBeDefined();
+    windows.make(approval);
+    expect(approval!.state).toBe("gone");
+  });
 
   it("#3938: on this Mac's own engine a question still waits after the app quits and opens again, and an approval doesn't", async () => {
     const home = join(tempDir("notify-engine-"), "home");

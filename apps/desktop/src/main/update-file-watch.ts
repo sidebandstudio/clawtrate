@@ -3,7 +3,17 @@ import { lstatSync, watch } from "node:fs";
 function stamp(path: string) {
   const file = lstatSync(path, { bigint: true });
   if (!file.isFile() || file.nlink !== 1n) return null;
-  return [file.dev, file.ino, file.size, file.birthtimeNs, file.ctimeNs, file.mtimeNs].join(".");
+  // A read-only change can land in the same tick of the change-time clock as the file's last
+  // write, so the mode is compared as well.
+  return [
+    file.dev,
+    file.ino,
+    file.size,
+    file.birthtimeNs,
+    file.ctimeNs,
+    file.mtimeNs,
+    file.mode,
+  ].join(".");
 }
 
 /** Withdraw the displayed capability when the named download changes. The Mac

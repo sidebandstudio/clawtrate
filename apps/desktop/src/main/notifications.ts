@@ -133,7 +133,8 @@ type Kept = {
   gone: boolean;
   /**
    * Closed the moment it is made: this notification alone, never another for the same request.
-   * On macOS a close before the system has delivered a notification misses it.
+   * On macOS a close before the system has delivered a notification misses it, and on Windows a
+   * close before the toast is made.
    */
   closing: boolean;
   /** Its id in Notification Center, for a question's or an approval's on macOS. */
@@ -254,6 +255,9 @@ export function parseNotifyTask(raw: unknown): NotifyTask | null {
     : { gatewayId: gateway, taskKey: key, sessionId: session };
 }
 
+const sameClock = (a: ClockTime, b: ClockTime) => a.hour === b.hour && a.minute === b.minute;
+const sameQuiet = (a: QuietHours, b: QuietHours) =>
+  a.on === b.on && sameClock(a.from, b.from) && sameClock(a.to, b.to);
 const sameTask = (a: NotifyTask, b: NotifyTask) =>
   a.gatewayId === b.gatewayId && a.taskKey === b.taskKey && a.sessionId === b.sessionId;
 
@@ -347,7 +351,10 @@ export const TASK_CHOICES_FULL = `Only ${MAX_TASK_NOTIFY_CHOICES} tasks can have
 const platformOf = (platform: string): NotificationsSnapshot["platform"] =>
   platform === "darwin" || platform === "win32" ? platform : "other";
 
-/** At most this many question and approval notifications are kept past the bound, on macOS. */
+/**
+ * At most this many question and approval notifications are kept past the bound, on macOS, and at
+ * most this many are held to be closed once made (`ending`).
+ */
 export const MAX_REQUESTS_KEPT = 64;
 
 /**
@@ -410,7 +417,7 @@ export function startNotifications(options: {
   // misses it: it still comes up. So one is up only once `shown` says so, and while every one
   // kept waits to be made, a new notice waits in `waiting` instead. A banner that goes, timed
   // out or dismissed, leaves its toast in Action Center, so on Windows a closed one stays here
-  // until it is chosen or closed in its turn.
+  // until it is chosen or closed in its turn, or its request no longer waits (`withdraw`).
   const shown: Kept[] = [];
   // At most `MAX_NOTICES_SHOWN`, the oldest dropped first: a system that never answers holds
   // that many notices and that many handles, no more. On macOS only ones that count toward the
@@ -470,8 +477,9 @@ export function startNotifications(options: {
   // The notifications marked to close once made (`closing`), held until Electron ends each: made
   // and closed here, failed, or closed. Electron lets a notification go once nothing holds it and
   // stops hearing it, and one that comes up then is never closed: dropping one is never how it
-  // ends. At most `MAX_REQUESTS_KEPT`, the oldest let go first, so a system that never answers
-  // can't grow it; a home's go with that home, and all at stop.
+  // ends. They stay through stop: a Windows toast outlives the app's process in Action Center. At
+  // most `MAX_REQUESTS_KEPT`, the oldest let go first, so a system that never answers can't grow
+  // it; a home's go with that home.
   const ending = new Set<Kept>();
   const endWhenMade = (kept: Kept) => {
     kept.closing = true;
@@ -639,16 +647,20 @@ export function startNotifications(options: {
     trim();
   };
 
-  // On macOS a question's or an approval's notification goes once its request no longer waits in
-  // the home it came from (`requestSettled`): answered here or on another device, refused,
-  // withdrawn, or its task moved past it. Only that one; one still waiting its turn is never shown,
-  // and one not made yet is closed once it is (`shown`). Elsewhere nothing is closed on answer: a Windows toast already in Action Center stays there
-  // when closed.
+  // On macOS and Windows a question's or an approval's notification goes once its request no
+  // longer waits in the home it came from (`requestSettled`): answered here or on another device,
+  // refused, withdrawn, or its task moved past it. Only that one, by its own handle; on macOS one
+  // still waiting its turn is never shown, and on Windows it is still shown in its turn (#3625).
+  // One not made yet is closed once it is (`shown`): a close before then misses it. On Windows a
+  // toast whose banner went to Action Center is still kept, and Electron closes it with `Remove`,
+  // out of Action Center, once it has heard the banner go; a close in the moment before it hears
+  // is `Hide`, and the toast stays there. Elsewhere nothing is closed on answer.
   const withdraw = (id: string, state: NoticeState) => {
-    if (!mac) return;
+    if (!mac && !windows) return;
     const settled = (notice: RequestOf) => notice.homeId === id && requestSettled(notice, state);
-    for (let at = waiting.length - 1; at >= 0; at -= 1)
-      if (settled(waiting[at]!)) waiting.splice(at, 1);
+    if (mac)
+      for (let at = waiting.length - 1; at >= 0; at -= 1)
+        if (settled(waiting[at]!)) waiting.splice(at, 1);
     for (const kept of shown.filter((each) => settled(each.notice))) {
       forget(kept);
       if (kept.made) close(kept);
@@ -780,23 +792,35 @@ export function startNotifications(options: {
     loadedNow();
   };
   const deadline = options.setTimer(() => load(null), MAX_NOTIFICATION_READ_MS);
-  // The read's end, however late: the switches it found are taken then. A switch change waits for
-  // it, so a press never writes over saved choices it hasn't read; after a failed read it is refused.
-  let unread = false;
-  const read = options.file.read().then(
-    (text) => {
-      if (!loaded) {
-        load(text);
-        return;
-      }
-      takeSettings(readNotificationFile(text));
-      options.changed(snapshot());
-    },
-    () => {
-      unread = true;
-      load(null);
-    },
-  );
+  // The file is unread until a read of it succeeds: while the launch read is under way, after
+  // it fails, and after one past its limit. A read that ends, however late, while it is unread
+  // is taken then and shown. Only one read is under way at a time: a press after a failed read
+  // starts the next (`change`), and one past its limit is waited on again, not read anew.
+  let unread = true;
+  let reading: Promise<void> | null = null;
+  // The reads that changed quiet hours after the window could show the defaults. The window sends
+  // quiet hours whole, so a press made before such a read would put back the times it showed.
+  let quietRead = 0;
+  const readFile = () =>
+    (reading ??= options.file.read().then(
+      (text) => {
+        reading = null;
+        unread = false;
+        if (!loaded) {
+          load(text);
+          return;
+        }
+        const shown = quiet;
+        takeSettings(readNotificationFile(text));
+        if (!sameQuiet(shown, quiet)) quietRead += 1;
+        options.changed(snapshot());
+      },
+      () => {
+        reading = null;
+        load(null);
+      },
+    ));
+  void readFile();
 
   if (mac) {
     options.system.delivered?.().then(keepDelivered, () => {});
@@ -804,17 +828,32 @@ export function startNotifications(options: {
     if (opened) chooseOnceRead(opened);
   }
 
-  // The change under way; the next one starts after it. The first waits for the read.
-  let switching: Promise<unknown> = read;
+  // The change under way; the next one starts after it.
+  let switching: Promise<unknown> = Promise.resolve();
+  // Presses by count. Those up to `refused` came while a read ran past its limit: refused at once.
+  let presses = 0;
+  let refused = 0;
   /**
    * One change of the settings, each from the one before it: two quick presses keep both, and
    * their writes never share the file aside. Kept in the file first, then taken; a write that
-   * fails changes nothing, and doesn't stop the next. `next` gives null for no change.
+   * fails changes nothing, and doesn't stop the next. `next` gives null for no change. While the
+   * file is unread, a press waits up to `MAX_NOTIFICATION_READ_MS` for a read of it, and is
+   * refused when that read fails or runs past it; past it, so are the presses waiting behind it.
    */
   const change = (
     next: (now: NotificationSettings) => NotificationSettings | null,
   ): Promise<NotificationsSnapshot> => {
+    const press = (presses += 1);
     const done = switching.then(async () => {
+      if (unread && press > refused) {
+        let timer: unknown;
+        const late = new Promise<void>(
+          (past) => (timer = options.setTimer(past, MAX_NOTIFICATION_READ_MS)),
+        );
+        await Promise.race([readFile(), late]);
+        options.clearTimer(timer);
+        if (unread && reading) refused = presses;
+      }
       if (unread)
         throw new Error("The notification settings saved on this device couldn't be read.");
       const settings = next({ enabled, off, quiet, tasks });
@@ -871,7 +910,12 @@ export function startNotifications(options: {
     async setQuiet(raw: unknown): Promise<NotificationsSnapshot> {
       const next = parseQuietHours(raw);
       if (next === null) throw new Error("invalid quiet hours");
-      return change((now) => ({ ...now, quiet: next }));
+      const seen = quietRead;
+      return change((now) => {
+        if (quietRead !== seen)
+          throw new Error("Your saved quiet hours just loaded. Check them and try again.");
+        return { ...now, quiet: next };
+      });
     },
     /**
      * A task's own setting (F-367): taken only for a task the engine lists now, read on the
@@ -929,7 +973,6 @@ export function startNotifications(options: {
       waiting.splice(0);
       for (const { notifier } of notifiers.values()) notifier.stop();
       notifiers.clear();
-      ending.clear();
       // One not made yet is closed once it is (`shown`): a close now would miss it.
       for (const kept of shown.filter((each) => each.up)) {
         kept.left = outlivesQuit(kept.notice);

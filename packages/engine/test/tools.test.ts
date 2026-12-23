@@ -2291,6 +2291,51 @@ if (process.argv[2] === "serve") {
     expect(landed).toEqual([]);
   });
 
+  it.each(["direct", "linked"])(
+    "#4830: a screen sharing session that opens in the middle of a text: the bot waits, hears what is in for sure, and has to look again (%s)",
+    async (path) => {
+      const { mac, landed, call, quiets, told } = await atTheMac(path);
+      mac.sessions = 0;
+      expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+      mac.typing = (count) => {
+        if (count === 2) mac.sessions = 1;
+      };
+      const { error, text } = await call("computer", { action: "type", text: LINE });
+      expect(error).toBe(true);
+      expect(text).toMatch(
+        /^Typed the first 16 of \d+ characters, ending in "[^"]+", then stopped\. /,
+      );
+      expect(text).toContain(
+        "Don't type that part again. The next few characters may have been typed too. " +
+          "The person used the bot's computer meanwhile, so the rest wasn't sent. " +
+          "Take a fresh screenshot before continuing.",
+      );
+      expect(landed).toHaveLength(2);
+      expect(quiets()).toBe(10);
+      expect(await told()).toBeUndefined();
+      expect((await call("computer", KEY)).error).toBe(true);
+      expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+      expect((await call("computer", KEY)).error).toBe(false);
+    },
+  );
+
+  it("#4830: sessions that come and go for 2 minutes end it with the same words as a person who goes on", async () => {
+    const { mac, clockMac, landed, call, quiets, activity } = await atTheMac();
+    mac.sessions = 0;
+    expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+    mac.sessions = 1;
+    clockMac.second = (count) => {
+      if (count % 9 === 0) mac.sessions = mac.sessions === 0 ? 1 : 0;
+    };
+    expect(await call("computer", KEY)).toEqual({
+      error: false,
+      text: "You're using the bot's computer. Tell me when I can go on. Say exactly that, then end your turn.",
+    });
+    expect(quiets()).toBe(120);
+    expect(activity.mock.lastCall).toEqual([null]);
+    expect(landed).toEqual([]);
+  });
+
   it.each([
     "Stop in the chat",
     "Stop on the Mac",
@@ -5753,6 +5798,35 @@ describe("proof that a call is the engine's own", () => {
       ]),
     );
   });
+
+  it.each([
+    { call: "a helper's call", shown: true },
+    { call: "a call that isn't shown, of a helper's helper,", shown: false },
+  ])(
+    "#4320: a run waits while $call of an engine's tool does, and works beside another helper",
+    async ({ shown }) => {
+      const e = await engine();
+      e.commit("settings.set", { turnLimitMinutes: 3 });
+      const { taskId, input, token } = await e.working();
+      const { report, turnId } = reporter(e, taskId);
+      await vi.waitFor(() => expect(e.given).toHaveLength(1));
+      const { mcp } = await e.client(token);
+      report({ id: "helper", status: "running", title: "Agent" });
+      report({ id: "second", status: "running", title: "Agent", within: "helper" });
+      if (shown) report({ id: "call", status: "running", within: "second" });
+      const ticket = input.toolServer!.ticket!(turnId, "call", "second");
+      const asked = until(e.record, (event) => event.kind === "request.changed");
+      const given = { question: "Which day?", [ENGINE_TICKET_ARGUMENT]: ticket };
+      void mcp.callTool({ name: "ask_question", arguments: given }).catch(() => undefined);
+      await asked;
+      const turn = () => e.record.snapshot(taskId).turns[0];
+      e.clock.advance(10 * 60_000);
+      expect(turn()).toMatchObject({ status: "running", stopRequested: false });
+      report({ id: "other", status: "running", title: "Agent" });
+      e.clock.advance(3 * 60_000 + TURN_LIMIT_CHECK_MS);
+      await vi.waitFor(() => expect(turn()).toMatchObject({ stopReason: "limit" }));
+    },
+  );
 
   it("marks a call that waited on the person's approval once it reaches the handler, with its title, as one row", async () => {
     const e = await engine();

@@ -1,7 +1,7 @@
 import { graphemes } from "@clawtrate/agents";
 import { BotError } from "../bots/files.ts";
 import { checkFast, checkSetting } from "../bots/bot.ts";
-import { goneHandoffs, setAside, stopTurn } from "../turns/commands.ts";
+import { closedUnanswered, goneHandoffs, setAside, stopTurn } from "../turns/commands.ts";
 import { cancelled } from "../turns/retry.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { MAIN_TASK_STAYS } from "./main.ts";
@@ -208,11 +208,14 @@ export const TASK_DECIDERS: Record<string, Decider> = {
       .pendingRetries({ taskId: task.id })
       .filter((retry) => retry.state === "scheduled")
       .map((retry) => cancelled(retry, "stop"));
-    const closed = open.map((request): NewEvent => ({
-      kind: "request.closed",
-      taskId: task.id,
-      payload: { turnId: request.turnId, requestId: request.id },
-    }));
+    const closed = open.map(
+      (request): NewEvent =>
+        closedUnanswered(request) ?? {
+          kind: "request.closed",
+          taskId: task.id,
+          payload: { turnId: request.turnId, requestId: request.id },
+        },
+    );
     const archived: NewEvent = { kind: "task.archived", taskId: task.id, payload: {} };
     return {
       events: [

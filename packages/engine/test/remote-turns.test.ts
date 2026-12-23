@@ -205,6 +205,10 @@ function homeAgent(opened: OpenSessionInput[], reply: { text: string }): AgentAd
   };
 }
 
+/** Puts `askFirst` on the bots' lists, as they had it before they worked there. */
+const listed = (askFirst: string[]) => (db: DatabaseSync) =>
+  void db.prepare("UPDATE bots SET ask_first_json = ?").run(JSON.stringify(askFirst));
+
 /**
  * A home with Pip, which works on a machine that joined it, and that machine's `work` running with
  * `machineAgent` as its own Codex. `set` is written to Pip's row while the home is stopped; `before`
@@ -1036,18 +1040,25 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
 
   it("#4320: a bot that works there is told only of the tools it has there", async () => {
     const agent = scripted(...Array.from({ length: 2 }, (): ScriptStep[] => []));
-    const at = await machineAndHome(agent);
     const own = (...tools: string[]) => tools.map((tool) => `mcp__clawtrate__${tool}`);
+    const t3 = own("send_to_t3_thread", "start_t3_thread");
+    // Its list from here, where it had them all.
+    const list = [...own("make_bot", "message_bot", "send_file"), ...t3];
+    const at = await machineAndHome(agent, undefined, undefined, { record: listed(list) });
+    const { canAsk } = (await botNow(at.me, "Pip")) as { canAsk?: { without?: string[] } };
+    const without = own(...canAsk!.without!);
+    expect(list.filter((tool) => !without.includes(tool))).toEqual(own("message_bot"));
     const started = async (askFirst: string[], count: number) => {
-      await command(at.me, "bot.update", { botId: at.botId, askFirst });
+      expect(await command(at.me, "bot.update", { botId: at.botId, askFirst })).toMatchObject({
+        ok: true,
+      });
       await at.send("Hello.");
       await settle(async () =>
         expect((await at.turns()).filter((turn) => turn.status === "finished")).toHaveLength(count),
       );
       return agent.opened.at(-1)!.instructions;
     };
-    const t3 = own("send_to_t3_thread", "start_t3_thread");
-    const some = await started([...own("make_bot", "message_bot", "send_file"), ...t3], 1);
+    const some = await started(list, 1);
     expect(some).toContain("The person is asked before each use of message_bot: if they say no");
     expect(await started(own("make_bot", "send_file"), 2)).not.toContain("before each use of");
   });
@@ -1059,10 +1070,12 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     ];
     const at = await machineAndHome(
       scripted(calls.map((each, n) => ({ type: "tool" as const, id: `t${n}`, ...each }))),
+      undefined,
+      undefined,
+      { record: listed(calls.map(({ tool }) => `mcp__clawtrate__${tool}`)) },
     );
-    const askFirst = calls.map(({ tool }) => `mcp__clawtrate__${tool}`);
     expect(
-      await command(at.me, "bot.update", { botId: at.botId, permissions: "ask", askFirst }),
+      await command(at.me, "bot.update", { botId: at.botId, permissions: "ask" }),
     ).toMatchObject({ ok: true });
     await at.send("Tell T3 Code.");
     await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
@@ -1074,8 +1087,10 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
   it("#4320: a bot whose computer has a Clawtrate too old to ask before a connected tool doesn't run, and says to update it there", async () => {
     const claude = "agent = 'claude', subscription = 'claude', subscription_chosen = 1";
     const at = await machineAndHome(scripted([]), claude, undefined, {
-      record: (db) =>
-        db.prepare("UPDATE bots SET ask_first_json = ?").run(JSON.stringify(["mcp__mail__send"])),
+      record: listed(["mcp__mail__send"]),
+    });
+    expect(await botNow(at.me, "Pip")).toMatchObject({
+      canAsk: { connected: "needs-update-there" },
     });
     await at.send("Hello.");
     await settle(async () =>
@@ -3417,15 +3432,16 @@ describe("the home's remote adapter", () => {
     const long = "p".repeat(LINE_CHARS * 2);
     at.event({ ...request, id: "r2", prompt: long, options: options(16) });
     const item = { type: "work_item", turnId: "t1", kind: "command", status: "running" };
-    at.event({ ...item, id: "i1", title: long, detail: "d".repeat(DETAIL_CHARS + 1) });
+    const within = "i0";
+    at.event({ ...item, id: "i1", within, title: long, detail: "d".repeat(DETAIL_CHARS + 1) });
     // An option is its id and label, whatever else the machine puts in it.
     const extra = { id: "o1", label: "Choose", style: "danger", extra: "x".repeat(LINE_CHARS) };
-    at.event({ ...request, id: "r3", prompt: "Which?", options: [extra] });
+    at.event({ ...request, id: "r3", within, prompt: "Which?", options: [extra] });
     const kept = at.seen.filter((each) => each.type === "request" || each.type === "work_item");
     expect(kept).toMatchObject([
       { id: "r2", prompt: "p".repeat(LINE_CHARS) },
-      { id: "i1", title: "p".repeat(LINE_CHARS), detail: "d".repeat(DETAIL_CHARS) },
-      { id: "r3" },
+      { id: "i1", within, title: "p".repeat(LINE_CHARS), detail: "d".repeat(DETAIL_CHARS) },
+      { id: "r3", within },
     ]);
     expect((kept[2] as { options: unknown }).options).toEqual([{ id: "o1", label: "Choose" }]);
   });
@@ -3503,15 +3519,18 @@ describe("the home's remote adapter", () => {
   it("#2531: swaps only the ticket in a tool call, and leaves the rest of the call as the program wrote it", async () => {
     const endpoint = await standInEndpoint();
     const ours = "home-ticket-0123456789";
+    const made: unknown[] = [];
     const toolServer = {
       url: endpoint.url,
       bearerToken: "home-token-value",
-      ticket: () => ours,
+      ticket: (...item: unknown[]) => (made.push(item), ours),
     };
     const at = await opened({ toolServer });
     await at.start("t1");
     const theirs = "machine-ticket-0123456789";
-    at.link.receive({ kind: "ticket", sid: at.sid, ticket: theirs, turnId: "t1", itemId: "c1" });
+    const item = { turnId: "t1", itemId: "c1", within: "c0" };
+    at.link.receive({ kind: "ticket", sid: at.sid, ticket: theirs, ...item });
+    expect(made).toEqual([["t1", "c1", "c0"]]);
     const params = {
       name: "rename_bot",
       arguments: { name: theirs, [ENGINE_TICKET_ARGUMENT]: theirs },

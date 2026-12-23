@@ -1104,9 +1104,9 @@ export function startWork(options: WorkOptions): Work {
             toolServer: {
               ...proxy.server,
               // The home makes its own ticket for the same work item, and puts it in this one's place.
-              ticket(turnId, itemId) {
+              ticket(turnId, itemId, within) {
                 const ticket = randomBytes(24).toString("base64url");
-                send({ kind: "ticket", sid, ticket, turnId, itemId });
+                send({ kind: "ticket", sid, ticket, turnId, itemId, within });
                 return ticket;
               },
             },

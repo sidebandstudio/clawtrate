@@ -59,6 +59,7 @@ export type ScriptStep =
       readonly detail?: string;
       readonly input?: unknown;
       readonly status?: WorkItemStatus;
+      readonly within?: string;
       readonly changes?: readonly ChangedFile[];
       readonly reads?: readonly string[];
     }
@@ -71,6 +72,7 @@ export type ScriptStep =
       readonly options?: readonly RequestOption[];
       readonly action?: RequestAction;
       readonly itemId?: string;
+      readonly within?: string;
       /** The whole text the prompt shows the first words of (`RequestEvent.text`). */
       readonly text?: string;
       readonly textCut?: true;
@@ -352,7 +354,7 @@ class ScriptedSession implements AgentSession {
       if (step.type === "end") return this.#end(turn, step);
       if (step.type === "say") this.#say(turn, step);
       else if (step.type === "work") {
-        const { id, kind, title, detail, input, changes, reads } = step;
+        const { id, kind, title, within, detail, input, changes, reads } = step;
         const status = step.status ?? "running";
         const shown = {
           type: "work_item",
@@ -361,6 +363,7 @@ class ScriptedSession implements AgentSession {
           kind,
           status,
           title,
+          ...(within === undefined ? {} : { within }),
           ...(detail === undefined ? {} : { detail }),
           ...(input === undefined ? {} : { input }),
           ...(changes === undefined ? {} : { changes }),
@@ -369,7 +372,7 @@ class ScriptedSession implements AgentSession {
         this.#emitFor(turn, shown);
       } else if (step.type === "ask") {
         const { id, kind, prompt, options = [], action, itemId, text, textCut } = step;
-        const { ownerOnly, ruleAsked } = step;
+        const { ownerOnly, ruleAsked, within } = step;
         turn.asking = {
           type: "request",
           turnId: turn.id,
@@ -380,6 +383,7 @@ class ScriptedSession implements AgentSession {
           status: "open",
           ...(action === undefined ? {} : { action }),
           ...(itemId === undefined ? {} : { itemId }),
+          ...(within === undefined ? {} : { within }),
           ...(text === undefined ? {} : { text }),
           ...(textCut === undefined ? {} : { textCut }),
           ...(ownerOnly === undefined ? {} : { ownerOnly }),

@@ -9,6 +9,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
   deniedWords,
+  type AgentCapabilities,
+  type BotRules,
   denyingRule,
   denyRule,
   ENGINE_RECEIPT,
@@ -37,7 +39,7 @@ import {
   wordsCount,
   wordsMayManage,
 } from "../turns/speaker.ts";
-import type { EngineCall, GrantCalls, ToolGrants } from "../turns/runner.ts";
+import type { AskedCall, EngineCall, GrantCalls, ToolGrants } from "../turns/runner.ts";
 import { TASK_FILES_FOLDER } from "../turns/files.ts";
 import type { FilesRefused, RequestAction } from "../wire/frames.ts";
 import type { StoredEvent } from "../types.ts";
@@ -190,6 +192,18 @@ export const T3_CHANGES: readonly string[] = asRules(T3_CODE_CHANGES);
  */
 export const givesT3Changes = (deny: readonly string[], known: boolean): boolean =>
   known && denyingRule(deny, "Bash") === undefined;
+/**
+ * This server's tools a session of the bot hasn't got here, or `elsewhere`, as its rules name them.
+ * `says`: what an agent's adapter here can do. `t3Code`: whether T3 Code can be reached from here.
+ */
+export const notGivenTo =
+  (says: (agent: string) => Partial<AgentCapabilities> | undefined, t3Code: boolean) =>
+  (agent: string, rules: BotRules | null | undefined, elsewhere: boolean): readonly string[] => {
+    if (elsewhere) return NOT_ELSEWHERE;
+    const can = says(agent);
+    const known = can?.engineTickets === true || can?.engineReceipts === true;
+    return t3Code && givesT3Changes(rules?.deny ?? [], known) ? [] : T3_CHANGES;
+  };
 
 /**
  * The tools that change a bot's settings or routines, or make a bot: refused to a turn with words
@@ -277,6 +291,8 @@ interface Call {
   readonly abort: AbortController;
   /** A tool call's own id. */
   id?: RequestId;
+  /** The work item its ticket was made for. */
+  item?: AskedCall;
   /** It waits for a person or another bot. */
   waits: boolean;
 }
@@ -289,7 +305,7 @@ interface Grant {
   readonly calls: Set<Call>;
   started: ({ turnId: string } & ReturnType<ToolContext["startedThisTurn"]>) | undefined;
   /** The tickets made for this session's calls and not yet taken, each with its work item. */
-  readonly tickets: Map<string, { turnId: string; itemId: string }>;
+  readonly tickets: Map<string, { turnId: string; itemId: string; within?: string | undefined }>;
   /** With receipts on: each answered call's receipt not yet taken, with what the call was. */
   readonly receipts:
     | Map<
@@ -615,7 +631,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           if (until.aborted) return aborted();
           // Waiting before it opens, so an answer can never come before anyone waits.
           waiters.set(key, { taskId: grant.taskId, turnId, resolve: done });
-          grant.waiting?.(turnId, requestId, true);
+          grant.waiting?.(turnId, requestId, true, call.item);
           until.addEventListener("abort", aborted);
           try {
             if (!open()) done(undefined);
@@ -757,6 +773,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     tool: Tool,
     context: ToolContext,
     grant: Grant,
+    made: Call,
     madeIn: string | undefined,
   ): void => {
     server.registerTool(
@@ -773,7 +790,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         // Said from the call's start, and of a call that fails too.
         const own = tool.title?.(input as never, record);
         const named = own === undefined ? {} : { title: own };
-        if (claim !== undefined) grant.onCall?.({ ...claim, tool: tool.name, ...named });
+        if (claim !== undefined) {
+          made.item = claim;
+          grant.onCall?.({ ...claim, tool: tool.name, ...named });
+        }
         // Without one, a receipt in the answer, when the session takes them.
         const answering =
           claim === undefined && grant.receipts !== undefined
@@ -1005,7 +1025,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     const said = request.headers[CALL_TURN_HEADER];
     const madeIn = grant.elsewhere && typeof said === "string" ? said : undefined;
     const tools = offered(grant);
-    for (const tool of tools) register(server, tool, context, grant, madeIn);
+    for (const tool of tools) register(server, tool, context, grant, call, madeIn);
     // A send or a start in T3 Code this session isn't offered, called all the same: it says why not.
     // Real work from a private chat has nothing of T3 Code's, as any tool not on its list.
     if (!grant.elsewhere && !grant.work && options.t3Code !== undefined) {
@@ -1014,7 +1034,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       );
       for (const tool of T3_CODE_CHANGES)
         if (called.has(tool.name) && !tools.includes(tool))
-          register(server, tool, context, grant, madeIn);
+          register(server, tool, context, grant, call, madeIn);
     }
     // Plain JSON, but for a call that asks for its progress: an event stream, so there is something
     // to send while it waits, and its program doesn't give it up. A machine's link carries one
@@ -1068,7 +1088,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         calls.engineCall === undefined
           ? {}
           : {
-              ticket: (turnId: string, itemId: string) => hold(grant.tickets, { turnId, itemId }),
+              ticket: (turnId: string, itemId: string, within?: string) =>
+                hold(grant.tickets, { turnId, itemId, within }),
             };
       return {
         toolServer: { url, bearerToken: token, ...ticket },

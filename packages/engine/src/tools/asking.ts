@@ -202,7 +202,7 @@ export async function askPerson(
   if (answer === undefined) {
     // Nobody waits for it now: the card closes, so no yes is taken with nothing left to run.
     if (record.view((state) => state.request(turnId, requestId))?.status === "open")
-      context.commit("turn.request", { ...request, status: "dismissed" });
+      context.commit("turn.request", { ...request, status: "dismissed", unanswered: true });
     // A Stop can come right after the yes: then the run was stopped, not left without an answer.
     return notAllowed(goesOn(context) ? NOT_ANSWERED : STOPPED);
   }

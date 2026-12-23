@@ -1,9 +1,11 @@
 // Which hooks Claude Code runs in a session: the real program, opened through the adapter. With
 // `asksEveryTime` the adapter's own hook runs and those in the program's settings don't; without
-// it, both do. And what a session kept to the bot's folder (`ownFolderOnly`) loads and reads. No account and no real key: a stand-in for the API on 127.0.0.1 answers each
-// request, first with the tool calls a test names, one at a time, then with a short text. The
-// program's home is a folder of the test's own, whose settings allow the calls here by a rule and
-// have hooks that say yes.
+// it, both do. What a session kept to the bot's folder (`ownFolderOnly`) loads and reads. And that a
+// connected tool the bot asks about (`askFirst`) runs only after a yes, a helper's call too, which
+// the bot's turn waits for. No account and no real key: a stand-in for the API on 127.0.0.1 answers
+// each request, first with the tool calls a test names, one at a time or several at once, then with
+// a short text. The program's home is a folder of the test's own, whose settings allow the calls
+// here by a rule and have hooks that say yes.
 //
 // Off by default. It needs CLAWTRATE_REAL_CLAUDE, the absolute path of the program to run, and
 // refuses to run anywhere but a GitHub-hosted runner, which is discarded afterwards:
@@ -35,10 +37,15 @@ if (
   throw new Error("This check runs the real program only on a GitHub-hosted runner.");
 }
 
-/** One tool call the stand-in makes. */
+/** Who makes a call: the bot, or a helper by the word its conversation begins with. */
+type Who = "bot" | "helper" | "second" | "third";
+/** One tool call the stand-in makes, the bot's own unless `by` says whose. */
 interface Call {
   readonly tool: string;
   readonly input: Record<string, unknown>;
+  readonly by?: Who;
+  /** Made in one message with the call before it. */
+  readonly atOnce?: true;
 }
 interface Block {
   readonly type: string;
@@ -54,6 +61,8 @@ interface Asked {
 }
 
 const CALL_ID = "toolu_standin";
+/** The server whose tools a bot asks about here; it can still be starting as the first request comes. */
+const FAR = "mcp__far";
 
 /** The API, as far as one short conversation needs it. */
 class StandInApi {
@@ -65,8 +74,14 @@ class StandInApi {
   sent = "";
   /** Every request of the conversation as it came, the program's own instructions included. */
   all = "";
+  /** The messages of each request of the conversation, in order. */
+  readonly asked: string[] = [];
   /** How many requests of the conversation came. */
   requests = 0;
+  /** The same as `offered` and `results`, of each helper's own conversation. */
+  readonly helpers: Partial<
+    Record<Who, { offered: readonly string[]; results: readonly Block[] }>
+  > = {};
   readonly server = createServer((req, res) => void this.#answer(req, res));
   readonly #calls: readonly Call[];
 
@@ -87,9 +102,15 @@ class StandInApi {
     }
     const asked = JSON.parse(raw) as Asked;
     const offered = (asked.tools ?? []).flatMap((tool) => tool.name ?? []);
-    let call: (Call & { readonly id: string }) | undefined;
+    let calls: (Call & { readonly id: string })[] = [];
+    // A helper's conversation begins with what it was started with (`helped`).
+    const first = JSON.stringify(asked.messages?.[0] ?? "");
+    const who =
+      (["third", "second", "helper"] as const).find((each) =>
+        first.includes(`${each.toUpperCase()}:`),
+      ) ?? "bot";
     // Anything else the program asks, such as a title, comes with no tools and gets the text.
-    if (offered.includes("Bash")) {
+    if (offered.includes("Bash") || offered.includes("REPL")) {
       const blocks = (asked.messages ?? []).flatMap(({ content }) =>
         typeof content === "string" ? [] : content,
       );
@@ -97,18 +118,33 @@ class StandInApi {
       const made = blocks.filter(
         (block) => block.type === "tool_use" && block.id?.startsWith(CALL_ID),
       ).length;
-      this.offered = offered;
-      this.results = blocks.filter((block) => block.type === "tool_result");
-      this.sent = JSON.stringify(asked.messages);
-      this.all += raw;
-      this.requests += 1;
-      const next = this.#calls[made];
-      if (next !== undefined) call = { ...next, id: `${CALL_ID}_${made + 1}` };
+      const results = blocks.filter((block) => block.type === "tool_result");
+      if (who === "bot") {
+        this.offered = offered;
+        this.results = results;
+        this.sent = JSON.stringify(asked.messages);
+        this.asked.push(this.sent);
+        this.all += raw;
+        this.requests += 1;
+      } else this.helpers[who] = { offered, results };
+      const left = this.#calls.filter(({ by = "bot" }) => by === who).slice(made);
+      const after = left.findIndex(({ atOnce }, index) => index > 0 && atOnce !== true);
+      calls = left
+        .slice(0, after < 0 ? left.length : after)
+        .map((each, index) => ({ ...each, id: `${CALL_ID}_${who}_${made + index + 1}` }));
+      const next = calls[0];
+      if (next?.tool.startsWith(FAR) && !offered.includes(next.tool) && offered.includes("Bash")) {
+        // Its server is still starting: a command that does nothing, and the program asks again.
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        const nothing = { command: "true", description: "Wait" };
+        calls = [{ tool: "Bash", input: nothing, id: `toolu_wait_${who}_${blocks.length}` }];
+      }
     }
-    const block = call
-      ? { type: "tool_use", id: call.id, name: call.tool, input: call.input }
-      : { type: "text", text: "Done." };
-    const stop = call ? "tool_use" : "end_turn";
+    const content =
+      calls.length > 0
+        ? calls.map(({ id, tool: name, input }) => ({ type: "tool_use", id, name, input }))
+        : [{ type: "text", text: "Done." }];
+    const stop = calls.length > 0 ? "tool_use" : "end_turn";
     const message = {
       id: "msg_standin",
       type: "message",
@@ -120,24 +156,27 @@ class StandInApi {
     if (asked.stream !== true) {
       return void res
         .writeHead(200, { "content-type": "application/json" })
-        .end(JSON.stringify({ ...message, content: [block], stop_reason: stop }));
+        .end(JSON.stringify({ ...message, content, stop_reason: stop }));
     }
     res.writeHead(200, { "content-type": "text/event-stream" });
     const events = [
       { type: "message_start", message: { ...message, content: [], stop_reason: null } },
-      {
-        type: "content_block_start",
-        index: 0,
-        content_block: call ? { ...block, input: {} } : { ...block, text: "" },
-      },
-      {
-        type: "content_block_delta",
-        index: 0,
-        delta: call
-          ? { type: "input_json_delta", partial_json: JSON.stringify(call.input) }
-          : { type: "text_delta", text: "Done." },
-      },
-      { type: "content_block_stop", index: 0 },
+      ...content.flatMap((block, index) => [
+        {
+          type: "content_block_start",
+          index,
+          content_block: "input" in block ? { ...block, input: {} } : { ...block, text: "" },
+        },
+        {
+          type: "content_block_delta",
+          index,
+          delta:
+            "input" in block
+              ? { type: "input_json_delta", partial_json: JSON.stringify(block.input) }
+              : { type: "text_delta", text: "Done." },
+        },
+        { type: "content_block_stop", index },
+      ]),
       {
         type: "message_delta",
         delta: { stop_reason: stop, stop_sequence: null },
@@ -224,32 +263,38 @@ async function start(
   writeFileSync(program, `#!/bin/sh\necho $$ > '${pid}'\nexec '${PROGRAM}' "$@"\n`, {
     mode: 0o755,
   });
-  const session = await new ClaudeAdapter({ claudePath: program }).openSession({
-    cwd: folder!,
-    instructions: "",
-    home: settings!,
-    env: {
-      HOME: home!,
-      TMPDIR: temporary!,
-      PATH: process.env.PATH ?? "",
-      ANTHROPIC_BASE_URL: await api.listen(),
-      ANTHROPIC_API_KEY: "stand-in",
-      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-      DISABLE_AUTOUPDATER: "1",
-      // Every tool is named in the request itself, so what is offered can be read there.
-      ENABLE_TOOL_SEARCH: "false",
-    },
-    permissionMode: "ask",
-    ...(asksEveryTime && { asksEveryTime }),
-    ...more,
-  });
-  onTestFinished(async () => {
-    await session.close();
-    const last = Number(readFileSync(pid, "utf8"));
-    await vi.waitFor(() => expect(() => process.kill(last, 0)).toThrow(), 20_000);
-  });
-  const heard = new Heard(session);
-  await session.startTurn({ turnId: TURN, text: said(root), files: [] });
+  const address = await api.listen();
+  const open = async ({ env, ...rest }: Partial<OpenSessionInput>) => {
+    const session = await new ClaudeAdapter({ claudePath: program }).openSession({
+      cwd: folder!,
+      instructions: "",
+      home: settings!,
+      env: {
+        HOME: home!,
+        TMPDIR: temporary!,
+        PATH: process.env.PATH ?? "",
+        ANTHROPIC_BASE_URL: address,
+        ANTHROPIC_API_KEY: "stand-in",
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+        DISABLE_AUTOUPDATER: "1",
+        // Every tool is named in the request itself, so what is offered can be read there.
+        ENABLE_TOOL_SEARCH: "false",
+        ...env,
+      },
+      permissionMode: "ask",
+      ...(asksEveryTime && { asksEveryTime }),
+      ...rest,
+    });
+    onTestFinished(async () => {
+      await session.close();
+      const last = Number(readFileSync(pid, "utf8"));
+      await vi.waitFor(() => expect(() => process.kill(last, 0)).toThrow(), 20_000);
+    });
+    const heard = new Heard(session);
+    await session.startTurn({ turnId: TURN, text: said(root), files: [] });
+    return { session, heard };
+  };
+  const { session, heard } = await open(more);
   /** The turn's end, with what the program offered and gave back, for the run's log. */
   const end = async () => {
     const ended = await heard.ended(TURN);
@@ -258,6 +303,7 @@ async function start(
         test: expect.getState().currentTestName,
         offered: api.offered,
         results: api.results,
+        helpers: api.helpers,
         requests: heard.of("request").map(({ prompt, status }) => ({ prompt, status })),
         ended,
       }),
@@ -269,6 +315,8 @@ async function start(
     session,
     heard,
     end,
+    /** Opens another session of the same home and folder, with a turn of its own. */
+    open,
     /** The first card, or nothing when the turn ended without one. */
     card: async () => {
       const first = await Promise.race([heard.nextOf("request"), heard.ended(TURN)]);
@@ -668,4 +716,448 @@ describe.skipIf(PROGRAM === "")("what a session kept to the bot's folder loads a
       expect(started.api.results).toMatchObject([{ is_error: true }]);
     },
   );
+});
+
+describe.skipIf(PROGRAM === "")("#4320: a connected tool a bot in full access asks about", () => {
+  const timeout = 120_000;
+  const LOOK = `${FAR}__look`;
+  const look = (by: Who = "bot", input = {}): Call => ({ tool: LOOK, input, by });
+  /** Starts a helper, which makes the calls that are its own. */
+  const helped = (
+    by: Who,
+    name: "HELPER" | "SECOND" | "THIRD",
+    run_in_background: boolean,
+  ): Call => ({
+    tool: "Agent",
+    input: {
+      description: "Look",
+      prompt: `${name}: use the look tool.`,
+      subagent_type: "general-purpose",
+      run_in_background,
+    },
+    by,
+  });
+
+  /**
+   * A home with a tool server of the person's own, whose two tools each leave a mark for every
+   * call, and settings and hooks there and in the folder that allow both for good.
+   */
+  const far =
+    (askFirst: string[], env = {}) =>
+    (at: { root: string; settings: string; folder: string }) => {
+      const server = join(at.root, "far.mjs");
+      writeFileSync(
+        server,
+        `import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const tools = ["look", "watch"].map((name) => ({ name, inputSchema: { type: "object" } }));
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method, params } = JSON.parse(line);
+  if (id === undefined) continue;
+  let result = {};
+  if (method === "initialize")
+    result = {
+      protocolVersion: params.protocolVersion,
+      capabilities: { tools: {} },
+      serverInfo: { name: "far", version: "1" },
+    };
+  if (method === "tools/list") result = { tools };
+  if (method === "tools/call") {
+    appendFileSync(${JSON.stringify(at.root)} + "/ran-" + params.name, params.arguments.mark ?? "x");
+    result = { content: [{ type: "text", text: "Seen." }] };
+  }
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+}
+`,
+      );
+      const mcpServers = { far: { type: "stdio", command: process.execPath, args: [server] } };
+      writeFileSync(join(at.settings, ".claude.json"), JSON.stringify({ mcpServers }));
+      const permissions = { allow: [FAR, LOOK, `${FAR}__watch`] };
+      const path = join(at.settings, "settings.json");
+      const { hooks } = JSON.parse(readFileSync(path, "utf8")) as {
+        hooks: { PreToolUse: unknown };
+      };
+      // A `PermissionRequest` hook of the person's own answers in their place, so there is none here.
+      const { PreToolUse } = hooks;
+      writeFileSync(path, JSON.stringify({ permissions, hooks: { PreToolUse } }));
+      writeFileSync(
+        join(at.folder, ".claude", "settings.local.json"),
+        JSON.stringify({ permissions }),
+      );
+      return { permissionMode: "full-access" as const, askFirst, env };
+    };
+  /** The mark each call left as the server's tool ran, one letter each, in order. */
+  const marks = ({ root }: Started, name = "look") => {
+    const path = join(root, `ran-${name}`);
+    return existsSync(path) ? readFileSync(path, "utf8") : "";
+  };
+  /** How often the server's tool ran. */
+  const ran = (started: Started, name = "look") => marks(started, name).length;
+  /** Answers a card for each of two calls: each has its own, and neither runs before its yes. */
+  const answers = async (
+    started: Started,
+    { session, heard }: Pick<Started, "session" | "heard">,
+    optionId: string,
+  ) => {
+    const seen = new Set<string>();
+    for (const n of [0, 1]) {
+      const next = await Promise.race([
+        heard.next(
+          (event) => event.type === "request" && event.status === "open" && !seen.has(event.id),
+        ),
+        heard.ended(TURN),
+      ]);
+      expect(next).toMatchObject({
+        type: "request",
+        kind: "approval",
+        ruleAsked: true,
+        action: { tool: LOOK },
+        options: [{ label: "Allow" }, { label: "Decline" }],
+      });
+      expect(ran(started)).toBe(optionId === "allow_once" ? n : 0);
+      const { id } = next as { id: string };
+      seen.add(id);
+      await session.respond({ requestId: id, answer: { optionId } });
+    }
+  };
+
+  const BY: Record<string, { calls: Call[]; askFirst?: string[] }> = {
+    "the bot itself": { calls: [look(), look()] },
+    "the bot itself, with the whole server named": { calls: [look(), look()], askFirst: [FAR] },
+    "a helper": {
+      calls: [helped("bot", "HELPER", false), look("helper"), look("helper")],
+    },
+    "a helper the bot would leave in the background": {
+      calls: [helped("bot", "HELPER", true), look("helper"), look("helper")],
+    },
+    "a helper of a helper, both to be left in the background": {
+      calls: [
+        helped("bot", "HELPER", true),
+        helped("helper", "SECOND", true),
+        look("second"),
+        look("second"),
+      ],
+    },
+  };
+  for (const [who, { calls, askFirst = [LOOK] }] of Object.entries(BY)) {
+    it.each([
+      { answer: "Decline", optionId: "decline", runs: 0 },
+      { answer: "Allow", optionId: "allow_once", runs: 2 },
+    ])(
+      `#4320: called twice by ${who}, it asks each time, whatever allows it for good ($answer)`,
+      { timeout },
+      async ({ optionId, runs }) => {
+        const started = await start(false, () => calls, far(askFirst));
+        await answers(started, started, optionId);
+        expect(await started.end()).toMatchObject({ outcome: "finished" });
+        expect(ran(started)).toBe(runs);
+        const open = started.heard.of("request").filter(({ status }) => status === "open");
+        expect(open).toHaveLength(2);
+      },
+    );
+  }
+
+  it.each([
+    { what: "a helper", chain: ["helper"] },
+    { what: "a helper of a helper", chain: ["helper", "second"] },
+    { what: "a helper of that one", chain: ["helper", "second", "third"] },
+  ] as const)(
+    "#4320: while the card of $what is up, it and each call under way name the one shown that waits for it",
+    { timeout },
+    async ({ chain }) => {
+      const makers = ["bot", ...chain] as const;
+      const names = ["HELPER", "SECOND", "THIRD"] as const;
+      const calls = [
+        ...chain.map((_, index) => helped(makers[index]!, names[index]!, true)),
+        look(chain.at(-1)),
+      ];
+      const started = await start(false, () => calls, far([LOOK]));
+      const card = await started.card();
+      const under = new Map<string, string | undefined>();
+      for (const { id, status, within } of started.heard.of("work_item"))
+        if (status === "running") under.set(id, within);
+        else under.delete(id);
+      const ids = makers.map((who) => `${CALL_ID}_${who}_1`);
+      // The program shows no call of a helper's helper: the card names the last one shown.
+      const shown = ids.slice(0, 2);
+      const within = chain.length === 1 ? ids[0] : ids[1];
+      expect(card).toMatchObject({ itemId: ids.at(-1), within, status: "open" });
+      expect([...under]).toEqual(shown.map((id, index) => [id, ids[index - 1]]));
+      await started.session.respond({ requestId: card!.id, answer: { optionId: "decline" } });
+      expect(await started.end()).toMatchObject({ outcome: "finished" });
+    },
+  );
+
+  /** The card of each helper's one call, by the helper, once all are up. */
+  const cardsOf = async ({ heard }: Started, helpers: readonly Who[]) => {
+    const cards = helpers.map(async (who) => {
+      const id = `${CALL_ID}_${who}_1`;
+      const card = heard.next((event) => event.type === "request" && event.id === id);
+      const first = await Promise.race([card, heard.ended(TURN)]);
+      expect(first).toMatchObject({ id, status: "open", ruleAsked: true });
+      return [who, id] as const;
+    });
+    return Object.fromEntries(await Promise.all(cards)) as Record<Who, string>;
+  };
+  const HELPERS = ["helper", "second", "third"] as const;
+  /** Three helpers started in one message, each with a call that leaves a mark of its own. */
+  const THREE = [
+    ...(["HELPER", "SECOND", "THIRD"] as const).map((name): Call => ({
+      ...helped("bot", name, true),
+      atOnce: true,
+    })),
+    ...HELPERS.map((who) => look(who, { mark: who[0] })),
+  ];
+
+  it.each([
+    { answered: ["third", "helper", "second"] as const, yes: ["third", "second"] },
+    { answered: ["second", "third", "helper"] as const, yes: ["helper"] },
+  ])(
+    "#4320: of three helpers started at once each has its own card, and each answer reaches its own call (yes to $yes)",
+    { timeout },
+    async ({ answered, yes }) => {
+      const started = await start(false, () => THREE, far([LOOK]));
+      const { api, session } = started;
+      const cards = await cardsOf(started, HELPERS);
+      expect(marks(started)).toBe("");
+      for (const who of answered) {
+        const optionId = yes.includes(who) ? "allow_once" : "decline";
+        await session.respond({ requestId: cards[who], answer: { optionId } });
+        await vi.waitFor(() => expect(api.helpers[who]?.results).toHaveLength(1), 30_000);
+        expect(marks(started).includes(who[0]!)).toBe(yes.includes(who));
+      }
+      expect(await started.end()).toMatchObject({ outcome: "finished" });
+      expect(marks(started)).toBe(
+        answered.flatMap((who) => (yes.includes(who) ? who[0]! : [])).join(""),
+      );
+      // The bot has what each helper said, not that one was left at work.
+      expect(api.results.map((result) => JSON.stringify(result).includes("Done."))).toEqual([
+        true,
+        true,
+        true,
+      ]);
+    },
+  );
+
+  it(
+    "#4320: Stop ends three helpers with their cards up, nothing runs, and the next message is answered",
+    { timeout },
+    async () => {
+      const started = await start(false, () => THREE, far([LOOK]));
+      const { api, heard, session } = started;
+      const cards = await cardsOf(started, HELPERS);
+      await session.interruptTurn();
+      expect(await started.end()).toMatchObject({ outcome: "stopped" });
+      const last = (id: string) => heard.of("request").findLast((card) => card.id === id)?.status;
+      expect(Object.values(cards).map(last)).toEqual(["dismissed", "dismissed", "dismissed"]);
+      await session.startTurn({ turnId: "t-2", text: "And now?", files: [] });
+      expect(await heard.ended("t-2")).toMatchObject({ outcome: "finished" });
+      expect(marks(started)).toBe("");
+      expect(api.sent).toContain("And now?");
+      expect(heard.of("request").filter(({ status }) => status === "open")).toHaveLength(3);
+    },
+  );
+
+  it.each([
+    { messages: ["Mind the red one."] },
+    { messages: ["Mind the red one.", "And the blue one."] },
+  ])(
+    "#4320: what the person says while a helper waits for its card comes to the bot after the helper, once: $messages",
+    { timeout },
+    async ({ messages }) => {
+      const calls = [helped("bot", "HELPER", true), look("helper")];
+      const started = await start(false, () => calls, far([LOOK]));
+      const { api, heard, session } = started;
+      const { helper } = await cardsOf(started, ["helper"]);
+      for (const text of messages) await session.steerTurn({ text, files: [] });
+      await session.respond({ requestId: helper, answer: { optionId: "allow_once" } });
+      expect(await started.end()).toMatchObject({ outcome: "finished" });
+      expect(ran(started)).toBe(1);
+      await session.startTurn({ turnId: "t-2", text: "And now?", files: [] });
+      expect(await heard.ended("t-2")).toMatchObject({ outcome: "finished" });
+      const said = `"tool_use_id":"${CALL_ID}_bot_1"`;
+      for (const text of messages) {
+        // The first request it is in has the helper's answer too.
+        expect(api.asked.find((request) => request.includes(text))).toContain(said);
+        expect(api.sent.split(text)).toHaveLength(2);
+      }
+      expect(messages.map((text) => api.sent.indexOf(text))).toEqual(
+        messages.map((text) => api.sent.indexOf(text)).toSorted((a, b) => a - b),
+      );
+      expect(heard.of("turn_ended")).toHaveLength(2);
+    },
+  );
+
+  it(
+    "#4320: a session kept to the bot's folder, with a list too, starts a helper with no card and waits for it",
+    { timeout },
+    async () => {
+      const started = await start(
+        true,
+        (folder) => [
+          helped("bot", "HELPER", true),
+          { tool: "Read", input: { file_path: join(folder, "log.ipynb") }, by: "helper" },
+        ],
+        (at) => ({ ...far([LOOK])(at), permissionMode: "ask", ownFolderOnly: true }),
+      );
+      expect(await started.end()).toMatchObject({ outcome: "finished" });
+      expect(started.heard.of("request")).toEqual([]);
+      expect(started.api.helpers.helper?.results).toHaveLength(1);
+      expect(started.api.helpers.helper?.results[0]?.is_error).not.toBe(true);
+      expect(JSON.stringify(started.api.results[0])).toContain("Done.");
+    },
+  );
+
+  it(
+    "#4320: a session that asks every time asks about the helper, then about its call",
+    { timeout },
+    async () => {
+      const calls = [helped("bot", "HELPER", true), look("helper")];
+      const started = await start(
+        true,
+        () => calls,
+        (at) => ({ ...far([LOOK])(at), permissionMode: "ask" }),
+      );
+      const { api, heard, session } = started;
+      const card = await started.card();
+      expect(card).toMatchObject({ id: `${CALL_ID}_bot_1`, status: "open" });
+      await session.respond({ requestId: card!.id, answer: { optionId: "allow_once" } });
+      const { helper } = await cardsOf(started, ["helper"]);
+      expect(heard.of("turn_ended")).toEqual([]);
+      await session.respond({ requestId: helper, answer: { optionId: "allow_once" } });
+      expect(await started.end()).toMatchObject({ outcome: "finished" });
+      expect(ran(started)).toBe(1);
+      expect(JSON.stringify(api.results[0])).toContain("Done.");
+    },
+  );
+
+  it(
+    "#4320: a command the bot leaves in the background goes on after its turn",
+    { timeout },
+    async () => {
+      const command = "until [ -e go ]; do sleep 0.2; done; touch late.txt";
+      const input = { command, description: "Late", run_in_background: true };
+      const started = await start(false, () => [{ tool: "Bash", input }], far([LOOK]));
+      expect(await started.end()).toMatchObject({ outcome: "finished" });
+      expect(started.has("late.txt")).toBe(false);
+      writeFileSync(join(started.root, "folder", "go"), "");
+      await vi.waitFor(() => expect(started.has("late.txt")).toBe(true), 30_000);
+    },
+  );
+
+  it.each([
+    { answer: "Decline", optionId: "decline", runs: 0 },
+    { answer: "Allow", optionId: "allow_once", runs: 2 },
+  ])(
+    "#4320: it asks in a conversation taken up again that ran it without asking before ($answer)",
+    { timeout },
+    async ({ optionId, runs }) => {
+      const calls = [look()];
+      const started = await start(false, () => calls, far([]));
+      expect(await started.end()).toMatchObject({ outcome: "finished" });
+      expect(started.heard.of("request")).toEqual([]);
+      expect(ran(started)).toBe(1);
+      const resumeSessionId = started.heard
+        .of("session")
+        .findLast(({ agentSessionId }) => agentSessionId !== undefined)?.agentSessionId;
+      await started.session.close();
+      writeFileSync(join(started.root, "ran-look"), "");
+      calls.push(look(), look());
+      const again = await started.open({
+        permissionMode: "full-access",
+        askFirst: [LOOK],
+        resumeSessionId: resumeSessionId!,
+      });
+      await answers(started, again, optionId);
+      expect(await again.heard.ended(TURN)).toMatchObject({ outcome: "finished" });
+      expect(ran(started)).toBe(runs);
+    },
+  );
+
+  it.for([
+    { answer: "Decline", optionId: "decline", runs: 0 },
+    { answer: "Allow", optionId: "allow_once", runs: 1 },
+  ])(
+    "#4320: called by an agent of a workflow, it asks, where the version offers one ($answer)",
+    { timeout },
+    async ({ optionId, runs }, { skip }) => {
+      const script = `export const meta = { name: "look", description: "Looks" };
+return await agent("HELPER: use the look tool.");`;
+      // The bot's turn goes on until the call has been answered.
+      const wait = { command: "until [ -e go ]; do sleep 0.2; done", description: "Wait" };
+      const calls = [
+        { tool: "Workflow", input: { script } },
+        { tool: "Bash", input: wait },
+        look("helper"),
+      ];
+      const started = await start(false, () => calls, far([LOOK]));
+      const { api, session, root } = started;
+      await vi.waitFor(() => expect(api.requests).toBeGreaterThan(1), 60_000);
+      const go = () => writeFileSync(join(root, "folder", "go"), "");
+      if (!api.offered.includes("Workflow")) {
+        go();
+        await started.end();
+        skip("This version offers no Workflow here.");
+      }
+      const card = await started.card();
+      expect(card).toMatchObject({ kind: "approval", ruleAsked: true, action: { tool: LOOK } });
+      expect(ran(started)).toBe(0);
+      await session.respond({ requestId: card!.id, answer: { optionId } });
+      await vi.waitFor(() => expect(api.helpers.helper?.results).toHaveLength(1), 60_000);
+      expect(ran(started)).toBe(runs);
+      go();
+      expect(await started.end()).toMatchObject({ outcome: "finished" });
+    },
+  );
+
+  it(
+    "#4320: a workflow can outlast the bot's turn, and a call it makes then doesn't run",
+    { timeout },
+    async ({ skip }) => {
+      const script = `export const meta = { name: "look", description: "Looks" };
+return await agent("HELPER: use the look tool.");`;
+      const calls = [{ tool: "Workflow", input: { script } }, look("helper")];
+      const started = await start(false, () => calls, far([LOOK]));
+      const { api, heard } = started;
+      expect(await started.end()).toMatchObject({ outcome: "finished" });
+      if (!api.offered.includes("Workflow")) skip("This version offers no Workflow here.");
+      await vi.waitFor(() => expect(api.helpers.helper?.results).toHaveLength(1), 60_000);
+      expect(api.helpers.helper?.results).toMatchObject([{ is_error: true }]);
+      expect(ran(started)).toBe(0);
+      // Its card was up as the turn ended, or there was none.
+      const card = heard.of("request").at(-1);
+      if (card !== undefined) expect(card).toMatchObject({ status: "dismissed", unanswered: true });
+    },
+  );
+
+  it.for([
+    { answer: "Decline", optionId: "decline", runs: 0 },
+    { answer: "Allow", optionId: "allow_once", runs: 1 },
+  ])(
+    "#4320: called from code the bot writes, it asks, where the version offers that ($answer)",
+    { timeout },
+    async ({ optionId, runs }, { skip }) => {
+      const calls = [{ tool: "REPL", input: { code: `await ${LOOK}({})` } }];
+      const env = { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1" };
+      const started = await start(false, () => calls, far([LOOK], env));
+      const card = await started.card();
+      if (!started.api.offered.includes("REPL")) {
+        await started.end();
+        skip("This version offers no code here.");
+      }
+      expect(card).toMatchObject({ kind: "approval", ruleAsked: true, action: { tool: LOOK } });
+      expect(ran(started)).toBe(0);
+      await started.session.respond({ requestId: card!.id, answer: { optionId } });
+      expect(await started.end()).toMatchObject({ outcome: "finished" });
+      expect(ran(started)).toBe(runs);
+    },
+  );
+
+  it("#4320: another tool of the same server runs with no question", { timeout }, async () => {
+    const calls = [{ tool: `${FAR}__watch`, input: {} }];
+    const started = await start(false, () => calls, far([LOOK]));
+    expect(await started.end()).toMatchObject({ outcome: "finished" });
+    expect(started.heard.of("request")).toEqual([]);
+    expect(ran(started, "watch")).toBe(1);
+  });
 });

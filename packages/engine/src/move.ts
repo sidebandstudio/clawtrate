@@ -237,6 +237,8 @@ export interface Leaving {
   dropped: boolean;
   /** It has a weekly limit, and not one for a week that has ended. */
   weekLimited: boolean;
+  /** Some of this engine's bots may not message it, and others may (`Moved.closedToAll`). */
+  closedToSome: boolean;
   /** The join it was dropped for, when it was: only that one finishes it. */
   joinKey: string | null;
   /** Its folder here; none once an earlier try moved it to where `work` runs it. */
@@ -270,6 +272,8 @@ export interface OwnBots {
 export interface Moved {
   from: string;
   botId: string;
+  /** Closed to some bots here, it takes messages from no bot there, as its home said. */
+  closedToAll?: true;
 }
 
 /** The entries of a task's conversation as the import writes them, in its order, or why not. */
@@ -509,6 +513,7 @@ export function ownBots(options: {
       routines,
       dropped,
       weekLimited: row.weekLimit !== null && now() < (row.weekLimit.until ?? Infinity),
+      closedToSome: Array.isArray(row.closedTo),
       joinKey: row.arrivalJoin,
       ...(here && { folder }),
       digest: digest.digest("hex"),
@@ -714,9 +719,10 @@ export async function moveOut(
       if (refused !== undefined) throw new MoveRefused(refused);
     }
     const on = leaving.routines.filter((routine) => routine.on).map((routine) => routine.from);
-    await ask({ part: "arrived", ...key, on, ...(dropped && { dropped }) });
+    const there = await ask({ part: "arrived", ...key, on, ...(dropped && { dropped }) });
     own.finished(from);
-    moved.push({ from, botId });
+    const closed = leaving.closedToSome && isObject(there) && there.closedTo === "all";
+    moved.push({ from, botId, ...(closed && { closedToAll: true as const }) });
   }
   return moved;
 }
@@ -1066,9 +1072,11 @@ export function moveLander(options: {
         const { on } = body;
         if (!Array.isArray(on) || on.length > MAX_ROUTINES || !on.every(isKey)) break;
         onlyOnce();
+        // Whether it takes messages from no bot, as it is set here now.
+        const said = row.closedTo === "all" ? { closedTo: row.closedTo } : {};
         // Again, after a try whose answer never reached the machine, or a dropped try's for a bot
         // moved on here by its owner since: nothing changes.
-        if (back(row) || (body.dropped === true && row.arrived)) return {};
+        if (back(row) || (body.dropped === true && row.arrived)) return said;
         taken("move.arrived", { botId: landing(row), machineId });
         for (const id of on) {
           const made = record.view((state) => state.checkInOfSource(`${source}:routine:${id}`));
@@ -1077,7 +1085,7 @@ export function moveLander(options: {
             commit("checkin.enable", { checkInId: made.id });
           }
         }
-        return {};
+        return said;
       }
     }
     throw new MoveRefused(MOVE_NOT_TAKEN);
