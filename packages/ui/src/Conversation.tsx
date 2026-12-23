@@ -2144,9 +2144,13 @@ export function buildLive(
       );
     }
     signature.push(status.phrase, status.thought ?? "");
-    if (!options.team || status.thought || options.personAtMac)
+    // In a bot team's open chat the team's line says who works. With commands shown, what the lead
+    // does is still under a line of its own.
+    const phrase = !options.team || !!status.thought || !!options.personAtMac;
+    if (phrase || !options.quiet)
       statusRows.push(
         <WorkingLine
+          phrase={phrase}
           key={`status-${active.id}`}
           taskKey={task.key}
           run={active}

@@ -158,6 +158,17 @@ export class TeamPlay {
     return this;
   }
 
+  /** The lead runs a command itself. */
+  does(command: string): this {
+    const ordinal = this.next();
+    this.tell("item.changed", {
+      ...{ turnId: this.run, itemId: `command-${ordinal}`, kind: "command", ordinal },
+      ...{ status: "completed", title: command, detail: null },
+    });
+    this.calls += 1;
+    return this;
+  }
+
   /** The lead says something; its run ends there unless `on`. */
   says(text: string, on = false): this {
     const ordinal = this.next();

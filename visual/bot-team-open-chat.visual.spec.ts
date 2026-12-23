@@ -447,6 +447,28 @@ test.describe("a team's open chat", () => {
     expect(await reads(page)).toEqual({ readTeamAsked: 2, readTeamEntries: 2 });
   });
 
+  test("#4322: with commands shown, what the lead does is under a line of its own, while it works and after", async ({
+    page,
+  }) => {
+    const play = () =>
+      new TeamPlay(PLAY_BOTS)
+        .you("Is 14 Willow Lane worth a tour?")
+        .does("sort sales.csv")
+        .asks({ otto: "Is $620,000 a fair price?" });
+    const line = chat(page).locator(".status-line");
+    await openTeamChat(page, play().scene());
+    await expect(band(page)).toContainText("Otto");
+    await expect(line).toHaveCount(0);
+    await page.evaluate(() => localStorage.setItem("clawtrate.commands", "show"));
+    await openTeamChat(page, play().scene());
+    await expect(line).toHaveAttribute("aria-expanded", "false");
+    await line.click();
+    await expect(chat(page).locator(".run-actions")).toContainText("sort sales.csv");
+    await showScene(page, play().ends().scene());
+    await expect(line).toHaveCount(0);
+    await expect(chat(page).locator(".run-line .run-actions")).toContainText("sort sales.csv");
+  });
+
   test("#4322: nothing moves for someone who asked for less motion", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await open(page, "oneAnswered");
