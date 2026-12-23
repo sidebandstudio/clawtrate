@@ -165,6 +165,7 @@ describe.runIf(process.platform === "darwin")(
         ["--listen", "--probe"],
         ["--languages", "en-US"],
         ["listen"],
+        ["--record", "en-US"],
         ["--help"],
       ]) {
         const run = spawnSync(file, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -209,9 +210,13 @@ describe.runIf(process.platform === "darwin")(
         "AVFoundation",
         "-framework",
         "Speech",
-        ...["speech.m", "speech-words.m", "speech-session.m", "speech-voice.m"].map((file) =>
-          join(mac, file),
-        ),
+        ...[
+          "speech.m",
+          "speech-words.m",
+          "speech-session.m",
+          "speech-sound.m",
+          "speech-voice.m",
+        ].map((file) => join(mac, file)),
         join(import.meta.dirname, "fixtures", "speech-recognizer-standin.m"),
         "-o",
         helper,
@@ -325,7 +330,7 @@ describe.runIf(process.platform === "darwin")("an app signed ad hoc with the spe
 /** The session driver, built once for this file from the helper's own session and words files. */
 const driverFolder = process.platform === "darwin" ? tempDir("speech-driver-") : "";
 const built = new Map<string, string>();
-function sessionDriver(kind: "session" | "voice" = "session"): string {
+function sessionDriver(kind: "session" | "voice" | "sound" = "session"): string {
   const ready = built.get(kind);
   if (ready) return ready;
   const output = join(driverFolder, kind);
@@ -340,7 +345,7 @@ function sessionDriver(kind: "session" | "voice" = "session"): string {
     "Foundation",
     join(mac, "speech-words.m"),
     join(mac, "speech-session.m"),
-    ...(kind === "voice" ? ["-framework", "AVFoundation", join(mac, "speech-voice.m")] : []),
+    ...(kind === "session" ? [] : ["-framework", "AVFoundation", join(mac, `speech-${kind}.m`)]),
     join(import.meta.dirname, "fixtures", `speech-${kind}-driver.m`),
     "-o",
     output,
@@ -368,7 +373,9 @@ let sinks = 0;
  * A session on the driver. With `stalled`, its output goes to a FIFO nothing reads until `drain`,
  * after the session ended: a reader that stopped reading.
  */
-function session({ stalled = false, call = false } = {}): Session & { drain(): Promise<void> } {
+function session({ stalled = false, call = false, record = false } = {}): Session & {
+  drain(): Promise<void>;
+} {
   let sink: number | undefined;
   if (stalled) {
     const fifo = join(driverFolder, `sink-${(sinks += 1)}`);
@@ -376,7 +383,7 @@ function session({ stalled = false, call = false } = {}): Session & { drain(): P
     // Opened for writing too, so it never reads as closed, and without waiting for a reader.
     sink = openSync(fifo, constants.O_RDWR | constants.O_NONBLOCK);
   }
-  const child = spawn(sessionDriver(), call ? ["--call-listen"] : [], {
+  const child = spawn(sessionDriver(), call ? ["--call-listen"] : record ? ["--record"] : [], {
     stdio: ["pipe", sink ?? "pipe", "pipe", "pipe"],
   });
   const run = {
@@ -451,6 +458,65 @@ async function script(
   expect(await run.exit).toBe(0);
   return { lines: run.lines(), run };
 }
+
+describe.runIf(process.platform === "darwin")("the speech helper's recording, on stand-ins", () => {
+  it.each([
+    [48_000, 1],
+    [44_100, 2],
+    [16_000, 1],
+    [8_000, 1],
+    [96_000, 4],
+  ])(
+    "#4658: a sound of %i samples a second in %i channels becomes 16,000 in one, whole and as loud",
+    (rate, channels) => {
+      const run = spawnSync(sessionDriver("sound"), [String(rate), String(channels), "20"], {
+        maxBuffer: 1_000_000,
+      });
+      expect(run.status, String(run.stderr)).toBe(0);
+      // Two seconds to within a hundredth: the end of the last word is there.
+      const samples = new Int16Array(new Uint8Array(run.stdout).buffer);
+      expect(Math.abs(samples.length - 32_000)).toBeLessThanOrEqual(160);
+      const middle = samples.subarray(8_000, 24_000);
+      expect(Math.max(...middle) / 32_768).toBeCloseTo(0.5, 1);
+      // A tone of 440 a second goes up through zero 440 times in the second in the middle.
+      const ups = middle.reduce(
+        (n, value, at) => n + Number(at > 0 && value >= 0 && middle[at - 1]! < 0),
+        0,
+      );
+      expect(Math.abs(ups - 440)).toBeLessThanOrEqual(2);
+    },
+  );
+
+  it("#4658: gives every piece in order, and after stop what is left, then says it is whole", async () => {
+    const run = session({ record: true });
+    for (const line of ["ready", "sound AQA=", "sound AgA="]) run.event(line);
+    await marked(run);
+    run.stop();
+    expect(await run.exit).toBe(0);
+    expect(run.lines()).toEqual([
+      { ready: true },
+      { sound: "AQA=" },
+      { sound: "AgA=" },
+      { sound: "AwA=" },
+      { recorded: true },
+    ]);
+    expect(capture(run)).toBeDefined();
+  });
+
+  it("#4658: a piece that couldn't be turned ends it with a reason, and closing its input ends it silently", async () => {
+    const broken = session({ record: true });
+    for (const line of ["ready", "sound AQA=", "sound"]) broken.event(line);
+    expect(await broken.exit).toBe(0);
+    expect(broken.lines().at(-1)).toEqual({ failed: "Recording stopped because of a problem." });
+    const closed = session({ record: true });
+    for (const line of ["ready", "sound AQA="]) closed.event(line);
+    await marked(closed);
+    closed.child.stdin!.end();
+    expect(await closed.exit).toBe(0);
+    expect(closed.lines()).toEqual([{ ready: true }, { sound: "AQA=" }]);
+    expect(capture(closed)).toBeDefined();
+  });
+});
 
 describe.runIf(process.platform === "darwin")("the speech helper's words, on stand-ins", () => {
   const ready = { ready: true };

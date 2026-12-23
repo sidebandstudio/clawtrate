@@ -176,6 +176,10 @@ const ALLOWED: Record<string, string> = {
     "at most `MAX_NOTICES_HELD` task keys with a timer and their notice each, until the timer fires or the task's status changes",
   "apps/desktop/src/main/call-listen.ts:listenCall>answers":
     "the pauses and resumes a call's helper has not answered yet: one it doesn't answer within `QUIET_MS` ends the listening, and all go with it",
+  "apps/desktop/src/main/dictate-record.ts:record>recording.samples":
+    "one recording's sound, at most `MAX_RECORDING_BYTES` (ten minutes), gone with that recording",
+  "apps/desktop/src/main/speech-request.ts:TOO_FAST":
+    "static, the services' codes for a pace that is too fast",
   "apps/desktop/src/main/notifications.ts:startNotifications>off":
     "at most `MAX_NOTIFICATIONS_OFF` bot ids of at most `MAX_NOTIFY_BOT_ID_CHARS` plus a 33-character home prefix, further switches refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>tasks":
