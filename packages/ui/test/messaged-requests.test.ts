@@ -70,7 +70,14 @@ async function juneAsks(june: ScriptStep[][], team = false) {
   let key: string;
   if (team) {
     const members = [pip, juneId].map((botId) => ({ botId, role: "" }));
-    const settings = { name: "Homes", goal: "", example: "", leadBotId: pip, members };
+    const settings = {
+      name: "Homes",
+      goal: "",
+      example: "",
+      leadBotId: pip,
+      route: "lead" as const,
+      members,
+    };
     const { teamId } = await me.apply({ type: "createBotTeam", team: settings, stamp: at });
     key = (await me.apply({ type: "openBotTeamChat", teamId, stamp: at })).key;
   } else key = (await me.apply({ type: "newTask", botId: pip, label: null })).key;

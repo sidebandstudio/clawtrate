@@ -2,7 +2,13 @@
 // mapping.ts and runs.ts; nothing outside core needs to know the wire shapes.
 
 import type { ChatServiceName } from "./chat-service.ts";
-import type { BotTeam, BotTeamReceipt, ProposedBotTeam, TeamChat } from "./bot-teams.ts";
+import type {
+  BotTeam,
+  BotTeamReceipt,
+  ProposedBotTeam,
+  TeamChat,
+  TeamStopped,
+} from "./bot-teams.ts";
 import type { ReplyQuote } from "./quotes.ts";
 import type { HelpState } from "./diagnostics.ts";
 import type { NewBotLine } from "./bot-requests.ts";
@@ -219,6 +225,11 @@ export type ConnectionState = {
    * and leave the card without one: the card offers no Review there.
    */
   botTeamProposals?: boolean;
+  /**
+   * A bot team's bots can all read its chat, and the app can read what each said and asked there
+   * (its welcome's `botTeams.open`). False on an engine from before: the choice isn't offered.
+   */
+  botTeamOpen?: boolean;
   /**
    * A message can be sent to wait for the running turn even when that turn would take it (its
    * welcome's `queueSends`). False on an engine from before, which steers such a message.
@@ -1126,6 +1137,13 @@ export type TranscriptItem = {
    * has no blocks. Only the engine sets it, and only for a kind this build draws.
    */
   engineLine?: EngineLine;
+  /** On the line a person's Stop left in a bot team's open chat: what it found of each bot. */
+  teamStopped?: TeamStopped[];
+  /**
+   * The task of a bot a team's chat asked, on the engine's own word there that its run didn't
+   * finish (`unfinished`): none of that bot's words.
+   */
+  unfinishedIn?: string;
   /** A missed run keeps its system text in blocks for readers that don't format it. */
   missedRun?: MissedRun;
   /** On the engine, a line that says the bot has used this many runs, its limit for the day. */

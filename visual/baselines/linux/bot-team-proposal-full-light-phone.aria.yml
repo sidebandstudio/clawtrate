@@ -37,6 +37,12 @@
         - /placeholder: What should the team deliver?
         - text: Weigh every home against the brief. Weigh every home against the brief. Weigh every home against the brief. Weigh every home against the brief. Weigh every home against the brief. Weigh every home against the brief. Weigh every home against the brief. Weigh every home against the brief. Weigh every
       - 'button "Lead bot: Bartholomew-of-the-uninterruptedly-long-harbour-name 1"': Bartholomew-of-the-uninterruptedly-long-harbour-name 1
+      - radiogroup "Messages":
+        - heading "Messages" [level=3]
+        - radio "Through the lead" [checked]
+        - text: Through the lead Bartholomew-of-the-uninterruptedly-long-harbour-name 1 answers you. The others' answers are one press away.
+        - radio "Team chat"
+        - text: Team chat Bartholomew-of-the-uninterruptedly-long-harbour-name 1 answers you, and everyone's answers stand in the chat. Uses more of your plans.
       - text: Bartholomew-of-the-uninterruptedly-long-harbour-name 1
       - textbox "Bartholomew-of-the-uninterruptedly-long-harbour-name 1":
         - /placeholder: Give Bartholomew-of-the-uninterruptedly-long-harbour-name 1 a job
