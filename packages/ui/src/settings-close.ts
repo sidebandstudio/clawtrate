@@ -10,7 +10,9 @@ export const CloseSettings = createContext<(() => void) | null>(null);
 /** The bot whose chat is open under Settings, or was open last; null where there is none. */
 export const CoveredBot = createContext<string | null>(null);
 
-export const OpenSettings = createContext<((section?: SettingsSection) => void) | null>(null);
+export const OpenSettings = createContext<
+  ((section?: SettingsSection, openClaw?: boolean, row?: string | null) => void) | null
+>(null);
 
 /** Whether focus can go to an element: still in the page, drawn, and not behind a cover. */
 const canTake = (element: HTMLElement | null): boolean =>

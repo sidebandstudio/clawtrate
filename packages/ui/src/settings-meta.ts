@@ -34,7 +34,7 @@ export type SettingsSection =
   | "appearance"
   /** Where this device has notifications to set. */
   | "notifications"
-  /** Where this device has Dictate to turn on. */
+  /** Where this device has Dictate to turn on, or can hold a call. */
   | "voice"
   | "usage"
   /** On an engine that keeps the skills bots share. */
@@ -71,6 +71,10 @@ export type SettingsShown = {
   skills: boolean;
   notifications: boolean;
   voice: boolean;
+  /** Voice has the voice and speed of spoken replies: this device can hold a call. */
+  replies?: boolean;
+  /** Voice has its Language row: there is another language to pick. */
+  languages?: boolean;
 };
 
 /**

@@ -33,6 +33,8 @@ import { AllowedSection } from "./bots/AllowedSection.tsx";
 import { ComputerUsePage, computerUseGone, computerUseShown } from "./settings/ComputerUsePage.tsx";
 import { NotificationsPage } from "./settings/NotificationsPage.tsx";
 import { VoicePage } from "./settings/VoicePage.tsx";
+import { useLanguages } from "./speech-languages.ts";
+import { useSpokenReplies } from "./call-offered.ts";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { ALLOWED_LABEL } from "./bots/rule-words.ts";
 import { useLastVerified, useMachineChange } from "./machine-change.ts";
@@ -292,6 +294,7 @@ export function Settings({
   // Settings is two parts, the list and the section: in the shell they stand in different places.
   const navRef = useRef<HTMLElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
+  const openedAtRef = useRef(initialRow);
   const parts = () => [navRef.current, sectionRef.current];
   /** The first element in Settings that matches: the section's first, then the list's. */
   const find = (selector: string) =>
@@ -308,12 +311,15 @@ export function Settings({
   );
   // A page is listed only where it has something in it: notifications and Dictate are the host's.
   const bridge = useBridge();
+  const replies = useSpokenReplies(connection);
+  // Asked for as Settings opens: Voice then has its Language row from the start.
+  useLanguages(bridge.speech?.languages);
   const shown = {
     access: accessShown,
     computerUse: computerUseShown(useClawtrateState()),
     skills: skillsShown(connection),
     notifications: bridge.notifications !== undefined,
-    voice: bridge.speech?.choice !== undefined,
+    voice: bridge.speech?.choice !== undefined || replies,
   };
   const [section, setSectionState] = useState<Section>(
     () => initialSection ?? (engine ? "usage" : "accounts"),
@@ -701,7 +707,7 @@ export function Settings({
         return {
           title: "Voice",
           back: toNav,
-          body: <VoicePage announce={announce} />,
+          body: <VoicePage announce={announce} openedAtRef={openedAtRef} />,
           foot: null,
         };
       case "appearance":

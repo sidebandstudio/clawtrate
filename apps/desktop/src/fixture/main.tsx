@@ -25,9 +25,9 @@
 //   &copyresult=attention, &copykept=1 …            Duplicate <Bot> (bot-copy.ts)
 //   &long=400                                      Otto's disk task with 400 messages (long-task.ts)
 //   &engineupdate=ready, &engineupdate=restarting …  the engine's own update (engine-update.ts)
-//   &calls=history, &calls=on                      past calls with the task's bot (call-scene.ts)
+//   &calls=history, &calls=on, &calls=none         past calls with the task's bot, or none (call-scene.ts)
 //   &callspeech=on, &callbot=two …                 a call on scripted listening and voice (call-speech.ts)
-//   &speech=words, &speech=refused …                Dictate on the scripted speech source (speech.ts)
+//   &speech=words, &languages=several …             Dictate on the scripted speech source (speech.ts)
 //   &connections=on, &connections=granted …         Settings' Connections on the engine (connections.ts)
 //   &sendchoice=on, &sendchoice=elsewhere         Off or Ask for a bot's email there (connections.ts)
 //   &paired=none, &paired=mac                      the engine lists no paired device, or another Mac
@@ -323,7 +323,7 @@ if (isEngineUpdateScene(engineScene))
 const connectionsName = params.get("connections");
 if (isConnectionsScene(connectionsName))
   bridge.setState((state) => connectionsScene(connectionsName, state, params));
-// Past calls with the open task's bot (`calls=`), on an engine that keeps them.
+// Past calls with the open task's bot (`calls=`), on an engine that keeps them; `none` offers none.
 if (params.has("calls"))
   bridge.setState((state) =>
     callScene(params.get("calls"), state, params.get("task") ?? OPEN_TASK, Date.now()),
