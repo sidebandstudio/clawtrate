@@ -15,6 +15,7 @@ import {
   MAX_COPY_HTML_CHARS,
   MAX_MARKDOWN_NESTING,
 } from "@clawtrate/core";
+import { questionTree } from "@clawtrate/engine/question-words";
 import type { Root } from "mdast";
 import remarkGfm from "remark-gfm";
 import { ReplyCodeBlock } from "./work/CodeBlock.tsx";
@@ -476,5 +477,41 @@ export const Markdown = memo(function Markdown({
         {text}
       </ReactMarkdown>
     </div>
+  );
+});
+
+const questionComponents: Components = {
+  ...replyComponents,
+  p: ({ children }) => <span className="question-line">{children}</span>,
+};
+
+/**
+ * A bot's question where a card asks it, inside its heading or line: its links, code and bold as a
+ * reply draws them, and only what can stand inside a line (`questionTree`). `plain` is an
+ * approval's text, shown as it is written.
+ */
+export const QuestionText = memo(function QuestionText({
+  text,
+  plain = false,
+}: {
+  text: string;
+  plain?: boolean;
+}) {
+  const tree = plain || nestingOf(text) > MAX_MARKDOWN_NESTING ? null : questionTree(text);
+  return (
+    <span className="md question-text">
+      {tree === null ? (
+        <span className="question-line">{text}</span>
+      ) : (
+        <ReactMarkdown
+          remarkPlugins={[[parsedAlready, tree]]}
+          rehypePlugins={[keepCodeWhole]}
+          components={questionComponents}
+          urlTransform={keepLinks}
+        >
+          {text}
+        </ReactMarkdown>
+      )}
+    </span>
   );
 });

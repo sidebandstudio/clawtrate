@@ -1,0 +1,13 @@
+- status
+- region "Voice":
+  - button "Back to settings"
+  - heading "Voice" [level=3]
+  - group "Dictation":
+    - heading "Dictation" [level=4]
+    - text: Show microphone In testing
+    - button "About Show microphone"
+    - text: Dictated text appears as a draft for review.
+    - switch "Show microphone"
+    - paragraph: Speech stays on this device.
+  - status
+- status

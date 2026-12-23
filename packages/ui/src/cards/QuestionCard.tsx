@@ -5,6 +5,7 @@
 // or dismissal goes stamped with where the card was drawn (question-press.ts).
 
 import { questionKind, type QuestionCard as Question, type QuestionItem } from "@clawtrate/core";
+import { severalSentences } from "@clawtrate/engine/question-words";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useCardEnv } from "./context.tsx";
 import { answeredRows, LETTERS, questionName, questionNote } from "./model.ts";
@@ -20,6 +21,7 @@ import {
 import {
   answersAtOnce,
   answersOf,
+  asksApproval,
   chooseOption,
   dismissName,
   draftOf,
@@ -34,6 +36,7 @@ import {
   readyToSend,
   sendWords,
   settledName,
+  titleWords,
   typedDraft,
   unanswerableTitle,
   type Drafts,
@@ -41,6 +44,7 @@ import {
 import { failureWords, pressQuestion, type QuestionPress, type Refusal } from "./question-press.ts";
 import { settlingRaw } from "./raw.ts";
 import { useBridge } from "../bridge.tsx";
+import { QuestionText } from "../Markdown.tsx";
 import { shownStamp } from "../stamp.ts";
 import { engineMachine } from "../format.ts";
 import { draftScopeOf } from "../legacy-drafts.ts";
@@ -170,7 +174,9 @@ export function QuestionCardView({
       >
         {card.questions.map((item) => (
           <div key={item.id} className="question-settled">
-            <h2 className="request-title">{itemTitle(item)}</h2>
+            <h2 className="request-title">
+              <QuestionText text={itemTitle(item)} plain={asksApproval(card)} />
+            </h2>
             {card.status === "answered" ? (
               answeredRows(item, card.answers?.[item.id]).map((row, index) => (
                 <div className="answer" key={index}>
@@ -215,7 +221,9 @@ export function QuestionCardView({
           const options = optionsLine(item);
           return (
             <div key={item.id}>
-              <p className="request-summary">{itemTitle(item)}</p>
+              <p className="request-summary">
+                <QuestionText text={itemTitle(item)} plain={asksApproval(card)} />
+              </p>
               {options !== null && <p className="request-foot">{options}</p>}
             </div>
           );
@@ -257,6 +265,7 @@ function PendingQuestion({
   const bridge = useBridge();
   const items = card.questions;
   const several = items.length > 1;
+  const plain = asksApproval(card);
   const instant = answersAtOnce(items);
   const draftKey = `${draftScopeOf(env.connection) ?? ""}|${env.taskKey}|${card.id}`;
   const [drafts, setDraftsState] = useState<Drafts>(() => keptDrafts.get(draftKey) ?? {});
@@ -349,6 +358,11 @@ function PendingQuestion({
       return;
     }
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+      // On a link in the question it opens the link, which is the browser's to do.
+      if ((event.target as HTMLElement).closest(".question-text a")) {
+        event.stopPropagation();
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       if (ready && !readOnly) submit();
@@ -388,7 +402,16 @@ function PendingQuestion({
       {...track}
     >
       <header className="request-head">
-        <h2 className="request-title">{pendingTitle(items, name)}</h2>
+        <h2
+          className="request-title"
+          data-prose={(!several && severalSentences(titleWords(card, items[0]!))) || undefined}
+        >
+          {several ? (
+            pendingTitle(items, name)
+          ) : (
+            <QuestionText text={pendingTitle(items, name)} plain={plain} />
+          )}
+        </h2>
         {!readOnly && !answerOnly && (
           <button
             type="button"
@@ -406,13 +429,13 @@ function PendingQuestion({
       {items.map((item, number) => {
         const draft = draftFor(item.id);
         const focused = focusIndex[item.id] ?? draft.picked[0] ?? 0;
-        const title = itemTitle(item);
+        const title = titleWords(card, item);
         return (
           <div className="question" key={item.id} data-question={item.id}>
             {several && (
-              <h3 className="question-title">
+              <h3 className="question-title" data-prose={severalSentences(title) || undefined}>
                 <span>{itemCount(number, items.length)}</span>
-                {title}
+                <QuestionText text={itemTitle(item)} plain={plain} />
               </h3>
             )}
             {item.multiSelect && <p className="request-hint">{QUESTION_WORDS.chooseAll}</p>}

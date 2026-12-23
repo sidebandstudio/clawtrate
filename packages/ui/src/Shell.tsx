@@ -73,7 +73,7 @@ import {
   type Place,
   type Swipe,
 } from "./history.ts";
-import { useShowCommands, useShowThinking } from "./preferences.ts";
+import { useShowCommands } from "./preferences.ts";
 import { badgeCount, quietOnCall, type HiddenTask } from "./unread.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import {
@@ -1753,11 +1753,7 @@ export function Shell({
     ],
   );
   const revealReady = reveal !== null && reveal.key === taskKey && transcript?.status === "ready";
-  // A finished run's progress notes are drawn only with either switch on; a hit on one that isn't
-  // lands on its run's reply (#4453).
   const [commandsShown] = useShowCommands();
-  const [thinkingShown] = useShowThinking();
-  const notesDrawn = commandsShown || thinkingShown;
   /** The open task's transcript as of the last render: what a reveal's frames read its items from. */
   const shownTranscript = useRef(transcript);
   useEffect(() => {
@@ -1774,8 +1770,7 @@ export function Shell({
       if (!still()) return;
       // The hit's item, by its id: the message's own element, or the item's row (`foundElement`).
       const main = mainRef.current;
-      const unit =
-        main && foundElement(main, shownTranscript.current, reveal.messageId, notesDrawn);
+      const unit = main && foundElement(main, shownTranscript.current, reveal.messageId);
       const scroller = main?.querySelector(".transcript");
       if (unit && scroller) {
         // One item at a time: what an earlier result landed on in this chat keeps no ring.
@@ -1832,7 +1827,7 @@ export function Shell({
     };
     raf = requestAnimationFrame(find);
     return () => cancelAnimationFrame(raf);
-  }, [revealReady, reveal, stillOnMachine, notesDrawn, sayInChat]);
+  }, [revealReady, reveal, stillOnMachine, sayInChat]);
 
   // The mark stays while its chat is the one shown: another chat, Routines, Settings or the list
   // opened after it ends it, and coming back shows none.
@@ -1870,7 +1865,7 @@ export function Shell({
     const frame = requestAnimationFrame(() => {
       const main = mainRef.current;
       const scroller = main?.querySelector(".transcript");
-      const found = main && foundElement(main, shownTranscript.current, ringed, notesDrawn);
+      const found = main && foundElement(main, shownTranscript.current, ringed);
       setMention(
         scroller && found
           ? newerMention(scroller, shownTranscript.current, found, foundTerm)
@@ -1878,7 +1873,7 @@ export function Shell({
       );
     });
     return () => cancelAnimationFrame(frame);
-  }, [ringed, foundTerm, revealing, messagesKept, notesDrawn]);
+  }, [ringed, foundTerm, revealing, messagesKept]);
   const newer = useMemo<Newer | null>(
     () =>
       mention &&
