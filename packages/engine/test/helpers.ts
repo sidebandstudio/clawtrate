@@ -9,8 +9,10 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 import type { Scope } from "../src/wire/frames.ts";
 
+/** No account's access log had a device's lines before their migration (`DEVICE_MARK_MIGRATION`). The table keeps what it allows. */
+export const BEFORE_DEVICE_MARKS = `DELETE FROM connection_log WHERE device_id IS NOT NULL;`;
 /** Before their migration (`CHAT_SIGNS_MIGRATION`), no record kept what a thread still shows. */
-export const BEFORE_CHAT_SIGNS = `DROP TABLE chat_signs;`;
+export const BEFORE_CHAT_SIGNS = `${BEFORE_DEVICE_MARKS} DROP TABLE chat_signs;`;
 /** No file was kept for a taken-back message before its migration (`KEPT_FILES_MIGRATION`). */
 export const BEFORE_KEPT_FILES = `${BEFORE_CHAT_SIGNS} ALTER TABLE files DROP COLUMN kept_at;`;
 /**
@@ -194,7 +196,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_CHAT_SIGNS;
+export const BEFORE_LAST_MIGRATION = BEFORE_DEVICE_MARKS;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

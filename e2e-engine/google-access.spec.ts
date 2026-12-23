@@ -20,7 +20,7 @@ import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "../packages/a
 import { SYSTEM_CLOCK } from "../packages/engine-client/src/clock.ts";
 import { createEngineClient, type EngineSocket } from "../packages/engine-client/src/index.ts";
 import { startEngine } from "../packages/engine/src/index.ts";
-import type { ConnectionAccess } from "../packages/engine/src/wire/frames.ts";
+import type { BotAccess } from "../packages/engine/src/wire/frames.ts";
 import { googleServer } from "../packages/engine/test/google-server.ts";
 import { settingsPage } from "./settings-page.ts";
 
@@ -205,7 +205,7 @@ test("#3635: the owner allows one bot one ability, sees today's attempts and tur
     const attempts = async () =>
       (
         (await owner.read("connection.log", { connectionId: desk })) as {
-          entries: ConnectionAccess[];
+          entries: BotAccess[];
         }
       ).entries;
     const tries = async (botId: string, count: number) => {
@@ -609,7 +609,7 @@ test.describe("#3881 review: Activity's today across a clock change", () => {
     const log = async () =>
       (
         (await owner.read("connection.log", { connectionId: desk.desk })) as {
-          entries: ConnectionAccess[];
+          entries: BotAccess[];
         }
       ).entries;
     const now = Date.now;

@@ -112,8 +112,10 @@ async function attempts<A extends string>(
     })) as { entries: (ConnectionAccess | UnknownAccess)[]; before?: number };
     if (signal.aborted) break;
     held();
-    for (const { id, at, botId, botSequence, capability, outcome } of answer.entries) {
-      if (at < since || !takes(capability)) continue;
+    for (const entry of answer.entries) {
+      // A device's line names no bot.
+      if (entry.at < since || !("botId" in entry) || !takes(entry.capability)) continue;
+      const { id, at, botId, botSequence, capability, outcome } = entry;
       // A name only for the bot that tried: a later bot can take its id.
       const bot = client.bot(botId);
       const botName = bot && bot.botSequence === botSequence ? bot.name : null;

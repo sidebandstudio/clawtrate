@@ -144,6 +144,8 @@ export interface ConnectionView {
    */
   grantSince(connectionId: string, botId: string, capability: ConnectionCapability): number | null;
   connection(id: string): ShellConnection | undefined;
+  /** Every bot's Send that is not Off, on every account. */
+  sendGrants(): { connectionId: string; botId: string }[];
   connectionReport(id: string): number | undefined;
   connectionBySubject(key: string): { id: string; reported: number } | undefined;
   connectionFor(address: string): { id: string; reported: number } | undefined;
@@ -243,6 +245,12 @@ export const connectionView = (db: DatabaseSync): ConnectionView => ({
     return row ? Number(row.since) : null;
   },
   connection: (id) => shellConnections(db, id)[0],
+  sendGrants: () =>
+    db
+      .prepare(`SELECT connection_id, bot_id FROM connection_grants WHERE capability = 'send'
+      ORDER BY connection_id, bot_id`)
+      .all()
+      .map((row) => ({ connectionId: String(row.connection_id), botId: String(row.bot_id) })),
   connectionReport: (id) => {
     const row = db.prepare("SELECT reported FROM connections WHERE id = ?").get(id);
     return row && Number(row.reported);
@@ -465,6 +473,30 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
     for (const request of state.unansweredMail())
       events.push(mailChanged(request, request.action!.mail!, "waiting", at));
     return { events, effects: [] };
+  },
+
+  // The engine's own, never a client's command: a device marked as the owner's own turns Send off
+  // for every bot on every account, closing the emails that wait, in the transaction that marks it
+  // (`EngineRecord.markDevice`). One no longer marked changes no grant.
+  "device.mark"(state, { payload, at }) {
+    const { deviceId, ownerDevice } = payload;
+    if (
+      Object.keys(payload).length !== 2 ||
+      typeof deviceId !== "string" ||
+      typeof ownerDevice !== "boolean"
+    )
+      return { refused: "Invalid mark." };
+    if (!ownerDevice) return { events: [], effects: [] };
+    return {
+      events: state.sendGrants().flatMap(({ connectionId, botId }) => [
+        {
+          kind: "grant.changed",
+          payload: { connectionId, botId, capability: "send", mode: "off" },
+        },
+        ...closedMail(state, connectionId, botId, at),
+      ]),
+      effects: [],
+    };
   },
 
   "grant.set"(state, { payload, at }) {

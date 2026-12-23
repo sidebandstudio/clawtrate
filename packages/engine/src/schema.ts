@@ -25,6 +25,8 @@ export const UNKNOWN_ACCOUNT_MIGRATION = 105;
 export const KEPT_FILES_MIGRATION = 106;
 /** That of the signs a thread there still shows (`chat/service.ts`). */
 export const CHAT_SIGNS_MIGRATION = 107;
+/** The access log's lines for a device marked as the owner's, or no longer (`connections/log.ts`). */
+export const DEVICE_MARK_MIGRATION = 108;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2101,6 +2103,43 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         seq INTEGER PRIMARY KEY REFERENCES chat_events (seq) ON DELETE CASCADE
       );
       INSERT INTO chat_signs SELECT seq FROM chat_events WHERE state <> 'settled';
+    `,
+  },
+  {
+    version: DEVICE_MARK_MIGRATION,
+    // Each account's access log also says when a device was marked as the owner's own, or no
+    // longer: such a line names the device and no bot. Its ids go on from where they were.
+    sql: `
+      CREATE TABLE connection_log_next (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+        bot_id TEXT,
+        bot_sequence INTEGER,
+        agent TEXT,
+        removed_by TEXT,
+        device_id TEXT,
+        capability TEXT NOT NULL CHECK (capability IN ('read', 'draft', 'send', 'calendar-read',
+          'calendar-change', 'bot.remove', 'device.mark', 'device.unmark')),
+        outcome TEXT NOT NULL CHECK (outcome IN ('pending', 'ok', 'blocked', 'asked', 'denied', 'failed')),
+        occurred_at INTEGER NOT NULL,
+        item_count INTEGER NOT NULL CHECK (item_count >= 0),
+        item_ids_json TEXT NOT NULL,
+        at_once INTEGER NOT NULL DEFAULT 0,
+        CHECK ((capability IN ('device.mark', 'device.unmark')) = (device_id IS NOT NULL)),
+        CHECK ((device_id IS NULL) = (bot_id IS NOT NULL AND bot_sequence IS NOT NULL
+          AND agent IS NOT NULL))
+      );
+      INSERT INTO connection_log_next (id, connection_id, bot_id, bot_sequence, agent, removed_by,
+          capability, outcome, occurred_at, item_count, item_ids_json, at_once)
+        SELECT id, connection_id, bot_id, bot_sequence, agent, removed_by, capability, outcome,
+          occurred_at, item_count, item_ids_json, at_once FROM connection_log ORDER BY id;
+      DELETE FROM sqlite_sequence WHERE name = 'connection_log_next';
+      INSERT INTO sqlite_sequence (name, seq)
+        SELECT 'connection_log_next', seq FROM sqlite_sequence WHERE name = 'connection_log';
+      DROP TABLE connection_log;
+      ALTER TABLE connection_log_next RENAME TO connection_log;
+      CREATE INDEX connection_log_by_time ON connection_log (occurred_at);
+      CREATE INDEX connection_log_by_account ON connection_log (connection_id, id);
     `,
   },
 ];

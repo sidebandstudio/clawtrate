@@ -311,6 +311,7 @@ async function setup(
       value: { entries: { capability: string; outcome: string; count: number }[] };
     };
     return read.value.entries
+      .filter(({ capability }) => !capability.startsWith("device."))
       .map(({ capability, outcome, count }) => ({ capability, outcome, count }))
       .reverse();
   };
@@ -471,9 +472,9 @@ it("#4146: an email marked as sending without an approver never goes to Gmail", 
 
 it("#4146: a different account taking the same address never transfers approval or its log", async () => {
   const s = await setup({ away: "connection.connect" });
-  s.grant("ask");
   const mine = await s.phone();
   await mine.mark(true);
+  s.grant("ask");
   const { taskId, call } = await s.working();
   const opened = s.asked(taskId);
   const reply = call(note);
@@ -504,16 +505,16 @@ it("#4146: a different account taking the same address never transfers approval 
 
 it("#4146: two phones named alike can approve only while marked as the connector’s own", async () => {
   const s = await setup();
-  s.grant("ask");
   const mine = await s.phone();
   const other = await s.phone();
   await other.mark(true);
+  await other.mark(false);
+  await mine.mark(true);
+  s.grant("ask");
   const { taskId, call } = await s.working();
   const opened = s.asked(taskId);
   const reply = call(note);
   const request = await opened;
-  await other.mark(false);
-  await mine.mark(true);
   for (const extra of [
     {},
     { localOwner: true, ownerDevice: true, deviceId: mine.deviceId, scopes: ["owner", "operate"] },
@@ -531,11 +532,11 @@ it("#4146: two phones named alike can approve only while marked as the connector
 
 it("#4146: two personal devices sending together approve only the newer exact message once", async () => {
   const s = await setup();
-  s.grant("ask");
   const a = await s.phone();
   const b = await s.phone();
   await a.mark(true);
   await b.mark(true);
+  s.grant("ask");
   const { taskId, call } = await s.working();
   const first = s.asked(taskId);
   const old = call(note);
@@ -558,9 +559,9 @@ for (const change of ["unmark", "mark again", "revoke", "sharing turned off", "e
   it(`#4146: ${change} after a phone approves and before dispatch stops the email`, async () => {
     const held = heldSignIn("after");
     const s = await setup({ use: held.use });
-    s.grant("ask");
     const phone = await s.phone();
     await phone.mark(true);
+    s.grant("ask");
     const { taskId, call } = await s.working();
     const opened = s.asked(taskId);
     const reply = call(note);
@@ -589,9 +590,9 @@ for (const change of ["unmark", "mark again", "revoke", "sharing turned off", "e
 it("#4146: repeating the winning phone's Send gives no second approval and removal still stops it", async () => {
   const held = heldSignIn("after");
   const s = await setup({ use: held.use });
-  s.grant("ask");
   const phone = await s.phone();
   await phone.mark(true);
+  s.grant("ask");
   const { taskId, call } = await s.working();
   const opened = s.asked(taskId);
   const reply = call(note);
@@ -620,9 +621,9 @@ it("#4146: repeating the winning phone's Send gives no second approval and remov
 for (const away of ["connection.connect", "connection.finish"] as const) {
   it(`#4146: without the local owner at ${away} a reconnect still leaves Send on the computer`, async () => {
     const s = await setup({ away });
-    s.grant("ask");
     const mine = await s.phone();
     await mine.mark(true);
+    s.grant("ask");
     await s.rename(DESK);
     expect(s.record.view((view) => view.connectedHere(s.desk))).toBe(false);
     const { taskId, call } = await s.working();
@@ -648,7 +649,6 @@ for (const away of ["connection.connect", "connection.finish"] as const) {
 
 it("#4176: a marked device whose app doesn't show an email's files gets no Send for an email with files, and one whose app does gets it", async () => {
   const s = await setup();
-  s.grant("ask");
   const older = await s.phone();
   const newer = await s.phone();
   newer.peer.send({
@@ -663,6 +663,7 @@ it("#4176: a marked device whose app doesn't show an email's files gets no Send 
   expect(said).toMatchObject({ ok: true, value: { mail: true, mailFiles: true } });
   await older.mark(true);
   await newer.mark(true);
+  s.grant("ask");
   const { taskId, call } = await s.working();
   const opened = s.asked(taskId);
   const reply = call(note);
@@ -691,10 +692,11 @@ it("#4176: a marked device whose app doesn't show an email's files gets no Send 
 const MAY = { answer: true, decline: true };
 const MAY_DECLINE = { answer: false, decline: true };
 
-it("#4146: an open email says to each device whether it may send it, and again as the owner marks one", async () => {
+it("#4146: an open email says to each device whether it may send it, and again as the owner takes a mark back; a new mark closes it unsent", async () => {
   const s = await setup();
-  s.grant("ask");
   const phone = await s.phone();
+  await phone.mark(true);
+  s.grant("ask");
   const { taskId, call } = await s.working();
   for (const { peer } of [{ peer: s.me }, phone])
     peer.send({ t: "follow", stream: "task", taskId });
@@ -702,18 +704,17 @@ it("#4146: an open email says to each device whether it may send it, and again a
   const reply = call(note);
   const request = await opened;
   expect(await told(s.me)).toEqual({ you: MAY });
+  expect(await told(phone.peer)).toEqual({ you: MAY });
+  await phone.mark(false);
   // Nothing says who can: that may be the person holding it.
   expect(await told(phone.peer)).toEqual({ you: MAY_DECLINE });
   expect(await phone.approve(request)).toMatchObject({ ok: false, reason: NOBODYS });
+  // A mark turns Send off, so the email that waits ends unsent.
   await phone.mark(true);
-  expect(await told(phone.peer)).toEqual({ you: MAY });
-  await phone.mark(false);
-  expect(await told(phone.peer)).toEqual({ you: MAY_DECLINE });
-  await phone.mark(true);
-  expect(await told(phone.peer)).toEqual({ you: MAY });
-  expect(await phone.approve(request)).toMatchObject({ ok: true });
-  expect((await reply).error).toBe(false);
-  expect(s.fake.sent).toHaveLength(1);
+  expect(await reply).toEqual(SENDING_OFF);
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("refused");
+  expect(await phone.approve(request)).toMatchObject({ ok: false });
+  expect(s.fake.sent).toHaveLength(0);
 });
 
 it("#4146: on a device that belongs to someone else the card says only the owner can send the email, and so does a Send", async () => {
@@ -814,9 +815,9 @@ it.each([
   "#4146: a device %s as the owner's while offline has the right card right after it reconnects with the chat open",
   async (_what, mine) => {
     const s = await setup();
-    s.grant("ask");
     const device = await app(s);
     if (!mine) await device.mark(true);
+    s.grant("ask");
     const { taskId, call } = await s.working();
     device.client.follow(taskId);
     const opened = s.asked(taskId);
@@ -826,7 +827,13 @@ it.each([
     const you = () => device.client.record(taskId)!.requests.at(-1)!.you;
     expect(you()).toEqual(mine ? MAY_DECLINE : MAY);
     await device.offline(() => device.mark(mine));
-    expect(you()).toEqual(mine ? MAY : MAY_DECLINE);
+    if (mine) {
+      // A mark turns Send off: the email ended unsent while it was away.
+      expect(device.client.record(taskId)!.requests.at(-1)!.action?.mail?.state).toBe("refused");
+      expect(await reply).toEqual(SENDING_OFF);
+      return;
+    }
+    expect(you()).toEqual(MAY_DECLINE);
     await s.answer(s.me, "request.answer", request, { answer: { optionId: "decline" } });
     await reply;
   },
@@ -834,8 +841,9 @@ it.each([
 
 it("#4146: the older messages a person loaded stay as an email's card is sent again", async () => {
   const s = await setup();
-  s.grant("ask");
   const device = await app(s);
+  await device.mark(true);
+  s.grant("ask");
   const { taskId, call } = await s.working();
   for (let i = 0; i < 180; i++) s.commit("message.send", { taskId, text: `Note ${i}` });
   const { messages } = s.record.snapshot(taskId);
@@ -852,14 +860,14 @@ it("#4146: the older messages a person loaded stay as an email's card is sent ag
   const ids = () => held().messages.map(({ id }) => id);
   const all = messages.map(({ id }) => id);
   expect(ids()).toEqual(all);
-  await device.mark(true);
-  await device.heard();
   expect(held().requests.at(-1)!.you).toEqual(MAY);
+  await device.mark(false);
+  await device.heard();
+  expect(held().requests.at(-1)!.you).toEqual(MAY_DECLINE);
   expect(ids()).toEqual(all);
   // One taken away meanwhile, older than what the engine sends again, is gone here too.
   const gone = messages[1]!.id;
   await device.offline(async () => {
-    await device.mark(false);
     expect(s.commit("queued.cancel", { messageId: gone }).receipt.status).toBe("accepted");
   });
   expect(held().requests.at(-1)!.you).toEqual(MAY_DECLINE);
@@ -873,9 +881,9 @@ it("#4146: the older messages a person loaded stay as an email's card is sent ag
 
 it("#4146: an app that isn't sent the whole email can't approve it, the owner's own included, and may decline", async () => {
   const s = await setup();
-  s.grant("ask");
   const phone = await s.phone();
   await phone.mark(true);
+  s.grant("ask");
   const { taskId, call } = await s.working();
   const opened = s.asked(taskId);
   const reply = call(note);
@@ -908,9 +916,9 @@ it("#4146: an app that isn't sent the whole email can't approve it, the owner's 
 
 it("#4146: the same account signed in again while an email waits leaves its Send as it was", async () => {
   const s = await setup();
-  s.grant("ask");
   const phone = await s.phone();
   await phone.mark(true);
+  s.grant("ask");
   const { taskId, call } = await s.working();
   const opened = s.asked(taskId);
   const reply = call(note);
@@ -3075,9 +3083,9 @@ const blockedIn = (s: Awaited<ReturnType<typeof setup>>, taskId: string) =>
 
 it("#4320: a rule set while an email waits holds for its Send from either device: nothing goes, the card ends as not sent, and the access log keeps the refusal", async () => {
   const s = await setup();
-  s.grant("ask");
   const phone = await s.phone();
   await phone.mark(true);
+  s.grant("ask");
   const { taskId, call } = await s.working();
   const opened = s.asked(taskId);
   const reply = call({
