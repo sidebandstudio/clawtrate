@@ -8,9 +8,9 @@ import { BOT_FILE_MAX_BYTES, hasForbiddenControlCharacter, type Payload } from "
 import type { EngineRecord } from "../record.ts";
 import type { Caller } from "../devices/devices.ts";
 import type { FileStore } from "../tools/files.ts";
-import { BotError, inTurns, isNewPlainName, walk } from "../bots/files.ts";
+import { BotError, entryAt, hashText, inTurns, isNewPlainName, walk } from "../bots/files.ts";
 import { SKILL_MAX_BYTES } from "../bots/index.ts";
-import { isSkillName } from "../bots/skills.ts";
+import { isSkillName, SKILL_PLACES } from "../bots/skills.ts";
 import { isOther, readSkillFiles } from "../bots/skill-files.ts";
 import { joinSkill, splitSkill } from "../bots/skill-file.ts";
 import {
@@ -40,6 +40,9 @@ export const LIBRARY_CONTROL_CHARACTER = "A skill's text can't hold control char
 export const LIBRARY_DISK_FULL = "This computer's disk is full, so the skill wasn't saved.";
 export const LIBRARY_BOT_ELSEWHERE =
   "A shared skill can't reach a bot that works on another computer yet.";
+export const LIBRARY_COPY_CHANGED =
+  "That bot changed this skill again since it was opened. Open it again to see the change.";
+export const LIBRARY_COPY_AS_GIVEN = "That bot didn't change this skill.";
 export const libraryNoOwnSkill = (name: string): string =>
   `That bot has no skill named ${name} in its skills folder.`;
 export const libraryOwnSkill = (bots: readonly string[], name: string): string => {
@@ -114,12 +117,17 @@ const withinLimits = (files: readonly { size: number }[]): void => {
   }
 };
 
-/** Every file of the bot's own `skills/<name>/`, read whole, or why it can't be shared. */
-function readOwnSkill(botsRoot: string, botId: string, name: string): GivenFile[] {
+/** Every file of the bot's own `<place>/<name>/`, read whole, or why it can't be shared. */
+function readOwnSkill(
+  botsRoot: string,
+  botId: string,
+  name: string,
+  place: readonly string[] = ["skills"],
+): GivenFile[] {
   if (!isSkillName(name)) throw new LibraryRefusal(libraryNoOwnSkill(name));
   let folders;
   try {
-    folders = walk(join(botsRoot, botId), ["skills", name], false);
+    folders = walk(join(botsRoot, botId), [...place, name], false);
   } catch (error) {
     if (error instanceof BotError) throw new LibraryRefusal(libraryNoOwnSkill(name));
     throw error;
@@ -150,12 +158,30 @@ function readOwnSkill(botsRoot: string, botId: string, name: string): GivenFile[
   return given;
 }
 
+/** The hash of a skill as given, as its version would have it. */
+const givenHash = (given: readonly GivenFile[]): string =>
+  versionHash(
+    given.map(({ path, bytes, executable }) => ({
+      ...{ path, hash: hashText(bytes), size: bytes.byteLength, executable },
+    })),
+  );
+
+/** A file's text, or undefined when it isn't any. */
+const textOf = (bytes: Uint8Array): string | undefined => {
+  if (bytes.includes(0)) return undefined;
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
+};
+
 /** `SKILL.md`'s `name:` line, when its front matter has one, set to `name`. */
 const renamed = (written: string, name: string): string =>
   written.replace(/^(---\r?\n(?:(?!---)[^\n]*\n)*?)name:[^\r\n]*/, `$1name: ${name}`);
 
 export interface Library {
-  readers: Record<"library.skill" | "library.history", LibraryCall> &
+  readers: Record<"library.skill" | "library.files" | "library.history", LibraryCall> &
     Record<"library.skills" | "library.own", LibraryLook>;
   callers: Record<string, LibraryCall>;
   /** Runs the one rule for old text now, and removes the bytes no version holds. */
@@ -240,18 +266,51 @@ export function createLibrary(options: {
       sweep();
     }
   };
-  /** The bytes of a kept file, read whole: a file's are at most `SKILL_MAX_BYTES`. */
-  const bytesOf = (file: LibraryFile): Uint8Array => store.read(file.hash, 0, file.size);
+  /** The bytes of a kept file, read whole, at most `SKILL_MAX_BYTES`; undefined once they are gone. */
+  const bytesOf = (file: LibraryFile): Uint8Array | undefined => {
+    try {
+      return store.read(file.hash, 0, file.size);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+  };
   /** `SKILL.md`'s text, or null once its version lost its text. */
   const mainText = (files: readonly LibraryFile[]): string | null => {
     const main = files.find((file) => file.path === MAIN);
-    if (main === undefined) return null;
-    try {
-      return new TextDecoder().decode(bytesOf(main));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-      throw error;
+    const bytes = main && bytesOf(main);
+    return bytes === undefined ? null : new TextDecoder().decode(bytes);
+  };
+  /** A bot's copy of a shared skill: its folder's name in `skills/`, and what it is unchanged. */
+  const copyOf = (skillId: string, botId: string): { folder: string; given: string[] } => {
+    const { has, placing, now: current } = rows.copy(skillId, botId);
+    if (has === null) throw new LibraryRefusal(libraryNoOwnSkill(current.name));
+    return { folder: has.name, given: [has.hash, ...(placing ? [placing.hash] : [])] };
+  };
+  /** The files `library.files` is asked for, each with what reads it, and the hash of them all. */
+  const filesAsked = (payload: Payload) => {
+    if (payload.botId === undefined) {
+      const versionId = payload.versionId === undefined ? undefined : text(payload, "versionId");
+      const files = rows.skill(text(payload, "skillId"), versionId).files as LibraryFile[];
+      const hash = files.length === 0 ? null : versionHash(files);
+      return { hash, files: files.map((file) => ({ ...file, bytes: () => bytesOf(file) })) };
     }
+    const botId = hereBot(payload.botId);
+    let given: GivenFile[];
+    if (payload.skillId !== undefined) {
+      given = readOwnSkill(botsRoot, botId, copyOf(text(payload, "skillId"), botId).folder);
+    } else {
+      const name = text(payload, "name");
+      if (!isSkillName(name)) throw new LibraryRefusal(libraryNoOwnSkill(name));
+      const place = [["skills"], ...SKILL_PLACES].find(
+        (at) => entryAt(join(botsRoot, botId, ...at, name))?.isDirectory() === true,
+      );
+      given = readOwnSkill(botsRoot, botId, name, place);
+    }
+    const files = given.map(({ path, bytes, executable }) => ({
+      ...{ path, hash: hashText(bytes), size: bytes.byteLength, executable, bytes: () => bytes },
+    }));
+    return { hash: givenHash(given), files };
   };
   const refusalOf = (error: unknown): Answer => {
     if (error instanceof OwnSkillRefusal) {
@@ -369,6 +428,29 @@ export function createLibrary(options: {
           on: skill.deleted ? [] : botsHere().filter((botId) => on?.includes(botId)),
         };
       }),
+      // Every file of a skill with its text, to show what differs: a version's, the bot `botId`'s copy
+      // of it, or that bot's own skill `name`. `text` is null for one that isn't text or no longer
+      // fits in what one answer holds, `SKILL.md` first; `hash` still tells two such apart.
+      "library.files": answer((payload) => {
+        const { hash, files } = filesAsked(payload);
+        let left = BOT_FILE_MAX_BYTES;
+        const texts = new Map<string, string>();
+        for (const file of files.toSorted((a, b) => +(b.path === MAIN) - +(a.path === MAIN))) {
+          if (file.size > left) continue;
+          const bytes = file.bytes();
+          const written = bytes && textOf(bytes);
+          if (written === undefined) continue;
+          left -= file.size;
+          texts.set(file.path, written);
+        }
+        return {
+          hash,
+          files: files.map((file) => ({
+            ...{ path: file.path, hash: file.hash, size: file.size, executable: file.executable },
+            text: texts.get(file.path) ?? null,
+          })),
+        };
+      }),
       // Every change and switch of a skill, newest first, with who and when.
       "library.history": answer((payload) => ({ entries: rows.history(text(payload, "skillId")) })),
     },
@@ -415,10 +497,36 @@ export function createLibrary(options: {
         );
       }),
       // A new `SKILL.md`, whole, for the version `versionId`: refused once the skill changed since.
+      // With `botId` instead of `text`, every file as that bot changed its copy, which is `hash`.
       "library.edit": answer((payload, caller) => {
         const skillId = text(payload, "skillId");
         const versionId = text(payload, "versionId");
         const { name } = rows.current(skillId);
+        if (payload.botId !== undefined) {
+          const botId = hereBot(payload.botId);
+          const copy = copyOf(skillId, botId);
+          const { folder } = copy;
+          const given = readOwnSkill(botsRoot, botId, folder);
+          const hash = givenHash(given);
+          if (hash !== payload.hash) throw new LibraryRefusal(LIBRARY_COPY_CHANGED);
+          // Only out of date: the bot had no run since the skill changed, which this would undo.
+          if (copy.given.includes(hash)) throw new LibraryRefusal(LIBRARY_COPY_AS_GIVEN);
+          let main: GivenFile | undefined;
+          // The skill was renamed since the bot got its copy.
+          if (folder !== name) {
+            const own = textOf(given.find((file) => file.path === MAIN)!.bytes);
+            if (own === undefined) throw new LibraryRefusal(LIBRARY_UNREADABLE);
+            main = mainFile(renamed(own, name));
+          }
+          return keep([...given, ...(main ? [main] : [])], (kept) =>
+            rows.take({
+              ...{ skillId, versionId, botId, name: folder, files: kept.slice(0, given.length) },
+              ...(main && { main: kept.at(-1)! }),
+              ...(caller?.from && { from: caller.from }),
+              at: now(),
+            }),
+          );
+        }
         const main = writtenFile(text(payload, "text"));
         return keep([main], ([kept]) =>
           rows.change(
@@ -465,12 +573,17 @@ export function createLibrary(options: {
         rows.switchBot(skillId, botId, payload.on, caller?.from, now(), gives);
         return {};
       }),
-      // A switch with `archiveOwn` as if it never was, or, without `botId`, a whole share of a bot's
-      // own skill: each bot has its own again, one in the archive from its next run.
+      // A switch with `archiveOwn` as if it never was; an edit from a bot's copy, by the version
+      // `versionId` it made; or, with neither, a whole share of a bot's own skill. Each bot has its
+      // own again, one in the archive from its next run.
       "library.undo": answer((payload, caller) => {
         const skillId = text(payload, "skillId");
-        if (payload.botId === undefined) rows.undoShare(skillId, caller?.from, now());
-        else rows.undoSwitch(skillId, text(payload, "botId"), caller?.from, now());
+        const { botId, versionId } = payload;
+        if (botId !== undefined) {
+          rows.undoSwitch(skillId, text(payload, "botId"), caller?.from, now());
+        } else if (versionId !== undefined) {
+          rows.undoTake(skillId, text(payload, "versionId"), caller?.from, now());
+        } else rows.undoShare(skillId, caller?.from, now());
         return {};
       }),
       // Off every bot at once, kept with its switches until `library.restore` or its text goes.

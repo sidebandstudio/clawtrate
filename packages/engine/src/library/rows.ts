@@ -43,6 +43,8 @@ export const LIBRARY_TEXT_GONE =
 export const NO_SUCH_SKILL = "No such skill.";
 export const SKILL_DELETED = "This skill was deleted.";
 export const LIBRARY_NOTHING_TO_UNDO = "There is nothing to undo.";
+export const LIBRARY_COPY_GONE =
+  "Turn this skill on for that bot and send it a message first, then undo.";
 export const LIBRARY_SHARE_CHANGED =
   "This skill changed after it was shared, so Undo would lose that. It was left as it is.";
 
@@ -89,6 +91,18 @@ export interface ShareSkill {
   botIds: readonly string[];
   /** Those of them whose own skill of that name gives way. */
   gives?: readonly string[];
+  from?: From;
+  at: number;
+}
+
+/** A bot's changed copy, for the version `versionId` of the skill. */
+export interface TakeCopy {
+  skillId: string;
+  versionId: string;
+  botId: string;
+  name: string;
+  files: readonly LibraryFile[];
+  main?: LibraryFile;
   from?: From;
   at: number;
 }
@@ -194,6 +208,16 @@ export interface LibraryRows {
     from: From | undefined,
     at: number,
   ): { versionId: string };
+  /**
+   * The skill as the bot `botId` changed its copy: `files`, every one of them, under `name` as its
+   * folder has it, and `main` with the skill's own name where that is another by now.
+   */
+  take(taken: TakeCopy): { versionId: string };
+  /**
+   * Undoes that: the skill is as it was before `versionId`, and the bot's copy its own again. Refused
+   * while the record names no such copy for the bot, which would lose what the bot had changed.
+   */
+  undoTake(skillId: string, versionId: string, from: From | undefined, at: number): void;
   switchBot(
     skillId: string,
     botId: string,
@@ -517,6 +541,45 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
         if (same) return { versionId };
         const made = addVersion(skillId, change, next.name, files, whoOf(db, from), at);
         return { versionId: made };
+      });
+    },
+    take({ skillId, versionId, botId, name, files, main, from, at }) {
+      return transaction(db, () => {
+        const skill = live(skillId);
+        if (skill.versionId !== versionId) throw new LibraryRefusal(LIBRARY_STALE);
+        const who = whoOf(db, from);
+        // The bot's folder holds this one as it is, which its next run brings to the next if any.
+        let made = addVersion(skillId, "edited", name, files, who, at, botId);
+        setCopy(skillId, botId, made);
+        if (main !== undefined) {
+          const next = files.map((file) => (file.path === main.path ? main : file));
+          made = addVersion(skillId, "renamed", skill.name, next, who, at, botId);
+        }
+        return { versionId: made };
+      });
+    },
+    undoTake(skillId, versionId, from, at) {
+      transaction(db, () => {
+        if (live(skillId).versionId !== versionId) throw new LibraryRefusal(LIBRARY_STALE);
+        const [made, ...earlier] = db
+          .prepare("SELECT * FROM library_versions WHERE skill_id = ? ORDER BY sequence DESC")
+          .all(skillId);
+        const isTaken = made!.change === "edited" || made!.change === "renamed";
+        if (!made!.from_bot_id || !isTaken) throw new LibraryRefusal(LIBRARY_NOTHING_TO_UNDO);
+        const botId = String(made!.from_bot_id);
+        const taken = [made!, ...(made!.change === "renamed" ? earlier.splice(0, 1) : [])];
+        const before = earlier[0]!;
+        const files = filesOf(String(before.id));
+        if (files.length === 0) throw new LibraryRefusal(LIBRARY_TEXT_GONE);
+        const copy = db
+          .prepare("SELECT version_id FROM library_copies WHERE skill_id = ? AND bot_id = ?")
+          .get(skillId, botId);
+        const has = taken.find((version) => version.id === copy?.version_id);
+        if (has === undefined) throw new LibraryRefusal(LIBRARY_COPY_GONE);
+        addVersion(skillId, "edited", String(before.name), files, whoOf(db, from), at);
+        // Held to one it isn't, under its folder's name: a copy the bot changed, as it was.
+        const given = earlier.find((version) => version.name === has.name) ?? before;
+        setCopy(skillId, botId, String(given.id));
       });
     },
     switchBot(skillId, botId, on, from, at, gives) {
