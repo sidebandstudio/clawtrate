@@ -166,7 +166,9 @@ export interface ChatFinished {
 }
 /**
  * The shared place of a link being made: where the person first mentioned the app, and when. It
- * stays the first one until `link` or `cancel`. Sent again after each `ready` until then.
+ * stays the first one until `link` or `cancel`. Sent again after each `ready` until then. Once the
+ * person mentioned the app in another place since, it is sent once more with `later`: still the
+ * first place, and nothing of the other. The engine then says that a later mention was ignored.
  */
 export interface ChatPlaceSeen {
   t: "place";
@@ -174,6 +176,7 @@ export interface ChatPlaceSeen {
   place: ChatServicePlace;
   name: string;
   at: number;
+  later?: true;
 }
 
 // --- What happens at Slack or Discord ---------------------------------------------------------

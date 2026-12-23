@@ -299,13 +299,50 @@ describe("linking", () => {
     });
     await world.post(world.event(world.mention("hello", { channel: "C0LATER" })));
     await world.host.settled();
-    expect(engine.frames.filter((frame) => frame.t === "place")).toHaveLength(1);
     expect(engine.deliveries).toEqual([]);
     const link = { kind: "link", linkId: "link-1", request, face: FACE };
     expect(await engine.call({ ...link, placeId: "C0LATER" })).toMatchObject({ ok: false });
     expect(await engine.call({ ...link, placeId: "C0GENERAL" })).toMatchObject({ ok: true });
     await world.post(world.event(world.mention("now it starts")));
     expect(await engine.seen("event")).toMatchObject({ kind: "message", text: "now it starts" });
+  });
+
+  it("#4187: the engine hears once that a later mention was ignored, and nothing of where it was", async () => {
+    const own = engineKey();
+    const engine = await world.engine({}, own);
+    const { request } = await world.signIn(engine);
+    const link = { kind: "link", linkId: "link-1", request, face: FACE };
+    const places = () => engine.frames.filter((frame) => frame.t === "place");
+    const mention = async (channel: string, user = ANA) => {
+      const event = world.event(world.mention("hello", { channel }, user));
+      await world.post(event);
+      // Slack may send any of them again.
+      await world.post(event);
+      await world.host.settled();
+      // Refused, and its answer comes after every frame before it.
+      expect(await engine.call({ ...link, placeId: "C0LATER" })).toMatchObject({ ok: false });
+    };
+    await mention("C0GENERAL");
+    const [first] = places();
+    expect(first).toMatchObject({ request, place: { placeId: "C0GENERAL", senderId: ANA } });
+    expect(first).not.toHaveProperty("later");
+
+    await mention("C0GENERAL");
+    await mention("C0LATER", "U0OTHER");
+    expect(places()).toEqual([first]);
+
+    await mention("C0LATER");
+    await mention("C0LATER");
+    await mention("C0THIRD");
+    await mention("C0GENERAL");
+    const told = { ...first, later: true };
+    expect(places()).toEqual([first, told]);
+    expect(JSON.stringify(engine.frames)).not.toMatch(/C0LATER|C0THIRD/);
+
+    // An engine that was away hears it with the first place.
+    const again = await world.engine({}, own);
+    expect(await again.seen("place")).toEqual(told);
+    expect(await again.call({ ...link, placeId: "C0GENERAL" })).toMatchObject({ ok: true });
   });
 
   it("#4187: a place linked from another engine moves there, and the first engine hears why", async () => {

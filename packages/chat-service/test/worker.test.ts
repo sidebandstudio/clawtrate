@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ObjectNamespace, ObjectState, WorkerSocket } from "../src/cloudflare.ts";
+import type startedWorker from "../src/worker.ts";
 import { EngineObject, InstallationObject, type Env } from "../src/worker.ts";
 import { LINES } from "../src/words.ts";
 import { SOCKETS_A_MINUTE } from "../src/handler.ts";
@@ -106,7 +107,7 @@ function namespace(make: (state: ObjectState) => RoomObject) {
 
 let slack: ReturnType<typeof createSlackStandIn>;
 let env: Env;
-let worker: (typeof import("../src/worker.ts"))["default"];
+let worker: typeof startedWorker;
 let engines: ReturnType<typeof namespace>;
 let installations: ReturnType<typeof namespace>;
 beforeEach(async () => {

@@ -76,7 +76,7 @@ interface Request {
   /** Slack said that an admin has to allow the app first. */
   admin?: boolean;
   private?: ChatServicePlace;
-  shared?: { place: ChatServicePlace; at: number };
+  shared?: { place: ChatServicePlace; at: number; later?: true };
 }
 interface Unrevoked {
   at: number;
@@ -652,18 +652,24 @@ export class EngineRoom implements EnginePort {
     );
   }
 
-  async placeSeen(name: string, place: ChatServicePlace, at: number): Promise<void> {
+  async placeSeen(
+    name: string,
+    place: ChatServicePlace,
+    at: number,
+    later: boolean,
+  ): Promise<void> {
     const secret = name.split(".")[1] ?? "";
     const request = this.#host.kept.get<Request>(`request:${secret}`);
-    if (request?.stage !== "finished" || request.shared) return;
-    const shared = { place, at };
+    if (request?.stage !== "finished") return;
+    if (request.shared && (request.shared.later || !later)) return;
+    const shared: NonNullable<Request["shared"]> = { place, at, ...(later && { later }) };
     this.#host.kept.put(`request:${secret}`, { ...request, shared } satisfies Request);
     this.#sendPlace(secret, shared);
   }
-  #sendPlace(secret: string, { place, at }: NonNullable<Request["shared"]>): void {
+  #sendPlace(secret: string, shared: NonNullable<Request["shared"]>): void {
     const socket = this.#socket();
     if (socket)
-      this.#frame(socket, { t: "place", request: `${this.#id}.${secret}`, place, name: "", at });
+      this.#frame(socket, { t: "place", request: `${this.#id}.${secret}`, name: "", ...shared });
   }
 
   // --- Out -----------------------------------------------------------------------------------

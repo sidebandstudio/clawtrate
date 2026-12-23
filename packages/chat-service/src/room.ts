@@ -71,7 +71,8 @@ export interface EnginePort {
   ended(removed: ChatRemoved): Promise<void>;
   /** Slack never confirmed the end of this workspace's sign-in, whose last link was this engine's. */
   unrevoked(service: ChatServiceName, workspaceId: string): Promise<void>;
-  placeSeen(request: string, place: ChatServicePlace, at: number): Promise<void>;
+  /** The first place of a request. `later`: the person has mentioned the app in another one since. */
+  placeSeen(request: string, place: ChatServicePlace, at: number, later: boolean): Promise<void>;
   openLink(request: string, cookie: string | null): Promise<LinkRequest | null>;
   /** The installation a file of this link is read from or goes to, or null. */
   fileOf(linkId: string, fileId: string | null): Promise<string | null>;
