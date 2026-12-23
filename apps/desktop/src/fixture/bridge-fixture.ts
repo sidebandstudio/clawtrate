@@ -2273,6 +2273,11 @@ export function createFixtureBridge(
         };
         return read as unknown as BridgeResultFor<C>;
       }
+      // This device's own mark: nothing to offer, unless a scene answers these itself.
+      case "ownMark":
+        return { kind: "none" } as unknown as BridgeResultFor<C>;
+      case "ownMarkCode":
+        return { kind: "failed" } as unknown as BridgeResultFor<C>;
       case "pairedDeviceRename":
       case "pairedDeviceRemove":
       case "pairedDeviceMark": {

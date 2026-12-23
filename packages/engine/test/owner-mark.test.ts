@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Writable } from "node:stream";
 import { ScriptedAgent } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startControlSocket } from "../src/control.ts";
 import { ENGINE_PROTOCOL, type EngineRecord } from "../src/index.ts";
@@ -27,7 +27,16 @@ import { runPair } from "../src/serve.ts";
 import { startEngine } from "../src/start.ts";
 import type { TerminalWay } from "../src/devices/mark.ts";
 import { addDevice, addPerson, recordAt, recordPath, testRecord } from "./helpers.ts";
-import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+import {
+  connect,
+  manualClock,
+  markOwn,
+  owner,
+  SECRET,
+  serve,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 
 const me = process.getuid!();
 let ids = 0;
@@ -117,6 +126,8 @@ describe("#4146: a device asks to be marked as the owner's own", () => {
         code: expect.stringMatching(/^[A-Z2-7]{8}$/),
         expiresAt: expect.any(Number),
         terminal: "yes",
+        app: true,
+        name: "MacBook",
         program: "/usr/local/bin/clawtrate-engine",
       },
     });
@@ -137,6 +148,8 @@ describe("#4146: a device asks to be marked as the owner's own", () => {
         code: expect.any(String),
         expiresAt: expect.any(Number),
         terminal: said,
+        app: true,
+        name: "MacBook",
       });
     },
   );
@@ -156,7 +169,7 @@ describe("#4146: a device asks to be marked as the owner's own", () => {
     expect(await ask(mac.peer, "call", "device.owner.ask", { code: "X" })).toEqual({
       refused: MARK_WORDS.askNothing,
     });
-    await ask(s.me, "call", "device.owner.set", { deviceId: mac.id, ownerDevice: true });
+    await markOwn(s.me, mac.peer, mac.id);
     expect(await ask(mac.peer, "call", "device.owner.ask")).toEqual({
       refused: MARK_WORDS.notMarkable,
     });
@@ -236,13 +249,101 @@ describe("#4146: the owner marks a device with its code", () => {
   });
 });
 
+describe("#4146: a device and its own mark", () => {
+  /** What the device of `peer` is told of its own mark. */
+  const own = (peer: Peer, payload: Frame = {}) => ask(peer, "call", "device.owner.get", payload);
+
+  it("#4146: a device is told its own mark, and no other device's", async () => {
+    const s = await server();
+    const mac = await device(s.port, s.me);
+    const laptop = await device(s.port, s.me, "Laptop");
+    await markOwn(s.me, mac.peer, mac.id);
+    expect(await own(mac.peer)).toEqual({ value: { mine: true } });
+    expect(await own(laptop.peer)).toEqual({ value: { mine: false, terminal: "no", app: true } });
+    // It can't ask about another, and its list says nothing of a mark.
+    expect(await own(laptop.peer, { deviceId: mac.id })).toEqual({
+      refused: MARK_WORDS.askNothing,
+    });
+    expect(JSON.stringify(await ask(laptop.peer, "read", "devices.list"))).not.toMatch(
+      /owner|mine/,
+    );
+    // The owner's app is no device.
+    expect(await own(s.me)).toEqual({ refused: MARK_WORDS.onlyDevice });
+  });
+
+  it("#4146: a device is told where its code can be given: in the Terminal, in the owner's app while it is open, or nowhere", async () => {
+    let terminal: TerminalWay = "yes";
+    const s = await server(async () => terminal);
+    const mac = await device(s.port, s.me);
+    expect(await own(mac.peer)).toEqual({ value: { mine: false, terminal: "yes", app: true } });
+    s.me.socket.close();
+    await s.me.closed;
+    await vi.waitFor(async () =>
+      expect(await own(mac.peer)).toEqual({ value: { mine: false, terminal: "yes", app: false } }),
+    );
+    terminal = "unconfirmable";
+    s.clock.jump(SUDO_KEEP_MS);
+    expect(await own(mac.peer)).toEqual({
+      value: { mine: false, terminal: "unconfirmable", app: false },
+    });
+    // Asking this makes no code: nothing ends when it is asked again.
+    expect(await framesOf(mac.peer)).not.toContainEqual(
+      expect.objectContaining({ t: "device.mark.ended" }),
+    );
+  });
+
+  it("#4146: a device of a person of the team is offered no mark", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    const token = addDevice(record, db, "sam", ["read", "operate"]);
+    const s = await server(async () => "yes", record);
+    const sams = await connect(s.port);
+    sams.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+    expect(await sams.next()).toMatchObject({ t: "welcome" });
+    expect(await own(sams)).toEqual({ value: { mine: false, terminal: "no", app: false } });
+  });
+
+  it("#4146: a device takes back its own mark, and only its own", async () => {
+    const s = await server();
+    const mac = await device(s.port, s.me);
+    const laptop = await device(s.port, s.me, "Laptop");
+    for (const each of [mac, laptop]) await markOwn(s.me, each.peer, each.id);
+    expect(await ask(mac.peer, "call", "device.owner.drop", { deviceId: laptop.id })).toEqual({
+      refused: MARK_WORDS.askNothing,
+    });
+    expect(await ask(mac.peer, "call", "device.owner.drop")).toEqual({ value: null });
+    expect(await own(mac.peer)).toMatchObject({ value: { mine: false } });
+    expect(await own(laptop.peer)).toEqual({ value: { mine: true } });
+    expect(await ask(s.me, "call", "device.owner.drop")).toEqual({
+      refused: MARK_WORDS.onlyDevice,
+    });
+  });
+
+  it("#4146: a mark from the app needs the code that device shows", async () => {
+    const s = await server();
+    const mac = await device(s.port, s.me);
+    const mark = () =>
+      ask(s.me, "call", "device.owner.set", { deviceId: mac.id, ownerDevice: true });
+    expect(await mark()).toEqual({ refused: MARK_WORDS.needsCode });
+    // The same while it shows one, and that code is still good.
+    const { code } = (await ask(mac.peer, "call", "device.owner.ask")).value as { code: string };
+    expect(await mark()).toEqual({ refused: MARK_WORDS.needsCode });
+    expect(await own(mac.peer)).toMatchObject({ value: { mine: false } });
+    expect(
+      await ask(s.me, "call", "device.owner.set", { deviceId: mac.id, ownerDevice: true, code }),
+    ).toEqual({ value: null });
+  });
+});
+
 describe("#4146: what a mark sets off", () => {
   it("#4146: a mark turns every bot's Send off and logs it in each account in one write; taking it back keeps Send and is logged", async () => {
     const s = await server();
     const account = sending(s.record);
     const mac = await device(s.port, s.me);
     const laptop = await device(s.port, s.me, "Laptop");
-    await ask(s.me, "call", "device.owner.set", { deviceId: laptop.id, ownerDevice: true });
+    await markOwn(s.me, laptop.peer, laptop.id);
     expect(account.send()).toEqual([]);
     // Send on again, then the Mac is marked with its code.
     s.record.commit({
@@ -267,6 +368,7 @@ describe("#4146: what a mark sets off", () => {
       t: "device.marked",
       deviceId: mac.id,
       name: "MacBook",
+      app: true,
     });
     const macs = await framesOf(mac.peer);
     expect(macs).toContainEqual({ t: "device.mark.ended", end: "marked" });
@@ -294,10 +396,8 @@ describe("#4146: what a mark sets off", () => {
     // Marks are logged at the real time.
     s.clock.jump(Date.now());
     sending(s.record);
-    const mark = (deviceId: string, ownerDevice = true) =>
-      ask(s.me, "call", "device.owner.set", { deviceId, ownerDevice });
     const laptop = await device(s.port, s.me, "Laptop");
-    await mark(laptop.id);
+    await markOwn(s.me, laptop.peer, laptop.id);
     const phone = await device(s.port, s.me, "iPhone");
     const mac = await device(s.port, s.me);
     const old = await device(s.port, s.me, "Old Mac");
@@ -305,10 +405,10 @@ describe("#4146: what a mark sets off", () => {
       each.peer.socket.close();
       await each.peer.closed;
     }
-    await mark(mac.id);
+    await markOwn(s.me, mac.peer, mac.id);
     // One no longer marked by then isn't named.
-    await mark(old.id);
-    await mark(old.id, false);
+    await markOwn(s.me, old.peer, old.id);
+    await markOwn(s.me, old.peer, old.id, false);
     s.clock.jump(60_000);
     const back = async (token: string) => {
       const peer = await connect(s.port);
@@ -319,7 +419,7 @@ describe("#4146: what a mark sets off", () => {
       return told;
     };
     expect(await back(laptop.token)).toEqual([
-      { t: "device.marked", deviceId: mac.id, name: "MacBook" },
+      { t: "device.marked", deviceId: mac.id, name: "MacBook", app: true },
     ]);
     // Not again, and never to a device that isn't marked.
     expect(await back(laptop.token)).toEqual([]);
@@ -338,10 +438,16 @@ describe("#4146: what a mark sets off", () => {
     const s = await server();
     const account = sending(s.record);
     const mac = await device(s.port, s.me);
-    const mark = () =>
-      ask(s.me, "call", "device.owner.set", { deviceId: mac.id, ownerDevice: true });
-    await mark();
-    await mark();
+    await markOwn(s.me, mac.peer, mac.id);
+    // Neither with a code nor without one.
+    for (const more of [{}, { code: "ABCDEFGH" }])
+      expect(
+        await ask(s.me, "call", "device.owner.set", {
+          deviceId: mac.id,
+          ownerDevice: true,
+          ...more,
+        }),
+      ).toHaveProperty("refused");
     expect(account.log()).toHaveLength(1);
   });
 
@@ -564,12 +670,12 @@ describe("#4146: at the yes in the Terminal", () => {
       const s = await server(async () => "yes");
       const mac = await device(s.port, s.me);
       const pair = talking({ code: await codeOf(mac.peer) }, async () => {
-        await ask(s.me, "call", "device.owner.set", { deviceId: mac.id, ownerDevice: true });
+        await markOwn(s.me, mac.peer, mac.id);
         return { yes };
       });
       s.started.owner.markFromTerminal(pair.talk);
       await pair.done;
-      expect(await endsOf(mac.peer)).toEqual(["marked"]);
+      expect(await endsOf(mac.peer)).toEqual(["replaced", "marked"]);
       expect(await isMarked(s.me, mac.id)).toBe(true);
       if (yes) expect(pair.said.at(-1)).toEqual({ marked: true });
     },

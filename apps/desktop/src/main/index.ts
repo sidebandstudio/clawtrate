@@ -152,7 +152,10 @@ import {
 } from "./background-engine-commands.ts";
 import type { ThisMac } from "../host/this-mac.ts";
 import { answerPairedDeviceCommand, isPairedDeviceCommand } from "./paired-device-commands.ts";
+import { answerOwnMarkCommand, isOwnMarkCommand } from "./own-mark-commands.ts";
+import { terminalFiles } from "./open-terminal.ts";
 import { pairedDevicesHost } from "../host/paired-devices.ts";
+import { ownMarkHost } from "../host/owner-mark.ts";
 import { phoneWifiHost, type OwnerEngine, type PhoneWifiHost } from "../host/phone-wifi.ts";
 import { ENGINE_PACKAGE } from "./engine-package.ts";
 import { machineTransport } from "./machines/transport.ts";
@@ -272,9 +275,10 @@ const google = googleCommands({
 /** This Mac's background engine, while this launch looks for it (`this-mac.ts`). */
 let backgroundEngine: ThisMac | null = null;
 /** Paired devices, on the engine in use while there is one. */
-const pairedDevices = pairedDevicesHost(() =>
-  engine?.closed === false ? engine.devicesOn() : null,
-);
+const devicesInUse = () => (engine?.closed === false ? engine.devicesOn() : null);
+const pairedDevices = pairedDevicesHost(devicesInUse);
+/** This device's own mark there; the start gives it this Mac's Terminal. */
+let ownMark = ownMarkHost(devicesInUse);
 
 let window: BrowserWindow | null = null;
 /** Set once the IPC handlers are in place, so a window can be opened for a link. */
@@ -1452,6 +1456,9 @@ async function startInterface(): Promise<void> {
     // A device let in to the engine in use, renamed or removed: the same guard, on the list read.
     if (isPairedDeviceCommand(command))
       return answerPairedDeviceCommand(command, pairedDevices, stillAppPage(event));
+    // This app's own device there, marked as the person's own: the same guard.
+    if (isOwnMarkCommand(command))
+      return answerOwnMarkCommand(command, ownMark, stillAppPage(event));
     // Only the command's plain-data answer crosses back to the renderer. A refusal that names its
     // task crosses as a value, as IPC keeps only an error's words; any other error as it is.
     return session.apply(command).catch(crossedRefusal);
@@ -1598,6 +1605,19 @@ async function startInterface(): Promise<void> {
     (path) => shell.openPath(path),
   );
   app.on("will-quit", () => pictures.clear());
+  // The line that marks this Mac as the person's own on another computer, opened in Terminal: a file
+  // of this process's making, as above, and none in the setup sandbox.
+  const terminal = terminalFiles({
+    root: join(app.getPath("userData"), "open-terminal"),
+    openPath: (path) => shell.openPath(path),
+  });
+  terminal.clear();
+  app.on("will-quit", () => terminal.clear());
+  ownMark = ownMarkHost(devicesInUse, {
+    windows: process.platform === "win32",
+    ...(process.platform === "darwin" &&
+      SETUP.kind !== "sandbox" && { openTerminal: terminal.open }),
+  });
   // Paste in Connect to another computer: only a setup link leaves the clipboard, only for the
   // app's own page; the page itself can't read the clipboard.
   ipcMain.handle("clawtrate:pasteSetupLink", async (event) => {

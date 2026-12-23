@@ -12,6 +12,7 @@ import {
   pairedDevicesHost,
   type DevicesOn,
 } from "../../../apps/desktop/src/host/paired-devices.ts";
+import { EngineRefusal } from "../../engine-client/src/index.ts";
 
 // The renderer the phone app's tests use, taken from where it is installed.
 type Instance = {
@@ -69,6 +70,7 @@ function engine(marks: Record<string, object> = {}) {
   const log: (string | [string, unknown])[] = [];
   const said: string[] = [];
   let hold = false;
+  let refuse: string | null = null;
   let release: () => void = () => {};
   let holdRead = false;
   let releaseRead: () => void = () => {};
@@ -102,6 +104,7 @@ function engine(marks: Record<string, object> = {}) {
     call: async (kind: string, payload: unknown) => {
       log.push([`${kind}@${connection.hello}`, payload]);
       if (hold) await new Promise<void>((resolve) => (release = resolve));
+      if (refuse !== null) throw new EngineRefusal(refuse);
     },
   } as unknown as DevicesOn["client"];
   const host = pairedDevicesHost(() => ({ client, self: null }));
@@ -112,6 +115,7 @@ function engine(marks: Record<string, object> = {}) {
       deviceId?: string;
       name?: string;
       mine?: boolean;
+      code?: string;
     }) => {
       if (command.type === "pairedDevices") return host.list(() => true);
       if (command.type === "pairedDeviceRemove")
@@ -119,7 +123,13 @@ function engine(marks: Record<string, object> = {}) {
       if (command.type === "pairedDeviceRename")
         return host.rename(command.stamp!, command.deviceId!, command.name!, () => true);
       if (command.type === "pairedDeviceMark")
-        return host.mark(command.stamp!, command.deviceId!, command.mine!, () => true);
+        return host.mark(
+          command.stamp!,
+          command.deviceId!,
+          command.mine!,
+          command.code,
+          () => true,
+        );
       throw new Error(command.type);
     },
   } as unknown as ClawtrateBridge;
@@ -127,7 +137,10 @@ function engine(marks: Record<string, object> = {}) {
     connection,
     log,
     said,
+    /** Whether a bot may send email, as the page knows it. */
+    botsSend: true,
     holdWrites: () => (hold = true),
+    refuseWrites: (why: string | null) => (refuse = why),
     release: () => release(),
     holdNextRead: () => (holdRead = true),
     releaseRead: () => releaseRead(),
@@ -148,6 +161,8 @@ const view = (at: Engine, machine = "homelab") =>
     machine,
     canManage: at.connection.canManage,
     connectedOn: `${at.connection.gatewayId} ${at.connection.target} ${at.connection.hello}`,
+    botsSend: at.botsSend,
+    computer: "Studio",
     announce: (text: string) => at.said.push(text),
   });
 async function mount(at: Engine) {
@@ -347,7 +362,14 @@ describe("an answer that never came", () => {
 describe("#4146: the owner's own devices", () => {
   const line = () =>
     textOf(one("device-mark-confirm").findAllByProps({ id: "device-mark-line" })[0]!);
-  const EMAILS = "Anyone using it can send emails your bots write, from accounts you connected.";
+  const ASKS =
+    "Say yes only if nobody else uses it. It can do what only you can, such as approve emails your bots write and connect your other computers.";
+  const OFF = "Sending email turns off for all your bots until you turn it on again.";
+  const field = () => one("device-mark-code");
+  const type = (value: string) =>
+    act(async () => (field().props.onChange as (event: unknown) => void)({ target: { value } }));
+  const yes = () => one("device-mark-confirm").findAllByType("button")[1]!;
+  const alert = () => one("device-mark-confirm").findAllByProps({ role: "alert" })[0];
 
   it("#4146: This is mine asks once, and only Yes says so to the engine", async () => {
     const marks: Record<string, object> = { "phone-1": { mayMark: "alone" } };
@@ -358,19 +380,30 @@ describe("#4146: the owner's own devices", () => {
     expect(within(row("tablet-1"), "device-mark")).toEqual([]);
     expect(mark().props["aria-label"]).toBe("This is mine: Phone");
     await press(mark());
-    expect(line()).toBe(EMAILS);
-    const [cancel, yes] = one("device-mark-confirm").findAllByType("button");
-    expect([cancel, yes].map((each) => textOf(each!))).toEqual(["Cancel", "Yes, it's mine"]);
+    expect(line()).toBe(`${ASKS} ${OFF}`);
+    const [cancel, sure] = one("device-mark-confirm").findAllByType("button");
+    expect([cancel, sure].map((each) => textOf(each!))).toEqual(["Cancel", "Yes, it's mine"]);
     await press(cancel!);
     expect(all("device-mark-confirm")).toEqual([]);
     expect(at.writes()).toEqual([]);
     await press(mark());
+    // The code that device shows, as a person types it: without one, nothing goes.
+    expect(field().props["aria-label"]).toBe("Code from Phone");
+    const hint = one("device-mark-confirm").findAllByProps({ id: "device-mark-hint" })[0]!;
+    expect(textOf(hint)).toBe(
+      "On Phone, go to Settings › Computers, choose Studio and press Mark as yours. If the button isn't there, update Clawtrate on Phone.",
+    );
+    await press(yes());
+    expect(textOf(alert()!)).toBe("Type the 8 letters and numbers it shows.");
+    expect(at.writes()).toEqual([]);
+    await type("abcd-2 345");
+    expect(alert()).toBeUndefined();
     marks["phone-1"] = { ownerDevice: true };
-    await press(one("device-mark-confirm").findAllByType("button")[1]!);
+    await press(yes());
     expect(at.writes()).toEqual([
-      ["device.owner.set@1", { deviceId: "phone-1", ownerDevice: true }],
+      ["device.owner.set@1", { deviceId: "phone-1", ownerDevice: true, code: "ABCD2345" }],
     ]);
-    expect(at.said).toEqual(["Phone is yours"]);
+    expect(at.said).toEqual(["Phone is marked as yours"]);
     expect(all("device-mark-confirm")).toEqual([]);
     // Its row, read again, begins with Yours; and Not mine asks nothing.
     const said = () => textOf(row("phone-1").findAllByType("small")[0]!);
@@ -383,7 +416,7 @@ describe("#4146: the owner's own devices", () => {
       "device.owner.set@1",
       { deviceId: "phone-1", ownerDevice: false },
     ]);
-    expect(at.said[1]).toBe("Phone isn't yours any more");
+    expect(at.said[1]).toBe("Phone isn't marked as yours any more");
     expect(said()).toBe("Connected");
   });
 
@@ -391,24 +424,68 @@ describe("#4146: the owner's own devices", () => {
     await mount(engine({ "phone-1": { mayMark: "team" } }));
     await press(within(row("phone-1"), "device-mark")[0]!);
     expect(line()).toBe(
-      `${EMAILS} It can also have your bots read those accounts, and manage your team and bots as you.`,
+      `${ASKS} It can also have your bots read the accounts you connected, and manage your team and bots as you. ${OFF}`,
     );
   });
 
-  it.each([
-    ["alone", ""],
-    [
-      "team",
-      " It can also have your bots read those accounts, and manage your team and bots as you.",
-    ],
-  ])(
-    "#4146: for an iPhone the question says its app can't send yet (%s)",
-    async (mayMark, team) => {
-      await mount(engine({ "phone-1": { mayMark, iphone: true } }));
-      await press(within(row("phone-1"), "device-mark")[0]!);
-      expect(line()).toBe(`${EMAILS}${team} The iPhone app can't send emails yet.`);
-    },
-  );
+  it("#4146: while no bot may send, the question says nothing of sending email", async () => {
+    const at = engine({ "phone-1": { mayMark: "alone" } });
+    at.botsSend = false;
+    await mount(at);
+    await press(within(row("phone-1"), "device-mark")[0]!);
+    expect(line()).toBe(ASKS);
+  });
+
+  it("#4146: a code no device is waiting with keeps the question open to type it again", async () => {
+    const marks: Record<string, object> = { "phone-1": { mayMark: "alone" } };
+    const at = engine(marks);
+    await mount(at);
+    await press(within(row("phone-1"), "device-mark")[0]!);
+    await type("ABCD2345");
+    at.refuseWrites("No device is waiting with that code. Nothing changed.");
+    const reads = at.reads().length;
+    await press(yes());
+    expect(textOf(alert()!)).toBe("No device is waiting with that code. Nothing changed.");
+    expect(at.reads()).toHaveLength(reads);
+    expect(at.said).toEqual([]);
+    at.refuseWrites(null);
+    await type("ABCD2346");
+    marks["phone-1"] = { ownerDevice: true };
+    await press(yes());
+    expect(all("device-mark-confirm")).toEqual([]);
+    expect(at.said).toEqual(["Phone is marked as yours"]);
+    // Asked again later, it holds nothing of the last code.
+    marks["phone-1"] = { mayMark: "alone" };
+    await press(within(row("phone-1"), "device-mark")[0]!);
+    await press(within(row("phone-1"), "device-mark")[0]!);
+    expect(field().props.value).toBe("");
+  });
+
+  it("#4146: an iPhone marked before stays marked, and Not mine takes it back", async () => {
+    const marks: Record<string, object> = { "phone-1": { ownerDevice: true } };
+    const at = engine(marks);
+    await mount(at);
+    const smalls = () => row("phone-1").findAllByType("small").map(textOf);
+    expect(smalls()).toContain("Yours · Connected");
+    expect(smalls().join()).not.toContain("newer version");
+    const mark = within(row("phone-1"), "device-mark")[0]!;
+    expect(textOf(mark)).toBe("Not mine");
+    marks["phone-1"] = { mayMark: "alone", iphone: true };
+    await press(mark);
+    expect(at.writes()).toEqual([
+      ["device.owner.set@1", { deviceId: "phone-1", ownerDevice: false }],
+    ]);
+    expect(at.said).toEqual(["Phone isn't marked as yours any more"]);
+    expect(within(row("phone-1"), "device-mark")).toEqual([]);
+  });
+
+  it("#4146: an unmarked iPhone is offered no This is mine, and its row says what it needs", async () => {
+    await mount(engine({ "phone-1": { mayMark: "team", iphone: true } }));
+    expect(within(row("phone-1"), "device-mark")).toEqual([]);
+    expect(row("phone-1").findAllByType("small").map(textOf)).toContain(
+      "This iPhone can't be marked as yours yet. It needs a newer version of the app.",
+    );
+  });
 });
 
 describe("devices of the same name in the confirmation", () => {

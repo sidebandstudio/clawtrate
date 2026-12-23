@@ -172,6 +172,8 @@ vi.mock("../src/host/runtime.ts", async () => {
         setSetup() {},
         // The engine's word that a code was redeemed, followed for Connect a phone.
         onDevicePaired: () => () => {},
+        // Another device marked as the person's own, said once (#4146).
+        onDeviceMarked: () => () => {},
         // What a bot asks of the person's computers, carried out by the app (#3873).
         carryComputers: () => () => {},
       },

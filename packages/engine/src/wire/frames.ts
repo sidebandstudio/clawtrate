@@ -4008,9 +4008,10 @@ export type ServerFrame =
   /**
    * A device was marked as the owner's own: to the connections of each other device marked as
    * theirs. One not connected then is sent it after its next `welcome`, for each device still
-   * marked, as far as the accounts' access log says; so it can come twice.
+   * marked, as far as the accounts' access log says; so it can come twice. `app`: the owner's app
+   * is connected on the engine's own computer, where a mark is taken back.
    */
-  | { t: "device.marked"; deviceId: string; name: string }
+  | { t: "device.marked"; deviceId: string; name: string; app: boolean }
   /** Only to the one connection asked: never kept, never sent again (`computer-requests.ts`). */
   | ({ t: "computers.request" } & ComputersRequest)
   | { t: "pong" }
