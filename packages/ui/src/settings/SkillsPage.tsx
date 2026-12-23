@@ -135,10 +135,17 @@ function ListRow({
   if (row.kind === "shared") {
     const on = onIds(row.skill);
     const changed = changedIds(row.skill);
-    const line = [
-      W.on(botsNamed(bots, on)),
-      ...(changed.length > 0 ? [W.changed(botsNamed(bots, changed), changed.length)] : []),
-    ].join(" · ");
+    const line = (
+      <>
+        {W.on(botsNamed(bots, on))}
+        {changed.length > 0 && (
+          <span className="sk-look">
+            {" · "}
+            {W.changed(botsNamed(bots, changed), changed.length)}
+          </span>
+        )}
+      </>
+    );
     return (
       <SettingsOpenRow
         {...open}
@@ -174,7 +181,7 @@ function ListRow({
     <SettingsOpenRow
       {...open}
       line={line}
-      value={<span>{W.whose(botsNamed(bots, [skill.botId]))}</span>}
+      value={<span className="sk-whose">{W.whose(botsNamed(bots, [skill.botId]))}</span>}
     />
   );
 }
