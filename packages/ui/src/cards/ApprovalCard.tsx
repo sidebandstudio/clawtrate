@@ -637,6 +637,8 @@ function PendingApproval({
 
   // ⌘↵ inside the card is Allow once, or Allow and save with the form open. Deny has no shortcut.
   const onKeyDown = (event: KeyboardEvent) => {
+    // A key pressed while an input method composes the days is its own: nothing is decided on it.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       event.stopPropagation();

@@ -469,6 +469,76 @@ test("#103: Shift+Enter held adds lines to a link's words, and an input method's
   await expect.poll(() => sent(page)).toEqual([`${LINKED}\n\nに`]);
 });
 
+test("#103: Cmd/Ctrl+Enter an input method takes in a quote's comment leaves a link's words unsent", async ({
+  page,
+}) => {
+  await onStudio(page);
+  const said = "The backups ran at noon.";
+  await page.evaluate(
+    ({ TASK, said }) => {
+      const fixture = (window as unknown as Window).clawtrateFixture;
+      fixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, replyQuotes: true },
+        transcripts: {
+          ...state.transcripts,
+          [TASK]: {
+            ...state.transcripts["agent:otto:disk-space"]!,
+            runs: [],
+            items: [
+              {
+                id: "said",
+                messageId: "said",
+                role: "assistant",
+                timestamp: Date.now(),
+                model: null,
+                blocks: [{ kind: "text", text: said, messageId: "said" }],
+              },
+            ],
+          },
+        },
+      }));
+    },
+    { TASK, said },
+  );
+  await link(page);
+  await expect(input(page)).toHaveValue(LINKED);
+  await page.locator('[data-message="said"] .md p').selectText();
+  await page.getByRole("button", { name: "Quote", exact: true }).click();
+  const comment = page.getByPlaceholder("Add an optional comment…");
+  await expect(comment).toBeFocused();
+
+  const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
+  // 229: the input method took the key. 13: it let the key through while it still composes.
+  for (const windowsVirtualKeyCode of [229, 13]) {
+    await cdp.send("Input.dispatchKeyEvent", {
+      type: "rawKeyDown",
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode,
+      modifiers: mac ? 4 : 2,
+    });
+    await settle(page);
+    expect(await sent(page)).toEqual([]);
+    await expect(input(page)).toHaveValue(LINKED);
+    await expect(comment).toHaveValue("に");
+  }
+
+  // Pressed anew once the comment is written, it does what it did: nothing in the comment while
+  // the draft has words, and outside it the draft goes.
+  await cdp.send("Input.insertText", { text: "に" });
+  await expect(comment).toHaveValue("に");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await settle(page);
+  expect(await sent(page)).toEqual([]);
+  await expect(comment).toHaveValue("に");
+  await comment.blur();
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect.poll(() => sent(page)).toEqual([LINKED]);
+});
+
 test("#103: pressing another bot while a link waits keeps that bot on screen", async ({ page }) => {
   await cold(page);
   await link(page);

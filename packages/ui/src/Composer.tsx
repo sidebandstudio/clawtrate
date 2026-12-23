@@ -1737,6 +1737,9 @@ export function Composer({
         return;
       }
       if (!command(event)) return;
+      // A press an input method took, or one made while it composes, is its own, as in the field: it
+      // sends and adds nothing. ⌘. that the input method let through still stops the run.
+      if (event.keyCode === 229 || (event.isComposing && event.key !== ".")) return;
       // While the bar is up, ⌘. still stops the run and leaves the dictation as it is, and ⌘↵ is
       // Done: the words land, and a second press sends.
       if (listening) {
@@ -2167,6 +2170,7 @@ export function Composer({
           const row = shownRows[Math.min(active, shownRows.length - 1)]!;
           // `/theme` typed whole and sent with Enter is the command itself, not a pick from the list.
           if (row === THEME_ROW && event.key === "Enter" && themeCommandOf(text)) {
+            if (event.repeat) return;
             setPicker(null);
             void sendAs(view.mode);
             return;

@@ -107,7 +107,13 @@ async function shown(asked: AgentRequest, scopes: string[], restarted = false) {
           all((node) => node.props["data-testid"] === "approval-card")[0]!.props.onKeyDown as (
             event: unknown,
           ) => void
-        )({ key: "Enter", metaKey: true, preventDefault() {}, stopPropagation() {} }),
+        )({
+          key: "Enter",
+          metaKey: true,
+          nativeEvent: { isComposing: false },
+          preventDefault() {},
+          stopPropagation() {},
+        }),
       ),
     close: () => act(() => view.unmount()),
   };
