@@ -307,25 +307,34 @@ export function sendToTask(
     ...ownFiles(from.files, newId),
   };
   const said = body !== "" ? body : (from.files ?? []).map((file) => file.name).join(", ");
-  const named = from.checkInId === undefined ? titleEvents(task, said) : [];
-  // Its bot's agent is asked for a better name, in a lane of its own so the turn never waits, and
-  // asked again at the person's next messages while the name is still the first message's. A call
-  // cut short by a restart is not asked again.
-  const nameAgain =
-    from.checkInId === undefined &&
-    task?.titleSource === "first-message" &&
-    ownMessages(state.messages(taskId)).filter((message) => message.role === "person").length <
-      NAME_FROM_MESSAGES;
-  const naming =
-    named.length === 0 && !nameAgain
-      ? []
-      : [{ kind: "task.name", payload: { taskId }, diesWithAgent: true }];
+  const naming = from.checkInId === undefined ? namedBy(state, task, messageId, said) : NOTHING;
   // A new message: a retry not run in the task is not run.
   const retries = cancelRetriesForMessage(state, taskId);
   return {
-    events: [...retries, { kind: "message.sent", taskId, payload: sent }, ...named],
-    effects: [...effects, ...naming],
+    events: [...retries, { kind: "message.sent", taskId, payload: sent }, ...naming.events],
+    effects: [...effects, ...naming.effects],
   };
+}
+
+/** What the person's message, `said`, does to its task's name. */
+export function namedBy(
+  state: StateView,
+  task: Pick<Task, "id" | "titleSource"> | undefined,
+  messageId: string,
+  said: string,
+): Decided {
+  const events = titleEvents(task, said);
+  // Its bot's agent is asked for a better name, in a lane of its own so the turn never waits, and
+  // asked again at the person's next messages while the name is still the first message's. A call
+  // cut short by a restart is not asked again.
+  const again =
+    task?.titleSource === "first-message" &&
+    ownMessages(state.messages(task.id)).filter(
+      (message) => message.role === "person" && message.id !== messageId,
+    ).length < NAME_FROM_MESSAGES;
+  if (task === undefined || (events.length === 0 && !again)) return { events, effects: [] };
+  const effect = { kind: "task.name", payload: { taskId: task.id }, diesWithAgent: true };
+  return { events, effects: [effect] };
 }
 
 /** What the person answered, in their words: the text they typed, or the option they chose. */

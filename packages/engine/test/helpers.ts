@@ -8,7 +8,7 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 
 /** Before their migration (`CHAT_MIGRATION`), no record kept Slack or Discord chats. */
-export const BEFORE_CHATS = `DROP TABLE chat_events; DROP TABLE chat_links;
+export const BEFORE_CHATS = `DROP TABLE chat_events; DROP TABLE chat_threads; DROP TABLE chat_links;
   DROP INDEX messages_by_service; ALTER TABLE messages DROP COLUMN via;`;
 /** Before migration 99, no record kept when a waiting call was given its reply. */
 export const BEFORE_GIVEN_AT = `${BEFORE_CHATS} ALTER TABLE handoffs DROP COLUMN given_at;`;

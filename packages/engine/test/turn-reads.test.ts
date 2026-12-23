@@ -124,7 +124,6 @@ async function engine({ asks = true } = {}) {
     const payload = {
       botId: BOT,
       taskId,
-      name: "#boats",
       person,
       text: "Hello",
       via,

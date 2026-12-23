@@ -1829,11 +1829,12 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
   {
     version: CHAT_MIGRATION,
     // Slack and Discord chats (`chat/`), off in every release. Times are in ms. A link is never
-    // changed but for its one task (`task_id`): a move ends it and makes another, under a new id.
-    // `person_id` is who linked it: the original owner's reference (`local_person`) or one of
-    // `people`. `name` is what the place is called, which names the task. `chat_events` keeps no
-    // foreign key to its link, so what became of a post outlives the link, and no words: those are
-    // the task's, by `message_id`. Its `provider_at` is the earliest the provider proves the
+    // changed: a move ends it and makes another, under a new id. `chat_threads` has the task each
+    // thread goes on in, `''` for what is in none, and when its last message came. It goes with its
+    // link or its task. `person_id` is who linked it: the original owner's reference
+    // (`local_person`) or one of `people`. `name` is what the place is called. `chat_events` keeps
+    // no foreign key to its link, so what became of a post outlives the link, and no words: those
+    // are the task's, by `message_id`. Its `provider_at` is the earliest the provider proves the
     // message was sent, and `seq` is never used again. A message's `via` is the service it came
     // through.
     sql: `
@@ -1852,7 +1853,6 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         bot_id TEXT NOT NULL REFERENCES bots (id) ON DELETE CASCADE,
         audience TEXT NOT NULL CHECK (audience IN ('private', 'shared')),
         name TEXT NOT NULL,
-        task_id TEXT,
         linked_at INTEGER NOT NULL
       );
       CREATE UNIQUE INDEX chat_links_private_slack ON chat_links (workspace_id, person_id)
@@ -1860,6 +1860,14 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE UNIQUE INDEX chat_links_place ON chat_links (service, workspace_id, place_id,
         IFNULL(thread_id, ''), CASE audience WHEN 'shared' THEN '' ELSE sender_id END);
       CREATE INDEX chat_links_by_bot ON chat_links (bot_id);
+
+      CREATE TABLE chat_threads (
+        link_id TEXT NOT NULL REFERENCES chat_links (id) ON DELETE CASCADE,
+        thread_id TEXT NOT NULL,
+        task_id TEXT NOT NULL UNIQUE REFERENCES tasks (id) ON DELETE CASCADE,
+        last_at INTEGER NOT NULL,
+        PRIMARY KEY (link_id, thread_id)
+      );
 
       CREATE TABLE chat_events (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,

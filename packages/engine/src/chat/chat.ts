@@ -2,10 +2,11 @@
 // unless told otherwise, and reached by nothing yet: the post and the notifications are given to
 // it, and only stand-ins are.
 //
-// A message is an ordinary message in the link's one task (`chat/commands.ts`), and its turn only
-// answers (`chat/limited.ts`). What this keeps is where a message came from and what became of its
-// reply, never its words: those are read from the task. So what waits, for Start or an approval,
-// still waits after a restart, while a reply handed over by then is never sent again.
+// One thread is one chat is one task: a message is an ordinary one in its thread's task
+// (`chat_threads`, `chat/commands.ts`), and its turn only answers (`chat/limited.ts`). What this
+// keeps is where a message came from and what became of its reply, never its words: those are read
+// from the task. So what waits, for Start or an approval, still waits after a restart, while a reply
+// handed over by then is never sent again.
 //
 // Whose a link is comes from the record: the original owner, with or without a team, or an Owner of
 // the team (`people`). A message from the service is theirs, but holding someone's chat account
@@ -30,6 +31,8 @@ export const EVENTS_KEPT_MS = 30 * 24 * 60 * 60_000;
 export const LATE_MS = 10 * 60_000;
 /** Discord takes no reply later than this after its message. */
 export const DISCORD_REPLY_MS = 15 * 60_000;
+/** Without threads, a private Discord chat this long with no message is over: the next is a new one. */
+export const DISCORD_CHAT_MS = 8 * 60 * 60_000;
 /** A post with no answer by now may have gone, so what became of it is uncertain. */
 export const POST_MS = 60_000;
 
@@ -53,7 +56,10 @@ export interface ChatPlace {
   installationId: string;
   workspaceId: string;
   placeId: string;
-  /** The one thread linked, or null for the whole place. A message names the thread it is in. */
+  /**
+   * The one thread linked, or null for the whole place. A message names the thread it is in or, in
+   * Slack, starts: each is a chat of its own.
+   */
   threadId: string | null;
   senderId: string;
   /** `private` only where the service itself guarantees that the sender alone sees a reply. */
@@ -64,10 +70,8 @@ export interface ChatLink extends ChatPlace {
   id: string;
   personId: string;
   botId: string;
-  /** What the place is called, which its task is named after. */
+  /** What the place is called. */
   name: string;
-  /** Its one task, from its first message on. */
-  taskId: string | null;
   linkedAt: number;
 }
 
@@ -171,7 +175,6 @@ const toLink = (row: Record<string, unknown>): ChatLink => ({
   personId: String(row.person_id),
   botId: String(row.bot_id),
   name: String(row.name),
-  taskId: row.task_id === null ? null : String(row.task_id),
   linkedAt: Number(row.linked_at),
 });
 
@@ -184,6 +187,10 @@ const linked = (link: ChatLink, place: ChatPlace): boolean =>
   (link.threadId === null || place.threadId === link.threadId) &&
   place.senderId === link.senderId &&
   place.audience === link.audience;
+
+/** Which of a link's chats a thread is. A private Discord place has one, whatever it says. */
+const chatIn = ({ service, audience }: ChatPlace, threadId: string | null): string =>
+  service === "discord" && audience === "private" ? "" : (threadId ?? "");
 
 /** What an approval binds: this person, link, turn, place and thread, and these exact words. */
 const digestOf = ({ link, place, eventId, turnId }: Live, text: string): string =>
@@ -354,9 +361,9 @@ export class Chat {
   }
 
   /**
-   * Takes a message once, into its link's task. What isn't the link's own, is too long, or can't be
-   * proved to be from after it was linked, is refused with nothing kept. A late one, or one of no
-   * exact time, waits for Start.
+   * Takes a message once, into its thread's task, or a new one when that has none. What isn't the
+   * link's own, is too long, or can't be proved to be from after it was linked, is refused with
+   * nothing kept. A late one, or one of no exact time, waits for Start.
    */
   receive(message: ChatMessage): ChatReceived {
     if (!this.#on()) return { result: "refused" };
@@ -412,15 +419,28 @@ export class Chat {
     )
       return { result: "full" };
     const waits = sentAt === undefined || now - sentAt > LATE_MS;
-    const { botId, name, personId: person, service: via, taskId } = link;
-    const payload = { botId, taskId, name, person, text: message.text, via, waits };
+    const { botId, personId: person, service: via } = link;
+    const thread = chatIn(link, message.threadId);
+    const chat = db
+      .prepare("SELECT task_id, last_at FROM chat_threads WHERE link_id = ? AND thread_id = ?")
+      .get(link.id, thread);
+    const over =
+      via === "discord" &&
+      link.audience === "private" &&
+      now - Number(chat?.last_at) >= DISCORD_CHAT_MS;
+    const taskId = over ? undefined : chat?.task_id;
+    const payload = { botId, taskId, person, text: message.text, via, waits };
     let kept: { seq: number; messageId: string } | undefined;
     try {
       this.#commit("chat.message", payload, ({ events }) => {
         const sent = events.find((event) => event.kind === "message.sent");
         if (sent === undefined) throw new NotTaken();
         const { messageId, startsTurn } = sent.payload;
-        db.prepare("UPDATE chat_links SET task_id = ? WHERE id = ?").run(sent.taskId, link.id);
+        db.prepare(
+          `INSERT INTO chat_threads (link_id, thread_id, task_id, last_at) VALUES (?, ?, ?, ?)
+           ON CONFLICT (link_id, thread_id)
+             DO UPDATE SET task_id = excluded.task_id, last_at = excluded.last_at`,
+        ).run(link.id, thread, sent.taskId, now);
         const { seq } = db
           .prepare(
             `INSERT INTO chat_events (link_id, workspace_id, event_id, received_at, provider_at,
@@ -447,6 +467,19 @@ export class Chat {
     if (kept === undefined) return { result: "refused" };
     if (waits) this.#tell("start", kept.messageId);
     return { result: waits ? "waiting" : "running", seq: kept.seq };
+  }
+
+  /**
+   * Ends the chat of a thread, or of a place without threads: its next message starts a new one. It
+   * stops nothing. The task stays, and what runs or waits there goes on. The caller has checked who
+   * asks.
+   */
+  newChat(linkId: string, threadId: string | null): void {
+    const row = this.#db.prepare("SELECT * FROM chat_links WHERE id = ?").get(linkId);
+    if (row === undefined) return;
+    this.#db
+      .prepare("DELETE FROM chat_threads WHERE link_id = ? AND thread_id = ?")
+      .run(linkId, chatIn(toLink(row), threadId));
   }
 
   /** What waits for the person whose command this is, oldest first. */
