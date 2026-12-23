@@ -7,6 +7,7 @@ import type {
   AllowedAction,
   Bot,
   BotRulesChange,
+  ClawtrateBridge,
   WorkspaceEntry,
   WorkspacePage,
 } from "@clawtrate/core";
@@ -31,6 +32,35 @@ import {
   withOnlyFiles,
   withRule,
 } from "./rule-words.ts";
+
+const folderStarts = new WeakMap<ClawtrateBridge, Set<(page: WorkspacePage) => void>>();
+
+/** Hear of each folder's first page this file reads on `bridge`, until the returned stop is called. */
+export function onFolderStart(
+  bridge: ClawtrateBridge,
+  heard: (page: WorkspacePage) => void,
+): () => void {
+  const set = folderStarts.get(bridge) ?? new Set();
+  folderStarts.set(bridge, set.add(heard));
+  return () => void set.delete(heard);
+}
+
+/**
+ * A folder's first page, read outside the Files tab. The engine client keeps one mark per page
+ * number for each window, so this read replaces the mark that the Files tab's Show more starts from
+ * when both first pages hold as many entries. The Files tab hears of the page, so its next Show
+ * more goes on from the names the mark now follows (`useWorkspaceFolder`).
+ */
+export function readFolderStart(
+  bridge: ClawtrateBridge,
+  botId: string,
+  path: string,
+): Promise<WorkspacePage> {
+  return bridge.invoke({ type: "listWorkspace", botId, path, offset: 0 }).then((page) => {
+    for (const heard of folderStarts.get(bridge) ?? []) heard(page);
+    return page;
+  });
+}
 
 export function RulesRow({ bot, onOpen }: { bot: Bot; onOpen: () => void }) {
   return (
@@ -83,7 +113,7 @@ export function BotRules({
   const [picked, setPicked] = useState<readonly string[] | null>(null);
   useEffect(() => {
     let live = true;
-    bridge.invoke({ type: "listWorkspace", botId: bot.id, path: "", offset: 0 }).then(
+    readFolderStart(bridge, bot.id, "").then(
       (page: WorkspacePage) => live && setEntries(page.entries),
       () => live && setEntries([]),
     );
