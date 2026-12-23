@@ -267,7 +267,7 @@ export const ENGINE_WORKED =
   "I listed my folder and read my instructions. Both steps are shown above.";
 /**
  * The job of a bot whose agent says a progress note before each of its two commands, then
- * `ENGINE_NARRATED`: the engine marks the notes (#3742).
+ * `ENGINE_NARRATED`: each note stays in the chat as a message of its own (#3742).
  */
 export const ENGINE_NARRATOR = "Says what it does as it goes.";
 export const ENGINE_NOTES = ["Reading my instructions first.", "Now my folder."] as const;
