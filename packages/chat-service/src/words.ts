@@ -17,7 +17,7 @@ export const LINES = {
   chosen: () => "Go back to Clawtrate to finish linking this channel.",
   /** The same where a bot of theirs is already: what they wrote there went to none. */
   chosenLinked: () =>
-    "Go back to Clawtrate to finish linking this channel. Your message wasn't sent to a bot. Finishing replaces the one linked here.",
+    "Go back to Clawtrate to finish linking this channel. Your message wasn't sent to a bot. If you finish, this bot replaces the one linked here.",
   chosenElsewhere: () => "You're already linking another channel. Finish or cancel that first.",
   onlyYou: () => "Only you can see this.",
   post: () => "Post",
