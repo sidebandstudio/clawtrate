@@ -783,6 +783,9 @@ export function useConnectionsSection({
     };
   }
 
+  // None while the engine hasn't said which there are. One that offers a service has said it, also
+  // where it has nothing of Google.
+  const listedAccounts = state.connections?.accounts ?? (offersServices ? NO_ACCOUNTS : undefined);
   if (pageBot)
     return {
       title: pageBot.name,
@@ -793,7 +796,7 @@ export function useConnectionsSection({
         <>
           <BotPage
             bot={pageBot}
-            accounts={state.connections?.accounts}
+            accounts={listedAccounts}
             busy={busy}
             answerOn={(of) => answerOn(of, pageBot)}
             notRemoved={notRemoved.filter((each) => each.botId === pageBot.id)}
@@ -830,9 +833,7 @@ export function useConnectionsSection({
       foot: null,
     };
 
-  // Only once the engine has said there are none, and where one can be connected. An engine that
-  // offers a service has said it, also where it has nothing of Google.
-  const listedAccounts = state.connections?.accounts ?? (offersServices ? NO_ACCOUNTS : undefined);
+  // Only once the engine has said there are none, and where one can be connected.
   const none = adds && listedAccounts?.length === 0 && services.places.length === 0;
   const starts = bots.length > 0 && jobsFor(accounts, offer).length > 0 && (
     <GetStarted onOpen={() => setOver("task")} />

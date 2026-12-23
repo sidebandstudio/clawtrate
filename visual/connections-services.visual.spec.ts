@@ -779,6 +779,14 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         const otto = page.getByTestId("connections-by-bot").getByRole("button", { name: "Otto" });
         await expect(otto).toHaveText(/Slack$/);
         await expect(otto.locator(".cx-uses img")).toHaveCount(1);
+        // A bot that answers nowhere says what there is, instead of an empty page.
+        await page
+          .getByTestId("connections-by-bot")
+          .getByRole("button", { name: "Juniper", exact: true })
+          .click();
+        await expect(page.getByTestId("connections-bot")).toHaveText(
+          "No Google account is connected.",
+        );
       });
 
       test("#4187: by bot, each bot's line names the services it answers in, and its page opens theirs", async ({
