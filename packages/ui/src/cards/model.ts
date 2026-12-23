@@ -453,7 +453,7 @@ export function resolvedView(
   on?: string,
 ): ResolvedView {
   const name = nameOf(bots, card.agentId, taskBot?.name ?? "The bot");
-  const noun = card.kind === "exec" ? "command" : "action";
+  const not = card.kind === "exec" ? "command was not run" : "action was not done";
   const can = card.kind === "exec" ? "The command can run now." : "It can go ahead now.";
   const notRun = card.kind === "exec" ? "The command was not run." : "Nothing was done.";
   const winner =
@@ -555,7 +555,7 @@ export function resolvedView(
           tag: ended ? (failed ? "Closed: the run failed" : "Closed: the run ended") : "Closed",
           tone: null,
           sentence: ended
-            ? `The run ${failed ? "failed" : "ended"} before this was answered. The ${never ? "request" : noun} was not ${card.kind === "exec" ? "run" : "done"}.`
+            ? `The run ${failed ? "failed" : "ended"} before this was answered. The ${never ? "request was not done" : not}.`
             : `The gateway closed this request without allowing it. ${notRun}`,
           saved: null,
           winner,

@@ -295,7 +295,10 @@ async function askOwner(
   );
   if (answer === undefined) {
     const open = context.record.view((s) => s.request(turnId, request.requestId))?.status;
-    if (open === "open") context.commit("turn.request", { ...request, status: "dismissed" });
+    if (open === "open") {
+      const unanswered = card.for !== "switch" && { unanswered: true };
+      context.commit("turn.request", { ...request, status: "dismissed", ...unanswered });
+    }
     return undefined;
   }
   return "optionId" in answer && answer.optionId === "allow_once";
