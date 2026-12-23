@@ -38,6 +38,12 @@
     - button "Close"
     - paragraph: The lead coordinates the work and replies to you.
     - 'button "Lead bot: Otto"': Lead bot Otto
+    - radiogroup "Messages":
+      - heading "Messages" [level=3]
+      - radio "Through the lead" [checked]
+      - text: Through the lead Otto answers you. The others' answers are one press away.
+      - radio "Team chat"
+      - text: Team chat Otto answers you, and everyone's answers stand in the chat. Uses more of your plans.
     - text: Otto
     - textbox "Otto":
       - /placeholder: Give Otto a job

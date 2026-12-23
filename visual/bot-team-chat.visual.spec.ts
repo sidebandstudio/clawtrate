@@ -216,6 +216,7 @@ async function open(page: Page, scene: Scene, theme: "dark" | "light" = "dark", 
           leadBotId: more.team === "led-by-removed-marlow" ? "marlow" : "otto",
           example: null,
           revision: 1,
+          route: "lead" as const,
           chatKey: null,
           members: [
             { botId: "marlow", role: "Compares prices with nearby sales" },

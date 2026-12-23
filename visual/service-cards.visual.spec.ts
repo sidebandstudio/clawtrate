@@ -43,7 +43,18 @@ const decided = (page: Page) =>
       .map(({ decision, digest, seq }) => ({ decision, digest, seq })),
   );
 
-const CARDS = ["reply", "unnamed", "long", "late", "again", "part", "uncertain", "posted"] as const;
+const CARDS = [
+  "reply",
+  "unnamed",
+  "long",
+  "first",
+  "closed",
+  "late",
+  "again",
+  "part",
+  "uncertain",
+  "posted",
+] as const;
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`What waits from Slack and Discord at ${size.name}`, () => {

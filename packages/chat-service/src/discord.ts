@@ -2,8 +2,9 @@
 // is answered through its own token, so no post needs a sign-in of the app's.
 import { CHAT_CARD_MAX, type ChatSendFailure } from "@clawtrate/core";
 import { namesAnother } from "./links.ts";
-import { within } from "./room.ts";
+import { WAITING_PATH, within } from "./room.ts";
 import { aroundCode, record, type CallAnswer } from "./slack.ts";
+import { LINES } from "./words.ts";
 
 export const DISCORD_API = "https://discord.com/api/v10";
 /** Where a person's attachments are read. */
@@ -212,3 +213,11 @@ export const DISCORD_COMMANDS = [
   },
   { type: 3, name: "Ask my bot", integration_types: [0, 1], contexts: [0, 1, 2] },
 ] as const;
+
+/** "Open Clawtrate", to the page that does it: a link in Discord opens only a web address. */
+export const opensClawtrate = (origin: string) => ({
+  type: 1,
+  components: [
+    { type: 2, style: 5, label: LINES.openClawtrate(), url: `${origin}${WAITING_PATH}` },
+  ],
+});

@@ -46,6 +46,9 @@ function piece(message: Message, offset: number, room: number) {
   };
 }
 
+const NO_OTHER_TASK =
+  "From Slack or Discord you can read only this task. The person can ask you in Clawtrate for more.";
+
 export const readTask = defineTool({
   name: "read_task",
   description:
@@ -83,6 +86,7 @@ export const readTask = defineTool({
   run({ task_id: asked, before, message_id, offset }, context) {
     const { botId, taskId } = context;
     const id = asked ?? taskId;
+    if (context.work && id !== taskId) return refuse(NO_OTHER_TASK);
     const task = context.record.view((state) => state.task(id));
     if (context.elsewhere && task?.botId !== botId)
       return refuse("On another computer, a bot can read only its own tasks.");

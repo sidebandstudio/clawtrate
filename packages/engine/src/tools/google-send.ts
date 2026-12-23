@@ -416,7 +416,14 @@ export function sendGmail(use: GoogleUse) {
             return { text: declined, existed: true };
         }
       }
-      const finish = record.beginConnectionAccess({ connectionId, botId, capability: "send" });
+      // The card's own id, known to the account's history before the card opens.
+      const cardId = `mail-${randomUUID()}`;
+      const finish = record.beginConnectionAccess({
+        connectionId,
+        botId,
+        capability: "send",
+        requestId: cardId,
+      });
       /**
        * Writes now, and once more at once if that fails. One that fails twice is tried again later
        * (`retryLater`), the same write, so the call never waits on it.
@@ -434,12 +441,20 @@ export function sendGmail(use: GoogleUse) {
       };
       let logged = false;
       // The first outcome is the row's: one not written yet follows with it, never another.
-      const log = (outcome: AccessReport["outcome"], count = 0) => {
+      const log = (outcome: AccessReport["outcome"], count = 0, unconfirmed = false) => {
         if (logged) return;
         logged = true;
         // Refused before it had a card, so nothing of it was put to anyone.
         const atOnce = outcome === "blocked" && requestId === undefined;
-        settle(() => finish({ outcome, count, itemIds: [], ...(atOnce && { atOnce }) }));
+        settle(() =>
+          finish({
+            outcome,
+            count,
+            itemIds: [],
+            ...(atOnce && { atOnce }),
+            ...(unconfirmed && { unconfirmed }),
+          }),
+        );
       };
       const grantNow = (since?: number | null): Exclude<GrantUse, "allow"> | "changed" => {
         // `since`: the grant this call began under. One with none hears nothing of the account.
@@ -524,7 +539,7 @@ export function sendGmail(use: GoogleUse) {
             "Clawtrate couldn't keep a copy of the files for the person to open, so the email was not sent.",
           );
         }
-        requestId = `mail-${randomUUID()}`;
+        requestId = cardId;
         record.pendingMail.set(requestId, {
           turnId,
           connectionId,
@@ -704,7 +719,7 @@ export function sendGmail(use: GoogleUse) {
             return refuse(`Gmail refused to send the email from ${named()}, so it was not sent.`);
           }
           settle(() => mark("unconfirmed"));
-          log("failed");
+          log("failed", 0, true);
           return refuse(unconfirmed());
         }
         ending = { state: "sent", receipt: sent };
@@ -718,7 +733,8 @@ export function sendGmail(use: GoogleUse) {
         const end = ending;
         settle(() => mark(end.state, "receipt" in end ? end.receipt : undefined));
         const sent = end.state === "sent";
-        log(error instanceof ToolRefusal ? "blocked" : sent ? "ok" : "failed", sent ? 1 : 0);
+        if (end.state === "unconfirmed") log("failed", 0, true);
+        else log(error instanceof ToolRefusal ? "blocked" : sent ? "ok" : "failed", sent ? 1 : 0);
         // Whatever failed here, the bot is told what became of the email, so it never sends again
         // one that went or may have.
         if (sent) return confirmed();

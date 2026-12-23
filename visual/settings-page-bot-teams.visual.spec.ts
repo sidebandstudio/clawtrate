@@ -106,7 +106,15 @@ for (const [size, theme] of [
       await expect(sheet.getByRole("heading", { name: "Set roles" })).toBeVisible();
       await expect(sheet.getByTestId("team-lead")).toContainText("Otto");
       await sheet.getByRole("textbox", { name: "Otto" }).fill("Decide, and say why.");
+      const messages = sheet.getByRole("radiogroup", { name: "Messages" });
+      await expect(messages.getByRole("radio", { name: "Through the lead" })).toBeChecked();
+      await expect(messages).toContainText("Otto answers you. The others' answers are one press");
       await shot(page, "roles");
+      await messages.getByRole("radio", { name: "Team chat" }).check();
+      await expect(messages).toContainText("Uses more of your plans.");
+      await expect(messages).toContainText("Everyone on the team reads what is said here");
+      await shot(page, "roles-open");
+      await messages.getByRole("radio", { name: "Through the lead" }).check();
       await sheet.getByRole("button", { name: "Create team" }).click();
       await expect(sheet).toHaveCount(0);
       await expect(settings.getByTestId("rail-notice")).toContainText("Created Release check");
@@ -265,6 +273,65 @@ test.describe("bot teams, one size", () => {
     await expect(settings.getByTestId("new-team")).toHaveCount(0);
     await changes(page, "keeps-none");
     await expect(settings.locator("#b-section-title")).toHaveText("Usage");
+  });
+
+  test("#4322: by keyboard a team is changed to a Team chat, which says what becomes of the chat it has", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", "one");
+    // The team has a chat already.
+    await page.evaluate(() => {
+      type Fixture = { setState: (update: (state: ClawtrateState) => ClawtrateState) => void };
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const [team] = state.botTeams!;
+        const [first, ...rest] = state.tasksByBot.pip!;
+        const teamChat = {
+          ...{ teamId: team!.id, route: "lead" as const, atWork: false },
+          botIds: team!.members.map(({ botId }) => botId),
+        };
+        return {
+          ...state,
+          tasksByBot: { ...state.tasksByBot, pip: [{ ...first!, teamChat }, ...rest] },
+        };
+      });
+    });
+    await settings.getByTestId("edit-team").click();
+    const sheet = page.getByTestId("bot-team-sheet");
+    await sheet.getByRole("button", { name: "Set roles" }).click();
+    await sheet.getByRole("radio", { name: "Through the lead" }).focus();
+    await page.keyboard.press("ArrowDown");
+    const teamChat = sheet.getByRole("radio", { name: "Team chat" });
+    await expect(teamChat).toBeChecked();
+    await expect(teamChat).toBeFocused();
+    await expect(sheet.getByTestId("team-route")).toContainText(
+      "The chat you have stays as it began. Open chat starts a new one.",
+    );
+    await picture(page, "settings-bot-teams-edit-open-dark-1440.png");
+    await sheet.getByRole("button", { name: "Save changes" }).click();
+    await expect(sheet).toHaveCount(0);
+    await settings.getByTestId("edit-team").click();
+    await sheet.getByRole("button", { name: "Set roles" }).click();
+    await expect(teamChat).toBeChecked();
+  });
+
+  test("#4322: an engine without Team chats offers no choice of how the bots talk", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", "one");
+    await page.evaluate(() => {
+      type Fixture = { setState: (update: (state: ClawtrateState) => ClawtrateState) => void };
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, botTeamOpen: false },
+      }));
+    });
+    await settings.getByTestId("edit-team").click();
+    const sheet = page.getByTestId("bot-team-sheet");
+    await sheet.getByRole("button", { name: "Set roles" }).click();
+    await expect(sheet.getByTestId("team-lead")).toBeVisible();
+    await expect(sheet.getByTestId("team-route")).toHaveCount(0);
   });
 
   test("#4322: a refused change keeps the sheet and what was typed", async ({ page }) => {

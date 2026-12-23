@@ -3,12 +3,19 @@
 // rows with them.
 import type { Decider } from "../types.ts";
 import { cancelRetriesForMessage } from "../turns/retry.ts";
-import { namedBy, queueTurn, sendToTask } from "../turns/commands.ts";
+import { namedBy, nextOrdinal, queueTurn, sendToTask } from "../turns/commands.ts";
 import { messageFiles } from "../tools/put.ts";
-import { carriedRoutine, chatOfRoutine, SERVICE_NAMES, waitsForStart } from "../turns/speaker.ts";
+import {
+  accountsClosedBy,
+  carriedRoutine,
+  chatOfRoutine,
+  SERVICE_NAMES,
+  waitsForStart,
+} from "../turns/speaker.ts";
 import { pausedBy, reachedText } from "../turns/week-limit.ts";
 import type { ChatService } from "../wire/frames.ts";
 import { saidNames } from "./file-names.ts";
+import { CLOSED } from "./work.ts";
 
 /** Removes a message that has no turn. */
 const goes = ({ id, taskId }: { id: string; taskId: string }) => ({
@@ -30,15 +37,19 @@ export const CHAT_DECIDERS: Record<string, Decider> = {
   /**
    * A message in its chat's task, `taskId`, or in a new one when there is none, or it is gone or
    * archived. It is from the person who linked the place, with `operate` at most, and starts its
-   * turn, or with `waits` none until it is started.
+   * turn, or with `waits` none until it is started. `work` is the number its link's switch was on
+   * under, for one that may start real work (`work.ts`), and `others` says it holds someone else's
+   * words.
    */
   "chat.message"(state, { payload, at }, newId) {
-    const { botId, person, text, via, waits } = payload as {
+    const { botId, person, text, via, waits, work, others } = payload as {
       botId: string;
       person: string;
       text: string;
       via: ChatService;
       waits: boolean;
+      work?: number;
+      others?: boolean;
     };
     const bot = state.bot(botId);
     if (bot?.status !== "ready") return { refused: "That bot is not ready." };
@@ -51,7 +62,13 @@ export const CHAT_DECIDERS: Record<string, Decider> = {
     const made = { botId, title: "", ...chatOfRoutine(state, { person, allowed: null }) };
     const created = open ? [] : [{ kind: "task.created", taskId, payload: made }];
     const speaker = carriedRoutine(state, { person, allowed: "operate" });
-    const from = { via, botId, ...(speaker && { speaker }) };
+    const from = {
+      via,
+      botId,
+      ...(speaker && { speaker }),
+      ...(work !== undefined && { work }),
+      ...(others && { others }),
+    };
     const task = open ?? { id: taskId, titleSource: null };
     const sent = sendToTask(state, taskId, text, newId, from, task);
     if (!waits) return { ...sent, events: [...created, ...sent.events] };
@@ -66,6 +83,25 @@ export const CHAT_DECIDERS: Record<string, Decider> = {
   },
 
   /**
+   * A request wanted an account its chat is closed to: the chat says so, and why, in one line.
+   * `closed` names the turn to `Chat`, which offers its person a new chat.
+   */
+  "chat.closed"(state, { payload }, newId) {
+    const turn = state.turn(String(payload.turnId));
+    const how = turn && accountsClosedBy(state, turn.id);
+    if (turn === undefined || how === undefined) return GONE;
+    const line = {
+      messageId: newId(),
+      role: "system",
+      text: CLOSED[how],
+      status: "whole",
+      ordinal: nextOrdinal(state, turn.taskId),
+      closed: turn.id,
+    };
+    return { events: [{ kind: "message.sent", taskId: turn.taskId, payload: line }], effects: [] };
+  },
+
+  /**
    * A message that waited gets its turn, and names its task as any other does. One with files,
    * which came after it did, is sent again with them in its place, saying which didn't come.
    */
@@ -76,12 +112,21 @@ export const CHAT_DECIDERS: Record<string, Decider> = {
     if (task === undefined || task.archivedAt !== null) return GONE;
     const { files: ids = [], missing = [] } = payload as { files?: string[]; missing?: string[] };
     if (ids.length > 0 || missing.length > 0) {
-      const { botId, person, via } = payload as { botId: string; person: string; via: ChatService };
+      const { botId, person, via, work } = payload as {
+        botId: string;
+        person: string;
+        via: ChatService;
+        work?: number;
+      };
       const carried = messageFiles(state, task.id, ids);
       if ("refused" in carried) return carried;
       const text = [message.text.trim(), missing.length > 0 && missingLine(missing, via)];
       const speaker = carriedRoutine(state, { person, allowed: "operate" });
-      const from = { via, botId, files: carried.files, ...(speaker && { speaker }) };
+      const from = {
+        ...{ via, botId, files: carried.files },
+        ...(speaker && { speaker }),
+        ...(work !== undefined && { work }),
+      };
       const said = text.filter(Boolean).join("\n\n");
       const sent = sendToTask(state, task.id, said, newId, from);
       const names = carried.files.map(({ name }) => name).join(", ");
@@ -100,10 +145,15 @@ export const CHAT_DECIDERS: Record<string, Decider> = {
     };
   },
 
-  /** A message that waited goes, as one cancelled before its bot had it does. */
+  /**
+   * A message that waited goes, as one cancelled before its bot had it does. With `alone` its task
+   * goes too, as nothing else was ever in it: the next message there starts a new one.
+   */
   "chat.dismiss"(state, { payload }) {
     const message = state.message(String(payload.messageId));
     if (message === undefined || !waitsForStart(state, message)) return GONE;
-    return { events: [goes(message)], effects: [] };
+    const { botId } = state.task(message.taskId)!;
+    const left = { kind: "task.deleted", taskId: message.taskId, payload: { botId } };
+    return { events: [goes(message), ...(payload.alone === true ? [left] : [])], effects: [] };
   },
 };

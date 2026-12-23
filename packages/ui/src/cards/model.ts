@@ -135,6 +135,8 @@ export type ApprovalView = {
   askerLine: string | null;
   /** Why the agent says it asks, when it gave a reason; or what an `ownSetting` card does. */
   reason: string | null;
+  /** What allowing it ends, where the engine says so. */
+  ends: string | null;
   warnings: string[];
   /** The exact text decided on, and its label. */
   exact: { label: string; text: string } | null;
@@ -307,6 +309,9 @@ export function approvalView(
     summary,
     askerLine,
     reason: asks ? asks.line : (headline && card.action?.reason) || null,
+    ends: card.action?.closesAccounts
+      ? `If you allow this, ${own} can't use your accounts in this chat any more.`
+      : null,
     warnings: approvalWarnings(card),
     exact,
     argv,

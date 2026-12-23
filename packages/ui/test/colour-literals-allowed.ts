@@ -403,6 +403,14 @@ export const ALLOWED: Record<string, Partial<Record<LiteralKind, AllowedLiterals
       },
     },
   },
+  "team-chat/open-chat.css": {
+    mask: {
+      reason: "An alpha mask: only its opacity is used, and it is never painted.",
+      literals: {
+        "#000": 1,
+      },
+    },
+  },
   "work/computer.css": {
     paint: {
       reason: "The computer view shows another screen, and is dark in every theme.",

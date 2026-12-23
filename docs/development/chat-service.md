@@ -21,7 +21,7 @@ The host holds these by name. No value is in the repository. A service missing o
 | `DISCORD_LISTENER_KEY`   | The listener's public key. Without it there is no listener.              |
 | `CHAT_DAY_REQUESTS`      | What the host allows in a day. Without it, the free plan's 100,000.      |
 
-Slack sends events to `/slack/events` and presses and shortcuts to `/slack/actions`. Its message shortcut has the callback id `ask`. Discord sends commands to `/discord/interactions` and webhook events to `/discord/events`. The return addresses are `/slack/return` and `/discord/return`. `/open/slack` is the page that a button in Slack leads to, since those open only web addresses. It opens `clawtrate://connections/slack` and says in words where that is.
+Slack sends events to `/slack/events` and presses and shortcuts to `/slack/actions`. Its message shortcut has the callback id `ask`. Discord sends commands to `/discord/interactions` and webhook events to `/discord/events`. The return addresses are `/slack/return` and `/discord/return`. `/open/slack` is the page that a button in Slack leads to, since those open only web addresses. It opens `clawtrate://connections/slack` and says in words where that is. `/open` is the same for a line that says a bot waits, in Slack and in Discord. It opens `clawtrate://open`, which only brings Clawtrate forward.
 
 ## Limits
 
@@ -38,6 +38,8 @@ The listener hears one person 40 times a minute and 100 times a day. Commands an
 ## The listener
 
 Discord sends mentions and direct messages only over a connection that stays open, signed in as the app's bot. The listener is the small program that holds it ([`src/listener`](../../packages/chat-service/src/listener)). It connects out to Discord and to the service, and opens no port. It keeps no message: what the service hasn't taken yet waits in memory. The two ends check each other's words against [`protocol.ts`](../../packages/chat-service/src/listener/protocol.ts), which lists the only posts the service can ask for.
+
+A line that says a bot works, and the line of an answer that is ready, are kept with a nonce before they are posted, and with the message's id once Discord has said it. When nobody here heard that answer, the same post goes again with the same nonce: Discord then gives the message it already made. It knows a nonce for a few minutes only, so the room's alarm looks for such a line a minute after its post, and nobody asks for it after three. That is one more alarm for a line, also where the id came at once: a direct message costs one more request and six more written rows for it.
 
 It isn't set up anywhere yet. It needs Linux with systemd and Node 26.
 

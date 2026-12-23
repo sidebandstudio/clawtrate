@@ -129,15 +129,21 @@ function thereLine(card: ApprovalCard, bot: Bot, env: CardEnv): string {
   return mailWords(mailShown(card, mail), mail, bot.name, false, machine, card).line;
 }
 
-/** One request: when it goes with focus inside it, focus goes to the line of the card it was in. */
+/**
+ * One request: when it goes with focus inside it, focus goes to the line of the card it was in, or,
+ * in a bot team's open chat, to the name of the bot over it.
+ */
 function BotRequest({ children }: { children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = box.current;
     // Still on the page here: layout cleanups run before it goes.
     return () => {
-      if (element?.contains(document.activeElement))
-        element.closest("details")?.querySelector("summary")?.focus({ preventScroll: true });
+      if (!element?.contains(document.activeElement)) return;
+      const line =
+        element.closest("details")?.querySelector("summary") ??
+        element.closest(".team-said")?.querySelector<HTMLElement>(".team-meta");
+      line?.focus({ preventScroll: true });
     };
   }, []);
   return <div ref={box}>{children}</div>;

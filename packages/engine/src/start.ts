@@ -673,8 +673,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     }
     // Before any app is let in, and while no call of this process can send: an email the process
     // that ended left sending had no answer from Gmail recorded, and ends as not confirmed. A card
-    // it left waiting has no call to send it, and closes unanswered.
-    if (record.view((state) => state.sendingMail().length + state.unansweredMail().length > 0))
+    // it left waiting has no call to send it, and closes unanswered. Each email's entry in the access
+    // log that it left under way ends as its card did.
+    if (
+      record.sendsPending() ||
+      record.view((state) => state.sendingMail().length + state.unansweredMail().length > 0)
+    )
       record.commit({
         id: `mail-restarted:${randomUUID()}`,
         kind: "mail.restarted",
@@ -1101,6 +1105,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           db: opened.db,
           clock,
           onlyAnswers: (agent) => agents.get(agent)?.capabilities().answersOnly === true,
+          works: (agent) => {
+            const can = agents.get(agent)?.capabilities();
+            return can?.ownFolderOnly === true && (can.asksEveryTime ?? false);
+          },
           uploads: uploads!,
           bytes: fileBytes,
           // What waits for a yes, or an answer that is in Clawtrate alone.

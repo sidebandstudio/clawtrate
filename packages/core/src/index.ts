@@ -1,6 +1,7 @@
 export { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
 export * from "./types.ts";
 export * from "./bot-teams.ts";
+export * from "./open-chat.ts";
 export * from "./store.ts";
 export * from "./gateway-names.ts";
 export * from "./host.ts";

@@ -8,6 +8,7 @@
 //   others     as linked, and another Owner, Rae, has Quartermaster answering Rae's Slack messages
 //   use        as linked, with Otto let to use what it can use in Clawtrate
 //   nouse      as linked, with a bot on Codex in Slack, which can't be let to
+//   update     as linked, with Claude Code too old to let Otto use its tools
 //   channel    as linked, and Quartermaster answers in Slack's #desk too
 //   read       as channel, with Read channel on
 //   asking     as channel, and Slack open in the browser for Read channel's permission
@@ -60,6 +61,7 @@ const SCENES = [
   "others",
   "use",
   "nouse",
+  "update",
   "channel",
   "read",
   "asking",
@@ -275,6 +277,8 @@ function sceneState(scene: ServicesScene, bots: readonly { id: string }[]): Serv
       return { ...base, links: [{ ...SLACK, use: "on" }, DISCORD] };
     case "nouse":
       return { ...base, links: [{ ...SLACK, botId: "marlow", use: "codex" }, DISCORD] };
+    case "update":
+      return { ...base, links: [{ ...SLACK, needsUpdate: true }, DISCORD] };
     case "channel":
       return { ...base, links: [SLACK, DESK, DISCORD] };
     case "read":

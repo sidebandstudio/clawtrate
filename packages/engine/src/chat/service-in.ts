@@ -25,6 +25,8 @@ export interface Delivered {
   place: ChatPlace & { threadId: string };
   sentAt: number;
   reply?: ReplyToken;
+  /** Sent in the person's own direct messages with the app, not only answered privately. */
+  direct: boolean;
   what:
     | { kind: "message"; text: string; files: ChatServiceFile[] }
     | { kind: "ask"; text: string; files: ChatServiceFile[]; own: boolean; question: string }
@@ -132,6 +134,7 @@ export function deliveredOf(delivery: ChatDelivery): Delivered | undefined {
       audience,
     },
     sentAt: sentAt as number,
+    direct: service === "slack" ? frame.direct === true : frame.unsigned === "direct",
     ...(reply && { reply: { token: String(reply.token), until: Number(reply.until) } }),
     what,
   };
@@ -142,6 +145,9 @@ const DISCORD_EPOCH = 1_420_070_400_000n;
 const SNOWFLAKE = /^\d{15,20}$/;
 const madeAt = (id: string): number => Number((BigInt(id) >> 22n) + DISCORD_EPOCH);
 const SPKI = Buffer.from("302a300506032b6570032100", "hex");
+
+/** What Discord calls the app's own direct messages, beside a server and a group of people. */
+const BOT_DM = 1;
 
 /** Whether Discord signed `body` at `timestamp` with the app's `key`. */
 export function discordSigned(
@@ -173,6 +179,8 @@ interface DiscordSays {
   /** The channel a thread is in. */
   parentId: unknown;
   guildId: string | undefined;
+  /** Sent in the app's own direct messages, as Discord names the place it was used in. */
+  direct: boolean;
   sentAt: number;
   token: string;
   data: Fields;
@@ -188,7 +196,7 @@ function discordSays(body: string): DiscordSays | undefined {
     return undefined;
   }
   const user = fields(fields(frame?.member)?.user) ?? fields(frame?.user);
-  const { channel_id: placeId, guild_id: guildId, id, token, type } = frame ?? {};
+  const { channel_id: placeId, context, guild_id: guildId, id, token, type } = frame ?? {};
   const data = fields(frame?.data);
   if (
     typeof id !== "string" ||
@@ -206,6 +214,7 @@ function discordSays(body: string): DiscordSays | undefined {
     placeId,
     parentId: fields(frame?.channel)?.parent_id,
     guildId: stable(guildId) ? guildId : undefined,
+    direct: context === BOT_DM && guildId === undefined,
     sentAt: madeAt(id),
     token,
     data,
@@ -296,7 +305,7 @@ export function discordChecked(
   )
     return undefined;
   const reply = { token: says.token, until: says.sentAt + 15 * 60_000 };
-  const checked = { ...given, sentAt: says.sentAt, reply };
+  const checked = { ...given, sentAt: says.sentAt, reply, direct: says.direct };
   const { what } = given;
   if (what.kind === "press")
     return says.type === 3 && says.data.custom_id === `${what.press} ${what.card}`

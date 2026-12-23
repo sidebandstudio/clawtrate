@@ -403,6 +403,36 @@ describe("Discord", () => {
     );
   });
 
+  it("#4187: a run that waits in Clawtrate says so with a way there, in one line until its answer comes", async () => {
+    const engine = await world.engine({}, own);
+    await link(engine);
+    await world.post(ask("go"));
+    const delivery = await engine.seen("event");
+    await send(engine, delivery, { as: "status", status: "waiting" });
+    await send(engine, delivery, { as: "status", status: "working" });
+    await send(engine, delivery, { as: "status", status: "waiting" });
+    await send(engine, delivery, { as: "post", text: "done" });
+    const button = { type: 2, style: 5, label: "Open Clawtrate", url: `${ORIGIN}/open` };
+    const waiting = [EDIT, LINES.waiting("Otto"), [{ type: 1, components: [button] }]];
+    expect(answers().map(({ call, body }) => [call, body.content, body.components])).toEqual([
+      waiting,
+      [EDIT, LINES.working("Otto"), []],
+      waiting,
+      [EDIT, "done", []],
+    ]);
+  });
+
+  it("#4187: an answer too long for its card says that to its person, and where to read it", async () => {
+    const engine = await world.engine({}, own);
+    await shared(engine);
+    await world.post(ask("go"));
+    const delivery = await engine.seen("event");
+    await send(engine, delivery, { as: "status", status: "waiting", why: "too-long" });
+    expect(answers().map(({ body }) => body.content)).toEqual([
+      "Otto's answer is too long to show here. Read it in Clawtrate before you post it.",
+    ]);
+  });
+
   it("#4187: no post shows a preview, whatever kind it is", async () => {
     const engine = await world.engine({}, own);
     await shared(engine);
