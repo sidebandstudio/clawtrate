@@ -667,7 +667,7 @@ function WorkItem({
               testID={`${group}-preview-${redact(row.key)}`}
               size={S["text-md"]}
               color="text-muted"
-              numberOfLines={stack ? 2 : 1}
+              numberOfLines={row.whole ? undefined : stack ? 2 : 1}
             >
               {row.draft !== undefined && (
                 <Txt size={S["text-md"]} weight="medium">
@@ -682,7 +682,7 @@ function WorkItem({
               testID={`${group}-call-${redact(row.key)}`}
               size={S["text-sm"]}
               color="text-muted"
-              numberOfLines={stack ? 2 : 1}
+              numberOfLines={row.whole ? undefined : stack ? 2 : 1}
               style={{ fontFamily: FONTS.mono }}
             >
               {call}
@@ -693,7 +693,7 @@ function WorkItem({
               testID={`${group}-change-${redact(row.key)}`}
               size={S["text-sm"]}
               color="text-muted"
-              numberOfLines={stack ? undefined : 2}
+              numberOfLines={stack || row.whole ? undefined : 2}
             >
               {redactExcerpt(row.change)}
             </Txt>

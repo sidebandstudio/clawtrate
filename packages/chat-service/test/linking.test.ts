@@ -288,6 +288,12 @@ describe("linking", () => {
     expect((await world.get("/open/slack?team=T0TEAM")).status).toBe(200);
     expect((await world.post({ path: "/open/slack", init: { method: "POST" } })).status).toBe(405);
     expect((await world.get("/open/other")).status).toBe(404);
+    const app = await world.get("/open");
+    expect(app.headers.get("set-cookie")).toBeNull();
+    const opens = await app.text();
+    expect(opens).toContain('<a href="clawtrate://open">Open Clawtrate</a>');
+    // Nothing of its own address goes into it.
+    expect(await (await world.get("/open?bot=otto&text=hi")).text()).toBe(opens);
   });
 
   describe("a channel, by the link of one's own conversation", () => {

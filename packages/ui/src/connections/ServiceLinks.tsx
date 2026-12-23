@@ -892,9 +892,16 @@ export function useServiceLinks({
                 <InfoTip id={means} about={SERVICE_WORDS.ownTools(bot)} describes={false} />
               )
             }
-            line={codex ? SERVICE_WORDS.useCodex : SERVICE_WORDS.useLine}
+            line={
+              codex
+                ? SERVICE_WORDS.useCodex
+                : link.needsUpdate
+                  ? SERVICE_WORDS.useUpdate
+                  : SERVICE_WORDS.useLine
+            }
             on={on}
-            disabled={codex}
+            // One that is on can always be turned off.
+            disabled={codex || (link.needsUpdate === true && !on)}
             busy={busy}
             testId={`use-${link.id}`}
             onToggle={() => flip("use", link, !on)}

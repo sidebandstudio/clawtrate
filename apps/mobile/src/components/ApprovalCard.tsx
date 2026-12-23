@@ -1,7 +1,10 @@
 import {
   allowedActionOf,
+  ALWAYS_ANY_SITE,
   approvalHeadline,
   decisionRefusal,
+  WEB_ASK_CHARS,
+  webAsk,
   type ApprovalCard as Approval,
   type ApprovalDecision,
   type Bot,
@@ -17,12 +20,14 @@ import {
   resolvedView,
   sendableDecisions,
 } from "../../../../packages/ui/src/cards/model.ts";
+import { macControlWords } from "../../../../packages/ui/src/cards/mac-control-words.ts";
 import { stopAskingWords } from "../../../../packages/ui/src/cards/stop-asking-words.ts";
-import { allowedOn } from "../../../../packages/ui/src/format.ts";
+import { allowedOn, availableMac, engineMachine } from "../../../../packages/ui/src/format.ts";
 import { macAsk } from "../../../../packages/ui/src/needs-you/words.ts";
 import { refusalWords, sendWait } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH } from "../theme/index.ts";
+import { FileNames } from "./FileNames.tsx";
 import { MailCard } from "./MailCard.tsx";
 import { RequestFrame } from "./QuestionCard.tsx";
 import { Button, Txt } from "./ui.tsx";
@@ -63,14 +68,24 @@ export function ApprovalCard({
     );
   const asked = card.plugin?.title ?? "";
   const prompt = card.action?.computer === "consent" ? macAsk(asked, allowedOn(connection)) : asked;
-  const headline = card.action ? approvalHeadline(card.action, prompt) : null;
-  const asks = card.stopAsking && stopAskingWords(bot.name);
+  // What a bot asks to change is one of its settings: only who may change that may allow it.
+  const control = card.action?.macControl !== undefined;
+  const headline = card.action && !control ? approvalHeadline(card.action, prompt) : null;
+  const mac = control ? engineMachine(connection) : undefined;
+  const asks = control
+    ? macControlWords(bot.name, mac)
+    : card.stopAsking && stopAskingWords(bot.name);
+  const mayChange = (now: ConnectionState) =>
+    control ? availableMac(now) !== undefined : now.canManage;
   const title = redact(asks?.title ?? headline?.words ?? prompt);
   const reason = asks?.line ?? card.action?.reason;
+  const web = headline && webAsk(card.action, prompt);
   const call = headline && redact(headline.call);
-  const callText = call && (
-    <Txt testID="approval-call" size={S["text-sm"]} style={{ fontFamily: FONTS.mono }}>
-      {call}
+  // The address or the search a web request is for: on the card itself, and text alone.
+  const webText = web && redact(web.short(WEB_ASK_CHARS));
+  const mono = (testID: string, text: string) => (
+    <Txt testID={testID} size={S["text-sm"]} style={{ fontFamily: FONTS.mono }}>
+      {text}
     </Txt>
   );
   const allowed = card.decision === "allow-always" ? allowedActionOf(card.action) : null;
@@ -97,31 +112,32 @@ export function ApprovalCard({
     );
   }
   if (card.status !== "pending") {
-    const { tag, sentence } = resolvedView(card, [bot], bot, undefined);
+    const { tag, sentence } = resolvedView(card, [bot], bot, undefined, mac);
     const outcome = asks ? redact(sentence) : title;
     return (
       <RequestFrame
         testID="approval-folded"
         folded
-        label={[`${tag}. ${outcome}`, call].filter(Boolean).join(". ")}
+        label={[`${tag}. ${outcome}`, webText ?? call].filter(Boolean).join(". ")}
       >
         <Txt size={S["text-sm"]} weight="medium">
           {tag}
         </Txt>
         <Txt color="text-muted">{outcome}</Txt>
-        {callText}
+        <FileNames files={card.plugin?.files} />
+        {call && mono("approval-call", webText ?? call)}
       </RequestFrame>
     );
   }
 
-  const decisions = sendableDecisions(card, false);
+  const decisions = sendableDecisions(card, false, connection);
   const decide = async (decision: ApprovalDecision) => {
     const state = client.store.get();
     if (
       !enabled ||
       pending.current ||
       !state.connection.canApprove ||
-      (asks && decision !== "deny" && !state.connection.canManage) ||
+      (asks && decision !== "deny" && !mayChange(state.connection)) ||
       sendWait(opened, state) !== null
     )
       return;
@@ -170,6 +186,8 @@ export function ApprovalCard({
       <Txt testID="approval-title" accessibilityRole="header" weight="strong" size={S["text-lg"]}>
         {title}
       </Txt>
+      <FileNames files={card.plugin?.files} />
+      {webText && mono("approval-asked", webText)}
       {reason && (
         <Txt testID="approval-reason" size={S["text-sm"]} color="text-muted">
           {redact(reason)}
@@ -187,15 +205,16 @@ export function ApprovalCard({
             // Its words line up with the card's text above.
             style={{ paddingHorizontal: 0 }}
           />
-          {details && callText}
+          {details && mono("approval-call", call)}
         </View>
       )}
-      {asks && !connection.canManage && <Txt color="text-muted">{redact(asks.notHere)}</Txt>}
+      {asks && !mayChange(connection) && <Txt color="text-muted">{redact(asks.notHere)}</Txt>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
-        {(!asks || connection.canManage) &&
+        {(!asks || mayChange(connection)) &&
           decisions.has("allow-once") &&
           answer("allow-once", allowLabel({ always }), "approval-approve", true)}
-        {always && answer("allow-always", "Always allow", "approval-always")}
+        {always &&
+          answer("allow-always", web?.site ? ALWAYS_ANY_SITE : "Always allow", "approval-always")}
         {answer("deny", "Don't allow", "approval-deny")}
       </View>
       {error && (

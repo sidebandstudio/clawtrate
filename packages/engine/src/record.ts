@@ -7,6 +7,7 @@ import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./sch
 import type { GivenReference } from "./bots/references.ts";
 import { movedBefore } from "./bots/index.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
+import { macLevelOf } from "./bots/mac-level.ts";
 import { markClientUse } from "./bots/make.ts";
 import { listBotRows, toShellBot } from "./bots/record.ts";
 import { withTeamChats } from "./bots/team-chat.ts";
@@ -28,6 +29,7 @@ import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
 import { shellTasks, withArchivedTasks } from "./tasks/state.ts";
 import { accountsEnded, chatsStillUsing, stamped, untrueEnding } from "./turns/speaker.ts";
+import { withLastUse } from "./turns/week-limit.ts";
 import type {
   Command,
   CommitResult,
@@ -263,16 +265,23 @@ export class EngineRecord {
         tasks: withTeamChats(
           this.#db,
           stateView(this.#db, this.#botsRoot, this.pendingMail),
-          shellTasks(this.#db),
+          shellTasks(this.#db, computer),
         ),
-        bots: withArchivedTasks(
+        bots: withLastUse(
           this.#db,
-          withCheckIns(
+          withArchivedTasks(
             this.#db,
-            listBotRows(this.#db, this.#botsRoot).map((bot) => ({
-              ...toShellBot(bot),
-              ...(computer && bot.worksOn === null && { canUseMac: bot.canUseMac }),
-            })),
+            withCheckIns(
+              this.#db,
+              listBotRows(this.#db, this.#botsRoot).map((bot) => ({
+                ...toShellBot(bot),
+                ...(computer &&
+                  bot.worksOn === null && {
+                    canUseMac: bot.canUseMac,
+                    macLevel: macLevelOf(bot),
+                  }),
+              })),
+            ),
           ),
         ),
         botTeams: shellBotTeams(this.#db),
@@ -300,6 +309,17 @@ export class EngineRecord {
     const finish = transaction(this.#db, () => access.beginAccess(this.#db, target));
     this.#accessExpiry.schedule();
     return finish;
+  }
+
+  /** Someone's refused press on an email's Send, one entry for each email and device. */
+  logRefusedPress(press: access.RefusedPress): void {
+    transaction(this.#db, () => access.logPress(this.#db, press));
+    this.#accessExpiry.schedule();
+  }
+
+  /** Whether an email's entry in the access log is still under way (`mail.restarted` ends it). */
+  sendsPending(): boolean {
+    return access.sendsPending(this.#db);
   }
 
   /** A bot's refused try on an account that isn't connected (`connections/log.ts`). */
@@ -777,6 +797,8 @@ export class EngineRecord {
     // An email's card that ended without its email going keeps no files, in the same commit.
     events.push(...endedCardFiles(db, events).map((event) => this.#append(command, event)));
     if (command.kind === "connection.record") bindConnectionSubject(db, command.payload);
+    // The access log's own entries follow the cards this settled, in the same commit.
+    if (command.kind === "mail.restarted") access.settleSends(db);
     markClientUse(db, command, events);
     for (const effect of decision.effects) {
       if (effect.kind === "bot.remove") effect.payload.removedBy = command.deviceId ?? "owner";
@@ -823,6 +845,7 @@ export class EngineRecord {
         String(event.payload.botId),
         String(command.payload.removedBy ?? "owner"),
       );
+    if (event.kind === "task.deleted") access.keepMayHaveGone(this.#db, String(event.taskId));
     project(this.#db, stored);
     return stored;
   }

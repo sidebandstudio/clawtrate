@@ -244,7 +244,7 @@ test("#4146: once the owner says another computer is theirs, Send turns off and 
     await send("ask");
     await engine.openAsOwner(page);
     await botRow(page, "Wren").click();
-    await engine.openPaired(second);
+    const paired = await engine.openPaired(second);
     await botRow(second, "Wren").click();
     await say(page, SEND);
     const here = transcript(page).getByTestId("mail-card");
@@ -253,7 +253,12 @@ test("#4146: once the owner says another computer is theirs, Send turns off and 
 
     const devices = (await engine.owner.read("devices.list", {})) as { id: string }[];
     expect(devices).toHaveLength(1);
-    await engine.owner.call("device.owner.set", { deviceId: devices[0]!.id, ownerDevice: true });
+    const { code } = (await paired.call("device.owner.ask")) as { code: string };
+    await engine.owner.call("device.owner.set", {
+      deviceId: devices[0]!.id,
+      ownerDevice: true,
+      code,
+    });
     // Marking it turns every bot's Send off: the email that waited closes, and nothing is sent.
     for (const card of [there.first(), here.first()])
       await expect(card.getByRole("heading", { level: 2 })).toHaveText("Not sent");

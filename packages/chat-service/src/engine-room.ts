@@ -98,6 +98,8 @@ const KEEPS = {
 export const AWAY_MS = 2 * MINUTE;
 /** One that is there says so within this. */
 export const HERE_MS = 5_000;
+/** One that didn't was gone before it was asked, so it gets only this long to come back by itself. */
+export const BACK_MS = 30_000;
 const MAX_RUNS = 30;
 
 /** Close codes the engine can tell apart. */
@@ -353,16 +355,16 @@ export class EngineRoom implements EnginePort {
     socket.state = { ...rest, signed: false };
     return runs;
   }
-  #shut(socket: RoomSocket, code: number, reason: string): void {
-    this.closed(socket);
+  #shut(socket: RoomSocket, code: number, reason: string, goneFor = 0): void {
+    this.closed(socket, goneFor);
     socket.close(code, reason);
   }
   /** An engine went, whichever end closed it. What it was at work on stays, to be told of. */
-  closed(socket: RoomSocket): void {
+  closed(socket: RoomSocket, goneFor = 0): void {
     if (!socket.state?.signed) return;
     const runs = this.#off(socket);
     if (runs.length === 0) return;
-    const at = this.#parts.now();
+    const at = this.#parts.now() - goneFor;
     this.#host.kept.put("away", { at, runs } satisfies Away);
     this.#wake(at + KEEP_MS);
     this.#alarm();
@@ -420,7 +422,7 @@ export class EngineRoom implements EnginePort {
       const here = await this.#isHere(socket);
       const now = this.#parts.now();
       if (here) this.#change((runs) => runs.filter(({ at }) => at + KEEP_MS > now), now + AWAY_MS);
-      else this.#shut(socket, CLOSED.silent, "silent");
+      else this.#shut(socket, CLOSED.silent, "silent", AWAY_MS - BACK_MS);
       return true;
     }
     const { at, runs } = kept.get<Away>("away")!;

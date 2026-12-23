@@ -122,6 +122,10 @@ export interface BotRow {
   fast: boolean;
   permissions: BotPermissions;
   canUseMac: boolean;
+  /** It may only look at this Mac (`bots/mac-level.ts`). */
+  macViewOnly: boolean;
+  /** The bot's own change to View only that its Undo can still put back. */
+  macLevelChange: string | null;
   /** Whether the person's profile goes into its turns. */
   usesProfile: boolean;
   /** The other bots it takes no new task from; null when everyone may message it. */
@@ -246,7 +250,9 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
   modelSubscription: row.model_subscription == null ? null : String(row.model_subscription),
   effort: row.effort === null ? null : String(row.effort),
   fast: row.fast === 1,
-  canUseMac: row.can_use_mac === 1,
+  canUseMac: Number(row.can_use_mac) > 0,
+  macViewOnly: row.mac_view_only === 1,
+  macLevelChange: row.mac_level_change == null ? null : String(row.mac_level_change),
   usesProfile: row.uses_profile !== 0,
   permissions: String(row.permissions) as BotPermissions,
   closedTo:
@@ -297,7 +303,7 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
 });
 
 /** A bot's usual columns. Reads that need its agent's list ask for it separately. */
-const BOT_COLUMNS = `id, bot_sequence, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions, can_use_mac,
+const BOT_COLUMNS = `id, bot_sequence, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions, can_use_mac, mac_view_only, mac_level_change,
   uses_profile, closed_to_json, rules_json, allowed_json, allowed_at_json, kept_always_json, tools_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
   previous_name, rename_id, commands_rev, picture_rev, instructions_rev, works_on, subscription_chosen, arrival_unconfirmed, arrived, runs_a_day, arrival_join,
   week_tokens, week_pause, week_until, week_told_at, week_told_tokens, week_skipped_at, week_skipped_tokens,
@@ -309,6 +315,8 @@ export interface BotTools {
   tools: string[];
   /** The tool servers its agent's program can't hold a rule for (`ToolsEvent.unheld`). */
   unheld?: string[];
+  /** Tools of the others it can't hold a rule for (`ToolsEvent.unheldTools`). */
+  unheldTools?: string[];
 }
 
 /**
@@ -321,7 +329,7 @@ export function toolsReported(
   state: { bot(id: string): BotRow | undefined },
   report: Payload,
 ): { botId: string; tools: BotTools } | undefined {
-  const { botId, agent, tools, unheld } = report;
+  const { botId, agent, tools, unheld, unheldTools } = report;
   const bot = typeof botId === "string" ? state.bot(botId) : undefined;
   if (bot === undefined || bot.agent !== agent || !Array.isArray(tools)) return undefined;
   const named = (names: readonly unknown[], fits = isRulePattern) =>
@@ -332,6 +340,7 @@ export function toolsReported(
     agent: bot.agent,
     tools: named(tools),
     ...(Array.isArray(unheld) ? { unheld: named(unheld, isServerForm) } : {}),
+    ...(Array.isArray(unheldTools) ? { unheldTools: named(unheldTools, isServerForm) } : {}),
   };
   if (JSON.stringify(bot.tools) === JSON.stringify(kept)) return undefined;
   return { botId: bot.id, tools: kept };
@@ -371,7 +380,12 @@ export const toShellBot = (row: BotRow): ShellBot => {
       ? {}
       : {
           rules: row.rules,
-          ruleStatus: ruleStatuses(row.rules, RULES_ENFORCED[agent] ?? [], reported?.unheld),
+          ruleStatus: ruleStatuses(
+            row.rules,
+            RULES_ENFORCED[agent] ?? [],
+            reported?.unheld,
+            reported?.unheldTools,
+          ),
         }),
     ...(row.allowed.length === 0
       ? {}
@@ -1133,6 +1147,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
               ...(source.rules === null ? {} : { rules: source.rules }),
               ...(source.runsADay === null ? {} : { runsADay: source.runsADay }),
               ...(source.weekLimit === null ? {} : { weekLimit: source.weekLimit }),
+              ...(source.macViewOnly && { macViewOnly: true }),
             },
           },
           mainTaskCreated(bot.id, newId()),
@@ -1750,13 +1765,20 @@ const keepWeekLimit = (db: DatabaseSync, botId: string, limit: KeptWeekLimit | n
 
 export const BOT_PROJECTORS: Record<string, Projector> = {
   /**
-   * With `modelSubscription`, a copy's: its model's choice is its source's as kept. With `rules` or
-   * `runsADay`, a copy's or a made bot's: its source's or its maker's. With `usesProfile` false, a
-   * made bot's whose maker has the profile off.
+   * With `modelSubscription`, a copy's: its model's choice is its source's as kept. With `rules`,
+   * `runsADay` or `macViewOnly`, a copy's or a made bot's: its source's or its maker's. With
+   * `usesProfile` false, a made bot's whose maker has the profile off.
    */
   "bot.reserved": (db, event) => {
-    const { subscription, modelSubscription, rules, usesProfile, runsADay, weekLimit } =
-      event.payload;
+    const {
+      subscription,
+      modelSubscription,
+      rules,
+      usesProfile,
+      runsADay,
+      weekLimit,
+      macViewOnly,
+    } = event.payload;
     const bot = botOf(event);
     insertBot(
       db,
@@ -1772,6 +1794,8 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       db.prepare("UPDATE bots SET runs_a_day = ? WHERE id = ?").run(runsADay, bot.id);
     }
     if (weekLimit != null) keepWeekLimit(db, bot.id, weekLimit as KeptWeekLimit);
+    if (macViewOnly === true)
+      db.prepare("UPDATE bots SET mac_view_only = 1 WHERE id = ?").run(bot.id);
     if (usesProfile === false) {
       db.prepare("UPDATE bots SET uses_profile = 0 WHERE id = ?").run(bot.id);
     }

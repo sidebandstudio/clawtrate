@@ -1,0 +1,45 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Real estate, Pip leads. Who can see this?": Real estate
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Real estate" [level=1]
+    - text: Today 5:37 PM
+    - group "You":
+      - paragraph: Is 14 Willow Lane worth a tour?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group: Pip asked Otto and Marlow
+    - article "Otto":
+      - heading "Otto Open in Otto" [level=2]:
+        - text: Otto
+        - button "Open in Otto"
+      - region "Otto wants to run a command. Needs approval.":
+        - heading "Otto wants to run a command" [level=2]
+        - group: Details
+        - button "Allow once"
+        - button "Always allow"
+        - button "Don't allow"
+    - article "Marlow":
+      - heading "Marlow Open in Marlow" [level=2]:
+        - text: Marlow
+        - button "Open in Marlow"
+      - 'region "Marlow asks: Which day suits you for the tour?"':
+        - heading "Which day suits you for the tour?" [level=2]
+        - radiogroup "Which day suits you for the tour?":
+          - listitem:
+            - radio "Thursday at 5:30 PM"
+          - listitem:
+            - radio "Saturday at 10:00 AM"
+        - textbox "Type your own answer"
+        - button "Send this answer" [disabled]
+    - button "Otto and Marlow need you. Show the team.": Otto and Marlow need you
+    - status
+  - button "Attach files"
+  - textbox "Message Pip"
+  - button "Stop everyone in Real estate": Stop all
+  - status
+- status

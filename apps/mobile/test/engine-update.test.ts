@@ -39,7 +39,7 @@ describe("F-791: on iPhone, the engine's restart for its update", () => {
 
 describe("#3737: iPhone update words name the computer and Clawtrate", () => {
   it("offers Update Clawtrate on the computer, says the computer restarts it, and names it in a failure", () => {
-    const on = { computer: "Garden Mac", working: [] };
+    const on = { computer: "Garden Mac", working: [], connected: true };
     expect(updateView({ phase: "available", current: "1.0.0", newest: "1.2.0" }, on)).toMatchObject(
       {
         title: "Clawtrate 1.2.0 is available for Garden Mac",
@@ -61,5 +61,41 @@ describe("#3737: iPhone update words name the computer and Clawtrate", () => {
     ])
       for (const words of [view?.title, view?.line, view?.primary?.label])
         expect(words ?? "").not.toMatch(/\bengine\b/i);
+  });
+});
+
+describe("#4704: on iPhone, an update that waits for the bots before its restart", () => {
+  const waiting = { phase: "updating", waitsForBots: true } as const;
+  const strip = (status: ConnectionState["status"]) =>
+    stripFor(
+      {
+        ...initialState,
+        connection: { ...initialState.connection, status, gatewayName: "Garden Mac" },
+        engineUpdate: waiting,
+      } as ClawtrateState,
+      "dropped",
+      null,
+      "Garden Mac",
+    );
+
+  it("says it waits for the bots, offers Update now while connected, and claims no restart when the connection drops", () => {
+    const on = { computer: "Garden Mac", working: [], connected: true };
+    expect(updateView(waiting, on)).toEqual({
+      title: "Updating Clawtrate on Garden Mac…",
+      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
+      secondary: [
+        {
+          id: "engine-update-now",
+          label: "Update now",
+          press: { type: "updateEngine", now: true },
+        },
+      ],
+      busy: true,
+    });
+    expect(updateView(waiting, { ...on, connected: false }).secondary).toEqual([]);
+    expect(updateView({ phase: "updating" }, on).line).toBe(
+      "Downloading and checking the new version.",
+    );
+    expect(strip("reconnecting")?.text).toBe("Reconnecting to Garden Mac");
   });
 });

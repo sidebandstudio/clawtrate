@@ -8,7 +8,9 @@ import {
   gatewayStamp,
   listedBots,
   listedTasks,
+  openServiceWaits,
   sameStamp,
+  serviceWaitId,
   threadChip,
   tasksUnderBot,
   taskWithoutQuietLines,
@@ -18,6 +20,7 @@ import {
   type SidebarPrefs,
   type Task,
   type ThreadLink,
+  webAsk,
 } from "@clawtrate/core";
 import type { DraftPreview } from "./drafts.ts";
 import { gatewayOwnsUnread } from "./presentation/access.ts";
@@ -42,9 +45,12 @@ import { awayMachine, WORKS_ON_WORDS } from "../../../packages/ui/src/bots/works
 import {
   macAsk,
   needsYouWords,
+  ROW_CHARS,
   type NeedsYouRow,
 } from "../../../packages/ui/src/needs-you/words.ts";
-import { allowedOn } from "../../../packages/ui/src/format.ts";
+import { macControlTitle } from "../../../packages/ui/src/cards/mac-control-words.ts";
+import { waitTitle } from "../../../packages/ui/src/cards/service-card-words.ts";
+import { allowedOn, engineMachine } from "../../../packages/ui/src/format.ts";
 
 export type BotRow = {
   bot: Bot;
@@ -312,6 +318,8 @@ export type WorkRow = {
   call?: string;
   /** What answering the request the engine says the task waits on changes. */
   change?: string;
+  /** Its words hold an address or a search, already cut to fit: they show to their end. */
+  whole?: true;
   /** The id of a request answered or closed since Home listed it: the row is quiet. */
   settled?: string;
 };
@@ -361,6 +369,21 @@ export function homeWork(
         at: Math.max(task.updatedAt ?? 0, draft?.at ?? 0),
       };
       all.push(row);
+      // What waits from Slack or Discord, whatever the task's own status (#4898). It is answered on
+      // the computer for now: the row names no card, so its tap only opens the chat.
+      if (current)
+        for (const wait of openServiceWaits(task))
+          needs.push({
+            bot,
+            key: task.key,
+            task,
+            title: row.title,
+            preview: waitTitle(wait),
+            badge: "Approval",
+            unread: row.unread,
+            at: wait.at,
+            card: serviceWaitId(wait.seq),
+          });
       const loaded = state.transcripts[task.key];
       const transcript = loaded?.status === "ready" ? loaded : null;
       if (current && task.status === "waiting" && task.waitingFor)
@@ -380,13 +403,18 @@ export function homeWork(
           .map((card) => {
             const title = card.plugin?.title ?? "";
             const prompt = card.action?.computer === "consent" ? macAsk(title, on) : title;
-            const headline = card.action ? approvalHeadline(card.action, prompt) : null;
+            const control = card.action?.macControl !== undefined;
+            const headline = card.action && !control ? approvalHeadline(card.action, prompt) : null;
+            const web = webAsk(card.action, prompt);
             return {
               card: card.id,
               badge: "Approval" as const,
               at: card.createdAt ?? 0,
-              preview: headline?.words ?? prompt,
-              ...(headline && { call: headline.call }),
+              preview: control
+                ? macControlTitle(bot.name, engineMachine(state.connection))
+                : (headline?.words ?? prompt),
+              ...(headline && { call: web?.short(ROW_CHARS) ?? headline.call }),
+              ...(web && { whole: true as const }),
             };
           }),
       ].sort((a, b) => a.at - b.at);
@@ -401,6 +429,7 @@ export function homeWork(
           preview: asked?.decision || (task.preview ?? ""),
           at: asking?.createdAt ?? task.waitingSince ?? task.updatedAt ?? 0,
           ...(asked?.change && { change: asked.change }),
+          ...(asked?.whole && { whole: true }),
         });
       } else if (first) {
         row.badge ??= first.badge;
@@ -457,12 +486,14 @@ export function needsList(
       const bot = state.bots.find((one) => one.id === each.botId);
       const task = state.tasksByBot[each.botId]?.find((one) => one.key === each.taskKey);
       if (!bot || !task) return [];
+      const { decision, whole } = needsYouWords(each, true, allowedOn(state.connection));
       const row: WorkRow = {
         bot,
         key: task.key,
         task,
         title: task.isMain ? bot.name : task.title,
-        preview: needsYouWords(each, true, allowedOn(state.connection)).decision,
+        preview: decision,
+        ...(whole && { whole }),
         badge: null,
         unread: false,
         at: each.asking.createdAt,

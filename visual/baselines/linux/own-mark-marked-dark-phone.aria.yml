@@ -1,0 +1,34 @@
+- status
+- region "homelab Your bots":
+  - button "Back to Computers"
+  - heading "homelab Your bots" [level=3]
+  - text: Connected · over SSH
+  - button "Bring your bots over None found on homelab yet"
+  - text: This Mac Yours
+  - button "Not mine"
+  - dialog "Mark this Mac as yours":
+    - heading "Mark this Mac as yours" [level=2]
+    - button "Close"
+    - status:
+      - paragraph: homelab now knows this Mac is yours.
+    - button "Done"
+  - heading "Phones and other apps" [level=4]
+  - text: Connect a phone Makes a setup code for homelab.
+  - button "Make a code"
+  - region "Paired devices":
+    - heading "Paired devices" [level=4]
+    - text: MacBook ProThis device Connected
+    - button "Rename MacBook Pro": Rename
+    - text: iPhone Last seen yesterday 5:40 PM Paired Oct 17, 6:40 PM
+    - button "Rename iPhone, paired Oct 17, 6:40 PM": Rename
+    - button "Remove iPhone, paired Oct 17, 6:40 PM": Remove
+    - text: iPhone Connected Paired Nov 14, 5:40 PM
+    - button "Rename iPhone, paired Nov 14, 5:40 PM": Rename
+    - button "Remove iPhone, paired Nov 14, 5:40 PM": Remove
+    - text: iPad Last seen Wed, Nov 11 5:40 PM
+    - button "Rename iPad": Rename
+    - button "Remove iPad": Remove
+  - button "Details"
+  - button "Remove Clawtrate from homelab…"
+  - status: homelab now knows this Mac is yours.
+- status

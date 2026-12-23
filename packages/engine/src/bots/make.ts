@@ -218,8 +218,8 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
       events: [
         {
           ...reserved,
-          // Its rules, its limit and its use of the profile are the maker's: a bot can't make one
-          // that may do more than it may.
+          // Its rules, its limit, its use of the profile and View only of the Mac are the maker's:
+          // a bot can't make one that may do more than it may.
           payload: {
             ...reserved.payload,
             modelSubscription: maker.modelSubscription,
@@ -227,6 +227,7 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
             ...(maker.runsADay === null ? {} : { runsADay: maker.runsADay }),
             ...(maker.weekLimit === null ? {} : { weekLimit: maker.weekLimit }),
             ...(maker.usesProfile ? {} : { usesProfile: false }),
+            ...(maker.macViewOnly && { macViewOnly: true }),
           },
         },
         // Its main chat is from the person whose words asked for it.

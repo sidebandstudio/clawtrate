@@ -14,6 +14,24 @@ let world: World;
 beforeEach(async () => void (world = await createWorld()));
 afterEach(() => world.close());
 
+/** "Open Clawtrate", under a line that says a bot waits there. */
+const OPENS = [
+  {
+    blocks: [
+      {
+        type: "actions",
+        elements: [
+          {
+            type: "button",
+            action_id: "open",
+            url: `${ORIGIN}/open`,
+            text: { type: "plain_text", text: "Open Clawtrate" },
+          },
+        ],
+      },
+    ],
+  },
+];
 const texts = (method: string) => world.slack.of(method).map((call) => call.body.text);
 
 describe("a message from Slack", () => {
@@ -32,6 +50,7 @@ describe("a message from Slack", () => {
       placeId: ANA,
       senderId: ANA,
       audience: "private",
+      direct: true,
       files: [],
     });
     await world.host.settled();
@@ -271,6 +290,47 @@ describe("a message from Slack", () => {
     ).toBeDefined();
   });
 
+  it("#4187: says that something was sent in the person's own direct messages only when it was", async () => {
+    const engine = await world.engine();
+    await world.link(engine);
+    const ask = (trigger: string, channel: string, author: string) =>
+      world.post(
+        world.slackAction({
+          type: "message_action",
+          callback_id: "ask",
+          trigger_id: trigger,
+          response_url: "https://hooks.slack.com/actions/T0/1/abc",
+          channel: { id: channel },
+          message: { user: author, text: "ship it on Friday", ts: "1700000009.000200" },
+        }),
+      );
+    let had = 0;
+    const said = async () => {
+      had += 1;
+      await vi.waitFor(() => expect(engine.deliveries).toHaveLength(had));
+      return (engine.deliveries.at(-1) as { direct?: true }).direct;
+    };
+    // Before a message to the app itself, nothing says which conversation is theirs.
+    await ask("trigger-1", "D0ANA", ANA);
+    expect(await said()).toBeUndefined();
+    const first = world.direct("What's next?");
+    await world.post(world.event(first));
+    expect(await said()).toBe(true);
+    // A reply in its thread.
+    await world.post(world.event({ ...world.direct("And then?"), thread_ts: first.ts }));
+    expect(await said()).toBe(true);
+    let trigger = 1;
+    for (const author of [ANA, "U0OTHER"])
+      for (const [channel, direct] of [
+        ["C0NEVERADDED", undefined],
+        ["D0COLLEAGUE", undefined],
+        ["D0ANA", true],
+      ] as const) {
+        await ask(`trigger-${++trigger}`, channel, author);
+        expect(await said(), `${author} in ${channel}`).toBe(direct);
+      }
+  });
+
   it("#4187: 'Ask' by someone with no bot is answered each time, a few times a minute, and nothing is kept", async () => {
     const engine = await world.engine();
     await world.link(engine);
@@ -375,6 +435,7 @@ describe("a message from Slack", () => {
       value: { outcome: "posted" },
     });
     expect(texts("respond")).toEqual([LINES.working("Otto"), LINES.waiting("Otto")]);
+    expect(world.slack.of("respond").at(-1)!.body.attachments).toEqual(OPENS);
     world.pass(30 * 60_000);
     expect(await send(reply, post)).toMatchObject(late);
     expect(world.host.everything()).not.toContain("hooks.slack.com");
@@ -463,6 +524,10 @@ describe("a message from Slack", () => {
       ],
       [{ why: "look" }, "Otto couldn't answer this. You can see why in Clawtrate."],
       [{ why: "kept" }, "Otto's whole answer is in Clawtrate."],
+      [
+        { why: "changed" },
+        "This stopped because the bot's settings here changed in Clawtrate. Ask again.",
+      ],
     ] as const) {
       await ends(what);
       expect(texts("chat.postMessage").at(-1)).toBe(line);
@@ -695,6 +760,54 @@ describe("a visible sign", () => {
     await world.post(world.event(world.direct("go")));
     await world.host.settled();
     expect(texts("chat.postMessage")).toEqual([line]);
+    const { attachments } = world.slack.of("chat.postMessage")[0]!.body;
+    expect(attachments).toEqual(result === "waiting" ? OPENS : undefined);
+  });
+
+  it("#4187: an answer too long for its card says that, and where to read it", async () => {
+    const own = engineKey();
+    const engine = await world.engine({}, own);
+    const linkId = await world.link(engine);
+    await world.post(world.event(world.direct("go")));
+    const { threadId } = await engine.seen("event");
+    await world.host.settled();
+    world.slack.calls.length = 0;
+    const say = (sendId: string, why: string) =>
+      engine.call({
+        ...{ kind: "send", sendId, linkId, threadId, at: world.now() },
+        what: { as: "status", status: "waiting", why },
+      });
+    await say("send-1", "too-long");
+    // One this service doesn't know adds nothing.
+    await say("send-2", "canary");
+    expect(texts("chat.postMessage")).toEqual([
+      "Otto's answer is too long to show here. Read it in Clawtrate before you post it.",
+      LINES.waiting("Otto"),
+    ]);
+    for (const { body } of world.slack.of("chat.postMessage"))
+      expect(body.attachments).toEqual(OPENS);
+  });
+
+  it("#4187: a run that waits in Clawtrate says so with a way there, and works again once it is answered", async () => {
+    const own = engineKey();
+    const engine = await world.engine({}, own);
+    const linkId = await world.link(engine);
+    await world.post(world.event(world.direct("go")));
+    const { threadId } = await engine.seen("event");
+    await world.host.settled();
+    world.slack.calls.length = 0;
+    const say = (sendId: string, status: "waiting" | "working") =>
+      engine.call({
+        ...{ kind: "send", sendId, linkId, threadId, at: world.now() },
+        what: { as: "status", status },
+      });
+    await say("send-1", "waiting");
+    expect(texts("chat.postMessage")).toEqual([LINES.waiting("Otto")]);
+    expect(world.slack.of("chat.postMessage")[0]!.body.attachments).toEqual(OPENS);
+    await say("send-2", "working");
+    expect(world.slack.of("chat.delete")).toHaveLength(1);
+    const statuses = world.slack.of("agents.sessions.setStatus").map(({ body }) => body.status);
+    expect(statuses).toEqual(["active", "processing"]);
   });
 });
 

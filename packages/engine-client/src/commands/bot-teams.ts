@@ -5,11 +5,27 @@ import {
   type BotTeamPress,
   type BotTeamSettings,
   type GatewayStamp,
+  type TeamAsked,
+  type TeamAskedBy,
+  type TeamAskedRead,
+  type TeamEntriesRead,
+  type TeamEntry,
 } from "@clawtrate/core";
+import type {
+  BotTeamAsked,
+  BotTeamAskedBy,
+  BotTeamAskedList,
+  BotTeamEntries,
+  BotTeamEntry,
+} from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable } from "../errors.ts";
+import { approvalCard, drawnAs, questionCard } from "../fold/cards.ts";
+import { runOf } from "../fold/runs.ts";
+import { handedFile } from "../fold/transcript.ts";
 import type { Handlers } from "../session.ts";
 import { heldTo } from "./bots.ts";
+import { holdShown } from "./exchange.ts";
 
 function keepsTeams(client: EngineClient, stamp: GatewayStamp): void {
   heldTo(client, stamp);
@@ -28,11 +44,57 @@ function answering(client: EngineClient, proposal: BotTeamPress | undefined) {
   return { proposal };
 }
 
-const given = ({ name, goal, example, leadBotId, members }: BotTeamSettings) => ({
+/** An engine from before the choice is sent none, and never a team that asks for what it lacks. */
+const routeOf = (client: EngineClient, route: BotTeamSettings["route"]) => {
+  if (client.state.connection.botTeamOpen === true) return { route };
+  if (route === "open") throw new NotAvailable();
+  return {};
+};
+
+const askedBy = ({ at, turnId, messageId }: BotTeamAskedBy): TeamAskedBy => ({
+  at,
+  runId: turnId,
+  messageId,
+});
+
+function entryOf(client: EngineClient, chatId: string, entry: BotTeamEntry): TeamEntry {
+  const { id, at, n, botId, taskId } = entry;
+  const from = { id, at, n, botId, taskKey: taskId, asked: askedBy(entry.asked) };
+  if (entry.kind === "request") {
+    const { request } = entry;
+    return drawnAs(request) === "approval"
+      ? { ...from, kind: "approval", card: approvalCard(request, botId) }
+      : { ...from, kind: "question", card: questionCard(request) };
+  }
+  const handed = entry.files.map((file) => {
+    holdShown(client, chatId, { ...file, taskId });
+    return handedFile(file, at);
+  });
+  return {
+    ...from,
+    kind: "answer",
+    text: client.hideOwn(entry.text),
+    pictures: handed.flatMap((each) => each.pictures ?? []),
+    files: handed.flatMap((each) => each.files ?? []),
+    ...(entry.cut && { cut: true }),
+    ...(entry.late && { late: true }),
+  };
+}
+
+const askedOf = ({ taskId, botId, asked, state, actions, run }: BotTeamAsked): TeamAsked => ({
+  ...{ taskKey: taskId, botId, asked: askedBy(asked), state, actions },
+  run: run && runOf(run, [], [], null),
+});
+
+const given = (
+  client: EngineClient,
+  { name, goal, example, leadBotId, route, members }: BotTeamSettings,
+) => ({
   name,
   goal,
   example,
   leadBotId,
+  ...routeOf(client, route),
   members: members.map(({ botId, role }) => ({ botId, role })),
 });
 
@@ -41,7 +103,7 @@ export const BOT_TEAM_COMMANDS = {
     keepsTeams(client, stamp);
     hasRoom(client);
     const { made } = await client.command("botTeam.create", {
-      ...given(team),
+      ...given(client, team),
       ...answering(client, proposal),
     });
     return { teamId: made[0]! };
@@ -49,7 +111,7 @@ export const BOT_TEAM_COMMANDS = {
   async updateBotTeam({ teamId, revision, team, proposal, stamp }, { client }) {
     keepsTeams(client, stamp);
     await client.command("botTeam.update", {
-      ...{ teamId, revision, ...given(team) },
+      ...{ teamId, revision, ...given(client, team) },
       ...answering(client, proposal),
     });
   },
@@ -78,5 +140,30 @@ export const BOT_TEAM_COMMANDS = {
   async stopBotTeam(command, { client, mine }) {
     mine(command.key);
     await client.command("botTeam.stop", { taskId: command.key });
+  },
+  async readTeamEntries(
+    { key, before, startedKey, stamp },
+    { client, mine },
+  ): Promise<TeamEntriesRead> {
+    heldTo(client, stamp);
+    const taskId = mine(key);
+    if (client.state.connection.botTeamOpen !== true) return { status: "unsupported" };
+    const { entries, earlier } = (await client.read("botTeam.entries", {
+      taskId,
+      ...(before && { before }),
+      ...(startedKey !== undefined && { startedTaskId: startedKey }),
+    })) as BotTeamEntries;
+    return {
+      status: "page",
+      entries: entries.map((entry) => entryOf(client, taskId, entry)),
+      earlier,
+    };
+  },
+  async readTeamAsked({ key, stamp }, { client, mine }): Promise<TeamAskedRead> {
+    heldTo(client, stamp);
+    const taskId = mine(key);
+    if (client.state.connection.botTeamOpen !== true) return { status: "unsupported" };
+    const { asked, more } = (await client.read("botTeam.asked", { taskId })) as BotTeamAskedList;
+    return { status: "read", asked: asked.map(askedOf), ...(more && { more }) };
   },
 } satisfies Handlers;

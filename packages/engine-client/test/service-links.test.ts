@@ -97,6 +97,8 @@ describe("#4187: linking a bot to Slack or Discord", () => {
       { type: "changeServiceLinkPlace", linkId: "l", placeId: "C2", reviewed: 1, stamp },
       { type: "retryServiceLinks", stamp },
       { type: "unlinkService", linkId: "l", reviewed: 1, stamp },
+      { type: "readServiceWaits", key: "t", stamp },
+      { type: "decideServiceWait", seq: 1, decision: "post", digest: "d", stamp },
     ];
     for (const command of commands)
       await expect(me.apply(command), command.type).rejects.toBeInstanceOf(NotAvailable);
@@ -135,6 +137,17 @@ describe("#4187: linking a bot to Slack or Discord", () => {
     const link = await until(me.client, () => links().links[0]);
     expect(link).toMatchObject({ botId: ada, by: null, trouble: null, workspace: "Harbour" });
 
+    // What the bot may use there, on and off again.
+    expect(link.use).toBe("off");
+    for (const on of [true, false]) {
+      const set = { linkId: link.id, on, stamp: stampOf(me) };
+      await expect(
+        me.apply({ type: "setServiceLinkUse", ...set, reviewed: links().reviewed - 1 }),
+      ).rejects.toThrow("has changed");
+      await me.apply({ type: "setServiceLinkUse", ...set, reviewed: links().reviewed });
+      await until(me.client, () => links().links[0]?.use === (on ? "on" : "off"));
+    }
+
     // Drawn before the link was as it is now.
     const change = { linkId: link.id, botId: bea, stamp: stampOf(me) };
     await expect(
@@ -166,7 +179,7 @@ describe("#4187: linking a bot to Slack or Discord", () => {
       return now?.step === "linked" && now;
     });
     expect(made.appId).toBe("A0CLAWTRATE");
-    expect(links().links).toMatchObject([{ botId: ada, offers: [] }]);
+    expect(links().links).toMatchObject([{ botId: ada, offers: ["use"] }]);
     silent = true;
     await linkChannel();
     await until(me.client, () => links().linking?.step === "command");

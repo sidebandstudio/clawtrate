@@ -45,6 +45,7 @@ import {
 import { Avatar } from "./Avatar.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { HOLD_MS, type MessageEnv } from "./MessageActions.tsx";
+import { MessageFiles, type FileOpening } from "./MessageFiles.tsx";
 import { Txt } from "./ui.tsx";
 
 /** Where "Open in <bot>" goes: the task, and the run the message started there, if named. */
@@ -171,6 +172,7 @@ export function MessagedCard({
   cards,
   held,
   column,
+  files,
   onDisclosureChange,
   onOpen,
 }: {
@@ -184,6 +186,8 @@ export function MessagedCard({
   /** What the chat's messages are held in: the sheet and the conversation's scrolls. */
   held: MessageEnv | null | undefined;
   column: Column;
+  /** What opens the message's files. */
+  files?: FileOpening | undefined;
   /** The card or its Raw opened or closed. */
   onDisclosureChange: (open: boolean) => void;
   /** Open another task, from "Open in <bot>". */
@@ -400,6 +404,7 @@ export function MessagedCard({
                   {engine ? W.noTextHere : W.noText}
                 </Txt>
               )}
+              <MessageFiles files={view.sent.files} taskKey={taskKey} opening={files} />
             </Item>
           )}
           {view.only === undefined && back?.kind === "live" && (

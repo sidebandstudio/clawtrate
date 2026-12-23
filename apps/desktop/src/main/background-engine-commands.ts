@@ -11,6 +11,7 @@ export type BackgroundEngineCommand = Extract<
   {
     type:
       | "backgroundEngineCheck"
+      | "backgroundEngineCancel"
       | "backgroundEngineLook"
       | "backgroundEngineConnect"
       | "backgroundEngineWithout"
@@ -28,7 +29,7 @@ export const isBackgroundEngineCommand = (
  */
 export async function answerBackgroundEngineCommand<C extends BackgroundEngineCommand>(
   command: C,
-  here: Pick<ThisMac, "press" | "check"> | null,
+  here: Pick<ThisMac, "press" | "check" | "cancel"> | null,
   caller: () => boolean,
   quitting: () => boolean = () => false,
 ): Promise<BridgeResultFor<C>> {
@@ -36,6 +37,11 @@ export async function answerBackgroundEngineCommand<C extends BackgroundEngineCo
   // A screen's look answers nothing: what it found is on the state.
   if (command.type === "backgroundEngineCheck") {
     if (here !== null && caller() && !quitting()) await here.check().catch(() => {});
+    return undefined as Answer;
+  }
+  // Nor does Cancel: the press it ends answers.
+  if (command.type === "backgroundEngineCancel") {
+    if (caller()) here?.cancel();
     return undefined as Answer;
   }
   if (here === null || !caller())

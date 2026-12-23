@@ -61,6 +61,7 @@ export {
   SIGN_IN_ADDRESS_MAX_CHARS,
   SIGN_IN_BROWSER,
 } from "./claude/launch.ts";
+export { HELPER_TOOLS, QUIET_TOOLS, WEB_TOOLS } from "./claude/asks.ts";
 export { CODEX_HOME_VARIABLE, CODEX_PLANS, CODEX_SIGN_IN } from "./codex/launch.ts";
 export {
   cleanName,

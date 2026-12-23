@@ -27,6 +27,7 @@ import {
   THREAD_DRAG_TYPE,
   tasksUnderBot,
   underRoutine,
+  waitsForPerson,
 } from "@clawtrate/core";
 import {
   createContext,
@@ -642,7 +643,7 @@ function TaskRows({
   const place = rowKey(bot, home);
   const all = selection.showAll.has(place);
   const underRow = routinesUnder(tasks);
-  const waits = (each: readonly Task[]) => each.some((task) => task.status === "waiting");
+  const waits = (each: readonly Task[]) => each.some(waitsForPerson);
   const ofRoutine = (row: RoutineGroup) => routines.find((each) => each.id === row.id);
   const lastRunAt = (row: RoutineGroup) =>
     failedUnlisted(row, ofRoutine(row)) ? ofRoutine(row)!.lastRunAt! : row.runs[0]!.routine!.at;

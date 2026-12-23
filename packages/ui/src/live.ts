@@ -182,6 +182,20 @@ const TOOL_WORDS = new Map<string, ToolWords>([
     ["connect a computer again", "Connecting a computer again", "Connected a computer again"],
   ],
   ["save_gmail_draft", ["save a draft", "Saving a draft", "Saved a draft"]],
+  // A send and a start are their Messaged card once the engine has the record of it.
+  [
+    "list_t3_threads",
+    ["list the T3 Code threads", "Listing the T3 Code threads", "Listed the T3 Code threads"],
+  ],
+  [
+    "read_t3_thread",
+    ["read a T3 Code thread", "Reading a T3 Code thread", "Read a T3 Code thread"],
+  ],
+  ["send_to_t3_thread", ["message T3 Code", "Messaging T3 Code", "Messaged T3 Code"]],
+  [
+    "start_t3_thread",
+    ["start a T3 Code thread", "Starting a T3 Code thread", "Started a T3 Code thread"],
+  ],
 ]);
 const OTHER_TOOL: ToolWords = ["use a tool", "Using a tool", "Used a tool"];
 
@@ -358,6 +372,10 @@ const TOOL_NOUNS: Record<string, string> = {
   propose_brief: "Your brief",
   sign_in_agent: "An agent's sign-in",
   save_gmail_draft: "A draft",
+  list_t3_threads: "T3 Code threads",
+  read_t3_thread: "A T3 Code thread",
+  send_to_t3_thread: "T3 Code",
+  start_t3_thread: "T3 Code",
 };
 
 /** The bold line of an opened Clawtrate tool row: its title, else what the tool acts on. */
@@ -769,6 +787,8 @@ export function composerFor(
     canAnswer?: boolean;
     /** The box holds words alone: with a file, a quote or a chip, Send holds it as a message. */
     wordsOnly?: boolean;
+    /** The engine can make a message wait beside a turn that would take it (`queueSends`). */
+    queueSends?: boolean;
   },
 ): ComposerView {
   const run = currentRun(transcript);
@@ -828,7 +848,8 @@ export function composerFor(
   }
   const waiting = run.state === "waiting" || held || run.pendingCards.length > 0;
   // A turn that queues messages by default still takes answers. Only the menu pick overrides it.
-  const queueQuestion = pending && !run.steerable ? (open?.id ?? pending.id) : null;
+  const queueQuestion =
+    pending && (!run.steerable || options.queueSends) ? (open?.id ?? pending.id) : null;
   const queueInstead = queueQuestion !== null && queueQuestion === options.queueFor;
   const mode: SendMode = held ? (queueInstead ? "queue" : "hold") : (options.chosen ?? "steer");
   const prompt = queueInstead ? `Queue a message for ${options.bot}` : asking;

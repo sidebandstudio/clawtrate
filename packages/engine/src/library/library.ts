@@ -56,7 +56,7 @@ const MAIN = "SKILL.md";
 
 type Answer = { value: unknown } | { refused: string; kind?: "own-skill"; botIds?: string[] };
 type LibraryCall = (payload: Payload, signal?: AbortSignal, caller?: Caller) => Answer;
-type LibraryLook = (payload: Payload) => Promise<Answer>;
+type LibraryLook = (payload: Payload, signal?: AbortSignal, caller?: Caller) => Promise<Answer>;
 
 /** Refused until a person says the bots' own skills of that name go to their archives. */
 class OwnSkillRefusal extends LibraryRefusal {
@@ -75,6 +75,8 @@ export interface SkillStanding {
   current: boolean;
   /** It changed its copy, which it keeps: null when that isn't known. */
   changed: boolean | null;
+  /** Why the bot's last run didn't bring it, when it hasn't come since: one sentence. */
+  left?: string;
 }
 
 /** A file to keep: its path in the skill, its bytes and whether it runs. */
@@ -287,11 +289,19 @@ export function createLibrary(options: {
     if (has === null) throw new LibraryRefusal(libraryNoOwnSkill(current.name));
     return { folder: has.name, given: [has.hash, ...(placing ? [placing.hash] : [])] };
   };
+  /** What a deleted skill held and its history are read with `manage`, which may bring it back. */
+  const bringsBack = (caller: Caller | undefined): boolean =>
+    (caller?.from?.allowed ?? "operate") !== "operate";
+  const mayBringBack = (caller: Caller | undefined): void => {
+    if (!bringsBack(caller)) throw new LibraryRefusal("not allowed");
+  };
   /** The files `library.files` is asked for, each with what reads it, and the hash of them all. */
-  const filesAsked = (payload: Payload) => {
+  const filesAsked = (payload: Payload, caller: Caller | undefined) => {
     if (payload.botId === undefined) {
       const versionId = payload.versionId === undefined ? undefined : text(payload, "versionId");
-      const files = rows.skill(text(payload, "skillId"), versionId).files as LibraryFile[];
+      const skill = rows.skill(text(payload, "skillId"), versionId);
+      if (skill.deleted) mayBringBack(caller);
+      const files = skill.files as LibraryFile[];
       const hash = files.length === 0 ? null : versionHash(files);
       return { hash, files: files.map((file) => ({ ...file, bytes: () => bytesOf(file) })) };
     }
@@ -330,10 +340,10 @@ export function createLibrary(options: {
     };
   /** A read that looks in the bots' folders: one skill a step, so other work goes on between two. */
   const looking =
-    (fn: (payload: Payload) => Generator<void, unknown>): LibraryLook =>
-    async (payload) => {
+    (fn: (payload: Payload, caller: Caller | undefined) => Generator<void, unknown>): LibraryLook =>
+    async (payload, _signal, caller) => {
       try {
-        return { value: await inTurns(fn(payload)) };
+        return { value: await inTurns(fn(payload, caller)) };
       } catch (error) {
         return refusalOf(error);
       }
@@ -368,10 +378,14 @@ export function createLibrary(options: {
     },
     readers: {
       // The skills, by name, with their files and how each stands with each bot; `deleted` lists the
-      // deleted, with the bots each was on for.
-      "library.skills": looking(function* (payload) {
+      // deleted, with the bots each was on for: none to who may not bring one back, so that an app
+      // that reads all its lists at once still gets the others. `botId` tells of that bot alone.
+      "library.skills": looking(function* (payload, caller) {
         const deleted = payload.deleted === true;
-        const bots = botsHere();
+        if (deleted && !bringsBack(caller)) return { skills: [] };
+        const botId = payload.botId === undefined ? undefined : text(payload, "botId");
+        const bots = botsHere(botId);
+        if (botId !== undefined && bots.length === 0) throw new LibraryRefusal(NO_SUCH_BOT);
         const [listed, switched] = [rows.list(deleted), rows.switchedOn()];
         const room = copies.lookRoom();
         const skills = [];
@@ -391,7 +405,11 @@ export function createLibrary(options: {
             const moves = givesWay(own, copy) || keepsName || (itsChanged && own!.had === false);
             const changed = itsChanged || (!moves && !none && copies.isChanged(botId, copy, room));
             const current = !moves && copy.has?.id === copy.now.id;
-            standing.push({ botId, on: copy.on, current, changed });
+            // On its way now, what kept it out before says nothing.
+            const comes = copy.placing?.id === copy.now.id;
+            const waits = copy.on && !current && !comes && changed !== true;
+            const left = waits ? copies.leftWhy(botId, copy) : undefined;
+            standing.push({ botId, on: copy.on, current, changed, ...(left && { left }) });
             yield;
           }
           skills.push({
@@ -416,9 +434,10 @@ export function createLibrary(options: {
         return { skills };
       }),
       // One skill as a version holds it, its current one unless named: `text` is its `SKILL.md`.
-      "library.skill": answer((payload) => {
+      "library.skill": answer((payload, caller) => {
         const versionId = payload.versionId === undefined ? undefined : text(payload, "versionId");
         const skill = rows.skill(text(payload, "skillId"), versionId);
+        if (skill.deleted) mayBringBack(caller);
         const files = skill.files as LibraryFile[];
         const on = rows.switchedOn().get(String(skill.id));
         return {
@@ -431,8 +450,8 @@ export function createLibrary(options: {
       // Every file of a skill with its text, to show what differs: a version's, the bot `botId`'s copy
       // of it, or that bot's own skill `name`. `text` is null for one that isn't text or no longer
       // fits in what one answer holds, `SKILL.md` first; `hash` still tells two such apart.
-      "library.files": answer((payload) => {
-        const { hash, files } = filesAsked(payload);
+      "library.files": answer((payload, caller) => {
+        const { hash, files } = filesAsked(payload, caller);
         let left = BOT_FILE_MAX_BYTES;
         const texts = new Map<string, string>();
         for (const file of files.toSorted((a, b) => +(b.path === MAIN) - +(a.path === MAIN))) {
@@ -452,7 +471,11 @@ export function createLibrary(options: {
         };
       }),
       // Every change and switch of a skill, newest first, with who and when.
-      "library.history": answer((payload) => ({ entries: rows.history(text(payload, "skillId")) })),
+      "library.history": answer((payload, caller) => {
+        const skillId = text(payload, "skillId");
+        if (rows.skill(skillId).deleted) mayBringBack(caller);
+        return { entries: rows.history(skillId) };
+      }),
     },
     callers: {
       /**

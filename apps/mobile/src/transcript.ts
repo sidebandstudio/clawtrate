@@ -54,7 +54,7 @@ import {
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import { actionWords, echoesRunError, isTerminal } from "@clawtrate/core";
+import { actionWords, echoesRunError, isTerminal, openServiceWaits } from "@clawtrate/core";
 import { redactCall } from "./presentation/action-details.ts";
 import { ENDING_WORDS, endPlaces, endingRows, type EndingRow } from "./presentation/endings.ts";
 import { CONVERSATION_WORDS, stampBefore } from "./presentation/conversation-words.ts";
@@ -554,6 +554,7 @@ function rowsOf(
       line.kind === "runs-on-changed" ||
       line.kind === "bot-setting-changed" ||
       line.kind === "run-setting-changed" ||
+      line.kind === "mac-view-only" ||
       line.kind === "routine-changed"
     ) {
       rows.push({ kind: "bot-line", id: item.id, line, maker: botName, makerId: botId });
@@ -899,5 +900,7 @@ export function chatRows(
   if (running) own.push({ kind: "running", id: "running", ...running });
   if (liveAt === null) rows.push(...own);
   else rows.splice(liveAt, 0, ...own);
+  if (openServiceWaits(task).length > 0)
+    rows.push({ kind: "event", id: "service-waits", text: CONVERSATION_WORDS.serviceWaits });
   return rows;
 }

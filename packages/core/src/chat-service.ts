@@ -8,7 +8,7 @@
 import { fromBase64, sha256Hex, toBase64 } from "./bytes.ts";
 
 /** Raised with every change that one side alone would misread. An unknown one never signs in. */
-export const CHAT_PROTOCOL = 2;
+export const CHAT_PROTOCOL = 3;
 /** A frame is refused above this, and `text` above its own bound. */
 export const CHAT_FRAME_MAX_BYTES = 256 * 1024;
 export const CHAT_TEXT_MAX_BYTES = 8 * 1024;
@@ -319,6 +319,11 @@ export type ChatDelivery = ChatServicePlace & {
   signed?: { body: string; signature: string; timestamp: string };
   /** What a Discord delivery without `signed` is. It is never a command or a press. */
   unsigned?: "mention" | "direct";
+  /**
+   * From Slack: sent in the linked person's own direct messages with the app, not only answered
+   * privately. Not said: it was sent anywhere else. Discord says it itself, in what it signed.
+   */
+  direct?: true;
 } & (
     | { kind: "message"; text: string; files: ChatServiceFile[] }
     /** "Ask" on one message. `own`: the linked person wrote it; else its words are a stranger's. */
@@ -442,8 +447,10 @@ export interface ChatSend {
      * The service does nothing with `posted`, except for a line with "See it".
      */
     | { as: "card-gone"; card: string; text?: string; posted?: boolean }
-    /** The working line and its Stop, or that it waits for the person in Clawtrate. */
-    | { as: "status"; status: "working" | "waiting" }
+    /** The working line and its Stop. */
+    | { as: "status"; status: "working" }
+    /** It waits for the person in Clawtrate. `too-long`: no card there can hold the answer. */
+    | { as: "status"; status: "waiting"; why?: "too-long" }
     /**
      * `done` takes either away. `restarted` too, and the person is told to ask again, as the run
      * ended with an engine that stopped. `alone` is its event's id, when only the address that came
@@ -457,10 +464,11 @@ export interface ChatSend {
  * Why an answer isn't there, for the service's fixed words. `limit`: a usage limit is reached, until
  * `until` when that is known. `signed-out`: the bot's agent program is. `model`: its model isn't
  * available. `look`: Clawtrate says what to change first. `again`: asking again may do. `kept`:
- * there is an answer, and all of it is in Clawtrate.
+ * there is an answer, and all of it is in Clawtrate. `changed`: its person changed there what the
+ * bot may do in this place, or which bot it is.
  */
 export interface ChatFailed {
-  why: "limit" | "signed-out" | "model" | "look" | "again" | "kept";
+  why: "limit" | "signed-out" | "model" | "look" | "again" | "kept" | "changed";
   until?: number;
 }
 export type ChatSendOutcome =

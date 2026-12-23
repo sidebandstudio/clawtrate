@@ -9,12 +9,11 @@ import { Fragment, type ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useClawtrateSelector } from "../bridge.tsx";
 import { linkPieces } from "../hand-to.ts";
-import { Markdown } from "../Markdown.tsx";
 import { itemText } from "../message-words.ts";
 import { SentLinksContext, ThreadLinkChip } from "../ThreadLink.tsx";
 import { BotRequests, useOpenWhile, WAITING_WORD } from "./BotRequests.tsx";
 import { useCardEnv, type CardEnv } from "./context.tsx";
-import { LineSummary, NoteItem, rememberReturn, useLanded } from "./MessagedCard.tsx";
+import { BotWords, LineSummary, NoteItem, rememberReturn, useLanded } from "./MessagedCard.tsx";
 import { botFor, clockOf as clock, conversationLine, firstLineOf, spokenLine } from "./model.ts";
 import { Glyph } from "./parts.tsx";
 
@@ -108,11 +107,7 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
             <span>{HANDED_WORDS.replied}</span>
             <time>{clock(handed.answer!.at)}</time>
           </div>
-          {answer && (
-            <div className="exchange-text">
-              <Markdown text={itemText(answer)} reply />
-            </div>
-          )}
+          {answer && <BotWords text={itemText(answer)} open={open} />}
         </div>
       </li>
     );

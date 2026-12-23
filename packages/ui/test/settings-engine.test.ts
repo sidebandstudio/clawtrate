@@ -6,6 +6,7 @@ import {
   initialState,
   type AccountsState,
   type Bot,
+  type BotHome,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
@@ -95,6 +96,7 @@ function draw(
   limits?: ProviderLimits,
   device: Partial<ClawtrateBridge> = {},
   keeps: { botTeams?: boolean } = {},
+  homes?: BotHome[],
 ): string {
   const connection = { ...connectionOf(engine), ...keeps };
   const accounts: AccountsState = { ...ready, accounts: list };
@@ -103,6 +105,7 @@ function draw(
     connection,
     accounts,
     ...(limits && { usage: { ...initialState.usage!, limits } }),
+    ...(homes && { botHomes: homes }),
   };
   const bridge = {
     info: host,
@@ -244,6 +247,57 @@ describe("Settings on the engine", () => {
   it("Updates: the app's own updates alone, no OpenClaw", () => {
     expect(draw("updates", true)).not.toContain("OpenClaw");
     expect(groups(draw("updates", true))).toEqual(["Clawtrate on this device", "Your computers"]);
+  });
+
+  it("#4658: Updates lists each other computer with its engine's version, and each row opens its computer's page", () => {
+    const home = (id: string, change: Partial<BotHome>): BotHome => ({
+      id,
+      name: id,
+      kind: "code",
+      current: false,
+      connected: true,
+      gatewayId: `${id}-engine`,
+      bots: [],
+      tasksByBot: {},
+      ...change,
+    });
+    const rows = (homes: BotHome[]) =>
+      [
+        ...draw("updates", true, [CODEX], info, undefined, {}, {}, homes).matchAll(
+          /<(button|div)[^>]*data-testid="updates-(?:other-)?computer".*?<\/\1>/g,
+        ),
+      ].map(([html, tag]) => [tag, html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|")]);
+    const studio = home("studio", { current: true, engineVersion: "2026.10.6" });
+    const here = home("this Mac", { kind: "here", engineVersion: "1.0.0" });
+    expect(
+      rows([
+        here,
+        studio,
+        home("homelab", { kind: "ssh", engineVersion: "0.9.0" }),
+        // An engine from before it said its version.
+        home("shed", {}),
+        home("attic", { connected: false }),
+      ]),
+    ).toEqual([
+      ["button", "|studio|Engine 2026.10.6|"],
+      ["button", "|This Mac|Engine 1.0.0|"],
+      ["button", "|homelab|Engine 0.9.0|"],
+      ["button", "|shed|"],
+      ["button", "|attic|Offline|"],
+    ]);
+    // Two of one name, and this Mac's two sides, each as Computers names it.
+    expect(
+      rows([
+        home("a1b2", { name: "studio · A1B2", current: true }),
+        home("c3d4", { name: "studio · C3D4", engineVersion: "0.9.0" }),
+      ]).map(([, words]) => words),
+    ).toEqual(["|studio · A1B2|Engine 2026.10.6|", "|studio · C3D4|Engine 0.9.0|"]);
+    expect(
+      rows([
+        home("here", { name: "This Mac, while Clawtrate is open", kind: "here", current: true }),
+        home("background", { name: "This Mac", thisMac: true, engineVersion: "0.9.0" }),
+      ]).map(([, words]) => words),
+    ).toEqual(["|This Mac, while Clawtrate is open|Engine 2026.10.6|", "|This Mac|Engine 0.9.0|"]);
   });
 
   it("#4655: Usage: the plans' limits, and no figure of what bots used until it is read; no budgets", () => {
@@ -715,6 +769,37 @@ describe("#4654: what has moved is found by its old words", () => {
     const icons = [...html.matchAll(/class="b-nav-item"[^>]*><svg[^>]*>(.*?)<\/svg>/g)];
     expect(icons).toHaveLength(12);
     expect(new Set(icons.map(([, drawn]) => drawn)).size).toBe(12);
+  });
+
+  it("#4657: with no bot yet, Computer use is listed in the Mac app on an engine that offers its Mac, and its page opens there", () => {
+    const at = (connection: Partial<ConnectionState>, device: Partial<ClawtrateBridge>) =>
+      draw("computer-use", true, [CODEX], info, undefined, {
+        ...device,
+        getState: () => ({
+          ...initialState,
+          accounts: ready,
+          bots: [],
+          connection: {
+            ...connectionOf(true),
+            scopes: ["read", "operate", "manage", "owner"],
+            macComputer: true,
+            ...connection,
+          },
+        }),
+      });
+    const macApp = { macPermissions: { read: async () => ({}), open: () => {} } };
+    const html = at({}, macApp);
+    expect(nav(html)).toContain("Computer use");
+    expect(html).toContain('data-testid="computer-use"');
+    // Not on Linux, in a browser, on another computer, nor where the engine offers no Mac.
+    const added = { name: "studio", host: "studio", current: true, here: "this Mac" };
+    for (const other of [
+      at({ macComputer: false }, {}),
+      at({}, {}),
+      at({ otherComputer: added } as Partial<ConnectionState>, macApp),
+      at({ macComputer: false }, macApp),
+    ])
+      expect(nav(other)).not.toContain("Computer use");
   });
 
   it("#4654: searching quiet hours with notifications off leaves focus on the page's title, the switch in view", () => {

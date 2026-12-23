@@ -248,8 +248,10 @@
                 <li><a href="#import-bot-file">Import a bot file</a></li>
                 <li><a href="#import-bots">Import from OpenClaw or Hermes</a></li>
                 <li><a href="#agent-tools">Agent tools</a></li>
+                <li><a href="#t3-code">Hand work to T3 Code</a></li>
                 <li><a href="#daily-work">Tasks, files and routines</a></li>
                 <li><a href="#other-machines">Use another machine</a></li>
+                <li><a href="#mark-as-yours">Mark this Mac as yours</a></li>
                 <li><a href="#iphone-beta">Connect an iPhone</a></li>
                 <li><a href="#update-mac">Update Clawtrate</a></li>
               </ol>
@@ -588,6 +590,7 @@
             <div class="rail-fold">
               <ol class="rail-tasks">
                 <li><a href="#where-settings-live">Where settings live</a></li>
+                <li><a href="#weekly-limit">Set a bot’s weekly limit</a></li>
                 <li><a href="#share-a-skill">Share a skill</a></li>
                 <li><a href="#dictate-language">Dictate in another language</a></li>
                 <li><a href="#dictate-own-account">Dictate with your own account</a></li>
@@ -1170,7 +1173,11 @@
               Closing the window doesn't quit Clawtrate. Its icon stays in the Dock, and a click on
               it brings the window back. To quit, press
               <span class="keys"><kbd>⌘</kbd><kbd>Q</kbd></span
-              >.
+              >. The bots under <b>This Mac</b> run in the app, so they stop too. If one of them is
+              still working, Clawtrate asks first. Choose <b>Quit and stop</b> to quit anyway, or
+              <b>Keep working</b> to close the window without quitting. Bots on another computer
+              keep working, and so do bots in an engine that runs in the background on this Mac.
+              Notifications on this Mac stop until you open Clawtrate again.
             </p>
             <!-- windows-installer -->
             <p>
@@ -1326,6 +1333,49 @@
               new task and ask the bot which tools it can use.
             </p>
           </section>
+          <section class="sec" id="t3-code" aria-labelledby="t3-code-title">
+            <h3 id="t3-code-title">
+              Hand work to T3 Code<a
+                class="mark"
+                href="#t3-code"
+                aria-label="Link to Hand work to T3 Code"
+                >#</a
+              >
+            </h3>
+            <p>
+              Ask a bot to hand coding work to T3 Code on the computer where it lives. For example,
+              say “Start a T3 Code thread in my bakery project and fix the empty cart.” A bot can
+              also list a project’s threads, read one and write in one. Bots on Claude Code and
+              Codex can do all of this. Bots on other agent programs can only list and read threads.
+              Tell it the project’s folder, or give it the thread’s link. If Clawtrate can’t find T3
+              Code there, turn on the
+              <b>t3</b> command in T3 Code’s Settings, under <b>About</b>.
+            </p>
+            <p>
+              The first time, a card asks whether to let your bots use T3 Code on that computer.
+              <b>Allow</b> lets every bot there read your threads, write in them and start new ones.
+            </p>
+            <p>
+              Each message a bot sends shows as a <b>Messaged T3 Code</b> card in the chat. Open the
+              card to see what was sent, where it went and what became of it. T3 Code’s answer
+              doesn’t come back by itself: to check how the work went, ask the bot to read the
+              thread.
+            </p>
+            <p>
+              A bot that asks before changes also asks before each message it sends and each thread
+              it starts. The work runs with the access that thread or project has in T3 Code.
+            </p>
+            <p>
+              To turn this off or on again, open <b>Settings</b> → <b>Connections</b> and use the
+              switch beside <b>T3 Code</b>. Only the owner can change it, on that computer or
+              <a href="#mark-as-yours">a device marked as yours</a>. For now, on an iPhone you can
+              only say no when a card asks about T3 Code.
+            </p>
+            <p>
+              That switch controls only Clawtrate’s own connection to T3 Code. Even with it off, a
+              bot that may use a terminal on that computer can still do what you can do there.
+            </p>
+          </section>
           <section class="sec" id="daily-work" aria-labelledby="daily-work-title">
             <h3 id="daily-work-title">
               Tasks, files and routines<a
@@ -1343,6 +1393,19 @@
             <p>
               Everything a bot says while it works stays in the chat, in the order it said it, with
               your messages in between. Nothing it said goes away when the run ends.
+            </p>
+            <p>
+              While a bot works, a line at the end of the chat says what it’s doing, such as
+              <b>Reading files</b>. It also shows how many actions the bot has taken and how long it
+              has worked.
+            </p>
+            <p>
+              To see each action, turn on <b>Show commands</b> in <b>Settings</b> → <b>Advanced</b>.
+              Then click the line to open the run’s actions. When the run ends, the actions stay
+              under one line, such as <b>Worked for 1m 12s</b>. That line also counts any failed
+              actions. If the bot couldn’t finish, the action it failed on stays in the chat. Turn
+              on <b>Show thinking</b> in <b>Settings</b> → <b>Advanced</b> to see the bot’s
+              reasoning when its model shares it.
             </p>
             <p>
               To message another bot from a task, start your message with <b>@</b> and pick the bot.
@@ -1433,6 +1496,50 @@
               with <b>Retry</b>. When you make a bot with more than one computer, choose where it
               lives under <b>Machine</b> on the <b>Runs on</b> step.
             </p>
+          </section>
+          <section class="sec" id="mark-as-yours" aria-labelledby="mark-as-yours-title">
+            <h3 id="mark-as-yours-title">
+              Mark this Mac as yours<a
+                class="mark"
+                href="#mark-as-yours"
+                aria-label="Link to Mark this Mac as yours"
+                >#</a
+              >
+            </h3>
+            <p>
+              When your bots live on another computer, you can mark this Mac as yours there. Then
+              its bots know it’s you, for example when you ask about your other computers. Mark only
+              a device nobody else uses.
+            </p>
+            <p>
+              Open <b>Settings</b> → <b>Computers</b> and choose that computer. If its page has a
+              <b>Switch</b> button, choose that first. Beside <b>Mark this Mac as yours</b>, choose
+              <b>Mark as yours</b>. Clawtrate shows a code that works once and expires after five
+              minutes. It also says where to type the code. That’s one of these two places:
+            </p>
+            <ul>
+              <li>
+                <b>Terminal.</b> Choose <b>Open Terminal</b>, or copy the command and run it where
+                Clawtrate says. Enter that computer’s administrator password, then the code.
+                Terminal then shows a device’s name and when it joined, and asks whether to mark it.
+                Type <b>y</b> only if that is this Mac.
+              </li>
+              <li>
+                <b>Clawtrate on that computer.</b> Open <b>Settings</b> → <b>Computers</b> there.
+                Under <b>Paired devices</b>, choose <b>This is mine</b> beside this Mac, type the
+                code and choose <b>Yes, it’s mine</b>.
+              </li>
+            </ul>
+            <p>
+              To remove the mark, choose <b>Not mine</b> on that computer’s page here, or beside the
+              device under <b>Paired devices</b> in Clawtrate on that computer. The device stays
+              paired.
+            </p>
+            <p>
+              When another device is marked as yours, Clawtrate shows a one-time notice with the
+              device’s name. It also says what to do if that wasn’t you.
+            </p>
+            <p>An iPhone can’t be marked as yours yet.</p>
           </section>
           <section class="sec" id="iphone-beta" aria-labelledby="iphone-beta-title">
             <h3 id="iphone-beta-title">
@@ -1710,6 +1817,13 @@
               <b>Permissions</b> on the bot’s page, or turn the bot on in <b>Settings</b> →
               <b>Computer use</b>. For a Mac you added, the switch has that Mac’s name.
             </p>
+            <p>
+              To let a bot look at the screen but not click or type, choose <b>View only</b> for it
+              in either place. The default is <b>View and control</b>. If you choose
+              <b>View and control</b> again later, the bot asks before it controls the Mac.
+              <b>View only</b> applies to the screen alone. A bot that may run commands without
+              asking can still change things on that Mac.
+            </p>
             <p>Get an added Mac ready before a bot first uses it:</p>
             <ol>
               <li>
@@ -1729,7 +1843,8 @@
             <ol>
               <li>
                 In the bot’s task, choose <b>Open System Settings</b>. For This Mac, you can also
-                open <b>Settings</b> → <b>Computer use</b> and choose <b>Get started</b>.
+                open <b>Settings</b> → <b>Computer use</b> and choose <b>Get started</b>, even
+                before you make your first bot.
               </li>
               <li>
                 Turn on Clawtrate under <b>Accessibility</b> and under
@@ -1759,14 +1874,25 @@
               >
             </h3>
             <p>
-              The bot uses the same keyboard and mouse as you. Leave them alone until it’s done,
-              except to stop it: what you type may do nothing, or land in the app the bot is using.
+              The bot uses the same keyboard and mouse as you, so it makes way for you. It stops
+              when you type, click or move the mouse, and goes on once you’ve stopped. What you type
+              just as it stops can land in the app the bot is using.
+            </p>
+            <p>
+              If you keep using the Mac, the bot ends its run and asks you to tell it when it can go
+              on.
             </p>
             <p>
               To stop a bot, choose <b>Stop computer use</b> from the Clawtrate menu bar icon on the
               bot’s Mac. It can’t use the Mac again in that run. To make a bot ask again, turn off
               <b>Can use this Mac</b> on the bot’s page, or turn the bot off in <b>Settings</b> →
               <b>Computer use</b>.
+            </p>
+            <p>
+              While a bot uses This Mac, <b>Settings</b> → <b>Computer use</b> shows which one and
+              in which chat. <b>Watch</b> opens that chat with its <b>Computer</b> tab, and
+              <b>Stop</b>
+              ends the bot’s use of the Mac.
             </p>
             <p>
               For bots on This Mac only, open <b>Computer</b> in the right panel and select the
@@ -1988,8 +2114,8 @@
               >
             </h2>
             <p class="chapter-say">
-              Change appearance, share skills between bots, pick Dictate’s language and see where
-              every setting lives.
+              Change appearance, set a bot’s weekly limit, share skills between bots, pick Dictate’s
+              language and see where every setting lives.
             </p>
           </header>
           <section class="sec" id="where-settings-live" aria-labelledby="where-settings-live-title">
@@ -2032,15 +2158,16 @@
                     <td><b>Bots</b></td>
                     <td>
                       <b>Providers</b> (the subscriptions your bots run on), <b>Usage</b> (each
-                      plan's limits), <b>Bot teams</b> (bots that work together, with one that
-                      leads) and <b>Skills</b> (the skills your bots share)
+                      plan's limits and each bot's weekly limit), <b>Bot teams</b> (bots that work
+                      together, with one that leads) and <b>Skills</b> (the skills your bots share)
                     </td>
                   </tr>
                   <tr>
                     <td><b>Access</b></td>
                     <td>
-                      <b>Computer use</b> (which bots may use this Mac without asking) and
-                      <b>Allowed without asking</b>
+                      <b>Connections</b> (whether your bots may use T3 Code),
+                      <b>Computer use</b> (which bots may use this Mac without asking, and which may
+                      only look) and <b>Allowed without asking</b>
                     </td>
                   </tr>
                   <tr>
@@ -2068,6 +2195,51 @@
                 default, alongside <b>Neutral</b>.
               </li>
             </ul>
+          </section>
+          <section class="sec" id="weekly-limit" aria-labelledby="weekly-limit-title">
+            <h3 id="weekly-limit-title">
+              Set a bot’s weekly limit<a
+                class="mark"
+                href="#weekly-limit"
+                aria-label="Link to Set a bot’s weekly limit"
+                >#</a
+              >
+            </h3>
+            <p>
+              A bot has no weekly token limit until you set one. Open <b>Settings</b> →
+              <b>Usage</b> and choose <b>Set limit</b> beside a bot under <b>By bot</b>. Type
+              <b>Tokens a week</b>, then pick <b>Pause new work</b> or <b>Warn me</b> under
+              <b>At the limit</b>. Pick <b>Every week</b> or <b>This week only</b> under
+              <b>Duration</b> and choose <b>Set limit</b>. To change or remove it later, choose
+              <b>Edit limit</b>, or <b>Paused</b> while the bot is at its limit.
+            </p>
+            <p>
+              You can also ask a bot in chat to lower its limit or, if it has none, to set one that
+              holds every week and pauses new work. While a routine is running there, choose
+              <b>Send when it's done</b>, so your message starts a run of its own. The chat shows
+              the change with <b>Undo</b>, and only you can raise or remove limits, in
+              <b>Settings</b> → <b>Usage</b>.
+            </p>
+            <p>
+              The limit counts the tokens the bot reads and writes in Clawtrate runs. Your plan’s
+              limit is separate and still applies. A run counts when it ends, so a bot can go a
+              little over. The week starts on Monday at midnight on the computer the bot lives on.
+            </p>
+            <p>
+              With <b>Warn me</b>, nothing stops and the bot’s main chat says it reached the limit.
+              With <b>Pause new work</b>, runs already started or waiting still finish, and new work
+              can start again on Monday. A message you try to send stays in the message box with its
+              files. A line says why and offers <b>Change limit</b> and <b>Send once anyway</b>,
+              which sends only that message. Repeating routines skip due runs, while one-time
+              routines don’t run and stay in the list for <b>Run now</b>. Other bots can’t give the
+              bot work.
+            </p>
+            <p>
+              Weekly limits work for bots on Claude Code or Codex. For a bot on another agent,
+              <b>Usage</b> says the agent doesn’t report tokens and points to the bot’s daily run
+              limit. When several people share the bots, only an Owner or a Manager can change a
+              limit or use <b>Send once anyway</b>.
+            </p>
           </section>
           <section class="sec" id="share-a-skill" aria-labelledby="share-a-skill-title">
             <h3 id="share-a-skill-title">

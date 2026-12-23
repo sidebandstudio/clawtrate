@@ -7,14 +7,14 @@ import type {
   Bot,
   BotMessageCard,
   InterSessionMessage,
-  McpCallCard,
   Run,
+  T3CodeCard,
   Task,
 } from "@clawtrate/core";
 import {
   useContext,
-  useEffect,
   useLayoutEffect,
+  useMemo,
   useState,
   type AnimationEvent,
   type ReactNode,
@@ -22,9 +22,9 @@ import {
 import { scrollToMessage } from "../reading-line.ts";
 import { Avatar, type FaceState } from "../Avatar.tsx";
 import { useClawtrateSelector } from "../bridge.tsx";
-import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { Markdown } from "../Markdown.tsx";
 import { BotRequests, useOpenWhile, WAITING_WORD } from "./BotRequests.tsx";
-import { CardThoughtContext, controlName, useCardEnv, useStepHandover } from "./context.tsx";
+import { CardThoughtContext, useCardEnv, useStepHandover } from "./context.tsx";
 import {
   botFor,
   botMessageIds,
@@ -37,8 +37,6 @@ import {
   firstLineOf,
   incomingRaw,
   LIVE_STATES,
-  mcpKey,
-  mcpNote,
   MESSAGED_STATES,
   RECEIVED_STATES,
   receivedNote,
@@ -49,36 +47,29 @@ import {
   ROUTINE,
   recipientPhrase,
   recipientTask,
-  resultLink,
   senderOf,
-  sentText,
   sentVerb,
   spokenLine,
-  targetChips,
+  T3_KEYS,
+  t3Chips,
+  t3Note,
+  t3Sent,
+  t3Word,
   waitsHere,
   type MessagedKey,
 } from "./model.ts";
 import { CUT_WORDS } from "../message-words.ts";
-import { typeWords } from "../work/artifact.ts";
 import { WorkLinksContext } from "../work/links.tsx";
 import { CardExchangeReader, type CardExchange } from "./exchange.ts";
+import { losesWords } from "./kept-words.ts";
 import { MessageFiles } from "./MessageFiles.tsx";
 import { cardDomId } from "./placement.ts";
-import {
-  AgentMark,
-  CardFoot,
-  ChevronIcon,
-  CodeBlock,
-  ExternalIcon,
-  FileIcon,
-  Glyph,
-  useRawDisclosure,
-} from "./parts.tsx";
+import { AgentMark, CardFoot, ChevronIcon, CodeBlock, Glyph, useRawDisclosure } from "./parts.tsx";
 import type { StepRawState } from "./useCards.ts";
 
 /** The state word with its mark; "Last seen …" for live work while the connection is lost. */
-function StateWord({ state, lost }: { state: MessagedKey; lost: boolean }) {
-  const [mark, word, tone] = MESSAGED_STATES[state];
+function StateWord({ state, word, lost }: { state: MessagedKey; word: string; lost: boolean }) {
+  const [mark, , tone] = MESSAGED_STATES[state];
   const text = lost && LIVE_STATES.has(state) ? `Last seen ${word.toLowerCase()}` : word;
   return (
     <span className="state" data-state={state} data-tone={tone ?? undefined}>
@@ -88,26 +79,43 @@ function StateWord({ state, lost }: { state: MessagedKey; lost: boolean }) {
   );
 }
 
+/** A bot's message, drawn as a reply in the chat is, or as written when a reply would drop part of it. */
+export function MessageWords({ text }: { text: string }) {
+  const asWritten = useMemo(() => losesWords(text), [text]);
+  return asWritten ? text : <Markdown text={text} reply />;
+}
+
+/** `MessageWords` in a card: in a closed one the text as written, so its Markdown isn't read. */
+export function BotWords({ text, open }: { text: string; open: boolean }) {
+  return <div className="exchange-text">{open ? <MessageWords text={text} /> : text}</div>;
+}
+
 function SentItem({
   sender,
+  lead = <Avatar bot={sender} />,
   verb,
   at,
   text,
+  open,
   cut,
   chips,
 }: {
   sender: Bot;
+  /** Its picture, where it is no bot's. */
+  lead?: ReactNode;
   /** "sent" only where an event established the message went; otherwise what the bot did. */
   verb: string;
   at: number | null;
   text: string | null;
+  /** Whether the card it is in is open. */
+  open: boolean;
   /** Only the start of the message is in `text`. */
   cut?: boolean;
   chips?: ReactNode;
 }) {
   return (
     <li className="exchange-item">
-      <Avatar bot={sender} />
+      {lead}
       <div>
         <div className="exchange-meta">
           <b>{sender.name}</b>
@@ -115,7 +123,7 @@ function SentItem({
           {at !== null && <time>{clock(at)}</time>}
         </div>
         {text !== null ? (
-          text !== "" && <div className="exchange-text">{text}</div>
+          text !== "" && <BotWords text={text} open={open} />
         ) : (
           <p className="exchange-note">The gateway's record of this call has no message text.</p>
         )}
@@ -149,27 +157,6 @@ export function NoteItem({
 }
 
 // "Messaged <bot>" -----------------------------------------------------------------
-
-/** A file chip's words: its name, else its address, else its kind in words; never a media type. */
-export const fileChipName = (file: {
-  name?: string | null;
-  uri?: string | null;
-  mimeType?: string | null;
-}) => file.name ?? file.uri ?? (file.mimeType ? typeWords("", file.mimeType) : "A file");
-
-function FileChips({ names }: { names: string[] }) {
-  if (names.length === 0) return null;
-  return (
-    <div className="chips" aria-label="Files">
-      {names.map((name, index) => (
-        <span className="chip" key={index}>
-          <FileIcon />
-          {name}
-        </span>
-      ))}
-    </div>
-  );
-}
 
 export function BotMessageCardView({
   card,
@@ -214,6 +201,7 @@ export function BotMessageCardView({
   // Said of a folded card too, so it opens on this and not on a line the answer then replaces.
   const reading = !lost && recipient.id !== null && started !== null && !exchange;
   const text = asked?.text ?? card.text;
+  const cut = asked ? asked.cut === true : card.textCut === true;
   // The engine gave neither the message nor a reply: the conversation is in the recipient's task.
   const onlyTask =
     engine &&
@@ -226,19 +214,36 @@ export function BotMessageCardView({
   const domId = cardDomId({ kind: "bot-message", id: card.id });
   const names = { sender: sender.name, recipient: recipient.name, task: task?.title ?? null };
 
+  const replied = reply && (
+    <SentItem
+      sender={recipientBot}
+      verb="replied"
+      at={reply.at}
+      text={reply.text}
+      open={open}
+      cut={reply.cut === true}
+      chips={<MessageFiles taskKey={env.taskKey} files={reply.files} sentAt={reply.at} />}
+    />
+  );
+
   let cameBack: ReactNode;
   if (waiting) {
+    // A question can stay open after its run replied, so the reply shows above it. Both are the first
+    // run's while no client may ask for a retry (`COMMAND_SCOPES`), the only other run of a message.
     cameBack = (
-      <NoteItem lead={<Avatar bot={recipientBot} state="waiting" />} who={recipient.name}>
-        {open && (
-          <BotRequests
-            taskKey={started!}
-            bot={recipientBot}
-            env={env}
-            runId={card.recipientRunId!}
-          />
-        )}
-      </NoteItem>
+      <>
+        {replied}
+        <NoteItem lead={<Avatar bot={recipientBot} state="waiting" />} who={recipient.name}>
+          {open && (
+            <BotRequests
+              taskKey={started!}
+              bot={recipientBot}
+              env={env}
+              runId={card.recipientRunId!}
+            />
+          )}
+        </NoteItem>
+      </>
     );
   } else if (key === "working") {
     const phrase = recipientPhrase(env.transcripts, card.recipient.sessionKey, card.recipientRunId);
@@ -258,17 +263,8 @@ export function BotMessageCardView({
         </div>
       </li>
     );
-  } else if (reply) {
-    cameBack = (
-      <SentItem
-        sender={recipientBot}
-        verb="replied"
-        at={reply.at}
-        text={reply.text}
-        cut={reply.cut === true}
-        chips={<MessageFiles taskKey={env.taskKey} files={reply.files} sentAt={reply.at} />}
-      />
-    );
+  } else if (replied) {
+    cameBack = replied;
   } else if (reading && key === "replied" && !card.reply) {
     cameBack = (
       <NoteItem lead={<Avatar bot={recipientBot} />} who={recipient.name}>
@@ -287,7 +283,7 @@ export function BotMessageCardView({
             <span>replied</span>
             {card.resultAt !== null && <time>{clock(card.resultAt)}</time>}
           </div>
-          <div className="exchange-text">{card.reply.text}</div>
+          <BotWords text={card.reply.text} open={open} />
         </div>
       </li>
     );
@@ -365,7 +361,8 @@ export function BotMessageCardView({
                 verb={sentVerb(key)}
                 at={asked?.at ?? card.requestedAt}
                 text={text}
-                cut={asked ? asked.cut === true : card.textCut === true}
+                open={open}
+                cut={cut}
                 chips={
                   <MessageFiles
                     taskKey={env.taskKey}
@@ -394,6 +391,8 @@ export function BotMessageCardView({
             step?.status === "failed" ? card.error : null,
             step ? step.status === "running" || step.status === "waiting" : false,
             step?.truncated ?? false,
+            // A gateway's call has the message in its arguments; the engine keeps none.
+            card.engine && !cut ? text : null,
           )}
         >
           {key === "approval" && card.approvalId && (
@@ -447,6 +446,7 @@ export function BotMessageCardView({
 /** The folded line of a message between bots: a Clawling, the verb, who, the first line, the state. */
 export function LineSummary({
   bot,
+  mark,
   face,
   verb,
   who,
@@ -457,6 +457,8 @@ export function LineSummary({
   onLanded,
 }: {
   bot: Bot;
+  /** The sender's own mark, where it is no bot. */
+  mark?: ReactNode;
   face: FaceState;
   verb: string;
   who: string;
@@ -469,7 +471,7 @@ export function LineSummary({
 }) {
   return (
     <summary aria-label={name} title={first} onAnimationEnd={onLanded}>
-      <Avatar bot={bot} state={face} />
+      {mark ?? <Avatar bot={bot} state={face} />}
       <span className="peer-line-verb">{verb}</span>
       <span className="peer-line-who">{who}</span>
       {first && <span className="peer-line-first">{first}</span>}
@@ -507,44 +509,35 @@ export function useLanded(inFlight: boolean): {
 
 // "Messaged T3 Code" ---------------------------------------------------------------
 
-export function T3CodeCardView({ card, read }: { card: McpCallCard; read: StepRawState }) {
+/** T3 Code's picture beside what it did in an exchange. */
+const T3_LEAD = (
+  <span className="exchange-agent">
+    <AgentMark />
+  </span>
+);
+
+/**
+ * A message a bot sent to a T3 Code thread, or a thread it started there, as the engine's record
+ * has it. The engine talked to T3 Code: this only shows what was sent, where, and what came of it.
+ */
+export function T3CodeCardView({ card, read }: { card: T3CodeCard; read: StepRawState }) {
   const thought = useContext(CardThoughtContext);
   const env = useCardEnv();
-  // The ordinary step this call was drawn as until its result named it, as the reader left it.
+  const raw = useRawDisclosure(read.load);
+  const step = env.runOf(card.runId)?.steps.find((each) => each.id === card.stepId);
+  // The ordinary step this call was drawn as until the engine had its record, as the reader left it.
   const handover = useStepHandover();
-  const [handed] = useState(() => {
-    const state = card.toolCallId ? handover?.stateOf(card.toolCallId) : undefined;
-    return state?.from === "step" ? state : undefined;
-  });
-  // Kept for the ordinary step this call becomes again if its result names another tool.
-  const raw = useRawDisclosure(read.load, handed?.open === true);
-  const note = (element: HTMLDetailsElement, focused: boolean, target?: Element | null) =>
-    card.toolCallId &&
-    handover?.note(card.toolCallId, {
-      open: element.open,
-      focused,
-      from: "card",
-      raw: raw.open,
-      control: focused ? controlName(target ?? document.activeElement, element) : null,
-    });
-  // Opening or closing Raw is part of how the reader left the card.
-  useEffect(() => {
-    const element = document.getElementById(cardDomId({ kind: "t3-code", id: card.id }));
-    if (element instanceof HTMLDetailsElement)
-      note(element, element.contains(document.activeElement));
-    // Only when Raw opens or closes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [raw.open]);
-  const run = env.runOf(card.runId);
-  const step = run?.steps.find((each) => each.id === card.stepId);
-  const key = mcpKey(card, env.transcript.approvals, step?.status === "waiting");
+  const [handed] = useState(() =>
+    card.toolCallId ? handover?.stateOf(card.toolCallId) : undefined,
+  );
+  const key = T3_KEYS[card.state];
+  const [open, setOpen] = useState(handed?.open === true);
   const sender = env.bot ?? botFor(env.bots, null, "The bot");
   const lost = env.connection.status !== "connected";
-  const [, word] = MESSAGED_STATES[key];
-  const text = sentText(card);
-  const first = firstLineOf(text);
-  const chips = targetChips(card.args);
-  const link = resultLink(card);
+  const word = t3Word(card);
+  const first = firstLineOf(card.call.sent);
+  const sent = t3Sent(card, read.state === "available" ? read.raw : null);
+  const chips = t3Chips(card);
   const domId = cardDomId({ kind: "t3-code", id: card.id });
   useLayoutEffect(() => {
     if (!handed || !(handed.open || handed.focused)) return;
@@ -555,49 +548,6 @@ export function T3CodeCardView({ card, read }: { card: McpCallCard; read: StepRa
     if (handed.focused) element.querySelector("summary")?.focus({ preventScroll: true });
   }, [handed, domId]);
 
-  const agent = (
-    <span className="exchange-agent">
-      <AgentMark />
-    </span>
-  );
-  let cameBack: ReactNode;
-  if (key === "call-made") {
-    const replied = !!card.result && card.result.text.trim() !== "";
-    // The heading already says Call made, and the sent side may carry the card's one grey
-    // sentence (docs/design/standard.md, 16 and 20): what the return can't show sits behind an "i".
-    cameBack = (
-      <li className="exchange-item">
-        {agent}
-        <div>
-          <div className="exchange-meta">
-            <b>T3 Code</b>
-            <span>{replied ? "· the call returned" : "· the call returned no text"}</span>
-            {card.resultAt !== null && <time>{clock(card.resultAt)}</time>}
-            <InfoTip id={`${domId}-done`} about="the call" describes={false} />
-          </div>
-          <InfoCard id={`${domId}-done`}>
-            Its return doesn't show that the work is finished.
-          </InfoCard>
-          {replied && <div className="exchange-text">{card.result!.text}</div>}
-          {card.workMayContinue && (
-            <p className="exchange-continue">Work handed to T3 Code may continue there.</p>
-          )}
-        </div>
-      </li>
-    );
-  } else {
-    cameBack = (
-      <NoteItem lead={agent} who="T3 Code">
-        <p className="exchange-note">
-          {mcpNote(key, card, sender.name, env.transcript.approvals, run)}
-        </p>
-        {key === "failed" && card.error && (
-          <CodeBlock label="Error" text={card.error} copy="error" tone="danger" />
-        )}
-      </NoteItem>
-    );
-  }
-
   return (
     <details
       className="card messaged"
@@ -607,23 +557,19 @@ export function T3CodeCardView({ card, read }: { card: McpCallCard; read: StepRa
       data-connection={lost ? "lost" : undefined}
       id={domId}
       data-testid="t3-card"
-      onToggle={(event) =>
-        note(event.currentTarget, event.currentTarget.contains(document.activeElement))
-      }
-      onFocus={(event) => note(event.currentTarget, true, event.target)}
-      onBlur={(event) => {
-        const next = event.relatedTarget as Element | null;
-        note(event.currentTarget, event.currentTarget.contains(next), next);
+      onToggle={(event) => {
+        setOpen(event.currentTarget.open);
+        if (event.currentTarget.open && sent.cut) read.load();
       }}
     >
-      <summary aria-label={`Messaged T3 Code: ${first} ${word}.`} title={first}>
+      <summary aria-label={spokenLine("Messaged T3 Code", first, word)} title={first}>
         <span className="messaged-verb">Messaged</span>
         <span className="messaged-who">
           <AgentMark />
           T3 Code
         </span>
         <span className="messaged-first">{first}</span>
-        <StateWord state={key} lost={lost} />
+        <StateWord state={key} word={word} lost={lost} />
         <ChevronIcon className="chevron" />
       </summary>
       <div className="messaged-body">
@@ -633,10 +579,12 @@ export function T3CodeCardView({ card, read }: { card: McpCallCard; read: StepRa
             sender={sender}
             verb={sentVerb(key)}
             at={card.requestedAt}
-            text={text}
+            text={sent.text}
+            open={open}
+            cut={sent.cut}
             chips={
               chips.length > 0 && (
-                <div className="chips" aria-label="Where it was sent">
+                <div className="chips" role="group" aria-label="Where it was sent">
                   {chips.map((chip) => (
                     <span className="chip" key={chip.label}>
                       {chip.label} <span>{chip.value}</span>
@@ -646,9 +594,10 @@ export function T3CodeCardView({ card, read }: { card: McpCallCard; read: StepRa
               )
             }
           />
-          {cameBack}
+          <NoteItem lead={T3_LEAD} who="T3 Code">
+            <p className="exchange-note">{t3Note(card, sender.name)}</p>
+          </NoteItem>
         </ol>
-        <FileChips names={card.files.map(fileChipName)} />
         <CardFoot
           disclosure={raw}
           raw={callRaw(
@@ -661,27 +610,13 @@ export function T3CodeCardView({ card, read }: { card: McpCallCard; read: StepRa
             [
               { label: "Tool call", value: card.toolCallId },
               { label: "Run", value: card.runId },
-              { label: "Approval", value: card.approvalId },
             ],
-            step?.status === "failed" ? card.error : null,
-            key === "call-started" || key === "approval",
+            null,
+            card.state === "sending",
             step?.truncated ?? false,
+            sent.cut ? null : sent.text,
           )}
-        >
-          {link && (
-            // Opened only when chosen: a plain link, nothing is fetched before that.
-            <a
-              className="link-button"
-              href={link.uri}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Open the T3 Code thread in your browser"
-            >
-              Open thread
-              <ExternalIcon />
-            </a>
-          )}
-        </CardFoot>
+        />
       </div>
     </details>
   );
@@ -704,6 +639,7 @@ export function ReceivedCardView({
 }) {
   const env = useCardEnv();
   const raw = useRawDisclosure();
+  const [open, setOpen] = useState(false);
   const { id: senderId, name: senderName } = senderOf(message, env.bots);
   const sender = botFor(env.bots, senderId, senderName);
   const me = env.bot?.name ?? "This bot";
@@ -727,9 +663,11 @@ export function ReceivedCardView({
         ) : (
           <SentItem
             sender={sender}
+            {...(message.t3Code && { lead: T3_LEAD })}
             verb="sent"
             at={message.timestamp}
             text={message.text}
+            open={open}
             chips={
               <MessageFiles
                 taskKey={env.taskKey}
@@ -745,7 +683,7 @@ export function ReceivedCardView({
           </NoteItem>
         )}
       </ol>
-      <CardFoot disclosure={raw} raw={incomingRaw(message, run)}>
+      <CardFoot disclosure={raw} raw={incomingRaw(message, run, message.text)}>
         {pending && (
           <button
             type="button"
@@ -818,9 +756,11 @@ export function ReceivedCardView({
       data-landed={landed.on ? "" : undefined}
       data-testid="received-card"
       id={id}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <LineSummary
         bot={sender}
+        {...(message.t3Code && { mark: <AgentMark /> })}
         face="idle"
         verb="Message from"
         who={senderName}
@@ -843,20 +783,27 @@ export function ReceivedCardView({
 export function IncomingLine({ message }: { message: InterSessionMessage }) {
   const env = useCardEnv();
   const raw = useRawDisclosure();
+  const [open, setOpen] = useState(false);
   const { id: senderId, name: senderName } = senderOf(message, env.bots);
   // On the engine, the reply's own record of the task it was written in.
   const from = env.connection.engine === true ? message.sourceSessionKey : null;
   return (
-    <details className="event-details" data-received={message.itemId} data-testid="incoming-line">
+    <details
+      className="event-details"
+      data-received={message.itemId}
+      data-testid="incoming-line"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
       <summary className="event-line">
-        Message from <Avatar bot={botFor(env.bots, senderId, senderName)} />
+        Message from{" "}
+        {message.t3Code ? <AgentMark /> : <Avatar bot={botFor(env.bots, senderId, senderName)} />}
         <b>{senderName}</b>
         <ChevronIcon className="chevron" />
       </summary>
       <div className="card event-body">
-        <div className="exchange-text">{message.text}</div>
+        <BotWords text={message.text} open={open} />
         <MessageFiles taskKey={env.taskKey} files={message.files} sentAt={message.timestamp} />
-        <CardFoot disclosure={raw} raw={incomingRaw(message, undefined)}>
+        <CardFoot disclosure={raw} raw={incomingRaw(message, undefined, message.text)}>
           {from && senderId && env.openTask && (
             <button
               type="button"

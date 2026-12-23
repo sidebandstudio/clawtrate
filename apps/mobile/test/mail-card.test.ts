@@ -5,6 +5,7 @@
 // Every name and address is invented.
 
 import { initialState, type BridgeCommand, type ClawtrateState } from "@clawtrate/core";
+import { OutcomeUnknownError } from "@clawtrate/engine-client";
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -135,7 +136,7 @@ async function drawn(
   status: string,
   state: MailSend["state"],
   computer?: string,
-  refused?: string,
+  refused?: string | Error,
 ) {
   const held = stateWith(status, state, computer);
   const card = held.transcripts[KEY]!.approvals[0]!;
@@ -144,7 +145,7 @@ async function drawn(
     client: { store: { get: () => held, subscribe: () => () => {} } },
     send: async (command: BridgeCommand) => {
       sent.push(command);
-      if (refused !== undefined) throw new Error(refused);
+      if (refused !== undefined) throw refused instanceof Error ? refused : new Error(refused);
     },
     redact: (text: string) => text,
     engine: true,
@@ -230,6 +231,14 @@ describe("#4108: an email to approve on iPhone", () => {
     await becomes("answered", "declined");
     expect(text("mail-line")).toBe("It was declined.");
     expect(alerts()).toEqual([]);
+  });
+
+  it("#4177: a Don't send whose answer was lost says it may not have gone through, as on the desktop", async () => {
+    const { press, alerts } = await drawn("open", "waiting", "Studio", new OutcomeUnknownError());
+    await press("mail-decline");
+    expect(alerts().map((node) => [node.props.children].flat().join(""))).toEqual([
+      "This may not have gone through.",
+    ]);
   });
 
   it("#4348: a card the engine's restart closed unanswered reads Not sent, with nothing to press", async () => {

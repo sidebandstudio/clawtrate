@@ -67,7 +67,8 @@ export type ControlRequest =
    * and talks there alone about which device the administrator says is theirs (`devices/mark.ts`).
    */
   | { request: "administrator-mark"; challenge: string }
-  | { request: "status" }
+  /** With `waiting`, from an update as it waits for turns before its restart (`update.ts`). */
+  | { request: "status"; waiting?: true }
   | { request: "sharing-off" }
   | { request: "tunnel-on" }
   | { request: "tunnel-off" }

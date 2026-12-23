@@ -1,0 +1,8 @@
+- region "Otto wants to open plants.example.com. Needs approval.":
+  - heading "Otto wants to open plants.example.com" [level=2]
+  - paragraph:
+    - code: https://plants.example.com/guides/when-to-plant?bed=north&soil=clay&light=morning&water=twice…a+week&bed=north&soil=clay&light=morning&water=twice+a+week&page=2
+  - group: Details
+  - button "Allow once"
+  - button "Always allow any site"
+  - button "Don't allow"

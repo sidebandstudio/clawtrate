@@ -6,6 +6,7 @@ import {
   TURN_LIMIT_MIN_MINUTES,
   type EngineSettings,
 } from "./wire/frames.ts";
+import { t3Changed } from "./t3code/record.ts";
 import type { Decider, Projector } from "./types.ts";
 
 export interface SettingsView {
@@ -16,7 +17,7 @@ export interface SettingsView {
 export const TURN_LIMIT_REFUSED = `The turn limit is whole minutes from ${TURN_LIMIT_MIN_MINUTES} to ${TURN_LIMIT_MAX_MINUTES}.`;
 
 /** Why a turn of the T3 Code switch is refused: only the owner turns it (#49). */
-export const T3_CODE_OWNER_ONLY = "Only the owner can turn T3 Code on or off for the bots.";
+export const T3_CODE_OWNER_ONLY = "Only the owner can turn this on or off.";
 
 /** The settings as kept; the defaults where the row has none. */
 export function readSettings(db: DatabaseSync): EngineSettings {
@@ -59,7 +60,15 @@ export const SETTINGS_DECIDERS: Record<string, Decider> = {
       ...(t3Code !== undefined && (now.t3Code === true) !== t3Code && { t3Code }),
     };
     if (Object.keys(changed).length === 0) return { events: [], effects: [] };
-    return { events: [{ kind: "settings.changed", payload: changed }], effects: [] };
+    // Off, nothing sent there is asked about any more, also once it is on again.
+    const watched = changed.t3Code === false ? state.t3Watched() : [];
+    return {
+      events: [
+        { kind: "settings.changed", payload: changed },
+        ...watched.map((row) => t3Changed(row, { watch: "ended" })),
+      ],
+      effects: [],
+    };
   },
 };
 

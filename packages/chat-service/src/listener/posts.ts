@@ -2,7 +2,7 @@
 // says where the gateway is. Each post is built here from its words and its button alone, so
 // whatever asks for one can't make it notify anyone, show a preview or carry anything else.
 import type { ChatSendFailure } from "@clawtrate/core";
-import { DISCORD_API, DISCORD_TIMEOUT_MS, quiet } from "../discord.ts";
+import { DISCORD_API, DISCORD_TIMEOUT_MS, opensClawtrate, quiet } from "../discord.ts";
 import { postFile } from "../files.ts";
 import { record, type CallAnswer } from "../slack.ts";
 import { LINES } from "../words.ts";
@@ -26,31 +26,37 @@ const FAILURES: Record<number, ChatSendFailure> = {
   413: "too-long",
 };
 
-const buttonOf = ({ press, id }: Button) => ({
-  type: 1,
-  components: [
-    {
-      type: 2,
-      style: press === "stop" ? 2 : 1,
-      label: LINES[press](),
-      custom_id: `${press} ${id}`,
-    },
-  ],
-});
-const bodyOf = (content: string, button?: Button) => ({
-  ...quiet(content),
-  components: button ? [buttonOf(button)] : [],
-});
+const buttonOf = (button: Button, origin: string) =>
+  button.press === "open"
+    ? opensClawtrate(origin)
+    : {
+        type: 1,
+        components: [
+          {
+            type: 2,
+            style: button.press === "stop" ? 2 : 1,
+            label: LINES[button.press](),
+            custom_id: `${button.press} ${button.id}`,
+          },
+        ],
+      };
 
-function requestOf(call: PlainCall): [method: string, path: string, body?: object] {
+function requestOf(call: PlainCall, origin: string): [method: string, path: string, body?: object] {
+  const bodyOf = (content: string, button?: Button) => ({
+    ...quiet(content),
+    components: button ? [buttonOf(button, origin)] : [],
+  });
   const messages = `/channels/${call.channel}/messages`;
   switch (call.call) {
     case "thread": {
       const body = { name: call.name, auto_archive_duration: THREAD_MINUTES };
       return ["POST", `${messages}/${call.message}/threads`, body];
     }
-    case "post":
-      return ["POST", messages, bodyOf(call.content, call.button)];
+    case "post": {
+      const { content, button, nonce } = call;
+      const once = nonce !== undefined && { nonce, enforce_nonce: true };
+      return ["POST", messages, { ...bodyOf(content, button), ...once }];
+    }
     case "edit":
       return ["PATCH", `${messages}/${call.message}`, bodyOf(call.content, call.button)];
     case "remove":
@@ -75,12 +81,14 @@ export interface Posts {
 
 export function createPosts(given: {
   login: string;
+  /** The service's own address. */
+  origin: string;
   fetch: typeof fetch;
   now: () => number;
   /** Discord doesn't take the login any more. */
   refused?: () => void;
 }): Posts {
-  const { login, now } = given;
+  const { login, now, origin } = given;
   /** Until when Discord wants no more calls of one kind in one channel, or at all. */
   const rests = new Map<string, number>();
   /** Who was told that nothing runs, and until when that is enough. */
@@ -169,7 +177,7 @@ export function createPosts(given: {
         if (came.ok !== false || came.why !== "too-late") return came;
         return { ok: false, why: "place-gone" };
       }
-      const response = await ask(...requestOf(call));
+      const response = await ask(...requestOf(call, origin));
       if (!response) return { ok: null };
       const { headers, status } = response;
       if (headers.get("x-ratelimit-remaining") === "0")

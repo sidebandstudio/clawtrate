@@ -346,6 +346,14 @@
   margin-bottom: 8px;
 }
 
+/* What changed since Edit team opened, a line each under the refusal that says so. */
+.sp-team-since {
+  display: block;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+}
+
 .sp-team-bot {
   position: relative;
   display: flex;
@@ -622,4 +630,89 @@
   .sp-team-sheet[data-review] .b-foot {
     padding-bottom: 22px;
   }
+}
+
+/* How the team's bots talk: two rows to choose from, right under who leads. */
+.sp-team-route {
+  margin-top: 18px;
+}
+
+.sp-team-route > h3 {
+  margin: 0 4px 8px;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+  color: var(--text-muted);
+}
+
+.sp-team-route label {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  padding: 12px 14px;
+  cursor: pointer;
+}
+
+.sp-team-route label:hover {
+  background: var(--bg-hover);
+}
+
+.sp-team-route label:has(input:checked) {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+.sp-team-route label:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+  border-radius: var(--radius-sm);
+}
+
+.sp-team-route input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.sp-team-route i {
+  flex: none;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border: 1.4px solid color-mix(in srgb, var(--text) 38%, transparent);
+  border-radius: 50%;
+}
+
+.sp-team-route input:checked + i {
+  border: 5.5px solid var(--accent);
+  background: var(--accent-on);
+}
+
+.sp-team-route b {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 520;
+}
+
+.sp-team-route label span span {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+
+.sp-team-route p {
+  margin: 10px 4px 0;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.sp-team-route p[data-quiet] {
+  color: var(--text-muted);
 }

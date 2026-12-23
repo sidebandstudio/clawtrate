@@ -42,6 +42,7 @@ import {
 import {
   agents,
   answering,
+  closesAfter,
   boxTransport,
   doorCode,
   engineBox,
@@ -292,17 +293,24 @@ const REMOVED = { state: "removed", lingering: null, lingerOffCommand: null };
 /** The join's own wait, which only these tests end. */
 const JOIN_WAIT = 20_001;
 /** An engine whose devices with a code from its control socket wait for a yes, after its first. */
-const WAITING = { waitForYes: "always", control: { platform: process.platform } } as const;
+const WAITING = {
+  waitForYes: "always",
+  administratorCommand: "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine",
+  control: { platform: process.platform },
+} as const;
 const count = (calls: string[], call: string) => calls.filter((each) => each === call).length;
 
 describe("a machine whose engine has this app wait for a yes", () => {
   /** An Add that waits there, past the join's own wait, with a device there that may answer. */
-  async function waiting() {
-    const wait = heldWaits(JOIN_WAIT);
-    const { told, open } = tellsOfWait(throughSocket);
+  async function waiting({ leaving, by }: { leaving?: () => Promise<void>; by?: string } = {}) {
+    // What is let go of there would wait the second: it isn't needed.
+    const wait = heldWaits(JOIN_WAIT, 2_000);
+    const { told, open } = tellsOfWait(
+      leaving ? closesAfter(throughSocket, leaving) : throughSocket,
+    );
     const made = await added({ pair: "door" }, undefined, WAITING, open, JOIN_WAIT);
     const tablet = await answering(made.box.owner, made.box.engine.port);
-    made.runtime.add("box");
+    made.runtime.add("box", by);
     await told;
     wait.pass(JOIN_WAIT);
     return { ...made, tablet };
@@ -311,6 +319,13 @@ describe("a machine whose engine has this app wait for a yes", () => {
   it("#4124: an Add goes on past the join's own wait, no other starts meanwhile, and a yes there finishes it", async () => {
     const { fake, runtime, tablet } = await waiting();
     expect(runOf(runtime.client.state)).toMatchObject({ step: "connect", status: "running" });
+    expect(runtime.client.state.connection.machine?.setup).toEqual({
+      join: {
+        expiresAt: expect.any(Number),
+        command: "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine",
+        way: "here",
+      },
+    });
     expect(runtime.add("attic")).toEqual({ state: "busy" });
     expect(await runtime.connect(engineLink("127.0.0.1:1", PHONE_CODE))).toMatchObject({
       kind: "failed",
@@ -326,18 +341,57 @@ describe("a machine whose engine has this app wait for a yes", () => {
   });
 
   it.each(["a no", "a forward that drops"] as const)(
-    "#4124: %s while an Add waits stops it as a refused code does, and its forward closes",
+    "#4124: %s while an Add waits stops it and says so, and its forward closes",
     async (end) => {
       const { box, fake, runtime, tablet } = await waiting();
       if (end === "a no") await tablet.says(false);
       else await fake.drop();
       const run = await ended(runtime);
       expect(run.status).toBe("stopped");
-      expect(run.results.connect).toEqual({ state: "connect-failed", at: "pair" });
+      expect(run.results.connect).toEqual({
+        state: end === "a no" ? "join-declined" : "join-closed",
+      });
+      expect(runtime.client.state.connection.machine?.setup).toBeUndefined();
       await vi.waitFor(() => expect(count(fake.calls, "close")).toBe(1));
       await until(box.owner.store, (state) => state.joining === undefined);
       expect((await box.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
       expect(fake.codes).toHaveLength(1);
+    },
+  );
+
+  it("#4124: Cancel while an Add waits ends the wait there at once, and the next add starts", async () => {
+    const { box, fake, runtime } = await waiting();
+    await answerOtherComputerCommand({ type: "otherComputerCancel" }, runtime, () => true);
+    const run = await ended(runtime);
+    expect(run.results.connect).toEqual({ state: "join-cancelled" });
+    await until(box.owner.store, (state) => state.joining === undefined);
+    await vi.waitFor(() => expect(count(fake.calls, "close")).toBe(1));
+    expect(runtime.add("box")).toEqual({ state: "started" });
+    await until(box.owner.store, (state) => state.joining?.requests.length === 1);
+  });
+
+  it("#4124: an Add's wait ends as Cancel ends it once the page that pressed Add is gone", async () => {
+    const { box, runtime } = await waiting({ by: "window-one" });
+    runtime.setup.leave();
+    const run = await ended(runtime);
+    expect(run.results.connect).toEqual({ state: "join-cancelled" });
+    await until(box.owner.store, (state) => state.joining === undefined);
+  });
+
+  it.each(["Cancel", "a quit"])(
+    "#4124: a yes that crosses %s of an Add's wait leaves no device there",
+    async (by) => {
+      let says = async () => {};
+      const crossed = vi.fn(() => says());
+      const { box, fake, runtime, tablet } = await waiting({ leaving: crossed });
+      says = () => tablet.says(true);
+      if (by === "Cancel") runtime.setup.cancel();
+      // What a quit waits for.
+      await runtime.close();
+      // The yes was given before that wait was over, not after.
+      expect(crossed.mock.settledResults).toMatchObject([{ type: "fulfilled" }]);
+      expect((await box.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
+      expect(count(fake.calls, "close")).toBe(1);
     },
   );
 

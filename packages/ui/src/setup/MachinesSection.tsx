@@ -8,6 +8,7 @@ import {
   type BackgroundEngineDrawn,
   type BotHome,
   type ConnectionState,
+  type EngineUpdateState,
   type FoundMachine,
   type KeptMachineEntry,
   type KeyMissing,
@@ -18,6 +19,7 @@ import {
   type OtherComputerPhoneCode,
   wayBack,
 } from "@clawtrate/core";
+import { shownComputer } from "@clawtrate/engine/computer-name";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
@@ -42,11 +44,13 @@ import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { BringOverRow } from "../import/BringParts.tsx";
 import { hereOf } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { JoinCancel, JoinWaiting } from "../JoinWait.tsx";
 import { notAvailableWords } from "../NotAvailable.tsx";
 import {
   AgainFailed,
   againLabel,
   againOf,
+  type Again,
   EndedCard,
   OtherPhone,
   otherState,
@@ -56,7 +60,7 @@ import {
   useBusyLine,
   useCheckLine,
   useCodeAddUnderWay,
-  useCodeLeft,
+  useCodeAgain,
   useHeldPress,
   useOpenOtherComputer,
   useSetupElsewhere,
@@ -67,6 +71,7 @@ import {
 import { CommandLine } from "../ConnectScreen.tsx";
 import { KEY_WORDS } from "../EngineKey.tsx";
 import { requestAgentsPage } from "./agents-page.ts";
+import { OwnMark } from "./OwnMark.tsx";
 import { PairedDevices } from "./PairedDevices.tsx";
 import { useComputerName } from "./ComputerName.tsx";
 import { BACKGROUND_WORDS, notYetOf } from "../background-engine.ts";
@@ -104,7 +109,15 @@ export type Machine = {
   thisMac?: true;
   /** The app's own engine, while this Mac's background engine is listed beside it (#4124). */
   beside?: true;
+  /** Its engine's version, while connected (`BotHome.engineVersion`). */
+  engineVersion?: string;
+  /** Where that engine's own update stands (`BotHome.engineUpdate`). */
+  engineUpdate?: EngineUpdateState;
 };
+
+/** Its name as a row's title. */
+export const titleOf = (machine: Machine) =>
+  machine.kind === "here" ? sentence(machine.name) : machine.name;
 
 /**
  * The focused machine comes first.
@@ -184,6 +197,8 @@ export function machinesOf(
         ...(home.connecting && { connecting: home.connecting }),
         ...(home.thisMac && { thisMac: home.thisMac }),
         ...(kind === "here" && beside && { beside: true as const }),
+        ...(home.engineVersion && { engineVersion: home.engineVersion }),
+        ...(home.engineUpdate && { engineUpdate: home.engineUpdate }),
       };
     });
     // Removal can stop an SSH machine's client before the machine answers.
@@ -215,7 +230,7 @@ function Mark({ machine }: { machine: Pick<Machine, "kind" | "thisMac"> }) {
 export function Name({ machine }: { machine: Machine }) {
   return (
     <>
-      {machine.kind === "here" ? sentence(machine.name) : machine.name}
+      {titleOf(machine)}
       {machine.current && <span className="mh-tag">{W.yourBots}</span>}
     </>
   );
@@ -404,7 +419,7 @@ function AwayCard({
   machine: Machine;
   connection: ConnectionState;
   check: MachineCheck | null;
-  again: ReturnType<typeof againOf>;
+  again: Again;
   /** This computer's bots, as its row names them; null while none are known, and for any other. */
   bots?: string | null;
   /** Why its session ended, said once it has; null when a removal made here ended it. */
@@ -417,7 +432,7 @@ function AwayCard({
 }) {
   const bridge = useBridge();
   const switchTo = useSwitch();
-  const cancelAgain = useCancelAgain();
+  const cancelAgain = useCancelAgain(machine.kind === "code");
   const ended = machine.state === "ended";
   const failed = ended && onConnectAgain ? again.failed : null;
   const own = useCheckLine(connection, check);
@@ -507,9 +522,15 @@ function AwayCard({
           <CommandLine command={failed.code} label="Copy command" />
         </div>
       )}
+      {again.join && <JoinWaiting join={again.join} computer={machine.name} />}
       {under && (
         <div className="settings-card-row other-actions">
-          {again.cancels && button(W.cancel, () => cancelAgain(machine.homeId))}
+          {again.cancels &&
+            (machine.kind === "code" ? (
+              <JoinCancel onCancel={() => cancelAgain(machine.homeId)} size="sm" />
+            ) : (
+              button(W.cancel, () => cancelAgain(machine.homeId))
+            ))}
           {main}
         </div>
       )}
@@ -809,7 +830,7 @@ export function MachinePage({
   onPhoneAsked: () => void;
 }) {
   const bridge = useBridge();
-  const { engineAgents, engineUpdate, botHomes } = useClawtrateState();
+  const { engineAgents, engineUpdate, botHomeId, botHomes, connections } = useClawtrateState();
   const live =
     machine.current &&
     (machine.state === "connected" || (machine.kind === "here" && !machine.homeId));
@@ -840,17 +861,9 @@ export function MachinePage({
     machine.kind === "ssh"
       ? keptMachines(connection).find((each) => !each.id || each.id === machine.homeId)
       : undefined;
-  const pasted = useCodeAddUnderWay()?.again?.homeId;
-  const codeFailed = useCodeLeft(machine.kind === "code" ? machine.homeId : undefined);
+  const codeAgain = useCodeAgain(machine.kind === "code" ? machine.homeId : undefined);
   const tailscale = machine.how === "tailscale";
-  const again =
-    machine.kind === "ssh"
-      ? againOf(connection, entry, here, tailscale)
-      : {
-          connecting: pasted !== undefined && pasted === machine.homeId,
-          cancels: false,
-          failed: codeFailed,
-        };
+  const again = machine.kind === "ssh" ? againOf(connection, entry, here, tailscale) : codeAgain;
   // Its entry's last write is left, now or since an earlier launch: only Remove is offered.
   const onlyRemove =
     machine.kind !== "here" &&
@@ -961,6 +974,21 @@ export function MachinePage({
   return (
     <div className="settings-cards mh-cards" data-testid="machine-page" onClickCapture={held}>
       {state}
+      {/* On this Mac's own page too: the app may be a device of its background engine. */}
+      {machine.current && (
+        <OwnMark
+          key={machine.homeId ?? ""}
+          here={here}
+          there={machine.thisMac || machine.kind === "here" ? here : machine.name}
+          // The app's only computer is in no list: its id is said alone.
+          homeId={machine.homeId ?? botHomeId}
+          connectedOn={
+            live ? `${connection.gatewayId} ${connection.target} ${connection.hello}` : null
+          }
+          told={connection.marksTold}
+          announce={announce}
+        />
+      )}
       {live && (
         <>
           <h4 className="b-group">{OTHER_WORDS.phones}</h4>
@@ -1004,6 +1032,12 @@ export function MachinePage({
           <PairedDevices
             machine={machine.kind === "here" ? here : machine.name}
             canManage={connection.canManage}
+            botsSend={
+              connections?.accounts.some(({ bots }) =>
+                bots.some(({ send }) => send !== undefined),
+              ) === true
+            }
+            computer={shownComputer(connection.gatewayName ?? "") || undefined}
             connectedOn={`${connection.gatewayId} ${connection.target} ${connection.hello}`}
             announce={announce}
           />
@@ -1398,6 +1432,7 @@ export function useEngineMachines({
   initialMachine = null,
   phoneAsk,
   onPhone,
+  machineAsk = null,
 }: {
   active: boolean;
   connection: ConnectionState;
@@ -1412,6 +1447,8 @@ export function useEngineMachines({
   phoneAsk: number;
   /** Your iPhone pressed on the list: Settings counts it. */
   onPhone: () => void;
+  /** The computer a row on another page opens here, a new one for each press. */
+  machineAsk?: Pick<Machine, "kind" | "homeId"> | null;
 }): SectionView {
   const bridge = useBridge();
   const [at, setAt] = useState<At>(() =>
@@ -1472,6 +1509,12 @@ export function useEngineMachines({
       homeId: current.homeId,
       phone: { ask: phoneAsk, name: current.name },
     });
+  }
+  const [machineAsked, setMachineAsked] = useState(machineAsk);
+  if (machineAsked !== machineAsk) {
+    setMachineAsked(machineAsk);
+    setRemoved(null);
+    if (machineAsk) setAt({ page: "machine", kind: machineAsk.kind, homeId: machineAsk.homeId });
   }
   const shown =
     at.page === "list" || at.page === "add" || at.page === "work"

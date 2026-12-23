@@ -26,7 +26,7 @@
         - listitem:
           - text: Marlow sent
           - time: 5:26 PM
-          - text: The data disk has 18 GB left of 300 GB, and the system disk 42 GB of 120 GB. The backup needs about 25 GB.
+          - paragraph: The data disk has 18 GB left of 300 GB, and the system disk 42 GB of 120 GB. The backup needs about 25 GB.
         - listitem:
           - text: Otto
           - paragraph: This run has finished.

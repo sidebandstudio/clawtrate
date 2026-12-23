@@ -17,7 +17,7 @@ import type {
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import type { FileStore } from "./files.ts";
 import type { OutgoingFile } from "./outgoing.ts";
-import type { FilesRefused } from "../wire/frames.ts";
+import type { FilesRefused, MemoryScope } from "../wire/frames.ts";
 import type { TurnSignIn } from "./sign-in.ts";
 import type { TurnReads } from "./turn-reads.ts";
 import type { T3CodeReach } from "./t3code.ts";
@@ -53,6 +53,8 @@ export interface ToolContext {
    * file of the folder here is read for it (`botFile`).
    */
   readonly elsewhere?: true;
+  /** The session is one for real work from a person's private chat (`tools/work.ts`). */
+  readonly work?: true;
   /**
    * The session's program was opened to ask before changes. It goes on as it was opened, whatever
    * the bot's setting says since: a change of that counts from the next run. "never": it can't be
@@ -76,6 +78,8 @@ export interface ToolContext {
   readonly noAccess?: true;
   /** The files the call would send, as they were when the person said yes to it (`asking.ts`). */
   readonly approved?: readonly OutgoingFile[];
+  /** Runs a write of the bot's memory (`MemoryPlace.saving`); absent where none is told. */
+  saving?(file: string, scope: MemoryScope, save: () => void): void;
   /** Removes the stored files no task holds. */
   sweepFiles(): void;
   /**
@@ -90,6 +94,8 @@ export interface ToolContext {
    * written; undefined when it would not be.
    */
   refusal(kind: string, payload: Payload): string | undefined;
+  /** Counts the call as one that waits, not one at work, until `work` ends (`MAX_CALLS_IN_FLIGHT`). */
+  waitsFor<T>(work: Promise<T>): Promise<T>;
   /** The first event from now on that `match` takes; undefined when the call ends first. */
   nextEvent(match: (event: StoredEvent) => boolean): Promise<StoredEvent | undefined>;
   /**
@@ -136,6 +142,8 @@ export interface ToolContext {
   tellStarted?(taskId: string): void;
   /** The call's work item, when the call came with its ticket and the item's id is a short name. */
   readonly itemId?: string;
+  /** The call's work item is known: now (`itemId`), or by its receipt once the call is done. */
+  readonly itemKnown?: true;
   /**
    * Whether the running turn has only the original owner's own words (`turns/speaker.ts`).
    * Absent, or not known, it has not.

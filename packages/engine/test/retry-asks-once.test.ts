@@ -100,6 +100,7 @@ function retried() {
       signal,
       commit,
       refusal: (kind, payload) => record.refusal({ id: randomUUID(), kind, payload, at: now }),
+      waitsFor: (work) => work,
       nextEvent: (match) =>
         new Promise<StoredEvent | undefined>((resolve) => {
           const done = (event: StoredEvent | undefined) => {

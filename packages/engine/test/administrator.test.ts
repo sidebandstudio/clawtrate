@@ -20,6 +20,7 @@ import { connect as dial, createServer } from "node:net";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { ScriptedAgent } from "@clawtrate/agents";
+import { isAdministratorCommand } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { administratorTerminals, openCodeSocket } from "../src/administrator.ts";
@@ -33,7 +34,7 @@ import { answerControl, askControl, type ControlEngine } from "../src/control.ts
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { LAN_FOLDER, LAN_KEY_FILE, PIN_PATTERN } from "../src/lan/key.ts";
 import { Refusal } from "../src/refusal.ts";
-import { runPair, SERVE_FILE, servedCommand } from "../src/serve.ts";
+import { runPair, SERVE_FILE, servedCommand, servedProgram } from "../src/serve.ts";
 import { startEngine } from "../src/start.ts";
 import { connect, manualClock, SECRET } from "./socket.ts";
 
@@ -66,7 +67,12 @@ const dirOf = (folder: string, challenge: string) => join(folder, `clawtrate-pai
 const socketOf = (folder: string, challenge: string) => join(dirOf(folder, challenge), "s");
 
 /** An engine whose devices wait for a yes, taking `owner`'s socket in `folder`. */
-async function engine(folder: string, owner: number, home = join(tempDir("adm-"), "h")) {
+async function engine(
+  folder: string,
+  owner: number,
+  home = join(tempDir("adm-"), "h"),
+  markAdministrator?: () => Promise<boolean | undefined>,
+) {
   const started = await startEngine({
     home,
     ownerSecret: SECRET,
@@ -75,6 +81,7 @@ async function engine(folder: string, owner: number, home = join(tempDir("adm-")
     control: { platform: process.platform, terminal: { folder, owner } },
     waitForYes: "always",
     administratorCommand: TYPED,
+    ...(markAdministrator && { markAdministrator }),
   });
   onTestFinished(() => started.close());
   return { home, port: started.port, close: () => started.close() };
@@ -167,8 +174,12 @@ async function give(port: number, code: string) {
 }
 
 /** An engine that has had a device, so a code from `pair` waits. */
-async function hadOne(folder: string, owner: number) {
-  const set = await engine(folder, owner);
+async function hadOne(
+  folder: string,
+  owner: number,
+  markAdministrator?: () => Promise<boolean | undefined>,
+) {
+  const set = await engine(folder, owner, undefined, markAdministrator);
   const first = await give(set.port, (await pair(set.home, folder, 1)).code);
   expect(first.frame).toMatchObject({ t: "welcome" });
   // It uses its session: it counts.
@@ -190,6 +201,22 @@ describe("#4124: pair by the administrator", () => {
       command: TYPED,
     });
     expect(readdirSync(folder)).toEqual([]);
+  });
+
+  it("#4124: a device that waits is sent the command unless the account is known not to be an administrator, as it is then", async () => {
+    const folder = shortDir();
+    let administrator: () => Promise<boolean | undefined> = async () => true;
+    const { home, port } = await hadOne(folder, me, () => administrator());
+    const sent = async () => (await give(port, (await pair(home, folder, 1)).code)).frame;
+    const waiting = { t: "join.waiting", expiresAt: expect.any(Number) };
+    expect(await sent()).toEqual({ ...waiting, command: TYPED });
+    administrator = async () => false;
+    expect(await sent()).toEqual(waiting);
+    // Not known, or the look failed: the command stays.
+    administrator = async () => undefined;
+    expect(await sent()).toEqual({ ...waiting, command: TYPED });
+    administrator = async () => Promise.reject(new Error("no answer"));
+    expect(await sent()).toEqual({ ...waiting, command: TYPED });
   });
 
   it("#4124: a socket another user owns is refused, and no code is made", async () => {
@@ -717,6 +744,18 @@ describe("#4124: pair by the administrator", () => {
     rmSync(launcherFile(person));
     symlinkSync(join(root, "current", "bin", "clawtrate-engine"), launcherFile(person));
     expect(servedCommand(root, home, person)).toBe(TYPED);
+    // Every form of it is one the app shows.
+    const homes = [".clawtrate-engine", "my engine", "o'neil", "'", "bots/été 2", "a'; b #'"];
+    const roots = [root, join(person, "my programs", "it's")];
+    for (const each of homes)
+      for (const at of roots)
+        expect([servedCommand(at, join(person, each), person)]).toSatisfy(([command]) =>
+          isAdministratorCommand(command!),
+        );
+    // `pair --mine` is given no folder: only the default one's engine names its program.
+    expect(servedProgram(root, home, person)).toBe(launcherFile(person));
+    expect(servedProgram(root, `${home}/`, person)).toBe(launcherFile(person));
+    expect(servedProgram(root, join(person, "my engine"), person)).toBeUndefined();
     // Not packaged, or outside the person's home: no command.
     expect(servedCommand(undefined, home, person)).toBeUndefined();
     expect(servedCommand(root, "/srv/engine", person)).toBeUndefined();

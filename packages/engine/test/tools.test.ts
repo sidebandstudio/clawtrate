@@ -67,6 +67,7 @@ import {
   type ToolEndpoint,
 } from "../src/index.ts";
 import {
+  addPerson,
   BEFORE_MESSAGE_PLACE,
   BEFORE_HANDOFFS,
   createTask,
@@ -2668,7 +2669,8 @@ if (process.argv[2] === "serve") {
     // T3 Code's are offered at home beside them, to an engine that reaches T3 Code.
     const offered = [...TOOLS, ...T3_CODE_TOOLS];
     const names = offered.map((tool) => tool.name);
-    for (const kept of OWN_TOOLS) expect(names).toContain(kept);
+    // One of them is offered only where a bot can use the Mac (#4657).
+    for (const kept of OWN_TOOLS) expect([...names, "set_mac_level"]).toContain(kept);
     expect(names.filter((name) => !OWN_TOOLS.has(name))).toEqual([
       "message_bot",
       "schedule_check_in",
@@ -5417,7 +5419,11 @@ describe("a person's Stop of a turn and the runs its message_bot calls started (
     const limited = e.commit("turn.limit", { turnId: ada.turnId });
     expect(limited.events.map((event) => event.kind)).toEqual(["turn.stopping"]);
     expect(firstTurn(e, toBo)?.stopRequested).toBe(false);
-    // Asked to stop already, the person's Stop adds nothing.
+    // Asked to stop already, the person's Stop takes over as the reason (#4741), and reaches no more.
+    const stop = e.commit("turn.stop", { turnId: ada.turnId }).events;
+    expect(stop.map(({ kind, payload }) => [kind, payload.reason])).toEqual([
+      ["turn.stopping", undefined],
+    ]);
     expect(e.commit("turn.stop", { turnId: ada.turnId }).events).toEqual([]);
     await vi.waitFor(() => expect(e.record.snapshot(ada.taskId).turns[0]?.status).toBe("stopped"));
     // Ended, it gives no Stop of what it started.
@@ -6039,6 +6045,22 @@ describe("#3617: a bot's settings tools go by the words of its turn", () => {
       text: "Your name is now Pip.",
       error: false,
     });
+  });
+
+  it("#3617: with a team, a settings tool called while no turn runs is refused", async () => {
+    const e = await engine();
+    const taskId = String(e.commit("task.create", { botId: "ada" }).events[0]?.taskId);
+    const { call } = await e.client(e.tools.grant("ada", taskId)!.toolServer.bearerToken);
+    expect(await call("rename_bot", { name: "Pip" })).toMatchObject({ error: false });
+    const db = new DatabaseSync(e.path);
+    addPerson(db);
+    db.close();
+    expect(await call("rename_bot", { name: "Rae" })).toEqual({
+      text: "This task has no turn running, so you can't make this change here.",
+      error: true,
+    });
+    expect(e.record.shell().bots.find((bot) => bot.id === "ada")?.name).toBe("Pip");
+    expect((await call("list_routines", {})).error).toBe(false);
   });
 
   it("#3617: an old routine keeps its bot's settings tools", async () => {

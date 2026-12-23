@@ -81,15 +81,15 @@ it("#4187: once direct messages in Slack are linked, the card has the app's id w
   }
 });
 
-it("#4187: the engine says of each link that only its bot can be changed there", async () => {
+it("#4187: the engine says of each link what can be changed there beside its bot: real work, in a private conversation alone", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);
   await engine.link();
   await engine.link(CHANNEL.placeId, "cedar");
   await soon(() => expect(engine.links()?.links).toHaveLength(2));
   expect(engine.links()?.links).toMatchObject([
-    { direct: true, offers: [], read: null },
-    { direct: false, offers: [], read: null },
+    { direct: true, offers: ["use"], use: "off", read: null },
+    { direct: false, offers: [], use: null, read: null },
   ]);
 });
 
@@ -290,8 +290,7 @@ it("#4187: a device that isn't an Owner's sees no links and can change none", as
 /** The person's own phone, beside the app on this computer. */
 async function phone(engine: Awaited<ReturnType<typeof chatEngine>>) {
   const device = await engine.device();
-  const { deviceId } = device;
-  await engine.ask("call", "device.owner.set", { deviceId, ownerDevice: true });
+  await device.marked();
   const links = () => device.shell().serviceLinks as ShellServiceLinks | undefined;
   await soon(() => expect(links()).toBeDefined());
   return { ...device, links };

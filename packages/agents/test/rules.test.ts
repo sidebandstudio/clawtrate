@@ -11,7 +11,9 @@ import { Asks } from "../src/claude/asks.ts";
 import { Translator } from "../src/claude/events.ts";
 import { queryOptions } from "../src/claude/launch.ts";
 import { Secrets } from "../src/codex/scrub.ts";
+import { TOOL_SERVERS_GRACE_MS } from "../src/codex/conversation.ts";
 import { codexRuleArgs } from "../src/codex/launch.ts";
+import { saysTools } from "../src/codex/rpc.ts";
 import { CodexAdapter } from "../src/codex/adapter.ts";
 import type { StartProgram } from "../src/name.ts";
 import { ProgramNotFoundError } from "../src/find.ts";
@@ -24,17 +26,26 @@ import {
   checkAllowed,
   checkRules,
   ruledOut,
+  deniedWords,
   denyingRule,
   FILE_TOOLS,
   isAboutServer,
+  notCheckedLine,
   notHeldLine,
   RULES_ENFORCED,
   RulesNotHeldError,
   ruleStatuses,
   unenforced,
 } from "../src/rules.ts";
-import type { AgentEvent, WorkItemEvent } from "../src/index.ts";
-import { closed, ended, playCodex, recordedText } from "./codex/replay.ts";
+import type { AgentEvent, AgentSession, ReplayOptions, WorkItemEvent } from "../src/index.ts";
+import {
+  closed,
+  ended,
+  heldClock,
+  playCodex,
+  recordedText,
+  type SaysTools,
+} from "./codex/replay.ts";
 import { loadRecording } from "./recordings.ts";
 
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
@@ -116,13 +127,13 @@ describe("#3548: a bot's rules as a person sets them", () => {
     // Codex holds no file rule, so its bot may always write any file.
     expect(ruleStatuses({ deny: [...noShell.deny, "mcp__mail"] }, codex)).toEqual({
       deny: {
-        mcp__mail__send: "not-enforced",
+        mcp__mail__send: "bypassable",
         web: "bypassable",
         shell: "bypassable",
         mcp__mail: "bypassable",
       },
     });
-    expect(unenforced(noShell, codex)).toEqual(["using mail's send", "changing only some files"]);
+    expect(unenforced(noShell, codex)).toEqual(["changing only some files"]);
     expect(unenforced(noShell, [])).toHaveLength(4);
   });
 
@@ -378,7 +389,7 @@ describe("#3548: Codex holds what its settings can", () => {
     });
     const adapter = new CodexAdapter({ version: "0.0.0", start });
     const input = { cwd: "/tmp/bot", instructions: "", env: {} };
-    for (const rules of [{ deny: ["mcp__mail__send"] }, { deny: [], writeOnly: ["habits.md"] }]) {
+    for (const rules of [{ deny: ["Write"] }, { deny: [], writeOnly: ["habits.md"] }]) {
       await expect(adapter.openSession({ ...input, rules })).rejects.toThrow(
         "This bot's rules are not enforced on Codex",
       );
@@ -389,10 +400,22 @@ describe("#3548: Codex holds what its settings can", () => {
 
 describe("#4320: a rule about a tool server on Codex", () => {
   type Listed = { name?: string; enabled?: unknown };
-  /** `codex mcp list`, stood in for: the person's own servers, and every one Codex has. */
-  const lists = (own: Listed[] | string | null, all: Listed[] | string | null = own) => {
+  /**
+   * `codex mcp list`, stood in for: the person's own servers, and every one Codex has. And `codex mcp
+   * get`: each server's settings, `off` the tools they turn off.
+   */
+  const lists = (
+    own: Listed[] | string | null,
+    all: Listed[] | string | null = own,
+    off: unknown = null,
+  ) => {
     const asked: string[] = [];
     const start: StartProgram = (call) => {
+      if (call.args.includes("get")) {
+        asked.push(call.args.at(-2)!);
+        const stdout = JSON.stringify({ enabled_tools: ["read", "send"], disabled_tools: off });
+        return { ended: Promise.resolve({ code: 0, stdout }), stop: () => {} };
+      }
       const every = !call.args.includes("features.plugins=false");
       asked.push(every ? "every" : "own");
       const list = every ? all : own;
@@ -404,7 +427,7 @@ describe("#4320: a rule about a tool server on Codex", () => {
   const on = (name: string) => ({ name, enabled: true });
   const off = (name: string) => ({ name, enabled: false });
   const opening = (startProgram: StartProgram, deny: string[]) => {
-    const start = vi.fn(() => {
+    const start = vi.fn((_launch: { args: readonly string[] }) => {
       throw new Error("no such program");
     });
     const adapter = new CodexAdapter({ version: "0.0.0", start, startProgram });
@@ -499,16 +522,6 @@ describe("#4320: a rule about a tool server on Codex", () => {
     ]);
     await opened;
     expect(start).toHaveBeenCalledOnce();
-  });
-
-  it("#4320: a bot on Codex doesn't run with a rule about one tool, and Codex is not asked", async () => {
-    const { start: list, asked } = lists([on("my__docs")]);
-    const { start, opened } = opening(list, ["mcp__my__docs"]);
-    const error = await opened;
-    expect(error).toBeInstanceOf(RulesNotHeldError);
-    expect(error).toMatchObject({ message: notHeldLine("Codex", ["using my's docs"]) });
-    expect(asked).toEqual([]);
-    expect(start).not.toHaveBeenCalled();
   });
 
   /** A run on Codex with these servers, all the person's own: what it reports of them. */
@@ -674,6 +687,374 @@ describe("#4320: a rule about a tool server on Codex", () => {
     expect(ruleStatuses(rules, RULES_ENFORCED.codex!, ["mcp__docs"])).toEqual({
       deny: { mcp__docs: "not-enforced", mcp__mail: "bypassable" },
     });
+  });
+
+  // One tool of a server.
+  /** Why a session with these rules isn't started, or the settings it starts with. */
+  const starting = async (list: ReturnType<typeof lists>, deny: string[]) => {
+    const { start, opened } = opening(list.start, deny);
+    const error = await opened;
+    return start.mock.calls[0]?.[0].args.filter((arg) => arg.startsWith("mcp_servers.")) ?? error;
+  };
+  const notHeld = (pattern: string) => ({
+    message: notHeldLine("Codex", [deniedWords(pattern)]),
+    unheld: [pattern],
+  });
+
+  /** What Codex says of a server's tools. */
+  const toolsOf = (name: string, tools: string[]) => {
+    return { name, tools: Object.fromEntries(tools.map((tool) => [tool, {}])) };
+  };
+  /** A conversation whose server `docs`, the person's own, is `status` by the end of its start. */
+  const recordingOf = (status = "ready", name = "docs", version = "0.159.0") => {
+    const recording = loadRecording("program_notices/codex_transcript.ndjson");
+    const entries = recording.entries.map(
+      (entry) =>
+        JSON.parse(
+          JSON.stringify(entry)
+            .replace('"name":"docs","status":"failed"', `"name":"docs","status":"${status}"`)
+            .replace("clawtrate_desktop/0.171.0", `Clawtrate/${version} (Mac OS 26.0; arm64)`)
+            .replaceAll('"docs"', JSON.stringify(name)),
+        ) as typeof entry,
+    );
+    return { ...recording, entries };
+  };
+  /** That conversation, with Codex saying `tools` of its server; undefined, it refuses to. */
+  const playing = (
+    tools: (launch: number) => string[] | undefined | Promise<string[]>,
+    {
+      recording = recordingOf(),
+      own = ["docs"],
+      origins = undefined as unknown,
+      listed = ["docs"],
+      clock = heldClock().clock,
+      holdAt = [] as NonNullable<ReplayOptions["holdAt"]>,
+      says = (async (server, launch) => {
+        const said = await tools(launch);
+        return said && { data: [toolsOf(server, said)] };
+      }) as SaysTools,
+      lingers = false,
+    } = {},
+  ) =>
+    playCodex(recording, { holdAt: [...holdAt, "turn/completed"] }, clock, {
+      own,
+      origins,
+      startProgram: lists(listed.map(on)).start,
+      says,
+      lingers,
+    });
+  const noSend = { rules: { deny: ["mcp__docs__send"] } };
+  const finished = async (play: ReturnType<typeof playCodex>, session: AgentSession) => {
+    await session.startTurn({ turnId: "t1", text: "Say hi.", files: [] });
+    // Once every server has said its tools.
+    await play.events.until((event) => event.type === "tools");
+    play.player.release("turn/completed");
+    expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
+    return play.events.of("tools").at(-1);
+  };
+  const toolsOff = (launch: { args: readonly string[] }) =>
+    launch.args.filter((arg) => arg.includes("disabled_tools"));
+
+  it("#4320: turns off one tool of the person's server with the ones they turned off, and leaves their list of allowed ones", async () => {
+    const list = lists([on("mail"), on("docs")], undefined, ["archive", "send"]);
+    expect(await starting(list, ["mcp__mail__send", "mcp__mail__delete"])).toEqual([
+      'mcp_servers.mail.disabled_tools=["archive","send","delete"]',
+    ]);
+    // Only the server a rule is about is read.
+    expect(list.asked).toEqual(["own", "every", "mail"]);
+  });
+
+  it("#4320: a rule about a tool of a server that isn't there, or is off, has nothing to hold", async () => {
+    const list = lists([on("mail"), off("course")]);
+    expect(await starting(list, ["mcp__gone__read", "mcp__course__submit"])).toEqual([]);
+    const both = ["mcp__mail", "mcp__mail__send"];
+    expect(await starting(list, both)).toEqual(["mcp_servers.mail.enabled=false"]);
+    expect(list.asked).not.toContain("mail");
+  });
+
+  it("#4320: a bot on Codex doesn't run with a rule about a tool of a server that isn't the person's own", async () => {
+    const list = lists([on("mail")], [on("mail"), on("calendar")]);
+    const error = await starting(list, ["mcp__mail__send", "mcp__calendar__add"]);
+    expect(error).toBeInstanceOf(RulesNotHeldError);
+    expect(error).toMatchObject(notHeld("mcp__calendar__add"));
+  });
+
+  it("#4320: a server and a tool spelled alike never stand for each other", async () => {
+    const cases: [pattern: string, servers: string[]][] = [
+      // `docs__read` on `my`, or `read` on `my__docs`.
+      ["mcp__my__docs__read", ["my", "my__docs"]],
+      ["mcp__my-docs__read", ["my-docs", "my_docs"]],
+      ["mcp__my_docs__read", ["my.docs"]],
+    ];
+    for (const [pattern, servers] of cases)
+      expect(await starting(lists(servers.map(on)), [pattern])).toMatchObject(notHeld(pattern));
+    // `docs` on `my`, which isn't there: the server `my__docs` is not what the rule is about.
+    expect(await starting(lists([on("my__docs")]), ["mcp__my__docs"])).toEqual([]);
+    const rules: BotRules = { deny: ["mcp__my__docs", "mcp__docs__read", "mcp__docs__send"] };
+    // The server `my__docs` can't be held, and `my`'s tool `docs` can; of `docs`, one tool can't.
+    const [servers, tools] = [["mcp__my__docs"], ["mcp__docs__read"]];
+    expect(ruleStatuses(rules, RULES_ENFORCED.codex!, servers, tools).deny).toEqual({
+      mcp__my__docs: "bypassable",
+      mcp__docs__read: "not-enforced",
+      mcp__docs__send: "bypassable",
+    });
+  });
+
+  it("#4320: a bot on Codex doesn't run while the tools a person turned off can't be read", async () => {
+    for (const unread of [{}, "send", [1]]) {
+      const list = lists([on("mail")], undefined, unread);
+      const error = await starting(list, ["mcp__mail__send", "web"]);
+      expect(error).toBeInstanceOf(RulesNotHeldError);
+      const message = notCheckedLine("Codex", ["using mail's send"]);
+      expect(error).toMatchObject({ message, unheld: [] });
+    }
+  });
+
+  it("#4320: a session is ready once Codex says the server has left the tool out", async () => {
+    const answer = Promise.withResolvers<string[]>();
+    const play = playing(() => answer.promise);
+    const ready = vi.fn((session: AgentSession) => session);
+    const opened = play.open(noSend).then(ready);
+    await vi.waitFor(() =>
+      expect(play.launches.map(toolsOff)).toEqual([['mcp_servers.docs.disabled_tools=["send"]']]),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(ready).not.toHaveBeenCalled();
+    answer.resolve(["read"]);
+    // The page offers the server and its tools, the one turned off too.
+    expect(await finished(play, await opened)).toEqual({
+      type: "tools",
+      tools: ["mcp__docs", "mcp__docs__read", "mcp__docs__send"],
+      unheld: ["mcp__clawtrate"],
+    });
+  });
+
+  it("#4320: a tool the rule spells another way is turned off by its own name", async () => {
+    const play = playing((launch) => (launch === 1 ? ["read.file", "send"] : ["send"]));
+    const session = await play.open({ rules: { deny: ["mcp__Docs__read_file"] } });
+    expect(play.launches.map(toolsOff)).toEqual([
+      ['mcp_servers.docs.disabled_tools=["read_file"]'],
+      ['mcp_servers.docs.disabled_tools=["read.file"]'],
+    ]);
+    // The first is over before the bot is given anything.
+    expect(play.stops()).toBe(1);
+    await finished(play, session);
+  });
+
+  it("#4320: a bot is given nothing when its server still has a tool its rules deny", async () => {
+    // Two alike, or one Codex keeps on whatever it is told.
+    for (const tools of [["read.file", "read-file"], ["read_file"]]) {
+      const play = playing(() => tools);
+      await expect(play.open({ rules: { deny: ["mcp__docs__read_file"] } })).rejects.toMatchObject(
+        notHeld("mcp__docs__read_file"),
+      );
+      expect(play.launches).toHaveLength(tools.length === 2 ? 1 : 2);
+      expect(play.stops()).toBe(play.launches.length);
+      expect(play.sent.map((frame) => frame.method)).not.toContain("turn/start");
+    }
+  });
+
+  it("#4320: a bot is given nothing while Codex doesn't say which tools a server with such a rule has", async () => {
+    const play = playing(() => undefined);
+    await expect(play.open(noSend)).rejects.toMatchObject({
+      message: notCheckedLine("Codex", ["using docs's send"]),
+      unheld: [],
+    });
+    expect(play.sent.map((frame) => frame.method)).not.toContain("turn/start");
+  });
+
+  it("#4320: a server that fails to start has no tool to turn off, and the bot runs", async () => {
+    const play = playing(() => undefined, { recording: recordingOf("failed") });
+    await finished(play, await play.open(noSend));
+  });
+
+  it("#4320: a server still starting holds the bot up only as long as Codex waits for it, and is held as it starts", async () => {
+    const { clock, passAll } = heldClock();
+    const slow = "mcpServer/startupStatus/updated";
+    const holdAt = [{ label: slow, occurrence: 4 }];
+    const play = playing(() => ["send"], { clock, holdAt });
+    let session: AgentSession | undefined;
+    const opened = play.open(noSend).then((open) => (session = open));
+    await play.player.reached(slow, 4);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(session).toBeUndefined();
+    passAll();
+    await opened;
+    play.player.release(slow, 4);
+    await play.events.until(closed);
+    await expect(finished(play, session!)).rejects.toMatchObject({ unheld: ["mcp__docs__send"] });
+  });
+
+  it("#4320: a session whose program ends while its servers start doesn't open, and doesn't wait", async () => {
+    const recording = recordingOf("starting");
+    const start = recording.entries.findIndex(
+      (entry) => "label" in entry && entry.label === "turn/start",
+    );
+    const entries = recording.entries.toSpliced(start, 0, recording.entries.at(-1)!);
+    const play = playing(() => [], { recording: { ...recording, entries } });
+    await expect(play.open(noSend)).rejects.toThrow("Codex stopped unexpectedly");
+  });
+
+  it("#4320: a bot is given nothing when Codex starts a server it didn't list, with a tool its rules deny", async () => {
+    const play = playing(() => ["read"], { listed: [] });
+    await expect(play.open(noSend)).rejects.toMatchObject(notHeld("mcp__docs__send"));
+  });
+
+  it("#4320: the Rules page offers each tool of the person's servers that a rule means alone", async () => {
+    const report = async (name: string, tools: string[] | undefined) => {
+      const play = playing(() => tools, { recording: recordingOf("ready", name), own: [name] });
+      return finished(play, await play.open());
+    };
+    expect(await report("docs", ["read", "a.b", "a-b", "Send", "send", "find/it"])).toEqual({
+      type: "tools",
+      tools: ["mcp__docs", "mcp__docs__read"],
+      unheld: ["mcp__clawtrate"],
+      unheldTools: expect.arrayContaining(["mcp__docs__a_b", "mcp__docs__send"]),
+    });
+    // None of a server no rule can name, and only the server when Codex doesn't say.
+    expect(await report("my docs", ["read"])).toMatchObject({ tools: [] });
+    expect(await report("docs", undefined)).toMatchObject({ tools: ["mcp__docs"] });
+  });
+
+  /** What is reported of `docs` and its tool `read` when Codex says its settings come from `origins`. */
+  const reportedFrom = async (origins: unknown) => {
+    const play = playing(() => ["read"], { origins });
+    return (await finished(play, await play.open()))?.tools;
+  };
+  const [folder, person] = ["project", "user"].map((type) => ({ name: { type }, version: "1" }));
+
+  it("#4320: a server set up only in the bot's folder is offered whole, without its single tools", async () => {
+    const origins = {
+      "mcp_servers.docs.command": folder,
+      "mcp_servers.docs.args.0": folder,
+      // Another server's, whatever its name starts with.
+      "mcp_servers.docs2.command": person,
+      model: person,
+    };
+    expect(await reportedFrom(origins)).toEqual(["mcp__docs"]);
+  });
+
+  it("#4320: the person's own server keeps its single tools on offer, also with something added in the bot's folder", async () => {
+    const own = { "mcp_servers.docs.command": person, "mcp_servers.docs.env.LANG": folder };
+    // As one does when Codex doesn't say where its settings come from.
+    for (const origins of [own, undefined, null, {}, "?", { "mcp_servers.docs.command": null }])
+      expect(await reportedFrom(origins)).toEqual(["mcp__docs", "mcp__docs__read"]);
+  });
+
+  it("#4320: Codex is asked for tools only from the version that answers about a session's own server", async () => {
+    const calls = (version: string) =>
+      saysTools(`Clawtrate/${version} (Mac OS 26.0; arm64) unknown`);
+    for (const version of ["0.159.0", "0.159.1", "0.160.0-alpha.1", "0.179.0", "1.0.0"])
+      expect(calls(version), version).toBe(true);
+    for (const version of ["0.158.0", "0.159.0-alpha.3", "0.99.0", "0.0.0", "next"])
+      expect(calls(version), version).toBe(false);
+    for (const unread of [undefined, "", "Codex", 159]) expect(saysTools(unread)).toBe(false);
+  });
+
+  it("#4320: an older Codex, or one whose version can't be read, is never asked for tools, and a rule about one stops the bot", async () => {
+    for (const version of ["0.158.0", "next"]) {
+      const says = vi.fn();
+      const recording = recordingOf("ready", "docs", version);
+      const ruled = playing(() => [], { recording, says });
+      const opened = ruled.open({ rules: { deny: ["mcp__docs__send", "mcp__docs__read"] } });
+      await expect(opened).rejects.toMatchObject({
+        message: notHeldLine("Codex", ["using docs's send", "using docs's read"]),
+        unheld: ["mcp__docs__send", "mcp__docs__read"],
+      });
+      expect(ruled.stops()).toBe(1);
+      expect(ruled.sent.map((frame) => frame.method)).not.toContain("thread/start");
+
+      // Without one, or with one for a server that isn't there, it runs, and only servers are offered.
+      for (const deny of [undefined, ["mcp__gone__read"]]) {
+        const play = playing(() => [], { recording, says });
+        const report = await finished(play, await play.open(deny && { rules: { deny } }));
+        expect(report).toMatchObject({ tools: ["mcp__docs"], unheld: ["mcp__clawtrate"] });
+      }
+      expect(says).not.toHaveBeenCalled();
+    }
+  });
+
+  it("#4320: a server that has started is waited for until Codex answers about it, however late", async () => {
+    const { clock, pass } = heldClock();
+    const answers = [Promise.withResolvers<string[]>(), Promise.withResolvers<string[]>()];
+    const play = playing((launch) => answers[launch - 1]!.promise, { clock });
+    const ready = vi.fn((session: AgentSession) => session);
+    const opened = play.open({ rules: { deny: ["mcp__docs__read_file"] } }).then(ready);
+    const later = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      pass(TOOL_SERVERS_GRACE_MS);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(ready).not.toHaveBeenCalled();
+    };
+    await later();
+    answers[0]!.resolve(["read.file"]);
+    await later();
+    expect(play.launches).toHaveLength(2);
+    answers[1]!.resolve([]);
+    await finished(play, await opened);
+
+    // One that never comes.
+    const none = playing(() => new Promise(() => {}), { clock });
+    const failed = none.open(noSend).catch((error: unknown) => error);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    pass(30_000);
+    expect(await failed).toMatchObject({
+      message: notCheckedLine("Codex", ["using docs's send"]),
+    });
+  });
+
+  it("#4320: a server whose tools Codex couldn't list can't be checked, and isn't one without tools", async () => {
+    const says: SaysTools = (name) => ({
+      data: [{ ...toolsOf(name, []), toolsError: "timed out" }],
+    });
+    await expect(playing(() => [], { says }).open(noSend)).rejects.toMatchObject({
+      message: notCheckedLine("Codex", ["using docs's send"]),
+      unheld: [],
+    });
+  });
+
+  it("#4320: Codex is started again only once the one before it has ended, or a while after it was killed", async () => {
+    for (const late of [false, true]) {
+      const { clock, pass } = heldClock();
+      const play = playing((launch) => (launch === 1 ? ["read.file"] : []), {
+        lingers: true,
+        clock,
+      });
+      const opened = play.open({ rules: { deny: ["mcp__docs__read_file"] } });
+      await vi.waitFor(() => expect(play.stops()).toBe(1));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(play.launches).toHaveLength(1);
+      if (late) pass(3_000);
+      else play.endAll();
+      await opened;
+      expect(play.launches).toHaveLength(2);
+    }
+  });
+
+  it("#4320: a session still opening ends at once when it is told to, and one that has opened doesn't", async () => {
+    // While a server starts, while Codex is asked about one, and while the first program ends.
+    const waits = [
+      { recording: recordingOf("starting") },
+      { says: () => new Promise(() => {}) },
+      { says: () => ({ data: [toolsOf("docs", ["read.file"])] }), lingers: true },
+    ];
+    for (const wait of waits) {
+      const stop = new AbortController();
+      const play = playing(() => [], wait);
+      const rules = { deny: ["mcp__docs__read_file"] };
+      const failed = play.open({ rules, signal: stop.signal }).catch((error: unknown) => error);
+      await vi.waitFor(() => expect(play.sent.at(-1)?.method).toMatch(/thread|mcpServer/u));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      stop.abort();
+      expect(await failed).toBeInstanceOf(Error);
+      expect(play.stops()).toBe(1);
+      expect(play.launches).toHaveLength(1);
+    }
+    const stop = new AbortController();
+    const play = playing(() => []);
+    const session = await play.open({ ...noSend, signal: stop.signal });
+    stop.abort();
+    await finished(play, session);
   });
 });
 

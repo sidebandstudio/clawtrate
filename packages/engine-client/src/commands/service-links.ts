@@ -1,9 +1,11 @@
-// Linking a bot to Slack or Discord (#4187), from Settings. Each step is the engine's to allow: it
-// goes by whose device this is. Nothing here is asked twice: a call whose answer is lost shows in
-// what the engine says next.
-import type { ChatServiceName, HelloStamp } from "@clawtrate/core";
+// Linking a bot to Slack or Discord (#4187), from Settings, and answering what waits from there, in
+// its chat. Each step is the engine's to allow: it goes by whose device this is. Nothing here is
+// asked twice: a call whose answer is lost shows in what the engine says next.
+import type { ChatServiceName, HelloStamp, ServiceWaitDecision } from "@clawtrate/core";
+import type { ServiceWaiting } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable } from "../errors.ts";
+import { serviceWaitCardOf } from "../fold/service-links.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldToHello } from "./bots.ts";
 
@@ -62,6 +64,14 @@ async function begin(
   await policy.openService({ url, request, service, engine, stands, finish });
 }
 
+/** The engine's own name for each choice. */
+const DECISIONS: Record<ServiceWaitDecision, string> = {
+  answer: "run",
+  post: "post",
+  again: "again",
+  dismiss: "dismiss",
+};
+
 export const SERVICE_LINK_COMMANDS = {
   async startServiceLink({ service, stamp }, session) {
     if (!offered(session.client, stamp).offered.includes(service)) throw new NotAvailable();
@@ -90,8 +100,11 @@ export const SERVICE_LINK_COMMANDS = {
     const { botId: was } = own(client, stamp, linkId, reviewed);
     await call(client, "bot", { linkId, botId, was });
   },
-  /** No engine lets a linked bot do more than answer yet, read a channel or move to another. */
-  setServiceLinkUse: notYet,
+  async setServiceLinkUse({ linkId, on, reviewed, stamp }, { client }) {
+    own(client, stamp, linkId, reviewed);
+    await call(client, "use", { linkId, on });
+  },
+  /** No engine lets a linked bot read a channel or move to another yet. */
   setServiceLinkRead: notYet,
   readServiceChannels: notYet,
   changeServiceLinkPlace: notYet,
@@ -102,5 +115,20 @@ export const SERVICE_LINK_COMMANDS = {
   async unlinkService({ linkId, reviewed, stamp }, { client }) {
     own(client, stamp, linkId, reviewed);
     await call(client, "unlink", { linkId });
+  },
+  async readServiceWaits({ key, stamp }, { client }) {
+    const { links } = offered(client, stamp);
+    const waiting = (await client.call("serviceLinks.waiting", {
+      taskId: key,
+    })) as ServiceWaiting[];
+    // An engine from before `taskId` gives those of every task.
+    return waiting
+      .filter(({ taskId }) => taskId === key)
+      .flatMap((each) => serviceWaitCardOf(each, links, client.hideOwn) ?? []);
+  },
+  async decideServiceWait({ decision, digest, seq, stamp }, { client }) {
+    offered(client, stamp);
+    // What came of it shows in what the engine says next.
+    await call(client, DECISIONS[decision], { seq, ...(digest !== null && { digest }) });
   },
 } satisfies Handlers;

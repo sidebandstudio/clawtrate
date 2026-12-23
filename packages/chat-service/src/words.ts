@@ -6,6 +6,9 @@ import type { ChatFailed } from "@clawtrate/core";
 export const LINES = {
   working: (bot: string) => `${bot} is working on it.`,
   waiting: (bot: string) => `${bot} is waiting for you in Clawtrate.`,
+  /** The same for an answer that is too long for the card its person would see. */
+  tooLongToShow: (bot: string) =>
+    `${bot}'s answer is too long to show here. Read it in Clawtrate before you post it.`,
   /** The computer or Clawtrate stopped in the middle of the run. */
   restarted: (bot: string) => `${bot} couldn't finish this because Clawtrate restarted. Ask again.`,
   unreachable: (bot: string) =>
@@ -69,6 +72,10 @@ export const LINES = {
   noThread: () => "Clawtrate can't open a thread here. Someone who runs this server can allow it.",
 } as const;
 
+/** What a person reads alone of what waits for them. A reason this service doesn't know adds none. */
+export const waitingLine = (bot: string, why?: unknown): string =>
+  why === "too-long" ? LINES.tooLongToShow(bot) : LINES.waiting(bot);
+
 /** What someone reads whose question got no answer there, and what they can do. */
 export const FAILED: Record<ChatFailed["why"], (bot: string) => string> = {
   limit: (bot) => `${bot} couldn't answer because of a usage limit. Ask again later.`,
@@ -79,6 +86,7 @@ export const FAILED: Record<ChatFailed["why"], (bot: string) => string> = {
   look: (bot) => `${bot} couldn't answer this. You can see why in Clawtrate.`,
   again: (bot) => `${bot} couldn't answer this. Ask again.`,
   kept: (bot) => `${bot}'s whole answer is in Clawtrate.`,
+  changed: () => "This stopped because the bot's settings here changed in Clawtrate. Ask again.",
 };
 /** The same with the time a limit ends, which `at` writes as its service shows one. */
 export const failedLine = (
@@ -105,6 +113,12 @@ export const PAGES = {
   open: {
     title: "Link a bot in Clawtrate",
     text: "If the button does nothing, open Clawtrate yourself and go to Settings › Connections › Slack.",
+    button: "Open Clawtrate",
+  },
+  /** Behind "Open Clawtrate" under a line that says a bot waits. */
+  waiting: {
+    title: "Your bot is waiting for you",
+    text: "If the button does nothing, open Clawtrate yourself.",
     button: "Open Clawtrate",
   },
   refused: {

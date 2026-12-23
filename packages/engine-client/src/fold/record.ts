@@ -8,6 +8,7 @@ import type {
   Message,
   ServerFrame,
   StoredEvent,
+  T3Call,
   Task,
   Turn,
   WorkItem,
@@ -48,6 +49,11 @@ export interface TaskRecord {
    * among its turn's items is not known.
    */
   begun?: Readonly<Record<string, number>>;
+  /**
+   * What the engine kept of a call of its T3 Code tools whose own item hasn't come yet, by its turn
+   * and its item (`itemKey`): the item takes it as it comes.
+   */
+  t3Calls?: Readonly<Record<string, T3Call>>;
 }
 
 /**
@@ -289,6 +295,7 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
   const asked = item.asked === undefined ? undefined : hide(item.asked);
   const askedBot = item.askedBot === undefined ? undefined : hide(item.askedBot);
   const askedFiles = hiddenIn(item.askedFiles, hide);
+  const t3Call = hiddenIn(item.t3Call, hide);
   const refusedFiles = hiddenIn(item.refusedFiles, hide);
   const result =
     title === item.title &&
@@ -298,6 +305,7 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
     asked === item.asked &&
     askedBot === item.askedBot &&
     askedFiles === item.askedFiles &&
+    t3Call === item.t3Call &&
     refusedFiles === item.refusedFiles
       ? item
       : {
@@ -309,6 +317,7 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
           ...(asked === undefined ? {} : { asked }),
           ...(askedBot === undefined ? {} : { askedBot }),
           ...(askedFiles === undefined ? {} : { askedFiles }),
+          ...(t3Call === undefined ? {} : { t3Call }),
           ...(refusedFiles === undefined ? {} : { refusedFiles }),
         };
   cache.set(item, result);

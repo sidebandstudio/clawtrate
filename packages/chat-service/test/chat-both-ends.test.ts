@@ -5,6 +5,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { ScriptStep } from "../../agents/src/index.ts";
 import { soon, type Said } from "../../engine/test/chat-service-stand-in.ts";
 import { InstallationRoom } from "../src/installation-room.ts";
+import { LINES } from "../src/words.ts";
 import {
   atDiscord,
   atSlack,
@@ -23,6 +24,7 @@ const UNLINKED = "No bot is linked here anymore. Link one in Clawtrate › Setti
 const AWAY = "Maple's computer can't be reached right now. The answer comes when it's back.";
 const AWAY_ALONE =
   "Maple's computer can't be reached right now. The answer comes when it's back, here or in Clawtrate.";
+const CHANGED = "This stopped because the bot's settings here changed in Clawtrate. Ask again.";
 const RESTARTED = "Maple couldn't finish this because Clawtrate restarted. Ask again.";
 /** Each way to talk to the app, with how the same thing looks there. */
 const WAYS: {
@@ -40,6 +42,8 @@ const WAYS: {
   restarted: Record<"own" | "channel", string[]>;
   /** After a run whose agent program is signed out. */
   failed: Record<"own" | "channel", string[]>;
+  /** After another bot was chosen for the place in Clawtrate while the first one worked. */
+  changed: Record<"own" | "channel", string[]>;
   /** Once its engine has been gone for two minutes. */
   away: Record<"own" | "channel", string[]>;
   /** Of those, what still stands there once an answer or its card came. */
@@ -67,6 +71,7 @@ const WAYS: {
     ],
     restarted: { own: [RESTARTED], channel: [`(only you) ${RESTARTED}`] },
     failed: { own: [SIGNED_OUT], channel: [`(only you) ${SIGNED_OUT}`] },
+    changed: { own: [CHANGED], channel: [`(only you) ${CHANGED}`] },
     away: { own: [AWAY], channel: [`(only you) ${AWAY}`] },
     // Slack lets nobody take away what one person alone sees.
     stays: { own: [], channel: [`(only you) ${AWAY}`] },
@@ -85,6 +90,7 @@ const WAYS: {
     card: (text, note) => [`(only you) ${text}${note ? `\n-# ${note}` : ""} [Post] [Don't post]`],
     restarted: { own: [`(only you) ${RESTARTED}`], channel: [`(only you) ${RESTARTED}`] },
     failed: { own: [`(only you) ${SIGNED_OUT}`], channel: [`(only you) ${SIGNED_OUT}`] },
+    changed: { own: [`(only you) ${CHANGED}`], channel: [`(only you) ${CHANGED}`] },
     away: { own: [`(only you) ${AWAY_ALONE}`], channel: [`(only you) ${AWAY_ALONE}`] },
     stays: { own: [], channel: [] },
     // Discord takes nothing more for a command by then.
@@ -112,6 +118,7 @@ const WAYS: {
       own: [SIGNED_OUT],
       channel: [`Clawtrate couldn't answer this. ${PERSON} can see why in Clawtrate.`],
     },
+    changed: { own: [CHANGED], channel: ["No answer was posted."] },
     away: {
       own: [AWAY],
       channel: ["Clawtrate can't answer this right now. The answer comes later."],
@@ -140,7 +147,7 @@ const begun = (ends: Ends) =>
 
 describe.each(WAYS)("$name", (way) => {
   const { at, own, working, card, ready, posted, dont, failed, restarted, unlinked } = way;
-  const { away, gone, late, stays } = way;
+  const { away, changed, gone, late, stays } = way;
   const begins = async () => {
     const ends = await bothEnds();
     const person = at(ends);
@@ -373,6 +380,27 @@ describe.each(WAYS)("$name", (way) => {
       ends.answer = () => ANSWER;
       await person.types("Is the light on now?", where, { thread });
       await sees([...before, ...failed[where], own(ANSWER)], where);
+    },
+  );
+
+  it.each(["own", "channel"] as const)(
+    "#4187: a run that ends as its person chooses another bot says so there, and that one answers (%s)",
+    async (where) => {
+      const { ends, person, sees } = await begins();
+      ends.answer = () => LONG_RUN;
+      const linkId = await ends.link(person, where);
+      const before = person.sees(where);
+      const thread = await person.types("Is the light on?", where);
+      await sees([...before, ...working[where]], where);
+      await begun(ends);
+      await ends.engine.call("bot", { linkId, was: "maple", botId: "cedar" });
+      await sees([...before, ...changed[where]], where);
+      await ends.world.host.settled();
+      expect(person.sees(where).toSorted()).toEqual([...before, ...changed[where]].toSorted());
+      if (where === "channel") return;
+      ends.answer = () => ANSWER;
+      await person.types("Is the light on now?", where, { thread });
+      await sees([...before, ...changed[where], own(ANSWER)], where);
     },
   );
 
@@ -709,3 +737,95 @@ describe.each(WAYS.filter(({ name }) => name !== "Discord's command"))(
     });
   },
 );
+
+describe("a working line at Discord that the service never heard back about", () => {
+  const { at, own, ready, working } = WAYS.find(({ name }) => name === "a message at Discord")!;
+  type Turn = Ends["server"]["gateway"]["next"][number];
+  /** A question whose working line `turn` happens to, with a bot that waits to answer. */
+  const asks = async (where: "own" | "channel", turn: Turn) => {
+    const ends = await bothEnds();
+    const person = at(ends);
+    const { gateway } = ends.server;
+    const release = ends.holds(ANSWER);
+    await ends.link(person, where);
+    const before = person.sees(where);
+    // In a channel the thread is opened first.
+    if (where === "channel") gateway.next.push(null);
+    gateway.next.push(turn);
+    await person.types("Is the light on?", where);
+    await soon(() => expect(gateway.next).toEqual([]));
+    await soon(() => expect(ends.given).toHaveLength(1));
+    const sees = (lines: string[]) =>
+      soon(() => expect(person.sees(where).toSorted()).toEqual([...before, ...lines].toSorted()));
+    /** The bot answers, and that or its card is all that stands there, also later. */
+    const answers = async () => {
+      release();
+      const answer = where === "own" ? [own(ANSWER)] : ready!;
+      await sees(answer);
+      await ends.quiet();
+      await ends.passes(5 * MINUTE);
+      expect(person.sees(where).toSorted()).toEqual([...before, ...answer].toSorted());
+    };
+    const restarts = async () => {
+      await ends.world.restart();
+      for (const reachable of [false, true])
+        await soon(() => expect(ends.engine.links()?.reachable).toBe(reachable));
+      await soon(() => expect(ends.server.opened.at(-1)?.readyState).toBe(WebSocket.OPEN));
+    };
+    return { answers, ends, gateway, restarts, sees };
+  };
+  const held = () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    onTestFinished(() => resolve());
+    return { promise, resolve };
+  };
+
+  it.each(["own", "channel"] as const)(
+    "#4187: the service stops while Discord's answer to the line is on its way, and only the bot's answer stands there (%s)",
+    async (where) => {
+      const { promise, resolve } = held();
+      const { answers, restarts, sees } = await asks(where, promise);
+      await sees(working[where]);
+      await restarts();
+      resolve();
+      await answers();
+    },
+  );
+
+  it.each(["own", "channel"] as const)(
+    "#4187: Discord's answer to the line is lost, and only the bot's answer stands there (%s)",
+    async (where) => {
+      const { answers, sees } = await asks(where, "taken-and-gone");
+      await sees(working[where]);
+      await answers();
+    },
+  );
+
+  it.each(["own", "channel"] as const)(
+    "#4187: a line that never arrived leaves nothing beside the bot's answer (%s)",
+    async (where) => {
+      const { answers, gateway, sees } = await asks(where, "drop");
+      await sees([]);
+      await answers();
+      // Asked for once more, with nobody's name.
+      const lines = gateway.asked.filter(({ body }) => body.content === LINES.serverWorking());
+      expect(lines).toHaveLength(1);
+    },
+  );
+
+  it.each(["own", "channel"] as const)(
+    "#4187: in a long run the line is found while Discord still knows it, and goes with the bot's answer (%s)",
+    async (where) => {
+      const { promise, resolve } = held();
+      const { answers, ends, gateway, restarts, sees } = await asks(where, promise);
+      await sees(working[where]);
+      await restarts();
+      resolve();
+      await ends.passes(MINUTE + 1_000);
+      gateway.forgets();
+      await ends.passes(5 * MINUTE);
+      await sees(working[where]);
+      await answers();
+    },
+  );
+});

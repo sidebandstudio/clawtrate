@@ -2,6 +2,7 @@
 // from the bot and never from the person. On the scripted agent, against a test record, with a
 // manual clock: each turn is held until the test stops it.
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -20,7 +21,9 @@ import {
   type StoredEvent,
   type WorkCounts,
 } from "../src/index.ts";
-import { recordPath, testRecord } from "./helpers.ts";
+import { MAC_LEVEL_WORDS } from "../src/bots/mac-level.ts";
+import type { From } from "../src/turns/speaker.ts";
+import { addPerson, recordPath, testRecord } from "./helpers.ts";
 import { manualClock, serve, type Frame } from "./socket.ts";
 
 // The words a refusal gives, word for word.
@@ -72,7 +75,8 @@ async function engine({
   first = [],
   computerHost,
 }: { first?: ScriptStep[]; computerHost?: ComputerHost } = {}) {
-  const record = testRecord(recordPath(), { newId: randomUUID });
+  const path = recordPath();
+  const record = testRecord(path, { newId: randomUUID });
   const root = tempDir("bots-");
   const clock = manualClock();
   clock.jump(NOON);
@@ -138,9 +142,15 @@ async function engine({
   const server = await serve(record, { tools, clock, readers: endpoint.readers() });
   endpoint.listening(`http://127.0.0.1:${server.port}/mcp`);
   let n = 0;
-  /** A command, at the clock's time. */
-  const commit = (kind: string, payload: Frame) =>
-    record.commit({ id: `test-${++n}`, kind, payload, at: clock.now() });
+  /** A command, at the clock's time, `from` whoever a client's connection says. */
+  const commit = (kind: string, payload: Frame, from?: From) =>
+    record.commit({
+      id: `test-${++n}`,
+      kind,
+      payload,
+      at: clock.now(),
+      ...(from && { from }),
+    });
   // Neither asks before changes: what a bot that asks puts to the person is in
   // approved-calls.test.ts.
   for (const name of ["Ada", "Bo"])
@@ -154,10 +164,10 @@ async function engine({
       (event) => String(event.taskId),
     );
   /** A new task of `botId` with the person's message, once its turn runs. */
-  const working = async (botId = "ada", text = "Hello") => {
+  const working = async (botId = "ada", text = "Hello", from?: From) => {
     const taskId = String(commit("task.create", { botId }).events[0]?.taskId);
     const began = begins((id) => id === taskId);
-    commit("message.send", { taskId, text });
+    commit("message.send", { taskId, text }, from);
     await began;
     return taskId;
   };
@@ -192,6 +202,7 @@ async function engine({
     await next;
   };
   return {
+    path,
     record,
     endpoint,
     clock,
@@ -706,5 +717,167 @@ describe("the Mac in a run a bot's own message starts (#4327)", () => {
     await e.send(here, site);
     await e.endTurn(site);
     expect(await e.asksToPress(site)).toBe(false);
+  });
+});
+
+describe("#3617: the Mac in a turn that isn't the owner's", () => {
+  const OWNERS: From = { allowed: "owner", owner: true };
+  const SAMS: From = { allowed: "operate", owner: false, person: "sam" };
+  const KITS: From = { allowed: "manage", owner: false, person: "kit" };
+  const FOR_GOOD = [
+    { id: "allow_once", label: "Allow for this task" },
+    { id: "always_allow", label: "Always allow" },
+  ];
+  const ONCE = [
+    { id: "allow_once", label: "Allow" },
+    { id: "decline", label: "Don't allow" },
+  ];
+
+  /** `engineWithMac` with a team: Sam, a Member, and Kit, a Manager. */
+  async function shared() {
+    const e = await engineWithMac();
+    const db = new DatabaseSync(e.path);
+    addPerson(db);
+    addPerson(db, "kit", "manager");
+    db.close();
+    /** The next turn in the task, started by a message of `from`'s. */
+    const next = async (taskId: string, from: From) => {
+      e.commit("message.send", { taskId, text: "Now the front page." }, from);
+      // Its session may be one of its own: its tools are called once that is open.
+      const given = until(
+        e.record,
+        (event) => event.kind === "turn.handed" && event.taskId === taskId,
+      );
+      await e.endTurn(taskId);
+      await given;
+    };
+    /** What the task's latest card says and offers. */
+    const card = (taskId: string) => {
+      const { prompt, options } = e.record.snapshot(taskId).requests.at(-1)!;
+      return { prompt, options };
+    };
+    return { ...e, next, card };
+  }
+
+  it("#3617: neither Allow for this task nor Always allow counts in it: each such turn asks once, for whom, and the owner's own don't", async () => {
+    const e = await shared();
+    const taskId = await e.working("ada", "Test the site.", OWNERS);
+    expect(await e.asksToPress(taskId)).toBe(true);
+    expect(e.card(taskId)).toEqual({ prompt: "Ada wants to use this Mac", options: FOR_GOOD });
+    for (const always of [false, true]) {
+      if (always) e.commit("computer.permission", { botId: "ada", on: true });
+      for (const [from, by] of [
+        [SAMS, "sam"],
+        [KITS, "kit"],
+        [SAMS, "sam"],
+      ] as const) {
+        await e.next(taskId, from);
+        expect(await e.asksToPress(taskId)).toBe(true);
+        expect(e.card(taskId)).toEqual({
+          prompt: `Ada wants to use this Mac for ${by}'s message`,
+          options: ONCE,
+        });
+        // The yes holds for the rest of that turn.
+        expect(await e.asksToPress(taskId)).toBe(false);
+      }
+      await e.next(taskId, OWNERS);
+      expect(await e.asksToPress(taskId)).toBe(false);
+    }
+  });
+
+  it("#3617: a yes to it allows nothing in the owner's next turn, and a no uses nothing", async () => {
+    const e = await shared();
+    const taskId = await e.working("ada", "Test the site.", SAMS);
+    expect(await e.asksToPress(taskId)).toBe(true);
+    expect(e.record.view((state) => state.canUseMac("ada", taskId))).toBe(false);
+    await e.next(taskId, OWNERS);
+    expect(await e.asksToPress(taskId)).toBe(true);
+    expect(e.card(taskId).options).toEqual(FOR_GOOD);
+
+    await e.next(taskId, SAMS);
+    const call = await e.callIn(taskId);
+    const up = until(
+      e.record,
+      (event) => event.kind === "request.changed" && event.payload.status === "open",
+    );
+    const said = call("computer", { action: "key", keys: "cmd+space" });
+    const { turnId, requestId } = (await up).payload;
+    const answer = (optionId: string) =>
+      e.commit("request.answer", { turnId, requestId, answer: { optionId } }).receipt.status;
+    // An app from before this still shows Always allow: it isn't an answer here.
+    expect(answer("always_allow")).toBe("refused");
+    expect(answer("decline")).toBe("accepted");
+    expect(await said).toEqual({ text: "Computer use stopped.", error: true });
+  });
+
+  it("#3617: a bot on View only asks to see this Mac in it, for that turn alone, and asks again once it has control", async () => {
+    const e = await shared();
+    e.commit("computer.level", { botId: "ada", level: "view" });
+    e.commit("computer.permission", { botId: "ada", on: true });
+    const taskId = await e.working("ada", "Test the site.", KITS);
+    /** What the card of a look at the Mac says, answered with Allow, or that none came. */
+    const looks = async () => {
+      const call = await e.callIn(taskId);
+      const up = until(
+        e.record,
+        (event) => event.kind === "request.changed" && event.payload.status === "open",
+      );
+      const said = call("computer", { action: "screenshot" });
+      const asked = await Promise.race([up, said.then(() => undefined)]);
+      if (asked !== undefined) {
+        const { turnId, requestId } = asked.payload;
+        e.commit("request.answer", { turnId, requestId, answer: { optionId: "allow_once" } });
+      }
+      expect((await said).error).toBe(false);
+      return asked && e.card(taskId);
+    };
+    const see = { prompt: "Ada wants to see this Mac for kit's message", options: ONCE };
+    expect(await looks()).toEqual(see);
+    expect(await looks()).toBeUndefined();
+    e.commit("computer.level", { botId: "ada", level: "control" });
+    expect(await e.asksToPress(taskId)).toBe(true);
+    expect(e.card(taskId).prompt).toBe("Ada wants to use this Mac for kit's message");
+    expect(e.record.view((state) => state.canUseMac("ada", taskId))).toBe(false);
+    e.commit("computer.level", { botId: "ada", level: "view" });
+    await e.next(taskId, SAMS);
+    expect((await looks())?.prompt).toBe("Ada wants to see this Mac for sam's message");
+  });
+
+  it("#3617: a bot changes what it may do on this Mac only in a turn that is all the owner's", async () => {
+    const e = await shared();
+    const viewOnly = () => e.record.view((state) => state.bot("ada")?.macViewOnly);
+    const down = { level: "view_only" };
+    const up = { level: "view_and_control" };
+    const taskId = await e.working("ada", "Look after the Mac.", KITS);
+    for (const from of [KITS, SAMS]) {
+      if (from === SAMS) await e.next(taskId, SAMS);
+      const call = await e.callIn(taskId);
+      for (const [level, given] of [
+        ["control", down],
+        ["view", up],
+      ] as const) {
+        e.commit("computer.level", { botId: "ada", level });
+        const said = await call("set_mac_level", given);
+        expect(said.error).toBe(true);
+        if (from === KITS) expect(said.text).toBe(MAC_LEVEL_WORDS.onlyTheOwner);
+        expect(viewOnly()).toBe(level === "view");
+      }
+    }
+    expect(e.record.snapshot(taskId).requests).toEqual([]);
+
+    e.commit("computer.level", { botId: "ada", level: "control" });
+    await e.next(taskId, OWNERS);
+    const call = await e.callIn(taskId);
+    expect((await call("set_mac_level", down)).error).toBe(false);
+    expect(viewOnly()).toBe(true);
+    const asked = until(
+      e.record,
+      (event) => event.kind === "request.changed" && event.payload.status === "open",
+    );
+    const said = call("set_mac_level", up);
+    const { turnId, requestId } = (await asked).payload;
+    e.commit("request.answer", { turnId, requestId, answer: { optionId: "give_control" } });
+    expect(await said).toEqual({ text: MAC_LEVEL_WORDS.given, error: false });
+    expect(viewOnly()).toBe(false);
   });
 });

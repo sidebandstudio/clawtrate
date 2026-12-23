@@ -205,7 +205,49 @@ describe("F-707: work across bots", () => {
       homeWork(here, {}, new Map()).needs.map((row) => [row.key, row.preview, row.change, row.at]),
     ).toEqual([
       ["Hike", "Which trail today?", "Your answer lets Pip go on.", 4],
-      ["Beds", "Water the beds", "Allowing changes beds.md.", 6],
+      ["Beds", "Change beds.md", "Allowing changes beds.md.", 6],
+    ]);
+  });
+  it("#4904: a request to open a web page names its site, over its address, before and after its cards load", () => {
+    const path = `beds?row=${"2".repeat(200)}&end=1`;
+    const action = { kind: "tool" as const, tool: "WebFetch" };
+    const prompt = `WebFetch: https://example.com/${path}`;
+    const asking = {
+      requestId: "turn:a1",
+      kind: "approval" as const,
+      prompt,
+      createdAt: 6,
+      action,
+    };
+    const card = approvalCard(
+      { ...request("a1", 6), kind: "approval", taskId: "Beds", prompt, action },
+      otto.id,
+    );
+    const rows = (loaded: boolean) =>
+      homeWork(
+        {
+          ...state,
+          tasksByBot: { Pip: [], Otto: [{ ...beds, asking }] },
+          transcripts: loaded ? { Beds: { ...transcript(beds), approvals: [card] } } : {},
+        },
+        {},
+        new Map(),
+      ).needs;
+    const address = expect.stringMatching(/^https:\/\/example\.com\/beds\?row=2+…2+&end=1$/u);
+    const change = "Allowing lets Otto open example.com.";
+    expect(rows(false)).toMatchObject([{ preview: address, change, whole: true }]);
+    expect(rows(true)).toMatchObject([
+      { preview: "Open example.com", call: address, change, whole: true },
+    ]);
+    const settled = {
+      asking,
+      botId: "Otto",
+      botName: "Otto",
+      taskKey: beds.key,
+      taskTitle: "Beds",
+    };
+    expect(needsList(state, [], [settled], false).shown).toMatchObject([
+      { preview: expect.stringMatching(/^https:\/\/example\.com\/[^…]+…2+&end=1$/u), whole: true },
     ]);
   });
   it("#4445: a request to use the Mac names the computer the engine says, or the computer it runs on", () => {

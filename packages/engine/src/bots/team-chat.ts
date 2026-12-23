@@ -86,6 +86,19 @@ export interface BotTeamChatView {
 
 const LIST = (at: number) => `(SELECT value FROM json_each(?${at}))`;
 
+/**
+ * Each task whose hand-off went with the task that started it, deleted or with its bot, with the
+ * nearest task in its chain of starts (`tasks/chain.ts`) that still stands (`up_id`): what it is
+ * under instead, as a deletion leaves the chain as it was. Only while the first message its work
+ * came from (`turns/first-message.ts`) is still there: a routine's run, which never had a hand-off,
+ * is its own first, and work whose first went with a deleted task can't be told.
+ */
+const HANDOFF_GONE = `SELECT tasks.id, (SELECT up.id FROM json_each(tasks.chain_json) AS link
+      JOIN tasks AS up ON up.id = json_extract(link.value, '$.taskId') ORDER BY link.key LIMIT 1) AS up_id
+    FROM tasks WHERE tasks.started_by_task NOT IN (SELECT id FROM tasks)
+      AND (SELECT first_message_id FROM messages WHERE messages.task_id = tasks.id
+        ORDER BY ordinal LIMIT 1) IN (SELECT id FROM messages)`;
+
 /** ?1 the chat, ?2 its lead, ?3 what is left out, ?4 how many. */
 const SAID_IN_CHAT = `SELECT id, at FROM (
     SELECT m.id, m.created_at AS at, m.ordinal AS n FROM messages m
@@ -192,7 +205,8 @@ export const botTeamChatView = (db: DatabaseSync): BotTeamChatView => ({
       .prepare(
         `WITH RECURSIVE above(id, up) AS (SELECT ?, 0
            UNION SELECT handoffs.source_task_id, up + 1 FROM above
-             JOIN handoffs ON handoffs.task_id = above.id)
+             JOIN handoffs ON handoffs.task_id = above.id
+           UNION SELECT gone.up_id, up + 1 FROM above JOIN (${HANDOFF_GONE}) AS gone ON gone.id = above.id)
          SELECT chat.task_id, chat.team_id, chat.members_json, chat.route, tasks.bot_id, team.name, team.goal
          FROM above JOIN bot_team_chats AS chat ON chat.task_id = above.id
            JOIN tasks ON tasks.id = chat.task_id
@@ -259,10 +273,12 @@ export const botTeamChatView = (db: DatabaseSync): BotTeamChatView => ({
   tasksUnder: (taskId) =>
     db
       .prepare(
-        `WITH RECURSIVE under(id) AS (SELECT task_id FROM handoffs WHERE source_task_id = ?
+        `WITH RECURSIVE gone AS MATERIALIZED (${HANDOFF_GONE}), under(id) AS (SELECT ?1
            UNION SELECT handoffs.task_id FROM under
-             JOIN handoffs ON handoffs.source_task_id = under.id)
-         SELECT tasks.id FROM under JOIN tasks ON tasks.id = under.id ORDER BY tasks.rowid`,
+             JOIN handoffs ON handoffs.source_task_id = under.id
+           UNION SELECT gone.id FROM under JOIN gone ON gone.up_id = under.id)
+         SELECT tasks.id FROM under JOIN tasks ON tasks.id = under.id
+         WHERE tasks.id <> ?1 ORDER BY tasks.rowid`,
       )
       .all(taskId)
       .map((row) => String(row.id)),
@@ -288,7 +304,9 @@ function ownWork(
   run: Pick<Turn, "taskId" | "messageId">,
 ): boolean {
   const first = state.message(state.firstMessage(run, []));
-  if (first === undefined || first.taskId === chatId) return false;
+  // Gone with its task: what the person wrote there can't be told from a "@" sent from the chat.
+  if (first === undefined) return true;
+  if (first.taskId === chatId) return false;
   const joined = first.turnId === null ? undefined : state.turn(first.turnId);
   if (joined !== undefined && joined.messageId !== first.id) return ownWork(state, chatId, joined);
   const handoff = state.handoffOf(first.taskId);
@@ -447,6 +465,7 @@ export const BOT_TEAM_CHAT_DECIDERS: Record<string, Decider> = {
         const kept =
           message !== undefined &&
           (message.answers !== undefined ||
+            message.t3Code !== undefined ||
             (message.fromTask !== undefined && !ownWritten(state, message)));
         const stopped = queued && kept ? { events: [setAside(turn)], effects: [] } : stopTurn(turn);
         events.push(...stopped.events.map(from));

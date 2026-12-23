@@ -1057,6 +1057,41 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     expect(sent().at(-1)!.key).not.toBe(gone);
   });
 
+  it("#4899: a new task's message with files refused at the bot's weekly limit takes its empty task away; Send again makes another", async () => {
+    const atLimit = "Otto has used its 1,000 tokens this week. New work can start on Monday.";
+    const weekLimit = {
+      botId: BOT.id,
+      botName: "Otto",
+      tokens: 1000,
+      resetsAt: 0,
+      mayChange: true,
+    };
+    let refusals = 1;
+    const { drawn, client, sent } = await onEngine(
+      { newTask: true },
+      {
+        refuse: (command) =>
+          command.type === "sendMessage" && refusals-- > 0
+            ? Object.assign(new Error(atLimit), { weekLimit })
+            : null,
+      },
+    );
+    const tasks = () => client.store.get().tasksByBot[BOT.id]!.map((each) => each.key);
+    const before = tasks();
+    await type(drawn, "Here is the disk report");
+    await choose(drawn, "files", files(chosen(drawn.pickers, "shot.png", "image/png", SHOT)));
+    await press(one(drawn, "send"));
+    await settle(() => all(drawn, "composer-notice").length === 1);
+    expect(texts(drawn, "composer-notice")).toEqual([`Couldn't start this task.${atLimit}`]);
+    expect(one(drawn, "composer-field").props.value).toBe("Here is the disk report");
+    expect(chips(drawn)).toEqual(["file: shot.png, 1 KB"]);
+    await settle(() => tasks().length === before.length);
+    expect(tasks()).toEqual(before);
+    await press(one(drawn, "send"));
+    await settle(() => sent().length === 1 && tasks().length === before.length + 1);
+    expect(drawn.commands.filter((each) => each.type === "newTask")).toHaveLength(2);
+  });
+
   it("F-708 F-284: a new task's first message with no answer opens its task and leaves its files out of New task", async () => {
     let unanswered = 1;
     const { drawn } = await onEngine(

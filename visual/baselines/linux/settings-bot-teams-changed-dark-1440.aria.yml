@@ -1,0 +1,83 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+      - button "Bot teams"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Bot teams":
+  - heading "Bot teams" [level=3]
+  - button "Describe a team"
+  - button "New team"
+  - region "Homes":
+    - heading "Homes" [level=4]
+    - paragraph: 4 bots · Otto leads
+    - button "Open chat"
+  - group "How they work":
+    - heading "How they work" [level=4]
+    - button "Edit team"
+    - paragraph: Decide whether a listing is worth a tour and explain the price.
+    - text: Otto Lead Find homes that fit the buyer's brief. Pip Write one buyer brief with a recommendation. Marlow Compare asking prices with nearby sales. Ada Checks the school runs. Example task Compare 14 Willow Lane with recent sales and tell me whether to book a tour.
+    - button "Try in chat"
+  - group "Collaboration":
+    - heading "Collaboration" [level=4]
+    - text: Messages Otto answers you, and everyone's answers stand in the chat. Team chat
+    - button "Ask a bot to change this team": Ask a bot to change this team Review a new goal, lead or role.
+  - paragraph: Each bot keeps its own permissions. Joining a team shares no logins or private chats.
+  - button "Remove team"
+  - dialog "Set roles":
+    - heading "Set roles" [level=2]
+    - button "Close"
+    - paragraph: The lead coordinates the work and replies to you.
+    - 'button "Lead bot: Otto"': Lead bot Otto
+    - radiogroup "Messages":
+      - heading "Messages" [level=3]
+      - radio "Through the lead"
+      - text: Through the lead Otto answers you. The others' answers are one press away.
+      - radio "Team chat" [checked]
+      - text: Team chat Otto answers you, and everyone's answers stand in the chat. Uses more of your plans.
+      - paragraph: Everyone on the team reads what is said here, including what a bot found in your accounts.
+    - text: Pip
+    - textbox "Pip":
+      - /placeholder: Give Pip a job
+      - text: Write one buyer brief with a recommendation.
+    - text: Otto
+    - textbox "Otto":
+      - /placeholder: Give Otto a job
+      - text: Find homes that fit the buyer's brief.
+    - text: Marlow
+    - textbox "Marlow":
+      - /placeholder: Give Marlow a job
+      - text: Compare asking prices with nearby sales.
+    - text: Ada
+    - textbox "Ada":
+      - /placeholder: Give Ada a job
+      - text: Checks the school runs.
+    - paragraph: Each bot keeps its own permissions. Joining a team shares no logins or private chats.
+    - alert: "This team changed since you opened it. Review it again. Team name: Homes Bots: Otto, Pip, Marlow, Ada Lead bot: Otto Messages: Team chat Ada: Checks the school runs."
+    - button "Back"
+    - button "Save changes"
+  - status
+- status

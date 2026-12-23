@@ -73,6 +73,10 @@ const SENTENCES: Record<keyof ReturnType<typeof computerWords>, [string, string]
     "You're using studio. Tell me when I can go on.",
     "You're using the bot's computer. Tell me when I can go on.",
   ],
+  viewOnly: [
+    "You can only look at studio. To click or type, ask the person to choose View and control for you in Settings, under Computer use. Don't try another way.",
+    "You can only look at the bot's computer. To click or type, ask the person to choose View and control for you in Settings, under Computer use. Don't try another way.",
+  ],
   // Of a bot that works on another computer: with no name, never "the bot's computer".
   otherBot: ["This bot can't use studio.", "This bot can't use that Mac."],
   otherTask: ["This task isn't on studio.", "This task isn't on that computer."],

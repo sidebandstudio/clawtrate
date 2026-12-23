@@ -12,7 +12,7 @@ import { ENGINE_PROTOCOL, startEngine, TOOLS_RULES } from "../src/index.ts";
 import type { From } from "../src/turns/speaker.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { recordPath, testRecord } from "./helpers.ts";
-import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, markOwn, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 // A second credential that may read and operate but not manage.
 const OPERATOR = "operator-secret-4144-7b2e-4a19-c6d0";
@@ -371,8 +371,7 @@ describe("#4144: a bot asks to turn its Ask before changes off", () => {
         line: { kind: "asking-turned-off", botId: e.botId, by: "device", device: "Kitchen iPad" },
       },
     ]);
-    const own = { deviceId: device.id, ownerDevice: true };
-    expect(await send(e.peer, "call", "device.owner.set", own)).toMatchObject({ ok: true });
+    await markOwn(e.peer, device.peer, device.id);
     await send(e.peer, "command", "bot.update", { botId: e.botId, permissions: "ask" });
     expect(await allow()).toMatchObject([
       { line: { kind: "asking-turned-off", botId: e.botId, by: "owner" } },

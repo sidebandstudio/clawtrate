@@ -59,11 +59,9 @@ import {
   CardFor,
   CardThoughtContext,
   PlacedCardsContext,
-  codingCalls,
   coversQuestion,
   refKey,
   useScopeCards,
-  useStepHandover,
   type CardRef,
 } from "../cards/index.ts";
 import { LIVE_FOLD, openLiveFold, runLine, runOfWorkingLine } from "../folds.ts";
@@ -797,7 +795,6 @@ export function ActionScope({
     [given, mcpTools, builtinTools, workspaceRoot, runsOn, quiet],
   );
   const scope = useScopeCards();
-  const handover = useStepHandover();
   // On the engine no history row holds a call: where its record places a reply, the calls go first.
   const onEngine = useEngineMachine() !== undefined;
   const { selected, rawState } = scope.cards;
@@ -805,7 +802,6 @@ export function ActionScope({
 
   const feeds = useMemo(() => {
     const index = stepIndex(transcript.runs);
-    const t3 = codingCalls(selected);
     // On the engine a card goes where it arrived among the rows (`placeCards`), one a call names
     // too: its call doesn't draw it again.
     const taken = new Set<string>(
@@ -830,10 +826,10 @@ export function ActionScope({
           (card) => card.toolCallId === callId && (runId === null || card.runId === runId),
         );
         if (late) return { kind: "late-question", id: late.id };
-        // A T3 Code call is its card once the card is drawn, and nothing else.
-        const coding = t3.find((card) => card.toolCallId === callId);
-        if (coding && handover?.isCard(callId)) return { kind: "t3-code", id: coding.id };
-        return null;
+        const t3 = selected.mcpCalls.find(
+          (card) => card.toolCallId === callId && (runId === null || card.runId === runId),
+        );
+        return t3 ? { kind: "t3-code", id: t3.id } : null;
       },
       approvals: (callId) =>
         transcript.approvals
@@ -1000,7 +996,8 @@ export function ActionScope({
         : blocks.has(run.id) && run.state === "failed"
           ? failedCallEndedOn(run, ctx)
           : null;
-      if (!kept) continue;
+      // What a call sent to T3 Code is its card alone, and the card says why only once it is opened.
+      if (!kept || cards.card(kept.callId, run.id)?.kind === "t3-code") continue;
       endedOn.set(run.id, kept.callId);
       if (kept.reasonShown && toolRuns.has(run.id)) reasonsInView.add(run.id);
     }
@@ -1076,7 +1073,6 @@ export function ActionScope({
     selected,
     startedTasks,
     lateQuestions,
-    handover,
     placement,
     ctx,
     quiet,
@@ -1492,10 +1488,13 @@ export function WorkingLine({
   taskKey,
   run,
   callId,
+  phrase = true,
   ...line
 }: Omit<ComponentProps<typeof StatusLine>, "folded"> & {
   taskKey: string;
   run: Run;
+  /** False where something else says who works: the line shows only while it opens to actions. */
+  phrase?: boolean;
   /** The action the run is on. */
   callId: string | null;
 }) {
@@ -1512,6 +1511,7 @@ export function WorkingLine({
   ) : !blocked && feeds?.toolRuns.has(run.id) ? (
     <LiveActions runId={run.id} callId={callId} />
   ) : null;
+  if (!body && !phrase) return null;
   return <StatusLine {...line} {...(body ? { folded: { taskKey, runId: run.id, body } } : {})} />;
 }
 

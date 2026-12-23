@@ -1,6 +1,7 @@
 export { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
 export * from "./types.ts";
 export * from "./bot-teams.ts";
+export * from "./open-chat.ts";
 export * from "./store.ts";
 export * from "./gateway-names.ts";
 export * from "./host.ts";
@@ -145,6 +146,7 @@ export * from "./guide-text.ts";
 export * from "./gateway-version.ts";
 export * from "./nothing-new.ts";
 export * from "./notifications.ts";
+export * from "./service-waits.ts";
 export * from "./claude-code.ts";
 export * from "./drafts.ts";
 export * from "./state-patch.ts";

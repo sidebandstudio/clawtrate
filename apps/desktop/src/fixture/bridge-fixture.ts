@@ -146,6 +146,8 @@ import { callCommands } from "./calls.ts";
 import { botTeamsCommand } from "./bot-teams.ts";
 import { connectionsCommand } from "./connections.ts";
 import { servicesBack, servicesCommand } from "./service-links.ts";
+import { waitsCommand } from "./service-waits.ts";
+import { t3CodeCommand } from "./t3code.ts";
 import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands, memoryItemCommands, turnContext } from "./memory.ts";
@@ -1253,6 +1255,17 @@ export function createFixtureBridge(
       sent.push(command);
       return linked;
     }
+    const waited = waitsCommand(command, () => state, set);
+    if (waited) {
+      sent.push(command);
+      return waited;
+    }
+    const t3Code = t3CodeCommand(command, () => state, set);
+    if (t3Code) {
+      // The look is a read a page makes as it opens, not something a person did.
+      if (command.type !== "lookT3Code") sent.push(command);
+      return t3Code;
+    }
     const teamed = botTeamsCommand(command, () => state, set);
     if (teamed) {
       sent.push(command);
@@ -1560,6 +1573,8 @@ export function createFixtureBridge(
     }
     // The samples are no engine's record: a check that shows an exchange answers it itself.
     if (command.type === "readExchange") return { status: "unsupported" };
+    if (command.type === "readTeamEntries" || command.type === "readTeamAsked")
+      return { status: "unsupported" };
     if (command.type === "listHandedFiles") {
       // As the gateway lists the task's files (`artifacts.list`): each file the bot's messages
       // carry that it handed over, newest message first, in the gateway's own shapes.
@@ -2265,6 +2280,11 @@ export function createFixtureBridge(
         };
         return read as unknown as BridgeResultFor<C>;
       }
+      // This device's own mark: nothing to offer, unless a scene answers these itself.
+      case "ownMark":
+        return { kind: "none" } as unknown as BridgeResultFor<C>;
+      case "ownMarkCode":
+        return { kind: "failed" } as unknown as BridgeResultFor<C>;
       case "pairedDeviceRename":
       case "pairedDeviceRemove":
       case "pairedDeviceMark": {
@@ -2376,7 +2396,9 @@ export function createFixtureBridge(
     },
     openLink(raw) {
       const id = ++linksOpened;
-      const delivery = servicesBack(id, raw, state) ?? deliverChatLink(id, raw);
+      const delivery = raw.startsWith("clawtrate://pair?")
+        ? { id, status: "pair" as const, link: raw }
+        : (servicesBack(id, raw, state) ?? deliverChatLink(id, raw));
       for (const listener of linkListeners) listener(delivery);
     },
     badge: null,

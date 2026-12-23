@@ -1,10 +1,12 @@
 // Bots on another computer in the fixture (`?other=`): the host is the desktop app on its engine and
 // answers the sheet and the cards. `other` names what Connect ends in: `connected` (the default),
-// `expired`, `used` or `unreachable`. Every address and code here is made up for pictures.
+// `expired`, `used` or `unreachable`; `waiting`, a wait for a yes until Cancel, or how one ended:
+// `not-let-in-declined`, `-expired` or `-closed`. Every address and code here is made up for pictures.
 
 import type {
   BridgeCommand,
   ClawtrateState,
+  JoinWait,
   OtherComputerAnswer,
   OtherComputerPhoneCode,
   OtherComputerRead,
@@ -15,6 +17,16 @@ import { withEngineTier } from "./engine-connection.ts";
 export const OTHER_HOST = "studio.example.net";
 export const OTHER_NAME = "studio";
 const PICTURE_LINK = `clawtrate://pair?host=${OTHER_HOST}&code=PICTURESONLYABCDEFGH`;
+
+/** A wait for a yes, as an engine with its administrator's command says it. */
+export const PICTURE_WAIT: JoinWait = {
+  expiresAt: 0,
+  command: "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine",
+};
+/** The same over SSH, or on this Mac itself. */
+export const PICTURE_WAIT_HERE: JoinWait = { ...PICTURE_WAIT, way: "here" };
+/** Ends the wait for a yes under way (`waiting`). */
+let cancel: (() => void) | null = null;
 
 /** The state with the app on the other computer's bots, or back on this computer's. */
 export function onOtherComputer(state: ClawtrateState, current: boolean): ClawtrateState {
@@ -45,8 +57,26 @@ export function otherComputerAnswer(
       return { value: read };
     }
     case "otherComputerConnect": {
-      const answer: OtherComputerAnswer =
-        other === "expired" || other === "used"
+      const { by } = command;
+      const setup = (join?: JoinWait) => {
+        const { machine, ...connection } = state().connection;
+        const { setup: _, ...kept } = machine ?? { kept: null, run: null };
+        const next = { ...kept, ...(join && { setup: { ...(by && { by }), join } }) };
+        set({ ...state(), connection: { ...connection, machine: next } });
+      };
+      if (other === "waiting" || other === "waiting-own-address") {
+        setup({ ...PICTURE_WAIT, ...(other !== "waiting" && { way: "own-address" }) });
+        const cancelled: Promise<OtherComputerAnswer> = new Promise((resolve) => {
+          cancel = () => (setup(), resolve({ kind: "cancelled" }));
+        });
+        return { value: cancelled };
+      }
+      const ended = (["declined", "expired", "closed"] as const).find(
+        (each) => other === `not-let-in-${each}`,
+      );
+      const answer: OtherComputerAnswer = ended
+        ? { kind: "not-let-in", ended }
+        : other === "expired" || other === "used"
           ? { kind: other }
           : other === "unreachable"
             ? { kind: "unreachable", name: OTHER_NAME }
@@ -54,6 +84,10 @@ export function otherComputerAnswer(
       if (answer.kind === "connected") set(onOtherComputer(state(), true));
       return { value: answer };
     }
+    case "otherComputerCancel":
+      cancel?.();
+      cancel = null;
+      return { value: undefined };
     case "otherComputerUse":
       set(onOtherComputer(state(), command.computer === "other"));
       return { value: undefined };

@@ -5,11 +5,13 @@ import type { BotView } from "./bots/record.ts";
 import type { BotTeamChatView } from "./bots/team-chat.ts";
 import type { BotTeamView } from "./bots/teams.ts";
 import type { BriefView } from "./briefs/state.ts";
+import type { Outside } from "./chat/tables.ts";
 import type { RunLimitView } from "./turns/run-limit.ts";
 import type { WeekLimitView } from "./turns/week-limit.ts";
 import type { CallView } from "./calls/record.ts";
 import type { CheckInView } from "./checkins/state.ts";
 import type { ConnectionView } from "./connections/record.ts";
+import type { Role } from "./devices/roles.ts";
 import type { ImportView } from "./import/record.ts";
 import type { SettingsView } from "./settings.ts";
 import type { T3View } from "./t3code/record.ts";
@@ -229,14 +231,17 @@ export interface StateView
   team(): boolean;
   /** Whether anyone beside the original owner uses it now: they joined, and weren't removed. */
   severalPeople(): boolean;
+  /** A person of the team besides the original owner, as they are now; one removed stays known. */
+  person(id: string): { name: string; role: Role; removed: boolean } | undefined;
   /**
    * Each person whose words the task holds, once: of its messages, of the replies and
    * results that came back to it, and of the replies its waiting calls were given. With a team, null
    * among them when words came since it began from no person the engine knows, a routine's among
-   * them. `SEVERAL` among them for a message from Slack or Discord.
+   * them. `SEVERAL` among them for a message from Slack or Discord, but not with `forWork`, and for a
+   * chat that read someone else's words (`outside`).
    * An answer that only chose one of a question's options isn't among them.
    */
-  peopleIn(taskId: string): (string | null)[];
+  peopleIn(taskId: string, forWork?: boolean): (string | null)[];
   /**
    * Whether every word the task holds, and all its runs were given of other chats, is known to be
    * from `person`: with no person, or carried from where others spoke, it isn't. Stricter than
@@ -248,8 +253,6 @@ export interface StateView
    * task's words, all theirs. One a person typed before that was kept is nobody's known.
    */
   namedFrom(taskId: string, person: string): boolean;
-  /** Someone of the team besides the original owner, also once they are gone. */
-  person(id: string): { name: string } | undefined;
   /** Whether a message ever came to this engine through Slack or Discord (`chat/`), also once deleted. */
   heardService(): boolean;
   /** The service a message in the task came through, if any did. */
@@ -258,6 +261,16 @@ export interface StateView
   readService(turnId: string): boolean;
   /** Whether the turn used one of the owner's connected accounts, one under way among them. */
   usedAccount(turnId: string): boolean;
+  /**
+   * Whose real work the message `messageId` started from their private chat (`chat/work.ts`), and
+   * whether it still may go on; undefined for every other message.
+   */
+  workOf(messageId: string): { service: ChatService; person: string; holds: boolean } | undefined;
+  /**
+   * What first brought someone else's words into a chat a message came to through Slack or Discord,
+   * other than a message there; undefined while nothing did, and for any other chat.
+   */
+  outside(taskId: string): Outside | undefined;
   /** Who started the chat; null for the original owner, and for one several people's words did. */
   chatFrom(taskId: string): string | null;
   /** The people of `peopleIn` whose words there were said with less than `manage`, a Member's. */
@@ -319,8 +332,8 @@ export interface StateView
    */
   agentHome(taskId: string): string | null;
   /**
-   * The hash of the bot's instructions as the task's saved conversation was last given them, where
-   * the engine gives them for its program (`givenInstructions`); null for any other.
+   * The hashes of the bot's own text as the task's saved conversation on Codex was last given it
+   * (`givenText`); null for any other.
    */
   agentGiven(taskId: string): string | null;
   /**
@@ -387,8 +400,14 @@ export interface StateView
   stopAskingCard(botId: string): AgentRequest | undefined;
   /** Whether the person said no to such a card in the task and hasn't written there since. */
   stopAskingRefused(taskId: string): boolean;
+  /** The bot's open card asking for control of this Mac, in any of its tasks (`macControl`). */
+  macControlCard(botId: string): AgentRequest | undefined;
+  /** Whether the person said no to such a card in the task and hasn't written there since. */
+  macControlRefused(taskId: string): boolean;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];
+  /** Every request of the turn, in the order they came. */
+  requestsOf(turnId: string): AgentRequest[];
   /** The cards of the emails the turn's calls asked to send, oldest first. */
   mailAsked(turnId: string): AgentRequest[];
   /** Every email a bot asked to send that the record holds as sending, oldest first. */
@@ -400,6 +419,8 @@ export interface StateView
    * one, these are the cards a process that ended left waiting, which nothing can send any more.
    */
   unansweredMail(): AgentRequest[];
+  /** The tasks with an open card only the owner may allow (`AgentRequest.byOwner`). */
+  ownersCards(): string[];
   /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
   unfinishedTurns(): Turn[];
   /** The turn's latest attempt to start its work; undefined before its first began. */

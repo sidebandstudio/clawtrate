@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import type { EngineLine } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { MAC_LEVEL_WORDS } from "../../engine/src/bots/mac-level.ts";
 import { engineLineWords, runsOnUndoWords, settingJobWords } from "../src/engine-lines.ts";
 
 const said = (line: EngineLine, working = false) => {
@@ -246,6 +247,16 @@ describe("the words of the engine's lines", () => {
     expect(
       settingJobWords(instructions as Extract<EngineLine, { kind: "bot-setting-changed" }>),
     ).toBeNull();
+  });
+
+  it("#4657: says a bot changed itself to View only, while Undo runs, and once undone", () => {
+    const line = { kind: "mac-view-only", botId: "ada", changeId: "c1", undone: false } as const;
+    expect(said(line)).toBe("Ada changed itself to View only in Computer use.");
+    expect(said(line)).toBe(MAC_LEVEL_WORDS.line("Ada"));
+    expect(said(line, true)).toBe("Putting back View and control for Ada…");
+    expect(said({ ...line, undone: true })).toBe(
+      "Ada is back to View and control in Computer use.",
+    );
   });
 
   it("#3873: says a bot changed how hard it thinks or turned off fast mode, while Undo runs, and once undone, in the effort menu's names", () => {

@@ -27,6 +27,7 @@ const TO_MARLOW = "Is $620,000 a fair price for 14 Willow Lane? Compare it with 
 const TO_PIP = "When can 14 Willow Lane be toured this week?";
 const QUESTION = "Should I count homes sold more than 90 days ago?";
 const COMMAND = "sort -t, -k3 nearby-sales.csv";
+const FROM = "listings@example.invalid";
 const BOTS = ["otto", "marlow", "pip"].map((id) => ({
   id,
   name: id[0]!.toUpperCase() + id.slice(1),
@@ -88,7 +89,7 @@ function fold(task: Task, events: Told[]): Transcript {
   return transcriptOf(task.id, applyEvents(empty, stored), NOW.getTime(), undefined, BOTS, listed);
 }
 
-type Scene = "approval" | "question" | "stopped";
+type Scene = "approval" | "question" | "mail" | "stopped";
 
 /** Otto's `message_bot` call that started a helper's run. */
 const messaged = (at: number, itemId: string, botId: string, taskId: string, asked: string) =>
@@ -154,6 +155,24 @@ const REQUESTS = {
     ],
     action: { kind: "command", command: COMMAND, exact: true },
   },
+  // An email only Noor can send. Its id is the approval's: the row's open request names "w1".
+  mail: {
+    ...{ requestId: "w1", kind: "approval", prompt: `Send this email from ${FROM}?` },
+    options: [
+      { id: "send", label: "Send" },
+      { id: "decline", label: "Don't send" },
+    ],
+    action: {
+      kind: "access",
+      mail: {
+        ...{ from: FROM, to: ["seller@example.invalid"], cc: [], bcc: [] },
+        ...{ subject: "Nearby sales", body: "Three homes on the street sold this year." },
+        ...{ digest: "5f".repeat(32), state: "waiting" },
+      },
+    },
+    you: { answer: false, decline: true },
+    canAnswer: [{ name: "Noor", owner: true }],
+  },
 };
 
 const marlow = (waits: keyof typeof REQUESTS): Transcript =>
@@ -197,6 +216,7 @@ async function open(page: Page, scene: Scene, theme: "dark" | "light" = "dark", 
           leadBotId: more.team === "led-by-removed-marlow" ? "marlow" : "otto",
           example: null,
           revision: 1,
+          route: "lead" as const,
           chatKey: null,
           members: [
             { botId: "marlow", role: "Compares prices with nearby sales" },
@@ -244,7 +264,7 @@ async function open(page: Page, scene: Scene, theme: "dark" | "light" = "dark", 
                 ...helper,
                 ...(waits && {
                   status: "waiting" as const,
-                  waitingFor: waits,
+                  waitingFor: waits === "question" ? waits : ("approval" as const),
                   openRequests: [`marlow-1:${waits === "question" ? "q1" : "w1"}`],
                 }),
               },
@@ -375,6 +395,23 @@ for (const [size, theme] of [
       await shot(page, "question");
       await card(page, "Marlow").getByRole("radio", { name: "Only the last 90 days" }).click();
       await expect.poll(() => sent(page, "answerQuestion")).toMatchObject([{ key: MARLOW_TASK }]);
+    });
+
+    test("#4811: an email only someone else can send says who can send it", async ({ page }) => {
+      await open(page, "mail", theme);
+      await expect(card(page, "Marlow")).toHaveAttribute("open", "");
+      await expect(card(page, "Marlow")).toContainText("Only Noor can send this email.");
+      await expect(card(page, "Marlow")).not.toContainText("Marlow needs your approval.");
+      await shot(page, "mail");
+    });
+
+    test("#4811: someone who can't send another bot's email can still choose Don't send", async ({
+      page,
+    }) => {
+      await open(page, "mail", theme);
+      await expect(card(page, "Marlow")).toContainText(
+        "Only Noor can send this email. You can still choose Don't send in Marlow.",
+      );
     });
 
     test("#4322: Stop in the chat says who was stopped", async ({ page }) => {

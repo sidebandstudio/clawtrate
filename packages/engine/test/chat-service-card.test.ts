@@ -1,5 +1,6 @@
 // An answer others would read is its person's to post first (#4187): a card they alone see, there
 // and in Clawtrate, where the first press counts and only for exactly those words. Stand-ins only.
+import { CHAT_CARD_MAX } from "@clawtrate/core";
 import { expect, it } from "vitest";
 import {
   CHANNEL,
@@ -145,9 +146,21 @@ it("#4187: a press for other words, from someone else or for another place posts
     expect(await service.got(press(service, linkId, card, "post", over))).toBe("duplicate");
   for (const which of ["post", "dont"] as const)
     expect(await service.got(press(service, linkId, "other-words", which))).toBe("duplicate");
-  await expect(engine.call("post", { seq: 1, digest: "other-words" })).rejects.toThrow("settled");
+  await expect(engine.call("post", { seq: 1, digest: "other-words" })).rejects.toThrow(
+    "has changed",
+  );
   expect(service.texts()).toEqual([]);
   expect(await engine.waiting()).toHaveLength(1);
+});
+
+it("#4187: an answer longer than a card holds waits in Clawtrate alone, and its thread hears why", async () => {
+  const service = await chatService();
+  const text = "Nine boats left. ".repeat(CHAT_CARD_MAX.slack / 16);
+  const engine = await chatEngine(service, { answer: () => text });
+  service.deliver(await engine.link(CHANNEL.placeId));
+  const why = { as: "status", status: "waiting", why: "too-long" };
+  await soon(() => expect(service.posted.map(({ what }) => what)).toEqual([why]));
+  expect((await engine.waiting())[0]!.reply!.text).toBe(text.trim());
 });
 
 it("#4187: a card nobody could be shown stays in Clawtrate, where it can still be posted", async () => {
@@ -205,10 +218,7 @@ it("#4187: an answer that waits is told to its person's own closed phone, and to
     ["address-of-the-persons-own", true],
   ] as const) {
     const phone = await engine.device();
-    const { deviceId } = phone;
-    expect(await engine.ask("call", "device.owner.set", { deviceId, ownerDevice })).toMatchObject({
-      ok: true,
-    });
+    if (ownerDevice) await phone.marked();
     expect(await phone.ask("call", "device.push.set", { address })).toMatchObject({ ok: true });
     phone.leave();
   }

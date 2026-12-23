@@ -23,6 +23,7 @@ import { BotFastMode, FastSwitch } from "./FastModeSwitch.tsx";
 import { BotAskFirst } from "./AskFirstSwitch.tsx";
 import { BotMessagesRow } from "./BotMessages.tsx";
 import { BotRules, RulesRow } from "./BotRules.tsx";
+import { hasMacLevel, MAC_LEVEL_WORDS, MacLevelChoice, useMacLevel } from "./MacLevel.tsx";
 import { RunLimit } from "./RunLimit.tsx";
 import { allowedRemoved, rulesOffered, rulesSeen } from "./rule-words.ts";
 import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
@@ -562,6 +563,11 @@ export function BotSettings({
       name={name}
       agent={agentName}
       commandsRev={bot.commandsRev ?? 0}
+      runs={(state.tasksByBot[bot.id] ?? [])
+        .filter((task) => task.status === "running")
+        .map((task) => task.key)
+        .sort()
+        .join()}
       admin={admin}
       connection={connection}
       removed={removedSkill}
@@ -742,7 +748,8 @@ export function BotSettings({
               <ComputerSwitch
                 name={computerSwitch}
                 key={bot.id}
-                on={bot.canUseMac}
+                bot={bot}
+                announce={announce}
                 save={async (on) => {
                   await bridge.invoke({
                     type: "setBotComputer",
@@ -1131,33 +1138,53 @@ function ProfileSwitch({
   );
 }
 
+/** Whether the bot may use the Mac without asking, and under it whether it may only look. */
 function ComputerSwitch({
   name,
-  on,
+  bot,
+  announce,
   save,
 }: {
   name: string;
-  on: boolean;
+  bot: Bot;
+  announce: (text: string) => void;
   save: (on: boolean) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const level = useMacLevel(bot, name, announce);
   return (
-    <FastSwitch
-      id="bot-computer"
-      testId="bot-computer"
-      label={`Can use ${name}`}
-      on={on}
-      disabled={busy}
-      line={error}
-      onSwitch={(next) => {
-        setError(null);
-        setBusy(true);
-        void save(next)
-          .catch(() => setError("Couldn't change Mac access."))
-          .finally(() => setBusy(false));
-      }}
-    />
+    <>
+      <FastSwitch
+        id="bot-computer"
+        testId="bot-computer"
+        label={`Can use ${name}`}
+        on={bot.canUseMac === true}
+        disabled={busy}
+        line={error ?? level.line}
+        onSwitch={(next) => {
+          setError(null);
+          level.clear();
+          setBusy(true);
+          void save(next)
+            .catch(() => setError("Couldn't change Mac access."))
+            .finally(() => setBusy(false));
+        }}
+      />
+      {hasMacLevel(bot) && (
+        <div className="b-mac-level" data-testid="bot-mac-level">
+          <MacLevelChoice
+            bot={bot}
+            mac={name}
+            onChoose={(next) => {
+              setError(null);
+              level.choose(next);
+            }}
+          />
+          {bot.macLevel === "view" && <p className="b-hint">{MAC_LEVEL_WORDS.note(name)}</p>}
+        </div>
+      )}
+    </>
   );
 }
 
