@@ -2824,6 +2824,13 @@ export function Conversation({
     () => bots.filter((each) => tasksByBot[each.id]?.some(waitsForPerson)),
     [bots, tasksByBot],
   );
+  // A team's open chat says itself who waits in what was asked from it: of its bots, those that wait
+  // in any other task are told of here.
+  const elsewhere = useMemo(() => {
+    if (!openTeam) return waiting;
+    const asked = askedFrom(transcript ?? undefined);
+    return waiting.filter((each) => waitsElsewhere(tasksByBot[each.id], asked));
+  }, [openTeam, transcript, waiting, tasksByBot]);
   const announcer = useAnnouncer(
     discovery.status === "ready" ? bots : null,
     bot ? { botId: bot.id, words: lifecycle } : null,
@@ -2869,6 +2876,7 @@ export function Conversation({
   const now = {
     heard,
     waiting,
+    elsewhere,
     machine,
     task: transcript?.status === "ready" ? task?.key : null,
     finished: finished?.id,
@@ -2878,10 +2886,16 @@ export function Conversation({
   const arrivals = waiting.filter(
     (each) => !spoken.waiting.some((before) => before.id === each.id),
   );
+  // In a team's open chat a bot that waited there already can come to wait in another task too.
+  if (openTeam && now.task === spoken.task)
+    for (const each of elsewhere)
+      if (!arrivals.includes(each) && !spoken.elsewhere.some((before) => before.id === each.id))
+        arrivals.push(each);
   if (
     heard.some((words, index) => words !== spoken.heard[index]) ||
     arrivals.length ||
     waiting.length !== spoken.waiting.length ||
+    elsewhere.length !== spoken.elsewhere.length ||
     machine !== spoken.machine ||
     now.task !== spoken.task ||
     now.finished !== spoken.finished
@@ -2912,13 +2926,8 @@ export function Conversation({
         owner = bot.id;
       }
     }
-    // A team's open chat says itself who waits in what was asked from it.
-    const asked = openTeam ? askedFrom(transcript ?? undefined) : null;
     const others = arrivals.filter(
-      (each) =>
-        each.id !== bot?.id &&
-        machine === spoken.machine &&
-        (asked === null || waitsElsewhere(tasksByBot[each.id], asked)),
+      (each) => each.id !== bot?.id && machine === spoken.machine && elsewhere.includes(each),
     );
     if (others.length) {
       const words = others.map((each) => `${each.name} needs you`).join(". ");

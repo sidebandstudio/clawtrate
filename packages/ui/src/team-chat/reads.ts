@@ -3,6 +3,7 @@
 // for each change the app is told of, never on a clock.
 import {
   gatewayStamp,
+  waitsForPerson,
   type ClawtrateState,
   type ExchangePlace,
   type Task,
@@ -74,7 +75,7 @@ export function askedFrom(transcript: Pick<Transcript, "runs" | "items"> | undef
 export const waitsElsewhere = (
   tasks: readonly Task[] | undefined,
   asked: ReadonlySet<string>,
-): boolean => tasks?.some((task) => task.status === "waiting" && !asked.has(task.key)) === true;
+): boolean => tasks?.some((task) => waitsForPerson(task) && !asked.has(task.key)) === true;
 
 /**
  * Each task a bot was asked in from the chat, as the app's list has it now, also of a bot the chat
