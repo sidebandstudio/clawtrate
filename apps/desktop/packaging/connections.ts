@@ -8,7 +8,8 @@ import { nodeHeaders } from "./haptics.ts";
  * The release's public Google sign-in settings: a desktop client id, the value Google calls its
  * client secret and the permitted groups, then the same three for an early client, which an engine
  * uses only when its home asks. Both Mac builds that compile connections.node, the app's and the
- * standalone engine's, get these.
+ * standalone engine's, get these. A release given the early groups alone reads the early client from
+ * the vault (release-beta.ts).
  */
 export const RELEASE_CONNECTION_VARIABLES = [
   "CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID",
@@ -20,7 +21,7 @@ export const RELEASE_CONNECTION_VARIABLES = [
 ] as const;
 
 /** The groups a list variable names that Google sign-in has. */
-const namedGroups = (list = ""): string[] =>
+export const namedGroups = (list = ""): string[] =>
   list
     .split(",")
     .map((value) => value.trim())

@@ -27,7 +27,7 @@ export const holdsValue = (text: string) => VALUES.some(([, value]) => text.incl
 export interface Launch {
   /** The program's name and that of its first argument. */
   tool: string;
-  /** The settings it could see, in its environment or its arguments, by name. */
+  /** The settings it could see, in its environment, its arguments or its input, by name. */
   sees: string[];
 }
 
@@ -47,7 +47,7 @@ export function answered(by: Answer): Launch[] {
 function asked(command: string, args: readonly string[] = [], options: Options = {}) {
   if (!answer) return undefined;
   const env = options.env ?? process.env;
-  const held = [...args, ...Object.values(env)].join("\0");
+  const held = [...args, ...Object.values(env), String(options.input ?? "")].join("\0");
   const names = VALUES.filter(([, value]) => held.includes(value)).map(([name]) => name);
   seen.push({
     tool: [command, ...args.slice(0, 1)].map((each) => basename(each)).join(" "),

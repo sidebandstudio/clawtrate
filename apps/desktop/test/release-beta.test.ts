@@ -30,6 +30,9 @@ import { basename, dirname, join } from "node:path";
 import { inspect } from "node:util";
 import type * as ChildProcess from "node:child_process";
 import type * as Fs from "node:fs";
+import { gunzipSync } from "node:zlib";
+import type * as Haptics from "../packaging/haptics.ts";
+import { nodeHeaders } from "../packaging/haptics.ts";
 import {
   afterAll,
   afterEach,
@@ -53,11 +56,18 @@ vi.mock("node:fs", async (importOriginal) => {
     writeFileSync: vi.fn(actual.writeFileSync),
   };
 });
+// Node's headers are those beside the Node running the tests, but where a test gives others.
+vi.mock("../packaging/haptics.ts", async (original) => {
+  const actual = await original<typeof Haptics>();
+  return { ...actual, nodeHeaders: vi.fn(actual.nodeHeaders) };
+});
 // Every program is the real one, but in a test that answers them (`answered`).
 vi.mock("node:child_process", async (original) =>
   (await import("./fixtures/launches.ts")).watched(await original<typeof ChildProcess>()),
 );
 const realFs = await vi.importActual<typeof Fs>("node:fs");
+const { spawnSync: realSpawnSync } =
+  await vi.importActual<typeof ChildProcess>("node:child_process");
 import {
   dispatchSite,
   buildEnvironment,
@@ -98,6 +108,7 @@ import {
   type StartBuild,
 } from "../packaging/release-beta.ts";
 import {
+  compiledEngine,
   connectionsModule,
   enginePackageText,
   engineFeedText,
@@ -108,7 +119,9 @@ import {
   type Packed,
 } from "./fixtures/engine-stand-in.ts";
 import { answered, holdsValue, SETTING_NAMES, SETTINGS } from "./fixtures/launches.ts";
+import { calls as compilerCalls, xcrun, type Compiler } from "./fixtures/xcrun.ts";
 import { tarballName } from "../packaging/engine-package.ts";
+import { readTarGz } from "../packaging/engine-tar.ts";
 import { signingPlan, signingProblems } from "../packaging/signing.ts";
 import {
   buildConnections,
@@ -3489,17 +3502,36 @@ describe("withdrawing", () => {
   });
 });
 
-describe("stopping a release while it builds", () => {
-  /** A process's presence, by pid. */
-  const alive = (pid: number) => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  };
+/** A process's presence, by pid. */
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
+/**
+ * `runner` for a release run as its own program, in lines: every tool answers for a good release.
+ * The vault's values are in the file `secrets`, and the keychain search list in the file `list`.
+ */
+const toolsProgram = (secrets: string, list: string): string[] => [
+  `const secrets = JSON.parse(readFileSync(${JSON.stringify(secrets)}, "utf8"));`,
+  `const ok = (stdout = "", stderr = "") => ({ status: 0, stdout, stderr });`,
+  `const list = ${JSON.stringify(list)};`,
+  `const runner = (command, args) => {`,
+  `  if (command === "fleet") return ok(secrets[args[2]] + "\\n");`,
+  `  if (command === SECURITY && args[0] === "list-keychains" && args.length === 3) return ok(JSON.parse(readFileSync(list, "utf8")).map((path) => '"' + path + '"\\n').join(""));`,
+  `  if (command === SECURITY && args[0] === "list-keychains" && args[3] === "-s") { writeFileSync(list, JSON.stringify(args.slice(4))); return ok(); }`,
+  `  if (command === SECURITY && args[0] === "show-keychain-info") return ok("", "lock-on-sleep timeout=3600s");`,
+  `  if (command === SECURITY && args[0] === "find-identity") return ok('  1) ${IDENTITY} "Developer ID Application: Example (${TEAM})"\\n');`,
+  `  if (command === "git" && args[0] === "rev-parse") return ok("${COMMIT}\\n");`,
+  `  return ok();`,
+  `};`,
+];
+
+describe("stopping a release while it builds", () => {
   it.each(["desktop build", "engine notarization"])(
     "stops the %s and cleans up on SIGTERM",
     async (stage) => {
@@ -3530,18 +3562,7 @@ describe("stopping a release while it builds", () => {
           `import { prepare, startBuild, SECURITY } from ${JSON.stringify(join(import.meta.dirname, "../packaging/release-beta.ts"))};`,
           `import { macProgram, notarizePrograms } from ${JSON.stringify(join(import.meta.dirname, "../packaging/engine-sign.ts"))};`,
           `import { standInEngine } from ${JSON.stringify(join(import.meta.dirname, "fixtures/engine-stand-in.ts"))};`,
-          `const secrets = JSON.parse(readFileSync(${JSON.stringify(secrets)}, "utf8"));`,
-          `const ok = (stdout = "", stderr = "") => ({ status: 0, stdout, stderr });`,
-          `const list = ${JSON.stringify(list)};`,
-          `const runner = (command, args) => {`,
-          `  if (command === "fleet") return ok(secrets[args[2]] + "\\n");`,
-          `  if (command === SECURITY && args[0] === "list-keychains" && args.length === 3) return ok(JSON.parse(readFileSync(list, "utf8")).map((path) => '"' + path + '"\\n').join(""));`,
-          `  if (command === SECURITY && args[0] === "list-keychains" && args[3] === "-s") { writeFileSync(list, JSON.stringify(args.slice(4))); return ok(); }`,
-          `  if (command === SECURITY && args[0] === "show-keychain-info") return ok("", "lock-on-sleep timeout=3600s");`,
-          `  if (command === SECURITY && args[0] === "find-identity") return ok('  1) ${IDENTITY} "Developer ID Application: Example (${TEAM})"\\n');`,
-          `  if (command === "git" && args[0] === "rev-parse") return ok("${COMMIT}\\n");`,
-          `  return ok();`,
-          `};`,
+          ...toolsProgram(secrets, list),
           `const build = (command, args, options) => {`,
           `  const notary = args[0] === "notarytool" && args[1] === "submit" && args.includes("--wait");`,
           `  if (notary !== ${notarizing}) throw new Error("wrong build stage");`,
@@ -3604,6 +3625,362 @@ describe("stopping a release while it builds", () => {
         for (const pid of started) if (alive(pid)) process.kill(pid, "SIGKILL");
         rmSync(place.root, { recursive: true, force: true });
       }
+    },
+    60_000,
+  );
+});
+
+describe("a release given the early groups without a client", () => {
+  const GROUPS = "CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS";
+  const CLIENT = {
+    CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID: SETTINGS.CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID,
+    CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_SECRET:
+      SETTINGS.CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_SECRET,
+  };
+  const [ID, SECRET] = Object.keys(CLIENT) as [string, string];
+  /** The same client, as the vault holds it. */
+  const PAIR = {
+    GOOGLE_CLAWTRATE_EARLY_CLIENT_ID: CLIENT.CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID,
+    GOOGLE_CLAWTRATE_EARLY_CLIENT_SECRET: CLIENT.CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_SECRET,
+  };
+  const ASKED = [...SECRET_NAMES, ...Object.keys(PAIR)];
+  const OFF = '{"clientId":"","groups":[]}';
+  const EARLY =
+    '{"clientId":"","groups":[],"early":{"clientId":"early-client","clientSecret":"made-up-early","groups":["calendar"]}}';
+
+  let place: ReturnType<typeof places>;
+  /** Every temporary folder of the builds, and what the test keeps for itself. */
+  let temp: string;
+  let kept: string;
+  beforeEach(() => {
+    place = places();
+    temp = tempDir("clawtrate-early-tmp-");
+    kept = tempDir("clawtrate-early-kept-");
+    vi.stubEnv("TMPDIR", temp);
+    for (const name of SETTING_NAMES) vi.stubEnv(name, undefined);
+    vi.mocked(nodeHeaders).mockReturnValue("/headers");
+    // Node's headers for a program of its own, as beside a real Node.
+    mkdirSync(join(kept, "include/node"), { recursive: true });
+    writeFileSync(join(kept, "include/node/node_api.h"), "");
+  });
+  afterEach(() => {
+    vi.mocked(nodeHeaders).mockReset();
+    vi.unstubAllEnvs();
+    rmSync(place.root, { recursive: true, force: true });
+  });
+
+  /** In place of candidate-build.ts: a program that compiles the app's module from its environment. */
+  function appBuild(compiler: Compiler): { script: string; module: string } {
+    const script = join(kept, "app.mts");
+    const module = join(kept, "app-connections.node");
+    writeFileSync(
+      script,
+      `import { buildConnections, takeConnections } from ${JSON.stringify(join(import.meta.dirname, "../packaging/connections.ts"))};
+process.execPath = ${JSON.stringify(join(kept, "bin/node"))};
+await buildConnections(${JSON.stringify(module)}, takeConnections(process.env), ${JSON.stringify(xcrun(kept, compiler))});
+`,
+    );
+    return { script, module };
+  }
+
+  /**
+   * `pnpm release:beta` from its entry to its end, given `env`, with a vault that holds `held`. Both
+   * modules are compiled by buildConnections from what their step is handed, the compiler alone a
+   * stand-in. Every other program is answered.
+   */
+  async function release(
+    env: Record<string, string>,
+    held: Record<string, string> = { ...SECRETS, ...PAIR },
+    engine: Compiler = "ends",
+    app: Compiler = "ends",
+  ) {
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+    const { runner } = tools(builds(place.appDir));
+    const { script, module } = appBuild(app);
+    const asked: string[] = [];
+    const seen = answered((command, args, options) => {
+      // The run reads its own start time, for the lock.
+      if (command === "ps" || command.startsWith(kept)) return undefined;
+      if (command === "fleet") {
+        asked.push(args[2]!);
+        return vault(held)(command, args);
+      }
+      const answer = runner(command, args, options);
+      if (args[0]?.endsWith("candidate-build.ts")) {
+        const ran = realSpawnSync(process.execPath, [script], {
+          env: options!.env!,
+          encoding: "utf8",
+        });
+        output.push(ran.stdout + ran.stderr);
+        return ran.status === 0 ? answer : fail(ran.stderr);
+      }
+      if (command === "ditto" && args[0] === "-x")
+        copyFileSync(module, join(args.at(-1)!, "Clawtrate.app/Contents/Helpers/connections.node"));
+      return answer;
+    });
+    const packing = compiledEngine(TEAM, xcrun(kept, engine));
+    const ended = await main([], run, "darwin", place, packing);
+    return { ended, asked, seen, module };
+  }
+
+  /** What each slice carries of the two Mac engines' modules, as staged, and of the app's. */
+  const carried = (app: string) =>
+    [
+      ...(["darwin-arm64", "darwin-x64"] as const).map((target) => {
+        const files = readTarGz(
+          readFileSync(join(place.staging, VERSION, tarballName(VERSION, target))),
+        );
+        return files.find((file) => file.path.endsWith("/lib/connections.node"))!.data;
+      }),
+      readFileSync(app),
+    ].map((module) =>
+      fatSlices(module)!.map(({ arch, bytes }) => [arch, ...carriedConnections(bytes)]),
+    );
+  const everySlice = (settings: string) =>
+    Array.from({ length: 3 }, () => [
+      ["arm64", settings],
+      ["x86_64", settings],
+    ]);
+
+  /** Every file in the release's own folders that holds a value, a packed one read unpacked. */
+  const holders = () =>
+    [place.root, temp]
+      .flatMap((folder) =>
+        readdirSync(folder, { recursive: true, encoding: "utf8" }).map((name) =>
+          join(folder, name),
+        ),
+      )
+      .filter((file) => {
+        if (!statSync(file).isFile()) return false;
+        const bytes = readFileSync(file);
+        const packed = bytes.length > 2 && bytes.readUInt16BE(0) === 0x1f8b;
+        return holdsValue((packed ? gunzipSync(bytes) : bytes).toString("latin1"));
+      });
+
+  it("#4941: the vault's early client and those groups are in both Mac modules, and nothing else it starts, prints or leaves holds the client", async () => {
+    const { ended, asked, seen, module } = await release({ [GROUPS]: "calendar" });
+    expect(ended, output.join("\n")).toBe(0);
+    expect(asked).toEqual(ASKED);
+    expect(carried(module)).toEqual(everySlice(EARLY));
+    // In its environment, arguments or input.
+    expect(seen.filter(({ sees }) => sees.length > 0)).toEqual([
+      { tool: `${basename(process.execPath)} candidate-build.ts`, sees: [ID, SECRET, GROUPS] },
+    ]);
+    expect(seen.map(({ tool }) => tool)).toEqual(
+      expect.arrayContaining([
+        ...["git status", "gh api", "security -i", "xcrun clang", "check-zip"].map((tool) =>
+          expect.stringContaining(tool),
+        ),
+        ...["xcrun notarytool", "ditto -x", "codesign --verify"],
+      ]),
+    );
+    const compiled = compilerCalls(kept);
+    expect(compiled.map(({ args }) => args[0])).toEqual([
+      ...["clang", "clang", "lipo"],
+      ...["clang", "clang", "lipo"],
+    ]);
+    for (const { args, named } of compiled) {
+      expect(holdsValue(args.join(" "))).toBe(false);
+      expect(named).toEqual([]);
+    }
+    for (const name of SETTING_NAMES) expect(process.env).not.toHaveProperty(name);
+    expect(holdsValue(output.join("\n"))).toBe(false);
+    // Only a module may carry it. The engines' are in their tarballs. The app's would be in both
+    // zips, which are stand-ins here, so what the app's build compiled was read above.
+    expect(holders().sort()).toEqual(
+      [ENGINE_FILES[0]!, ENGINE_FILES[1]!].map((name) => join(place.staging, VERSION, name)).sort(),
+    );
+    expect(readdirSync(temp)).toEqual([]);
+  });
+
+  it.each<[string, Compiler, Compiler]>([
+    ["engine", "fails", "ends"],
+    ["app", "ends", "fails"],
+  ])(
+    "#4941: when the %s's module doesn't compile, no file and no printed word holds the vault's early client",
+    async (_, engine, app) => {
+      const { ended, seen } = await release({ [GROUPS]: "calendar" }, undefined, engine, app);
+      expect(ended).toBe(1);
+      expect(output.join("\n")).toContain("connections.node could not be compiled (exit 1).");
+      expect(seen.filter(({ sees }) => sees.length > 0)).toHaveLength(app === "fails" ? 1 : 0);
+      expect(holdsValue(output.join("\n"))).toBe(false);
+      expect(holders()).toEqual([]);
+      expect(readdirSync(temp)).toEqual([]);
+    },
+  );
+
+  it.each<[string, Record<string, string>, string]>([
+    ["no early groups, and carries the default", {}, OFF],
+    ["blank early groups, and carries the default", { [GROUPS]: " " }, OFF],
+    ["an early client of its own, and carries that", { [GROUPS]: "calendar", ...CLIENT }, EARLY],
+  ])(
+    "#4941: the vault isn't asked for the early client by a release given %s",
+    async (_, env, settings) => {
+      const other = Object.fromEntries(Object.keys(PAIR).map((name) => [name, "from-the-vault"]));
+      const { ended, asked, module } = await release(env, { ...SECRETS, ...other });
+      expect(ended, output.join("\n")).toBe(0);
+      expect(asked).toEqual(SECRET_NAMES);
+      expect(carried(module)).toEqual(everySlice(settings));
+    },
+  );
+
+  it.each(["calender", " , ", "gmail,drive"])(
+    "#4941: early groups that name no group (%j) stop the release before the vault is asked",
+    async (groups) => {
+      const { ended, asked, seen } = await release({ [GROUPS]: groups });
+      expect(ended).toBe(1);
+      expect(output).toEqual([
+        `${GROUPS} names no group: Google sign-in needs mail, calendar or both. Nothing was built.`,
+      ]);
+      expect(asked).toEqual([]);
+      expect(seen.map(({ tool }) => tool)).toEqual(["ps -o"]);
+    },
+  );
+
+  it.each<[string, Record<string, string>, string[]]>([
+    ["the early client", { ...SECRETS }, Object.keys(PAIR)],
+    [
+      "a blank early id",
+      { ...SECRETS, ...PAIR, GOOGLE_CLAWTRATE_EARLY_CLIENT_ID: " " },
+      ["GOOGLE_CLAWTRATE_EARLY_CLIENT_ID"],
+    ],
+    [
+      "a signing value and the early client secret",
+      {
+        ...SECRETS,
+        ...PAIR,
+        APPLE_CLAWTRATE_NOTARY_ISSUER_ID: "",
+        GOOGLE_CLAWTRATE_EARLY_CLIENT_SECRET: "",
+      },
+      ["APPLE_CLAWTRATE_NOTARY_ISSUER_ID", "GOOGLE_CLAWTRATE_EARLY_CLIENT_SECRET"],
+    ],
+  ])(
+    "#4941: a vault that lacks %s stops the release before it builds, naming all it lacks at once and no value",
+    async (_, held, missing) => {
+      const { ended, asked, seen } = await release({ [GROUPS]: "calendar" }, held);
+      expect(ended).toBe(1);
+      expect(asked).toEqual(ASKED);
+      expect(output).toEqual([
+        `The vault has no value for ${missing.join(", ")}. Add ${missing.length > 1 ? "them" : "it"} and run again. Nothing was built.`,
+      ]);
+      expect([...new Set(seen.map(({ tool }) => tool))]).toEqual(["ps -o", "fleet secret"]);
+    },
+  );
+
+  it("#4941: beside the groups, an early id or its client secret alone is refused as before, and the vault isn't asked", async () => {
+    for (const [given, missing] of [
+      [ID, SECRET],
+      [SECRET, ID],
+    ] as const) {
+      output = [];
+      const { ended, asked } = await release({
+        [GROUPS]: "calendar",
+        [missing]: "",
+        [given]: "made-up-value",
+      });
+      expect(ended).toBe(1);
+      expect(output).toEqual([
+        `${missing} is missing: ${given} is set, and Google sign-in needs both. Nothing was built.`,
+      ]);
+      expect(asked).toEqual([]);
+    }
+  });
+
+  it("#4941: what the caller handed over stays as it was once the vault is read", async () => {
+    const given = { PATH: "/usr/bin", [GROUPS]: "calendar" };
+    const asked: string[] = [];
+    const runner: Run = (command, args) => {
+      if (command === "fleet") asked.push(args[2]!);
+      return command === "fleet"
+        ? vault({ ...SECRETS, ...PAIR })(command, args)
+        : ok(" M README.md\n");
+    };
+    expect(
+      await stopped(() => preparing(runner, NOW, place, undefined, standInEngine(TEAM), given)),
+    ).toContain("Commit or remove local changes first");
+    expect(asked).toEqual(ASKED);
+    expect(given).toEqual({ PATH: "/usr/bin", [GROUPS]: "calendar" });
+  });
+
+  it("#4941: publishing and withdrawing never ask the vault, also with the early groups set", async () => {
+    const { runner } = tools(builds(place.appDir));
+    await prepare(runner, NOW, place);
+    const record = sha256(readFileSync(join(place.staging, VERSION, "release.json")));
+    for (const argv of [
+      ["--publish", VERSION, record],
+      ["--withdraw", "0.1.0-beta.20261101.1"],
+    ]) {
+      const started: string[] = [];
+      const noted: Run = (command, args, options) => {
+        started.push(command);
+        return runner(command, args, options);
+      };
+      vi.stubEnv(GROUPS, "calendar");
+      // Both reach GitHub, where the stand-in's answer ends them.
+      expect(await main(argv, noted, "darwin", place)).toBe(1);
+      expect(started).toContain("gh");
+      expect(started).not.toContain("fleet");
+    }
+  });
+
+  it.each<["engine" | "app", "SIGTERM" | "SIGINT"]>([
+    ["engine", "SIGTERM"],
+    ["engine", "SIGINT"],
+    ["app", "SIGINT"],
+  ])(
+    "#4941: stopped while the %s's module compiles, by %s, no file and no printed word holds the vault's early client",
+    async (step, signal) => {
+      const list = join(place.root, "search-list");
+      const secrets = join(kept, "secrets.json");
+      writeFileSync(list, JSON.stringify(SEARCH_LIST));
+      writeFileSync(secrets, JSON.stringify({ ...SECRETS, ...PAIR }));
+      const compiler = xcrun(kept, step === "engine" ? "hangs" : "ends");
+      const { script: app } = appBuild("hangs");
+      const script = join(kept, "release.mts");
+      const { staging, appDir, state } = place;
+      writeFileSync(
+        script,
+        [
+          `import { readFileSync, writeFileSync } from "node:fs";`,
+          `import { main, prepare, startBuild, SECURITY } from ${JSON.stringify(join(import.meta.dirname, "../packaging/release-beta.ts"))};`,
+          `import { compiledEngine } from ${JSON.stringify(join(import.meta.dirname, "fixtures/engine-stand-in.ts"))};`,
+          ...toolsProgram(secrets, list),
+          `const node = process.execPath;`,
+          `process.execPath = ${JSON.stringify(join(kept, "bin/node"))};`,
+          `const places = ${JSON.stringify({ staging, appDir, state })};`,
+          `const pack = compiledEngine(${JSON.stringify(TEAM)}, ${JSON.stringify(compiler)});`,
+          // The entry runs a stand-in for the app's build to its end, so a build to stop is given here.
+          `const build = (command, args, options) => args[0] === "notarytool" ? { done: Promise.resolve(ok()), stop: async () => {} } : startBuild(node, [${JSON.stringify(app)}], options);`,
+          step === "engine"
+            ? `await main([], runner, "darwin", places, pack);`
+            : `await prepare(runner, new Date(), places, build, pack);`,
+        ].join("\n"),
+      );
+      const release = spawn(process.execPath, [script], {
+        env: { ...process.env, [GROUPS]: "calendar" },
+      });
+      let said = "";
+      for (const stream of [release.stdout, release.stderr])
+        stream.setEncoding("utf8").on("data", (text: string) => (said += text));
+      const ended = new Promise<unknown[]>((resolve) =>
+        release.once("close", (...how) => resolve(how)),
+      );
+      let started: number[] = [];
+      onTestFinished(() => {
+        release.kill("SIGKILL");
+        for (const pid of started) if (alive(pid)) process.kill(pid, "SIGKILL");
+      });
+      await vi.waitFor(() => expect(existsSync(join(kept, "pids")), said).toBe(true), 20_000);
+      started = readFileSync(join(kept, "pids"), "utf8").split(" ").map(Number);
+      // The compiler has read the client, and its pieces hold it.
+      await vi.waitFor(() => expect(holders()).not.toEqual([]), 10_000);
+      release.kill(signal);
+      expect(await ended, said).toEqual([130, null]);
+      expect(holders()).toEqual([]);
+      expect(readdirSync(temp)).toEqual([]);
+      expect(holdsValue(said)).toBe(false);
+      await vi.waitFor(() => expect(started.filter(alive)).toEqual([]));
+      expect(lockFiles(place.state)).toEqual([]);
     },
     60_000,
   );
