@@ -1096,6 +1096,8 @@ function repliedBack(
       : replyRun(state, asked, turn, newId, line);
   }
   if (asked && (stopped || asked.turnId !== turn.id)) {
+    // A call that still waits is given the answer itself.
+    if (asked.turnId === turn.id && !asked.replyBack && !asked.replyLate) return none;
     return stopped || asked.replyLate
       ? { events: lateReply(state, asked, turn, newId), effects: [] }
       : replyRun(state, asked, turn, newId);

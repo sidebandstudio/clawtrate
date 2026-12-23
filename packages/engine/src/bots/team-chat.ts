@@ -5,8 +5,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { ownWritten } from "../tools/written.ts";
 import { handoffStop, setAside, stopTurn, targetEnded } from "../turns/commands.ts";
 import { cancelled } from "../turns/retry.ts";
-import type { Decider, Handoff, NewEffect, NewEvent, Projector, StateView } from "../types.ts";
-import type { BotTeamMember } from "../wire/frames.ts";
+import type { Decider, NewEffect, NewEvent, Projector, StateView } from "../types.ts";
+import type { BotTeamMember, Turn } from "../wire/frames.ts";
 import { whyNotReady } from "./record.ts";
 import { BOT_TEAM_GONE, BOT_TEAM_LEAD_GONE } from "./teams.ts";
 
@@ -74,18 +74,35 @@ export const botTeamChatView = (db: DatabaseSync): BotTeamChatView => ({
       .map((row) => String(row.id)),
 });
 
-/**
- * Whether the message is work of its own, that a Stop of the chat leaves alone: a routine's run, or
- * what the person sent to the task by themselves, not as an answer to its question or as the message
- * `handoff` began the task with.
- */
-function ownWork(state: StateView, messageId: string, handoff: Handoff | undefined): boolean {
+/** Whether the message that waits in the chat is the person's or a routine's, not an answer. */
+function ownMessage(state: StateView, messageId: string): boolean {
   const message = state.message(messageId);
   if (message === undefined) return false;
   if (message.checkInId !== null) return true;
-  if (!state.sentByClient(messageId) || message.answers !== undefined) return false;
-  const first = handoff?.turnId == null ? undefined : state.turn(handoff.turnId);
-  return first?.messageId !== messageId;
+  return state.sentByClient(messageId) && message.answers === undefined;
+}
+
+/**
+ * Whether a run in a helper's task is work of its own, that a Stop of the chat leaves alone: what
+ * the person wrote in such a task or handed on from it, a routine's run there, and all that either
+ * led to, as each message keeps its first (`turns/first-message.ts`). A message the person added to
+ * a run is part of that run, and one they handed on from the chat is part of the chat.
+ */
+function ownWork(
+  state: StateView,
+  chatId: string,
+  run: Pick<Turn, "taskId" | "messageId">,
+): boolean {
+  const first = state.message(state.firstMessage(run, []));
+  if (first === undefined || first.taskId === chatId) return false;
+  const joined = first.turnId === null ? undefined : state.turn(first.turnId);
+  if (joined !== undefined && joined.messageId !== first.id) return ownWork(state, chatId, joined);
+  const handoff = state.handoffOf(first.taskId);
+  const began = handoff?.turnId == null ? undefined : state.turn(handoff.turnId);
+  if (handoff !== undefined && began?.messageId === first.id) {
+    return handoff.tool === "person" && handoff.sourceTaskId !== chatId;
+  }
+  return first.checkInId !== null || state.sentByClient(first.id);
 }
 
 export const BOT_TEAM_CHAT_DECIDERS: Record<string, Decider> = {
@@ -112,7 +129,7 @@ export const BOT_TEAM_CHAT_DECIDERS: Record<string, Decider> = {
    * from it, however deep and from whichever run, one that waits for an approval too. What waits to
    * run is taken back, and so is a retry; an answer or a reply that waits is kept, and given to the
    * next run there. A message the person has waiting still runs, as after `turn.stop`, and so does
-   * what they started by themselves in a helper's task.
+   * what they started by themselves in a helper's task, with all it led to (`ownWork`).
    */
   "botTeam.stop"(state, { payload }) {
     const chatId = typeof payload.taskId === "string" ? payload.taskId : "";
@@ -126,7 +143,7 @@ export const BOT_TEAM_CHAT_DECIDERS: Record<string, Decider> = {
       const from = (event: NewEvent): NewEvent =>
         inChat ? event : { ...event, payload: { ...event.payload, stoppedFrom: chatId } };
       for (const retry of state.pendingRetries({ taskId })) {
-        if (inChat || !ownWork(state, retry.messageId, handoff)) {
+        if (inChat || !ownWork(state, chatId, { taskId, messageId: retry.messageId })) {
           events.push(from(cancelled(retry, "stop")));
         }
       }
@@ -134,7 +151,9 @@ export const BOT_TEAM_CHAT_DECIDERS: Record<string, Decider> = {
         const queued = turn.status === "queued";
         // A retry's was cancelled with it, just now.
         if (queued && turn.retryOf !== undefined) continue;
-        if ((queued || !inChat) && ownWork(state, turn.messageId, handoff)) continue;
+        if (inChat ? queued && ownMessage(state, turn.messageId) : ownWork(state, chatId, turn)) {
+          continue;
+        }
         const message = state.message(turn.messageId);
         const kept =
           message !== undefined &&
