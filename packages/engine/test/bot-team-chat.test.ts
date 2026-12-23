@@ -286,6 +286,90 @@ describe("Stop in a bot team's chat", () => {
     ).toEqual(["Near the park"]);
   });
 
+  /** Otto's task, which Pip's run in the team's chat began and Otto has answered in. */
+  const helped = () => {
+    const e = homes();
+    const chat = e.chat();
+    const { taskId } = e.asks(e.says(chat), "otto");
+    e.answers(e.begin("otto", taskId), "Booked");
+    const stop = () => e.commit("botTeam.stop", { taskId: chat });
+    return { e, taskId, stop };
+  };
+  const asksWhich = (e: ReturnType<typeof homes>, run: At) => {
+    e.commit("turn.request", {
+      ...{ turnId: run.turnId, requestId: "q1", kind: "question", prompt: "Which day?" },
+      ...{ options: [{ id: "mon", label: "Monday" }], status: "open" },
+    });
+    e.ends(run, "finished");
+    const answer = { optionId: "mon" };
+    e.commit("request.answer", { turnId: run.turnId, requestId: "q1", answer });
+  };
+
+  it("#4322: leaves a bot asked by the person's own run in a helper's task, and the run its reply starts", () => {
+    const { e, taskId, stop } = helped();
+    const own = e.says(taskId, "otto", "Move it to noon");
+    const june = e.asks(own, "june");
+    e.begin("june", june.taskId);
+    stop();
+    expect(e.atWork()).toEqual(["june", "otto"]);
+    e.answers(june, "Noon works");
+    e.ends(own, "finished");
+    stop();
+    expect(e.atWork()).toEqual(["otto"]);
+  });
+
+  it("#4322: leaves what the person handed on from a helper's task, and who that bot asks", () => {
+    const { e, taskId, stop } = helped();
+    e.commit("task.handTo", { taskId, botId: "kai", text: "Check the lease" });
+    stop();
+    expect(e.atWork()).toEqual(["kai"]);
+    const [row] = e.db.prepare("SELECT id FROM tasks WHERE bot_id = 'kai'").all();
+    e.asks(e.begin("kai", String(row?.id)), "june");
+    stop();
+    expect(e.atWork()).toEqual(["june", "kai"]);
+  });
+
+  it("#4322: leaves the run of the person's answer to a question their own run asked, and no other answer's", () => {
+    const { e, taskId, stop } = helped();
+    asksWhich(e, e.says(taskId, "otto", "Move it to noon"));
+    stop();
+    expect(e.atWork()).toEqual(["otto"]);
+    const chats = homes();
+    const chat = chats.chat();
+    asksWhich(chats, chats.begin("otto", chats.asks(chats.says(chat), "otto").taskId));
+    expect(chats.atWork()).toContain("otto");
+    chats.commit("botTeam.stop", { taskId: chat });
+    expect(chats.atWork()).toEqual([]);
+  });
+
+  it("#4322: what the person adds to a helper's run doesn't take the bots it asks next out of the chat", () => {
+    const e = homes();
+    const chat = e.chat();
+    const otto = e.begin("otto", e.asks(e.says(chat), "otto").taskId);
+    e.commit("message.send", { taskId: otto.taskId, text: "Near the park" });
+    const added = e.messages(otto.taskId).at(-1)!;
+    expect(added).toMatchObject({ text: "Near the park", status: "steered" });
+    e.commit("message.hand", { messageId: added.id });
+    e.begin("kai", e.asks(otto, "kai").taskId);
+    expect(e.atWork()).toEqual(["kai", "otto", "pip"]);
+    e.commit("botTeam.stop", { taskId: chat });
+    expect(e.atWork()).toEqual([]);
+  });
+
+  it("#4322: an answer from a stopped helper comes to the chat only once the call that waited for it has ended", () => {
+    for (const ended of [false, true]) {
+      const e = homes();
+      const chat = e.chat();
+      const asked = e.asks(e.says(chat), "june", { replyBack: false });
+      const june = e.begin("june", asked.taskId);
+      if (ended) e.commit("handoff.late", { taskId: june.taskId });
+      e.commit("turn.stop", { turnId: june.turnId });
+      e.answers(june, "Two flats");
+      const came = e.messages(chat).filter(({ fromTask }) => fromTask !== undefined);
+      expect(came.map(({ text }) => text)).toEqual(ended ? ["Two flats"] : []);
+    }
+  });
+
   it("#4322: is only for a team's chat, and does nothing when nobody works there", () => {
     const e = homes();
     const chat = e.chat();
