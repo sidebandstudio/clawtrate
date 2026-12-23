@@ -1391,7 +1391,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   let endedQueued = false;
   /**
    * An open chat whose `accounts-ended` line names a device is sent anew, on any device, once one
-   * was marked, renamed or removed: the line goes by how the devices stand now.
+   * was marked, renamed or removed, or its app says whether it can show the code to be marked: the
+   * line goes by how the devices stand now.
    */
   const queueEnded = (): void => {
     if (endedQueued) return;
@@ -1845,6 +1846,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * connection is sent from here on, which, once a task has been sent, stays what it was. `agents`:
    * the agent kinds it reads, which it may name at any time; a shell it follows goes again at once
    * when that changes. It gives no permission; a new connection starts again without it.
+   * `markCode`: its app can show the code to be marked as the owner's own, kept for the device
+   * until the engine stops, for the owner's list of devices.
    */
   const understands = (
     connection: Connection,
@@ -1885,6 +1888,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.dailyNotRun !== undefined && typeof payload.dailyNotRun !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.markCode !== undefined && typeof payload.markCode !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     const named = payload.agents;
     if (
       named !== undefined &&
@@ -1920,6 +1926,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.dailyNotRun !== undefined) connection.dailyNotRun = payload.dailyNotRun;
     if (!connection.delivered && payload.t3Code !== undefined) {
       connection.t3Code = payload.t3Code;
+    }
+    if (payload.markCode !== undefined && connection.deviceId !== undefined) {
+      if (devices.setMarkCode(connection.deviceId, payload.markCode)) queueEnded();
     }
     if (payload.computers === true) carries(connection);
     if (named !== undefined) {

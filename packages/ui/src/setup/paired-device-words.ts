@@ -67,8 +67,10 @@ export const PAIRED_WORDS = {
     `On ${name}, go to Settings › Computers, choose ${computer} and press Mark as yours. If the button isn't there, update Clawtrate on ${name}.`,
   markCodeForm: "Type the 8 letters and numbers it shows.",
   markCodeWrong: MARK_WORDS.wrongCode,
-  /** An unmarked iPhone's row, until its app can show a code. */
+  /** An unmarked iPhone's row, while its app can't show a code. */
   iPhoneNoCode: "This iPhone can't be marked as yours yet. It needs a newer version of the app.",
+  /** The same while it isn't connected and hasn't said whether it can. */
+  iPhoneClosed: "To mark this iPhone as yours, open Clawtrate on it first.",
   markYes: "Yes, it's mine",
   removeTitle: (name: string) => `Remove ${name}?`,
   /** `which` tells it from another, or is its `name` alone. */

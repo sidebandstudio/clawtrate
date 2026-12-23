@@ -413,7 +413,7 @@ describe("#4146: Mark this iPhone as yours on a computer's page", () => {
     await model.makeCode();
     expect(view().sheet).toMatchObject({
       where:
-        "On Studio, open Clawtrate and go to Settings › Computers. Under Paired devices, press This is mine beside iPhone and type this code.",
+        "On Studio, open Clawtrate, go to Settings › Computers and open that computer's page. Under Paired devices, press This is mine for iPhone and type this code.",
       run: null,
       line: null,
     });
@@ -432,7 +432,7 @@ describe("#4146: Mark this iPhone as yours on a computer's page", () => {
     await unnamed.model.makeCode();
     expect(unnamed.view().sheet).toMatchObject({
       where:
-        "On Studio, open Clawtrate and go to Settings › Computers. Under Paired devices, press This is mine for this iPhone and type this code.",
+        "On Studio, open Clawtrate, go to Settings › Computers and open that computer's page. Under Paired devices, press This is mine for this iPhone and type this code.",
     });
   });
 
