@@ -541,6 +541,42 @@ describe("Stop in a bot team's chat", () => {
     expect(e.record().view((state) => state.tasksUnder(chat))).toEqual([]);
   });
 
+  it("#4741: work below a deleted routine run, or below a deleted task under one, isn't the chat's", () => {
+    const e = homes();
+    const chat = e.chat();
+    const lead = e.says(chat);
+    // Two routines Pip set in the chat, each run in a task of its own, where Pip asks Kai, who
+    // asks Otto.
+    const below = [1, 2].map(() => {
+      const scheduled = e.commit("checkin.schedule", {
+        ...{ botId: "pip", taskId: chat, text: "Check the listings", target: "new-task" },
+        schedule: { kind: "once", at: 99_000_000 },
+      });
+      const checkInId = (scheduled.events[0]?.payload.checkIn as { id: string }).id;
+      const ran = e.commit("checkin.run", { checkInId }).events;
+      const routine = e.begin(
+        "pip",
+        String(ran.find(({ kind }) => kind === "task.created")?.taskId),
+      );
+      const kai = e.begin("kai", e.asks(routine, "kai").taskId);
+      const otto = e.begin("otto", e.asks(kai, "otto").taskId);
+      for (const run of [kai, routine]) e.ends(run, "finished");
+      return { routine, kai, otto };
+    });
+    e.ends(lead, "finished");
+    e.commit("task.delete", { taskId: below[0]!.routine.taskId });
+    e.commit("task.delete", { taskId: below[1]!.kai.taskId });
+    const chatOf = (taskId: string) => e.record().view((state) => state.botTeamChat(taskId));
+    const tasks = [below[0]!.kai, below[0]!.otto, below[1]!.otto].map(({ taskId }) => taskId);
+    expect(tasks.map(chatOf)).toEqual([undefined, undefined, undefined]);
+    expect(e.record().view((state) => state.tasksUnder(chat))).toEqual([]);
+
+    // Otto's run fails: Kai is told nothing, and starts no run.
+    e.ends(below[0]!.otto, "failed", BROKE);
+    expect(e.messages(below[0]!.kai.taskId).filter(({ fromTask }) => fromTask)).toEqual([]);
+    expect(e.atWork()).toEqual(["otto"]);
+  });
+
   it("#4322: is only for a team's chat, and does nothing when nobody works there", () => {
     const e = homes();
     const chat = e.chat();

@@ -87,14 +87,17 @@ export interface BotTeamChatView {
 const LIST = (at: number) => `(SELECT value FROM json_each(?${at}))`;
 
 /**
- * A task whose hand-off went with the task that started it, deleted or with its bot: its chain of
- * starts (`tasks/chain.ts`), which a deletion leaves as it was, says what it is under instead. Its
- * first message keeps the first one its work came from (`turns/first-message.ts`); that of a
- * routine's run, which never had a hand-off, is its own.
+ * Each task whose hand-off went with the task that started it, deleted or with its bot, with the
+ * nearest task in its chain of starts (`tasks/chain.ts`) that still stands (`up_id`): what it is
+ * under instead, as a deletion leaves the chain as it was. Only while the first message its work
+ * came from (`turns/first-message.ts`) is still there: a routine's run, which never had a hand-off,
+ * is its own first, and work whose first went with a deleted task can't be told.
  */
-const HANDOFF_GONE = `tasks.started_by_task NOT IN (SELECT id FROM tasks)
-  AND (SELECT first_message_id FROM messages WHERE messages.task_id = tasks.id
-    ORDER BY ordinal LIMIT 1) IS NOT NULL`;
+const HANDOFF_GONE = `SELECT tasks.id, (SELECT up.id FROM json_each(tasks.chain_json) AS link
+      JOIN tasks AS up ON up.id = json_extract(link.value, '$.taskId') ORDER BY link.key LIMIT 1) AS up_id
+    FROM tasks WHERE tasks.started_by_task NOT IN (SELECT id FROM tasks)
+      AND (SELECT first_message_id FROM messages WHERE messages.task_id = tasks.id
+        ORDER BY ordinal LIMIT 1) IN (SELECT id FROM messages)`;
 
 /** ?1 the chat, ?2 its lead, ?3 what is left out, ?4 how many. */
 const SAID_IN_CHAT = `SELECT id, at FROM (
@@ -203,8 +206,7 @@ export const botTeamChatView = (db: DatabaseSync): BotTeamChatView => ({
         `WITH RECURSIVE above(id, up) AS (SELECT ?, 0
            UNION SELECT handoffs.source_task_id, up + 1 FROM above
              JOIN handoffs ON handoffs.task_id = above.id
-           UNION SELECT json_extract(link.value, '$.taskId'), up + 1 + link.key FROM above
-             JOIN tasks ON tasks.id = above.id AND ${HANDOFF_GONE}, json_each(tasks.chain_json) AS link)
+           UNION SELECT gone.up_id, up + 1 FROM above JOIN (${HANDOFF_GONE}) AS gone ON gone.id = above.id)
          SELECT chat.task_id, chat.team_id, chat.members_json, chat.route, tasks.bot_id, team.name, team.goal
          FROM above JOIN bot_team_chats AS chat ON chat.task_id = above.id
            JOIN tasks ON tasks.id = chat.task_id
@@ -271,11 +273,10 @@ export const botTeamChatView = (db: DatabaseSync): BotTeamChatView => ({
   tasksUnder: (taskId) =>
     db
       .prepare(
-        `WITH RECURSIVE under(id) AS (SELECT ?1
+        `WITH RECURSIVE gone AS MATERIALIZED (${HANDOFF_GONE}), under(id) AS (SELECT ?1
            UNION SELECT handoffs.task_id FROM under
              JOIN handoffs ON handoffs.source_task_id = under.id
-           UNION SELECT tasks.id FROM under JOIN tasks ON ${HANDOFF_GONE},
-             json_each(tasks.chain_json) AS link WHERE json_extract(link.value, '$.taskId') = under.id)
+           UNION SELECT gone.id FROM under JOIN gone ON gone.up_id = under.id)
          SELECT tasks.id FROM under JOIN tasks ON tasks.id = under.id
          WHERE tasks.id <> ?1 ORDER BY tasks.rowid`,
       )
