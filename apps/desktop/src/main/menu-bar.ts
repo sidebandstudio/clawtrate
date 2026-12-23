@@ -1,7 +1,8 @@
 // Bots on this Mac keep working with the window closed: while the app works with this Mac's own
-// engine, closing its last window leaves Clawtrate in the Dock and the macOS menu bar, its engine
-// running, with the bots waiting and working. An active session using this Mac can also keep the
-// app there until the person stops it. Windows and Linux quit when their last window closes.
+// engine, Clawtrate is in the macOS menu bar, with the bots waiting and working, also once its last
+// window has closed. An active session using this Mac can also keep it there until the person stops
+// it. On a Mac the app stays in the Dock after its last window closes, with bots here or without.
+// Windows and Linux quit when their last window closes.
 
 import { noticeName, type ClawtrateState, type NoticeTarget } from "@clawtrate/core";
 import type { ComputerActivity } from "@clawtrate/engine";
@@ -24,8 +25,11 @@ export type MenuBar = { count: string; lines: MenuBarLine[] };
 /** The state the decisions read: the engine's, or null when the app runs on no engine. */
 type Engine = Pick<ClawtrateState, "connection" | "bots" | "tasksByBot"> | null;
 
-/** A temporary item can outlast a window even when the usual menu is absent. */
-export function staysOnLastClose(platform: string, engine: Engine, usingMac = false): boolean {
+/**
+ * Whether Clawtrate has something to keep going on this Mac with no window open: its own engine, or
+ * a session using the Mac, whose temporary item can be there when the usual menu is absent.
+ */
+export function worksWithoutWindow(platform: string, engine: Engine, usingMac = false): boolean {
   return (
     platform === "darwin" &&
     (usingMac || (engine !== null && engine.connection.otherComputer?.current !== true))
@@ -217,7 +221,7 @@ export function menuBarOf(
   background: Background = null,
   asked = false,
 ): MenuBar | null {
-  if (!staysOnLastClose(platform, own ?? background?.client.state ?? null)) return null;
+  if (!worksWithoutWindow(platform, own ?? background?.client.state ?? null)) return null;
   const engines = [
     ...(own ? [own] : []),
     ...(background && answers(background) ? [background.client.state] : []),
