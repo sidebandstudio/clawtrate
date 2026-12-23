@@ -55,6 +55,7 @@ import {
   type Opening,
   type SearchRow,
 } from "../presentation/search.ts";
+import { prepareChat } from "../prepare-chat.ts";
 import { useRuntime } from "../runtime.ts";
 import { createSearch, sameConnection, switchedGateway } from "../search.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
@@ -599,7 +600,9 @@ function Row({
   onPress: () => void;
 }) {
   const { c } = useTheme();
-  const { redact } = useRuntime();
+  const runtime = useRuntime();
+  const { redact } = runtime;
+  const { open } = row;
   const bot = row.botId === null ? undefined : state.bots.find((each) => each.id === row.botId);
   const time = row.time ? (
     <Txt size={S["text-xs"]} color="text-faint" numberOfLines={stack ? undefined : 1}>
@@ -659,6 +662,7 @@ function Row({
       testID={`search-option-${redact(row.key)}`}
       accessibilityRole="button"
       accessibilityLabel={row.spoken}
+      onPressIn={() => (open.kind === "bot" || open.kind === "task") && prepareChat(runtime, open)}
       onPress={() => onPress()}
       style={({ pressed }) => ({
         minHeight: TOUCH.searchRow,
