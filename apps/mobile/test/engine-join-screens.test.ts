@@ -645,7 +645,7 @@ describe("joining an engine, on screen", () => {
               waiting?.(join);
               codes.cancel = async () => {
                 cancelled();
-                resolve("code-refused");
+                resolve("join-cancelled");
                 return true;
               };
             }),
@@ -701,14 +701,16 @@ describe("joining an engine, on screen", () => {
     expect(labels(untold)).toEqual(["Cancel"]);
   });
 
-  it("#4647: Cancel on the waiting page ends the join, and the code entry says the code no longer works", async () => {
+  it("#4124: Cancel on the waiting page ends the join, and the code entry says only that the code is used up", async () => {
     const { renderer, cancelled } = await waitingPage({ expiresAt: Date.now() + 600_000 });
     await press(renderer, "setup-code-waiting-cancel");
     expect(cancelled).toHaveBeenCalledTimes(1);
     expect(ids(renderer)).toContain("review-setup-code");
-    expect(texts(renderer)).toContain(
-      "This code couldn't be used. It may have been used already. Make a new one in Clawtrate on your computer.",
-    );
+    expect(
+      renderer.root.find(
+        (node) => (node.type as unknown) === "Text" && node.props.testID === "setup-code-problem",
+      ).children,
+    ).toEqual(["That code is used up. Make a new one on your computer."]);
   });
 });
 

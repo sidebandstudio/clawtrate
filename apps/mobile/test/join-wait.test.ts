@@ -155,7 +155,7 @@ describe("#4647: a phone that joins waits for a yes", () => {
     // Only a device that said it runs on another computer may say yes: the app's client said it.
     await until(() => phone.client.state.joining?.letIn === true, "the yes it may give");
     await joiner.codes.cancel();
-    expect(await outcome).toBe("code-refused");
+    expect(await outcome).toBe("join-cancelled");
   });
 
   it("#4647: waiting shows the administrator's command exactly as sent, and none when the engine sends none", async () => {
@@ -210,15 +210,18 @@ describe("#4647: a phone that joins waits for a yes", () => {
     );
   });
 
-  it("#4647: Cancel closes the socket, which ends the wait on the engine, and the code is used up", async () => {
+  it("#4124: Cancel closes the socket, which ends the wait on the engine, and says only that the code is used up", async () => {
     const set = await engine();
     const phone = await connectedPhone(set);
     const joiner = phoneCodes();
     const { outcome } = await waitingJoin(set, joiner.codes);
     await until(() => phone.client.state.joining?.requests.length === 1, "the request");
     expect(await joiner.codes.cancel()).toBe(true);
-    expect(await outcome).toBe("code-refused");
+    expect(await outcome).toBe("join-cancelled");
     await until(() => phone.client.state.joining === undefined, "the end of the wait");
+    expect(codeProblemWords("join-cancelled", set.at)).toBe(
+      "That code is used up. Make a new one on your computer.",
+    );
   });
 
   it("#4647: a code that went to the wait is never dialled again, and the app's own time limit stops", async () => {

@@ -60,6 +60,7 @@ export const SETUP_CODE_WORDS = {
     "join-declined": `The request to connect was turned down.\n${CODE_USED}`,
     "join-expired": `No one answered in time.\n${CODE_USED}`,
     "join-closed": `The connection closed before anyone answered.\n${CODE_USED}`,
+    "join-cancelled": CODE_USED,
     unavailable: "Setup codes aren't available in this version.",
     // Also a join that threw before the engine answered: say only what it confirmed.
     failed: "Couldn't complete the setup connection.",

@@ -35,6 +35,8 @@ export type SetupCodeProblem =
   | "join-dropped"
   /** The engine held the code for a yes, and the wait ended without one. */
   | `join-${NonNullable<JoinWait["ended"]>}`
+  /** The person ended that wait here: its code is used up all the same. */
+  | "join-cancelled"
   | "failed";
 
 export type SetupCodeReview = {
@@ -185,7 +187,7 @@ export function engineCodes(join: EngineJoin): SetupCodes {
       cancel = () => {
         const went = sent;
         // Closing the socket ends the wait on the engine too, and its code with it.
-        end(waited ? "code-refused" : went ? "join-dropped" : undefined);
+        end(waited ? "join-cancelled" : went ? "join-dropped" : undefined);
         return went;
       };
       const stop = client.store.subscribe(() => {
