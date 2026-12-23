@@ -189,6 +189,10 @@ describe("The listener and the service", () => {
   it("#4187: neither side takes a call or a message that isn't on the list", async () => {
     const at = { channel: CHANNEL, message: "1" };
     expect(callOf({ call: "remove", ...at, extra: "x" })).toEqual({ call: "remove", ...at });
+    // Where the button leads is the listener's own to say.
+    const line = { call: "post", channel: CHANNEL, content: "x" };
+    const open = { press: "open", url: "https://example.com" };
+    expect(callOf({ ...line, button: open })).toEqual({ ...line, button: { press: "open" } });
     for (const call of [
       { call: "ban", ...at },
       { call: "post", channel: "../guilds", content: "x" },
@@ -268,6 +272,7 @@ describe("The listener and the service", () => {
     const asked: string[] = [];
     const posts = createPosts({
       login: LOGIN,
+      origin: "https://chat.example",
       now: () => now,
       fetch: (async (url: string) => {
         asked.push(url);

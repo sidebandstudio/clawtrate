@@ -100,8 +100,11 @@ export const SERVICE_LINK_COMMANDS = {
     const { botId: was } = own(client, stamp, linkId, reviewed);
     await call(client, "bot", { linkId, botId, was });
   },
-  /** No engine lets a linked bot do more than answer yet, read a channel or move to another. */
-  setServiceLinkUse: notYet,
+  async setServiceLinkUse({ linkId, on, reviewed, stamp }, { client }) {
+    own(client, stamp, linkId, reviewed);
+    await call(client, "use", { linkId, on });
+  },
+  /** No engine lets a linked bot read a channel or move to another yet. */
   setServiceLinkRead: notYet,
   readServiceChannels: notYet,
   changeServiceLinkPlace: notYet,

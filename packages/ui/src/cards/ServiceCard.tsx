@@ -11,6 +11,7 @@ import {
   lateLine,
   outcomeWords,
   pressWords,
+  readFirstLine,
   SERVICE_CARD_WORDS as WORDS,
   startOf,
   staysLine,
@@ -238,6 +239,7 @@ export function ServiceCardView({
       )}
       {stays !== null && <p className="request-foot">{stays}</p>}
       {hidden && <p className="request-foot">{WORDS.hidden}</p>}
+      {open && wait.readFirst && <p className="request-foot">{readFirstLine(wait.readFirst)}</p>}
       {open && (
         <div className="request-actions">
           {cut === null && !hidden && button(WORDS.post, "post", true)}

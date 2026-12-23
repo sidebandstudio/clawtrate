@@ -74,6 +74,19 @@ describe("links from the operating system", () => {
     expect(inbox.take()).toEqual({ id: 2, status: "connections", service: null });
   });
 
+  it("#4187: an address that only opens Clawtrate hands the window nothing", () => {
+    let told = 0;
+    const inbox = new LinkInbox(() => (told += 1));
+    inbox.receive("clawtrate://open");
+    expect(inbox.take()).toBeNull();
+    expect(told).toBe(0);
+    // With anything after it, it is refused as any other link is.
+    for (const more of ["/", "?bot=marlow", "#x", "/chat?bot=marlow&text=Hi", "er"]) {
+      inbox.receive(`clawtrate://open${more}`);
+      expect(inbox.take()).toMatchObject({ status: "invalid" });
+    }
+  });
+
   it("#4187: back from Slack in time, the window is told to show Slack's page, and gets nothing the link held", async () => {
     let told = 0;
     const inbox = new LinkInbox(() => (told += 1));

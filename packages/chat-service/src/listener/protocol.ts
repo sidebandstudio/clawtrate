@@ -51,11 +51,14 @@ export interface Heard {
   forwarded?: true;
 }
 
-export type Button = {
-  press: "stop" | "see" | "new-chat";
-  /** The thread for Stop, the card for the others. */
-  id: string;
-};
+export type Button =
+  | {
+      press: "stop" | "see" | "new-chat";
+      /** The thread for Stop, the card for the others. */
+      id: string;
+    }
+  /** To the service's page that opens Clawtrate. The listener makes its address, from its own. */
+  | { press: "open" };
 /** Everything the service may ask of Discord through the bot login. */
 export type ListenerCall =
   | { call: "thread"; channel: string; message: string; name: string }
@@ -189,6 +192,7 @@ export function callOf(value: unknown): ListenerCall | null {
 }
 function buttonOf(value: unknown): Button | null {
   const { press, id } = record(value) ?? {};
+  if (press === "open") return { press };
   return (press === "stop" || press === "see" || press === "new-chat") &&
     typeof id === "string" &&
     /^[A-Za-z0-9_-]{1,64}$/.test(id)

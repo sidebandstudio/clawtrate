@@ -2673,6 +2673,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         // Room for what a newer engine may offer.
         offers: list(8, ENUM),
         use: ENUM,
+        needsUpdate: FLAG,
         read: ENUM,
         trouble: ENUM,
       }),

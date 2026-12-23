@@ -6,7 +6,7 @@ import { ASK_MS, DAY_REQUESTS, FULL_AT } from "../../src/day.ts";
 import { DAY, MINUTE } from "../../src/room.ts";
 import { LINES } from "../../src/words.ts";
 import type { StandInEngine } from "../stand-ins.ts";
-import { APP, FACE } from "../world.ts";
+import { APP, FACE, ORIGIN } from "../world.ts";
 import { ME } from "./gateway-stand-in.ts";
 import {
   BEA,
@@ -937,6 +937,33 @@ describe("A direct message", () => {
     expect(await engine.seen("event")).toMatchObject({ text: "canary-three" });
     expect(server.gateway.texts(DIRECT).slice(0, 2)).toEqual([line, line]);
     expect(server.gateway.texts(DIRECT).slice(2)).not.toContain(line);
+  });
+
+  it("#4187: a run that waits in Clawtrate says so with a way there, in the place of its line", async () => {
+    const engine = await direct();
+    server.gateway.happen("MESSAGE_CREATE", server.direct("canary-long"));
+    const delivery = await engine.seen("event");
+    await soon(() => expect(server.gateway.texts(DIRECT)).toEqual([LINES.working(FACE.name)]));
+    const shown = () => [...server.gateway.shown.values()].map(({ body }) => body);
+    await server.send(engine, delivery, { as: "status", status: "waiting" });
+    expect(shown().map(({ content }) => content)).toEqual([LINES.waiting(FACE.name)]);
+    const button = { type: 2, style: 5, label: "Open Clawtrate", url: `${ORIGIN}/open` };
+    expect(shown()[0]!.components).toEqual([{ type: 1, components: [button] }]);
+    await server.send(engine, delivery, { as: "status", status: "working" });
+    expect(shown().map(({ content }) => content)).toEqual([LINES.working(FACE.name)]);
+    expect(JSON.stringify(shown()[0]!.components)).toContain(`"stop ${DIRECT}"`);
+    await server.send(engine, delivery, { as: "post", text: "canary-there" });
+    expect(server.gateway.texts(DIRECT)).toEqual(["canary-there"]);
+  });
+
+  it("#4187: in a server a line that waits stays as everyone may read it, whatever the reason", async () => {
+    const { delivery, engine, message } = await mentioned();
+    const waits = { as: "status", status: "waiting", why: "too-long" };
+    await server.send(engine, delivery, waits);
+    await soon(() =>
+      expect(server.gateway.texts(message.id)).toEqual([LINES.serverWaiting(PERSON)]),
+    );
+    expect(JSON.stringify([...server.gateway.shown.values()])).not.toContain("Open Clawtrate");
   });
 
   it("#4187: can be stopped, and then its line goes", async () => {

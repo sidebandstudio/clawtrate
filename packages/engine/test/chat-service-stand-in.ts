@@ -31,6 +31,7 @@ import {
 import {
   ScriptedAgent,
   type AgentAdapter,
+  type AgentCapabilities,
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
@@ -41,6 +42,7 @@ import { expect, onTestFinished, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { ChatServiceConfig } from "../src/chat/service-config.ts";
+import type { GoogleOptions } from "../src/connections/accounts.ts";
 import { startEngine, type ServerClock } from "../src/index.ts";
 import type { Snapshot } from "../src/types.ts";
 import type { ServiceWaiting, ShellServiceLinks } from "../src/wire/frames.ts";
@@ -246,6 +248,10 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
         // Slack's times have parts of a millisecond.
         sentAt: Date.now() + (place.service === "slack" ? 0.25 : 0),
         threadId: `100.${events}`,
+        // A plain message of a person's own conversation is written in it.
+        ...(place.service === "slack" &&
+          place.audience === "private" &&
+          !("kind" in over) && { direct: true }),
         kind: "message",
         text: "Is the light on?",
         files: [],
@@ -580,17 +586,23 @@ export async function chatEngine(
     clock = steppedClock(),
     config,
     pushUrl,
+    google,
     answer = () => "The light is on.",
     stoppable = true,
+    can = () => ({}),
   }: {
     home?: string;
     clock?: ReturnType<typeof steppedClock>;
     config?: ChatServiceConfig | null;
     pushUrl?: string;
+    /** A stand-in for Google, for an engine whose bots may use an account. */
+    google?: GoogleOptions;
     /** One it has to wait for holds its run until then. */
     answer?: (given: string) => Said | Promise<Said>;
     /** False for a program that doesn't take a Stop: the run then ends as failed. */
     stoppable?: boolean;
+    /** What its agent can, as its program was last looked at. */
+    can?: () => Partial<AgentCapabilities>;
   } = {},
 ) {
   const opened: OpenSessionInput[] = [];
@@ -599,6 +611,7 @@ export async function chatEngine(
     capabilities: () => ({
       ...new ScriptedAgent({ turns: [] }).capabilities(),
       answersOnly: true as const,
+      ...can(),
     }),
     async openSession(input) {
       opened.push(input);
@@ -629,6 +642,7 @@ export async function chatEngine(
     env: {},
     clock,
     ...(pushUrl !== undefined && { pushUrl }),
+    ...(google !== undefined && { google }),
     ...(config !== null && { chat: config ?? { origin: service.origin } }),
   });
   let closed = false;

@@ -1149,3 +1149,14 @@ describe("#4168: the whole text of a card", () => {
     expect(cardText("message_bot", { bot: "Ada", message: exact })).toEqual({ text: exact });
   });
 });
+
+it("#4187: a card for the bot's own notes says what is saved, forgotten or changed, in full", () => {
+  const [item, text] = ["Lunch is at noon", "Lunch is at one,\nin the harbour"];
+  expect(engineToolPrompt("remember", { scope: "task", text: item })).toBe(`Save a note: ${item}`);
+  expect(engineToolPrompt("forget", { scope: "task", item })).toBe(`Forget a note: ${item}`);
+  const change = { scope: "task", item, text };
+  expect(engineToolPrompt("replace_memory", change)).toBe(
+    "Change a note to: Lunch is at one, in the harbour",
+  );
+  expect(cardText("replace_memory", change)).toEqual({ text: `${item}\n\n${text}` });
+});

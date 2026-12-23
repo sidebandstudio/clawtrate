@@ -5,7 +5,12 @@
 // latest is held until the window takes it. The renderer gets its values, never
 // the raw link.
 
-import { CHAT_LINK_SCHEME, deliverChatLink, type ChatLinkDelivery } from "@clawtrate/core";
+import {
+  CHAT_LINK_SCHEME,
+  deliverChatLink,
+  OPEN_LINK,
+  type ChatLinkDelivery,
+} from "@clawtrate/core";
 import {
   engineLink,
   isEngineLink,
@@ -56,6 +61,7 @@ export class LinkInbox {
   }
 
   receive(raw: string): void {
+    if (raw === OPEN_LINK) return;
     // Another computer's setup link goes to the window only as the host writes it again; of one
     // for a newer Clawtrate, the start alone, which the same sheet says to update for.
     const pair = isEngineLink(raw) ? parseEngineLink(raw) : null;

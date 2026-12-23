@@ -26,7 +26,7 @@ import {
   type Link,
   type Sign,
 } from "./installation-room.ts";
-import { DAY, KEEP_MS, MINUTE, minuteLimit, within } from "./room.ts";
+import { DAY, KEEP_MS, MINUTE, minuteLimit, WAITING_PATH, within } from "./room.ts";
 import type { FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
 import {
   createSlack,
@@ -42,7 +42,7 @@ import {
   type Slack,
   type SlackMethod,
 } from "./slack.ts";
-import { failedLine, LINES } from "./words.ts";
+import { failedLine, LINES, waitingLine } from "./words.ts";
 
 /** The status call's share of the time a visible sign has. */
 const STATUS_MS = 1_200;
@@ -391,6 +391,7 @@ export class SlackRoom extends InstallationRoom {
         eventId,
         sentAt: Number(ts) * 1000 || at,
         threadId: thread,
+        ...(direct && { direct }),
         kind: "message",
         text: event.text,
         files: slackFiles(event, user, signIn.botUserId),
@@ -401,11 +402,13 @@ export class SlackRoom extends InstallationRoom {
   /** With a button to the page that opens Clawtrate: Slack's own open only web addresses. */
   async #sayChannelNotLinked(spot: Spot): Promise<void> {
     const [method, body] = lineAt(spot, LINES.channelNotLinked());
-    const url = `${this.parts.settings.origin}/open/slack`;
+    await this.#call(method, { ...body, ...this.#opens("/open/slack") });
+  }
+  #opens(path: string) {
+    const url = `${this.parts.settings.origin}${path}`;
     const text = { type: "plain_text", text: LINES.openClawtrate() };
     const button = { type: "button", action_id: "open", url, text };
-    const attachments = [{ blocks: [{ type: "actions", elements: [button] }] }];
-    await this.#call(method, { ...body, attachments });
+    return { attachments: [{ blocks: [{ type: "actions", elements: [button] }] }] };
   }
 
   /** Someone with no link here: the first mention of a link being made, or one fixed line an hour. */
@@ -467,6 +470,9 @@ export class SlackRoom extends InstallationRoom {
           sentAt: now,
           threadId: stableId(message.thread_ts) ?? ts,
           reply: { token: response, until: now + RESPONSE_MS },
+          // The conversation their own messages to the app come from.
+          ...(link.audience === "private" &&
+            link.channelId === channel && { direct: true as const }),
           kind: "ask",
           text: typeof message.text === "string" ? message.text : "",
           files: slackFiles(message, user, signIn?.botUserId),
@@ -587,7 +593,7 @@ export class SlackRoom extends InstallationRoom {
       silent: LINES.unreachable,
       duplicate: LINES.settled,
     }[result];
-    if (result === "waiting") return this.#showLine(link, spot, thread, line(bot));
+    if (result === "waiting") return this.#showWaiting(link, spot, thread);
     // Settled in Clawtrate, and only a press lets the card itself say so (see "card-gone").
     if (
       result === "duplicate" &&
@@ -631,15 +637,26 @@ export class SlackRoom extends InstallationRoom {
    * Slack's own line can only say that a bot works. Any other sign is one of ours, in the place of
    * the one before, and goes once it is settled.
    */
-  async #showLine(link: Link, spot: Spot, thread: string, line: string): Promise<void> {
+  async #showLine(
+    link: Link,
+    spot: Spot,
+    thread: string,
+    line: string,
+    more: Record<string, unknown> = {},
+  ): Promise<void> {
     await this.#clearLine(link, thread);
-    const answer = await this.#line(spot, line, link);
+    const answer = await this.#line(spot, line, link, more);
     const ts = answer.ok && spot.audience === "private" ? stableId(answer.value.ts) : null;
     const channel = answer.ok ? stableId(answer.value.channel) : null;
     if (!ts || !channel) return;
     const at = this.parts.now();
     this.host.kept.put(`waiting:${link.linkId}:${thread}`, { at, channel, ts } satisfies Line);
     this.plan(at + KEEP_MS);
+  }
+  /** What waits is answered in Clawtrate alone, so the line comes with the way there. */
+  #showWaiting(link: Link, spot: Spot, thread: string, why?: unknown): Promise<void> {
+    const line = waitingLine(link.face.name, why);
+    return this.#showLine(link, spot, thread, line, this.#opens(WAITING_PATH));
   }
   async #clearLine(link: Link, thread: string): Promise<void> {
     const name = `waiting:${link.linkId}:${thread}`;
@@ -693,10 +710,16 @@ export class SlackRoom extends InstallationRoom {
   async #say(spot: Spot, line: string, link?: Link): Promise<void> {
     await this.#line(spot, line, link);
   }
-  #line(spot: Spot, line: string, link?: Link): Promise<CallAnswer> {
+  #line(
+    spot: Spot,
+    line: string,
+    link?: Link,
+    more: Record<string, unknown> = {},
+  ): Promise<CallAnswer> {
     if (spot.response !== undefined)
-      return this.#respond(spot.response, { text: plain(line), replace_original: false });
-    return this.#call(...lineAt(spot, line, link));
+      return this.#respond(spot.response, { text: plain(line), replace_original: false, ...more });
+    const [method, body] = lineAt(spot, line, link);
+    return this.#call(method, { ...body, ...more });
   }
 
   /** What stays there once a run ended with no answer, as Slack writes it; null for any other end. */
@@ -756,8 +779,13 @@ export class SlackRoom extends InstallationRoom {
         const { status } = what;
         if (response !== undefined) {
           if (status === "working" || status === "done") return { outcome: "posted" };
-          const text = this.#ended(link, what) ?? plain(LINES.waiting(link.face.name));
-          return outcome(await this.#respond(response, { text, replace_original: false }));
+          const ended = this.#ended(link, what);
+          const why = what.status === "waiting" ? what.why : undefined;
+          const body =
+            ended === null
+              ? { text: plain(waitingLine(link.face.name, why)), ...this.#opens(WAITING_PATH) }
+              : { text: ended };
+          return outcome(await this.#respond(response, { ...body, replace_original: false }));
         }
         if (!thread) return { outcome: "failed", why: "refused" };
         const spot = this.#spot(link, thread);
@@ -768,8 +796,7 @@ export class SlackRoom extends InstallationRoom {
           thread,
           status === "working" ? "processing" : "active",
         );
-        if (status === "waiting")
-          await this.#showLine(link, spot, thread, LINES.waiting(link.face.name));
+        if (what.status === "waiting") await this.#showWaiting(link, spot, thread, what.why);
         const text = this.#ended(link, what);
         return outcome(text === null ? answer : await this.#call(...textAt(spot, text, link)));
       }
