@@ -1717,9 +1717,13 @@ test.describe("on an agent that steers", () => {
     // The working line is last, and says the work.
     const status = page.getByTestId("status-line");
     await expect(status.getByTestId("status-phrase")).toHaveText("Using the computer");
-    expect((await status.boundingBox())!.y).toBeGreaterThan(
-      (await bubbles.last().boundingBox())!.y,
-    );
+    // Asked again until both can be measured: the sent message is drawn anew once it is recorded.
+    await expect
+      .poll(async () => {
+        const [line, last] = [await status.boundingBox(), await bubbles.last().boundingBox()];
+        return line !== null && last !== null && line.y > last.y;
+      })
+      .toBe(true);
     steering.release();
     await expect(status).toHaveCount(0);
     const every = [first, SAID.narrationFirst, second, SAID.narrationMiddle, SAID.narrationLast];
