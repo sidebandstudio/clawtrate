@@ -184,11 +184,7 @@ describe("#5010: a card this iPhone may not decide", () => {
         [],
         "Only Ada can send this email.",
       ],
-      [
-        { you: NO_YES },
-        ["Don't send"],
-        `Only the person who connected ${FROM} can send this email. If that's you, use Clawtrate on Studio, or mark this device as yours there.`,
-      ],
+      [{ you: NO_YES }, ["Don't send"], before],
     ];
     const shown = [];
     for (const [people] of asked) {

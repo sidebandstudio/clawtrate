@@ -43,8 +43,10 @@ export function MailCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const shown = mailShown(card, mail);
-  // This phone offers no Send, so an engine that would take one from it leaves the words as they were.
-  const whose = card.you?.answer === false ? card : {};
+  // This phone offers no Send, so it takes the engine's words only where they name somebody else:
+  // the line that says to mark this device as yours wouldn't help here.
+  const who = card.canAnswer?.[0];
+  const whose = card.you?.answer === false && who && !who.you ? card : {};
   const words = mailWords(shown, mail, bot.name, false, machine, whose);
   const decline = async () => {
     const state = client.store.get();
