@@ -604,6 +604,7 @@ jobs:
         run: |
           $run = Start-Process (Join-Path $env:DIR 'Uninstall Clawtrate.exe') -ArgumentList '/S' -Wait -PassThru
           if ($run.ExitCode -ne 0) { throw "the uninstaller exited with $($run.ExitCode)" }
+          # Everything the installer made: the app's folder, the copy of itself, its shortcuts and its three keys.
           $owned = @(
             $env:DIR, $env:CACHE, $env:START_MENU, $env:DESKTOP,
             "HKCU:\Software\Classes\clawtrate",
