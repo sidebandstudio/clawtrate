@@ -8,7 +8,7 @@ import type { SecretBox } from "@clawtrate/core/node";
 import { createEngineClient, engineLink, type EngineSocket } from "@clawtrate/engine-client";
 import { startEngine } from "@clawtrate/engine";
 import type { Transport } from "@clawtrate/machines";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import type * as Files from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { throughSocket } from "../../src/host/machine-socket.ts";
-import { sealedMachineStore, withMachines } from "../../src/host/machines.ts";
+import { sealedMachineStore, withMachines, type KeptMachine } from "../../src/host/machines.ts";
 import {
   listOf,
   NOT_FOUND,
@@ -1078,11 +1078,13 @@ describe("the app started again on a machine it was using", () => {
 
 /**
  * A stand-in for Electron's safeStorage on Windows: it seals with a key of the profile's own, so
- * what it seals isn't the text. `available` false is secure storage away; `failing`, a seal refused.
- * The backend is a Linux question, never asked on Windows.
+ * what it seals isn't the text, and refuses what another key sealed, as AES-GCM does. `available`
+ * false is secure storage away; `failing`, a seal refused. The backend is a Linux question, never
+ * asked on Windows.
  */
 function windowsSafeStorage() {
   const key = randomBytes(32);
+  const mark = key.subarray(0, 4);
   const xor = (data: Uint8Array) => Buffer.from(data.map((byte, at) => byte ^ key[at % 32]!));
   const storage = {
     available: true,
@@ -1090,9 +1092,12 @@ function windowsSafeStorage() {
     isAsyncEncryptionAvailable: async () => storage.available,
     encryptStringAsync: async (text: string) => {
       if (storage.failing) throw new Error("Encryption failed.");
-      return xor(Buffer.from(text, "utf8"));
+      return Buffer.concat([mark, xor(Buffer.from(text, "utf8"))]);
     },
-    decryptStringAsync: async (data: Buffer) => ({ result: xor(data).toString("utf8") }),
+    decryptStringAsync: async (data: Buffer) => {
+      if (!data.subarray(0, 4).equals(mark)) throw new Error("Decryption failed.");
+      return { result: xor(data.subarray(4)).toString("utf8") };
+    },
     getSelectedStorageBackend: (): string => {
       throw new Error("Linux only.");
     },
@@ -1217,10 +1222,21 @@ describe("#654: a person's own launch on Windows", () => {
       expect(tasks).not.toContain(other);
     }
 
-    // Back again: each connects on the session it had, and lists only its own.
+    // Back one at a time: each connects on the session it had and lists only its own, while the
+    // other stays as it was kept.
     const alderBack = await computerWith("Alder", { home: alder.home, port: alder.engine.port });
-    const birchBack = await computerWith("Birch", { home: birch.home, port: birch.engine.port });
     await again.retryBotHome(a);
+    const [onlyA, stillB] = await until(again.client.store, (state) => {
+      const found = [a, b].map((id) => state.botHomes?.find((home) => home.id === id));
+      return found[0]?.connected && found[0].bots.length > 0 && found;
+    });
+    expect(onlyA!.bots.map((bot) => bot.name)).toEqual(["Alder"]);
+    expect(stillB!.connected).toBe(false);
+    expect(sidebarOf(stillB!).bots).toEqual(["Birch"]);
+    expect(sidebarOf(stillB!).tasks).toContain(inBirch);
+    expect(await alderBack.devices()).toEqual([onAlder]);
+
+    const birchBack = await computerWith("Birch", { home: birch.home, port: birch.engine.port });
     await again.retryBotHome(b);
     const homes = await until(again.client.store, (state) => {
       const found = [a, b].map((id) => state.botHomes?.find((home) => home.id === id));
@@ -1321,6 +1337,52 @@ describe("#654: a person's own launch on Windows", () => {
     expect(await alder.devices()).toEqual([onAlder]);
     expect(await keptDevices(kept)).toEqual(before.filter(({ id }) => id !== onBirch));
     await second.close();
+  });
+
+  it("a new key in place of a lost one: both lists stay sealed, pairing a computer again moves the computers' file aside unchanged, and the machines' file is never written", async () => {
+    const local = await thisMac();
+    const lost = windowsProfile(windowsSafeStorage());
+    const { alder, birch, a, b, onAlder, onBirch } = await pairedTwo(local, lost);
+    const machine: KeptMachine = {
+      name: "studio",
+      device: { id: randomUUID(), token: randomBytes(32).toString("hex") },
+      current: false,
+    };
+    expect(await sealedMachineStore(lost.machine, lost.box).save(machine)).toBe(true);
+    const computersFile = readFileSync(lost.computer);
+    const machineFile = readFileSync(lost.machine);
+    const tokens = [...(await keptTokens(lost)), machine.device.token];
+
+    // The same folder with a key the old files weren't sealed with, as a launch makes one when
+    // `Local State` holds none it can open.
+    const kept = { ...lost, box: safeStorageBox(windowsSafeStorage(), "win32") };
+    const cedar = await computerWith("Cedar");
+    const second = await host(local, kept, nowhere, undefined, kept.box);
+    expect(await second.connect(await cedar.link())).toEqual({ kind: "connected" });
+    const c = second.client.state.botHomeId!;
+    expect(homeIds(second)).not.toContain(a);
+    expect(homeIds(second)).not.toContain(b);
+    await second.close();
+    const aside = () =>
+      readdirSync(dirname(kept.computer)).filter((name) => name.includes(".unopened-"));
+    expect(aside()).toEqual(["other-computer.unopened-1"]);
+    expect(readFileSync(`${kept.computer}.unopened-1`).equals(computersFile)).toBe(true);
+    expect(readFileSync(kept.machine).equals(machineFile)).toBe(true);
+    expect((await keptDevices(kept)).map(({ id }) => id)).toEqual(await cedar.devices());
+    // Nothing here can end the old sessions: their engines still let them in.
+    expect(await alder.devices()).toEqual([onAlder]);
+    expect(await birch.devices()).toEqual([onBirch]);
+
+    // Started again: Cedar alone, and both old files as they were.
+    const third = await host(local, kept, nowhere, undefined, kept.box);
+    await homesOf(third, [c]);
+    expect(homeIds(third)).not.toContain(a);
+    expect(homeIds(third)).not.toContain(b);
+    await third.close();
+    expect(aside()).toEqual(["other-computer.unopened-1"]);
+    expect(readFileSync(`${kept.computer}.unopened-1`).equals(computersFile)).toBe(true);
+    expect(readFileSync(kept.machine).equals(machineFile)).toBe(true);
+    expectNothingPlain(kept, [...tokens, QUESTION]);
   });
 
   it("a removal Windows refuses while another program holds the list's file says it failed and changes nothing; tried again once the file is let go, it lands and ends that session there", async () => {
