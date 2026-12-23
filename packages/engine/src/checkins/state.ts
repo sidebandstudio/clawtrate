@@ -15,7 +15,8 @@ export type PauseReason = "person" | "imported" | "bot-removed";
 /**
  * `skipped-no-subscription`: its bot came here from a machine with no subscription chosen here.
  * `skipped-away`: the machine its bot works on wasn't connected when it came due.
- * `skipped-run-limit`: its bot had used its runs for the day (`turns/run-limit.ts`).
+ * `skipped-run-limit`: its bot had used its runs for the day (`turns/run-limit.ts`), or its tokens
+ * for the week (`turns/week-limit.ts`), as the run's reason says.
  */
 export type RunStatus =
   | "sent"
@@ -58,6 +59,11 @@ export interface CheckIn {
   lastRunAt: number | null;
   lastStatus: RunStatus | null;
   lastError: string | null;
+  /**
+   * On a one-time routine whose time came at its bot's weekly limit, and that hasn't run since: it
+   * is off and stays, and Run now (`checkin.run`) runs it. Gone once it ran or has another time.
+   */
+  notRun?: "week-limit";
   madeBy: MadeBy;
   /** For an import: the id it had where it came from. */
   sourceId: string | null;
@@ -124,6 +130,13 @@ type Row = Record<string, unknown>;
 const orNull = <T>(value: unknown, as: (value: unknown) => T): T | null =>
   value === null || value === undefined ? null : as(value);
 
+/** Whether the row is a one-time routine whose time, as it is now, came at the weekly limit. */
+const skippedForWeek = (row: Row): boolean => {
+  if (row.week_skipped_slot == null) return false;
+  const schedule = JSON.parse(String(row.schedule_json)) as Schedule;
+  return schedule.kind === "once" && schedule.at === Number(row.week_skipped_slot);
+};
+
 export const toCheckIn = (row: Row): CheckIn => ({
   id: String(row.id),
   ...(typeof row.change_id === "string" ? { changeId: row.change_id } : {}),
@@ -139,6 +152,7 @@ export const toCheckIn = (row: Row): CheckIn => ({
   lastRunAt: orNull(row.last_run_at, Number),
   lastStatus: orNull(row.last_status, String) as RunStatus | null,
   lastError: orNull(row.last_error, String),
+  ...(skippedForWeek(row) ? { notRun: "week-limit" as const } : {}),
   madeBy: String(row.made_by) as MadeBy,
   sourceId: orNull(row.source_id, String),
   createdAt: Number(row.created_at),
@@ -359,6 +373,7 @@ const COLUMNS: Record<string, { column: string; json?: boolean; flag?: boolean }
   lastRunAt: { column: "last_run_at" },
   lastStatus: { column: "last_status" },
   lastError: { column: "last_error" },
+  weekSkippedSlot: { column: "week_skipped_slot" },
   changeId: { column: "change_id" },
   purpose: { column: "purpose" },
   reads: { column: "reads_json", json: true },

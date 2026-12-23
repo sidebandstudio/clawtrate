@@ -6,6 +6,7 @@ import type { BotTeamChatView } from "./bots/team-chat.ts";
 import type { BotTeamView } from "./bots/teams.ts";
 import type { BriefView } from "./briefs/state.ts";
 import type { RunLimitView } from "./turns/run-limit.ts";
+import type { WeekLimitView } from "./turns/week-limit.ts";
 import type { CallView } from "./calls/record.ts";
 import type { CheckInView } from "./checkins/state.ts";
 import type { ConnectionView } from "./connections/record.ts";
@@ -120,6 +121,8 @@ export interface Receipt {
   refusedFor: string | null;
   /** For a refusal a client acts on, what it is about (`RefusalKind`); null otherwise. */
   refusedKind: RefusalKind | null;
+  /** What such a refusal carries beside its words, as `week-limit`'s; null for none. */
+  refusedDetail: Payload | null;
 }
 
 /** What a decider may read. */
@@ -148,6 +151,7 @@ export interface StateView
     BotView,
     BriefView,
     RunLimitView,
+    WeekLimitView,
     MakeView,
     BotTeamView,
     BotTeamChatView,
@@ -491,9 +495,10 @@ export type Decision =
   | { events: NewEvent[]; effects: NewEffect[]; made?: string[]; seal?: string }
   /**
    * `refusedFor`: when it is refused for one of the ids the command sent, that id. `refusedKind`:
-   * when it is a refusal a client acts on, what it is about.
+   * when it is a refusal a client acts on, what it is about, and `refusedDetail` what it carries
+   * beside its words.
    */
-  | { refused: string; refusedFor?: string; refusedKind?: RefusalKind };
+  | { refused: string; refusedFor?: string; refusedKind?: RefusalKind; refusedDetail?: Payload };
 
 /** Pure: no I/O, no clock, no ids of its own. The time is the command's and ids come from `newId`. */
 export type Decider = (state: StateView, command: Command, newId: () => string) => Decision;

@@ -11,6 +11,7 @@ import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
 import { chainFrom, chainOf, chainText, tidy } from "../tasks/chain.ts";
 import { personBegan, startPastLimit } from "../turns/run-limit.ts";
+import { startPastWeek } from "../turns/week-limit.ts";
 import { GAVE_UP, TASK_ONLY } from "../turns/task-result.ts";
 import {
   checkedMessage,
@@ -634,6 +635,11 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       persons: handoff !== undefined,
     });
     if (pastLimit !== undefined) return { refused: pastLimit };
+    const pastWeek = startPastWeek(state, target, command.at, {
+      fromBot: fromBot !== undefined,
+      persons: handoff !== undefined,
+    });
+    if (pastWeek !== undefined) return { refused: pastWeek };
     // A call that does not wait has the reply come back, unless the turn making it answers a reply
     // that came back: two bots never answer each other's replies on and on.
     const answering = source !== undefined && answersReply(state, source);
@@ -762,6 +768,11 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (turnDepth(state, source) + 1 > MAX_TASK_CHAIN) return { refused: WRITE_CHAIN_FULL };
     const checked = checkedMessage(state, target.id, { text: body });
     if ("refused" in checked) return checked;
+    // The bot's own new work: refused at its weekly limit, as a task it starts is.
+    const bot = state.bot(botId);
+    const pastWeek =
+      bot && startPastWeek(state, bot, command.at, { fromBot: false, persons: false });
+    if (pastWeek !== undefined) return { refused: pastWeek };
     return sendToTask(state, target.id, checked.body, newId, {
       fromBot: botId,
       fromTask: source.taskId,

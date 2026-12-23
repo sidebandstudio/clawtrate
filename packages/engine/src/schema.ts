@@ -13,6 +13,8 @@ export const CHAT_MIGRATION = 101;
 export const CHAT_SERVICE_MIGRATION = CHAT_MIGRATION + 1;
 /** The email card a file is kept for (`tools/put.ts`). */
 export const CARD_FILES_MIGRATION = 103;
+/** A bot's weekly limit in tokens (`turns/week-limit.ts`). */
+export const WEEK_LIMIT_MIGRATION = 104;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2004,6 +2006,29 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // The email card a file is kept for (`tools/put.ts`): the engine's own copy, with no message.
     // Null for every other file, as for each one from before.
     sql: "ALTER TABLE files ADD COLUMN request_id TEXT;",
+  },
+  {
+    version: WEEK_LIMIT_MIGRATION,
+    // A bot's weekly limit in tokens (`turns/week-limit.ts`): null for none; whether it pauses new
+    // work or only warns; for one week only, when that week ends. When its main chat was last told
+    // it reached the limit, and at what number, the same for a repeating routine skipped there, and
+    // when a run of it was last not counted, so each is said once a week. The time of a one-time
+    // routine that came at the limit and so didn't run. What a refusal a client acts on carries
+    // beside its words. The runs of a bot are read by bot and end, so a week's are read alone.
+    sql: `
+      ALTER TABLE bots ADD COLUMN week_tokens INTEGER
+        CHECK (week_tokens IS NULL OR week_tokens BETWEEN 1000 AND 1000000000000);
+      ALTER TABLE bots ADD COLUMN week_pause INTEGER NOT NULL DEFAULT 1 CHECK (week_pause IN (0, 1));
+      ALTER TABLE bots ADD COLUMN week_until INTEGER;
+      ALTER TABLE bots ADD COLUMN week_told_at INTEGER;
+      ALTER TABLE bots ADD COLUMN week_told_tokens INTEGER;
+      ALTER TABLE bots ADD COLUMN week_skipped_at INTEGER;
+      ALTER TABLE bots ADD COLUMN week_skipped_tokens INTEGER;
+      ALTER TABLE bots ADD COLUMN week_uncounted_at INTEGER;
+      ALTER TABLE check_ins ADD COLUMN week_skipped_slot INTEGER;
+      ALTER TABLE receipts ADD COLUMN refused_detail_json TEXT;
+      CREATE INDEX run_use_by_bot ON run_use (bot_id, ended_at) WHERE bot_id IS NOT NULL;
+    `,
   },
 ];
 

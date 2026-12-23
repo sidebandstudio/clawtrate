@@ -8,6 +8,7 @@ import {
   whyNotRunnable,
 } from "../turns/commands.ts";
 import { routinePastLimit, runsUsedLine } from "../turns/run-limit.ts";
+import { personPastWeek, routinePastWeek } from "../turns/week-limit.ts";
 import { isOffered, NOT_OFFERED_LINE, type ChatService } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { carriedRoutine, chatOfRoutine, SENDER, SERVICE_NAMES } from "../turns/speaker.ts";
@@ -164,7 +165,8 @@ function missedFields(checkIn: CheckIn, dueAt: number) {
  * One run of a check-in: its record, and what it sends. With `next`, the schedule moves to it
  * (null: no run is left, so it turns off); without, it stays where it was. `away`: the name of the
  * machine its bot works on, which wasn't connected when it came due. `pastLimit`: why its bot's
- * limit skips it at `at`, when nothing else does.
+ * limit skips it, when nothing else does, with the lines that says in the bot's chat; `week`, for
+ * its weekly limit.
  */
 function run(
   state: StateView,
@@ -175,7 +177,7 @@ function run(
   next?: number | null,
   tooSoon = false,
   away?: string,
-  pastLimit?: { reason: string; at: number },
+  pastLimit?: { reason: string; lines: NewEvent[]; week: boolean },
 ): Decision {
   const events: NewEvent[] = [];
   let effects: NewEffect[] = [];
@@ -268,10 +270,10 @@ function run(
     status = "failed";
     reason = unrunnable;
   } else if (pastLimit !== undefined) {
-    // Skipped, never kept for the next day: only the bot's chat says so, once a day.
+    // Skipped, never kept for later: only the bot's chat and the routine's row say so.
     status = "skipped-run-limit";
     reason = pastLimit.reason;
-    events.push(...runsUsedLine(state, state.bot(checkIn.botId)!, pastLimit.at, newId));
+    events.push(...pastLimit.lines);
   } else {
     // A bot's own check-in is its words, never the person's.
     const from = checkIn.madeBy === "bot" ? { fromBot: checkIn.botId } : {};
@@ -293,6 +295,10 @@ function run(
   if (next !== undefined) {
     Object.assign(fields, { nextRunAt: next }, next === null ? { enabled: false } : {});
   }
+  // A one-time routine at the weekly limit stays, marked as not run, until it has.
+  if (status === "skipped-run-limit" && pastLimit?.week && checkIn.schedule.kind === "once")
+    fields.weekSkippedSlot = slot;
+  else if (status === "sent" && checkIn.notRun !== undefined) fields.weekSkippedSlot = null;
   const ran: Omit<CheckInRun, "firedAt"> = {
     id: newId(),
     checkInId: checkIn.id,
@@ -747,6 +753,9 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     if (!ready(state, checkIn.botId)) return { refused: notReady(state, checkIn.botId) };
     const unrunnable = whyNotRun(state, checkIn);
     if (unrunnable !== undefined) return { refused: unrunnable };
+    // A person's Run now is new work: refused at the bot's weekly limit, as their message is.
+    const pastWeek = personPastWeek(state, state.bot(checkIn.botId)!, command);
+    if (pastWeek !== undefined) return pastWeek;
     return run(state, checkIn, command.at, command.at, newId);
   },
 
@@ -770,9 +779,19 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const tooSoon = last !== undefined && isTooSoonAfter(command.at, last.firedAt);
     const next = afterFiring(checkIn, command.at);
     const away = text(command.payload, "away");
-    // What a person runs by hand (`checkin.run`) is never held to the limit.
-    const reason = routinePastLimit(state, checkIn, command.at);
-    const pastLimit = reason === undefined ? undefined : { reason, at: command.at };
+    // What a person runs by hand (`checkin.run`) is never held to the daily limit. With both
+    // reached, the week's is said: it holds longer, and a one-time routine's line is there.
+    const week = routinePastWeek(state, checkIn, command.at, newId);
+    const daily = week ? undefined : routinePastLimit(state, checkIn, command.at);
+    const pastLimit = week
+      ? { ...week, week: true }
+      : daily === undefined
+        ? undefined
+        : {
+            reason: daily,
+            lines: runsUsedLine(state, state.bot(checkIn.botId)!, command.at, newId),
+            week: false,
+          };
     return run(state, checkIn, slot, due, newId, next, tooSoon, away, pastLimit);
   },
 
