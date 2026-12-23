@@ -1107,6 +1107,52 @@ it("#4187: an email's card stays as it is once the accounts are closed, and Send
   expect(f.fake.sent).toHaveLength(1);
 });
 
+it("#4187: an email whose file changes after the accounts closed sends nothing and its card ends, and no newer one opens", async () => {
+  const { f, linked } = await atWork();
+  f.grant("send", "ask");
+  const rota = join(f.before().botsRoot, "maple", "rota.txt");
+  writeFileSync(rota, "Monday: Kit\n");
+  const mail = { account: DESK, to: ["kit@example.com"], subject: "Rota", body: "Attached" };
+  const { turnId } = f.ask(linked, [
+    tool("send_gmail", { ...mail, files: ["rota.txt"] }),
+    tool("send_gmail", { ...mail, subject: "Newer" }, "newer"),
+  ]);
+  const up = await f.card(turnId);
+  expect(f.answer(turnId, beside(f, turnId, COMMAND), "allow_once")).toBeNull();
+  writeFileSync(rota, "Monday: Sam\n");
+  const answer = { optionId: "send" };
+  const { digest } = up.action!.mail!;
+  f.record.pendingMail.get(up.id)!.approvedBy = "owner";
+  f.commit("request.answer", { turnId, requestId: up.id, answer, digest }, APP);
+  await f.over(turnId);
+  expect(f.fake.sent).toEqual([]);
+  const mails = f.requests(turnId).flatMap((each) => each.action?.mail ?? []);
+  expect(mails).toMatchObject([{ subject: "Rota", state: "voided" }]);
+  const [first, newer] = f.calls(turnId);
+  expect(first).toMatchObject({ status: "failed", detail: expect.stringContaining("rota.txt") });
+  expect(newer).toMatchObject({
+    status: "failed",
+    detail: expect.stringContaining(CLOSED.command),
+  });
+});
+
+it("#4187: an email whose chat closes to the accounts while it is being made opens no card", async () => {
+  const { f, linked } = await atWork();
+  f.grant("send", "ask");
+  const mail = { account: DESK, to: ["kit@example.com"], subject: "Hi", body: "Hello" };
+  // A web page is allowed once the call was let through, and before its card.
+  const begin = f.record.beginConnectionAccess.bind(f.record);
+  vi.spyOn(f.record, "beginConnectionAccess").mockImplementationOnce((access) => {
+    expect(f.answer(turnId, beside(f, turnId, WEB), "allow_once")).toBeNull();
+    return begin(access);
+  });
+  const { turnId } = f.ask(linked, [tool("send_gmail", mail)]);
+  await f.over(turnId);
+  expect(f.requests(turnId).map((each) => each.id)).toEqual(["beside"]);
+  expect(f.calls(turnId).map((each) => each.status)).toEqual(["failed"]);
+  expect(f.fake.sent).toEqual([]);
+});
+
 it("#4187: another Owner's card says nothing of accounts that aren't theirs", async () => {
   const f = await open({ team: true });
   f.grant("calendar-read", "allow");
