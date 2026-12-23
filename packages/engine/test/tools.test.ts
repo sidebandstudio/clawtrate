@@ -2381,6 +2381,8 @@ if (process.argv[2] === "serve") {
       "change_routine_message",
       "remove_routine",
       "make_bot",
+      "list_bot_teams",
+      "propose_bot_team",
       "start_brief",
       "publish_brief",
       "propose_brief",

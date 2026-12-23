@@ -755,6 +755,13 @@ export const MessageIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** One speech bubble with nothing in it: a chat to begin. */
+export const ChatIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M5.25 13.1A5.75 5.75 0 1 0 2.9 10.75L2 14Z" />
+  </Icon>
+);
+
 /** Two sparks: an example to try. */
 export const SparkIcon = (props: IconProps) => (
   <Icon {...props}>

@@ -136,6 +136,15 @@ describe("the engine's lines on iPhone", () => {
     ]);
   });
 
+  it("#4322: leaves out the card of a bot team a bot proposed, which only the computer's app draws", () => {
+    const line: Line = {
+      ...{ kind: "bot-team-proposed", botId: "ada", proposalId: "p", teamId: null, revision: null },
+      team: { name: "Homes", goal: null, example: null, leadBotId: "ada", members: [] },
+      receipt: null,
+    };
+    expect(rowsFor([IN_THE_WAY, line])).toEqual(rowsFor([IN_THE_WAY]));
+  });
+
   it("#4531: only the newest proposal can be answered and a receipt keeps the days and time that were saved", () => {
     const line: Extract<Line, { kind: "brief-proposed" }> = {
       kind: "brief-proposed",

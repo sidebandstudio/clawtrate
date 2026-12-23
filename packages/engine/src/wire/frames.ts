@@ -1050,7 +1050,40 @@ export type TaskLine =
         time: string;
         timeZone: string;
       } | null;
+    }
+  /**
+   * `bot-team-proposed`: the task's bot proposed a bot team (`propose_bot_team`): what `team` would
+   * be, whole, each bot with its name as it was then. Nothing is made or changed by it: a person
+   * reviews it on its card and saves it with `botTeam.create`, or `botTeam.update` for a change to
+   * the team `teamId` as it was at `revision`, both null for a new one. `receipt`: the team that
+   * save left, by the name it was saved under, set once in the save's own write
+   * (`botTeam.proposal.receipt`); null until then.
+   */
+  | {
+      kind: "bot-team-proposed";
+      botId: string;
+      proposalId: string;
+      teamId: string | null;
+      revision: number | null;
+      team: ProposedBotTeam;
+      receipt: BotTeamReceipt | null;
     };
+
+/** A bot team as a bot proposed it: words and bots, never a permission. */
+export interface ProposedBotTeam {
+  name: string;
+  goal: string | null;
+  example: string | null;
+  leadBotId: string;
+  members: { botId: string; name: string; role: string }[];
+}
+
+/** What a save from a proposal's card did, and the team it left. */
+export interface BotTeamReceipt {
+  did: "created" | "changed";
+  teamId: string;
+  name: string;
+}
 
 /**
  * What a bot ran on, or runs on, as a `runs-on-changed` line keeps it: the agent, the subscription
@@ -3483,9 +3516,11 @@ export type ServerFrame =
       /**
        * It keeps bot teams: the `botTeam.*` commands, and a shell that carries them to a client that
        * asks (`follow`). An app lists its Bot teams page only after this. What else a team can do is
-       * told inside, as `open: true` will be for Team chat.
+       * told inside: `proposals`, that a bot can propose one, and `botTeam.create` and
+       * `botTeam.update` take the `proposal` they were reviewed from and write its receipt or refuse
+       * whole; `open: true` will be for Team chat.
        */
-      botTeams?: { open?: true };
+      botTeams?: { proposals?: true; open?: true };
       /** This connection may ask for `skills.inventory`. */
       skillInventory?: true;
       /** This connection may read the skills bots share (`library.*`), and change them with `manage`. */

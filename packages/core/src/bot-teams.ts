@@ -48,6 +48,28 @@ export interface BotTeamSettings {
   members: { botId: string; role: string }[];
 }
 
+/** A bot team as a bot proposed it, each bot with its name then. */
+export interface ProposedBotTeam {
+  name: string;
+  goal: string | null;
+  example: string | null;
+  leadBotId: string;
+  members: { botId: string; name: string; role: string }[];
+}
+
+/** What a save from a proposal's card wrote: the team it made or changed, by its name then. */
+export interface BotTeamReceipt {
+  did: "created" | "changed";
+  teamId: string;
+  name: string;
+}
+
+/** The card a save was reviewed on: its message, and the proposal it shows. */
+export interface BotTeamPress {
+  messageId: string;
+  proposalId: string;
+}
+
 /** What New team and Edit team say; the engine refuses the same in the same words. */
 export const BOT_TEAM_WORDS = {
   unnamed: "Give the team a name.",

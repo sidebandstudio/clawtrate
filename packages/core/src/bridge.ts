@@ -120,6 +120,7 @@ import {
   BOT_TEAM_MAX_BOTS,
   BOT_TEAM_NAME_MAX_CHARS,
   BOT_TEAM_ROLE_MAX_CHARS,
+  type BotTeamPress,
   type BotTeamSettings,
 } from "./bot-teams.ts";
 import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
@@ -1738,14 +1739,23 @@ export type BridgeCommand =
   /** The person who made a link ends it: new messages and replies that wait stop. */
   | { type: "unlinkService"; linkId: string; reviewed: number; stamp: HelloStamp }
   // The bot teams of an engine that keeps them (`ConnectionState.botTeams`), read from the state.
-  /** Makes a bot team, and answers with its id. */
-  | { type: "createBotTeam"; team: BotTeamSettings; stamp: GatewayStamp }
+  /**
+   * Makes a bot team, and answers with its id. `proposal`: the card it was reviewed on, which keeps
+   * its receipt and is saved once; so for `updateBotTeam`.
+   */
+  | {
+      type: "createBotTeam";
+      team: BotTeamSettings;
+      proposal?: BotTeamPress;
+      stamp: GatewayStamp;
+    }
   /** Changes one as it was read at `revision`: refused after any other change to it. */
   | {
       type: "updateBotTeam";
       teamId: string;
       revision: number;
       team: BotTeamSettings;
+      proposal?: BotTeamPress;
       stamp: GatewayStamp;
     }
   /** Removes one, kept for an hour for `restoreBotTeam`. Its bots and chats stay. */
@@ -3154,6 +3164,19 @@ function botTeamSettings(value: unknown): BotTeamSettings {
         role: shortText(member.role, BOT_TEAM_ROLE_MAX_CHARS * 2, "role"),
       };
     }),
+  };
+}
+
+/** The card a bot team was reviewed on, for a command that names one. */
+function botTeamPress(value: unknown): { proposal?: BotTeamPress } {
+  if (value === undefined) return {};
+  const { messageId, proposalId, ...rest } = record(value, "proposal");
+  if (Object.keys(rest).length > 0) throw new Error("invalid proposal");
+  return {
+    proposal: {
+      messageId: id(messageId, "proposal message"),
+      proposalId: id(proposalId, "proposal"),
+    },
   };
 }
 
@@ -5870,6 +5893,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: command.type,
         team: botTeamSettings(command.team),
+        ...botTeamPress(command.proposal),
         stamp: gatewayStampOf(command.stamp),
       };
     case "updateBotTeam":
@@ -5878,6 +5902,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         teamId: id(command.teamId, "team"),
         revision: count(command.revision, Number.MAX_SAFE_INTEGER, "revision"),
         team: botTeamSettings(command.team),
+        ...botTeamPress(command.proposal),
         stamp: gatewayStampOf(command.stamp),
       };
     case "removeBotTeam":
