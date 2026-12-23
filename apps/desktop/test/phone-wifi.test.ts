@@ -452,11 +452,11 @@ describe("#2112: With Tailscale, on the desktop host", () => {
   });
 
   it.each([
-    [KEY_GONE, "gone"],
-    [KEY_UNREADABLE, "unreadable"],
+    ["gone", KEY_GONE],
+    ["unreadable", KEY_UNREADABLE],
   ] as const)(
     "says a missing key as a kind, as for the same Wi-Fi, once the entry is on: %s",
-    async (words, why) => {
+    async (why, words) => {
       const { engine, calls } = tailscaleEngineOf({
         "tunnel.on": () => ({ result: "on", host: TAILNET }),
         "device.code.create": refuse(words),
