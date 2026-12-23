@@ -62,7 +62,8 @@ export const removeComputer = defineTool({
     computer: z.string().describe("The computer's id, from list_computers."),
   },
   ownCard: true,
-  async run({ computer }, context) {
+  async run({ computer: given }, context) {
+    const computer = given.trim();
     const words = mayAskApp(context);
     const { botId, computers } = context;
     if (computers?.nameOf(computer) === undefined) {

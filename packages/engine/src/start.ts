@@ -1119,7 +1119,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           read: (botId) => readSkills(botsRoot, botId),
           place: shared.place,
         },
-        onlyAnswers: (turn) => limitedInput(made.record, botsRoot, turn, fileBytes),
+        onlyAnswers: (turn) => limitedInput(made.record, botsRoot, turn, fileBytes, chats?.channel),
         changes: {
           look: (botId, turnId) => {
             const look = lookAt(record, botsRoot, botId);

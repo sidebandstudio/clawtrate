@@ -45,6 +45,8 @@ export const ASK_FIRST_MIGRATION = 115;
 export const SETTING_LINES_MIGRATION = 116;
 /** Who changed what a bot goes by (`bots/changes.ts`). Its number is given here alone. */
 export const BOT_CHANGES_MIGRATION = 117;
+/** A bot that may read its linked Slack channel (`chat/reading.ts`). Its number is given here alone. */
+export const CHANNEL_READ_MIGRATION = 118;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2286,6 +2288,20 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         PRIMARY KEY (bot_id, what, name, person_id, found)
       );
       ALTER TABLE turns ADD COLUMN files_before TEXT;
+    `,
+  },
+  {
+    version: CHANNEL_READ_MIGRATION,
+    // Whether a bot may read its linked Slack channel, off on every link until its person turns it
+    // on. `reads` goes up by one at each change, so it is on while it is odd, and a read on its way
+    // over a change is known to be of before. A message keeps what was read for it, the channel or
+    // its thread, when, how many messages that gave and the time of the last, and none of them.
+    sql: `
+      ALTER TABLE chat_links ADD COLUMN reads INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE chat_events ADD COLUMN read_of TEXT CHECK (read_of IN ('channel', 'thread'));
+      ALTER TABLE chat_events ADD COLUMN read_at INTEGER;
+      ALTER TABLE chat_events ADD COLUMN read_count INTEGER;
+      ALTER TABLE chat_events ADD COLUMN read_last TEXT;
     `,
   },
 ];

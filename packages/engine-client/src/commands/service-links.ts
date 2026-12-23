@@ -1,7 +1,13 @@
 // Linking a bot to Slack or Discord (#4187), from Settings, and answering what waits from there, in
 // its chat. Each step is the engine's to allow: it goes by whose device this is. Nothing here is
 // asked twice: a call whose answer is lost shows in what the engine says next.
-import type { ChatServiceName, HelloStamp, ServiceWaitDecision } from "@clawtrate/core";
+import type {
+  ChatServiceName,
+  HelloStamp,
+  ServiceLinksState,
+  ServicePage,
+  ServiceWaitDecision,
+} from "@clawtrate/core";
 import type { ServiceWaiting } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable } from "../errors.ts";
@@ -35,34 +41,41 @@ const call = async (client: EngineClient, kind: string, payload = {}): Promise<v
 const notYet = () => Promise.reject(new NotAvailable());
 
 /**
- * Starts a linking, and opens the service where the engine gives an address for it. Only where the
- * host can open a browser, and is there when it comes back.
+ * Asks the engine for an address at the service, and opens it. Only where the host can open a
+ * browser, and is there when it comes back. `now` says how what was asked for stands.
  */
 async function begin(
   { client, policy }: Pick<Viewer, "client" | "policy">,
-  kind: "start" | "channel",
+  kind: "start" | "channel" | "read",
   service: ChatServiceName,
-  payload: Record<string, string>,
+  payload: Record<string, unknown>,
+  now: (links: ServiceLinksState, request: string) => ReturnType<ServicePage["stands"]>,
 ): Promise<void> {
   if (!policy.openService) throw new NotAvailable();
   const engine = client.state.connection.gatewayId ?? "";
-  const { request, url } = (await client.call(`serviceLinks.${kind}`, payload)) as {
-    request: string;
+  const { request, url } = ((await client.call(`serviceLinks.${kind}`, payload)) ?? {}) as {
+    request?: string;
     url?: string;
   };
-  if (url === undefined) return;
+  if (request === undefined || url === undefined) return;
   const stands = () => {
     // Shown another engine since: what this one asked for isn't that one's to have.
     if ((client.state.connection.gatewayId ?? "") !== engine) return "over";
-    if (client.state.serviceLinks === undefined) return "waiting";
-    const { linking } = client.state.serviceLinks;
-    if (linking?.service !== service || linking.step === "ended") return "over";
-    if (linking.step === "confirm" && linking.request !== request) return "over";
-    return linking.step === "browser" ? "waiting" : "on";
+    const { serviceLinks } = client.state;
+    return serviceLinks === undefined ? "waiting" : now(serviceLinks, request);
   };
   const finish = (code: string) => call(client, "finish", { request, code });
   await policy.openService({ url, request, service, engine, stands, finish });
 }
+
+/** How a linking of `service` stands. */
+const linkingOf =
+  (service: ChatServiceName) =>
+  ({ linking }: ServiceLinksState, request: string) => {
+    if (linking?.service !== service || linking.step === "ended") return "over";
+    if (linking.step === "confirm" && linking.request !== request) return "over";
+    return linking.step === "browser" ? "waiting" : "on";
+  };
 
 /** The engine's own name for each choice. */
 const DECISIONS: Record<ServiceWaitDecision, string> = {
@@ -75,17 +88,17 @@ const DECISIONS: Record<ServiceWaitDecision, string> = {
 export const SERVICE_LINK_COMMANDS = {
   async startServiceLink({ service, stamp }, session) {
     if (!offered(session.client, stamp).offered.includes(service)) throw new NotAvailable();
-    await begin(session, "start", service, { service });
+    await begin(session, "start", service, { service }, linkingOf(service));
   },
   async linkServiceChannel({ linkId, stamp }, session) {
     offered(session.client, stamp);
     // Only Slack has a channel to link this way.
     try {
-      await begin(session, "channel", "slack", { linkId });
+      await begin(session, "channel", "slack", { linkId }, linkingOf("slack"));
     } catch (error) {
       if (!(error instanceof NotAvailable)) throw error;
       // An engine from before that call: over Slack's page once more, and the mention after it.
-      await begin(session, "start", "slack", { service: "slack" });
+      await begin(session, "start", "slack", { service: "slack" }, linkingOf("slack"));
     }
   },
   async cancelServiceLink({ stamp }, { client }) {
@@ -104,8 +117,16 @@ export const SERVICE_LINK_COMMANDS = {
     own(client, stamp, linkId, reviewed);
     await call(client, "use", { linkId, on });
   },
-  /** No engine lets a linked bot read a channel or move to another yet. */
-  setServiceLinkRead: notYet,
+  async setServiceLinkRead({ linkId, on, reviewed, stamp }, session) {
+    const { client } = session;
+    own(client, stamp, linkId, reviewed);
+    if (!on) return call(client, "read", { linkId, on });
+    await begin(session, "read", "slack", { linkId, on }, ({ links }) => {
+      const read = links.find(({ by, id }) => id === linkId && by === null)?.read;
+      return read === "asking" ? "waiting" : read === "on" ? "on" : "over";
+    });
+  },
+  /** No engine lets a person choose another channel for a link yet. */
   readServiceChannels: notYet,
   changeServiceLinkPlace: notYet,
   async retryServiceLinks({ stamp }, { client }) {

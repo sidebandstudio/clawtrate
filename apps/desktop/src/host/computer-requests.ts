@@ -162,6 +162,8 @@ export interface ComputersHere {
   add(name: string): Promise<Answer>;
   /** Removes `home`, as Remove on its page does for a computer of its kind, until that has ended. */
   remove(home: BotHome): Promise<Answer>;
+  /** Where the last removal of `home` stopped, as its page says it. */
+  stoppedAt(home: BotHome): RemovalStop;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -306,12 +308,21 @@ function notAdded(name: string, answer: Answer): ComputerNotDone | null {
   return { ...add, why: answer.outcome === "not-added" ? answer.step : "app" };
 }
 
-/** The same of a removal; null also when the computer is off the list by then. */
-function notRemoved(name: string, kind: Kind, answer: Answer): ComputerNotDone | null {
+/** The same of a removal of the computer `id`; null also when it is off the whole list by then. */
+function notRemoved(
+  here: ComputersHere,
+  id: string,
+  { name, kind }: { name: string; kind: Kind },
+  answer: Answer,
+): ComputerNotDone | null {
   const removal = { what: "remove", name, kind } as const;
   if ("removed" in answer) return null;
   if ("refused" in answer) {
-    if (answer.refused === "not-found") return null;
+    if (answer.refused === "not-found") {
+      // One the person removed meanwhile can still be listed: its page only offers Remove again.
+      const left = here.shown().find((home) => home.id === id);
+      return left === undefined ? null : { ...removal, why: here.stoppedAt(left) };
+    }
     return { ...removal, why: answer.refused === "busy" ? "busy" : "changed" };
   }
   const stopped = "outcome" in answer && answer.outcome === "not-removed";
@@ -366,7 +377,7 @@ async function changeAsked(
     },
     make: () =>
       carriedOut(remove, "this-mac", here, undefined).then(
-        (answer) => notRemoved(name, kind, answer),
+        (answer) => notRemoved(here, home.id, facts, answer),
         () => ({ what: "remove", name, kind, why: "unknown" }),
       ),
   };
@@ -821,6 +832,10 @@ export function computersHere(
     },
     add: pressAdd,
     remove: pressRemove,
+    stoppedAt({ id }) {
+      const removal = entryOf(id)?.removal;
+      return removal ? removalStop(removal) : "unknown";
+    },
     async rename({ id, name: shown, ownName, ownShown, called = null }, name, was) {
       let from: Called = { name: shown, called };
       if (name === called) return { renamed: { from, to: from } };

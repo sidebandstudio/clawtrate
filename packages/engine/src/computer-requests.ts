@@ -28,6 +28,8 @@ export const UNNAMED_ACTIONS: readonly ComputerAction[] = ["list", "connect-agai
 export const MAX_LISTED_COMPUTERS = 64;
 /** The most characters of a computer's name in an answer. */
 export const COMPUTER_NAME_CHARS = 60;
+/** The most characters of a computer's whole name, as an app lists it: the app's own limit. */
+export const WHOLE_NAME_CHARS = 286;
 /** The most characters of a computer's id in a request or an answer. */
 export const COMPUTER_ID_CHARS = 128;
 const COMPUTER_ID = /^[A-Za-z0-9._:-]+$/;
@@ -316,9 +318,9 @@ const keysAre = (value: Record<string, unknown>, required: string[], optional: s
   required.every((key) => Object.hasOwn(value, key)) &&
   Object.keys(value).every((key) => required.includes(key) || optional.includes(key));
 
-const nameOf = (value: unknown): string | undefined => {
+const nameOf = (value: unknown, max = COMPUTER_NAME_CHARS): string | undefined => {
   if (typeof value !== "string") return undefined;
-  const name = cleanText(value, COMPUTER_NAME_CHARS);
+  const name = cleanText(value, max);
   return name === "" ? undefined : name;
 };
 
@@ -363,7 +365,10 @@ const removalOf = (value: unknown): ComputerRemoval | undefined => {
   };
 };
 
-/** An app's answer to `action`, checked and cleaned, with the app's own ids; undefined for anything else. */
+/**
+ * An app's answer to `action`, checked and cleaned, with the app's own ids; undefined for anything
+ * else. A listed computer's name is whole here, for a request that names it to that app again.
+ */
 export function checkedAnswer(action: ComputerAction, value: unknown): ComputerAnswer | undefined {
   if (!isRecord(value)) return undefined;
   const asks = action === "ask-add" || action === "ask-remove";
@@ -393,7 +398,7 @@ export function checkedAnswer(action: ComputerAction, value: unknown): ComputerA
     const computers: ListedComputer[] = [];
     for (const each of listed) {
       if (!isRecord(each) || !keysAre(each, ["id", "name", "kind", "connected"])) return undefined;
-      const name = nameOf(each.name);
+      const name = nameOf(each.name, WHOLE_NAME_CHARS);
       if (!isComputerId(each.id) || name === undefined) return undefined;
       if (!isKind(each.kind)) return undefined;
       if (typeof each.connected !== "boolean") return undefined;
@@ -401,7 +406,7 @@ export function checkedAnswer(action: ComputerAction, value: unknown): ComputerA
     }
     if (found === undefined) return { listed: computers };
     if (!Array.isArray(found) || found.length > MAX_LISTED_COMPUTERS) return undefined;
-    const names = found.map(nameOf);
+    const names = found.map((each) => nameOf(each));
     if (names.some((name) => name === undefined)) return undefined;
     return { listed: computers, found: names as string[] };
   }
@@ -485,7 +490,7 @@ interface Waiting {
   readonly settle: (outcome: ComputerOutcome) => void;
 }
 
-/** An id the engine gave a bot: the app that listed it, that app's own id for it, and its name. */
+/** An id the engine gave a bot: the app that listed it, that app's own id for it, and its whole name. */
 interface Given {
   readonly carrier: ComputerCarrier;
   readonly own: string;
@@ -536,7 +541,7 @@ export function createComputerRequests(): ComputerRequests {
     return id;
   };
 
-  /** The answer with each id the app gave swapped for the engine's own. */
+  /** The answer with each id the app gave swapped for the engine's own, and each name cut to be shown. */
   const renamed = (carrier: ComputerCarrier, answer: ComputerAnswer): ComputerAnswer =>
     "listed" in answer
       ? {
@@ -544,6 +549,7 @@ export function createComputerRequests(): ComputerRequests {
           listed: answer.listed.map((each) => ({
             ...each,
             id: idFor(carrier, each.id, each.name),
+            name: nameOf(each.name)!,
           })),
         }
       : answer;
@@ -722,7 +728,7 @@ export function createComputerRequests(): ComputerRequests {
       const held = heldBy(computer);
       return held && { app: held.carrier.from, computer: held.own };
     },
-    nameOf: (computer) => heldBy(computer)?.name,
+    nameOf: (computer) => nameOf(heldBy(computer)?.name),
     appHere: () => carriers.some((each) => each.local && each.eligible()),
     olderApp(find) {
       findOlder = find;

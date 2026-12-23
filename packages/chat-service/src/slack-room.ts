@@ -3,11 +3,16 @@
 import {
   CHAT_FILE_MAX_BYTES,
   CHAT_FILES_MAX,
+  CHAT_READ_EVERY_MS,
+  CHAT_READ_MAX,
   CHAT_TEXT_MAX_BYTES,
   utf8Length,
   type ChatDelivery,
   type ChatEnded,
   type ChatPress,
+  type ChatRead,
+  type ChatReadCall,
+  type ChatReadOf,
   type ChatSend,
   type ChatSendOutcome,
   type ChatServiceFile,
@@ -28,6 +33,7 @@ import {
 } from "./installation-room.ts";
 import { DAY, KEEP_MS, MINUTE, minuteLimit, WAITING_PATH, within } from "./room.ts";
 import type { FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
+import { newer, readOf } from "./slack-read.ts";
 import {
   createSlack,
   dressed,
@@ -62,10 +68,13 @@ const UNKEPT_A_MINUTE = 5;
 const LINE_MAX = 500;
 /** How long after an upload Slack shows the file under its link. */
 const UPLOAD_REST_MS = 2_000;
+/** The public channels the app is in are looked through for a name this many pages at most. */
+const CHANNEL_PAGES = 10;
 
 interface SignIn {
   sealed: string;
   botUserId: string;
+  appId?: string;
   workspaceId: string;
   at: number;
   /** The last link is gone and Slack hasn't confirmed the end yet: how often it was asked. */
@@ -74,6 +83,8 @@ interface SignIn {
   engineId?: string;
   /** The engine that was told it isn't over yet, and waits to hear that it is. */
   waits?: string;
+  /** When this workspace was last read each way: all its links share what Slack allows. */
+  read?: { [of in ChatReadOf]?: number };
 }
 /** What an engine is still to hear about a sign-in that was this room's: nobody else knows. */
 interface Tell {
@@ -134,20 +145,23 @@ export class SlackRoom extends InstallationRoom {
   async install(
     given: Parameters<InstallationPort["install"]>[0],
   ): Promise<ChatServicePlace | null> {
-    const { token, botUserId, senderId, workspaceId, engineId, request, until } = given;
+    const { token, botUserId, appId, senderId, workspaceId, engineId, request, until } = given;
     if (token === undefined || botUserId === undefined) return null;
     const sealed = await this.parts.seal.close(token, this.id);
     const { kept } = this.host;
     // The newest one replaces what is there: Slack gives one sign-in for each workspace.
-    const waits = kept.get<SignIn>("sign-in")?.waits;
+    const { read, waits } = kept.get<SignIn>("sign-in") ?? {};
     kept.put("sign-in", {
       sealed,
       botUserId,
+      ...(appId && { appId }),
       workspaceId,
       at: this.parts.now(),
       ...(waits !== undefined && { waits }),
+      ...(read && { read }),
     } satisfies SignIn);
-    this.keepHold(request, { engineId, senderId, workspaceId, until });
+    const reads = given.reads && { reads: given.reads };
+    this.keepHold(request, { engineId, senderId, workspaceId, until, ...reads });
     return this.place(workspaceId, senderId, senderId, "private");
   }
   protected override ready(): boolean {
@@ -914,6 +928,122 @@ export class SlackRoom extends InstallationRoom {
       default:
         return { outcome: "failed", why: "refused" };
     }
+  }
+
+  // --- Reading a channel -------------------------------------------------------------------------
+
+  override async readOn(
+    engineId: string,
+    linkId: string,
+    senderId: string,
+  ): Promise<string | false | null> {
+    const link = this.find(engineId, linkId);
+    if (link?.audience !== "shared") return null;
+    if (link.senderId !== senderId) return false;
+    const name = await this.#channelName(link.placeId);
+    const now = name === null ? undefined : this.find(engineId, linkId);
+    if (name === null || !now) return null;
+    this.keepLink({ ...now, reads: true });
+    return name;
+  }
+  /** Slack names a channel only in the list of those the app is in. A private one isn't there. */
+  async #channelName(channel: string): Promise<string | null> {
+    let cursor = "";
+    for (let page = 0; page < CHANNEL_PAGES; page += 1) {
+      const answer = await this.#call("users.conversations", {
+        types: "public_channel",
+        exclude_archived: "true",
+        limit: "200",
+        ...(cursor && { cursor }),
+      });
+      if (!answer.ok) return null;
+      const { channels, response_metadata } = answer.value;
+      const found = (Array.isArray(channels) ? channels : [])
+        .map(record)
+        .find((one) => one?.id === channel);
+      if (found)
+        return found.is_private === true || found.is_archived === true
+          ? null
+          : typeof found.name === "string"
+            ? found.name.slice(0, 80)
+            : "";
+      const next = record(response_metadata)?.next_cursor;
+      if (typeof next !== "string" || next === "") return null;
+      cursor = next;
+    }
+    return null;
+  }
+
+  override async readOff(engineId: string, linkId: string): Promise<void> {
+    const link = this.find(engineId, linkId);
+    if (link?.reads) this.#unread(link);
+  }
+  #unread({ reads: _, ...link }: Link): void {
+    this.keepLink(link);
+  }
+
+  /**
+   * The last messages of this link's own channel, or of one thread in it: never of another one, as
+   * the engine names none. Nothing of it is kept, but when it was.
+   */
+  override async read(engineId: string, call: ChatReadCall): Promise<ChatRead> {
+    const { after, before, linkId, of } = call;
+    const { kept } = this.host;
+    const link = this.find(engineId, linkId);
+    const signIn = kept.get<SignIn>("sign-in");
+    if (!link?.reads || link.audience !== "shared" || !signIn)
+      return { messages: null, why: "off" };
+    const now = this.parts.now();
+    if (now - (signIn.read?.[of] ?? -Infinity) < CHAT_READ_EVERY_MS)
+      return { messages: null, why: "slow-down" };
+    kept.put("sign-in", { ...signIn, read: { ...signIn.read, [of]: now } } satisfies SignIn);
+    const thread = of === "thread" ? stableId(call.threadId) : null;
+    const answer = await this.#call(
+      thread === null ? "conversations.history" : "conversations.replies",
+      {
+        channel: link.placeId,
+        ...(thread !== null && { ts: thread }),
+        ...(after !== undefined && { oldest: after }),
+        latest: before,
+        inclusive: "false",
+        limit: String(CHAT_READ_MAX),
+      },
+    );
+    // Turned off or unlinked while Slack was answering: nothing of it is passed on.
+    const still = this.find(engineId, linkId);
+    if (!still?.reads) return { messages: null, why: "off" };
+    if (
+      answer.ok === false &&
+      (answer.why === "place-gone" || answer.why === "permission-missing")
+    ) {
+      this.#unread(still);
+      await this.parts
+        .engine(engineId)
+        .readOver(linkId)
+        .catch(() => {});
+      return { messages: null, why: "off" };
+    }
+    if (!answer.ok)
+      return {
+        messages: null,
+        why: answer.ok === false && answer.why === "slow-down" ? "slow-down" : "no-answer",
+      };
+    const { has_more, messages } = answer.value;
+    const came = (Array.isArray(messages) ? messages : [])
+      .map(record)
+      .filter((one) => one !== null && one !== undefined);
+    const asked = came.filter(({ thread_ts, ts }) => {
+      const at = stableId(ts);
+      if (at === null || !newer(before, at)) return false;
+      // Slack gives a thread's first message with every part of it.
+      if (after !== undefined && !newer(at, after)) return false;
+      return thread === null || at === thread || thread_ts === thread;
+    });
+    return readOf(asked.slice(0, CHAT_READ_MAX), {
+      you: link.senderId,
+      app: { user: signIn.botUserId, id: signIn.appId },
+      more: thread !== null && has_more === true,
+    });
   }
 
   // --- Files -------------------------------------------------------------------------------------

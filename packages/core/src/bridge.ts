@@ -589,7 +589,7 @@ export type BridgeCommand =
   | { type: "readComposerMenu"; key: string | null; trigger: "/" | "@"; query?: string }
   /**
    * The links of these tasks for a message or a copy (`linkTasks`): only those the sidebar lists on
-   * the connected gateway whose titles carry no credential the client holds.
+   * the connected gateway, their titles without the credential the client uses there.
    */
   | {
       type: "linkTasks";

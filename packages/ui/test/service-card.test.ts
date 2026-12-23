@@ -154,6 +154,22 @@ describe("a reply others would see", () => {
     expect(textOf(root.findAll((node) => node.type === "p")[0]!)).toBe("Only you see it there.");
   });
 
+  it("#4187: an answer written after a read of the channel says so, as long as its words stand there", async () => {
+    const root = await draw(shown(card({ read: "channel" })));
+    const lines = () => root.findAll((node) => node.type === "p").map(textOf);
+    expect(lines()).toContain("Written after reading #rota.");
+    await redraw(shown(card({ read: "thread" })));
+    expect(lines()).toContain("Written after reading this thread in #rota.");
+    await redraw(shown(card({ read: "channel", place: null })));
+    expect(lines()).toContain("Written after reading the channel.");
+    await redraw(shown(card({ read: "channel", stands: "posting" })));
+    expect(lines()).toContain("Written after reading #rota.");
+    await redraw(shown(card({ read: "channel", stands: "posted" })));
+    expect(textOf(root)).not.toContain("Written after");
+    await redraw(shown(card({})));
+    expect(textOf(root)).not.toContain("Written after");
+  });
+
   it("#4187: an answer that waits because of an earlier request says why, and what ends that, while it waits", async () => {
     const readFirst = { accounts: ["desk@example.com"], canAllow: true };
     const line =
