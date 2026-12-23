@@ -52,6 +52,7 @@ import {
 } from "../settings-meta.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { connectionsListed } from "../connections/Connections.tsx";
+import { useAboutYou } from "../settings/AboutYouPage.tsx";
 import { computerUseShown } from "../settings/ComputerUsePage.tsx";
 import { shownStamp } from "../stamp.ts";
 import { dragThread } from "../thread-links.ts";
@@ -270,11 +271,12 @@ const NONE_SHOWN: SettingsShown = {
 /**
  * The Settings sections search offers, as Settings lists them here, each with the line it shows
  * and matches, if any, and the other words it is found by. On the engine, Computers stands in the
- * Gateway's place.
+ * Gateway's place. General is found by About you where it has that row (`aboutYou`).
  */
 export function settingEntries(
   engine: boolean,
   shown: SettingsShown = NONE_SHOWN,
+  aboutYou = false,
 ): Array<[SettingsSection, string, string | null, (readonly string[])?]> {
   const before = (section: SettingsSection) =>
     [...FOUND_AT, ...(shown.replies ? REPLIES_AT : []), ...(shown.languages ? LANGUAGE_AT : [])]
@@ -299,7 +301,7 @@ export function settingEntries(
           sectionNameOn(true, section, name),
           ENGINE_NAME_ONLY.has(section) || line === "" ? null : line,
           section === "general"
-            ? GENERAL_FOUND_BY
+            ? [...GENERAL_FOUND_BY, ...(aboutYou ? ABOUT_YOU_FOUND_BY : [])]
             : section === "allowed"
               ? ALLOWED_FOUND_BY
               : section === "computer-use"
@@ -311,6 +313,8 @@ export function settingEntries(
 
 /** General's long-reply row went by Turn time limit: those words still find it. */
 const GENERAL_FOUND_BY = ["time limit", "turn"];
+/** General's row about the person, and where that list was: on a bot's Memory page. */
+const ABOUT_YOU_FOUND_BY = ["about you", "memory about you", "remember"];
 /** The button on an approval that puts a row there. */
 const ALLOWED_FOUND_BY = ["always allow"];
 /** What a bot's own settings call it, macOS's two permissions, and the button that pauses a bot. */
@@ -1001,6 +1005,7 @@ export function SearchPalette({
   const links = useMemo(() => indexLinks(state.transcripts), [state.transcripts]);
 
   const computerUse = computerUseShown(state);
+  const aboutYou = useAboutYou(state.connection, false)[0] !== null;
   const groups = useMemo((): Group[] => {
     if (themeFilter !== null) {
       const filter = themeFilter.trim();
@@ -1184,20 +1189,24 @@ export function SearchPalette({
     if (routinesAsked) out.push(routinesGroup());
 
     const engineHere = state.connection.engine === true;
-    const settingRows: Row[] = settingEntries(engineHere, {
-      access: connectionsListed(
-        engineHere,
-        state.connection.google,
-        state.connections?.accounts,
-        state.serviceLinks?.offered,
-      ),
-      computerUse,
-      skills: state.connection.library === true,
-      notifications: bridge.notifications !== undefined,
-      voice: bridge.speech?.choice !== undefined || replies,
-      replies,
-      languages,
-    })
+    const settingRows: Row[] = settingEntries(
+      engineHere,
+      {
+        access: connectionsListed(
+          engineHere,
+          state.connection.google,
+          state.connections?.accounts,
+          state.serviceLinks?.offered,
+        ),
+        computerUse,
+        skills: state.connection.library === true,
+        notifications: bridge.notifications !== undefined,
+        voice: bridge.speech?.choice !== undefined || replies,
+        replies,
+        languages,
+      },
+      aboutYou,
+    )
       .filter(
         ([, name, line, also = []]) =>
           findIn(name, query) ||
@@ -1499,6 +1508,7 @@ export function SearchPalette({
     state.connections?.accounts,
     state.serviceLinks?.offered,
     computerUse,
+    aboutYou,
     bridge.notifications,
     bridge.speech?.choice,
     replies,
