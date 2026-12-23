@@ -168,6 +168,8 @@ export interface DevicesOptions {
   joinsChanged?(): void;
   /** Read by `redeem` alone. "never" by default. */
   waitForYes?: WaitForYes;
+  /** The owner said a device is theirs, or no longer is. */
+  marked?(id: string): void;
 }
 
 /** The host a socket came in by, and whether only a device session may use it. */
@@ -578,8 +580,10 @@ export function createDevices(options: DevicesOptions): Devices {
     setOwnerDevice(id, ownerDevice) {
       const session = live().find((each) => each.id === id && !isMachine(each));
       if (session === undefined || !rows.setOwnerDevice(id, ownerDevice)) return false;
-      if (session.ownerDevice !== ownerDevice) session.markVersion = (session.markVersion ?? 0) + 1;
+      const changed = session.ownerDevice !== ownerDevice;
+      if (changed) session.markVersion = (session.markVersion ?? 0) + 1;
       session.ownerDevice = ownerDevice;
+      if (changed) options.marked?.(id);
       return true;
     },
     ownerApproval(id) {

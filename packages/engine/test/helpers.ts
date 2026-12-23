@@ -1,3 +1,4 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -6,6 +7,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
+import type { Scope } from "../src/wire/frames.ts";
 
 /** No bot team was kept before its migration (`BOT_TEAMS_MIGRATION`). */
 export const BEFORE_BOT_TEAMS = `
@@ -27,6 +29,38 @@ export function addPerson(db: DatabaseSync, id = "sam", role = "member", addedAt
     role,
     addedAt,
   );
+}
+/** A device the record holds as `person`'s or nobody's, and its token: a stand-in, served after. */
+export function addDevice(
+  record: EngineRecord,
+  db: DatabaseSync,
+  person: string | null,
+  scopes: Scope[],
+  ownerDevice = false,
+): string {
+  const token = randomBytes(32).toString("base64url");
+  const id = randomUUID();
+  const rows = record.deviceRows();
+  rows.setSharing(true);
+  rows.insert({
+    id,
+    name: "Phone",
+    scopes,
+    tokenHash: createHash("sha256").update(token).digest("hex"),
+    host: null,
+    createdAt: Date.now(),
+    lastSeenAt: Date.now(),
+    claimed: true,
+    pushAddress: null,
+    pushChoices: null,
+    pushKey: null,
+  });
+  db.prepare("UPDATE devices SET person_id = ?, owner_device = ? WHERE id = ?").run(
+    person,
+    ownerDevice ? 1 : 0,
+    id,
+  );
+  return token;
 }
 /**
  * Before migration 96, every hand-off had the turn whose call made it, and no message was handed
