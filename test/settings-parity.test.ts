@@ -19,6 +19,7 @@ import { rememberTool, replaceMemoryTool } from "../packages/engine/src/tools/me
 import { setMacLevel } from "../packages/engine/src/tools/mac-level.ts";
 import { setAsking, setInstructions, setJob } from "../packages/engine/src/tools/own-settings.ts";
 import { RUN_SETTING_TOOLS } from "../packages/engine/src/tools/run-settings.ts";
+import { setNewBotsStart } from "../packages/engine/src/tools/change-setting.ts";
 import { COMPUTERS_TOOLS } from "../packages/engine/src/tools/computers.ts";
 import { TOOLS } from "../packages/engine/src/tools/server.ts";
 import { signInAgent } from "../packages/engine/src/tools/sign-in.ts";
@@ -37,6 +38,8 @@ const SETTINGS_TOOLS = [
   // What a person adds or changes in a bot's memory and in About you.
   rememberTool,
   replaceMemoryTool,
+  // A setting a bot changes with one line and one Undo for all (`setting-changes.ts`).
+  setNewBotsStart,
 ];
 /** What the engine offers: its own list, and what it adds on a Mac its bots may use. */
 const OFFERED = [...TOOLS, setMacLevel];
@@ -68,7 +71,7 @@ const OTHER_SCREENS = ["Messages.tsx", "TaskModel.tsx", "RailActions.tsx", "Thre
 
 // How many actions still wait for a tool. A change that gives one its tool lowers this number in
 // the same commit; an action put on the list instead of given a tool fails here.
-const NOT_YET = 50;
+const NOT_YET = 49;
 
 interface Parity {
   // A tool may do only the half a bot is allowed: `set_asking` turns Ask before changes on, and only

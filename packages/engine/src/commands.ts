@@ -4,6 +4,7 @@ import { MAKE_DECIDERS } from "./bots/make.ts";
 import { MAC_LEVEL_DECIDERS } from "./bots/mac-level.ts";
 import { OWN_SETTING_DECIDERS } from "./bots/own-settings.ts";
 import { RUN_SETTING_DECIDERS } from "./bots/run-settings.ts";
+import { SETTING_CHANGE_DECIDERS } from "./setting-changes.ts";
 import { BOT_DECIDERS, missingFolderLine } from "./bots/record.ts";
 import { BOT_TEAM_CHAT_DECIDERS } from "./bots/team-chat.ts";
 import { BOT_TEAM_DECIDERS } from "./bots/teams.ts";
@@ -160,6 +161,7 @@ const BUILT_IN: Record<string, Decider> = {
   ...OWN_SETTING_DECIDERS,
   ...MAC_LEVEL_DECIDERS,
   ...RUN_SETTING_DECIDERS,
+  ...SETTING_CHANGE_DECIDERS,
   ...BOT_COMMANDS_DECIDERS,
   ...BOT_TEAM_DECIDERS,
   ...BOT_TEAM_CHAT_DECIDERS,

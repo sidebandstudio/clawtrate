@@ -196,7 +196,7 @@ import { ArrowDownIcon, ArrowLeftIcon, BackIcon, PanelIcon, ScreenIcon } from ".
 import { SystemLine } from "./GatewayEventLine.tsx";
 import { EngineLine, MissedRunLine } from "./EngineLine.tsx";
 import { RunsUsedLine } from "./bots/RunLimit.tsx";
-import { SettingLine } from "./bots/SettingLine.tsx";
+import { SettingChangeLine, SettingLine } from "./bots/SettingLine.tsx";
 import { HandedCard } from "./cards/HandedCard.tsx";
 import { withoutCardAnswers } from "./hand-to.ts";
 import { UpdateLine } from "./UpdateLine.tsx";
@@ -1455,6 +1455,11 @@ const TranscriptView = memo(function TranscriptView({
             />
           ) : item.limitLowered ? (
             <SettingLine line={item.limitLowered} bot={bot.name} />
+          ) : item.settingChange ? (
+            <SettingChangeLine
+              change={item.settingChange}
+              text={item.blocks.map((block) => (block.kind === "text" ? block.text : "")).join(" ")}
+            />
           ) : item.engineLine ? (
             <EngineLine
               line={item.engineLine}

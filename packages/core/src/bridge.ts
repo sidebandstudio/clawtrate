@@ -1421,6 +1421,12 @@ export type BridgeCommand =
    */
   | { type: "undoRunSetting"; botId: string; changeId: string; stamp: GatewayStamp }
   /**
+   * On the engine: undo a bot's change to one of the person's settings, its line's
+   * `settingChange.changeId`: what was there before is put back. Refused once the setting changed
+   * again, whoever changed it.
+   */
+  | { type: "undoSetting"; changeId: string; stamp: GatewayStamp }
+  /**
    * On the engine: undo a bot's own change to its routine, its `routine-changed` line's message
    * `messageId`. Refused once the routine changed again, or a removed one is no longer kept.
    */
@@ -2323,6 +2329,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   undoBotSetting: void;
   undoMacLevel: void;
   undoRunSetting: void;
+  undoSetting: void;
   undoRoutineChange: void;
   listBotSkills: BotSkills;
   readBotSkill: BotSkillRead;
@@ -4760,6 +4767,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: command.type,
         botId: botId(command.botId),
+        changeId: id(command.changeId, "change"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "undoSetting":
+      return {
+        type: "undoSetting",
         changeId: id(command.changeId, "change"),
         stamp: gatewayStampOf(command.stamp),
       };
