@@ -104,6 +104,7 @@ import {
   type ComposerView,
   type SendMode,
 } from "./live.ts";
+import { AnswersNext, TEAM_BOX_WORDS, teamAtRows, type OpenChatBox } from "./team-chat/at-team.tsx";
 import { AT_MENU_WORDS, ForeignAnswerError, linkableInBatches, shownAt } from "./at-menu.ts";
 import { Menu, menuInSight, type MenuEntry } from "./Menu.tsx";
 import {
@@ -596,7 +597,7 @@ export function Composer({
   /** This connection may answer a bot's question: an open one is answered from the box. */
   canAnswer: boolean;
   /** The bot team whose chat this is, and whether any of its bots is at work: Stop ends them all. */
-  team?: { name: string; atWork: boolean } | null;
+  team?: { name: string; atWork: boolean; open?: OpenChatBox | null } | null;
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
   const workMachines = useClawtrateSelector((state) => state.workMachines);
@@ -1192,6 +1193,7 @@ export function Composer({
       : null);
 
   const teamName = team?.name ?? null;
+  const openChat = team?.open ?? null;
   // In a team's chat a helper may work on with the lead's run done.
   const mayStop = view.stoppable !== null || (team?.atWork === true && !view.offline);
   const stoppable = view.stoppable?.id ?? null;
@@ -1875,7 +1877,9 @@ export function Composer({
   const listedRows =
     menuRows?.rows && menuRows.trigger === "/" && themeCommand.on
       ? withThemeRow(menuRows.rows)
-      : menuRows?.rows;
+      : menuRows?.rows && menuRows.trigger === "@" && openChat && picker
+        ? teamAtRows(menuRows.rows, openChat.botIds, bots, picker.query)
+        : menuRows?.rows;
   const matchedRows =
     picker && !queryTooLong && menuRows?.trigger === picker.trigger && listedRows
       ? listedRows.filter((row) => {
@@ -1962,6 +1966,18 @@ export function Composer({
       return;
     }
     const caret = focusRef.current?.selectionStart ?? text.length;
+    // In a team's open chat a bot named anywhere is the one that answers; its lead does unnamed.
+    if (openChat && row.kind === "bot" && tokens.length === 0) {
+      setText(`${text.slice(0, picker.start)}${text.slice(caret).trimStart()}`);
+      caretAt.current = picker.start;
+      setHandTo(row.botId === bot.id ? null : { ...row, botId: row.botId! });
+      setPicker(null);
+      onAnnounce(
+        row.botId === bot.id ? TEAM_BOX_WORDS.answers(bot.name) : TEAM_BOX_WORDS.goesTo(row.name),
+      );
+      focusRef.current?.focus();
+      return;
+    }
     // A bot chosen at the very start goes in front as the bot the message goes to, its "@" and
     // what was typed after it leaving the words.
     const goesTo = handToOf(row, picker, text, handToOffered && tokens.length === 0 && !handTo);
@@ -1992,7 +2008,8 @@ export function Composer({
   // The message goes to this task's bot after all, the other bot named in front of the words.
   const sendHere = () => {
     if (handTo === null) return;
-    const here = sentHere(handTo, text);
+    // In a team's open chat the lead reads who was asked: nobody is named in front.
+    const here = openChat ? { text, caret: text.length } : sentHere(handTo, text);
     setText(here.text);
     caretAt.current = here.caret;
     setHandTo(null);
@@ -2371,8 +2388,15 @@ export function Composer({
   const asking = view.menu === "hold";
   const holdLabel = view.answers ? "Send answer" : engine ? "Wait" : sendName("hold");
   // Straight to another bot, Send neither steers this task's run nor waits for it.
+  const sendAlone = handTo !== null || view.mode === "send";
   const sendLabel =
-    handTo !== null ? sendName("send") : view.mode === "hold" ? holdLabel : sendName(view.mode);
+    openChat && sendAlone
+      ? TEAM_BOX_WORDS.sendTo(handTo?.name ?? bot.name)
+      : handTo !== null
+        ? sendName("send")
+        : view.mode === "hold"
+          ? holdLabel
+          : sendName(view.mode);
   const shelf = shelfMessages(transcript);
   for (const message of shelf) {
     rows.push(
@@ -2460,14 +2484,26 @@ export function Composer({
         data-testid="hand-to"
       >
         <span className="shelf-text" role="status">
-          {handCarries ? HAND_TO_WORDS.carriesOnly : HAND_TO_WORDS.line(handTo.name, bot.name)}
+          {handCarries
+            ? HAND_TO_WORDS.carriesOnly
+            : openChat
+              ? TEAM_BOX_WORDS.goesTo(handTo.name)
+              : HAND_TO_WORDS.line(handTo.name, bot.name)}
         </span>
-        <button type="button" className="button" data-size="sm" onClick={sendHere}>
-          {HAND_TO_WORDS.instead(bot.name)}
-        </button>
+        {/* In a team's open chat the bot's own chip is the way back. */}
+        {!openChat && (
+          <button type="button" className="button" data-size="sm" onClick={sendHere}>
+            {HAND_TO_WORDS.instead(bot.name)}
+          </button>
+        )}
       </div>,
     );
-  }
+  } else if (openChat?.empty && connected)
+    rows.push(
+      <div className="shelf-row" data-wrap="" key="team-first" data-testid="team-first">
+        <span className="shelf-text">{TEAM_BOX_WORDS.first(bot.name)}</span>
+      </div>,
+    );
   if (attached) {
     rows.push(
       <div className="shelf-row" key="skill-attached" data-testid="skill-attached">
@@ -2675,6 +2711,13 @@ export function Composer({
   const showMode = view.modeWord !== null && text.trim().length > 0 && handTo === null;
   const botsById = new Map(bots.map((each) => [each.id, each]));
   const toBot = handTo === null ? undefined : botsById.get(handTo.botId);
+  const fieldName = reading
+    ? askAboutFile(bot.name)
+    : openChat && handTo !== null && !view.offline
+      ? TEAM_BOX_WORDS.message(handTo.name)
+      : view.placeholder;
+  // In a team's open chat Stop ends everyone, and takes Send's place while there is nothing to send.
+  const stopsAll = openChat !== null && mayStop && !hasContent;
   // On a phone the menu is a sheet from the foot of the screen.
   const touch =
     typeof document !== "undefined" && document.documentElement.dataset.input === "touch";
@@ -2711,7 +2754,11 @@ export function Composer({
           onDrop={onDrop}
         >
           {pickerOpen && (
-            <div className="composer-menu" data-testid="composer-menu">
+            <div
+              className="composer-menu"
+              data-team={openChat && picker!.trigger === "@" ? "" : undefined}
+              data-testid="composer-menu"
+            >
               {menuRows?.trigger !== picker!.trigger ||
               menuRows.rows === null ||
               (menuRows.loading && shownRows.length === 0) ? (
@@ -2959,8 +3006,8 @@ export function Composer({
               className="composer-input"
               rows={1}
               value={text}
-              placeholder={reading ? askAboutFile(bot.name) : view.placeholder}
-              aria-label={reading ? askAboutFile(bot.name) : view.placeholder}
+              placeholder={fieldName}
+              aria-label={fieldName}
               aria-describedby={
                 holding !== null ? holdingId : missingFiles.length ? missingId : undefined
               }
@@ -3046,11 +3093,14 @@ export function Composer({
               <button
                 type="button"
                 className="icon-button stop-button"
+                data-all={stopsAll ? "" : undefined}
                 aria-label={stopName}
                 title={`${stopName} (⌘.)`}
                 data-testid="stop"
                 onClick={() => act(stop)}
-              />
+              >
+                {stopsAll && TEAM_BOX_WORDS.stopAll}
+              </button>
             )}
             {dictation && !themeCommand.asking && !onCall && (
               <button
@@ -3094,9 +3144,11 @@ export function Composer({
                 <span>{onCall ? CALL_SCREEN_WORDS.onCall : CALL_SCREEN_WORDS.call}</span>
               </button>
             )}
+            {openChat && !stopsAll && <AnswersNext bot={toBot ?? bot} named={handTo !== null} />}
             <button
               ref={sendRef}
               type="button"
+              hidden={stopsAll || undefined}
               className="icon-button send-button"
               aria-label={sendLabel}
               aria-description={refusalReason ?? undefined}

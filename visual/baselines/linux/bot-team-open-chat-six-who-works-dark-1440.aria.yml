@@ -1,0 +1,116 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Cleo Reads Every Contract Twice's chats"
+          - button "Cleo Reads Every Contract Twice, waiting for you, 1 task, home server operations": Cleo Reads Every Contract Twice
+          - button "New task with Cleo Reads Every Contract Twice"
+        - listitem:
+          - button "Otto of Nearby Home Prices's chats"
+          - button "Otto of Nearby Home Prices, working, 15 tasks, unread, home server operations": Otto of Nearby Home Prices
+          - button "New task with Otto of Nearby Home Prices"
+        - listitem:
+          - button "Pip the Coordinator's chats" [expanded]
+          - button "Pip the Coordinator, a run failed, 4 tasks, planning": Pip the Coordinator planning
+          - button "New task with Pip the Coordinator"
+          - list "Pip the Coordinator's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Real estate, working": Real estate
+              - button "Settle Real estate" [disabled]
+            - listitem:
+              - button "Trip to the coast in March, last run failed": Trip to the coast in March
+              - button "Settle Trip to the coast in March"
+            - listitem:
+              - button "Birthday dinner"
+              - button "Settle Birthday dinner"
+            - listitem:
+              - button "Show 1 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Marlow, Tours and Calendars's chats"
+          - button "Marlow, Tours and Calendars, 1 task, editing": Marlow, Tours and Calendars
+          - button "New task with Marlow, Tours and Calendars"
+        - listitem:
+          - button "Ada for Mortgages and Rates's chats"
+          - button "Ada for Mortgages and Rates, working, 1 task, home server operations": Ada for Mortgages and Rates
+          - button "New task with Ada for Mortgages and Rates"
+        - listitem:
+          - button "Basil, Inspections and Repairs's chats"
+          - button "Basil, Inspections and Repairs, working, 1 task, home server operations": Basil, Inspections and Repairs
+          - button "New task with Basil, Inspections and Repairs"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 8 bots": All 8 bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Real estate, Pip the Coordinator leads. Who can see this?": Real estate
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Real estate" [level=1]
+    - text: Today 5:37 PM
+    - group "You":
+      - paragraph: Is 14 Willow Lane worth a tour?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group: Pip the Coordinator asked Otto of Nearby Home Prices and 4 more
+    - article "Marlow, Tours and Calendars":
+      - heading "Marlow, Tours and Calendars 5:38 PM 4 actions by Marlow, Tours and Calendars. Open in Marlow, Tours and Calendars" [level=2]:
+        - text: Marlow, Tours and Calendars
+        - time: 5:38 PM
+        - button "4 actions by Marlow, Tours and Calendars. Open in Marlow, Tours and Calendars": 4 actions
+      - paragraph:
+        - strong: Thursday at 5:30 PM or Saturday at 10:00 AM.
+        - text: Both are open for a tour of 30 minutes.
+      - paragraph: Friday is taken all day.
+    - article "Cleo Reads Every Contract Twice":
+      - heading "Cleo Reads Every Contract Twice Open in Cleo Reads Every Contract Twice" [level=2]:
+        - text: Cleo Reads Every Contract Twice
+        - button "Open in Cleo Reads Every Contract Twice"
+      - region "Cleo Reads Every Contract Twice wants to run a command. Needs approval.":
+        - heading "Cleo Reads Every Contract Twice wants to run a command" [level=2]
+        - group: Details
+        - button "Allow once"
+        - button "Always allow"
+        - button "Don't allow"
+    - list:
+      - listitem: Pip the Coordinator Lead Waiting for Otto of Nearby Home Prices and 3 more
+      - listitem: Otto of Nearby Home Prices Working
+      - listitem:
+        - button "Marlow, Tours and Calendars Answered 5:38 PM"
+      - listitem: Ada for Mortgages and Rates Working
+      - listitem: Basil, Inspections and Repairs Working
+      - listitem:
+        - button "Cleo Reads Every Contract Twice Needs you"
+    - button "Cleo Reads Every Contract Twice needs you. Otto of Nearby Home Prices and 2 more are working. Marlow, Tours and Calendars has answered. Hide the team." [expanded]: Cleo Reads Every Contract Twice needs you. Otto of Nearby Home Prices and 2 more are working. Marlow, Tours and Calendars has answered
+    - status
+  - button "Attach files"
+  - textbox "Message Pip the Coordinator"
+  - button "Stop everyone in Real estate": Stop all
+  - status
+- status

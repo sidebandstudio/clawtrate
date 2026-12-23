@@ -15,6 +15,13 @@ export type ShownFile = Pick<TaskFile, "id" | "name" | "type" | "size"> & { task
 const files = new WeakMap<EngineClient, Map<string, ShownFile>>();
 const keyOf = (taskId: string, fileId: string) => `${taskId}\n${fileId}`;
 
+/** A file read from another bot's task, shown in `taskId`: read from there or there. */
+export function holdShown(client: EngineClient, taskId: string, file: ShownFile): void {
+  const held = files.get(client) ?? new Map<string, ShownFile>();
+  files.set(client, held);
+  held.set(keyOf(file.taskId, file.id), file).set(keyOf(taskId, file.id), file);
+}
+
 /**
  * A file of an exchange this client read: by the other bot's task, whose file it is and which needn't
  * be open, or by the task the exchange was read in, whose Messaged card shows it.
@@ -43,8 +50,6 @@ export const EXCHANGE_COMMANDS = {
       if (error instanceof NotAvailable) return { status: "unsupported" };
       throw error;
     }
-    const held = files.get(client) ?? new Map<string, ShownFile>();
-    files.set(client, held);
     return {
       status: "page",
       asked: read.asked,
@@ -58,8 +63,7 @@ export const EXCHANGE_COMMANDS = {
         at: message.at,
         files: [
           ...message.files.map((file) => {
-            const shown = { ...file, taskId: message.taskId };
-            held.set(keyOf(message.taskId, file.id), shown).set(keyOf(taskId, file.id), shown);
+            holdShown(client, taskId, { ...file, taskId: message.taskId });
             return {
               artifactId: file.id,
               name: shownFileName(file.name),

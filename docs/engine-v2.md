@@ -1546,6 +1546,7 @@ When a request goes from the chat itself to another of its bots, by the lead's `
 - `botTeam.asked` `{ taskId }` gives `{ route, asked, more? }`: the newest 100 requests, each with where it stands (`queued`, `working`, `waiting`, `answered`, `no-reply`, `failed`, `stopped` or `gone`), how many things its run did, and the run itself.
 - An app reads them when the chat opens. It reads them again when a task they name changes in the shell (`status`, `openRequests`, `lastMessageAt`), when the chat has a new task under it, and when a `message.sent` with a `fromTask` or a `handoff.target` comes in the chat.
 - They hold what was asked from the chat itself. What a bot asked of another one below it is in that bot's task.
+- The desktop app holds them only while the chat is drawn ([`team-chat/reads.ts`](../packages/ui/src/team-chat/reads.ts)), at most `MAX_TEAM_ENTRIES` (400) entries of `MAX_TEAM_ENTRY_CHARS` (2,000,000) characters. The oldest give way.
 
 A Stop leaves a line in an open chat, `chatStopped` on its message: each run it stopped, whether it worked, waited for a person or hadn't begun, and each bot that had answered already in that round. A task is named once, by the run that was stopped. A retry that waited for a plan's reset is taken back too; it hadn't begun, so the line doesn't name it, and a Stop that finds nothing else leaves none. How a stopped run then ended is its own.
 

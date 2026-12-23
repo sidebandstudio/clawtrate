@@ -1,0 +1,470 @@
+// A bot team's open chat (#4322), where every bot on the team reads what is said: each answer whole
+// under its bot's name, who works, the lead's closing answer, "@", what a bot asks the person, a bot
+// that can't answer, a late answer, Stop, an empty chat, and the way there from a chat through the
+// lead. Pip leads Otto and Marlow; the chat is the engine client's fold of its events
+// (`open-chat-helpers.ts`). Wide and at phone width, dark and light.
+import { test, type Page } from "@playwright/test";
+import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
+import { contextFor, expect, picture, SIZES } from "./fixture.ts";
+import type { Fixture } from "./link-chips-helpers.ts";
+import {
+  openTeamChat,
+  PLAY_BOTS,
+  showScene,
+  TASK,
+  taskIdOf,
+  TeamPlay,
+  type ShowOptions,
+} from "./open-chat-helpers.ts";
+import { SCENES, SIX, sixClosing, sixWorking, type SceneName } from "./open-chat-scenes.ts";
+
+const WIDE = SIZES.find((size) => size.name === "1440")!;
+const PHONE = SIZES.find((size) => size.name === "phone")!;
+const HERE = { bots: SIX, team: SIX.map(({ id }) => id) };
+
+const open = (page: Page, name: SceneName, options?: ShowOptions) =>
+  openTeamChat(page, SCENES[name]().scene(), options);
+const then = (page: Page, name: SceneName, options?: ShowOptions) =>
+  showScene(page, SCENES[name]().scene(), options);
+
+const chat = (page: Page) => page.getByTestId("transcript");
+const said = (page: Page, bot: string) => chat(page).getByRole("article", { name: bot });
+const band = (page: Page) => page.getByTestId("team-band");
+const box = (page: Page) => page.getByTestId("composer-input");
+const heard = (page: Page) => page.getByTestId("announcer");
+const sent = (page: Page, type: BridgeCommand["type"]) =>
+  page.evaluate(
+    (type) =>
+      (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.filter(
+        (each) => each.type === type,
+      ),
+    type,
+  );
+const reads = (page: Page) =>
+  page.evaluate(
+    () => (window as unknown as { teamReads: { count: Record<string, number> } }).teamReads.count,
+  );
+/** The engine's connection or team, changed as the client would set it. */
+const change = (page: Page, what: "other-route" | "older") =>
+  page.evaluate((what) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state: ClawtrateState) =>
+      what === "older"
+        ? { ...state, connection: { ...state.connection, botTeamOpen: false } }
+        : {
+            ...state,
+            botTeams: state.botTeams!.map((team) => ({
+              ...team,
+              route: "open" as const,
+              chatKey: null,
+            })),
+          },
+    );
+  }, what);
+
+for (const [size, theme] of [
+  [WIDE, "dark"],
+  [WIDE, "light"],
+  [PHONE, "dark"],
+  [PHONE, "light"],
+] as const) {
+  const shot = (page: Page, name: string) =>
+    picture(page, `bot-team-open-chat-${name}-${theme}-${size.name}.png`);
+
+  test.describe(`a team's open chat ${size.name} ${theme}`, () => {
+    test.use(contextFor(size, theme));
+
+    test("#4322: one line says who works, and opens to where each bot stands", async ({ page }) => {
+      await open(page, "working", { theme });
+      await expect(chat(page)).toContainText("Pip asked Otto and Marlow");
+      await expect(band(page)).toContainText("Otto and Marlow are working");
+      await shot(page, "working");
+      await then(page, "oneAnswered");
+      await expect(said(page, "Marlow")).toContainText("Friday is taken all day.");
+      await expect(band(page)).toContainText("Otto is working. Marlow has answered");
+      await band(page).getByRole("button").click();
+      await expect(band(page).getByRole("listitem")).toHaveText([
+        /^Pip\s*Lead\s*Waiting for Otto$/,
+        /^Otto\s*Working$/,
+        /^Marlow\s*Answered 5:39 PM$/,
+      ]);
+      await shot(page, "who-works");
+    });
+
+    test("#4322: the lead's closing answer is in a box that names who else answered, each a way to that answer", async ({
+      page,
+    }) => {
+      await open(page, "closing", { theme });
+      const closing = said(page, "Pip");
+      await expect(closing).toHaveCount(1);
+      await expect(closing).toHaveAttribute("data-closing", "");
+      await expect(closing).toContainText("Also answered");
+      await expect(band(page)).toHaveCount(0);
+      await shot(page, "closing");
+      await closing.getByRole("button", { name: "Go to Marlow's answer" }).click();
+      await expect(said(page, "Marlow").getByRole("heading").first()).toBeFocused();
+      await expect(said(page, "Marlow")).toBeInViewport();
+    });
+
+    test("#4322: a message that names a bot goes to that bot alone, and the box says so first", async ({
+      page,
+    }) => {
+      await open(page, "closing", { theme });
+      await box(page).focus();
+      await page.keyboard.type("How many bathrooms does it have? @");
+      await expect(page.getByTestId("composer-menu-row")).toHaveText([
+        /^@Pip\s*Leads, and answers when nobody is named/,
+        /^@Otto\s*Only Otto answers/,
+        /^@Marlow\s*Only Marlow answers/,
+      ]);
+      await shot(page, "at");
+      await page.keyboard.type("ot");
+      await page.keyboard.press("Enter");
+      await expect(page.getByTestId("hand-to")).toHaveText(
+        "Only Otto answers. Everyone on the team can read it.",
+      );
+      await expect(page.getByTestId("send")).toHaveAccessibleName("Send to Otto");
+      await expect(box(page)).toHaveValue("How many bathrooms does it have? ");
+      await shot(page, "named");
+      await page.keyboard.press("Enter");
+      await expect
+        .poll(() => sent(page, "sendMessage"))
+        .toMatchObject([{ key: TASK, text: "How many bathrooms does it have?", handTo: "otto" }]);
+      await then(page, "namedAnswered");
+      await expect(chat(page)).toContainText(/@Otto\s*How many bathrooms does No\. 21 have\?/);
+      await expect(said(page, "Otto").last()).toContainText("One, on the first floor.");
+      // Nobody else took part: no second box.
+      await expect(chat(page).locator("[data-closing]")).toHaveCount(1);
+      await shot(page, "named-answered");
+    });
+
+    test("#4322: what two bots ask is answered in the chat, each in its own task", async ({
+      page,
+    }) => {
+      await open(page, "needs", { theme });
+      await expect(band(page)).toContainText("Otto and Marlow need you");
+      await expect(said(page, "Otto").getByTestId("approval-card")).toBeVisible();
+      await expect(said(page, "Marlow")).toContainText("Which day suits you for the tour?");
+      await shot(page, "needs");
+      await said(page, "Otto").locator('[data-decision="allow-once"]').click();
+      await expect
+        .poll(() => sent(page, "resolveApproval"))
+        .toMatchObject([{ key: taskIdOf("otto"), decision: "allow-once" }]);
+      await then(page, "oneSettled");
+      await expect(said(page, "Otto")).toContainText("Allowed once");
+      await expect(band(page)).toContainText("Marlow needs you. Otto is working");
+      await shot(page, "one-settled");
+      await said(page, "Marlow").getByRole("radio", { name: "Saturday at 10:00 AM" }).click();
+      await expect
+        .poll(() => sent(page, "answerQuestion"))
+        .toMatchObject([{ key: taskIdOf("marlow") }]);
+    });
+
+    test("#4322: a bot whose plan is used up says so, the lead goes on, and a late answer names its request", async ({
+      page,
+    }) => {
+      await open(page, "usedUp", { theme });
+      await expect(said(page, "Marlow")).toContainText("Claude Code is used up until 7:20 PM.");
+      await expect(band(page)).toContainText("Otto is working. Marlow couldn't answer");
+      await shot(page, "used-up");
+      await then(page, "withoutOne");
+      await expect(said(page, "Pip")).toContainText("Marlow didn't answer.");
+      await then(page, "late");
+      await expect(said(page, "Marlow").last()).toContainText("Late, to what Pip asked at 5:00 PM");
+      // Only the last closing answer has the box.
+      await expect(chat(page).locator("[data-closing]")).toHaveCount(1);
+      await expect(chat(page).locator("[data-closing]")).toContainText("Now there's a time");
+      await shot(page, "late");
+    });
+
+    test("#4322: Stop all stops everyone, and the card says what it found of each bot", async ({
+      page,
+    }) => {
+      await open(page, "beforeStop", { theme });
+      const stop = page.getByTestId("stop");
+      await expect(stop).toHaveText("Stop all");
+      await expect(stop).toHaveAccessibleName("Stop everyone in Real estate");
+      await expect(page.getByTestId("send")).toBeHidden();
+      await stop.click();
+      await expect
+        .poll(() => sent(page, "stopBotTeam"))
+        .toEqual([{ type: "stopBotTeam", key: TASK }]);
+      await expect(box(page)).toBeFocused();
+      await then(page, "stopped");
+      await expect(page.getByTestId("team-stopped").getByRole("listitem")).toHaveText([
+        "PipStopped after 30s",
+        "OttoStopped while it waited for you. Its request is closed",
+        "MarlowHad answered at 5:38 PM",
+      ]);
+      await expect(page.getByTestId("approval-card")).toHaveCount(0);
+      await expect(stop).toHaveCount(0);
+      await expect(heard(page)).toContainText("Stopped. Nobody on the team is working.");
+      // Its own line says it: the lead's run has none beside it.
+      await expect(chat(page).getByText("Completed actions are not undone.")).toHaveCount(1);
+      await shot(page, "stopped");
+    });
+
+    test("#4322: an empty Team chat says who answers, and a chat through the lead leads there", async ({
+      page,
+    }) => {
+      await open(page, "empty", { theme });
+      await expect(chat(page)).toContainText("Decide whether a listing is worth a tour");
+      await expect(page.getByTestId("team-first")).toHaveText(
+        "Pip answers, or the bot you name with @. Everyone on the team reads this chat.",
+      );
+      await shot(page, "empty");
+      await then(page, "closing", { route: "lead" });
+      await expect(page.getByTestId("team-switched")).toHaveCount(0);
+      await change(page, "other-route");
+      await expect(page.getByTestId("team-switched")).toContainText(
+        "This chat goes on as before: the others get only what Pip sends them. In the Team chat everyone reads along. It starts empty.",
+      );
+      await shot(page, "switched");
+      await page.getByRole("button", { name: "Open Team chat" }).click();
+      await expect
+        .poll(() => sent(page, "openBotTeamChat"))
+        .toMatchObject([{ teamId: "team-homes" }]);
+    });
+
+    test("#4322: six bots with long names are named whole, at work and in the closing answer", async ({
+      page,
+    }) => {
+      const whole = async () => {
+        const cut = await page
+          .locator(".team-said bdi, .team-band bdi, .team-list bdi")
+          .evaluateAll((all) =>
+            all.filter((each) => each.scrollWidth > each.clientWidth + 1 && each.clientWidth > 0),
+          );
+        expect(cut).toEqual([]);
+        expect(
+          await chat(page).evaluate((element) => element.scrollWidth - element.clientWidth),
+        ).toBe(0);
+      };
+      await openTeamChat(page, sixWorking().scene(), { theme, ...HERE });
+      await expect(band(page)).toContainText(
+        "Cleo Reads Every Contract Twice needs you. Otto of Nearby Home Prices and 2 more are working. Marlow, Tours and Calendars has answered",
+      );
+      await shot(page, "six-working");
+      await band(page).getByRole("button").click();
+      await expect(band(page).getByRole("listitem")).toHaveCount(6);
+      await whole();
+      await shot(page, "six-who-works");
+      await showScene(page, sixClosing().scene(), HERE);
+      await expect(chat(page).locator("[data-closing]")).toContainText(
+        "Basil, Inspections and Repairs didn't answer.",
+      );
+      await whole();
+      await shot(page, "six-closing");
+    });
+
+    test("#4322: an answer keeps its picture and its file, read from its bot's own task", async ({
+      page,
+    }) => {
+      await open(page, "files", { theme });
+      await chat(page).evaluate((element) => (element.scrollTop = 0));
+      await expect(said(page, "Otto").getByRole("img")).toBeVisible();
+      await expect(said(page, "Otto")).toContainText("nearby-sales.csv");
+      await shot(page, "files");
+      const keys = await page.evaluate(() =>
+        (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.flatMap((each) =>
+          each.type === "readChatPicture" ? [each.key] : [],
+        ),
+      );
+      expect(new Set(keys)).toEqual(new Set([taskIdOf("otto")]));
+    });
+  });
+}
+
+test.describe("a team's open chat", () => {
+  test.use(contextFor(WIDE));
+
+  test("#4322: by keyboard the line opens and closes, and a bot in it is the way to its answer", async ({
+    page,
+  }) => {
+    await open(page, "oneAnswered");
+    const line = band(page).getByRole("button").last();
+    await line.focus();
+    await page.keyboard.press("Enter");
+    await expect(line).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+    await expect(line).toHaveAttribute("aria-expanded", "false");
+    await expect(line).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Shift+Tab");
+    await expect(
+      band(page)
+        .getByRole("button", { name: /Marlow/ })
+        .first(),
+    ).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(said(page, "Marlow").getByRole("heading").first()).toBeFocused();
+    await expect(line).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("#4322: a screen reader hears what changed, once, and never the whole team again", async ({
+    page,
+  }) => {
+    await open(page, "justSent");
+    await expect(band(page)).toBeVisible();
+    await then(page, "working");
+    await expect(heard(page)).toContainText("Pip asked Otto and Marlow.");
+    await then(page, "oneAnswered");
+    await expect(heard(page)).toContainText("Marlow has answered. Otto is still working.");
+    await then(page, "closing");
+    await expect(heard(page)).toContainText("Pip has answered, after");
+  });
+
+  test("#4322: an answer that comes while the reader is above keeps their place, and a press goes to it", async ({
+    page,
+  }) => {
+    await openTeamChat(page, SCENES.long().scene());
+    await chat(page).evaluate((element) => (element.scrollTop = 0));
+    const first = chat(page).getByText("Is 14 Willow Lane worth a tour?");
+    await expect(first).toBeInViewport();
+    const before = (await first.boundingBox())!.y;
+    const more = SCENES.long()
+      .wait(300)
+      .you("And how old is its roof?")
+      .wait(5)
+      .asks({ otto: "When was the roof last done?" })
+      .ends()
+      .wait(30)
+      .answers("otto", "In 2009, by the listing of that year.", { actions: 3 })
+      .wait(5)
+      .says("It's from 2009. Ask for the invoice.");
+    await showScene(page, more.scene());
+    const pill = page.getByTestId("jump-latest");
+    await expect(pill).toHaveText("Pip has answered");
+    expect((await first.boundingBox())!.y).toBe(before);
+    await pill.click();
+    await expect(said(page, "Pip").last()).toBeInViewport();
+    await expect(said(page, "Pip").last().getByRole("heading").first()).toBeFocused();
+  });
+
+  test("#4322: over a wallpaper every bot's words stand on a surface of their own", async ({
+    page,
+  }) => {
+    await open(page, "closing", { wallpaper: true });
+    await expect(page.locator(".chat-landscape canvas")).toBeVisible();
+    const see = (of: string) =>
+      chat(page)
+        .locator(of)
+        .evaluateAll((all) => all.map((each) => getComputedStyle(each).backgroundColor));
+    const clear = "rgba(0, 0, 0, 0)";
+    // Otto's and Marlow's, the box of Pip's, and what Pip asked.
+    const surfaces = [
+      ...(await see(".team-body:not(:has(> .team-closing))")),
+      ...(await see(".team-closing")),
+      ...(await see(".team-asked > summary")),
+    ];
+    expect(surfaces).toHaveLength(4);
+    expect(surfaces).not.toContain(clear);
+    // One surface each, not one within another.
+    expect(new Set(await see(".team-body .bubble"))).toEqual(new Set([clear]));
+    await then(page, "needs");
+    expect(await see(".team-body:has(.card)")).toEqual([clear, clear]);
+    expect(await see(".team-body:has(.card) > .team-meta")).not.toContain(clear);
+  });
+
+  test("#4322: what the lead asked stands before the words it said after", async ({ page }) => {
+    await open(page, "long");
+    const rows = await chat(page)
+      .locator(".team-asked, .team-said")
+      .evaluateAll((all) => all.map((each) => each.textContent));
+    const asked = rows.findIndex(
+      (row) => row?.includes("Pip asked Otto") && !row.includes("Marlow"),
+    );
+    expect(rows[asked + 1]).toContain("Otto is listing them.");
+  });
+
+  test("#4322: a long answer shows its start, and all of it on a press", async ({ page }) => {
+    await open(page, "long");
+    const all = chat(page).getByRole("button", { name: "Show all of Otto's answer" });
+    await expect(all).toHaveAttribute("aria-expanded", "false");
+    await all.press("Enter");
+    const less = chat(page).getByRole("button", { name: "Show less of Otto's answer" });
+    await expect(less).toBeFocused();
+    await expect(chat(page).getByText("No. 21 is the closest match.")).toBeInViewport();
+  });
+
+  test("#4322: a bot that wasn't given what was said is told of in the engine's words", async ({
+    page,
+  }) => {
+    await open(page, "notGiven");
+    await expect(chat(page)).toContainText(
+      "Otto wasn't given what was said here: it joined the team after this chat began.",
+    );
+  });
+
+  test("#4322: a request answered somewhere else is settled here", async ({ page }) => {
+    await open(page, "needs");
+    await expect(page.getByTestId("approval-card")).toHaveCount(1);
+    await then(page, "oneSettled");
+    await expect(said(page, "Otto")).toContainText("Allowed once");
+    await expect(said(page, "Otto").locator("[data-decision]")).toHaveCount(0);
+  });
+
+  test("#4322: what changed is read once, and nothing is read while nothing does", async ({
+    page,
+  }) => {
+    await open(page, "working");
+    await expect.poll(() => reads(page)).toEqual({ readTeamAsked: 1, readTeamEntries: 1 });
+    await then(page, "oneAnswered");
+    await expect(said(page, "Marlow")).toContainText("Friday is taken all day.");
+    await expect.poll(() => reads(page)).toEqual({ readTeamAsked: 2, readTeamEntries: 2 });
+    // Something else in the app changes: this chat reads nothing.
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({ ...state, bots: [...state.bots] }));
+    });
+    await box(page).fill("Something typed meanwhile");
+    await expect(page.getByTestId("send")).toBeEnabled();
+    expect(await reads(page)).toEqual({ readTeamAsked: 2, readTeamEntries: 2 });
+  });
+
+  test("#4322: nothing moves for someone who asked for less motion", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await open(page, "oneAnswered");
+    await expect(band(page)).toBeVisible();
+    const moving = await band(page).evaluate((element) =>
+      element
+        .getAnimations({ subtree: true })
+        .filter((each) => Number(each.effect?.getComputedTiming().duration) > 1)
+        .map((each) => (each as CSSAnimation).animationName),
+    );
+    expect(moving).toEqual([]);
+  });
+
+  test("#4322: a chat through the lead, and one on an engine without open chats, stay as they were", async ({
+    page,
+  }) => {
+    await open(page, "closing", { route: "lead" });
+    await expect(page.getByTestId("messaged-card")).toHaveCount(2);
+    await expect(page.locator(".team-said, .team-band, .composer-answers")).toHaveCount(0);
+    await expect(page.getByTestId("send")).toHaveAccessibleName("Send");
+    await box(page).focus();
+    await page.keyboard.type("@");
+    await expect(page.getByTestId("composer-menu-row").first()).toBeVisible();
+    await expect(page.getByTestId("composer-menu")).not.toContainText("Leads, and answers");
+    await change(page, "older");
+    await expect(page.getByTestId("messaged-card")).toHaveCount(2);
+    expect(await reads(page)).toEqual({});
+  });
+
+  test("#4322: a team of two reads as well, and a bot not asked is said to be", async ({
+    page,
+  }) => {
+    const play = new TeamPlay(PLAY_BOTS, "pip", 2)
+      .you("Is 14 Willow Lane worth a tour?")
+      .wait(10)
+      .asks({ otto: "Is $620,000 a fair price?" })
+      .ends();
+    await openTeamChat(page, play.scene());
+    await band(page).getByRole("button").click();
+    await expect(band(page).getByRole("listitem")).toHaveText([
+      /^Pip\s*Lead\s*Waiting for Otto$/,
+      /^Otto\s*Working$/,
+      /^Marlow\s*Not asked$/,
+    ]);
+  });
+});

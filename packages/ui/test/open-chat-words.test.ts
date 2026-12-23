@@ -1,0 +1,92 @@
+// What a bot team's open chat says of who works (#4322), and what a screen reader hears of it.
+import type { Bot, TeamAtWork, TeamMember, TeamMemberState } from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import { teamAtRows } from "../src/team-chat/at-team.tsx";
+import { atWorkSaid, fewNames, memberWord, teamSaid } from "../src/team-chat/words.ts";
+
+const name = (id: string) => id[0]!.toUpperCase() + id.slice(1);
+const work = (states: Record<string, TeamMemberState>, alone = false): TeamAtWork => ({
+  ...{ alone, startedAt: 1 },
+  members: Object.entries(states).map(([botId, state]) => ({ botId, state, at: null, row: null })),
+});
+const heard = (
+  atWork: TeamAtWork | null,
+  lastAnswer: string | null = null,
+  stops = 0,
+  ends = 0,
+) => ({
+  ...{ atWork, lastAnswer, stops, ends },
+});
+
+describe("the words of a bot team's open chat", () => {
+  it("#4322: names three bots, and of more the first two and how many", () => {
+    expect(fewNames(["June", "Otto", "Marlow"])).toBe("June, Otto and Marlow");
+    expect(fewNames(["June", "Otto", "Marlow", "Wren"])).toBe("June, Otto and 2 more");
+  });
+
+  it("#4322: names only as many bots as have room, and never cuts a name", () => {
+    const long = ["Otto of Nearby Home Prices", "Ada for Mortgages and Rates", "Basil"];
+    expect(fewNames(long)).toBe("Otto of Nearby Home Prices and 2 more");
+  });
+
+  it('#4322: "@" lists the bots of the chat, the lead first, and tasks only once something is typed', () => {
+    const bots = ["june", "pip", "otto"].map((id) => ({ id, name: name(id) }) as Bot);
+    const rows = [
+      { kind: "bot", name: "Wren", insert: "@Wren", botId: "wren" },
+      { kind: "task", name: "Seed order", insert: "@Seed order" },
+    ] as unknown as Parameters<typeof teamAtRows>[0];
+    const listed = (query: string) =>
+      teamAtRows(rows, ["pip", "june", "gone"], bots, query).map((row) => [
+        row.name,
+        row.description,
+      ]);
+    expect(listed("")).toEqual([
+      ["Pip", "Leads, and answers when nobody is named"],
+      ["June", "Only June answers"],
+    ]);
+    expect(listed("s").at(-1)).toEqual(["Seed order", undefined]);
+  });
+
+  it("#4322: says who needs you first, then who works, then what is done, and nothing of a lead that waits", () => {
+    const all = { pip: "waiting", june: "answered", otto: "needs", wren: "working" } as const;
+    expect(atWorkSaid(work(all), name)).toBe("Otto needs you. Wren is working. June has answered.");
+    expect(atWorkSaid(work({ pip: "working", june: "failed" }), name)).toBe(
+      "Pip is working. June couldn't answer.",
+    );
+  });
+
+  it("#4322: a screen reader hears each change once, then only who is still at it", () => {
+    const start = heard(work({ pip: "working" }));
+    const asked = heard(work({ pip: "waiting", june: "working", otto: "working" }));
+    const one = heard(work({ pip: "waiting", june: "answered", otto: "working" }));
+    expect(teamSaid(start, asked, name)).toBe("Pip asked June and Otto.");
+    expect(teamSaid(asked, one, name)).toBe("June has answered. Otto is still working.");
+    expect(teamSaid(one, one, name)).toBeNull();
+    const failed = work({ pip: "waiting", june: "failed", otto: "working" });
+    failed.members[1]!.usedUp = true;
+    expect(teamSaid(asked, heard(failed), name)).toBe("June couldn't answer: its plan is used up.");
+    const all = heard(work({ pip: "working", june: "answered", otto: "answered" }));
+    expect(teamSaid(all, heard(null, "a1"), name)).toBe("Pip has answered, after June and Otto.");
+    expect(teamSaid(asked, heard(null, null, 1), name)).toBe(
+      "Stopped. Nobody on the team is working.",
+    );
+    expect(teamSaid(heard(work({ june: "working" }, true)), heard(null), name)).toBe(
+      "June has answered.",
+    );
+    expect(teamSaid(heard(work({ june: "working" }, true)), heard(null, null, 0, 1), name)).toBe(
+      "June couldn't answer.",
+    );
+  });
+
+  it("#4322: the opened list says whom the lead waits for, and why a bot couldn't answer", () => {
+    const member = (state: TeamMemberState, more: Partial<TeamMember> = {}): TeamMember => ({
+      ...{ botId: "june", state, at: null, row: null },
+      ...more,
+    });
+    const clock = () => "2:02 PM";
+    expect(memberWord(member("waiting"), ["Otto"], clock)).toBe("Waiting for Otto");
+    expect(memberWord(member("answered", { at: 5 }), [], clock)).toBe("Answered 2:02 PM");
+    expect(memberWord(member("failed", { usedUp: true }), [], clock)).toBe("Plan used up");
+    expect(memberWord(member("failed"), [], clock)).toBe("Couldn't answer");
+  });
+});

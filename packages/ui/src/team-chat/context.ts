@@ -1,0 +1,33 @@
+// What every row of a bot team's open chat shares (#4322): the chat as it is drawn, its bots, and
+// the way to one of its rows.
+import type { Bot, OpenChat, TeamEntry } from "@clawtrate/core";
+import { createContext, useContext } from "react";
+import { useClawtrateSelector } from "../bridge.tsx";
+import { botFor } from "../cards/model.ts";
+
+export type TeamChatView = {
+  chat: OpenChat;
+  entries: readonly TeamEntry[];
+  taskKey: string;
+  lead: Bot;
+  /** The bots the chat began with, the lead first. */
+  botIds: readonly string[];
+  /** Takes the reader to a row, its name focused; `from`: the row a pill goes back to. */
+  goTo: (row: string, from?: string) => void;
+  /** The row they were just taken to. */
+  found: string | null;
+};
+
+export const TeamChatContext = createContext<TeamChatView | null>(null);
+
+export function useTeamChat(): TeamChatView {
+  const view = useContext(TeamChatContext);
+  if (!view) throw new Error("a row of an open chat needs its TeamChatContext");
+  return view;
+}
+
+/** A bot of the chat by its id, also one that is gone. */
+export function useBotOf(): (botId: string) => Bot {
+  const bots = useClawtrateSelector((state) => state.bots);
+  return (botId) => botFor(bots, botId, "A removed bot");
+}
