@@ -464,10 +464,11 @@ export interface ChatSend {
  * Why an answer isn't there, for the service's fixed words. `limit`: a usage limit is reached, until
  * `until` when that is known. `signed-out`: the bot's agent program is. `model`: its model isn't
  * available. `look`: Clawtrate says what to change first. `again`: asking again may do. `kept`:
- * there is an answer, and all of it is in Clawtrate.
+ * there is an answer, and all of it is in Clawtrate. `changed`: its person changed there what the
+ * bot may do in this place, or which bot it is.
  */
 export interface ChatFailed {
-  why: "limit" | "signed-out" | "model" | "look" | "again" | "kept";
+  why: "limit" | "signed-out" | "model" | "look" | "again" | "kept" | "changed";
   until?: number;
 }
 export type ChatSendOutcome =

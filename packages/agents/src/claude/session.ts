@@ -210,6 +210,11 @@ export class ClaudeSession implements AgentSession {
   #address: string | undefined;
   /** The tasks this program said it runs and has not said ended, by Claude Code's own id. */
   readonly #tasks = new Map<string, ProgramTask>();
+  /**
+   * In a session kept to the bot's folder, the helpers whose turn has ended, or that started with
+   * none: nothing they ask or do is taken, on a later turn either.
+   */
+  readonly #pastHelpers = new Set<string>();
 
   constructor(input: OpenSessionInput, deps: SessionDeps) {
     this.#input = input;
@@ -417,7 +422,7 @@ export class ClaudeSession implements AgentSession {
     const callbacks: QueryCallbacks = {
       canUseTool: async (toolName, toolInput, options) => {
         // What still asks once the turn is being stopped is declined, with no card.
-        const turnId = this.#turn?.stopping === false ? this.#turn.id : null;
+        const turnId = this.#turnOf(options.agentID);
         const answer = await this.#asks.decide(turnId, toolName, toolInput, options);
         if (answer.behavior === "deny") return answer;
         if (refusalNow(input) !== undefined) {
@@ -432,7 +437,13 @@ export class ClaudeSession implements AgentSession {
           ? allowedWithTicket(tickets, turnId, toolName, options.toolUseID, answer)
           : answer;
       },
-      beforeTool: (hookInput) => this.#asks.beforeTool(this.#turn?.id ?? null, hookInput),
+      beforeTool: (hookInput) =>
+        this.#asks.beforeTool(
+          input.ownFolderOnly === true
+            ? this.#turnOf(hookInput.agent_id)
+            : (this.#turn?.id ?? null),
+          hookInput,
+        ),
       ...((this.#deps.engineTickets ?? CLAUDE_ENGINE_TICKETS) && input.toolServer?.ticket
         ? {
             ticketTool: async (hookInput: HookInput) =>
@@ -477,6 +488,15 @@ export class ClaudeSession implements AgentSession {
         }
       },
     );
+  }
+
+  /**
+   * The turn a call belongs to, the bot's own or by its `agent_id` a helper's; null once that turn
+   * is stopped or over. Claude Code names a helper as the task it runs it as.
+   */
+  #turnOf(helper: string | undefined): string | null {
+    const past = helper !== undefined && this.#pastHelpers.has(helper);
+    return this.#turn?.stopping === false && !past ? this.#turn.id : null;
   }
 
   // The SDK can take messages before it finishes starting and send them later without asking us.
@@ -939,6 +959,7 @@ export class ClaudeSession implements AgentSession {
           background: background === true || known?.background === true,
         });
         if (turn?.stopping) this.#endTask(turn, id);
+        if (turn === null) this.#endHelpers();
         return true;
       }
       case "task_updated": {
@@ -988,6 +1009,19 @@ export class ClaudeSession implements AgentSession {
     void this.#query?.stopTask?.(id).catch(() => {});
   }
 
+  /**
+   * In a session kept to the bot's folder, a helper ends with the turn it worked for: its calls are
+   * refused from here on, so Claude Code is asked to end it.
+   */
+  #endHelpers() {
+    if (this.#input.ownFolderOnly !== true) return;
+    for (const [id, task] of this.#tasks) {
+      if (task.command || this.#pastHelpers.has(id)) continue;
+      this.#pastHelpers.add(id);
+      void this.#query?.stopTask?.(id).catch(() => {});
+    }
+  }
+
   /** Work a tool call waited on ends with its turn, said or not. */
   #foregroundEnded() {
     for (const [id, task] of this.#tasks) if (!task.background) this.#taskEnded(id);
@@ -1022,6 +1056,7 @@ export class ClaudeSession implements AgentSession {
   #endTurn(turn: Turn, ending: Ending) {
     if (this.#turn !== turn) return;
     this.#turn = null;
+    this.#endHelpers();
     this.#foregroundEnded();
     for (const message of turn.messages) this.#endedUuids.add(message.uuid!);
     if (this.#answering === turn) this.#answering = "ended";

@@ -569,7 +569,10 @@ export class Mentions {
     const bot = link.face.name;
     if (what.status === "failed") {
       const own = failedLine(bot, what, this.#now(), discordTime);
-      await this.#say(linkId, thread, direct ? own : LINES.serverFailed(named(link.senderId)));
+      // Its person changed it themselves, so there is nothing to see in Clawtrate.
+      const shared =
+        what.why === "changed" ? LINES.serverCouldnt() : LINES.serverFailed(named(link.senderId));
+      await this.#say(linkId, thread, direct ? own : shared);
       return { outcome: "posted" };
     }
     const { status } = what;

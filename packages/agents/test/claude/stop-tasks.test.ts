@@ -23,7 +23,9 @@ import {
 } from "../../src/index.ts";
 import type { QueryLike, RunQuery } from "../../src/claude/launch.ts";
 import { AsyncQueue } from "../../src/claude/queue.ts";
-import { claude } from "./harness.ts";
+import { ASKS_EVERY_TIME_FROM } from "../../src/claude/version.ts";
+import { tempDir } from "../../../../test/temp-dir.ts";
+import { claude, saysVersion } from "./harness.ts";
 
 // No test may start Claude Code: the SDK's own `query` throws if anything reaches it.
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
@@ -100,7 +102,13 @@ function program(options: { initializing?: Promise<void>; change?: Promise<void>
     };
     return query;
   };
-  const adapter = new ClaudeAdapter({ run, newUuid: randomUUID, clock });
+  const adapter = new ClaudeAdapter({
+    run,
+    newUuid: randomUUID,
+    clock,
+    startProgram: saysVersion(() => ASKS_EVERY_TIME_FROM),
+    managedToolServersPath: "/nowhere/managed-mcp.json",
+  });
   return { adapter, clock, queries, query: () => queries.at(-1)! };
 }
 
@@ -570,5 +578,167 @@ describe("what a Stop asks Claude Code to end (#4312)", () => {
     await Promise.all([stopping, starting]);
     expect(heard.ended("t2")).toHaveLength(1);
     expect(p.query().prompts).toHaveLength(1);
+  });
+});
+
+describe("a helper in a session kept to the bot's folder", () => {
+  const NO_TURN = "No turn is running.";
+  const kept = (p: Program) =>
+    open(p, {
+      cwd: tempDir("claude-helpers-"),
+      permissionMode: "ask",
+      asksEveryTime: true,
+      ownFolderOnly: true,
+    });
+  let calls = 0;
+  /** A call as the program makes it, the bot's own or `helper`'s: its hook, then its callback. */
+  const call = async (p: Program, tool: string, input: object, helper?: string) => {
+    const id = `call_${++calls}`;
+    const { canUseTool, hooks } = p.query().options;
+    const signal = new AbortController().signal;
+    const said = await hooks!.PreToolUse![0]!.hooks[0]!(
+      {
+        hook_event_name: "PreToolUse",
+        session_id: SESSION,
+        transcript_path: "/nowhere",
+        cwd: p.query().options.cwd!,
+        permission_mode: "default",
+        tool_name: tool,
+        tool_input: input,
+        tool_use_id: id,
+        ...(helper !== undefined && { agent_id: helper, agent_type: "general-purpose" }),
+      },
+      id,
+      { signal },
+    );
+    const decision = (said as { hookSpecificOutput?: { permissionDecision?: string } })
+      .hookSpecificOutput?.permissionDecision;
+    const answer =
+      decision === "ask"
+        ? canUseTool!(tool, input as Record<string, unknown>, {
+            signal,
+            toolUseID: id,
+            requestId: id,
+            ...(helper !== undefined && { agentID: helper }),
+          })
+        : undefined;
+    return { id, said, decision, answer };
+  };
+  const HELP = { description: "Look", prompt: "Find the menu.", run_in_background: true };
+  const page = { url: "https://example.com/menu" };
+  /** A helper in the background, and one that it started, each as the program tells of it. */
+  const two = async (p: Program) => {
+    for (const [id, by] of [
+      ["helper", undefined],
+      ["nested", "helper"],
+    ] as const) {
+      const { answer, said } = await call(p, "Agent", HELP, by);
+      expect([said, answer]).toEqual([{}, undefined]);
+      p.query().say({
+        ...started(id, "local_agent"),
+        ...(by === undefined ? { spawn_depth: 1 } : { spawn_depth: 2, parent_task_id: by }),
+      });
+    }
+    await flush();
+  };
+  const cards = (heard: Heard) => heard.events.filter((event) => event.type === "request");
+  /** Whatever a helper tries by now is refused, and puts up no card. */
+  const refused = async (p: Program, heard: Heard) => {
+    const had = cards(heard).length;
+    for (const helper of ["helper", "nested"])
+      for (const [tool, input] of [
+        ["WebFetch", page],
+        ["Bash", { command: "git status" }],
+        ["Read", { file_path: "notes.md" }],
+        ["Agent", HELP],
+      ] as const) {
+        const { said } = await call(p, tool, input, helper);
+        expect(said, `${helper} ${tool}`).toMatchObject({
+          hookSpecificOutput: {
+            permissionDecision: "deny",
+            permissionDecisionReason: NO_TURN,
+          },
+        });
+        // The callback says the same by itself.
+        const asked = p.query().options.canUseTool!(tool, input as Record<string, unknown>, {
+          signal: new AbortController().signal,
+          toolUseID: `late_${++calls}`,
+          requestId: "late",
+          agentID: helper,
+        });
+        expect(await asked).toMatchObject({ behavior: "deny", message: NO_TURN });
+      }
+    expect(cards(heard)).toHaveLength(had);
+  };
+
+  it("#4187: a Stop ends a helper and the one it started, closes the card of one, and nothing either tries after it is taken", async () => {
+    const p = program();
+    const { session, heard } = await kept(p);
+    const uuid = await begin(p, session, "t1");
+    await two(p);
+    const asked = await call(p, "WebFetch", page, "nested");
+    expect(cards(heard)).toMatchObject([{ id: asked.id, turnId: "t1", status: "open" }]);
+    const stopping = session.interruptTurn();
+    await flush();
+    expect(p.query().stopped).toEqual(["helper", "nested"]);
+    await refused(p, heard);
+    p.query().say(result(uuid, true));
+    p.query().say(notified("nested"));
+    p.query().say(notified("helper"));
+    await stopping;
+    expect(cards(heard).at(-1)).toMatchObject({ id: asked.id, status: "dismissed" });
+    expect(await asked.answer).toMatchObject({ behavior: "deny" });
+    expect(heard.ended("t1")).toMatchObject([{ outcome: "stopped" }]);
+    await refused(p, heard);
+  });
+
+  it("#4187: a helper left in the background ends with its turn, and nothing it tries is taken then or on the next", async () => {
+    const p = program();
+    const { session, heard } = await kept(p);
+    const uuid = await begin(p, session, "t1");
+    await two(p);
+    const asked = await call(p, "WebFetch", page, "helper");
+    p.query().say(result(uuid));
+    await flush();
+    expect(heard.ended("t1")).toMatchObject([{ outcome: "finished" }]);
+    expect(p.query().stopped).toEqual(["helper", "nested"]);
+    expect(cards(heard).at(-1)).toMatchObject({ id: asked.id, status: "dismissed" });
+    expect(await asked.answer).toMatchObject({ behavior: "deny" });
+    await refused(p, heard);
+    await begin(p, session, "t2");
+    await refused(p, heard);
+    // One of this turn asks as ever, and so does the bot.
+    p.query().say(started("newer", "local_agent"));
+    await flush();
+    for (const by of ["newer", undefined])
+      expect((await call(p, "WebFetch", page, by)).decision).toBe("ask");
+    expect(cards(heard).slice(-2)).toMatchObject([
+      { turnId: "t2", status: "open" },
+      { turnId: "t2", status: "open" },
+    ]);
+    await session.close();
+  });
+
+  it("#4187: a helper that starts while no turn runs is ended, and nothing it tries on the next is taken", async () => {
+    const p = program();
+    const { session, heard } = await kept(p);
+    await finishedRun(p, session, "t1", []);
+    p.query().say(started("helper", "local_agent"));
+    p.query().say(started("nested", "local_agent"));
+    await flush();
+    expect(p.query().stopped).toEqual(["helper", "nested"]);
+    await begin(p, session, "t2");
+    await refused(p, heard);
+  });
+
+  it("#4187: a command allowed in the background goes on after its turn, and an ordinary session's helper does too", async () => {
+    const p = program();
+    const { session } = await kept(p);
+    await finishedRun(p, session, "t1", [started("server", "local_bash")]);
+    expect(p.query().stopped).toEqual([]);
+    const ordinary = program();
+    const other = await open(ordinary, { permissionMode: "ask" });
+    await finishedRun(ordinary, other.session, "t1", [started("helper", "local_agent")]);
+    expect(ordinary.query().stopped).toEqual([]);
   });
 });

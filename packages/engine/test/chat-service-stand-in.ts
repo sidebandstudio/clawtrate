@@ -590,6 +590,7 @@ export async function chatEngine(
     answer = () => "The light is on.",
     stoppable = true,
     can = () => ({}),
+    program,
   }: {
     home?: string;
     clock?: ReturnType<typeof steppedClock>;
@@ -603,6 +604,8 @@ export async function chatEngine(
     stoppable?: boolean;
     /** What its agent can, as its program was last looked at. */
     can?: () => Partial<AgentCapabilities>;
+    /** Opens its sessions in place of the scripted agent. */
+    program?: Pick<AgentAdapter, "openSession">;
   } = {},
 ) {
   const opened: OpenSessionInput[] = [];
@@ -615,6 +618,7 @@ export async function chatEngine(
     }),
     async openSession(input) {
       opened.push(input);
+      if (program !== undefined) return program.openSession(input);
       // Each turn's script is made as it starts, from what the turn is given.
       const turns: (readonly ScriptStep[])[] = [];
       const session = await new ScriptedAgent({

@@ -442,7 +442,8 @@ describe("the Claude Code adapter, against recordings", () => {
     await expect(adapter(at.path).openSession(input)).rejects.toThrow(CantAskEveryTimeError);
     expect(replay.opened).toEqual([]);
 
-    await adapter(none).openSession(input);
+    const session = await adapter(none).openSession(input);
+    await session.startTurn({ turnId: "t1", text: "Look", files: [] });
     const [{ hooks, settingSources }] = replay.opened as [(typeof replay.opened)[number]];
     expect(settingSources).toEqual(["project", "local"]);
     const says = (tool_name: string, tool_input: Record<string, unknown>) =>
