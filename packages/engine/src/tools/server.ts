@@ -167,11 +167,16 @@ const TOOLS_ELSEWHERE: readonly Tool[] = [
   setOwnModel,
 ];
 
+/** This server's tools such a session hasn't got, as a bot's rules name them. */
+export const NOT_ELSEWHERE: readonly string[] = TOOLS.filter(
+  ({ name }) => !TOOLS_ELSEWHERE.some((tool) => tool.name === name),
+).map(({ name }) => `mcp__${TOOL_SERVER_NAME}__${name}`);
+
 /**
  * The tools that change a bot's settings or routines, or make a bot: refused to a turn with words
  * said with less than `manage` (`wordsMayManage`).
  */
-const MANAGING: ReadonlySet<Tool> = new Set([
+export const MANAGING: ReadonlySet<Tool> = new Set([
   renameBot,
   setBotPicture,
   scheduleCheckIn,
@@ -283,8 +288,11 @@ interface Grant {
   /** The session runs on a machine bots work on, which can call this endpoint on its own. */
   readonly elsewhere: boolean;
   readonly waiting: GrantCalls["waiting"];
+  readonly saving: GrantCalls["saving"];
   /** The engine asks the person about this session's calls itself (`asking.ts`). */
   readonly asks: boolean;
+  /** The list its session was opened with, on a machine bots work on (`GrantCalls.askFirst`). */
+  readonly askFirst: readonly string[];
   /** Its program was opened to ask before changes (`ToolContext.asksChanges`). */
   readonly asksChanges: boolean | "never";
   /** The session is one for real work from a person's private chat (`work.ts`). */
@@ -535,6 +543,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     files,
     taskFiles: join(options.home, TASK_FILES_FOLDER, grant.taskId),
     ...(!grant.asks && !grant.elsewhere && { ownAsk: true }),
+    ...(grant.saving && { saving: grant.saving }),
     sweepFiles,
     signal,
     commit,
@@ -653,6 +662,16 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     commit("turn.notice", { taskId, blocked: what, rule: denyRule(rule) });
     if (input !== undefined) refusedAccess(record, botId, tool, input);
     throw new ToolRefusal(refusalText(what));
+  };
+
+  /**
+   * Whether the bot asks before each use of the engine's `tool`, as it is set now or, on a machine
+   * bots work on, was as its session opened: the program there doesn't ask about one of those.
+   */
+  const ruleAsks = ({ botId, askFirst }: Grant, tool: string): boolean => {
+    const now = record.view((state) => state.bot(botId)?.askFirst) ?? [];
+    const name = `mcp__${TOOL_SERVER_NAME}__${tool}`;
+    return denyingRule([...now, ...askFirst], name) !== undefined;
   };
 
   /**
@@ -801,7 +820,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           }
           let approved: ToolContext["approved"];
           let unasked = false;
-          if (grant.asks) {
+          // It only adds a question: every refusal came before it, and comes again after a yes.
+          const ruleAsked = ruleAsks(grant, tool.name);
+          if (grant.asks || ruleAsked) {
             const done = tool.doneBefore?.(input, call) === true;
             const count =
               !done && OWN_TASK_TOOLS.has(tool.name) ? startsNow(grant, turnId) : undefined;
@@ -809,16 +830,18 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             // With a team, a Member's words in the turn ask too. Turned off on its card, it holds until
             // the run ends.
             const asking =
-              stillAsks(turnId) || record.view((state) => turnAsks(state, grant.botId, turnId));
-            if (!done && asking && (grant.work ? asksInWork(tool) : asksFirst(tool, count))) {
+              grant.asks &&
+              (stillAsks(turnId) || record.view((state) => turnAsks(state, grant.botId, turnId))) &&
+              (grant.work ? asksInWork(tool) : asksFirst(tool, count));
+            if (!done && (asking || ruleAsked)) {
               const held = () => {
                 heldToWork();
                 notHandedOff();
                 heldToRules(grant, tool.name, input);
                 heldToWords(tool, turnId);
               };
-              unasked = tool.allowed?.(input, call) === true;
-              if (!unasked) approved = await askPerson(tool, input, call, held);
+              unasked = !ruleAsked && tool.allowed?.(input, call) === true;
+              if (!unasked) approved = await askPerson(tool, input, call, held, ruleAsked);
             }
           }
           const result: ToolResult = await tool.run(input as never, {
@@ -997,7 +1020,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         ran: 0,
         elsewhere: calls.elsewhere === true,
         waiting: calls.waiting,
+        saving: calls.saving,
         asks: calls.asks === true,
+        askFirst: calls.askFirst ?? [],
         asksChanges: calls.asksChanges ?? false,
         work: calls.work === true,
         starts: undefined,

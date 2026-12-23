@@ -25,6 +25,7 @@ import type {
 import {
   approvalHeadline,
   cleanLine,
+  commandStart,
   cutText,
   firstUnseen,
   MAX_PLUGIN_DETAIL_CHARS,
@@ -134,8 +135,11 @@ export type ApprovalView = {
     middle: string;
     machine: string | null;
   };
-  /** The address or the search a web request is for, under the title; Details has all of a long one. */
-  asked: { text: string; address: boolean } | null;
+  /**
+   * The address or the search a web request is for, or the start of a command that waits for an
+   * answer, under the title; Details has all of a long one.
+   */
+  asked: { text: string; address: boolean; command?: true } | null;
   /** Who is asking, when it is not the task's own bot. */
   askerLine: string | null;
   /** Why the agent says it asks, when it gave a reason; or what a yes to one of the engine's own cards does. */
@@ -197,6 +201,11 @@ export function approvalView(
       ? approvalHeadline(card.action, card.plugin.title ?? "")
       : null;
   const web = headline && webAsk(card.action, card.plugin?.title ?? "");
+  // A command still to be allowed: what would not show is written as its code, here and in Details.
+  const command =
+    headline && card.status === "pending" && card.action?.kind === "command" && card.action.command
+      ? shownExactly(card.action.command)
+      : null;
   const title = asks
     ? asks.title
     : question
@@ -247,7 +256,7 @@ export function approvalView(
       machine: null,
     };
     const label = { command: "Command", file_change: "Files", tool: "Request", access: "Request" };
-    exact = { label: label[card.action!.kind], text: headline.call };
+    exact = { label: label[card.action!.kind], text: command ?? headline.call };
     if (card.agentId) rows.push({ label: "Asked by", value: asker });
   } else if (asks || question) {
     summary = {
@@ -324,7 +333,9 @@ export function approvalView(
   return {
     title,
     summary,
-    asked: web && { text: web.short(WEB_ASK_CHARS), address: web.site !== null },
+    asked: command
+      ? { text: commandStart(command), address: false, command: true }
+      : web && { text: web.short(WEB_ASK_CHARS), address: web.site !== null },
     askerLine,
     reason: asks
       ? asks.line
@@ -803,9 +814,21 @@ export const T3_KEYS: Record<T3CodeCard["state"], MessagedKey> = {
   sent: "sent",
   queued: "sent",
   answered: "sent",
+  working: "working",
+  waiting: "recipient-waiting",
+  finished: "finished",
+  failed: "recipient-failed",
+  stopped: "recipient-stopped",
+  expired: "sent",
   "not-sent": "refused",
   unknown: "delivery-unknown",
 };
+
+/** Its state word: a thread that waits for the person, failed or was stopped has a bot's task's. */
+export const t3Word = ({ state }: T3CodeCard): string =>
+  state === "waiting" || state === "failed" || state === "stopped"
+    ? STARTED_STATES[state][1]
+    : MESSAGED_STATES[T3_KEYS[state]][1];
 
 function senderStopped(run: Pick<Run, "state"> | undefined): boolean {
   return run?.state === "stopped" || run?.state === "stopping" || run?.state === "cancelled";
@@ -909,7 +932,7 @@ export function t3Sent({ call, textCut }: T3CodeCard, raw?: StepRaw | null): Sen
 }
 type SentText = { text: string; cut: boolean };
 
-export function t3Note({ call, state }: T3CodeCard): string {
+export function t3Note({ call, state }: T3CodeCard, bot: string): string {
   switch (state) {
     case "sending":
       return "T3 Code hasn't answered yet.";
@@ -921,6 +944,18 @@ export function t3Note({ call, state }: T3CodeCard): string {
       return "T3 Code got it. It starts once the thread finishes what it's doing.";
     case "answered":
       return "T3 Code took it as the answer it was waiting for.";
+    case "working":
+      return `T3 Code is working on it. ${bot} hears when it's done.`;
+    case "waiting":
+      return "That thread is waiting for your answer in T3 Code.";
+    case "finished":
+      return "That thread is done.";
+    case "failed":
+      return "T3 Code got it, and its run in that thread failed.";
+    case "stopped":
+      return "T3 Code got it, and its run in that thread was stopped.";
+    case "expired":
+      return "Clawtrate stopped checking on this after a day. See how it went in T3 Code.";
     case "not-sent":
       return call.reason ?? "Nothing was sent.";
     case "unknown":

@@ -18,7 +18,7 @@ import {
 export { withRecords } from "./runs.ts";
 import { APPROVAL, MAX_SENT_DECISIONS } from "./state-bounds.ts";
 import type { AllowedAction, MessageFile } from "./types.ts";
-import { cutMiddle, shortAddress, webAddress } from "./web-address.ts";
+import { cutEnd, cutMiddle, shortAddress, webAddress } from "./web-address.ts";
 
 export type ApprovalKind = "exec" | "plugin" | "system-agent";
 export type ApprovalDecision = "allow-once" | "allow-always" | "deny";
@@ -293,6 +293,22 @@ export function webAsk(action: ApprovalAction | undefined, prompt: string): WebA
     whole: `${shown.before}${shown.site}${shown.after}`,
     short: (max) => shortAddress({ ...shown, after: oneLine(shown.after) }, max),
   };
+}
+
+/** Lines of a command on the face of a card that waits; Details has all of it. */
+export const COMMAND_ASK_LINES = 3;
+/** The most characters of a command there: more than its lines hold at any width. */
+const COMMAND_ASK_CHARS = 480;
+
+/**
+ * The start of a command for the card's face, from its first line that isn't blank: its own lines as
+ * they are, and "…" where it is cut. `shown` is the text Details shows.
+ */
+export function commandStart(shown: string): string {
+  const lines = shown.trim().split(/\r?\n/u);
+  const start = lines.slice(0, COMMAND_ASK_LINES).join("\n");
+  const cut = cutEnd(start, COMMAND_ASK_CHARS);
+  return cut === start && lines.length > COMMAND_ASK_LINES ? `${start}…` : cut;
 }
 
 const oneLine = (text: string): string => text.replace(/\s+/gu, " ").trim();

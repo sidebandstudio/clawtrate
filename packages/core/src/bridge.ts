@@ -340,7 +340,10 @@ export type BridgeCommand =
   | { type: "otherComputerRead"; text: string }
   // `homeId`: the listed computer whose page the code was pasted on, connected again where it is.
   | { type: "otherComputerConnect"; text: string; by?: string; homeId?: string }
-  /** Ends the wait for a yes of the setup under way (`MachineState.setup`), of either kind. */
+  /**
+   * Ends the wait for a yes of the setup under way (`MachineState.setup`), of either kind: whether
+   * there was one, once that setup is over.
+   */
   | { type: "otherComputerCancel" }
   | { type: "otherComputerUse"; computer: "this" | "other" }
   | { type: "otherComputerForget"; homeId?: string }
@@ -358,7 +361,8 @@ export type BridgeCommand =
    * (`sharing`: the button said it turns its sharing on); open Clawtrate without it; and remove it
    * from this app while the app is open on it. `drawn`: what the screen showed when it was pressed.
    * `backgroundEngineCheck` is a screen's own look as it opens, which only tells what it finds, and
-   * `backgroundEngineCancel` ends its wait for a yes (`BackgroundEngine.join`).
+   * `backgroundEngineCancel` ends its wait for a yes (`BackgroundEngine.join`), and answers as
+   * `otherComputerCancel` does.
    */
   | { type: "backgroundEngineCheck" }
   | { type: "backgroundEngineCancel" }
@@ -2059,7 +2063,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setupCancelCode: SetupCodeAnswer;
   otherComputerRead: OtherComputerRead;
   otherComputerConnect: OtherComputerAnswer;
-  otherComputerCancel: void;
+  otherComputerCancel: boolean;
   otherComputerUse: void;
   otherComputerForget: MachineResult;
   otherComputerRename: MachineResult;
@@ -2067,7 +2071,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   retryBotHome: void;
   otherComputerPhoneCode: OtherComputerPhoneCode;
   backgroundEngineCheck: void;
-  backgroundEngineCancel: void;
+  backgroundEngineCancel: boolean;
   backgroundEngineLook: BackgroundEngineAnswer;
   backgroundEngineConnect: BackgroundEngineAnswer;
   backgroundEngineWithout: BackgroundEngineAnswer;

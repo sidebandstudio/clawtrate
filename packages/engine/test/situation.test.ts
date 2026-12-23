@@ -312,8 +312,10 @@ describe("the text a bot's session starts with", () => {
       imported: { taskId: "0f8e2a52-9c1d-4b7e-8a3f-5d6c7b8a9e01" },
       permissions: "ask",
       agent: "codex",
+      askFirst: Array.from({ length: 64 }, (_, n) => `mcp__${"m".repeat(177)}${n}`),
     };
     const full = buildSituation(largest);
+    expect(full).toMatch(/ and 63 more: if they say no/);
     expect(full).toContain("with read_task, task id");
     expect(full).toContain(ASKS_FIRST_TEXT);
     expect(full).toContain(CODEX_DECLINED_TEXT);

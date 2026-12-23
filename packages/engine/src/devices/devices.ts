@@ -7,12 +7,13 @@ import { isIP } from "node:net";
 import type { DirectRequest } from "../bots/work.ts";
 import { noKeyOf, type EngineKey } from "../lan/key.ts";
 import { LAN_HOST, LAN_NO_ADDRESS, type LanShown } from "../lan/lan.ts";
-import type { Payload } from "../types.ts";
 import type { From } from "../turns/speaker.ts";
+import type { Payload } from "../types.ts";
 import {
   isDeviceName,
   type DeviceSummary,
   type JoinRequest,
+  type ShellJoining,
   type Scope,
   type Sharing,
 } from "../wire/frames.ts";
@@ -21,6 +22,13 @@ import { MARK_WORDS } from "./mark-words.ts";
 import type { MarkWays } from "./mark.ts";
 import { pushChoicesFrom, type PushChoices } from "./push.ts";
 import type { DeviceRows, Joined } from "./rows.ts";
+
+/**
+ * Quotation marks of every kind, a run of them as one, and the signs that look like one: those that
+ * look like half of one, such as an accent on its own, only two or more together.
+ */
+const QUOTES =
+  /[\p{Quotation_Mark}\u02ba\u02dd\u02ee\u02f5\u02f6\u05f4\u2032-\u2037\u2057\u275b-\u2760\u3003\u{1f676}-\u{1f678}]+|[\u0060\u00b4\u02bc]{2,}/gu;
 
 /** A code is good this long after it is made. */
 export const PAIR_CODE_TTL_MS = 5 * 60_000;
@@ -214,8 +222,11 @@ export interface Devices {
    * answer stands. A refusal's sentence, or undefined once answered.
    */
   answer(id: string, yes: boolean, by: string | undefined): string | undefined;
-  /** The devices waiting for a yes, the longest waiting first. */
-  joins(): JoinRequest[];
+  /**
+   * The devices waiting for a yes, the longest waiting first, and the last one answered since the
+   * engine started; undefined while no device would wait.
+   */
+  joins(): Omit<ShellJoining, "letIn"> | undefined;
   /** Whether the device may say yes: it may change settings, and said it runs on another computer. */
   mayLetIn(id: string): boolean;
   /** Keeps where the device says it runs. Once on the engine's own computer, it stays there. */
@@ -242,6 +253,8 @@ export interface Devices {
   name(id: string): string | undefined;
   /** The person of the team the device belongs to; null for the original owner's and nobody's. */
   person(id: string): string | null;
+  /** Whether the person has a device here now. */
+  has(person: string): boolean;
   rename(id: string, name: string): boolean;
   /**
    * Mark or unmark a live device pairing without changing its scopes or extending its life; what
@@ -320,6 +333,7 @@ export function createDevices(options: DevicesOptions): Devices {
   let sharing = rows.sharing();
   let joined = rows.joined();
   const waiting = new Map<string, Join>();
+  let answered: ShellJoining["answered"];
   // No count of failed pairings is kept: a 100-bit code cannot be guessed, and dropping codes
   // after failures would let any program on the network keep the owner from pairing at all.
   let codes: Code[] = [];
@@ -416,6 +430,7 @@ export function createDevices(options: DevicesOptions): Devices {
     const level: Joined = session.here === true ? "here" : "device";
     if (joined === "here" || joined === level) return;
     rows.setJoined((joined = level));
+    if (doorWaits()) options.joinsChanged?.();
   };
 
   /** A use of a live session: its last use moves, and is written once in a while. */
@@ -443,6 +458,13 @@ export function createDevices(options: DevicesOptions): Devices {
   const endJoin = (join: Join, end: JoinEnd): void => {
     if (unwait(join)) join.ended(end);
   };
+  /** Whether a device that gives a code made for the control socket waits, as things are now. */
+  const doorWaits = (): boolean => {
+    const { waitForYes = "never" } = options;
+    return waitForYes === "always"
+      ? joined !== undefined
+      : waitForYes === "after-here" && joined === "here";
+  };
   const mayLetIn = (id: string): boolean => {
     const session = sessions.get(id);
     return (
@@ -457,7 +479,8 @@ export function createDevices(options: DevicesOptions): Devices {
   const request = ({ id, codeId, name, askedAt, expiresAt }: Join): JoinRequest => ({
     id,
     codeId,
-    name,
+    // An app shows it in quotation marks of its own.
+    name: name.replace(QUOTES, "'"),
     askedAt,
     expiresAt,
   });
@@ -511,13 +534,7 @@ export function createDevices(options: DevicesOptions): Devices {
       return found?.work === work && fits(found.host, via) ? found : undefined;
     },
     redeem(code, name, asker) {
-      const { waitForYes = "never" } = options;
-      const waits =
-        code.door &&
-        (waitForYes === "always"
-          ? joined !== undefined
-          : waitForYes === "after-here" && joined === "here");
-      if (!waits) return { session: open(code, name, asker?.here) };
+      if (!code.door || !doorWaits()) return { session: open(code, name, asker?.here) };
       if (asker?.waits !== true) return { refused: "protocol" };
       codes = codes.filter((each) => each !== code);
       const askedAt = now();
@@ -548,15 +565,20 @@ export function createDevices(options: DevicesOptions): Devices {
       if (join === undefined) return NO_SUCH_REQUEST;
       if (yes && (by === undefined || !mayLetIn(by))) return LET_IN_ELSEWHERE;
       if (!yes) {
+        answered = { id, yes };
         endJoin(join, "declined");
         return undefined;
       }
+      if (join.there()) answered = { id, yes };
       unwait(join);
       if (!join.there()) return NO_SUCH_REQUEST;
       join.letIn();
       return undefined;
     },
-    joins: () => [...waiting.values()].map(request),
+    joins: () =>
+      doorWaits() || waiting.size > 0
+        ? { requests: [...waiting.values()].map(request), ...(answered && { answered }) }
+        : undefined,
     mayLetIn,
     setHere(id, here) {
       const session = sessions.get(id);
@@ -601,6 +623,8 @@ export function createDevices(options: DevicesOptions): Devices {
     machineEnded: (token) => rows.endedMachine(digest(token).toString("hex")),
     name: (id) => sessions.get(id)?.name,
     person: (id) => sessions.get(id)?.personId ?? null,
+    has: (person) =>
+      [...sessions.values()].some((each) => each.personId === person && !expired(each)),
     rename(id, name) {
       const session = live().find((each) => each.id === id && !isMachine(each));
       if (session === undefined) return false;
@@ -726,13 +750,13 @@ export interface Caller {
   door?: true;
   /** The original owner: their credential, or a device they marked as theirs. */
   owner?: true;
+  /** Who it is, as a command's messages keep them; undefined for one that may send none. */
+  from?: From;
   /** The name from this authenticated pairing, never from the call's payload. */
   deviceName?: string;
   /** Whether its device session has ended since the call came, for a call that was held. */
   removed?: () => boolean;
   host: string;
-  /** What the connection that asks is allowed, and whether it is the original owner's own. */
-  from?: From;
   /** It came in by the owner's own hosts, here or through a forward: no phone can use its host. */
   ownHost?: true;
 }

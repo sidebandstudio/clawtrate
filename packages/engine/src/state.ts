@@ -17,6 +17,7 @@ import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
 import { CONNECTION_PROJECTORS, connectionView, LOCAL_PERSON } from "./connections/record.ts";
 import { broughtIn, type Outside } from "./chat/tables.ts";
+import { ownerName, PEOPLE_PROJECTORS } from "./devices/people.ts";
 import type { Role } from "./devices/roles.ts";
 import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
 import { T3_PROJECTORS, t3View } from "./t3code/record.ts";
@@ -241,7 +242,14 @@ function keptLine(
   row: Row,
 ): Pick<
   Message,
-  "line" | "limitLowered" | "weekLowered" | "unfinished" | "weekLine" | "chatGiven" | "chatStopped"
+  | "line"
+  | "limitLowered"
+  | "weekLowered"
+  | "unfinished"
+  | "t3Code"
+  | "weekLine"
+  | "chatGiven"
+  | "chatStopped"
 > {
   if (row.line_json == null) return { line: lineOf(row) };
   const line = JSON.parse(String(row.line_json)) as
@@ -250,6 +258,7 @@ function keptLine(
         | Message["limitLowered"]
         | Message["weekLowered"]
         | Message["unfinished"]
+        | Message["t3Code"]
         | Message["weekLine"]
         | Message["chatStopped"]
       >
@@ -263,6 +272,7 @@ function keptLine(
   }
   if (line.kind === "team-chat-stopped") return { line: null, chatStopped: line };
   if (line.kind === "run-unfinished") return { line: null, unfinished: line };
+  if (line.kind === "t3-thread") return { line: null, t3Code: line };
   if (
     line.kind === "week-limit-reached" ||
     line.kind === "week-uncounted" ||
@@ -426,6 +436,8 @@ const SQL_TASKS_STARTED = "SELECT tasks FROM message_starts WHERE first_message_
 const SQL_TEAM = "SELECT 1 FROM people LIMIT 1";
 const SQL_SEVERAL = "SELECT 1 FROM people WHERE removed_at IS NULL LIMIT 1";
 const SQL_PERSON = "SELECT name, role, removed_at FROM people WHERE id = ?";
+const SQL_PEOPLE =
+  "SELECT id, name, role FROM people WHERE removed_at IS NULL ORDER BY added_at, rowid";
 // For real work a message from a service counts as its sender's also where it only got an answer, as
 // one they sent from elsewhere does: someone else's words in it are told of by `outside`.
 const SQL_PEOPLE_IN = `SELECT CASE WHEN messages.via IS NULL OR ?2 = 1 THEN messages.person_id
@@ -452,6 +464,13 @@ const SQL_NOT_FROM = `SELECT 1 FROM messages
            WHERE id = ?1 AND title_person IS NOT NULL AND title_person IS NOT ?2
            LIMIT 1`;
 const SQL_TITLE = "SELECT title_person, title_source FROM tasks WHERE id = ?";
+const SQL_OWN_CHATS = `SELECT id FROM tasks WHERE person_id = ?1 AND NOT EXISTS (
+             SELECT 1 FROM messages WHERE messages.task_id = tasks.id AND role = 'person'
+               AND from_bot IS NULL AND source IS NULL AND answers_json IS NULL
+               AND ${WHOSE} IS NOT ?1)`;
+const SQL_WRITERS = `SELECT id, ${WHOSE} AS person_id, ${PERSON_WROTE} AS wrote,
+             ${UNKNOWN_WORDS} AS unknown
+           FROM messages WHERE id IN (SELECT value FROM json_each(?))`;
 const SQL_MEMBERS_IN = `SELECT ${WHOSE} AS person_id FROM messages WHERE task_id = ?1 AND allowed = 'operate'
              AND NOT ${PRESSED}
            UNION SELECT person_id FROM handoffs
@@ -585,6 +604,15 @@ export function stateView(
       if (row === undefined) return undefined;
       return { name: String(row.name), role: row.role as Role, removed: row.removed_at !== null };
     },
+    people: () =>
+      stmt(db, SQL_PEOPLE)
+        .all()
+        .map((row) => ({
+          id: String(row.id),
+          name: String(row.name),
+          role: row.role as Role,
+        })),
+    ownerName: () => ownerName(db),
     peopleIn: (taskId, forWork = false) =>
       stmt(db, SQL_PEOPLE_IN)
         .all(taskId, forWork ? 1 : 0)
@@ -618,6 +646,24 @@ export function stateView(
     chatFrom(taskId) {
       const person = stmt(db, "SELECT person_id FROM tasks WHERE id = ?").get(taskId)?.person_id;
       return person == null ? null : String(person);
+    },
+    ownChats: (person) =>
+      new Set(
+        stmt(db, SQL_OWN_CHATS)
+          .all(person)
+          .map((row) => String(row.id)),
+      ),
+    writersOf(messageIds) {
+      const owner = readMeta(db, LOCAL_PERSON) ?? null;
+      return new Map(
+        stmt(db, SQL_WRITERS)
+          .all(JSON.stringify(messageIds))
+          .map((row) => {
+            const { person } = speakerFrom(row);
+            const sender = person ?? (row.unknown === 1 ? null : owner);
+            return [String(row.id), { person, sender: row.wrote === 1 ? sender : undefined }];
+          }),
+      );
     },
     membersIn: (taskId) =>
       stmt(db, SQL_MEMBERS_IN)
@@ -775,6 +821,7 @@ export const PROJECTORS: Record<string, Projector> = {
       event.payload.limitLowered ??
       event.payload.weekLowered ??
       event.payload.unfinished ??
+      event.payload.t3Code ??
       event.payload.chatStopped ??
       event.payload.routineSkipped ??
       weekLine ??
@@ -834,10 +881,13 @@ export const PROJECTORS: Record<string, Projector> = {
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);
     const { startsTurn } = event.payload;
-    // A late message from another bot is news in its task, and so is its bot's limit reached.
+    // A late message from another bot, or of a T3 Code thread, is news in its task, and so is its
+    // bot's limit reached.
     // Returned answers of this bot follow the same read rule as its other answers, based on who
     // follows the task.
-    const late = typeof event.payload.fromTask === "string" && typeof startsTurn !== "string";
+    const late =
+      (typeof event.payload.fromTask === "string" || event.payload.t3Code != null) &&
+      typeof startsTurn !== "string";
     if (weekLine !== undefined) keepWeekTold(db, weekLine, event.occurredAt);
     if (
       (late && event.payload.role === "person") ||
@@ -917,6 +967,7 @@ export const PROJECTORS: Record<string, Projector> = {
     ]),
   ),
   ...TASK_PROJECTORS,
+  ...PEOPLE_PROJECTORS,
   ...BOT_PROJECTORS,
   ...MAKE_PROJECTORS,
   ...LEARNED_PROJECTORS,

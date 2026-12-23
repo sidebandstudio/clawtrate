@@ -23,6 +23,7 @@ import {
   type StoredEvent,
   type T3Call,
   type T3CallOutcome,
+  type T3Watch,
   type TaskChange,
   type TaskLink,
   type Turn,
@@ -156,6 +157,15 @@ const T3_OUTCOMES: ReadonlySet<unknown> = new Set<T3CallOutcome>([
   "failed",
 ]);
 
+const T3_WATCHES: ReadonlySet<unknown> = new Set<T3Watch>([
+  "working",
+  "waiting",
+  "finished",
+  "failed",
+  "stopped",
+  "expired",
+]);
+
 /** What a `t3.call.changed` event says of a call: its whole row, as the engine's projector keeps it. */
 function t3CallOf(payload: Payload): T3Call {
   const own = (key: string) =>
@@ -171,6 +181,7 @@ function t3CallOf(payload: Payload): T3Call {
     ...own("computer"),
     ...own("runId"),
     ...own("reason"),
+    ...(T3_WATCHES.has(payload.watch) ? { watch: payload.watch as T3Watch } : {}),
   };
 }
 /** A work item's key: an item's id is its turn's own. */
@@ -359,6 +370,9 @@ export const PROJECT: Record<string, Projector> = {
       }),
       ...(payload.unfinished != null && {
         unfinished: payload.unfinished as NonNullable<Message["unfinished"]>,
+      }),
+      ...(payload.t3Code != null && {
+        t3Code: payload.t3Code as NonNullable<Message["t3Code"]>,
       }),
       ...(payload.chatStopped != null && {
         chatStopped: payload.chatStopped as NonNullable<Message["chatStopped"]>,
@@ -784,7 +798,7 @@ export const PROJECT: Record<string, Projector> = {
         ? record
         : editRequest(record, { ...answers }, (request) => {
             if (request.status !== "answered") return request;
-            const { answeredAt: _, ...open } = request;
+            const { answeredAt: _, answeredBy: __, ...open } = request;
             return { ...open, status: "open", answer: null };
           });
     return {

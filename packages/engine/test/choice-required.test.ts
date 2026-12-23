@@ -105,6 +105,7 @@ describe("a turn of an agent that needs a chosen model, started as the bot chang
         subscription: bot.subscription,
         ...(bot.model === null ? {} : { model: bot.model }),
         fast: bot.fast,
+        ...(bot.askFirst !== undefined && { askFirst: bot.askFirst }),
         instructions: "",
       };
       whileResolving.shift()?.(db);
@@ -181,5 +182,14 @@ describe("a turn of an agent that needs a chosen model, started as the bot chang
     const e = engine([(db) => db.prepare("UPDATE bots SET fast = 1 WHERE id = 'oc'").run()]);
     expect(await e.turn()).toMatchObject({ status: "finished", subscriptionId: "A" });
     expect(e.scripted.opened).toHaveLength(1);
+  });
+
+  it("#4320: a tool the bot asks about, set while resolving, is one its session is opened with", async () => {
+    const askFirst = ["mcp__clawtrate__message_bot"];
+    const set = (db: DatabaseSync) =>
+      db.prepare("UPDATE bots SET ask_first_json = ?").run(JSON.stringify(askFirst));
+    const e = engine([set]);
+    expect(await e.turn()).toMatchObject({ status: "finished" });
+    expect(e.scripted.opened.map((each) => each.askFirst)).toEqual([askFirst]);
   });
 });

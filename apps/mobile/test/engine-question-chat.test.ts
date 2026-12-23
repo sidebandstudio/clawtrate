@@ -26,6 +26,7 @@ type Sheet = {
 const native = vi.hoisted(() => ({
   sheets: [] as Sheet[],
   keyboard: new Set<{ event: string; run: (event: unknown) => void }>(),
+  opened: [] as string[],
 }));
 
 vi.mock("react-native", async () => {
@@ -51,7 +52,7 @@ vi.mock("react-native", async () => {
       metrics: () => undefined,
       dismiss: () => {},
     },
-    Linking: { openURL: async () => {} },
+    Linking: { openURL: async (url: string) => void native.opened.push(url) },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
     ActionSheetIOS: {
       showActionSheetWithOptions: (options: Sheet["options"], choose: Sheet["choose"]) =>
@@ -123,6 +124,7 @@ const AFTER: ScriptStep[] = [{ type: "say", pieces: ["Noted."] }];
 beforeEach(() => {
   vi.mocked(notificationAsync).mockClear();
   native.sheets = [];
+  native.opened = [];
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -497,6 +499,28 @@ describe("a bot's question card in a chat on the engine", () => {
     expect(one(renderer, "composer-field").props.placeholder).toBe(`Ask ${chat.bot().name}`);
     await press(one(renderer, "question-option-B"));
     expect(chat.sent("request.answer")).toMatchObject([{ answer: { optionId: "ridge" } }]);
+  });
+
+  it("#4731: a question's link shows its words and opens as a message's does; an approval's text stays as written", async () => {
+    const address = `https://plants.example.com/${"seedlings".repeat(70)}`;
+    const prompt = `Read [the guide](${address}). Move the pots?`;
+    for (const kind of ["question", "approval"] as const) {
+      native.opened = [];
+      const { renderer } = await asked([{ ...ASKING[0]!, kind, prompt } as ScriptStep]);
+      const title = one(renderer, "question-title");
+      const links = title.findAll(
+        (node) => typeof node.type === "string" && node.props.accessibilityRole === "link",
+      );
+      if (kind === "approval") {
+        expect(textOf(title)).toBe(prompt);
+        expect(links).toHaveLength(0);
+        continue;
+      }
+      expect(textOf(title)).toBe("Read the guide. Move the pots?");
+      expect(links.map(textOf)).toEqual(["the guide"]);
+      await press(links[0]!);
+      expect(native.opened).toEqual([address]);
+    }
   });
 
   const approval = (allow: string): ScriptStep[] => [

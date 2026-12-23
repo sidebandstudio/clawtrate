@@ -1103,6 +1103,42 @@ describe("the hook before each tool is used, when asking", () => {
     expect(stand.events).toEqual([]);
   });
 
+  it("#4320: puts each call of a tool the bot asks about to the person in full access, a helper's too, with no answer for good", async () => {
+    const at = folder();
+    const events: AgentEvent[] = [];
+    const tools = ["mcp__mail__send", "mcp__my-docs"];
+    const rules = { deny: ["mcp__my_docs__drop"] };
+    const asks = new Asks(
+      (event) => events.push(event),
+      ...([false, undefined, at, undefined, rules, undefined, false, false, tools] as const),
+    );
+    const hook = (tool: string, more = {}) => asks.beforeTool("t", hookInput(at, tool, {}, more));
+    const ask = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask" } };
+    // The same call twice; and one of a whole server, however its name is spelled.
+    for (const [n, tool] of [
+      "mcp__mail__send",
+      "mcp__mail__send",
+      "mcp__My_Docs__read",
+    ].entries()) {
+      expect(await hook(tool, { agent_id: "helper-1" })).toEqual(ask);
+      const card = await decided(asks, events, n, tool, { to: "Bo" });
+      expect(card).toMatchObject({ kind: "approval", ruleAsked: true, action: { tool } });
+      expect(card).not.toHaveProperty("action.exact");
+      expect((card as RequestEvent).options.map(({ label }) => label)).toEqual([
+        "Allow",
+        "Decline",
+      ]);
+    }
+    // What the rules deny is refused, and nothing else asks.
+    expect(await hook("mcp__my_docs__drop")).toMatchObject({
+      hookSpecificOutput: { permissionDecision: "deny" },
+    });
+    for (const tool of ["mcp__mail__read", "Bash"]) {
+      expect(await hook(tool)).toEqual({});
+      expect(await decided(asks, events, 9, tool, { command: "ls" })).toBe("allowed");
+    }
+  });
+
   it("answers nothing with full access", async () => {
     const at = folder();
     const asks = new Asks(() => {}, false, undefined, at);

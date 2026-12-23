@@ -400,6 +400,30 @@ const scrollToChat = (selector: Selector, direction: "UP" | "DOWN", ms = 30_000)
   still,
 ];
 /**
+ * Where the element `id` stands, from Maestro's `raw` hierarchy, and from where to where its list is
+ * shown: what is around it as wide as the screen ends where that list does. Null when it isn't there.
+ */
+function inItsList(raw: string, id: string) {
+  type Element = { attributes?: Record<string, string>; children?: Element[] };
+  type Span = { top: number; bottom: number };
+  let wide = 0;
+  let found: { at: Span; list: Span } | null = null;
+  const visit = (node: Element, list: Span) => {
+    const bounds = node.attributes?.bounds?.match(/-?\d+/g)?.map(Number);
+    if (bounds?.length === 4) {
+      const [x1, top, x2, bottom] = bounds as [number, number, number, number];
+      wide = Math.max(wide, x2 - x1);
+      if (node.attributes!["resource-id"] === id) found ??= { at: { top, bottom }, list };
+      // A wrapper that takes no room itself says nothing of the list.
+      if (x2 - x1 >= wide && bottom > top)
+        list = { top: Math.max(list.top, top), bottom: Math.min(list.bottom, bottom) };
+    }
+    for (const child of node.children ?? []) visit(child, list);
+  };
+  visit(JSON.parse(raw.slice(raw.indexOf("{"))) as Element, { top: -Infinity, bottom: Infinity });
+  return found as { at: Span; list: Span } | null;
+}
+/**
  * How long a scroll may take while the text is at its largest size. Each row is then several
  * times taller, so reaching a row takes several times as many swipes, and on a hosted runner
  * each look, swipe and settle takes about four times as long as locally (#541). Like the
@@ -9153,16 +9177,33 @@ describe("the iOS app", () => {
           await engineModel(url, credential, fern, "garden-retired");
           textSize(size);
           launch({ fresh: true, engine: true });
-          await picturedSteps(`engine-fast-refused-${tag}`, [
+          await steps(`engine-fast-refused-open-${tag}`, [
             waitFor({ id: "home" }, 120_000),
             homeRow({ id: `bot-${fern}` }),
             ...openBotTasks(fern),
             waitFor({ id: `bot-tasks-${fern}` }, 20_000),
             tap({ id: "bot-name", text: "Fern" }),
             waitFor({ id: "bot-profile" }, 20_000),
-            scrollTo(fast, "DOWN", SETTINGS_SCROLL_MS),
+            {
+              scrollUntilVisible: {
+                element: fast,
+                direction: "DOWN",
+                timeout: SETTINGS_SCROLL_MS,
+                centerElement: true,
+              },
+            },
             still,
             waitFor({ ...fast, enabled: true }, 30_000),
+          ]);
+          // Maestro counts a switch as in view once it is on the screen, also in the strip under a
+          // list that ends above the screen's edge: nobody sees it there, and a press reaches nothing.
+          // One reading can take over a minute on a busy Mac.
+          const shown = inItsList(await screenText(AbortSignal.timeout(180_000)), fast.id);
+          const words = `the switch, ${JSON.stringify(shown?.at)}, is whole in its list, ${JSON.stringify(shown?.list)}`;
+          expect(shown, "the switch is on the screen").not.toBeNull();
+          expect(shown!.at.top, words).toBeGreaterThanOrEqual(shown!.list.top);
+          expect(shown!.at.bottom, words).toBeLessThanOrEqual(shown!.list.bottom);
+          await picturedSteps(`engine-fast-refused-${tag}`, [
             tap({ ...fast, enabled: true }),
             waitFor(refused, 30_000),
             notSee(fast),

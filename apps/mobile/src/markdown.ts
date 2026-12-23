@@ -20,6 +20,7 @@ import type { Nodes, PhrasingContent, RootContent } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
+import { questionTree } from "../../../packages/engine/src/question-words.ts";
 import { FILE_LINK } from "./file-links.ts";
 import { REDACTED } from "./host/secrets.ts";
 
@@ -432,6 +433,21 @@ export function parseMarkdown(
   } finally {
     marking = null;
   }
+}
+
+/**
+ * A bot's question as its card draws it: only what can stand inside a line (`questionTree`), each
+ * paragraph read as a message's, a blank line between two. Null when the parser can't read it.
+ */
+export function questionInlines(text: string): Inline[] | null {
+  const tree = questionTree(text);
+  if (tree === null) return null;
+  return tree.children.flatMap((block, at): Inline[] => [
+    ...(at === 0 ? [] : [{ t: "text" as const, text: "\n\n" }]),
+    ...(block.type === "paragraph"
+      ? blockInlines(block.children, text)
+      : [{ t: "text" as const, text: textOf(block) }]),
+  ]);
 }
 
 function markdownTree(text: string) {

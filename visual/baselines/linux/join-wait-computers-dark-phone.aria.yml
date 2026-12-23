@@ -7,8 +7,10 @@
   - paragraph: "No other device? Run this in Terminal on this Mac:"
   - code: sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine --here
   - button "Copy command"
+  - paragraph: It prints a link. Press Enter link and paste it here.
   - status: Waiting for your yes on another device.
   - button "Cancel"
+  - button "Enter link"
   - group "Where your bots live":
     - heading "Where your bots live" [level=4]
     - button "This MacYour bots This device · main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands"

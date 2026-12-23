@@ -5,6 +5,7 @@ import {
   enforceState,
   initialState,
   type BotHome,
+  type ClawtrateState,
   type ClawtrateBridge,
   type ConnectionState,
   type FoundMachine,
@@ -696,12 +697,16 @@ describe("#3973: several computers over SSH", () => {
 
 describe("#4082: removing any computer", () => {
   /** The Remove sheet for `homelab`, not in use, opened on the host's last `removal`. */
-  const sheet = (removal: MachineResult | null, names: Partial<Machine> = {}) =>
+  const sheet = (
+    removal: MachineResult | null,
+    names: Partial<Machine> = {},
+    state: Partial<ClawtrateState> = {},
+  ) =>
     renderToStaticMarkup(
       createElement(BridgeProvider, {
         bridge: {
           info: { kind: "desktop", version: "1.0.0" } as HostInfo,
-          getState: () => ({ ...initialState, connection: base }),
+          getState: () => ({ ...initialState, connection: base, ...state }),
           subscribe: () => () => {},
           send: () => new Promise(() => {}),
           invoke: () => new Promise(() => {}),
@@ -723,6 +728,18 @@ describe("#4082: removing any computer", () => {
         }),
       }),
     ).replaceAll("&#x27;", "'");
+
+  it("#4124: removing this Mac from this app says beforehand what lets it back in, where a device waits", () => {
+    const back =
+      "To come back, it needs a yes on another device, or the administrator's command on this Mac.";
+    const joining = { letIn: false, requests: [] };
+    const here = { kind: "here", name: "this Mac", state: "connected" } as const;
+    expect(sheet(null, { ...here, current: true }, { joining })).toContain(back);
+    expect(sheet(null, { ...here, current: true })).not.toContain(back);
+    // Another computer's bots are shown: what is known is that one's.
+    expect(sheet(null, { thisMac: true, kind: "code" }, { joining })).not.toContain(back);
+    expect(sheet(null, { current: true }, { joining })).not.toContain(back);
+  });
 
   it("#4082: a removal whose write here failed says the computer is still listed, with Try again only", () => {
     const failed = { state: "save-failed" } as MachineResult;

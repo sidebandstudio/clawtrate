@@ -38,6 +38,7 @@ import { canOperate } from "../../../../packages/ui/src/access.ts";
 import {
   answersAtOnce,
   answersOf,
+  asksApproval,
   chooseOption,
   dismissName,
   draftOf,
@@ -74,6 +75,7 @@ import { useRuntime } from "../runtime.ts";
 import { accessibilitySize, FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { Access } from "./Access.tsx";
 import { ArrowUpIcon, CheckIcon, CloseIcon } from "./icons.tsx";
+import { QuestionText } from "./Markdown.tsx";
 import { Button, RoundButton, Txt } from "./ui.tsx";
 
 /** Option rows and the own-answer field at touch size (section 13, Phone). */
@@ -414,6 +416,7 @@ function Pending({
   const stack = accessibilitySize(useWindowDimensions().fontScale);
   const live = source.kind === "live" ? source.card : null;
   const late = source.kind === "late" ? source.card : null;
+  const plain = live !== null && asksApproval(live);
   const submitting = live?.submitting === true;
   const skip = late !== null || questionKind(items[0]?.id) === "needs";
   const several = items.length > 1;
@@ -570,7 +573,15 @@ function Pending({
           weight="strong"
           style={{ flex: 1 }}
         >
-          {late ? itemTitle(items[0]!) : pendingTitle(items, name)}
+          {several && !late ? (
+            pendingTitle(items, name)
+          ) : (
+            <QuestionText
+              text={late ? itemTitle(items[0]!) : pendingTitle(items, name)}
+              size={S["text-lg"]}
+              plain={plain}
+            />
+          )}
         </Txt>
         {!readOnly && (
           <RoundButton
@@ -604,7 +615,7 @@ function Pending({
                     {`${itemCount(number, items.length)}  `}
                   </Txt>
                 )}
-                {itemTitle(item)}
+                <QuestionText text={itemTitle(item)} size={S["text-base"]} plain={plain} />
               </Txt>
             )}
             {item.multiSelect && (

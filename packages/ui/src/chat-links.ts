@@ -11,7 +11,10 @@ import {
 import type { AskedService } from "./connections/ServiceLinks.tsx";
 
 /** A link that opens a chat, or can't. */
-export type ChatDelivery = Exclude<ChatLinkDelivery, { status: "pair" | "connections" }>;
+export type ChatDelivery = Exclude<
+  ChatLinkDelivery,
+  { status: "pair" | "connections" | "waiting" }
+>;
 
 /** What the sidebar says about a chat link (F-248). */
 export const LINK_WORDS = {

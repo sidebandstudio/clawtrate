@@ -11,10 +11,10 @@ import { googleAccounts, offeredGroups, type GoogleOptions } from "./connections
 import { grantSet } from "./connections/record.ts";
 import { retryEffectHandlers } from "./turns/retry.ts";
 import {
-  canAskEveryTime,
   canAskEveryTimeNow,
   canAskFirst,
   createAgentWork,
+  knownToAskEveryTime,
   type AgentSetUp,
   type AgentWork,
 } from "./agents/setup.ts";
@@ -86,7 +86,7 @@ import { TOOLS_RULES, TOOLS_RULES_ELSEWHERE } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
 import { createLibrary, type Library } from "./library/library.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
-import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
+import { createToolEndpoint, NOT_ELSEWHERE, type ToolEndpoint } from "./tools/server.ts";
 import { keepWork, moveWords, type KeptWork } from "./keep-work.ts";
 import { MOVE_NOT_JOINED, moveLander, ownBots, type OwnBots } from "./move.ts";
 import { createMachineHub, ITS_MACHINE, MOVE_BOTS_MAX, REMOTE_TURNS_OFF } from "./remote.ts";
@@ -112,6 +112,7 @@ import type { Command, CommitResult } from "./types.ts";
 import { IN_APP_UPDATE, updateCallers, type StartUpdate } from "./update-calls.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type Worker } from "./worker.ts";
 import { findT3 } from "./t3code/find.ts";
+import { createT3Watcher, type T3Watcher } from "./t3code/watch.ts";
 import { t3CodeReaders, type T3CodeReach } from "./tools/t3code.ts";
 import { DIAL_MS, RECONNECT_MAX_MS } from "./work.ts";
 
@@ -503,6 +504,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let uploads: Uploads | undefined;
   let library: Library | undefined;
   let scheduler: CheckInScheduler | undefined;
+  let t3Watcher: T3Watcher | undefined;
   let programs: AgentWork | undefined;
   // The owner's apps that carry out a change to their computers, as the server and the tools share it.
   const computers = createComputerRequests();
@@ -544,6 +546,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     try {
       // No check-in fires once the close has begun.
       scheduler?.stop();
+      // Nor is T3 Code asked again; a command under way ends with it.
+      const t3Closed = t3Watcher?.stop();
       // Nothing more comes in or is posted.
       chats?.close();
       const controlClosed = control?.close();
@@ -579,6 +583,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       await controlClosed;
       await sessionsClosed;
       await programsClosed;
+      await t3Closed;
       await Promise.race([stopped, giveUp]);
       cancel();
     } finally {
@@ -962,7 +967,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       live,
       tools,
       programs,
-      canAskEveryTime: (agent) => canAskEveryTime(agents, agent),
+      canAskEveryTime: (agent) => knownToAskEveryTime(agents, agent),
       canAskEveryTimeNow: (agent, botId) =>
         canAskEveryTimeNow(agents, agent, { env, cwd: join(botsRoot, botId) }),
       runsOnItsOwn: options.runsOnItsOwn === true,
@@ -1040,7 +1045,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         checkImports({ record, at: clock.now() });
       }
       const { computer } = options;
-      const situation = createSituation({ record, botsRoot, clock, ...(computer && { computer }) });
+      const situation = createSituation({
+        record,
+        botsRoot,
+        clock,
+        ...(computer && { computer }),
+        notElsewhere: NOT_ELSEWHERE,
+      });
       runner = createTurnRunner({
         record,
         limitReads,
@@ -1112,6 +1123,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         }),
       });
       scheduler.start();
+      if (t3Code !== undefined) {
+        t3Watcher = createT3Watcher({ record, clock, t3: t3Code });
+        t3Watcher.start();
+      }
       const { chat } = options;
       if (chat) {
         chats = new ChatServices({

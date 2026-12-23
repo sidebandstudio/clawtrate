@@ -681,6 +681,7 @@ export const STEP: Bound = flagged<Step>()({
     files: list(MAX_BOT_MESSAGE_FILES, messageFile, { pool: "messageFiles" }),
     outcome: ENUM,
     refusal: text(MAX_FILES_REFUSAL_CHARS),
+    going: FLAG,
     replied: FLAG,
   }),
   startedTask: ID,
@@ -693,6 +694,7 @@ export const STEP: Bound = flagged<Step>()({
     sent: text(MAX_T3_SENT_CHARS),
     outcome: ENUM,
     reason: text(MAX_T3_REASON_CHARS),
+    watch: ENUM,
   }),
   // A tool's name is an id: a cut one would name another tool. The engine's are at most 64
   // letters and digits (`ENGINE_TOOL_NAME`), 66 JSON characters with its quotes, and a client
@@ -1450,6 +1452,7 @@ const interSession = flagged<InterSessionMessage>()({
   timestamp: NUMBER,
   runId: ID,
   files: list(MAX_BOT_MESSAGE_FILES, messageFile, { pool: "messageFiles" }),
+  t3Code: FLAG,
 });
 const linkedRun = object<LinkedRun>()({
   id: ID,
@@ -2817,6 +2820,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         expiresAt: NUMBER,
       }),
     ),
+    answered: object<NonNullable<Joining["answered"]>>()({ id: ID, yes: FLAG }),
   }),
   engineWork: object<EngineWork>()({
     joined: FLAG,

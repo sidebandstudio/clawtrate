@@ -2,10 +2,16 @@
 // lead asks the others with `message_bot`, so every task its work starts is under the chat, as the
 // hand-offs kept it. This is where a chat is made, which one a task belongs to, and its one Stop.
 import type { DatabaseSync } from "node:sqlite";
-import { ownWritten } from "../tools/written.ts";
-import { handoffStop, nextOrdinal, setAside, stopTurn, targetEnded } from "../turns/commands.ts";
+import {
+  handoffStop,
+  lineIn,
+  nextOrdinal,
+  setAside,
+  stopTurn,
+  targetEnded,
+} from "../turns/commands.ts";
 import { cancelled } from "../turns/retry.ts";
-import { speakerFrom, type Speaker } from "../turns/speaker.ts";
+import { speakerFrom, stoppedBy, type Speaker } from "../turns/speaker.ts";
 import { isChatNote, latestAttempt, toTurn, TURNS } from "../turns/state.ts";
 import { REPLY_GIVEN, unknownSince } from "../turns/task-result.ts";
 import type {
@@ -30,6 +36,7 @@ import {
   type Turn,
 } from "../wire/frames.ts";
 import { whyNotReady } from "./record.ts";
+import { endedIn, stoppedIn } from "./team-stop.ts";
 import { BOT_TEAM_GONE, BOT_TEAM_LEAD_GONE } from "./teams.ts";
 
 export const BOT_TEAM_CHAT_GONE = "That isn't a bot team's chat.";
@@ -284,53 +291,6 @@ export const botTeamChatView = (db: DatabaseSync): BotTeamChatView => ({
       .map((row) => String(row.id)),
 });
 
-/** Whether the message that waits in the chat is the person's or a routine's, not an answer. */
-function ownMessage(state: StateView, messageId: string): boolean {
-  const message = state.message(messageId);
-  if (message === undefined) return false;
-  if (message.checkInId !== null) return true;
-  return state.sentByClient(messageId) && message.answers === undefined;
-}
-
-/**
- * Whether a run in a helper's task is work of its own, that a Stop of the chat leaves alone: what
- * the person wrote in such a task or handed on from it, a routine's run there, and all that either
- * led to, as each message keeps its first (`turns/first-message.ts`). A message the person added to
- * a run is part of that run, and one they handed on from the chat is part of the chat.
- */
-function ownWork(
-  state: StateView,
-  chatId: string,
-  run: Pick<Turn, "taskId" | "messageId">,
-): boolean {
-  const first = state.message(state.firstMessage(run, []));
-  // Gone with its task: what the person wrote there can't be told from a "@" sent from the chat.
-  if (first === undefined) return true;
-  if (first.taskId === chatId) return false;
-  const joined = first.turnId === null ? undefined : state.turn(first.turnId);
-  if (joined !== undefined && joined.messageId !== first.id) return ownWork(state, chatId, joined);
-  const handoff = state.handoffOf(first.taskId);
-  const began = handoff?.turnId == null ? undefined : state.turn(handoff.turnId);
-  if (handoff !== undefined && began?.messageId === first.id) {
-    return handoff.tool === "person" && handoff.sourceTaskId !== chatId;
-  }
-  return first.checkInId !== null || state.sentByClient(first.id);
-}
-
-/**
- * The runs at work in `taskId`, the chat or a task under it, that a Stop of the chat ends: not a
- * message the person has waiting there, nor work that is a helper's own (`ownWork`). A retry's run
- * that waits is cancelled as that retry.
- */
-const endedIn = (state: StateView, chatId: string, taskId: string): Turn[] =>
-  state.activeTurns(taskId).filter((turn) => {
-    const queued = turn.status === "queued";
-    if (queued && turn.retryOf !== undefined) return false;
-    return taskId === chatId
-      ? !queued || !ownMessage(state, turn.messageId)
-      : !ownWork(state, chatId, turn);
-  });
-
 /** The tasks with a run going or waiting that nobody asked to stop. */
 export const AT_WORK = `SELECT id AS task_id FROM tasks
   WHERE status IN ('waiting', 'running', 'queued') AND EXISTS (
@@ -383,6 +343,7 @@ function stoppedLine(
   state: StateView,
   chatId: string,
   found: ChatStopped["runs"],
+  ordinal: number,
   messageId: string,
 ): NewEvent {
   const asked = state.askedInChat(chatId, BOT_TEAM_ASKED_MAX);
@@ -407,7 +368,6 @@ function stoppedLine(
   );
   const chatStopped: ChatStopped = { kind: "team-chat-stopped", runs: [...found, ...answered] };
   const text = "Everyone at work in this chat was stopped.";
-  const ordinal = nextOrdinal(state, chatId);
   return {
     kind: "message.sent",
     taskId: chatId,
@@ -439,37 +399,31 @@ export const BOT_TEAM_CHAT_DECIDERS: Record<string, Decider> = {
    * from it, however deep and from whichever run, one that waits for an approval too. What waits to
    * run is taken back, and so is a retry; an answer or a reply that waits is kept, and given to the
    * next run there. A message the person has waiting still runs, as after `turn.stop`, and so does
-   * what they started by themselves in a helper's task, with all it led to (`ownWork`).
+   * what they started by themselves in a helper's task, with all it led to (`ownWork`). With a team
+   * of people, the chat gets one line that says who stopped it, as after `turn.stop`.
    */
-  "botTeam.stop"(state, { payload }, newId) {
+  "botTeam.stop"(state, { payload, from: sender }, newId) {
     const chatId = typeof payload.taskId === "string" ? payload.taskId : "";
     const chat = state.botTeamChat(chatId);
     if (chat?.taskId !== chatId) return { refused: BOT_TEAM_CHAT_GONE };
     const events: NewEvent[] = [];
     const effects: NewEffect[] = [];
     const found: ChatStopped["runs"] = [];
-    for (const taskId of [chatId, ...state.tasksUnder(chatId)]) {
+    let under: Turn | undefined;
+    for (const { taskId, retries, runs } of stoppedIn(state, chatId)) {
       const inChat = taskId === chatId;
       const handoff = inChat ? undefined : state.handoffOf(taskId);
       // Not a person's doing in a helper's task, which stays read or unread.
       const from = (event: NewEvent): NewEvent =>
         inChat ? event : { ...event, payload: { ...event.payload, stoppedFrom: chatId } };
-      for (const retry of state.pendingRetries({ taskId })) {
-        if (inChat || !ownWork(state, chatId, { taskId, messageId: retry.messageId })) {
-          events.push(from(cancelled(retry, "stop")));
-        }
-      }
-      for (const turn of endedIn(state, chatId, taskId)) {
+      events.push(...retries.map((retry) => from(cancelled(retry, "stop"))));
+      for (const { turn, kept } of runs) {
         const queued = turn.status === "queued";
-        const message = state.message(turn.messageId);
-        const kept =
-          message !== undefined &&
-          (message.answers !== undefined ||
-            (message.fromTask !== undefined && !ownWritten(state, message)));
-        const stopped = queued && kept ? { events: [setAside(turn)], effects: [] } : stopTurn(turn);
+        const stopped = kept ? { events: [setAside(turn)], effects: [] } : stopTurn(turn);
+        if (!queued && stopped.events.length > 0) under ??= turn;
         events.push(...stopped.events.map(from));
         effects.push(...stopped.effects);
-        if (stopped.events.length > 0 && !(queued && kept)) {
+        if (stopped.events.length > 0 && !kept) {
           const waits = state.openRequests(taskId).some(({ turnId }) => turnId === turn.id);
           const was = queued ? "queued" : waits ? "waiting" : "working";
           found.push({ botId: state.task(taskId)!.botId, taskId, turnId: turn.id, was });
@@ -483,7 +437,12 @@ export const BOT_TEAM_CHAT_DECIDERS: Record<string, Decider> = {
         }
       }
     }
-    if (chat.open && found.length > 0) events.push(stoppedLine(state, chatId, found, newId()));
+    const by = under && stoppedBy(state, under.id, sender);
+    if (by !== undefined) events.push(lineIn(state, chatId, by, newId()));
+    if (chat.open && found.length > 0) {
+      const at = nextOrdinal(state, chatId) + (by === undefined ? 0 : 1);
+      events.push(stoppedLine(state, chatId, found, at, newId()));
+    }
     return { events, effects };
   },
 };

@@ -232,6 +232,15 @@ export type NotYet = {
   letIn: string | null;
 };
 
+/** Whether the bots in use are this Mac's background engine's, alone or beside the app's own. */
+export const backgroundShown = (
+  { backgroundEngine: engine, otherComputer }: ConnectionState,
+  homes?: readonly BotHome[],
+): boolean =>
+  engine !== undefined &&
+  ((engine.app === "on" && !otherComputer?.current) ||
+    homes?.some((home) => home.current && home.thisMac) === true);
+
 const NOTHING: NotYet = { google: false, folder: false, sharingOff: null, letIn: null };
 
 /**
@@ -240,13 +249,11 @@ const NOTHING: NotYet = { google: false, folder: false, sharingOff: null, letIn:
  * A command needs the program's link, and names no folder: the app joins only the default one.
  */
 export function notYetOf(connection: ConnectionState, homes?: readonly BotHome[]): NotYet {
-  const { backgroundEngine: engine, otherComputer, scopes, lan, tunnel } = connection;
-  const on =
-    engine !== undefined &&
-    ((engine.app === "on" && !otherComputer?.current) ||
-      homes?.some((home) => home.current && home.thisMac) === true);
+  const { backgroundEngine: engine, scopes, lan, tunnel } = connection;
   // Before its welcome, an engine has said no scopes.
-  if (!on || scopes.length === 0 || scopes.includes("owner")) return NOTHING;
+  if (engine === undefined || !backgroundShown(connection, homes) || scopes.length === 0)
+    return NOTHING;
+  if (scopes.includes("owner")) return NOTHING;
   const terminal = engine.state === "open" && engine.launcher === true;
   const shut = tunnel?.on === false && lan?.listening !== true;
   // Wi-Fi that is on and doesn't listen isn't turned on by the command.

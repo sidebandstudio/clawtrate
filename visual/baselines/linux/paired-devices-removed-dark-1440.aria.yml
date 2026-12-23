@@ -36,12 +36,13 @@
   - button "Make a code"
   - region "Paired devices":
     - heading "Paired devices" [level=4]
-    - text: MacBook ProThis device Connected
+    - paragraph: Remove any you don't know.
+    - text: MacBook ProThis device Connected · Joined Oct 7, 6:40 PM
     - button "Rename MacBook Pro": Rename
-    - text: iPhone Connected
+    - text: iPhone Connected · Joined Nov 14, 5:40 PM
     - button "Rename iPhone": Rename
     - button "Remove iPhone": Remove
-    - text: iPad Last seen Wed, Nov 11 5:40 PM
+    - text: iPad Last seen Wed, Nov 11 5:40 PM · Joined Nov 4, 5:40 PM
     - button "Rename iPad": Rename
     - button "Remove iPad": Remove
   - button "Details"

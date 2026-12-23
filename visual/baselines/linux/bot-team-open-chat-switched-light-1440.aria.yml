@@ -69,7 +69,6 @@
     - group: Messaged Otto · Is $620,000 a fair price for 14 Willow Lane? Compare it with homes sold nearby. Replied
     - group: Messaged Marlow · When can 14 Willow Lane be toured this week? Replied
     - group: Message from Marlow · Thursday at 5:30 PM or Saturday at 10:00 AM. Both are open for a tour of 30 minutes. Completed
-    - text: Pip finished without replying.
     - group: Message from Otto · $608,000 to $624,000 is a fair range. The asking price of $620,000 is near its top. Completed
     - group "Pip":
       - paragraph: It's worth a tour. Offer less than they ask.

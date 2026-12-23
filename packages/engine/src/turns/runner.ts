@@ -6,9 +6,11 @@ import { folderHolds } from "./retry.ts";
 import { mayGoAgain } from "./recovery.ts";
 import { join, sep } from "node:path";
 import {
+  ASKS_HELD,
   cleanText,
   ProgramNotFoundError,
   notHeldLine,
+  notAsked,
   RULES_ENFORCED,
   isAboutServer,
   ruleKind,
@@ -71,8 +73,10 @@ import {
   changedText,
   engineGave,
   givenAfter,
+  givenSaved,
   givenText,
   madeOn,
+  memoryPart,
   type GivenText,
 } from "./made-on.ts";
 import { refusedAccess } from "../tools/google.ts";
@@ -104,6 +108,7 @@ import {
   type ChatService,
   type ContextPart,
   type FilesRefused,
+  type MemoryScope,
 } from "../wire/frames.ts";
 import type { LimitReads } from "../subscriptions/limit-reads.ts";
 import { signedInBy } from "../agents/installers.ts";
@@ -216,6 +221,11 @@ export const RESOLVE_TRIES = 3;
 export const rulesNotHeldLine = (agent: string, cannot: readonly string[]): string =>
   notHeldLine(AGENT_NAMES[agent as BotAgent] ?? agent, cannot);
 
+/** The same on the computer `there`, whose Clawtrate is too old to hold them. */
+export const updateThereLine = (there: string | undefined, cannot: readonly string[]): string =>
+  `This bot's rules are not enforced on ${there ?? "the computer it works on"}: ` +
+  `${cannot.join(", ")}. Update Clawtrate there, then try again.`;
+
 /** Why a turn did not start: its bot's settings kept changing as it was about to. */
 export const SETTINGS_CHANGED_LINE =
   "This bot's settings changed before it could start. Try again.";
@@ -232,7 +242,7 @@ function settingsOf(state: StateView, taskId: string, botId: string): string {
   if (row === undefined || task === undefined) return "";
   const named = state.subscription(row.subscription);
   const subscription = named?.agent === row.agent ? row.subscription : row.agent;
-  const { agent, model, effort, fast, permissions, modelSubscription, rules } = row;
+  const { agent, model, effort, fast, permissions, modelSubscription, rules, askFirst } = row;
   return JSON.stringify([
     agent,
     subscription,
@@ -243,13 +253,22 @@ function settingsOf(state: StateView, taskId: string, botId: string): string {
     modelSubscription,
     task.model,
     rules,
+    askFirst,
   ]);
 }
 
 /** The settings of a bot as the record has them now, as the engine's resolver answers them. */
 export type BotSettingsNow = Pick<
   BotSetup,
-  "agent" | "subscription" | "home" | "model" | "effort" | "fast" | "permissions" | "botRules"
+  | "agent"
+  | "subscription"
+  | "home"
+  | "model"
+  | "effort"
+  | "fast"
+  | "permissions"
+  | "botRules"
+  | "askFirst"
 >;
 
 /** Whether a resolved setup runs on exactly the settings the record has now. */
@@ -263,7 +282,8 @@ function sameSettings(resolved: BotSetup, now: BotSettingsNow | undefined): bool
     resolved.effort === now.effort &&
     (resolved.fast ?? false) === (now.fast ?? false) &&
     resolved.permissions === now.permissions &&
-    JSON.stringify(resolved.botRules) === JSON.stringify(now.botRules)
+    JSON.stringify(resolved.botRules) === JSON.stringify(now.botRules) &&
+    JSON.stringify(resolved.askFirst) === JSON.stringify(now.askFirst)
   );
 }
 
@@ -298,6 +318,8 @@ export interface BotSetup {
   readonly forWords?: true;
   /** What the engine stops it from doing: its rules, held by its agent's adapter or not run. */
   readonly botRules?: BotRules;
+  /** The tools it asks about before each use: held by the engine and its agent's adapter, or not run. */
+  readonly askFirst?: readonly string[];
   /** The bot's own text. */
   readonly instructions: string;
   /** That text in its labelled parts, when the resolver gives them. */
@@ -338,7 +360,7 @@ export interface TurnRunnerOptions {
     current?(botId: string): BotSettingsNow | undefined;
     missing?(botId: string): string | undefined;
     /** As a turn resolves it, with nothing recorded; without it the resolver itself. */
-    preview?(botId: string, taskId: string): Promise<BotSetup | undefined>;
+    preview?(botId: string, taskId: string): BotSetup | undefined;
   };
   live: Live;
   clock: TurnClock;
@@ -421,10 +443,17 @@ export interface GrantCalls {
   waiting?: (turnId: string, requestId: string, waits: boolean) => void;
   /** The engine asks the person about its calls itself: its adapter is told which (`engineAsks`). */
   asks?: boolean;
+  /**
+   * The list its session was opened with (`OpenSessionInput.askFirst`), on a machine bots work on:
+   * its program leaves these to the engine until it closes, whatever the list says meanwhile.
+   */
+  askFirst?: readonly string[];
   /** Its program was opened to ask before changes (`ToolContext.asksChanges`). */
   asksChanges?: boolean | "never";
   /** Real work from a person's private chat: its own few tools, for such turns alone. */
   work?: boolean;
+  /** Runs `save`, a call's write of the bot's memory `file` in `scope` (`MemoryPlace.saving`). */
+  saving?: (file: string, scope: MemoryScope, save: () => void) => void;
 }
 
 /** What the runner asks of the engine's tool endpoint. */
@@ -1498,16 +1527,51 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     );
   };
 
-  /** The conversation has the bot's own text as it is now: kept, so no later turn tells it. */
-  const keepGiven = (turn: Running, held: Held): void => {
-    held.given = held.text && givenAfter(held.given, held.text);
-    commitAs(turn.taskId, `${turn.prefix}:instructions`, "turn.session", {
+  /**
+   * The conversation has the bot's own text as `given` hashes it, as it is now by default: kept, so
+   * no later turn tells it.
+   */
+  const keepGiven = (
+    turn: Running,
+    held: Held,
+    id = "instructions",
+    given = held.text && givenAfter(held.given, held.text),
+  ): void => {
+    held.given = given;
+    commitAs(turn.taskId, `${turn.prefix}:${id}`, "turn.session", {
       taskId: turn.taskId,
       agentSessionId: held.sessionId,
       subscriptionId: madeOn(held.subscription, held.machine),
       given: held.given,
       home: held.home,
     });
+  };
+
+  /**
+   * Runs `save`, a write of the bot's memory by a call of the task's session granted `calls`. A
+   * conversation on Codex that had the part as it was then has it as saved (`givenSaved`), so the
+   * bot isn't told its own save back (#4728).
+   */
+  const ownSave = (
+    taskId: string,
+    calls: object,
+    file: string,
+    scope: MemoryScope,
+    save: () => void,
+  ) => {
+    const held = sessions.get(taskId);
+    const turn = active.get(taskId);
+    const { preview } = resolveBot;
+    if (held?.calls !== calls || held.text === undefined || turn === undefined || !preview)
+      return save();
+    const textNow = () => {
+      const bot = preview(held.botId, taskId);
+      return bot && givenText(bot, held.machine);
+    };
+    const before = textNow();
+    save();
+    const given = givenSaved(held.given, memoryPart(file, scope), before, textNow());
+    if (given !== held.given) keepGiven(turn, held, `saved:${++turn.count}`, given);
   };
 
   /** Once a turn has an answer, a usage limit its subscription was marked with is over. */
@@ -2123,6 +2187,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ...(event.text === undefined ? {} : { text: event.text }),
           ...(event.textCut === true ? { textCut: true } : {}),
           ...(event.ownerOnly === true ? { ownerOnly: true } : {}),
+          ...(event.ruleAsked === true ? { ruleAsked: true } : {}),
         });
         return;
       }
@@ -2280,6 +2345,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const proves = (machine === undefined ? adapter : agents.get(bot.agent))?.capabilities();
     const granted = (onlyAnswers ? undefined : tools)?.grant(task.botId, task.id, {
       engineCall: (call) => engineCall(task.id, calls, call),
+      saving: (file, scope, save) => ownSave(task.id, calls, file, scope, save),
       // Whether its calls come with no ticket, or each with its own.
       ...(proves?.engineReceipts === true && { receipts: true }),
       ...(proves?.engineTickets === true && { tickets: true }),
@@ -2296,6 +2362,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Not on a machine bots work on, whose adapter asks there, nor for a program that never asks
       // first. The session is told the tools from the grant, so one of the two always asks.
       asks: !elsewhere && !ownPermissions,
+      ...(elsewhere && bot.askFirst !== undefined && { askFirst: bot.askFirst }),
       asksChanges: opensAsking(bot),
       ...(bot.forWork !== undefined && { work: true }),
     });
@@ -2338,6 +2405,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...((bot.forWords === true || bot.forWork !== undefined) && { asksEveryTime: true }),
       ...(bot.forWork !== undefined && { ownFolderOnly: true }),
       ...(bot.botRules === undefined ? {} : { rules: bot.botRules }),
+      ...(bot.askFirst === undefined ? {} : { askFirst: bot.askFirst }),
       ...(files === undefined ? {} : { filesFolder: files.folder(task.id) }),
       ...(granted === undefined ? {} : { toolServer: granted.toolServer }),
       // Its program reaches the engine's tools before it can call one: until a request has come with
@@ -2560,9 +2628,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
     }
     // A bot never runs without its rules: one its agent's program can't hold stops the turn.
-    const cannot = bot.botRules ? unenforced(bot.botRules, RULES_ENFORCED[bot.agent] ?? []) : [];
+    // A connected tool is asked about by its adapter, on another machine by one that says it can.
+    const { botRules, askFirst = [] } = bot;
+    const held = ASKS_HELD[bot.agent] ?? [];
+    const asks = held.filter((kind) => kind === "own" || adapter.capabilities().askFirst === true);
+    const unruled = botRules ? unenforced(botRules, RULES_ENFORCED[bot.agent] ?? []) : [];
+    const cannot = [...unruled, ...notAsked(askFirst, asks)];
     if (cannot.length > 0) {
-      const line = rulesNotHeldLine(bot.agent, cannot);
+      const line =
+        machine !== undefined && unruled.length + notAsked(askFirst, held).length === 0
+          ? updateThereLine(options.machineName?.(machine), cannot)
+          : rulesNotHeldLine(bot.agent, cannot);
       return finish(turn, "failed", { kind: "other", rulesNotHeld: true }, line);
     }
     let inText: LimitedInput["attached"];

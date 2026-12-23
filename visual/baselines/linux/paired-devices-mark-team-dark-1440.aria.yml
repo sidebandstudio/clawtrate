@@ -35,7 +35,8 @@
   - text: Connecting a phone isn't available yet.
   - region "Paired devices":
     - heading "Paired devices" [level=4]
-    - text: Phone Connected
+    - paragraph: Remove any you don't know.
+    - text: Phone Connected · Joined Nov 14, 5:40 PM
     - 'button "This is mine: Phone"': This is mine
     - button "Rename Phone": Rename
     - button "Remove Phone": Remove

@@ -190,6 +190,47 @@ describe("#48: the card of a message to T3 Code", () => {
   });
 });
 
+describe("#49: what became of a T3 Code thread", () => {
+  it.each(["working", "waiting", "finished", "failed", "stopped", "expired"] as const)(
+    "#49: %s is on the card the same live as after a reload, and gone once the engine asks no more",
+    (watch) => {
+      const now = (more: Record<string, unknown>) =>
+        event("t3.call.changed", { ...ids, ...CALL, outcome: "sent", ...more });
+      const live = applyEvents(snapshot({}), [
+        ...[...began(), item("completed"), ended()],
+        now({ watch }),
+      ]);
+      expect(cardsOf(live)).toMatchObject([{ state: watch }]);
+      expect(cardsOf(reloaded(live))).toEqual(cardsOf(live));
+      expect(cardsOf(applyEvents(live, [now({ watch: "ended" })]))).toMatchObject([
+        { state: "sent" },
+      ]);
+    },
+  );
+
+  it("#49: the engine's news of a thread is a message from T3 Code, not the bot's or the person's, live and after a reload", () => {
+    const text = "The T3 Code thread “Weekly check” is done.";
+    const live = applyEvents(snapshot({}), [
+      ...[...began(), item("completed"), ended()],
+      event("message.sent", {
+        ...{ messageId: "m2", role: "person", text, ordinal: 2, startsTurn: "u2", fromBot: "ada" },
+        t3Code: { kind: "t3-thread", threadId: "thread-a", heard: "finished" },
+      }),
+      event("turn.began", { turnId: "u2", canSteer: false }),
+    ]);
+    for (const record of [live, reloaded(live)]) {
+      const transcript = enforce(TRANSCRIPT, transcriptOf("t1", record, 500));
+      expect(transcript.interSession).toEqual([
+        expect.objectContaining({
+          ...{ itemId: "m2", text, senderLabel: "T3 Code", senderAgentId: null, t3Code: true },
+        }),
+      ]);
+      expect(transcript.items.find(({ id }) => id === "m2")).toMatchObject({ sender: "bot" });
+      expect(transcript.runs.find(({ id }) => id === "u2")?.anchorItemId).toBe("m2");
+    }
+  });
+});
+
 it("#48: a call's whole read has all that was sent, without this device's own credential", async () => {
   const own = "example-device-credential";
   const sent = `${"Skip machines that are asleep. ".repeat(600)}Use ${own}`;

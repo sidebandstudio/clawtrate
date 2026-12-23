@@ -43,6 +43,7 @@ import {
   type EngineChat,
   type ScriptStep,
 } from "./fixtures/engine-chat.ts";
+import { toolStep } from "./fixtures/run-model.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
 import { sleep } from "./fixtures/waits.ts";
 
@@ -253,6 +254,39 @@ describe("#55: how a run ended, in the chat's rows", () => {
     );
     // A completed run has no note.
     expect(noteOf(ended("completed"))).toBeNull();
+  });
+
+  it("#4854: no line for a run that read one answer while the bot still waits for another's, then the line once that one ends", () => {
+    const answer = { id: "m-june", role: "user" as const, sender: "bot" as const, timestamp: 2 };
+    const items = [
+      { ...answer, blocks: [{ kind: "text" as const, text: "Hourly." }], model: null },
+    ];
+    const from = { sourceSessionKey: "june-1", sourceTool: null, senderLabel: "June" };
+    const interSession = [
+      { ...from, itemId: answer.id, text: "Hourly.", senderAgentId: "june", timestamp: 2 },
+    ];
+    const read = ended("completed", {
+      ...{ id: "run-2", anchorItemId: answer.id, anchorKeyed: true, endReadWhole: true as const },
+    });
+    const asked = (going: boolean) =>
+      ended("completed", {
+        id: "run-1",
+        steps: ["june-1", "otto-1"].map((taskId) =>
+          toolStep(taskId, "message_bot", {
+            status: "done",
+            messaged: { taskId, ...(going && taskId === "otto-1" && { going: true as const }) },
+          }),
+        ),
+      });
+    // Only the other run changes: nothing else this one's rows are kept from does.
+    const chat = blank({ items, interSession });
+    const said = (going: boolean) =>
+      endingRows(read, { ...chat, runs: [asked(going), read] }, "Ada", true)
+        .filter((row) => row.kind === "no-reply")
+        .map((row) => row.text);
+    expect(said(true)).toEqual([]);
+    expect(said(false)).toEqual(["Ada finished without replying."]);
+    expect(said(true)).toEqual([]);
   });
 
   it("#3774: a run stopped on timeouts says how many steps in a row got no answer", () => {

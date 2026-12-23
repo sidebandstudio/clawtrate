@@ -41,6 +41,7 @@ function whoSaid(state: StateView, message: Message, reader: string): string {
     const name = state.checkIn(message.checkInId)?.name;
     return name === undefined ? "A routine since removed" : `The routine "${plain(name)}"`;
   }
+  if (message.t3Code !== undefined) return "T3 Code";
   if (message.fromBot !== null) return botWho(state, message.fromBot, reader);
   const { person } = state.speakerOf(message.id);
   const known = person === null ? undefined : state.person(person)?.name;

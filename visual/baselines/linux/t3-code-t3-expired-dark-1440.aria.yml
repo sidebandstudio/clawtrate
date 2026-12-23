@@ -1,0 +1,12 @@
+- group:
+  - text: Messaged T3 Code Sent
+  - list:
+    - listitem:
+      - text: Otto sent
+      - time: 5:38 PM
+      - paragraph: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+      - paragraph: Leave the monthly report as it is.
+      - group "Where it was sent": Thread Weekly check Computer studio
+    - listitem:
+      - text: T3 Code
+      - paragraph: Clawtrate stopped checking on this after a day. See how it went in T3 Code.

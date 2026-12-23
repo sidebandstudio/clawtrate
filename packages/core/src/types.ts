@@ -2101,7 +2101,7 @@ export type ClawtrateState = {
   engineImport?: EngineImport;
   /** On an engine that moves this computer's bots to another it joined: whether it has, and the move. */
   engineWork?: EngineWork;
-  /** On the engine, to a connection that may change settings: the devices waiting for a yes. */
+  /** To a connection that may change settings, on an engine where a device waits: those waiting. */
   joining?: Joining;
   /** On the engine, to its owner alone: the Google accounts and what each bot may do on them. */
   connections?: ConnectionsState;

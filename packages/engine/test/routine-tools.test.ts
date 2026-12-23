@@ -1285,3 +1285,63 @@ describe("a bot's changes to its routines, with nothing missed (#4242)", () => {
       expect(scheduleKind(parseSchedule(cron(`0 8 * * ${days}`)) as Schedule), days).toBe(kind);
   });
 });
+
+describe("#4320: a run of a bot in full access that is asked about messaging a bot", () => {
+  const MESSAGE = { bot: "Bo", message: "The tide turned." };
+  const asking = async () => {
+    const e = await engine();
+    e.commit("bot.update", { botId: "ada", askFirst: ["mcp__clawtrate__message_bot"] });
+    return e;
+  };
+  /** The tasks Bo was given. */
+  const given = (e: Engine) =>
+    e.record.shell().tasks.filter(({ botId, isMain }) => botId === "bo" && !isMain);
+  /** What Ada's run in `taskId` asks about its call, which waits and has done nothing. */
+  const waits = async (e: Engine, taskId: string) => {
+    const call = await e.callIn(taskId);
+    const up = until(e.record, ({ kind }) => kind === "request.changed");
+    let ended = false;
+    const said = call("message_bot", MESSAGE).finally(() => (ended = true));
+    await up;
+    const still = async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(ended).toBe(false);
+      expect(e.record.snapshot(taskId).task?.status).toBe("waiting");
+      expect(given(e)).toEqual([]);
+    };
+    await still();
+    const [card] = e.record.view((state) => state.openRequests(taskId));
+    expect(card).toMatchObject({ prompt: "Message Bo: The tide turned.", ruleAsked: true });
+    return { card: card!, said, still };
+  };
+
+  it("#4320: a routine's run at night, with nobody there, waits for the person and never goes through", async () => {
+    const e = await asking();
+    const id = e.routine({ schedule: { ...DAILY_8, expression: "0 3 * * *" } });
+    const slot = e.checkIn(id)!.nextRunAt!;
+    e.clock.jump(slot - e.clock.now());
+    const run = await nextTask(e, () => e.commit("checkin.fire", { checkInId: id, slot }));
+    const { said, still } = await waits(e, run);
+    e.clock.jump(6 * HOUR);
+    await still();
+    e.commit("task.archive", { taskId: run, stop: true });
+    expect((await said).error).toBe(true);
+    expect(given(e)).toEqual([]);
+  });
+
+  it("#4320: the lead of a team chat waits for the person's yes there too", async () => {
+    const e = await asking();
+    const members = ["ada", "bo"].map((botId) => ({ botId, role: "" }));
+    const team = { name: "Harbour", goal: "Watch the tide.", leadBotId: "ada", members };
+    const teamId = e.commit("botTeam.create", team).receipt.made[0]!;
+    const chat = await nextTask(e, () => {
+      const taskId = e.commit("botTeam.chat", { teamId }).receipt.made[0]!;
+      e.commit("message.send", { taskId, text: "Tell Bo" });
+    });
+    const { card, said } = await waits(e, chat);
+    const { turnId, id: requestId } = card;
+    e.commit("request.answer", { turnId, requestId, answer: { optionId: "allow_once" } });
+    expect(await said).toMatchObject({ error: false });
+    expect(given(e)).toHaveLength(1);
+  });
+});

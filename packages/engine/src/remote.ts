@@ -71,15 +71,17 @@ export interface MachineHub {
   /**
    * Whether the machine's program for `agent` can be held to ask before every change, as a turn
    * with a Member's words needs, by what it last said; one that doesn't say it tells its program
-   * to (`asksWhenTold`), as one on an earlier version, can't. Undefined while it isn't linked: its
-   * turns wait, and it is asked before they run.
+   * to (`asksWhenTold`), as one on an earlier version, can't. "needs-update": only a newer version
+   * of that program can. Undefined while it isn't linked, when its turns wait and it is asked
+   * before they run, and while it doesn't know.
    */
-  canAskEveryTime(machineId: string, agent: string): boolean | undefined;
+  canAskEveryTime(machineId: string, agent: string): boolean | "needs-update" | undefined;
   /**
-   * The same, a machine that said no having looked at its program again first, as `look` waits: it
-   * goes by the program's version. One that looked in the last `FOLLOW_LOOK_MS` isn't asked again.
+   * The same, a machine that didn't say yes having looked at its program again first, as `look`
+   * waits: it goes by the program's version. One that looked in the last `FOLLOW_LOOK_MS` isn't
+   * asked again.
    */
-  canAskEveryTimeNow(machineId: string, agent: string): Promise<boolean | undefined>;
+  canAskEveryTimeNow(machineId: string, agent: string): Promise<void>;
   /**
    * A person's: lets the machine, on the link it has now, bring at most `bots` of its own engine's
    * bots here, for `MOVE_ALLOW_MS` from now and from each part that lands since, and never past
@@ -288,7 +290,8 @@ function fitsEvent(event: Members): boolean {
         ["open", "answered", "dismissed"].includes(event.status as string) &&
         maybe(event.itemId, isName) &&
         maybe(event.text, (text) => isText(text) && text.length <= CARD_TEXT_MAX_CHARS) &&
-        maybe(event.textCut, (cut) => cut === true)
+        maybe(event.textCut, (cut) => cut === true) &&
+        maybe(event.ruleAsked, (asked) => asked === true)
       );
     case "turn_ended": {
       if (!isText(turnId)) return false;
@@ -502,6 +505,8 @@ interface Link {
   readonly looks: Set<(said: boolean) => void>;
   /** When it last said them. */
   lookedAt: number;
+  /** A look for `canAskEveryTimeNow`, which others asking meanwhile share. */
+  asking?: Promise<unknown>;
   /** The machine has said what its agents can do: only then do turns run on it. */
   ready: boolean;
   readonly sessions: Map<string, Remote>;
@@ -582,9 +587,11 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     delete link.moves;
     if (was) changed();
   };
-  const canAskEveryTime = (machineId: string, agent: string): boolean | undefined => {
+  const canAskEveryTime: MachineHub["canAskEveryTime"] = (machineId, agent) => {
     const link = links.get(machineId);
-    return link?.ready === true ? link.agents[agent]?.asksEveryTime === true : undefined;
+    const says = link?.agents[agent]?.asksEveryTime;
+    if (link?.ready !== true || says === "unknown") return undefined;
+    return says === "needs-update" ? says : says === true;
   };
   /** When each machine was heard on outside a turn within the past minute, whatever its socket. */
   const heardOutside = new Map<string, number[]>();
@@ -832,6 +839,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     link.sessions.set(sid, remote);
     const { instructions, resumeSessionId, model, effort, mode, fast, permissionMode, rules } =
       input;
+    const { askFirst } = input;
     try {
       await call(
         link,
@@ -850,6 +858,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           ...(input.asksEveryTime === true && { asksEveryTime: true }),
           // Held there by that machine's own program, as here: a bot never runs without its rules.
           ...(rules !== undefined && { rules }),
+          ...(askFirst !== undefined && { askFirst }),
           // The cards' words come from these there; the token stays here.
           ...(input.toolServer !== undefined && {
             names: options.names(asked.botId, link.machineId),
@@ -1102,9 +1111,10 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     canAskEveryTime,
     async canAskEveryTimeNow(machineId, agent) {
       const link = links.get(machineId);
-      const waits = link?.ready === true && link.agents[agent]?.asksEveryTime === false;
-      if (waits && Date.now() - link.lookedAt >= FOLLOW_LOOK_MS) await looked(link);
-      return canAskEveryTime(machineId, agent);
+      const says = link?.agents[agent]?.asksEveryTime;
+      const waits = link?.ready === true && says !== undefined && says !== true;
+      if (waits && Date.now() - link.lookedAt >= FOLLOW_LOOK_MS)
+        await (link.asking ??= looked(link).finally(() => delete link.asking));
     },
     allowMoves(machineId, bots) {
       const link = links.get(machineId);

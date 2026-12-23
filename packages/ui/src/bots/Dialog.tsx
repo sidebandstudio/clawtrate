@@ -39,6 +39,7 @@ function show(dialog: HTMLDialogElement) {
   if (!dialog.open) dialog.showModal();
   if (!opened.includes(dialog)) opened.push(dialog);
   markUnder();
+  if (dialog.tabIndex === -1 && dialog.hasAttribute("tabindex")) return dialog.focus();
   if (dialog.getClientRects().length > 0) return focusInside(dialog);
   // Opened in a pane that is shown just after it, as a Settings page is where one pane shows at a
   // time: nothing in it can take focus until that is drawn.
@@ -63,6 +64,7 @@ export function Dialog({
   children,
   testId,
   role,
+  focusSelf,
 }: {
   fallbackFocus?: RefObject<HTMLElement | null> | undefined;
   kind: "create" | "picture" | "settings" | "confirm" | "delete" | "copy" | "page";
@@ -72,6 +74,8 @@ export function Dialog({
   children: ReactNode;
   testId?: string;
   role?: "alertdialog" | undefined;
+  /** It opens by itself: the keyboard starts on the dialog, so no key answers it. */
+  focusSelf?: true;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const onCloseRef = useRef(onClose);
@@ -122,6 +126,7 @@ export function Dialog({
       aria-labelledby={labelledBy}
       aria-describedby={describedBy}
       role={role}
+      tabIndex={focusSelf && -1}
       data-testid={testId}
       onBlur={(event) => {
         // Its ring said only that nothing inside could take focus as it opened.

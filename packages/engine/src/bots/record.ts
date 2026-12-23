@@ -8,11 +8,14 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
   type AllowedAction,
+  ASKS_HELD,
   type BotRules,
   checkAllowed,
+  checkAskFirst,
   checkRules,
   isRulePattern,
   isServerForm,
+  notAsked,
   RULES_ENFORCED,
   ruleStatuses,
   sameAllowed,
@@ -148,6 +151,8 @@ export interface BotRow {
   };
   /** What the engine stops it from doing; null when it has no rules. */
   rules: BotRules | null;
+  /** The tools it asks about before each use (`checkAskFirst`); none for most. */
+  askFirst: string[];
   /** What it does without asking, as a person answered "Always allow"; the rules still win. */
   allowed: AllowedAction[];
   /** When each of `allowed` was allowed, in its order; null where the record can't say. */
@@ -274,6 +279,7 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
     uncountedAt: row.week_uncounted_at == null ? null : Number(row.week_uncounted_at),
   },
   rules: row.rules_json == null ? null : (JSON.parse(String(row.rules_json)) as BotRules),
+  askFirst: row.ask_first_json == null ? [] : (JSON.parse(String(row.ask_first_json)) as string[]),
   allowed:
     row.allowed_json == null ? [] : (JSON.parse(String(row.allowed_json)) as AllowedAction[]),
   allowedAt:
@@ -304,7 +310,7 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
 
 /** A bot's usual columns. Reads that need its agent's list ask for it separately. */
 const BOT_COLUMNS = `id, bot_sequence, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions, can_use_mac, mac_view_only, mac_level_change,
-  uses_profile, closed_to_json, rules_json, allowed_json, allowed_at_json, kept_always_json, tools_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
+  uses_profile, closed_to_json, rules_json, ask_first_json, allowed_json, allowed_at_json, kept_always_json, tools_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
   previous_name, rename_id, commands_rev, picture_rev, instructions_rev, works_on, subscription_chosen, arrival_unconfirmed, arrived, runs_a_day, arrival_join,
   week_tokens, week_pause, week_until, week_told_at, week_told_tokens, week_skipped_at, week_skipped_tokens,
   week_uncounted_at`;
@@ -387,6 +393,7 @@ export const toShellBot = (row: BotRow): ShellBot => {
             reported?.unheldTools,
           ),
         }),
+    ...(row.askFirst.length > 0 && { askFirst: row.askFirst }),
     ...(row.allowed.length === 0
       ? {}
       : {
@@ -1145,6 +1152,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
               subscription: source.subscription,
               modelSubscription: source.modelSubscription,
               ...(source.rules === null ? {} : { rules: source.rules }),
+              ...(source.askFirst.length > 0 && { askFirst: source.askFirst }),
               ...(source.runsADay === null ? {} : { runsADay: source.runsADay }),
               ...(source.weekLimit === null ? {} : { weekLimit: source.weekLimit }),
               ...(source.macViewOnly && { macViewOnly: true }),
@@ -1227,6 +1235,11 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const rules = ruling ? checkRules(payload.rules) : null;
       if (rules !== null && "refused" in rules) return { refused: rules.refused };
       const ruled = { kind: "bot.ruled", payload: { botId: botIdOf(command), rules } };
+      // The same for the tools it asks about before each use.
+      const asking = "askFirst" in payload;
+      const askFirst = asking ? checkAskFirst(payload.askFirst) : [];
+      if ("refused" in askFirst) return { refused: askFirst.refused };
+      const asked = { kind: "bot.asks-first", payload: { botId: botIdOf(command), askFirst } };
       // Null turns the limit off. What is going or waiting is never cut by a new one.
       const limiting = "runsADay" in payload;
       if (limiting && payload.runsADay !== null && !isRunsADay(payload.runsADay)) {
@@ -1259,6 +1272,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const kept = { kind: "bot.allowed", payload: { botId: row.id, allowed } };
       const recordOnly = [
         ...(ruling ? [ruled] : []),
+        ...(asking ? [asked] : []),
         ...(allowing ? [kept] : []),
         ...(limiting ? [limited] : []),
         ...(weekly ? [weekLimited] : []),
@@ -1274,6 +1288,11 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       // Set only where its program says what a run used. One kept goes on with a change of agent.
       if (weekAsked !== null && !countsTokens(agent))
         return { refused: WEEK_LIMIT_NOT_HELD(agent) };
+      // One it already has goes on with a change of agent, whose bot then doesn't run.
+      const added = askFirst.filter((each) => !row.askFirst.includes(each));
+      const cannot = notAsked(added, ASKS_HELD[agent]);
+      if (cannot.length > 0)
+        return { refused: `${AGENT_NAMES[agent]} can't be held to ${cannot.join(", ")}.` };
       // A new agent without a subscription named runs on that agent's default.
       const named =
         "subscription" in payload
@@ -1763,10 +1782,16 @@ const keepWeekLimit = (db: DatabaseSync, botId: string, limit: KeptWeekLimit | n
   );
 };
 
+/** Writes the tools a bot asks about before each use. */
+const keepAskFirst = (db: DatabaseSync, botId: string, askFirst: readonly string[]): void => {
+  const json = askFirst.length === 0 ? null : JSON.stringify(askFirst);
+  db.prepare("UPDATE bots SET ask_first_json = ? WHERE id = ?").run(json, botId);
+};
+
 export const BOT_PROJECTORS: Record<string, Projector> = {
   /**
    * With `modelSubscription`, a copy's: its model's choice is its source's as kept. With `rules`,
-   * `runsADay` or `macViewOnly`, a copy's or a made bot's: its source's or its maker's. With
+   * `askFirst`, `runsADay` or `macViewOnly`, a copy's or a made bot's: its source's or its maker's. With
    * `usesProfile` false, a made bot's whose maker has the profile off.
    */
   "bot.reserved": (db, event) => {
@@ -1774,6 +1799,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       subscription,
       modelSubscription,
       rules,
+      askFirst,
       usesProfile,
       runsADay,
       weekLimit,
@@ -1790,6 +1816,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     if (rules != null) {
       db.prepare("UPDATE bots SET rules_json = ? WHERE id = ?").run(JSON.stringify(rules), bot.id);
     }
+    if (askFirst != null) keepAskFirst(db, bot.id, askFirst as string[]);
     if (typeof runsADay === "number") {
       db.prepare("UPDATE bots SET runs_a_day = ? WHERE id = ?").run(runsADay, bot.id);
     }
@@ -1880,6 +1907,11 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       rules == null ? null : JSON.stringify(rules),
       String(botId),
     );
+  },
+  /** The same for one naming `askFirst`. */
+  "bot.asks-first"(db, event) {
+    const { botId, askFirst } = event.payload;
+    keepAskFirst(db, String(botId), askFirst as string[]);
   },
   /**
    * A person's `bot.update` naming `runsADay`, or the bot's own that lowers it: with a new bot's, the

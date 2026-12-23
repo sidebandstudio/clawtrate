@@ -37,7 +37,7 @@
 - dialog "Connect to another computer":
   - heading "Connect to another computer" [level=2]
   - button "Close"
-  - paragraph: Paste the setup code from the computer your bots run on.
+  - paragraph: Paste the setup code or link from the computer your bots run on.
   - textbox "Setup code": clawtrate://pair?host=studio.example.net&code=PICTURESONLYABCDEFGH
   - status: studio was added, but it's no longer connected. To use it again, paste a new setup code.
   - button "Paste a setup code"

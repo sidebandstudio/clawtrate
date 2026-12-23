@@ -350,7 +350,15 @@ export function recheckFolder(record: EngineRecord, botsRoot: string, botId: str
 /** What a bot runs on, as the record has it: everything of `BotSetup` but its folder and text. */
 export type BotSettings = Pick<
   BotSetup,
-  "agent" | "subscription" | "home" | "model" | "effort" | "fast" | "permissions" | "botRules"
+  | "agent"
+  | "subscription"
+  | "home"
+  | "model"
+  | "effort"
+  | "fast"
+  | "permissions"
+  | "botRules"
+  | "askFirst"
 >;
 
 /**
@@ -372,6 +380,7 @@ export function botSettingsOf(state: StateView, botId: string): BotSettings | un
     fast: bot.fast,
     permissions: bot.permissions === "full" ? "full-access" : "ask",
     ...(bot.rules === null ? {} : { botRules: bot.rules }),
+    ...(bot.askFirst.length > 0 && { askFirst: bot.askFirst }),
   };
 }
 
@@ -405,7 +414,7 @@ export interface BotResolver {
   /** The missing-folder line for a ready bot whose folder is gone, which queued work can keep ready. */
   missing?(botId: string): string | undefined;
   /** As it resolves for a turn of the task, with nothing recorded: no memory taken in. */
-  preview?(botId: string, taskId: string): Promise<BotSetup | undefined>;
+  preview?(botId: string, taskId: string): BotSetup | undefined;
 }
 
 /**
@@ -490,7 +499,7 @@ export function createBotResolver(options: {
   };
   const resolve = async (botId: string, taskId?: string): Promise<BotSetup | undefined> =>
     setupOf(botId, taskId, true);
-  const preview = async (botId: string, taskId: string) => setupOf(botId, taskId, false);
+  const preview = (botId: string, taskId: string) => setupOf(botId, taskId, false);
   const missing = (botId: string) => {
     const row = record.view((state) => state.bot(botId));
     const folder = join(botsRoot, botId);
@@ -809,9 +818,13 @@ export function botReaders(options: {
           : reported.commands
               .filter((entry) => entry.kind === "skill")
               .map(({ name, source }) => ({ name, source }));
+      // The line naming what was left out to fit can name the profile, so goes with it (`givenText`).
       const shown = sees
         ? seen.parts
-        : seen.parts.filter((part) => part.kind !== "memory" || part.scope !== "personal");
+        : seen.parts.filter(
+            (part) =>
+              part.kind !== "left-out" && (part.kind !== "memory" || part.scope !== "personal"),
+          );
       const value: TurnContext = {
         taskId: task.id,
         // A part past `CONTEXT_PART_MAX_CHARS` is shortened, so the answer fits a viewer's.

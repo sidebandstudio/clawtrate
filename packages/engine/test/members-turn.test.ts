@@ -19,7 +19,7 @@ import {
 } from "@clawtrate/agents";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -27,7 +27,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { canAskEveryTime, canAskEveryTimeNow, canAskFirst } from "../src/agents/setup.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import { addPerson } from "./helpers.ts";
-import { connect, type manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const CANT_ASK =
   "This bot can't ask before it makes changes, so only Managers and the owner can use it.";
@@ -126,6 +126,13 @@ async function shared(
 ) {
   const home = join(tempDir("members-turn-"), "home");
   const start = async () => {
+    // A port of its own each time: another test may have taken the last one by now.
+    const path = join(home, "record.sqlite");
+    if (existsSync(path)) {
+      const kept = new DatabaseSync(path);
+      kept.exec("DELETE FROM meta WHERE key = 'port'");
+      kept.close();
+    }
     const agents = new Map([
       ["claude", claude!.agent],
       ["codex", codex.agent],
@@ -476,7 +483,7 @@ describe("#3617: a Member's turn asks before every change", () => {
     };
     const versions: AgentAdapter = {
       ...agent,
-      capabilities: () => ({ ...agent.capabilities(), asksEveryTime: program.known === true }),
+      capabilities: () => ({ ...agent.capabilities(), asksEveryTime: program.known ?? "unknown" }),
       asksEveryTimeNow: async ({ cwd }) => {
         program.asked += 1;
         program.folder = cwd;
@@ -512,6 +519,92 @@ describe("#3617: a Member's turn asks before every change", () => {
     expect(await e.send(e.sam, "Plan the week")).toMatchObject({ ok: true });
     await e.when(ended(2));
     expect(everyTime(claude.opened)).toEqual([false, true]);
+  });
+
+  it("#3617: Claude Code updates itself, and a Member can still write to the bot", async () => {
+    const claude = versioned([[[say("One")]]]);
+    const { agent, program } = claude;
+    agent.look = async () => {
+      program.known = program.can;
+      return { found: true, signedIn: true };
+    };
+    program.can = true;
+    const e = await shared({ claude, codex: playing([], { ownPermissions: true }) });
+    /** Whether Ada is marked in Sam's list, and what the owner is told of a Member's use of any bot. */
+    const shown = async () => {
+      const [sams, mine] = await Promise.all(
+        [e.sam, e.me].map(async (peer) => {
+          peer.send({ t: "follow", stream: "shell" });
+          const shell = await until(peer, (frame) => frame.t === "shell");
+          peer.send({ t: "unfollow", stream: "shell" });
+          return shell;
+        }),
+      );
+      const ada = (sams!.bots as Frame[]).find((bot) => bot.id === e.botId)!;
+      return { cantChat: ada.cantChat === true, membersCanChat: mine!.membersCanChat };
+    };
+    const open = { cantChat: false, membersCanChat: true };
+    // Nobody has looked yet.
+    expect(program.known).toBeUndefined();
+    expect(await shown()).toEqual(open);
+    await vi.waitFor(() => expect(program.known).toBe(true));
+    expect(await shown()).toEqual(open);
+    // What was looked at is no longer the program there.
+    delete program.known;
+    expect(await shown()).toEqual(open);
+    expect(await e.send(e.sam, "Plan the week")).toMatchObject({ ok: true });
+    await e.when(ended(1));
+
+    // Known to be too old, it is marked, until a look finds another.
+    program.can = false;
+    delete program.known;
+    e.sam.send({ t: "follow", stream: "shell" });
+    const marked = async (is: boolean) =>
+      until(
+        e.sam,
+        ({ t, bots }) =>
+          t === "shell" &&
+          (bots as Frame[]).some((bot) => bot.id === e.botId && (bot.cantChat === true) === is),
+      );
+    await marked(false);
+    expect(await e.send(e.sam, "And the weekend")).toMatchObject({ ok: false, reason: CANT_ASK });
+    e.sam.send({ t: "unfollow", stream: "shell" });
+    expect(await shown()).toEqual({ cantChat: true, membersCanChat: false });
+    e.sam.send({ t: "follow", stream: "shell" });
+    await marked(true);
+    program.can = true;
+    await request(e.me, "call", "agents.look", { fresh: true });
+    await marked(false);
+  });
+
+  it("#3617: a bot a Member couldn't write to opens to them once its program is updated in place, asked at most once a minute", async () => {
+    const claude = versioned([]);
+    const { program } = claude;
+    program.known = false;
+    const clock = manualClock();
+    const e = await shared({ claude }, { clock });
+    /** Whether the bot is marked in the list Sam is sent next. */
+    const next = async () => {
+      const shell = await until(e.sam, (frame) => frame.t === "shell");
+      return (shell.bots as Frame[]).find((bot) => bot.id === e.botId)!.cantChat === true;
+    };
+    const opened = async () => {
+      e.sam.send({ t: "unfollow", stream: "shell" });
+      e.sam.send({ t: "follow", stream: "shell" });
+      return next();
+    };
+    expect(await opened()).toBe(true);
+    await vi.waitFor(() => expect(program.asked).toBe(1));
+    program.can = true;
+    clock.advance(59_000);
+    expect(await opened()).toBe(true);
+    expect(await opened()).toBe(true);
+    expect(program.asked).toBe(1);
+    clock.advance(1_000);
+    expect(await opened()).toBe(true);
+    // The new answer sends the list again.
+    while (await next());
+    expect(program.asked).toBe(2);
   });
 
   it("#3617: a Member's turn isn't run on a program that is an older version once it starts, and says why", async () => {

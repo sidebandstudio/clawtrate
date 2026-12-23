@@ -52,13 +52,24 @@ export function shortAddress({ before, site, after }: WebAddress, max: number): 
   return `${start}${site}${cutMiddle(after, Math.max(SIDE_MIN_CHARS, room - start.length))}`;
 }
 
+/** A character's code, as `shownExactly` writes it, or one character. */
+const PARTS = /\[U\+[0-9A-F]{4,6}\]|./gsu;
+/** The longest of those: "[U+10FFFF]". */
+const CODE_MAX_CHARS = 10;
+
 /** Text in at most `max` characters, with "…" for its middle; a character's code stays whole. */
 export function cutMiddle(text: string, max: number): string {
   if (text.length <= max) return text;
-  const parts = text.match(/\[U\+[0-9A-F]{4,6}\]|./gsu) ?? [];
+  const parts = text.match(PARTS) ?? [];
   const end = Math.floor((max - 1) / 2);
   const start = fitting(parts, max - 1 - end);
   return `${start.join("")}…${fitting(parts.reverse(), end).reverse().join("")}`;
+}
+
+/** The start of a text in at most `max` characters, "…" after it; a character's code stays whole. */
+export function cutEnd(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return `${fitting(text.slice(0, max + CODE_MAX_CHARS).match(PARTS) ?? [], max - 1).join("")}…`;
 }
 
 /** The first of `parts` that together are at most `max` characters. */
