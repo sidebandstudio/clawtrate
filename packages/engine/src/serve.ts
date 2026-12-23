@@ -147,7 +147,8 @@ const announced = (starter: TunnelStarter, stdout: Writable): TunnelStarter => (
 const runSecret = (): string => randomBytes(48).toString("base64url");
 
 export interface RunServeOptions {
-  google?: GoogleOptions;
+  /** The Google sign-in of the engine in the home it is given. */
+  google?: (home: string) => GoogleOptions | undefined;
   /** The arguments after `serve`. */
   argv: readonly string[];
   agents: ReadonlyMap<string, AgentAdapter>;
@@ -244,9 +245,10 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
   // The port is the engine's to keep, in its record: the one given, else the last one, else the
   // default. A taken one fails the start with the engine's own line, never moving to another.
   const command = servedCommand(options.programRoot, home, options.personHome);
+  const google = options.google?.(home);
   const engine = await startEngine({
     home,
-    ...(options.google && { google: options.google }),
+    ...(google && { google }),
     ownerSecret: makeSecret(),
     waitForYes: "never",
     ...(command !== undefined && { administratorCommand: command }),

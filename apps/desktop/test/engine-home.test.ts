@@ -329,7 +329,7 @@ describe("what the engine gets of the person's computer", () => {
       await new Promise((resolve) => main.once("ready", resolve));
       main.emit("close");
       await closed;
-      expect(machine.mock.calls).toEqual([[reaches, programs]]);
+      expect(machine.mock.calls).toEqual([[reaches, programs, start.home]]);
     }
   });
 

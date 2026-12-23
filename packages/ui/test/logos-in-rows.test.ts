@@ -273,18 +273,19 @@ describe("Usage's limits", () => {
     );
   };
 
-  it("on the engine, each plan's card beside its agent's logo; one without, and a gateway's, as before", () => {
+  it("on the engine, each plan's row beside its agent's logo; one without, and a gateway's, as before", () => {
     const html = usage(true);
     const limits = /data-testid="limits"[\s\S]*$/.exec(html)![0];
-    expect(tiles(limits)).toEqual([
-      { size: "b-value-logo", logo: "claude-code", hidden: true },
-      { size: "b-value-logo", logo: "codex", hidden: true },
-      { size: "b-value-logo", logo: "codex", hidden: true },
-    ]);
-    expect(limits).toContain('<span class="c-limit-which settings-card-title">acme<');
+    expect(
+      [
+        ...limits.matchAll(/<span class="sp-icon"[^>]*data-logo="([^"]+)" aria-hidden="true">/g),
+      ].map(([, logo]) => logo),
+    ).toEqual(["claude-code", "codex", "codex"]);
+    expect(limits).toContain('<span class="u-plan-name"><span><b><bdi>acme<');
     expect(limits).toMatch(
-      /data-logo="codex"[^>]*>.*?<\/span>Your ChatGPT plan\u00a0·\u00a0Work<\/span>/,
+      /data-logo="codex"[^>]*>(?:(?!u-plan-name).)*<bdi>Codex\u00a0·\u00a0Work<\/bdi>/,
     );
+    expect(html).not.toContain("agent-tile");
     expect(tiles(usage(false))).toEqual([]);
   });
 });
