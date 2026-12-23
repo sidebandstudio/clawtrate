@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { BotFiles } from "../src/components/BotFiles.tsx";
 import { SHARE_WORDS, type ShareFile } from "../src/host/share.ts";
 import { createInlinePictures } from "../src/inline-pictures.ts";
+import { DARK } from "../src/theme/tokens.ts";
 import { handedOverFiles, splitBotFiles } from "../src/transcript.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
 import { said } from "./fixtures/run-model.ts";
@@ -306,6 +307,14 @@ it("F-535: the same picture in the task's file list keeps its file preview and S
   expect(host("bot-file-save").props.accessibilityLabel).toBe("Save trail.png");
   expect(images()).toHaveLength(0);
   expect(send).not.toHaveBeenCalled();
+});
+
+it("#1905: a file's Save button keeps the page's fill at rest and shows a pill's press", async () => {
+  await phone(vi.fn()).show(false, true, true);
+  const face = (pressed: boolean) =>
+    Object.assign({}, ...[host("bot-file-save").props.style({ pressed })].flat(9).filter(Boolean));
+  expect(face(false).backgroundColor).toBe(DARK.bg);
+  expect(face(true).backgroundColor).toBe(DARK["bg-inset"]);
 });
 
 const attachments = (count: number) =>
