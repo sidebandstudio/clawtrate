@@ -955,9 +955,15 @@ test("#311: the Windows app quit and opened again keeps its engine, bot, tasks a
   const before = `Say hello before the quit ${nonce}`;
   const after = `Say hello after reopening ${nonce}`;
   const reply = "Hello from the scripted bot.";
-  const engines = (pid: number) =>
+  type Engine = { pid: number; command: string };
+  const engines = (pid: number): Engine[] =>
     helpers(pid).filter(({ command }) =>
       /\s--utility-sub-type=node\.mojom\.NodeService(\s|$)/.test(command),
+    );
+  /** An engine still running, by PID and command line together, whatever its command line names. */
+  const running = (engine: Engine) =>
+    windowsProcessesAgain().filter(
+      ({ pid, command }) => pid === engine.pid && command === engine.command,
     );
   /** What the engine keeps: its identity, its bots, and the bot's tasks with the main one marked. */
   const kept = async (shown: Page, botId: string) => {
@@ -971,17 +977,21 @@ test("#311: the Windows app quit and opened again keeps its engine, bot, tasks a
       label: state.tasksByBot[botId]?.find((task) => task.title === label)?.key ?? null,
     };
   };
+  // A reopened folder's engine may take longer than the default wait to answer again.
   const connected = async (shown: Page) => {
     await expect
-      .poll(async () => {
-        const { connection } = (await hello(shown)).state;
-        return connection.status === "connected" && connection.gatewayId !== null;
-      })
+      .poll(
+        async () => {
+          const { connection } = (await hello(shown)).state;
+          return connection.status === "connected" && connection.gatewayId !== null;
+        },
+        { timeout: 30_000 },
+      )
       .toBe(true);
   };
-  let first: { pid: number; engine: { pid: number; command: string }; botId: string } & Awaited<
-    ReturnType<typeof kept>
-  >;
+  // Set in each launch's check, which has run by the time its withCopy returns.
+  let first!: { engine: Engine; botId: string } & Awaited<ReturnType<typeof kept>>;
+  let second!: Engine;
 
   await withCopy(
     dir,
@@ -1004,6 +1014,13 @@ test("#311: the Windows app quit and opened again keeps its engine, bot, tasks a
       await expect(transcript.getByText(reply, { exact: true })).toHaveCount(1, {
         timeout: 30_000,
       });
+      // The turn over before anything is saved and quit: a new bot's main task starts idle.
+      await expect
+        .poll(
+          async () =>
+            (await hello(shown)).state.tasksByBot[botId]?.find((task) => task.isMain)?.status,
+        )
+        .toBe("done");
       const { key } = (await send({ type: "newTask", botId, label }, shown)) as { key: string };
       // The bot's main task, which the turn was in, and the new one, both listed before the quit.
       await expect
@@ -1013,31 +1030,26 @@ test("#311: the Windows app quit and opened again keeps its engine, bot, tasks a
             .sort(),
         )
         .toEqual(["main", "new"]);
-      first = { pid, engine: engine[0]!, botId, ...(await kept(shown, botId)) };
+      first = { engine: engine[0]!, botId, ...(await kept(shown, botId)) };
       expect(first.label, "the new task, by its label").toBe(key);
       expect(first.bots).toContain(`${botId} ${name}`);
     },
   );
   // withCopy saw the first process exit 0 within 15 seconds of the close message and every
-  // process naming the folder gone within 10 seconds after. Its engine, by PID and command line
-  // together, is gone too, whatever its command line names.
-  expect(
-    windowsProcessesAgain().filter(
-      ({ pid, command }) => pid === first.engine.pid && command === first.engine.command,
-    ),
-    "the first process's engine, still running",
-  ).toEqual([]);
+  // process naming the folder gone within 10 seconds after. Its engine is gone too.
+  expect(running(first.engine), "the first process's engine, still running").toEqual([]);
 
   await withCopy(
     dir,
     [],
     () => {},
     async (shown, pid) => {
-      expect(pid, "a new process").not.toBe(first.pid);
+      // A new process with a new engine: the first and its engine are gone, checked above. Windows
+      // can give either PID out again, so the PIDs alone prove nothing.
       await connected(shown);
       const engine = engines(pid);
       expect(engine, "the new process's own engine").toHaveLength(1);
-      expect(engine[0]!.pid, "a new engine process").not.toBe(first.engine.pid);
+      second = engine[0]!;
       // The same engine, read from the folder: its identity, every bot and the bot's tasks.
       expect((await hello(shown)).state.connection.gatewayId, "the engine's identity").toBe(
         first.gatewayId,
@@ -1071,6 +1083,7 @@ test("#311: the Windows app quit and opened again keeps its engine, bot, tasks a
       await expect(shown.getByTestId("task").filter({ hasText: label })).toBeVisible();
     },
   );
+  expect(running(second), "the second process's engine, still running").toEqual([]);
 });
 
 test("#3636: Dictate in a packaged Mac window keeps the draft on refusal, failure and cover", async () => {
