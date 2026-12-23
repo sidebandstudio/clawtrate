@@ -164,7 +164,7 @@ export async function createWorld() {
       method: "GET" | "POST",
       path: string,
       given: { name?: string; size?: string; send?: string } = {},
-      body?: BodyInit,
+      body?: RequestInit["body"],
       at = now(),
     ) {
       const text = chatFileText({ origin: ORIGIN, method, path, at, ...given });

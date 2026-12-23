@@ -111,7 +111,7 @@ beforeEach(() => {
   vi.stubGlobal(
     "Response",
     class extends Plain {
-      constructor(body?: BodyInit | null, init?: ResponseInit) {
+      constructor(body?: ConstructorParameters<typeof Response>[0], init?: ResponseInit) {
         super(body, init?.status === 101 ? { status: 200 } : init);
       }
     },
@@ -135,7 +135,7 @@ describe("the service on Cloudflare", () => {
       await say({ t: "call", id, ...body });
       const answer = socket!.frames.find((frame) => frame.t === "answer" && frame.id === id);
       expect(answer).toMatchObject({ ok: true });
-      return (answer as { value: never }).value as Record<string, string>;
+      return (answer as unknown as { value: never }).value as Record<string, string>;
     };
     const [hello] = socket!.frames;
     if (hello?.t !== "hello") throw new Error("The service speaks first.");
