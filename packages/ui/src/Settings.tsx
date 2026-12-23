@@ -29,6 +29,7 @@ import { useProvidersSection } from "./bots/ProvidersSection.tsx";
 import { defaultModelName } from "./bots/ModelsSection.tsx";
 import { useOpenClawPages } from "./bots/OpenClawSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
+import { useUsagePage } from "./settings/UsagePage.tsx";
 import { shownAccounts, useConnectionsSection } from "./connections/Connections.tsx";
 import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
@@ -537,10 +538,13 @@ export function Settings({
   };
   // Your iPhone's presses: each opens Computers at the bots' computer and presses its Make a code.
   const [phoneAsk, setPhoneAsk] = useState(0);
-  const setSection = (next: Section, phone = false) => {
+  // The subscription whose page Usage opened in Providers: its way back is to Usage.
+  const [fromUsage, setFromUsage] = useState<{ account: string } | null>(null);
+  const setSection = (next: Section, phone = false, fromUsage: string | null = null) => {
     // Focus the mounted heading during navigation, before the next key can reach a control.
     flushSync(() => {
       setSectionState(next);
+      setFromUsage(fromUsage === null ? null : { account: fromUsage });
       setPageState(null);
       setPane("section");
       if (phone) setPhoneAsk((n) => n + 1);
@@ -776,6 +780,15 @@ export function Settings({
     toNav,
     shown: sectionShown,
   });
+  const usagePage = useUsagePage({
+    title: usageSection.title,
+    bots,
+    active: engine && section === "usage",
+    shown: sectionShown,
+    away: fromUsage !== null,
+    toNav,
+    onOpenAccount: (account) => setSection("accounts", false, account),
+  });
   const connections = useConnectionsSection({
     bots,
     back: toNav,
@@ -888,7 +901,7 @@ export function Settings({
       case "appearance":
         return { title: "Appearance", back: toNav, body: <AppearanceSection />, foot: null };
       case "usage":
-        return usageSection;
+        return engine ? usagePage : usageSection;
       case "access":
         return connections;
       case "computer-use":

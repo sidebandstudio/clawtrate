@@ -1554,7 +1554,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const view = card.getByRole("button", { name: "View in Providers" });
       await expect(view).toHaveAttribute("data-account", "claude:claude");
       const settings = settingsPage(page);
-      const kinds = async () => (await commands(page)).map((each) => each.type).sort();
+      // Settings opened the usual way opens on Usage first, whose read is its own.
+      const kinds = async () =>
+        (await commands(page))
+          .map((each) => each.type)
+          .filter((type) => type !== "readUsageHistory")
+          .sort();
       // What Settings sends of its own as Subscriptions opens, opened the usual way first.
       await keepEveryCommand(page);
       await page.keyboard.press("ControlOrMeta+,");
@@ -1597,7 +1602,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const view = card.getByRole("button", { name: "View in Providers" });
       await expect(view).toHaveAttribute("data-account", "claude:work");
       const settings = settingsPage(page);
-      const kinds = async () => (await commands(page)).map((each) => each.type).sort();
+      // Settings opened the usual way opens on Usage first, whose read is its own.
+      const kinds = async () =>
+        (await commands(page))
+          .map((each) => each.type)
+          .filter((type) => type !== "readUsageHistory")
+          .sort();
       // What Settings sends of its own as Subscriptions opens, opened the usual way first.
       await keepEveryCommand(page);
       await page.keyboard.press("ControlOrMeta+,");

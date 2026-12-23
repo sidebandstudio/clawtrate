@@ -18,7 +18,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { localPerson } from "../connections/record.ts";
 import { retriedTurns } from "../tools/tool.ts";
 import type { NewEvent, StateView } from "../types.ts";
-import type { Payload, Scope, Turn } from "../wire/frames.ts";
+import type { Payload, Scope, TaskLine, Turn } from "../wire/frames.ts";
 
 export type Allowed = "owner" | "manage" | "operate";
 
@@ -198,6 +198,12 @@ export function ownersWords(state: StateView, turnId: string): string[] | undefi
   return words.map((each) => each.id).reverse();
 }
 
+/** Those of a turn's words that were written, or all of them when none was. */
+function written<T extends { pressed: boolean }>(words: T[]): T[] {
+  const typed = words.filter((each) => !each.pressed);
+  return typed.length === 0 ? words : typed;
+}
+
 /** The person behind all of `said`: `SEVERAL` for two or more, null when one has none. */
 function personOf(said: readonly (string | null)[]): string | null {
   const people = new Set(said);
@@ -208,11 +214,18 @@ function personOf(said: readonly (string | null)[]): string | null {
 
 /**
  * Who `words`, a turn's, are from. With a team, everyone else who wrote in the turn's chat counts
- * too: what they wrote stays in what its agent is given.
+ * too: what they wrote stays in what its agent is given. Its words with no person from before the
+ * team began are then the original owner's, as `peopleIn` reads them.
  */
-function peopleBehind(state: StateView, turn: Turn, words: readonly Speaker[]): string | null {
-  const said = words.map((each) => each.person);
-  return personOf(state.team() ? [...said, ...state.peopleIn(turn.taskId)] : said);
+function peopleBehind(
+  state: StateView,
+  turn: Turn,
+  words: readonly (Speaker & { unknown: boolean })[],
+): string | null {
+  if (!state.team()) return personOf(words.map((each) => each.person));
+  const owner = state.ownerPerson();
+  const said = words.map((each) => each.person ?? (each.unknown ? null : owner));
+  return personOf([...said, ...state.peopleIn(turn.taskId)]);
 }
 
 /**
@@ -241,7 +254,8 @@ export const chatOfRoutine = (state: StateView, { person }: Speaker): { speaker?
  * a call with no turn running.
  *
  * With a team, true only when every word of the turn and of its chat is `connector`'s: never for a
- * word with no person, a null `connector` or a call with no turn running.
+ * word with no person, a null `connector` or a call with no turn running. A press without words by
+ * someone else, on a card or one of a question's options, counts for the rest of its turn alone.
  */
 export function wordsMayUse(
   state: StateView,
@@ -252,7 +266,12 @@ export function wordsMayUse(
   const words = turn === undefined ? [] : wordsOf(state, turn);
   if (state.team())
     return (
-      turn !== undefined && connector !== null && peopleBehind(state, turn, words) === connector
+      turn !== undefined &&
+      connector !== null &&
+      peopleBehind(state, turn, words) === connector &&
+      state
+        .decidedBy([...retriedTurns(state, turn), turn.id])
+        .every((person) => person === connector)
     );
   const people = new Set(words.map((each) => each.person));
   people.delete(null);
@@ -289,6 +308,10 @@ export function wordsMayManage(state: StateView, turnId: string | undefined): bo
   return wordsIn(state, turnId).every((words) => words.allowed !== "operate");
 }
 
+/** Whether a turn of the bot's asks before changes: as its bot is set. */
+export const turnAsks = (state: StateView, botId: string, _turnId: string | undefined): boolean =>
+  state.bot(botId)?.permissions === "ask";
+
 /**
  * Who the words the engine carries from a turn are from, as an event keeps it: the person behind
  * every word (`peopleBehind`), and its lowest right, at most `manage`, a word with nothing recorded
@@ -298,7 +321,7 @@ export function carriedFrom(state: StateView, turnId: string | undefined): Paylo
   const turn = turnId === undefined ? undefined : state.turn(turnId);
   if (turn === undefined) return undefined;
   const words = wordsOf(state, turn);
-  const person = peopleBehind(state, turn, words);
+  const person = peopleBehind(state, turn, written(words));
   const owner = state.ownerPerson();
   if (words.every((each) => each.allowed === null))
     return speakerMark({ person, allowed: null }, owner);
@@ -307,6 +330,121 @@ export function carriedFrom(state: StateView, turnId: string | undefined): Paylo
     "manage",
   );
   return speakerMark({ person, allowed }, owner);
+}
+
+/**
+ * With a team, whether the task's bot may use the owner's connected accounts there, so that the
+ * first words of anyone else in it end that.
+ */
+export function chatUsesOwners(state: StateView, taskId: string): boolean {
+  const owner = state.ownerPerson();
+  return (
+    state.team() &&
+    owner !== null &&
+    state.usesOwnersAccounts(state.task(taskId)?.botId ?? "") &&
+    state.peopleIn(taskId).every((person) => person === owner)
+  );
+}
+
+/** The events that can bring someone's words into a chat. */
+const BRINGS_WORDS: ReadonlySet<string> = new Set(["message.sent", "file.sent", "handoff.target"]);
+
+/**
+ * The chats these events may bring words into, while each still uses the owner's accounts: for
+ * `accountsEnded` once they are written. One someone else started and nobody wrote in isn't among
+ * them, as its first words take nothing from the owner.
+ */
+export function chatsStillUsing(state: StateView, events: readonly NewEvent[]): string[] {
+  const brought = events.flatMap(({ kind, taskId }) =>
+    BRINGS_WORDS.has(kind) && taskId != null ? [taskId] : [],
+  );
+  if (brought.length === 0 || !state.team()) return [];
+  return [...new Set(brought)].filter(
+    (taskId) =>
+      chatUsesOwners(state, taskId) &&
+      (state.chatFrom(taskId) === null || state.peopleIn(taskId).length > 0),
+  );
+}
+
+/**
+ * The line a chat of `chatsStillUsing` gets, once, when someone else's words there ended the use of
+ * the owner's connected accounts: a message, a typed answer, someone's routine, or what a bot
+ * brought there from another chat. Undefined while nothing ended it.
+ */
+export function accountsEnded(
+  state: StateView,
+  taskId: string,
+  answered: boolean,
+): { text: string; line: TaskLine; speaker?: Payload } | undefined {
+  const owner = state.ownerPerson();
+  const others = state.peopleIn(taskId).filter((each) => each !== owner);
+  if (others.length === 0) return undefined;
+  const [only] = others;
+  const name = others.length === 1 && only != null ? state.person(only)?.name : undefined;
+  return {
+    text: `${name ?? "Someone else"} ${answered ? "answered" : "wrote"} here, so this chat can't use the owner's connected accounts any more. A new chat can.`,
+    line: {
+      kind: "accounts-ended",
+      ...(name !== undefined && { name }),
+      ...(answered && { answered: true as const }),
+    },
+    // Whose words it is about, for `untrueEnding`. No app is sent it.
+    ...(name !== undefined && { speaker: { person: only } }),
+  };
+}
+
+/**
+ * That line's id once the words it speaks of were taken back while they waited: nobody else's are
+ * in the chat now, or not those of the person it is about, whatever their name is now.
+ */
+export function untrueEnding(state: StateView, taskId: string): string | undefined {
+  const said = state.messages(taskId).find(({ line }) => line?.kind === "accounts-ended");
+  if (said === undefined) return undefined;
+  const { person } = state.speakerOf(said.id);
+  const owner = state.ownerPerson();
+  const others = state.peopleIn(taskId).filter((each) => each !== owner);
+  const holds = person === null ? others.length > 0 : others.includes(person);
+  return holds ? undefined : said.id;
+}
+
+/** Who else wrote in the first of the chats that isn't the owner's alone; undefined for none. */
+export function othersIn(state: StateView, taskIds: readonly string[]): string | undefined {
+  const owner = state.ownerPerson();
+  for (const taskId of taskIds) {
+    const others = state.peopleIn(taskId).filter((each) => each === null || each !== owner);
+    if (others.length > 0) return nameOf(state, others);
+  }
+  return undefined;
+}
+
+/** The one person's name, or "someone else" for several, or one the engine doesn't know. */
+const nameOf = (state: StateView, people: readonly (string | null)[]): string => {
+  const [only] = people;
+  return (people.length === 1 && only != null && state.person(only)?.name) || "someone else";
+};
+
+/** With a team, whose words the first of the chats that holds a Member's has; undefined for none. */
+export function memberIn(state: StateView, taskIds: readonly string[]): string | undefined {
+  if (!state.team()) return undefined;
+  const there = taskIds.map((taskId) => state.membersIn(taskId)).find((each) => each.length > 0);
+  return there && nameOf(state, there);
+}
+
+/**
+ * What a run of the owner's routine is told in a chat it stays in, once someone else's words there
+ * ended the use of the owner's accounts; undefined while nothing ended it.
+ */
+export function accountsLeftOut(state: StateView, routineId: string, taskId: string) {
+  const owner = state.ownerPerson();
+  if (!state.team() || owner === null || state.checkInSpeaker(routineId).person !== owner)
+    return undefined;
+  if (!state.usesOwnersAccounts(state.task(taskId)?.botId ?? "")) return undefined;
+  const who = othersIn(state, [taskId]);
+  return (
+    who &&
+    `This chat can't use the owner's connected accounts any more, because ${who} wrote in it. If ` +
+      "this routine needs them, say in your reply what you left out, and that a new chat brings it back."
+  );
 }
 
 /** A routine's speaker as an event keeps it to put it back: nobody's when nothing is known. */

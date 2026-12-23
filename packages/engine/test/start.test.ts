@@ -34,7 +34,10 @@ import {
   TOOLS_RULES,
   type StartEngineOptions,
 } from "../src/index.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { EARLY_GOOGLE_FILE } from "../src/connections/mac.ts";
+import { ENGINE_PROTOCOL } from "../src/wire/frames.ts";
+import { EARLY_BUILD, googleFrom } from "./google-module.ts";
 
 /** The environment the agents get in these tests. */
 const ENV = { ENGINE_TEST: "yes" };
@@ -685,9 +688,13 @@ describe("the engine's command", () => {
     await expect(readSecret(fdOf(SECRET), () => true)).rejects.toThrow("terminal");
   });
 
-  async function run(stdin: PassThrough) {
+  async function run(stdin: PassThrough, early = false) {
     const folder = tempDir("engine-bin-");
     const home = join(folder, "home");
+    if (early) {
+      mkdirSync(home);
+      writeFileSync(join(home, EARLY_GOOGLE_FILE), "");
+    }
     writeFileSync(join(folder, "secret"), `${SECRET}\n`);
     const stdout = new PassThrough();
     const fd = String(openSync(join(folder, "secret"), "r"));
@@ -695,6 +702,7 @@ describe("the engine's command", () => {
       argv: ["--home", home, "--secret-fd", fd],
       agents: scripted([]).agents,
       env: ENV,
+      google: (at) => googleFrom(EARLY_BUILD, at).google,
       stdin,
       stdout,
     });
@@ -712,6 +720,18 @@ describe("the engine's command", () => {
     expect(await peer.closed).toBe(1001);
     // The home is free again.
     await (await start(home, scripted([]).agents)).engine.close();
+  });
+
+  it("#4249: offers a build's early Google client only when its home asks for it", async () => {
+    for (const early of [false, true]) {
+      const { engine } = await run(new PassThrough(), early);
+      const peer = await connect(engine.port);
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+      expect((await peer.next()).google).toEqual({
+        groups: early ? ["calendar"] : [],
+        disconnect: true,
+      });
+    }
   });
 
   it("closes at once when its input ended before it listened", async () => {

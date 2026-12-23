@@ -194,12 +194,20 @@ export interface StateView
    * `turnIds`, given or still waiting, and all its bot was given late there: with its message
    * (`lateReplies`), to a call that waited, or to a retry's call. Those are `late`. Oldest first,
    * each with its message's id (the giving task's for one a call waited for) and whether an app
-   * sent it. Reads only who each is from, never the task's messages themselves.
+   * sent it. Reads only who each is from, never the task's messages themselves. `pressed`: an
+   * answer that only chose one of the question's options. `unknown`: said since the team began, by
+   * no person the engine knows; one with no person and without it reads as the original owner's.
    */
   wordsOf(
     turn: Pick<Turn, "taskId" | "messageId">,
     turnIds: readonly string[],
-  ): (Speaker & { id: string; byClient: boolean; late: boolean })[];
+  ): (Speaker & {
+    id: string;
+    byClient: boolean;
+    late: boolean;
+    pressed: boolean;
+    unknown: boolean;
+  })[];
   /** The original owner's reference (`local_person`), or null before anything made it. */
   ownerPerson(): string | null;
   /** Whether this engine has a team: it does from the first person added, also once they are gone. */
@@ -208,8 +216,22 @@ export interface StateView
    * With a team, each person whose words the task holds, once: of its messages, of the replies and
    * results that came back to it, and of the replies its waiting calls were given. Null among them
    * when words came since the team began from no person the engine knows, a routine's among them.
+   * An answer that only chose one of a question's options isn't among them.
    */
   peopleIn(taskId: string): (string | null)[];
+  /** Someone of the team besides the original owner, also once they are gone. */
+  person(id: string): { name: string } | undefined;
+  /** Who started the chat; null for the original owner, and for one several people's words did. */
+  chatFrom(taskId: string): string | null;
+  /** The people of `peopleIn` whose words there were said with less than `manage`, a Member's. */
+  membersIn(taskId: string): (string | null)[];
+  /**
+   * Who allowed or declined an approval in these turns, once each; null for nobody's device, but for
+   * an answer from before the team began.
+   */
+  decidedBy(turnIds: readonly string[]): (string | null)[];
+  /** Whether the bot may use an account the original owner connected, in some way, as it is now. */
+  usesOwnersAccounts(botId: string): boolean;
   /**
    * What a person's message in the bot's task `taskId` that links the task `linkedId` lets its bot
    * read now, by the rule `linkStateOf` holds: unlinked only when every such message's link is;

@@ -1474,17 +1474,88 @@ describe("a signed package", () => {
     const clientId = randomUUID();
     const config = releaseConnections({
       CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: clientId,
+      CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET: "made-up-secret",
       CLAWTRATE_RELEASE_GOOGLE_GROUPS: " calendar,unrecognized ",
       OTHER: "ignored",
     });
-    expect(JSON.parse(config)).toEqual({ clientId, groups: ["calendar"] });
+    expect(JSON.parse(config)).toEqual({
+      clientId,
+      clientSecret: "made-up-secret",
+      groups: ["calendar"],
+    });
+  });
+
+  it("#4249: without an early client id a package's settings text is as it was, whatever its early groups", () => {
+    const own = {
+      CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
+      CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET: "made-up-secret",
+      CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail,calendar",
+    };
+    for (const early of [
+      {},
+      { CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID: " " },
+      { CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS: "mail" },
+    ]) {
+      expect(releaseConnections(early)).toBe('{"clientId":"","groups":[]}');
+      expect(releaseConnections({ ...own, ...early })).toBe(
+        '{"clientId":"test-desktop-client","clientSecret":"made-up-secret","groups":["mail","calendar"]}',
+      );
+    }
+  });
+
+  it("#4249: a Mac engine isn't packaged with a client id or its client secret alone, and the refusal names the missing variable and no value", async () => {
+    for (const early of ["", "EARLY_"]) {
+      const id = `CLAWTRATE_RELEASE_GOOGLE_${early}CLIENT_ID`;
+      const secret = `CLAWTRATE_RELEASE_GOOGLE_${early}CLIENT_SECRET`;
+      for (const [given, missing] of [
+        [id, secret],
+        [secret, id],
+      ] as const) {
+        const refusal = `${missing} is missing: ${given} is set, and Google sign-in needs both.`;
+        expect(() => releaseConnections({ [given]: "made-up-value", [missing]: " " })).toThrow(
+          new Error(refusal),
+        );
+        const w = world();
+        w.deps.env = { ...w.deps.env, [given]: "made-up-value" };
+        await expect(
+          packageEngine(parseOptions(["--version", VERSION], w.root), w.deps),
+        ).rejects.toThrow(new Error(refusal));
+        expect(w.calls).toEqual([]);
+      }
+    }
+  });
+
+  it("#4249: a signed Mac engine isn't packaged for a client with no group it knows, and the refusal names the variable and no value", async () => {
+    for (const early of ["", "EARLY_"])
+      for (const groups of [undefined, "gmail"]) {
+        const name = `CLAWTRATE_RELEASE_GOOGLE_${early}`;
+        const w = world();
+        w.deps.env = {
+          ...w.deps.env,
+          [`${name}CLIENT_ID`]: "made-up-value",
+          [`${name}CLIENT_SECRET`]: "made-up-value",
+          [`${name}GROUPS`]: groups,
+        };
+        await expect(
+          packageEngine(parseOptions(["--version", VERSION], w.root), w.deps),
+        ).rejects.toThrow(
+          new Error(
+            `${name}GROUPS names no group: ${name}CLIENT_ID is set, and Google sign-in needs mail, calendar or both.`,
+          ),
+        );
+        expect(w.calls).toEqual([]);
+      }
   });
 
   it("#3679: the release's app build compiles the same sign-in settings as this engine", async () => {
     // Made-up public settings, given to the release as the maintainer would.
     const settings = {
       CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
+      CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET: "made-up-secret",
       CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail,calendar",
+      CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID: "early-client",
+      CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_SECRET: "made-up-early",
+      CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS: "calendar",
     };
     const w = world();
     let engineEnv: NodeJS.ProcessEnv | undefined;
@@ -1497,7 +1568,9 @@ describe("a signed package", () => {
     const engine = releaseConnections(engineEnv!);
     expect(JSON.parse(engine)).toEqual({
       clientId: "test-desktop-client",
+      clientSecret: "made-up-secret",
       groups: ["mail", "calendar"],
+      early: { clientId: "early-client", clientSecret: "made-up-early", groups: ["calendar"] },
     });
     const app = buildEnvironment(
       { PATH: "/usr/bin", ...settings },
