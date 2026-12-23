@@ -1,7 +1,7 @@
 // The desktop host's notifications with a stand-in for the system's: no real notification is
 // ever shown by a test.
 
-import { lstat, mkdir, readFile, readlink, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import v8 from "node:v8";
 import vm from "node:vm";
@@ -20,7 +20,7 @@ import {
   type NotificationsSnapshot,
   type Task,
 } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { menuBarOf, menuBarTemplate } from "../src/main/menu-bar.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -196,6 +196,10 @@ function windowsToasts() {
 async function host(
   options: {
     file?: string | null;
+    /** In place of `file`: each read of it. */
+    read?: () => Promise<string | null>;
+    /** The first read doesn't end in time. */
+    late?: boolean;
     write?: (text: string) => Promise<void>;
     focused?: boolean;
     answer?: "shown" | "failed" | null;
@@ -228,7 +232,7 @@ async function host(
       },
     },
     file: {
-      read: async () => options.file ?? null,
+      read: options.read ?? (async () => options.file ?? null),
       write:
         options.write ??
         (async (text) => {
@@ -256,6 +260,7 @@ async function host(
     now = next;
     update(next, live);
   };
+  if (options.late) timers.find((each) => each.ms === MAX_NOTIFICATION_READ_MS)!.run();
   await notifications.ready;
   return {
     notifications,
@@ -265,6 +270,8 @@ async function host(
     chosen: () => chosen,
     engineNow: (next: NoticeState & { botHomeId?: string }) => (now = next),
     clock,
+    /** Every timer set, cleared or not. */
+    timers,
     /** The timers set and not cleared: none is ever set for quiet hours. */
     armed: () => timers.filter((each) => !each.cleared),
   };
@@ -1206,8 +1213,8 @@ describe("the desktop host's notifications", () => {
     expect(shown).toEqual(["Tidy the notes\nNeeds your approval."]);
   });
 
-  it("F-202 a press after the deadline waits for the read, however late, and never replaces switches it hasn't read", async () => {
-    for (const ending of ["read", "failed"] as const) {
+  it("F-202 a press after the deadline waits for the late read, up to its own limit, and never replaces switches it hasn't read", async () => {
+    for (const ending of ["read", "failed", "never"] as const) {
       const timers: (() => void)[] = [];
       const writes: string[] = [];
       let end: (text: string) => void = () => {};
@@ -1241,7 +1248,11 @@ describe("the desktop host's notifications", () => {
         expect((await pressed).off).toEqual(["marlow", "pip"]);
         expect(writes).toEqual([fileOf(["marlow", "pip"])]);
       } else {
-        fail(new Error("unreadable"));
+        if (ending === "failed") fail(new Error("unreadable"));
+        else {
+          await vi.waitFor(() => expect(timers).toHaveLength(2));
+          timers[1]!();
+        }
         await expect(pressed).rejects.toThrow(
           "The notification settings saved on this device couldn't be read.",
         );
@@ -1272,6 +1283,438 @@ describe("the desktop host's notifications", () => {
     expect(run.shown.map((each) => each.text.body)).toEqual([
       "Tidy the notes\nNeeds your approval.",
     ]);
+  });
+});
+
+describe("#1414: the saved notification choices after a read of them failed", () => {
+  const UNREAD = "The notification settings saved on this device couldn't be read.";
+  const NIGHT = { on: true, from: { hour: 21, minute: 30 }, to: { hour: 7, minute: 0 } };
+  const EVENING = { ...NIGHT, from: { hour: 19, minute: 0 } };
+  /** What the file holds: every choice other than its default. */
+  const SAVED: NotificationSettings = {
+    enabled: false,
+    off: ["marlow"],
+    quiet: NIGHT,
+    tasks: [{ ...TARGET_A, on: false }],
+  };
+  type Host = Awaited<ReturnType<typeof host>>["notifications"];
+
+  /**
+   * A host on a stand-in for the file whose first `failures` reads fail, the one at launch among
+   * them. `log` has each read and write as it starts and ends, so an overlap shows.
+   */
+  async function afterFailedRead(saved: string | null, failures = 1) {
+    const log: string[] = [];
+    const disk = { text: saved, failures, failWrites: false };
+    const step = async (name: string, end: () => string | null) => {
+      log.push(`${name} starts`);
+      await new Promise((done) => setImmediate(done));
+      log.push(`${name} ends`);
+      return end();
+    };
+    const run = await host({
+      read: () =>
+        step("read", () => {
+          if (disk.failures === 0) return disk.text;
+          disk.failures -= 1;
+          throw new Error("EBUSY");
+        }),
+      write: async (text) => {
+        await step("write", () => {
+          if (disk.failWrites) throw new Error("disk full");
+          return (disk.text = text);
+        });
+      },
+    });
+    run.engineNow(state([task(TARGET_A.taskKey)]));
+    expect(log.splice(0)).toEqual(["read starts", "read ends"]);
+    return { ...run, log, disk };
+  }
+  const READ = ["read starts", "read ends"];
+  const WRITE = ["write starts", "write ends"];
+
+  /**
+   * Each press, the change it makes, and what the file holds for it. Quiet hours are sent whole,
+   * so a read that changes them refuses the press (below): here the file holds those shown.
+   */
+  const presses: [
+    string,
+    (host: Host) => Promise<unknown>,
+    Partial<NotificationSettings>,
+    NotificationSettings,
+  ][] = [
+    ["notifications as a whole", (host) => host.setEnabled(true), { enabled: true }, SAVED],
+    ["one bot", (host) => host.setBot("pip", false), { off: ["marlow", "pip"] }, SAVED],
+    [
+      "one task",
+      (host) => host.setTask(TARGET_A, "on"),
+      { tasks: [{ ...TARGET_A, on: true }] },
+      SAVED,
+    ],
+    [
+      "quiet hours",
+      (host) => host.setQuiet(EVENING),
+      { quiet: EVENING },
+      { ...SAVED, quiet: QUIET_HOURS_DEFAULT },
+    ],
+  ];
+  it.each(presses)(
+    "#1414: the next press on %s reads the file again and is kept with the saved choices",
+    async (_name, press, change, saved) => {
+      const run = await afterFailedRead(notificationFileText(saved));
+      const expected = { ...saved, ...change };
+      expect(await press(run.notifications)).toMatchObject(expected);
+      expect(await run.notifications.get()).toMatchObject(expected);
+      expect(run.changes.at(-1)).toMatchObject(expected);
+      expect(readNotificationFile(run.disk.text)).toEqual(expected);
+      expect(run.log).toEqual([...READ, ...WRITE]);
+      // Read once: the press after it goes by what is known.
+      await run.notifications.setBot("robin", false);
+      expect(run.log).toEqual([...READ, ...WRITE, ...WRITE]);
+    },
+  );
+
+  it.each(presses)(
+    "#1414: a press on %s is refused while the file still can't be read, writes nothing, and a later one tries again",
+    async (_name, press, change, saved) => {
+      const text = notificationFileText(saved);
+      const run = await afterFailedRead(text, 3);
+      for (let refused = 0; refused < 2; refused += 1) {
+        await expect(press(run.notifications)).rejects.toThrow(UNREAD);
+        expect(run.log.splice(0)).toEqual(READ);
+        expect(run.disk.text).toBe(text);
+        expect(run.changes).toEqual([]);
+      }
+      expect(await press(run.notifications)).toMatchObject({ ...saved, ...change });
+      expect(readNotificationFile(run.disk.text)).toEqual({ ...saved, ...change });
+      expect(run.log).toEqual([...READ, ...WRITE]);
+    },
+  );
+
+  it("#1414: two quick presses keep both changes in order, with one read and no overlap", async () => {
+    const run = await afterFailedRead(fileOf(["marlow"]));
+    const first = run.notifications.setBot("pip", false);
+    const second = run.notifications.setBot("robin", false);
+    expect((await first).off).toEqual(["marlow", "pip"]);
+    expect((await second).off).toEqual(["marlow", "pip", "robin"]);
+    expect(run.disk.text).toBe(fileOf(["marlow", "pip", "robin"]));
+    expect(run.log).toEqual([...READ, ...WRITE, ...WRITE]);
+  });
+
+  it("#1414: of two quick presses, the second reads again when the first one's read fails too", async () => {
+    const run = await afterFailedRead(fileOf(["marlow"]), 2);
+    const first = run.notifications.setBot("pip", false);
+    const second = run.notifications.setBot("robin", false);
+    await expect(first).rejects.toThrow(UNREAD);
+    expect((await second).off).toEqual(["marlow", "robin"]);
+    expect(run.disk.text).toBe(fileOf(["marlow", "robin"]));
+    expect(run.log).toEqual([...READ, ...READ, ...WRITE]);
+  });
+
+  const alreadySo: [string, (host: Host) => Promise<unknown>][] = [
+    ["notifications as a whole", (host) => host.setEnabled(false)],
+    ["one bot", (host) => host.setBot("marlow", false)],
+    ["one task", (host) => host.setTask(TARGET_A, "off")],
+  ];
+  it.each(alreadySo)(
+    "#1414: a press on %s that changes nothing still shows the choices just read",
+    async (_name, press) => {
+      const run = await afterFailedRead(notificationFileText(SAVED));
+      expect(await press(run.notifications)).toMatchObject(SAVED);
+      expect(run.changes).toHaveLength(1);
+      expect(run.changes[0]).toMatchObject(SAVED);
+      expect(run.log).toEqual(READ);
+    },
+  );
+
+  it("#1414: a bot the new read finds switched off goes quiet from then on, and nothing shown is replayed", async () => {
+    const { notifications, shown } = await afterFailedRead(fileOf(["marlow"]));
+    const both = (a: string, b: string) =>
+      notifications.update(state([asking(`agent:marlow:${a}`), asking(`agent:pip:${b}`)]), true);
+    notifications.update(state([task("agent:marlow:a"), task("agent:pip:a")]), true);
+    both("a", "a");
+    const titles = () => shown.map((each) => each.text.title);
+    expect(titles()).toEqual(["Marlow", "Pip"]);
+    await notifications.setBot("robin", false);
+    both("a", "a");
+    expect(titles()).toEqual(["Marlow", "Pip"]);
+    notifications.update(state([task("agent:marlow:b"), task("agent:pip:b")]), true);
+    both("b", "b");
+    expect(titles()).toEqual(["Marlow", "Pip", "Pip"]);
+  });
+
+  it("#1414: a file that turns out to be missing is the defaults, and the press is kept on them", async () => {
+    const run = await afterFailedRead(null);
+    expect((await run.notifications.setBot("pip", false)).off).toEqual(["pip"]);
+    expect(run.disk.text).toBe(fileOf(["pip"]));
+  });
+
+  it("#1414: a write that fails after the new read keeps the choices read, without the press", async () => {
+    const run = await afterFailedRead(fileOf(["marlow"]));
+    run.disk.failWrites = true;
+    await expect(run.notifications.setBot("pip", false)).rejects.toThrow("disk full");
+    expect((await run.notifications.get()).off).toEqual(["marlow"]);
+    expect(run.changes.map((each) => each.off)).toEqual([["marlow"]]);
+    expect(run.disk.text).toBe(fileOf(["marlow"]));
+    run.disk.failWrites = false;
+    expect((await run.notifications.setBot("robin", false)).off).toEqual(["marlow", "robin"]);
+    expect(run.log).toEqual([...READ, ...WRITE, ...WRITE]);
+  });
+
+  it("#1414: a first read that fails after the deadline refuses the press that waited for it, and the next press reads again", async () => {
+    let fail: (error: Error) => void = () => {};
+    let reads = 0;
+    const { notifications, written } = await host({
+      read: () => {
+        reads += 1;
+        return reads === 1
+          ? new Promise((_done, refuse) => (fail = refuse))
+          : Promise.resolve(fileOf(["marlow"]));
+      },
+      late: true,
+    });
+    const waited = notifications.setBot("pip", false);
+    fail(new Error("EBUSY"));
+    await expect(waited).rejects.toThrow(UNREAD);
+    expect([reads, written]).toEqual([1, []]);
+    expect((await notifications.setBot("robin", false)).off).toEqual(["marlow", "robin"]);
+    expect([reads, written]).toEqual([2, [fileOf(["marlow", "robin"])]]);
+  });
+
+  it("#1414: a quit doesn't wait for the new read", async () => {
+    let reads = 0;
+    const run = await host({
+      platform: "win32",
+      answer: "shown",
+      read: () => {
+        reads += 1;
+        return reads === 1 ? Promise.reject(new Error("EBUSY")) : new Promise(() => {});
+      },
+    });
+    run.notifications.update(state([task("agent:marlow:a")]), true);
+    run.notifications.update(state([asking("agent:marlow:a")]), true);
+    void run.notifications.setBot("pip", false);
+    await expect.poll(() => reads).toBe(2);
+    expect(run.notifications.stop()).toEqual([]);
+    expect(run.shown.map((each) => each.closed)).toEqual([true]);
+  });
+
+  /** What the page sends for a press on the quiet hours switch: the value it shows, turned over. */
+  const turned = async (host: Host) => {
+    const shown = (await host.get()).quiet;
+    return { ...shown, on: !shown.on };
+  };
+  const NIGHT_OFF = { ...NIGHT, on: false };
+  const JUST_READ = "Your saved quiet hours just loaded. Check them and try again.";
+
+  it("#1414: quiet hours turned on after a failed read keep the saved times: the press is refused, and the next one is kept on them", async () => {
+    const saved = notificationFileText({ ...SAVED, quiet: NIGHT_OFF });
+    const run = await afterFailedRead(saved);
+    // The page shows the defaults, so it sends them, turned on.
+    const sent = await turned(run.notifications);
+    expect(sent).toEqual({ ...QUIET_HOURS_DEFAULT, on: true });
+    await expect(run.notifications.setQuiet(sent)).rejects.toThrow(JUST_READ);
+    expect(run.disk.text).toBe(saved);
+    expect((await run.notifications.get()).quiet).toEqual(NIGHT_OFF);
+    expect(run.changes.at(-1)?.quiet).toEqual(NIGHT_OFF);
+    expect(run.log).toEqual(READ);
+    // Pressed again, from the times now shown.
+    expect((await run.notifications.setQuiet(await turned(run.notifications))).quiet).toEqual(
+      NIGHT,
+    );
+    expect(readNotificationFile(run.disk.text)).toEqual({ ...SAVED, quiet: NIGHT });
+    expect(run.log).toEqual([...READ, ...WRITE]);
+  });
+
+  it("#1414: quiet hours turned on while a slow first read was past its limit keep the saved times", async () => {
+    let end: (text: string) => void = () => {};
+    const saved = fileOf([], { quiet: NIGHT_OFF });
+    const run = await host({ read: () => new Promise((done) => (end = done)), late: true });
+    const sent = await turned(run.notifications);
+    expect(sent).toEqual({ ...QUIET_HOURS_DEFAULT, on: true });
+    const pressed = run.notifications.setQuiet(sent);
+    end(saved);
+    await expect(pressed).rejects.toThrow(JUST_READ);
+    expect(run.written).toEqual([]);
+    expect((await run.notifications.get()).quiet).toEqual(NIGHT_OFF);
+    expect(run.changes.at(-1)?.quiet).toEqual(NIGHT_OFF);
+    expect((await run.notifications.setQuiet(await turned(run.notifications))).quiet).toEqual(
+      NIGHT,
+    );
+    expect(run.written).toEqual([fileOf([], { quiet: NIGHT })]);
+  });
+
+  it("#1414: two quick presses on the quiet hours switch, on then off, both count", async () => {
+    const run = await host({ file: fileOf([], { quiet: NIGHT_OFF }) });
+    const shown = (await run.notifications.get()).quiet;
+    const on = run.notifications.setQuiet({ ...shown, on: true });
+    const off = run.notifications.setQuiet({ ...shown, on: false });
+    expect((await on).quiet).toEqual(NIGHT);
+    expect((await off).quiet).toEqual(NIGHT_OFF);
+    expect(run.written).toEqual([fileOf([], { quiet: NIGHT }), fileOf([], { quiet: NIGHT_OFF })]);
+  });
+
+  it("#1414: two quick quiet hours presses after a failed read both count when the read finds the times shown", async () => {
+    const run = await afterFailedRead(fileOf(["marlow"]));
+    const shown = (await run.notifications.get()).quiet;
+    const on = run.notifications.setQuiet({ ...shown, on: true });
+    const off = run.notifications.setQuiet({ ...shown, on: false });
+    expect((await on).quiet).toEqual({ ...QUIET_HOURS_DEFAULT, on: true });
+    expect((await off).quiet).toEqual(QUIET_HOURS_DEFAULT);
+    expect(run.log).toEqual([...READ, ...WRITE, ...WRITE]);
+  });
+
+  it("#1414: a quiet hours press made after the saved times loaded is kept, though an earlier one was refused", async () => {
+    const run = await afterFailedRead(fileOf([], { quiet: NIGHT_OFF }));
+    const stale = run.notifications.setQuiet(await turned(run.notifications));
+    await expect(stale).rejects.toThrow(JUST_READ);
+    // A bot press in between reads nothing more and leaves the times alone.
+    expect((await run.notifications.setBot("pip", false)).quiet).toEqual(NIGHT_OFF);
+    expect((await run.notifications.setQuiet(await turned(run.notifications))).quiet).toEqual(
+      NIGHT,
+    );
+    expect(run.log).toEqual([...READ, ...WRITE, ...WRITE]);
+  });
+
+  /**
+   * A host whose launch read fails and whose reads after it are each held until the test ends
+   * them, with the timers it sets.
+   */
+  async function heldReads() {
+    const reads: { end: (text: string | null) => void; fail: (error: Error) => void }[] = [];
+    const run = await host({
+      read: () =>
+        reads.push({ end: () => {}, fail: () => {} }) === 1
+          ? Promise.reject(new Error("EBUSY"))
+          : new Promise((done, refuse) =>
+              Object.assign(reads.at(-1)!, { end: done, fail: refuse }),
+            ),
+    });
+    const limits = () =>
+      run.timers.filter((each) => each.ms === MAX_NOTIFICATION_READ_MS && !each.cleared);
+    // A press's read is started after the presses before it are through.
+    const settle = () => new Promise((done) => setImmediate(done));
+    return { ...run, reads, limits, settle };
+  }
+
+  it("#1414: a new read that doesn't end within MAX_NOTIFICATION_READ_MS refuses its press and those waiting behind it", async () => {
+    const run = await heldReads();
+    const first = run.notifications.setBot("pip", false);
+    const second = run.notifications.setEnabled(false);
+    const third = run.notifications.setQuiet({ ...QUIET_HOURS_DEFAULT, on: true });
+    await run.settle();
+    expect(run.reads).toHaveLength(2);
+    expect(run.limits()).toHaveLength(1);
+    run.limits()[0]!.run();
+    await expect(first).rejects.toThrow(UNREAD);
+    await expect(second).rejects.toThrow(UNREAD);
+    await expect(third).rejects.toThrow(UNREAD);
+    // Refused together: no other read and no other limit.
+    expect(run.reads).toHaveLength(2);
+    expect(run.limits()).toEqual([]);
+    expect(run.written).toEqual([]);
+    expect(run.changes).toEqual([]);
+  });
+
+  it("#1414: after a read past its limit the next press tries again on the same read, without starting another", async () => {
+    const run = await heldReads();
+    const first = run.notifications.setBot("pip", false);
+    await run.settle();
+    run.limits()[0]!.run();
+    await expect(first).rejects.toThrow(UNREAD);
+    const next = run.notifications.setBot("robin", false);
+    await run.settle();
+    expect(run.reads).toHaveLength(2);
+    expect(run.limits()).toHaveLength(1);
+    run.reads[1]!.end(fileOf(["marlow"]));
+    expect((await next).off).toEqual(["marlow", "robin"]);
+    expect(run.written).toEqual([fileOf(["marlow", "robin"])]);
+    expect(run.limits()).toEqual([]);
+  });
+
+  it("#1414: a read that ends after its limit, with no press waiting, shows the saved choices then", async () => {
+    const run = await heldReads();
+    const first = run.notifications.setBot("pip", false);
+    await run.settle();
+    run.limits()[0]!.run();
+    await expect(first).rejects.toThrow(UNREAD);
+    run.reads[1]!.end(fileOf(["marlow"]));
+    await run.settle();
+    expect(run.changes.map((each) => each.off)).toEqual([["marlow"]]);
+    expect((await run.notifications.setBot("robin", false)).off).toEqual(["marlow", "robin"]);
+    expect(run.reads).toHaveLength(2);
+    expect(run.written).toEqual([fileOf(["marlow", "robin"])]);
+  });
+
+  it("#1414: a read that ends after its limit doesn't undo a choice made after it", async () => {
+    const run = await heldReads();
+    const first = run.notifications.setBot("pip", false);
+    await run.settle();
+    run.limits()[0]!.run();
+    await expect(first).rejects.toThrow(UNREAD);
+    const next = run.notifications.setBot("robin", false);
+    await run.settle();
+    run.reads.at(-1)!.end(fileOf(["marlow"]));
+    expect((await next).off).toEqual(["marlow", "robin"]);
+    expect((await run.notifications.setBot("marlow", true)).off).toEqual(["robin"]);
+    // The read past its limit, if it is another, ends only now, with what the file held then.
+    run.reads[1]!.end(fileOf([]));
+    await run.settle();
+    expect((await run.notifications.get()).off).toEqual(["robin"]);
+    expect(run.changes.at(-1)?.off).toEqual(["robin"]);
+    expect(run.written).toEqual([fileOf(["marlow", "robin"]), fileOf(["robin"])]);
+  });
+
+  it("#1414: a read past its limit that then fails lets the next press read again", async () => {
+    const run = await heldReads();
+    const first = run.notifications.setBot("pip", false);
+    await run.settle();
+    run.limits()[0]!.run();
+    await expect(first).rejects.toThrow(UNREAD);
+    run.reads[1]!.fail(new Error("EBUSY"));
+    await run.settle();
+    const next = run.notifications.setBot("robin", false);
+    await run.settle();
+    expect(run.reads).toHaveLength(3);
+    run.reads[2]!.end(fileOf(["marlow"]));
+    expect((await next).off).toEqual(["marlow", "robin"]);
+  });
+
+  it("#1414: a press after a first read that never ends is refused at its limit, not held", async () => {
+    let reads = 0;
+    const run = await host({
+      read: () => ((reads += 1), new Promise<string>(() => {})),
+      late: true,
+    });
+    const pressed = run.notifications.setBot("pip", false);
+    await new Promise((done) => setImmediate(done));
+    const limits = run.armed().filter((each) => each.ms === MAX_NOTIFICATION_READ_MS);
+    expect(limits).toHaveLength(1);
+    limits[0]!.run();
+    await expect(pressed).rejects.toThrow(UNREAD);
+    expect([reads, run.written]).toEqual([1, []]);
+  });
+
+  it("#1414: the real file, unreadable at launch and back by the next press, keeps its choices and the press", async () => {
+    const dir = tempDir("clawtrate-notify-");
+    const folder = join(dir, "settings");
+    const aside = join(dir, "aside");
+    const path = join(folder, "notifications.json");
+    await mkdir(folder);
+    await writeFile(path, notificationFileText(SAVED));
+    // A plain file where the folder was: opening the path fails (ENOTDIR), whoever runs the test.
+    await rename(folder, aside);
+    await writeFile(folder, "");
+    const file = notificationFileAt(path);
+    await expect(file.read()).rejects.toThrow("ENOTDIR");
+    const { notifications } = await host({ read: file.read, write: file.write });
+    await expect(notifications.setBot("pip", false)).rejects.toThrow(UNREAD);
+    await rm(folder);
+    await rename(aside, folder);
+    expect(await readFile(path, "utf8")).toBe(notificationFileText(SAVED));
+    const expected = { ...SAVED, off: ["marlow", "pip"] };
+    expect(await notifications.setBot("pip", false)).toMatchObject(expected);
+    expect(await readFile(path, "utf8")).toBe(notificationFileText(expected));
   });
 });
 
