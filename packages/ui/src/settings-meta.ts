@@ -79,6 +79,8 @@ export type SettingsShown = {
   replies?: boolean;
   /** Voice has its Language row: there is another language to pick. */
   languages?: boolean;
+  /** Voice offers speech services with the person's own key. */
+  services?: boolean;
 };
 
 /**

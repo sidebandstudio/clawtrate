@@ -1,9 +1,18 @@
 // Settings › Voice: the switch that shows Dictate's microphone, on a host where Dictate is the
 // person's choice (the packaged Mac app), and the language it and calls listen for; the voice and
 // speed a call reads replies with, where the device can hold a call; and where speech goes. Speech
-// becomes text on this device; nothing it hears goes to the engine or a bot.
+// becomes text on this device, or at a speech service the person added a key for (SpeechSheet.tsx).
+// Nothing it hears goes to the engine or a bot.
 
-import type { SpeechLanguages, SpeechSource, VoicePlayback, VoiceSource } from "@clawtrate/core";
+import {
+  isSpeechService,
+  SPEECH_SERVICES,
+  type SpeechLanguages,
+  type SpeechServices,
+  type SpeechSource,
+  type VoicePlayback,
+  type VoiceSource,
+} from "@clawtrate/core";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -11,9 +20,11 @@ import { useSpokenReplies } from "../call-offered.ts";
 import { DICTATION_WORDS } from "../dictation.ts";
 import { useDictatingNow, useSpeechOn } from "../Dictation.tsx";
 import {
+  CallIcon,
   ChevronIcon,
   CloseIcon,
   GlobeIcon,
+  KeyIcon,
   MicIcon,
   PlayIcon,
   ReplyIcon,
@@ -25,6 +36,7 @@ import {
 } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { chooseLanguage, offersLanguage, useLanguages } from "../speech-languages.ts";
+import { useSpeechServices } from "../speech-services.ts";
 import { SPEEDS, voiceSettings } from "../voice-settings.ts";
 import {
   SettingsCard,
@@ -33,13 +45,21 @@ import {
   SettingsPage,
   SettingsRow,
 } from "./parts.tsx";
+import { SpeechSheet, speechWithName } from "./SpeechSheet.tsx";
 import "./VoicePage.css";
 
 /** The words of this page that no other screen says. */
 export const VOICE_PAGE_WORDS = {
   dictation: "Dictation",
+  transcribe: "Transcribe with",
+  audioTo: (name: string) => `Dictated audio goes to ${name}.`,
+  disabled: "Disabled on this Mac.",
   language: "Language",
+  detect: "Detect automatically",
   languageFor: "For Dictate and calls.",
+  languageForCalls: "For calls.",
+  /** With no language chosen, a service finds out itself while calls listen on this Mac. */
+  languageApart: (name: string) => `For calls. ${name} detects the language you dictate in.`,
   ownLanguage: "This Mac’s language",
   unreadLanguages: "Couldn’t read this Mac’s languages.",
   replies: "Spoken replies",
@@ -54,9 +74,15 @@ export const VOICE_PAGE_WORDS = {
   speed: "Speed",
   speedOf: (pace: number) => `${pace}×`,
   privacy: "Privacy",
+  privacyAndBilling: "Privacy and billing",
+  own: "Use your own API",
+  ownLine: "Choose where dictated audio goes.",
+  ownOff: "Off",
   goes: "Where speech goes",
   stays: "Speech stays on this device.",
   here: "On this Mac",
+  audioAt: (name: string) => `Audio → ${name} API`,
+  calls: "Calls",
   bot: "Your bot",
   botGets: "Only text goes to the bot.",
   close: "Close",
@@ -75,7 +101,12 @@ export function VoicePage({
   const { connection } = useClawtrateState();
   const dictates = speech?.choice !== undefined;
   const speaks = useSpokenReplies(connection);
+  const services = useSpeechServices(dictates ? speech.services : undefined);
+  const service = isSpeechService(services?.dictation)
+    ? SPEECH_SERVICES[services.dictation].name
+    : null;
   const [showing, setShowing] = useState(false);
+  const [choosing, setChoosing] = useState<"list" | "own" | null>(null);
   if (!dictates && !speaks) return null;
   return (
     <div className="voice-page" data-testid="voice-page">
@@ -83,18 +114,31 @@ export function VoicePage({
         {dictates && (
           <DictationGroup
             speech={speech}
+            services={services}
+            service={service}
+            onTranscribe={() => setChoosing("list")}
             calls={connection.calls === true && callSpeech !== undefined}
             announce={announce}
             openedAtRef={openedAtRef}
           />
         )}
         {speaks && <RepliesGroup source={voice!} />}
-        <SettingsGroup heading={W.privacy}>
+        <SettingsGroup heading={services?.offered.length ? W.privacyAndBilling : W.privacy}>
           <SettingsCard>
+            {services && services.offered.length > 0 && (
+              <SettingsOpenRow
+                icon={<KeyIcon />}
+                title={W.own}
+                line={W.ownLine}
+                value={service ?? W.ownOff}
+                testId="voice-own-api"
+                onOpen={() => setChoosing("own")}
+              />
+            )}
             <SettingsOpenRow
               icon={<ShieldIcon />}
               title={W.goes}
-              line={W.stays}
+              line={service ? W.audioTo(service) : W.stays}
               testId="voice-goes"
               onOpen={() => setShowing(true)}
             />
@@ -102,7 +146,27 @@ export function VoicePage({
         </SettingsGroup>
       </SettingsPage>
       {showing && (
-        <WhereSpeechGoes dictates={dictates} speaks={speaks} onClose={() => setShowing(false)} />
+        <WhereSpeechGoes
+          dictation={
+            !dictates
+              ? null
+              : service
+                ? W.audioAt(service)
+                : speechWithName(services?.dictation ?? "device")
+          }
+          calls={speaks && service !== null}
+          speaks={speaks}
+          onClose={() => setShowing(false)}
+        />
+      )}
+      {choosing && services && (
+        <SpeechSheet
+          host={speech!.services!}
+          now={services}
+          from={choosing}
+          announce={announce}
+          onClose={() => setChoosing(null)}
+        />
       )}
     </div>
   );
@@ -124,11 +188,17 @@ export function languageName(tag: string, tags: readonly string[]): string {
 /** The language Dictate and calls listen for. */
 function LanguageRow({
   read: { chosen, here },
+  service,
+  off,
   calls,
   openedAtRef,
   onChoose,
 }: {
   read: SpeechLanguages;
+  /** The service that listens, or null for this device: with no language chosen, it finds out itself. */
+  service: string | null;
+  /** Dictate listens to nothing: the language is for calls alone. */
+  off: boolean;
   /** Calls are offered here too. */
   calls: boolean;
   openedAtRef: RefObject<string | null> | undefined;
@@ -147,7 +217,19 @@ function LanguageRow({
     if (document.activeElement?.id === "b-section-title") select.current?.focus();
   }, [openedAtRef]);
   return (
-    <SettingsRow icon={<GlobeIcon />} title={W.language} line={calls ? W.languageFor : undefined}>
+    <SettingsRow
+      icon={<GlobeIcon />}
+      title={W.language}
+      line={
+        !calls
+          ? undefined
+          : off
+            ? W.languageForCalls
+            : service && chosen === null
+              ? W.languageApart(service)
+              : W.languageFor
+      }
+    >
       <span className="voice-select">
         <select
           ref={select}
@@ -156,7 +238,7 @@ function LanguageRow({
           value={chosen ?? ""}
           onChange={(event) => onChoose(event.target.value || null)}
         >
-          <option value="">{W.ownLanguage}</option>
+          <option value="">{service && !calls ? W.detect : W.ownLanguage}</option>
           {chosen !== null && !here?.includes(chosen) && (
             <option value={chosen} lang={chosen} disabled={gone}>
               {gone ? W.missing(languageName(chosen, tags)) : languageName(chosen, tags)}
@@ -176,11 +258,19 @@ function LanguageRow({
 
 function DictationGroup({
   speech,
+  services,
+  service,
+  onTranscribe,
   calls,
   announce,
   openedAtRef,
 }: {
   speech: SpeechSource;
+  /** What turns speech into text, where that is a choice. */
+  services: SpeechServices | null;
+  /** The service that does, by name, or null for this device or none. */
+  service: string | null;
+  onTranscribe: () => void;
   /** Calls are offered here too: they listen for the same language. */
   calls: boolean;
   announce: (text: string) => void;
@@ -193,6 +283,7 @@ function DictationGroup({
   // to the Mac's own can leave nothing else, and the row has the focus then.
   const [offered, setOffered] = useState(false);
   if (!offered && offersLanguage(language)) setOffered(true);
+  const off = services?.dictation === "off";
   const choice = speech.choice;
   const words = DICTATION_WORDS.choice;
   // Said once the host has answered: what the switch then shows, not what was asked for.
@@ -203,41 +294,59 @@ function DictationGroup({
   return (
     <SettingsGroup heading={W.dictation}>
       <SettingsCard>
-        {language && offered && (
+        {services && (
+          <SettingsOpenRow
+            icon={<MicIcon />}
+            title={W.transcribe}
+            line={service ? W.audioTo(service) : off ? W.disabled : undefined}
+            value={speechWithName(services.dictation)}
+            testId="voice-transcribe"
+            onOpen={onTranscribe}
+          />
+        )}
+        {language && offered && (!off || calls) && (
           <LanguageRow
             read={language}
+            service={service}
+            off={off}
             calls={calls}
             openedAtRef={openedAtRef}
             onChoose={(next) => void chooseLanguage(languages!, next)}
           />
         )}
-        {/* Described by its "i" alone, as before the page. */}
-        <SettingsRow
-          icon={<MicIcon />}
-          title={<span id="dictate-switch-label">{words.name}</span>}
-          info={
-            <>
-              <span className="voice-tag">{words.testing}</span>
-              <InfoTip id="dictate-switch-note" about={words.name} />
-            </>
-          }
-          line={words.line}
-        >
-          <button
-            type="button"
-            className="b-switch"
-            role="switch"
-            aria-checked={on}
-            aria-labelledby="dictate-switch-label"
-            aria-describedby="dictate-switch-note"
-            // The Mac app's guard takes a press only on this id (preload/dictate.ts).
-            data-testid="dictate-switch"
-            onClick={() => choice?.set(!on)}
-          />
-        </SettingsRow>
-        <InfoCard id="dictate-switch-note">{words.note}</InfoCard>
+        {!off && (
+          <>
+            {/* Described by its "i" alone, as before the page. */}
+            <SettingsRow
+              icon={<MicIcon />}
+              title={<span id="dictate-switch-label">{words.name}</span>}
+              info={
+                <>
+                  <span className="voice-tag">{words.testing}</span>
+                  <InfoTip id="dictate-switch-note" about={words.name} />
+                </>
+              }
+              line={words.line}
+            >
+              <button
+                type="button"
+                className="b-switch"
+                role="switch"
+                aria-checked={on}
+                aria-labelledby="dictate-switch-label"
+                aria-describedby="dictate-switch-note"
+                // The Mac app's guard takes a press only on this id (preload/dictate.ts).
+                data-testid="dictate-switch"
+                onClick={() => choice?.set(!on)}
+              />
+            </SettingsRow>
+            <InfoCard id="dictate-switch-note">
+              {service ? words.noteWith(service) : words.note}
+            </InfoCard>
+          </>
+        )}
       </SettingsCard>
-      {offered && language?.here === null && (
+      {offered && !off && language?.here === null && (
         <p className="b-field-error" role="alert">
           {W.unreadLanguages}
         </p>
@@ -380,13 +489,17 @@ function RepliesGroup({ source }: { source: VoiceSource }) {
   );
 }
 
-/** What stays on this device and what a bot is given, for each thing the page offers. */
+/** Where each thing the page offers is done, and what a bot is given. */
 function WhereSpeechGoes({
-  dictates,
+  dictation,
+  calls,
   speaks,
   onClose,
 }: {
-  dictates: boolean;
+  /** Where Dictate's speech becomes text, or null where there is no Dictate. */
+  dictation: string | null;
+  /** Say that calls stay here, where Dictate doesn't. */
+  calls: boolean;
   speaks: boolean;
   onClose: () => void;
 }) {
@@ -409,7 +522,8 @@ function WhereSpeechGoes({
           </button>
         </div>
         <SettingsCard>
-          {dictates && <SettingsRow icon={<MicIcon />} title={W.dictation} line={W.here} />}
+          {dictation && <SettingsRow icon={<MicIcon />} title={W.dictation} line={dictation} />}
+          {calls && <SettingsRow icon={<CallIcon />} title={W.calls} line={W.here} />}
           {speaks && <SettingsRow icon={<SpeakerIcon />} title={W.replies} line={W.here} />}
           <SettingsRow icon={<ReplyIcon />} title={W.bot} line={W.botGets} />
         </SettingsCard>

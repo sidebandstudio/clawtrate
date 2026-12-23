@@ -722,6 +722,38 @@ export const AudioLinesIcon = (props: IconProps) => (
   </Icon24>
 );
 
+/** Lucide key-round: a key of the person's own. */
+export const KeyIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" />
+    <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" />
+  </Icon24>
+);
+
+/** Lucide cloud: a service somewhere else. */
+export const CloudIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9" />
+  </Icon24>
+);
+
+/** Lucide wallet: what the person pays for. */
+export const WalletIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" />
+    <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" />
+  </Icon24>
+);
+
+/** Lucide volume-x: speech off. */
+export const MutedIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="M11 4.702a.7.7 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.7.7 0 0 0 11 19.298z" />
+    <path d="m16.5 14.5 5-5" />
+    <path d="m16.5 9.5 5 5" />
+  </Icon24>
+);
+
 /** Lucide refresh-ccw, two arrows in a circle: updates. */
 export const UpdatesIcon = (props: IconProps) => (
   <Icon24 {...props}>

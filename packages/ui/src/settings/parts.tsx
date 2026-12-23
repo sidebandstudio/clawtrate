@@ -15,7 +15,7 @@ import { createPortal } from "react-dom";
 import { LogoShapes } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
 import codexColor from "../assets/codex-color.svg";
-import { BackIcon, ChevronIcon } from "../icons.tsx";
+import { BackIcon, CheckIcon, ChevronIcon } from "../icons.tsx";
 import "../bots/bots.css";
 import "./parts.css";
 
@@ -277,6 +277,36 @@ export function SettingsOpenRow({
         </span>
       )}
       <ChevronIcon className="sp-chevron" />
+    </button>
+  );
+}
+
+/** A row to pick from a list: the whole row is the button, and the one in use ends in a check. */
+export function SettingsChoiceRow({
+  icon,
+  title,
+  line,
+  chosen,
+  onChoose,
+  testId,
+}: Pick<RowLook, "icon" | "title" | "line" | "testId"> & {
+  chosen: boolean;
+  onChoose: () => void;
+}) {
+  const id = useId();
+  return (
+    <button
+      type="button"
+      className="sp-row"
+      aria-pressed={chosen}
+      data-testid={testId}
+      aria-labelledby={`${id}-title`}
+      aria-describedby={line ? `${id}-line` : undefined}
+      onClick={onChoose}
+    >
+      <RowIcon icon={icon} />
+      <RowWords id={id} title={title} line={line} />
+      {chosen && <CheckIcon className="sp-check" />}
     </button>
   );
 }
