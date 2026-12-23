@@ -1928,9 +1928,11 @@ describe("#3617: what each role may ask for", () => {
       "bot.file",
       "bot.memory",
       "bot.memory.change",
-      // Both answer everyone but the owner with nothing (`bot-changes.test.ts`).
+      // These answer everyone but the owner with nothing, and do nothing (`bot-changes.test.ts`).
       "bot.changes",
       "bots.changers",
+      "bots.deleted",
+      "bots.deleted.said",
       "bot.references",
       "bot.references.check",
       "bot.reference",

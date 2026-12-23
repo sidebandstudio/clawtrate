@@ -133,7 +133,7 @@ function report(
     const before = settingsBefore(effect.payload);
     const asked = {
       ...(work === "remove" && { removedBy: effect.payload.removedBy }),
-      ...(work === "purge" && { by: effect.payload.by }),
+      ...((work === "remove" || work === "purge") && { by: effect.payload.by }),
       ...(typeof requestId === "string" ? { requestId } : {}),
       // An undo's removal: its report marks the make's line undone.
       ...(typeof makeId === "string" ? { makeId } : {}),
@@ -1238,6 +1238,11 @@ export function botCallers(options: {
       undoSetting(record, botsRoot, botId, changeId, Date.now(), caller?.from);
       return {};
     }),
+    // The owner's app told them of these deleted bots.
+    "bots.deleted.said": ({ ids }: Payload, _signal?: AbortSignal, caller?: Caller) => {
+      if (caller?.owner && Array.isArray(ids)) record.deletedSaid(ids.filter(Number.isSafeInteger));
+      return { value: null };
+    },
   };
   /** The skill an add, a removal or an Undo is about, and its file as the bot's folder has it. */
   const skillOf = (kind: string, payload: Payload): { name: string; path: string } | undefined => {

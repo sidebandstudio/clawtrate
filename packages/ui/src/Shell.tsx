@@ -151,6 +151,7 @@ import { firstBotModel } from "./bots/words.ts";
 import { UNDO_DELETE } from "./bots/delete-words.ts";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
 import { UNDO } from "./bots/line-words.ts";
+import { useDeletedNotice } from "./bots/DeletedBots.tsx";
 import { copyOffer, copyUnavailable } from "./bots/copy-words.ts";
 import { importUnavailable } from "./bots/file-words.ts";
 import { DuplicateBot } from "./bots/DuplicateBot.tsx";
@@ -1070,6 +1071,11 @@ export function Shell({
     // Once each, by its id: a name read again says nothing new.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [markedId]);
+  // The same for the bots others deleted.
+  useDeletedNotice(
+    !dialogShown && !inert && !themeNotice.notice && saying === undefined && marked === undefined,
+    themeNotice.tell,
+  );
   const mac = isMac();
   useEffect(() => {
     // A dialog waiting behind Settings isn't shown: search opens over Settings as ever.

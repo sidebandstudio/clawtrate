@@ -146,7 +146,7 @@
       - button "How it works Changed by Kit, Saturday"
       - button "Personality"
     - region "Memory":
-      - button "Memory Changed by someone, Saturday"
+      - button "Memory Changed from Ana's iPhone, Saturday"
       - button "Knowledge Changed by Kit, yesterday"
     - region "Permissions":
       - heading "Permissions" [level=3]

@@ -6,6 +6,7 @@ import { REMOVE_GOES_ON } from "./computer-removals.ts";
 import { LEARNED_PROJECTORS } from "./bots/learned.ts";
 import { CHANGE_PROJECTORS, changesView } from "./bots/changes.ts";
 import { MAC_ACCESS_PROJECTORS } from "./bots/mac-access.ts";
+import { DELETED_PROJECTORS, deletedView } from "./bots/deleted.ts";
 import { MAC_LEVEL_PROJECTORS } from "./bots/mac-level.ts";
 import { OWN_SETTING_PROJECTORS } from "./bots/own-settings.ts";
 import { RUN_SETTING_PROJECTORS } from "./bots/run-settings.ts";
@@ -791,6 +792,7 @@ export function stateView(
     ...settingChangeView(db),
     ...askedUpdateView(db),
     ...changesView(db),
+    ...deletedView(db),
   };
 }
 
@@ -1026,6 +1028,7 @@ export const PROJECTORS: Record<string, Projector> = {
   ...TASK_PROJECTORS,
   ...PEOPLE_PROJECTORS,
   ...CHANGE_PROJECTORS,
+  ...DELETED_PROJECTORS,
   ...BOT_PROJECTORS,
   ...MAKE_PROJECTORS,
   ...LEARNED_PROJECTORS,

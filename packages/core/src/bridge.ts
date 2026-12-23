@@ -175,6 +175,7 @@ import type {
   ImportPreview,
   ImportResult,
   ClawtrateState,
+  DeletedBots,
   GatewayStamp,
   MacLevel,
   PhoneStamp,
@@ -1461,6 +1462,10 @@ export type BridgeCommand =
   | { type: "readBotChanges"; botId: string }
   /** On the engine, to its owner: who else may change a bot. Empty or refused as that is. */
   | { type: "listBotChangers" }
+  /** On the engine, to its owner: the bots others deleted. None to anyone else, or from before. */
+  | { type: "listDeletedBots" }
+  /** The owner was told of these deleted bots, by their ids. */
+  | { type: "deletedBotsSaid"; ids: number[] }
   /** On the engine: the bot's own skills, from its folder, and its agent's, as last reported. */
   | { type: "listBotSkills"; botId: string }
   /** On the engine: one of the bot's own skills, its description and instructions apart. */
@@ -2367,6 +2372,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   undoRoutineChange: void;
   readBotChanges: BotChange[];
   listBotChangers: BotChanger[];
+  listDeletedBots: DeletedBots;
+  deletedBotsSaid: void;
   listBotSkills: BotSkills;
   readBotSkill: BotSkillRead;
   addBotSkill: void;
@@ -4854,7 +4861,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "readBotChanges":
       return { type: command.type, botId: botId(command.botId) };
     case "listBotChangers":
+    case "listDeletedBots":
       return { type: command.type };
+    case "deletedBotsSaid":
+      if (!Array.isArray(command.ids) || !command.ids.every(Number.isSafeInteger))
+        throw new Error("Deleted bots go by their ids.");
+      return { type: command.type, ids: command.ids };
     case "listBotSkills":
       return { type: command.type, botId: botId(command.botId) };
     case "readBotSkill":

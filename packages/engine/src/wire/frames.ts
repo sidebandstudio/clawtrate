@@ -1060,6 +1060,8 @@ export interface BotChange extends ChangedPart {
   by?: PersonShown;
   run?: { by?: PersonShown };
   outside?: true;
+  /** For nobody known, the device it came from: its name now, or the last one kept once it is gone. */
+  device?: string;
 }
 
 /** What a `bot-changed` line says of some changes: whose, what, and when the first and last was. */
@@ -1070,6 +1072,8 @@ export interface BotChangesSaid {
   others?: number;
   /** Some of it is from nobody known. */
   unknown?: true;
+  /** All of it is, and came from this one device: its name then. */
+  device?: string;
   /** Each kind once: of several skills or files, only how many (`count`). */
   changes: (ChangedPart & { count?: number; removed?: true })[];
   since: number;
@@ -1080,6 +1084,32 @@ export interface BotChangesSaid {
 export interface BotChanger {
   name: string;
   role: "owner" | "manager";
+}
+
+/** A bot someone besides the original owner deleted. */
+export interface DeletedBot {
+  /** For `bots.deleted.said`. One whose folder goes later gets another, and is told anew. */
+  id: number;
+  /** The bot's name then. */
+  name: string;
+  at: number;
+  /** Its folder went too. */
+  forGood?: true;
+  /** Its folder was kept; with neither, it had none any more. */
+  folderKept?: true;
+  /** Who deleted it, when that is known. */
+  by?: string;
+  /** Else the device it came from, by its name now, or the one it had then once it is gone. */
+  device?: string;
+  /** The owner was told of it. */
+  told?: true;
+}
+
+/** `bots.deleted`, newest first, to the original owner; no bots to anyone else. */
+export interface DeletedBots {
+  bots: DeletedBot[];
+  /** One was deleted just now, and whether its folder goes too isn't known yet: ask again. */
+  wait?: true;
 }
 
 /**

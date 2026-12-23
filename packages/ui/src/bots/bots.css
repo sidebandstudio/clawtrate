@@ -3812,3 +3812,8 @@ pre.instructions-text {
 [data-testid="subscription"] > .settings-card + .settings-card {
   margin-top: 12px;
 }
+
+/* The bots others deleted, at the foot of a page of settings: a group's distance from what is above. */
+.b-deleted-bots {
+  margin-top: 28px;
+}

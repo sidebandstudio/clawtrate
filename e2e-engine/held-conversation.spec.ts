@@ -93,6 +93,8 @@ const READ_ONLY_COMMANDS = new Set([
   "readBotWeek",
   "readUsageLimits",
   "refreshAccounts",
+  // The bots others deleted, read as the app reaches the engine: none to anyone but its owner.
+  "listDeletedBots",
 ]);
 const allowedRead = (command: Sent) =>
   READ_ONLY_COMMANDS.has(command.type) || (command.type === "markTask" && command.opened === true);

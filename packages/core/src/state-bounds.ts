@@ -1107,10 +1107,12 @@ const runsOnSide = object<RunsOnSide>()({
 });
 // The engine names two people and each of the 8 kinds once. A person's name is at most a device's,
 // with room for its two quotes and an escape at every character; a skill's or a file's is a plain name.
+const DEVICE_NAME = text(MAX_DEVICE_NAME_CHARS * 2 + 2);
 const changesSaid = {
-  people: list(2, text(MAX_DEVICE_NAME_CHARS * 2 + 2)),
+  people: list(2, DEVICE_NAME),
   others: NUMBER,
   unknown: FLAG,
+  device: DEVICE_NAME,
   changes: list(
     8,
     object<BotChangesSaid["changes"][number]>()({

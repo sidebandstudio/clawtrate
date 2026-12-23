@@ -30,7 +30,7 @@ import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { createLibrary } from "../src/library/library.ts";
 import { createFileStore } from "../src/tools/files.ts";
 import type { From } from "../src/turns/speaker.ts";
-import type { Scope } from "../src/wire/frames.ts";
+import type { DeletedBots, Scope } from "../src/wire/frames.ts";
 import { addDevice, addPerson, recordPath, testConnection, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, serve, type Frame, type Peer } from "./socket.ts";
 
@@ -129,6 +129,28 @@ async function engine({ team = true, account = true } = {}) {
       .all(taskId)
       .map((row) => JSON.parse(String(row.line_json)) as Frame);
   const changes = (peer: Peer) => ask(peer, "read", "bot.changes", {}) as Promise<Frame[]>;
+  /** Another ready bot, with its folder; its id. */
+  const bot = (name: string) => {
+    const made = createBot(botsRoot, { name, agent: "codex" });
+    db.prepare(
+      `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
+       VALUES (?, ?, 'null', 'codex', 'ask', ?, 'ready', 'codex')`,
+    ).run(made.id, name, made.createdAt);
+    return made.id;
+  };
+  /** `from` deletes the bot and keeps its folder, or does what `kind` says, its file work done. */
+  const deletes = async (botId: string, from: From, command = "bot.remove", given: Frame = {}) => {
+    commit(command, { botId, ...given }, from);
+    const kind = command === "bot.make.undo" ? "bot.remove" : command;
+    const { payload } = db
+      .prepare("SELECT payload_json AS payload FROM effects WHERE kind = ? ORDER BY rowid DESC")
+      .get(kind) as { payload: string };
+    const work = botEffectHandlers(record, botsRoot)[kind]!;
+    const settled = (await work({ payload: JSON.parse(payload) } as Parameters<typeof work>[0]))!;
+    commit(settled.kind, settled.payload);
+    db.exec("UPDATE effects SET status = 'succeeded'");
+  };
+  const deleted = (peer: Peer) => ask(peer, "read", "bots.deleted", {}) as Promise<DeletedBots>;
   return {
     record,
     db,
@@ -152,6 +174,10 @@ async function engine({ team = true, account = true } = {}) {
     looks,
     lines,
     changes,
+    clock,
+    bot,
+    deletes,
+    deleted,
   };
 }
 
@@ -217,34 +243,220 @@ it("#3617: who changed a bot goes when the bot is deleted for good", async () =>
   expect(e.record.lastLook(e.otto)).toBeUndefined();
 });
 
-it("#3617: a bot deleted for good is a change of the instructions of the others in its bot teams, from who deleted it", async () => {
+it("#3617: a deleted bot is a change of the instructions of the others in its bot teams, from who deleted it, its folder kept or not", async () => {
   const e = await engine();
-  for (const id of ["ada", "bea"])
-    e.db
-      .prepare(
-        `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
-         VALUES (?, ?, 'null', 'codex', 'ask', 1, 'ready', 'codex')`,
-      )
-      .run(id, id);
-  const members = [e.otto, "ada", "bea"].map((botId) => ({ botId, role: "" }));
-  e.commit("botTeam.create", { name: "Trip", goal: null, leadBotId: "ada", members }, OWNERS);
-  e.db.exec("UPDATE bots SET status = 'removed' WHERE id = 'ada'");
-  e.commit("bot.purge", { botId: "ada" }, KITS);
-  const { payload } = e.db
-    .prepare("SELECT payload_json AS payload FROM effects WHERE kind = 'bot.purge'")
-    .get() as { payload: string };
-  const purge = botEffectHandlers(e.record, e.botsRoot)["bot.purge"]!;
-  const effect = { payload: JSON.parse(payload) } as Parameters<typeof purge>[0];
-  const settled = (await purge(effect))!;
-  const { events } = e.commit(settled.kind, settled.payload);
-  for (const botId of [e.otto, "bea"])
-    expect(await e.ask(e.me, "read", "bot.changes", { botId })).toMatchObject([
-      { what: "instructions", by: { name: "kit" } },
-    ]);
-  // Who deleted it is said only there, and nothing is kept of the bot itself.
-  const purged = events.find(({ kind }) => kind === "bot.purged")!;
-  expect(JSON.stringify(purged.payload)).not.toContain("kit");
-  expect(await e.ask(e.me, "read", "bot.changes", { botId: "ada" })).toEqual([]);
+  const [ada, bea, cy] = [e.bot("Ada"), e.bot("Bea"), e.bot("Cy")];
+  const members = [e.otto, ada, bea, cy].map((botId) => ({ botId, role: "" }));
+  e.commit("botTeam.create", { name: "Trip", goal: null, leadBotId: ada, members }, OWNERS);
+  const last = async (botId: string) =>
+    (await e.ask(e.me, "read", "bot.changes", { botId })) as Frame[];
+  // The lead alone is told of the others: Kit deletes one of them, and keeps its folder.
+  await e.deletes(cy, KITS);
+  const kits = { what: "instructions", by: { name: "kit" } };
+  expect(await last(ada)).toMatchObject([kits]);
+  expect(await last(bea)).toMatchObject([{ what: "instructions", by: ME }]);
+  // Each of them is told who leads.
+  await e.deletes(ada, THEOS);
+  const theos = { what: "instructions", by: { name: "theo" } };
+  for (const botId of [e.otto, bea]) expect(await last(botId)).toMatchObject([theos]);
+  const { line } = e.begins(OWNERS);
+  expect(line).toMatchObject({ people: ["theo"], changes: [{ what: "instructions" }] });
+  // Its folder going later tells them nothing new.
+  await e.deletes(ada, KITS, "bot.purge");
+  for (const botId of [e.otto, bea]) expect(await last(botId)).toMatchObject([theos]);
+  expect(await last(ada)).toEqual([]);
+});
+
+it("#3617: a bot someone else deleted is told the owner once, with whether its folder went too", async () => {
+  const e = await engine();
+  await e.deletes(e.otto, KITS);
+  // Whether its folder goes too comes right after.
+  expect(await e.deleted(e.me)).toEqual({ bots: [], wait: true });
+  e.clock.advance(10_000);
+  const line = { id: expect.any(Number), name: "Otto", at: expect.any(Number), by: "kit" };
+  const kept = { ...line, folderKept: true };
+  const first = await e.deleted(e.me);
+  expect(first).toEqual({ bots: [kept] });
+  const ids = first.bots.map(({ id }) => id);
+  // Nobody else reads them, or can say the owner was told.
+  for (const peer of [e.kit, e.nobody]) {
+    expect(await e.deleted(peer)).toEqual({ bots: [] });
+    await e.ask(peer, "call", "bots.deleted.said", { ids });
+  }
+  expect(await e.deleted(e.marked)).toEqual(first);
+  await e.ask(e.me, "call", "bots.deleted.said", { ids });
+  expect(await e.deleted(e.me)).toEqual({ bots: [{ ...kept, told: true }] });
+  // Its folder goes after all: the same line, told anew.
+  await e.deletes(e.otto, KITS, "bot.purge");
+  expect(await e.deleted(e.me)).toEqual({ bots: [{ ...line, forGood: true }] });
+  // Both at once is one line from the start.
+  const ada = e.bot("Ada");
+  await e.deletes(ada, THEOS);
+  await e.deletes(ada, THEOS, "bot.purge");
+  expect(await e.deleted(e.me)).toMatchObject({
+    bots: [
+      { name: "Ada", by: "theo", forGood: true },
+      { name: "Otto", by: "kit" },
+    ],
+  });
+});
+
+it("#3617: a bot deleted by nobody known names the device, by its name now or its last known one, or nothing", async () => {
+  const e = await engine();
+  const device = String(
+    e.db.prepare("SELECT id FROM devices WHERE person_id IS NULL AND owner_device = 0").get()!.id,
+  );
+  const from: From = { allowed: "manage", owner: false, device };
+  await e.deletes(e.otto, from);
+  await e.deletes(e.bot("Ada"), { allowed: "manage", owner: false });
+  e.clock.advance(10_000);
+  const said = async () =>
+    (await e.deleted(e.me)).bots.map(({ name, device }) => (device ? { name, device } : { name }));
+  expect(await said()).toEqual([{ name: "Ada" }, { name: "Otto", device: "Phone" }]);
+  e.record.deviceRows().rename(device, "Kitchen iPad");
+  expect(await said()).toEqual([{ name: "Ada" }, { name: "Otto", device: "Kitchen iPad" }]);
+  e.record.deviceRows().remove(device);
+  expect(await said()).toEqual([{ name: "Ada" }, { name: "Otto", device: "Phone" }]);
+});
+
+it("#3617: a change by nobody known names the device, by its name now or its last known one", async () => {
+  const e = await engine();
+  const { id } = e.db
+    .prepare("SELECT id FROM devices WHERE person_id IS NULL AND owner_device = 0")
+    .get() as { id: string };
+  await instructs(e, e.nobody, "Be kind.");
+  await e.ask(e.nobody, "command", "bot.update", { rules: { deny: ["web"] } });
+  await skill(e, e.kit, "invoices");
+  const page = async () =>
+    (await e.changes(e.me)).map(({ what, by, device }) => ({ what, by, device }));
+  const from = (device: string) => [
+    { what: "skill", by: { name: "kit" }, device: undefined },
+    { what: "rules", by: undefined, device },
+    { what: "instructions", by: undefined, device },
+  ];
+  expect(await page()).toEqual(from("Phone"));
+  e.record.deviceRows().rename(id, "Kitchen iPad");
+  expect(await page()).toEqual(from("Kitchen iPad"));
+  e.record.deviceRows().remove(id);
+  expect(await page()).toEqual(from("Phone"));
+});
+
+it("#3617: the chat's line names a device only when all of it is from nobody known, on that one device", async () => {
+  const e = await engine();
+  const { id } = e.db
+    .prepare("SELECT id FROM devices WHERE person_id IS NULL AND owner_device = 0")
+    .get() as { id: string };
+  const phone: From = { allowed: "manage", owner: false, device: id };
+  addDevice(e.record, e.db, null, DEVICE);
+  const { id: other } = e.db
+    .prepare("SELECT id FROM devices WHERE person_id IS NULL AND owner_device = 0 AND id <> ?")
+    .get(id) as { id: string };
+  let n = 0;
+  /** Its rules, other than they were each time. */
+  const rules = (from: From) =>
+    e.commit("bot.update", { botId: e.otto, rules: n++ % 2 ? null : { deny: ["web"] } }, from);
+  const line = () => e.begins(OWNERS).line;
+
+  rules(phone);
+  rules(phone);
+  await instructs(e, e.nobody, "Be kind.");
+  expect(line()).toMatchObject({ people: [], unknown: true, device: "Phone" });
+  // The same thing from two devices, also when the first of them changed it last.
+  rules(phone);
+  rules({ ...phone, device: other });
+  rules(phone);
+  expect(line()).not.toHaveProperty("device");
+  // Told, it starts anew.
+  rules(phone);
+  expect(line()).toMatchObject({ device: "Phone" });
+  // Two things from two devices, and one of them from somebody known.
+  await instructs(e, e.nobody, "Be quick.");
+  rules({ ...phone, device: other });
+  expect(line()).not.toHaveProperty("device");
+  rules(phone);
+  rules(KITS);
+  const both = line();
+  expect(both).toMatchObject({ people: ["kit"], unknown: true });
+  expect(both).not.toHaveProperty("device");
+});
+
+it("#3617: a deleted bot's team names the device it was deleted from, for nobody known", async () => {
+  const e = await engine();
+  const { id: device } = e.db
+    .prepare("SELECT id FROM devices WHERE person_id IS NULL AND owner_device = 0")
+    .get() as { id: string };
+  const members = [e.otto, e.bot("Ada")].map((botId) => ({ botId, role: "" }));
+  e.commit("botTeam.create", { name: "Trip", goal: null, leadBotId: e.otto, members }, OWNERS);
+  await e.deletes(members[1]!.botId, { allowed: "manage", owner: false, device });
+  expect(await e.changes(e.me)).toEqual([
+    { what: "instructions", at: expect.any(Number), device: "Phone" },
+  ]);
+});
+
+it("#3617: a deleted bot is kept only of others, and only while someone else uses the engine", async () => {
+  const e = await engine({ team: false });
+  const unmarked: From = { allowed: "manage", owner: false, device: "phone" };
+  const none = async () => {
+    e.clock.advance(20_000);
+    expect(await e.deleted(e.me)).toEqual({ bots: [] });
+  };
+  await e.deletes(e.bot("Ada"), unmarked);
+  await none();
+  e.team();
+  await e.deletes(e.bot("Bea"), OWNERS);
+  await none();
+  await e.deletes(e.bot("Cy"), KITS);
+  e.db.exec("UPDATE people SET removed_at = 1");
+  await e.deletes(e.bot("Dot"), unmarked);
+  e.clock.advance(20_000);
+  // What Kit deleted before they left keeps their name.
+  expect(await e.deleted(e.me)).toMatchObject({ bots: [{ name: "Cy", by: "kit" }] });
+  expect((await e.deleted(e.me)).bots).toHaveLength(1);
+});
+
+it("#3617: a deleted bot that had no folder any more is told as deleted, with neither", async () => {
+  const e = await engine();
+  rmSync(e.file(""), { recursive: true });
+  e.db.prepare("UPDATE bots SET status = 'failed', failure = 'missing' WHERE id = ?").run(e.otto);
+  await e.deletes(e.otto, KITS);
+  const line = { id: expect.any(Number), name: "Otto", at: expect.any(Number), by: "kit" };
+  const told = await e.deleted(e.me);
+  expect(told).toEqual({ bots: [line] });
+  // An app that asks for the folder to go too says nothing new.
+  await e.deletes(e.otto, KITS, "bot.purge");
+  expect(await e.deleted(e.me)).toEqual(told);
+});
+
+it("#3617: the owner is told of a new bot someone else took back", async () => {
+  const e = await engine();
+  const scout = e.bot("Scout");
+  e.db
+    .prepare("INSERT INTO bot_makes VALUES ('make', ?, ?, ?, 'turn', 'message', 1, NULL)")
+    .run(scout, e.otto, e.chat(OWNERS));
+  await e.deletes(scout, KITS, "bot.make.undo", { makeId: "make" });
+  e.clock.advance(10_000);
+  const { bots } = await e.deleted(e.me);
+  expect(bots).toMatchObject([{ name: "Scout", by: "kit", folderKept: true }]);
+  expect(bots).toHaveLength(1);
+});
+
+it("#3617: a deleted bot that is put back is told no more, and the newest 50 stay once told", async () => {
+  const e = await engine();
+  await e.deletes(e.otto, KITS);
+  await e.deletes(e.otto, OWNERS, "bot.restore");
+  e.clock.advance(20_000);
+  expect(await e.deleted(e.me)).toEqual({ bots: [] });
+  const old = e.db.prepare(
+    `INSERT INTO deleted_bots VALUES (?, 1, 'Old', 'kit', '', '', 'gone', 1, ?, ?)`,
+  );
+  // The two oldest weren't told yet.
+  for (let n = 1; n <= 60; n += 1) old.run(`old-${n}`, -n, n < 59 ? 1 : 0);
+  await e.deletes(e.bot("Ada"), KITS);
+  e.clock.advance(20_000);
+  const { bots } = await e.deleted(e.me);
+  expect(bots).toHaveLength(52);
+  expect(bots[0]).toMatchObject({ name: "Ada" });
+  expect(bots.filter(({ told }) => !told)).toHaveLength(3);
 });
 
 it("#3617: with no team nothing is kept of who changed a bot, and what was changed before names nobody", async () => {
