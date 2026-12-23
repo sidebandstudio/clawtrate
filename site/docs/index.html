@@ -588,6 +588,7 @@
             <div class="rail-fold">
               <ol class="rail-tasks">
                 <li><a href="#where-settings-live">Where settings live</a></li>
+                <li><a href="#weekly-limit">Set a bot’s weekly limit</a></li>
                 <li><a href="#share-a-skill">Share a skill</a></li>
                 <li><a href="#dictate-language">Dictate in another language</a></li>
               </ol>
@@ -1987,8 +1988,8 @@
               >
             </h2>
             <p class="chapter-say">
-              Change appearance, share skills between bots, pick Dictate’s language and see where
-              every setting lives.
+              Change appearance, set a bot’s weekly limit, share skills between bots, pick Dictate’s
+              language and see where every setting lives.
             </p>
           </header>
           <section class="sec" id="where-settings-live" aria-labelledby="where-settings-live-title">
@@ -2031,8 +2032,8 @@
                     <td><b>Bots</b></td>
                     <td>
                       <b>Providers</b> (the subscriptions your bots run on), <b>Usage</b> (each
-                      plan's limits), <b>Bot teams</b> (bots that work together, with one that
-                      leads) and <b>Skills</b> (the skills your bots share)
+                      plan's limits and each bot's weekly limit), <b>Bot teams</b> (bots that work
+                      together, with one that leads) and <b>Skills</b> (the skills your bots share)
                     </td>
                   </tr>
                   <tr>
@@ -2067,6 +2068,44 @@
                 default, alongside <b>Neutral</b>.
               </li>
             </ul>
+          </section>
+          <section class="sec" id="weekly-limit" aria-labelledby="weekly-limit-title">
+            <h3 id="weekly-limit-title">
+              Set a bot’s weekly limit<a
+                class="mark"
+                href="#weekly-limit"
+                aria-label="Link to Set a bot’s weekly limit"
+                >#</a
+              >
+            </h3>
+            <p>
+              A bot has no weekly token limit until you set one. Open <b>Settings</b> →
+              <b>Usage</b> and choose <b>Set limit</b> beside a bot under <b>By bot</b>. Type
+              <b>Tokens a week</b>, then pick <b>Pause new work</b> or <b>Warn me</b> under
+              <b>At the limit</b>. Pick <b>Every week</b> or <b>This week only</b> under
+              <b>Duration</b> and choose <b>Set limit</b>. To change or remove it later, choose
+              <b>Edit limit</b>, or <b>Paused</b> while the bot is at its limit.
+            </p>
+            <p>
+              The limit counts the tokens the bot reads and writes in Clawtrate runs. Your plan’s
+              limit is separate and still applies. A run counts when it ends, so a bot can go a
+              little over. The week starts on Monday at midnight on the computer the bot lives on.
+            </p>
+            <p>
+              With <b>Warn me</b>, nothing stops and the bot’s main chat says it reached the limit.
+              With <b>Pause new work</b>, runs already started or waiting still finish, and new work
+              can start again on Monday. A message you try to send stays in the message box with its
+              files. A line says why and offers <b>Change limit</b> and <b>Send once anyway</b>,
+              which sends only that message. Repeating routines skip due runs, while one-time
+              routines don’t run and stay in the list for <b>Run now</b>. Other bots can’t give the
+              bot work.
+            </p>
+            <p>
+              Weekly limits work for bots on Claude Code or Codex. For a bot on another agent,
+              <b>Usage</b> says the agent doesn’t report tokens and points to the bot’s daily run
+              limit. When several people share the bots, only an Owner or a Manager can change a
+              limit or use <b>Send once anyway</b>.
+            </p>
           </section>
           <section class="sec" id="share-a-skill" aria-labelledby="share-a-skill-title">
             <h3 id="share-a-skill-title">
