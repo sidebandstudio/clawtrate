@@ -156,7 +156,7 @@ const nav = (html: string) =>
 
 /** Each card's label on the section shown. */
 const groups = (html: string) =>
-  [...html.matchAll(/<h4 class="b-group[^"]*"[^>]*>(?:<span>)?([^<]+)/g)].map(([, name]) => name);
+  [...html.matchAll(/<h4[^>]*>(?:<span>)?([^<]+)/g)].map(([, name]) => name);
 
 // Settings keeps the control that opened it: none here.
 beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
@@ -226,39 +226,39 @@ describe("Settings on the engine", () => {
   it("Machines: this Mac where the bots live, running, Add a machine and a phone; nothing of a gateway's", () => {
     const html = draw("gateway", true);
     expect(html).toContain('This Mac<span class="mh-tag">Your bots</span>');
-    expect(html).toContain("<small>Your bots live here</small>");
+    // Its bots aren't named: no list of them has been read here.
+    expect(html).toContain('<span class="sp-line">This device</span>');
     expect(html).toMatch(/data-testid="gateway-state">.*Running<\/span>/);
-    expect(html).toContain("Add a computer");
+    // Add a computer goes to the title row's end once the page is drawn in a window.
+    expect(html).toContain('<span class="sp-title-action"></span>');
     expect(html).toContain("Connect a phone to this Mac");
     for (const gone of [">Switch<", ">Disconnect<", "Use another gateway", "pairing", "OpenClaw"])
       expect(html).not.toContain(gone);
     expect(html).not.toContain("T3 Code");
-    expect(groups(html)).toEqual([]);
+    expect(groups(html)).toEqual(["Where your bots live"]);
   });
 
   it("Updates: the app's own updates alone, no OpenClaw", () => {
     expect(draw("updates", true)).not.toContain("OpenClaw");
-    expect(groups(draw("updates", true))).toEqual(["Clawtrate on this device"]);
+    expect(groups(draw("updates", true))).toEqual(["Clawtrate on this device", "Your computers"]);
   });
 
-  it("Usage: the limits, and apart from them what used the plans, with no tokens or budgets", () => {
+  it("#4655: Usage: the plans' limits, and no figure of what bots used until it is read; no budgets", () => {
     const gateway = draw("usage", false);
     for (const part of ["Provider limits", "By bot", "Budgets"]) expect(gateway).toContain(part);
     expect(gateway).toContain('id="limits-note"');
 
     const html = draw("usage", true, [CODEX], info, LIMITS);
-    expect(groups(html)).toEqual(["Limits"]);
-    // Apart from them, what used the plans: closed until a press, so Settings asks for none of it itself.
-    expect(html).toMatch(
-      /<h4 class="b-group c-group"[^>]*><button[^>]*class="c-runs-toggle"[^>]*aria-expanded="false"[^>]*>[\s\S]*?What used your plans<\/button><\/h4>/,
-    );
-    expect(html).not.toMatch(/data-testid="(run|use)-row"/);
+    // What the bots used is being read: its shape, with no figure. The limits stand beside it.
+    expect(html).toContain('data-testid="usage-reading"');
+    expect(html).not.toContain('data-testid="usage-report"');
+    expect(html).toContain(">Plan limits</h4>");
+    expect(html).not.toContain("What used your plans");
     expect(html).not.toContain("Budget");
     expect(html).not.toContain("gateway");
-    expect(html).not.toContain("Tokens");
   });
 
-  it("#3706: opens on Usage, a card a plan with its share, reset and bar, and plain words where the engine has no limits", () => {
+  it("#3706: opens on Usage, each plan with what is left, its reset and bar, and plain words where the engine has no limits", () => {
     const claude: GatewayAccount = {
       ...CODEX,
       id: "claude:claude",
@@ -290,14 +290,15 @@ describe("Settings on the engine", () => {
       ],
     });
     expect(html).toContain('<h3 id="b-section-title" tabindex="-1">Usage');
-    const cards = [
-      ...html.matchAll(/<div class="c-limit"[\s\S]*?(?=<div class="c-limit"|<\/div><p)/g),
-    ].map(([card]) => card.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|"));
-    expect(cards[0]).toMatch(
-      /^\|Your ChatGPT plan\|42%\| used\|Resets (today|tomorrow) at \d+:\d\d\s[AP]M · weekly limit 18% used\|/,
+    const plans = html
+      .split(/(?=<div class="u-plan" )/)
+      .slice(1)
+      .map((plan) => plan.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|"));
+    expect(plans[0]).toMatch(/^\|Codex\|58%\|in 2h [01]m\|82%\|in 5d 0h\|/);
+    expect(html).toContain(
+      'aria-valuenow="58" aria-label="Codex, 5 hours: 58% left, resets in 2h ',
     );
-    expect(cards[1]).toBe("|Your Claude plan|Claude hasn't shared this plan's limits yet.|");
-    expect(html).toContain("Routines run on these plans too, and use the same limits.");
+    expect(plans[1]).toMatch(/^\|Claude Code\|Claude Code hasn't given its limits yet\.\|/);
   });
 
   it("Providers: an agent that couldn't be checked says so, with Check again and nothing else to do", () => {
@@ -338,13 +339,13 @@ describe("Settings on the engine", () => {
     expect(html).not.toContain('data-testid="existing-sign-in"');
     expect(html).not.toContain('data-page="models"');
     expect(html).not.toContain("gateway");
-    // Providers: no line about adding, no default model, no New bots card, no group label.
+    // Providers: no line about adding, no default model, no New bots card.
     expect(html).not.toContain("isn't available yet");
     expect(html).not.toContain("Default model");
-    expect(groups(html)).toEqual([]);
-    // Its agent's only subscription goes by its plan's name alone; the program is in its line.
-    expect(html).toContain('<span class="b-choice-name">Your ChatGPT plan</span>');
-    expect(html).toContain('aria-label="Your ChatGPT plan, Codex · No bots yet, Signed in. Open."');
+    expect(groups(html)).toEqual(["Subscriptions"]);
+    // Its agent's only subscription goes by its program's name alone.
+    expect(html).toContain('<span class="b-choice-name">Codex</span>');
+    expect(html).toContain('aria-label="Codex, No bots yet, Signed in. Open."');
 
     // With no subscriptions: no empty card.
     const none = draw("accounts", true, []);
@@ -369,7 +370,7 @@ describe("Settings on the engine", () => {
     expect(html).toMatch(
       /aria-describedby="settings-version-said"[^>]*>.*?<span>Updates<\/span><span class="b-nav-version"[^>]*aria-hidden="true">1\.0\.0<\/span><span id="settings-version-said" hidden="">Version 1\.0\.0<\/span>/,
     );
-    expect(html).toContain('data-testid="update-version">Clawtrate 1.0.0</span>');
+    expect(html).toContain('data-testid="update-version">Version 1.0.0</span>');
   });
 
   it("#4654: each group of the list is a group named by its heading, in the order shown", () => {
@@ -421,14 +422,15 @@ describe("#3737: Settings in plain words", () => {
     }
   });
 
-  it("#4654: Your iPhone is the first row on Computers, not in the list, and no Machines anywhere in Settings", () => {
+  it("#4654: Your iPhone is a row on Computers after them, not in the list, and no Machines anywhere in Settings", () => {
     expect(nav(draw("general", true))).not.toContain("Your iPhone");
     const computers = draw("gateway", true);
     const body = computers.slice(computers.indexOf('class="b-section-body"'));
-    expect(body.indexOf('data-testid="settings-your-phone"')).toBeGreaterThan(-1);
-    expect(body.indexOf('data-testid="settings-your-phone"')).toBeLessThan(
+    expect(body.indexOf("This Mac")).toBeGreaterThan(-1);
+    expect(body.indexOf('data-testid="settings-your-phone"')).toBeGreaterThan(
       body.indexOf("This Mac"),
     );
+    expect(body.match(/data-testid="settings-your-phone"/g)).toHaveLength(1);
     expect(computers).toMatch(/data-testid="settings-your-phone"[^>]*>.*?Your iPhone/);
     // A gateway has no computers, so no row to its phone. Ids keep their names; the words don't.
     expect(draw("gateway", false)).not.toContain("Your iPhone");

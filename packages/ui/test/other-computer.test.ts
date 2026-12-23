@@ -315,8 +315,8 @@ describe("an engine at this computer's own address", () => {
 });
 
 describe("Settings › Machines", () => {
-  it("lists a computer added with a setup code with Switch, and where the bots live with its state", () => {
-    const remembered = computerSection({
+  it("lists a computer added with a setup code, with Switch on its page, and where the bots live with its state", () => {
+    const added: ConnectionState = {
       ...thisMac,
       otherComputer: {
         name: "studio",
@@ -324,9 +324,11 @@ describe("Settings › Machines", () => {
         current: false,
         here: "this Mac",
       },
-    });
+    };
+    const remembered = computerSection(added);
     expect(remembered).toContain("With a setup code");
-    expect(remembered).toContain(">Switch<");
+    expect(remembered).not.toContain(">Switch<");
+    expect(computerSection(added, "desktop", "code")).toContain(">Switch<");
     const there = computerSection(studio({}));
     expect(there).toContain('studio<span class="mh-tag">Your bots</span>');
     expect(there).toContain(">Connected<");

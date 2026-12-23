@@ -49,7 +49,7 @@ import {
   type SettingsShown,
 } from "../settings-meta.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
-import { shownAccounts } from "../connections/AppAccess.tsx";
+import { shownAccounts } from "../connections/Connections.tsx";
 import { computerUseShown } from "../settings/ComputerUsePage.tsx";
 import { shownStamp } from "../stamp.ts";
 import { dragThread } from "../thread-links.ts";

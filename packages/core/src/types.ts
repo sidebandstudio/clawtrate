@@ -203,6 +203,12 @@ export type ConnectionState = {
    */
   queueSends?: boolean;
   /**
+   * The engine sends a person's message straight to another bot (its welcome's `handTo`), to a
+   * connection that may operate. False on a gateway and on an engine from before: "@" only names a
+   * bot in the message.
+   */
+  handTo?: boolean;
+  /**
    * True while the connection holds `operate`, so questions can be answered. On a gateway it is
    * `operator.questions`.
    */
@@ -1011,6 +1017,26 @@ export type TranscriptItem = {
    * on every other message, and on an engine from before briefs.
    */
   routineBrief?: RoutineBrief;
+  /**
+   * On the engine, a person's message this task sent straight to another bot (`task.handTo`): that
+   * bot, the task the message opened, what has become of that task, how the run of the message
+   * ended when no answer came back, and which message is the answer that did. The item is the
+   * person's, and this task's bot ran for none of it.
+   */
+  handedTo?: HandedTo;
+};
+
+/** Where a person's message went from this task, and what came of it (`TranscriptItem.handedTo`). */
+export type HandedTo = {
+  botId: string;
+  taskKey: string;
+  state: "open" | "archived" | "gone";
+  end?: "failed" | "stopped" | "no-reply";
+  /**
+   * The first answer that came back to this task: a message from that bot, an item of its own here
+   * (`interSession`), so an app that draws no card for the hand-off still shows it.
+   */
+  answer?: { messageId: string; at: number };
 };
 
 /**
@@ -2271,7 +2297,10 @@ export interface GoogleBotAccess {
    * sets it again. None: off.
    */
   send?: "ask" | "stale";
-  /** It holds some grant there, whatever its value (Allow, a stale Allow or Ask): Remove takes them all. */
+  /**
+   * It holds some grant there, whatever its value (Allow, a stale Allow or Ask): Remove takes them
+   * all. The Ask on drafts that is left once sending is turned off counts as none: it allows nothing.
+   */
   stored: boolean;
 }
 

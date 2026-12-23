@@ -323,7 +323,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       // Its Runs on sheet, open, with what it was left on not chosen for it.
       const sheet = page.getByTestId("runs-on");
       await expect(sheet).toBeVisible();
-      await expect(sheet.getByRole("radio", { name: /Your ChatGPT plan/ })).toHaveAttribute(
+      await expect(sheet.getByRole("radio", { name: /^Codex/ })).toHaveAttribute(
         "aria-checked",
         "false",
       );

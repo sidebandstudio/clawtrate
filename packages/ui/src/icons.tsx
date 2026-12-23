@@ -238,10 +238,60 @@ export const LockIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** A person: a head over shoulders. */
+export const PersonIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="8" cy="5.5" r="2.75" />
+    <path d="M3 13.5c.6-2.4 2.6-3.75 5-3.75s4.4 1.35 5 3.75" />
+  </Icon>
+);
+
+/** What happened before: a clock turning back. */
+export const HistoryIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M2.5 8a5.5 5.5 0 1 0 1.75-4L2.5 5.5" />
+    <path d="M2.5 2.5v3h3M8 5v3l2 1.5" />
+  </Icon>
+);
+
+/** The connected apps, one tile each. */
+export const AppsIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="2.5" y="2.5" width="4.25" height="4.25" rx="1.25" />
+    <rect x="9.25" y="2.5" width="4.25" height="4.25" rx="1.25" />
+    <rect x="2.5" y="9.25" width="4.25" height="4.25" rx="1.25" />
+    <rect x="9.25" y="9.25" width="4.25" height="4.25" rx="1.25" />
+  </Icon>
+);
+
+/** A bot: a head with two eyes and an antenna. */
+export const BotIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="2.75" y="5.5" width="10.5" height="7.75" rx="2" />
+    <path d="M8 5.5V2.75H6M6.25 8.75v1M9.75 8.75v1" />
+  </Icon>
+);
+
 export const ClockIcon = (props: IconProps) => (
   <Icon {...props}>
     <circle cx="8" cy="8" r="5.75" />
     <path d="M8 4.75V8l2.25 1.5" />
+  </Icon>
+);
+
+/** A table: View data. */
+export const RowsIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2.25" />
+    <path d="M2.25 6.1h11.5M2.25 9.9h11.5" />
+  </Icon>
+);
+
+/** A stopwatch: how long something may run. */
+export const TimerIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="8" cy="9.25" r="5" />
+    <path d="M6.75 1.75h2.5M8 9.25l1.75-1.75" />
   </Icon>
 );
 

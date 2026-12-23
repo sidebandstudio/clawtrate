@@ -28,10 +28,11 @@
 - separator "Sidebar width"
 - region "General":
   - heading "General" [level=3]
-  - heading "Conversation" [level=4]
-  - text: Stop a reply that runs longer than
-  - button "About stopping a long reply"
-  - text: For every bot, whichever device started the reply.
-  - spinbutton "Stop a reply that runs longer than minutes": "50"
+  - group "Conversation":
+    - heading "Conversation" [level=4]
+    - text: Stop a reply that runs longer than
+    - button "About stopping a long reply"
+    - text: For every bot, whichever device started the reply.
+    - spinbutton "Stop a reply that runs longer than minutes": "50"
   - status
 - status

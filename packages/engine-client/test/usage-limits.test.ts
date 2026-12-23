@@ -328,7 +328,7 @@ describe("usage limits on the engine", () => {
     expect(limits.providers[0]?.windows.map((window) => window.label)).toEqual([
       "5-hour",
       "Weekly",
-      "Limit",
+      "Opus",
     ]);
   });
 

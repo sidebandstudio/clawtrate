@@ -227,7 +227,7 @@ describe("#4249: what an account needs, in the state", () => {
 
 describe("#4244: a bot's sending in the state", () => {
   const SENDS = ["gmail.readonly", "gmail.compose"] as ShellConnection["scopes"];
-  const bots = listed("a", "b", "c", "d");
+  const bots = listed("a", "b", "c", "d", "e");
   const seen = (row: ShellConnection) =>
     connectionsOf(as(["owner"]), shellWith([row]), bots)!.accounts[0]!;
   const ask = { capability: "send", mode: "ask" } as const;
@@ -244,6 +244,8 @@ describe("#4244: a bot's sending in the state", () => {
           { botId: "c", capability: "read", mode: "allow" },
           // No engine writes this. It gives nothing.
           { botId: "d", capability: "send", mode: "allow" },
+          // What Ask leaves on drafts once sending is off: it allows nothing, so it is no access.
+          { botId: "e", capability: "draft", mode: "ask" },
         ],
       }),
     );
@@ -253,6 +255,7 @@ describe("#4244: a bot's sending in the state", () => {
       { botId: "b", allowed: ["read"], renew: [], send: "stale", stored: true },
       { botId: "c", allowed: ["read"], renew: [], stored: true },
       { botId: "d", allowed: [], renew: [], stored: true },
+      { botId: "e", allowed: [], renew: [], stored: false },
     ]);
   });
 

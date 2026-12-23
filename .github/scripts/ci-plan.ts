@@ -188,6 +188,7 @@ const WINDOWS_SHARED = [
   "packages/ui/src/appearance/theme-panel-place.ts",
   "packages/ui/src/appearance/theme-panel.css",
   "packages/ui/src/Menu.tsx",
+  "packages/ui/src/settings/UpdatesPage.tsx",
   "packages/ui/src/TitleBar.tsx",
   "packages/ui/src/open-over-window.ts",
   "packages/ui/src/styles/titlebar.css",
@@ -216,6 +217,7 @@ export const WINDOWS_PATHS = [
   "packages/agents/test/windows-attachments.test.ts",
   "packages/engine/test/windows-attachments.test.ts",
   "packages/engine/test/files.test.ts",
+  "packages/engine/test/google-module.ts",
   "packages/engine/test/helpers.ts",
   "packages/engine/test/socket.ts",
 ];
@@ -360,6 +362,7 @@ const NO_BROWSER_PATHS = [
   "tools/lint.ts",
   "tools/typecheck.ts",
   "tools/check-changed.ts",
+  "packages/chat-service/**",
   "packages/push-sender/**",
   "apps/desktop/packaging/**",
   "apps/desktop/test/**",
@@ -563,6 +566,7 @@ const CLIENT_TESTS = [
   "packages/engine/test/retry-and-an-email.test.ts",
   "packages/engine/test/mail-restart.test.ts",
   "packages/engine/test/restart-review.test.ts",
+  "packages/engine/test/turn-reads.test.ts",
   "tools/credits/test/**/*.test.ts",
   "tools/brand/test/**/*.test.ts",
 ];

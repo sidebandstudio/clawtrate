@@ -77,12 +77,15 @@ function withoutNews(db: DatabaseSync): string[] {
   return news.map(({ kind }) => kind);
 }
 
-/** Takes out who each message, routine and reply is from, which no record before migration 85 kept. */
+/**
+ * Takes out who each message, routine and reply is from, and when a reply was given: no record
+ * before migration 85 kept them.
+ */
 function withoutSpeakers(db: DatabaseSync): void {
   db.exec(`
     UPDATE messages SET person_id = NULL, allowed = NULL;
     UPDATE check_ins SET person_id = NULL, allowed = NULL;
-    UPDATE handoffs SET person_id = NULL, allowed = NULL;
+    UPDATE handoffs SET person_id = NULL, allowed = NULL, given_at = NULL;
     DELETE FROM meta WHERE key = 'local_person';
     UPDATE events SET payload_json = json_remove(payload_json, '$.speaker')
       WHERE json_extract(payload_json, '$.speaker') IS NOT NULL;

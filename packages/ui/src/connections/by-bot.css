@@ -1,0 +1,112 @@
+/* Settings › Connections by bot: the choice above the list, a row for each bot, and a bot's page
+   with a card for each account. */
+
+.cx-by > .ap-segments {
+  margin-bottom: 28px;
+}
+
+.cx-bot-face {
+  width: 30px;
+  height: 30px;
+}
+
+/* A name wider than its row ends in "…". */
+.sp-title > span:has(> .cx-bot-name) {
+  min-width: 0;
+}
+
+.cx-bot-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-uses {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* A bot's page: its face beside its name, and room between the accounts. */
+.sp-title-mark > .cx-bot-face {
+  width: 34px;
+  height: 34px;
+}
+
+.cx-bot-account.cx-panel {
+  margin-top: 0;
+}
+
+.cx-bot-account.cx-panel + .cx-bot-account {
+  margin-top: 28px;
+}
+
+.cx-bot-account:focus {
+  outline: none;
+}
+
+.cx-bot-account + .cx-remove-all {
+  margin-top: 28px;
+}
+
+/* The abilities stand under the account's own row, their words level with its words, and the line
+   between two starts there. Both classes, so these hold over the account page's own whichever file
+   comes first. */
+.cx-permissions.cx-bot-rows {
+  padding: 3px 21px 5px;
+}
+
+.cx-permissions.cx-bot-rows .sp-row {
+  gap: 14px;
+}
+
+.cx-permissions.cx-bot-rows .sp-icon {
+  width: 42px;
+}
+
+.cx-permissions.cx-bot-rows > * + * {
+  position: relative;
+}
+
+.cx-permissions.cx-bot-rows > * + *::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 1px;
+  left: 57px;
+  height: 1px;
+  background: var(--border);
+}
+
+.cx-permissions.cx-bot-rows .cx-ability .info-tip-card {
+  margin-left: 57px;
+}
+
+@container sp-page (max-width: 600px) {
+  .cx-permissions.cx-bot-rows {
+    padding-inline: 17px;
+  }
+
+  .cx-permissions.cx-bot-rows .sp-row {
+    gap: 11px;
+  }
+
+  .cx-permissions.cx-bot-rows .sp-icon {
+    width: 38px;
+  }
+
+  .cx-permissions.cx-bot-rows > * + *::before {
+    left: 50px;
+  }
+
+  .cx-permissions.cx-bot-rows .cx-ability .info-tip-card {
+    margin-left: 50px;
+  }
+}
+
+@media (max-width: 687px) {
+  .cx-permissions.cx-bot-rows {
+    padding-inline: 15px;
+  }
+}

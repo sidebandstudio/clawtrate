@@ -23,7 +23,7 @@ import { shellSubscriptions } from "./subscriptions/record.ts";
 import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
 import { shellTasks, withArchivedTasks } from "./tasks/state.ts";
-import { stamped } from "./turns/speaker.ts";
+import { accountsEnded, chatsStillUsing, stamped, untrueEnding } from "./turns/speaker.ts";
 import type {
   Command,
   CommitResult,
@@ -630,7 +630,8 @@ export class EngineRecord {
     if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
     // The ids the decider made are kept on the receipt, so a repeat can answer with them after pruning.
     const made: string[] = [];
-    const decision = decide(stateView(db, this.#botsRoot, this.pendingMail), command, () => {
+    const state = stateView(db, this.#botsRoot, this.pendingMail);
+    const decision = decide(state, command, () => {
       const id = this.#newId();
       made.push(id);
       return id;
@@ -665,10 +666,27 @@ export class EngineRecord {
         call ? CALL_SETTLED : SETTLED_LINE,
       );
     }
+    const using = chatsStillUsing(state, decision.events);
     // Who sent a client's messages and routines is the server's word, never the payload's.
     const events = decision.events.map((event) =>
       this.#append(command, stamped(command.kind, command.from, event)),
     );
+    // A line about words taken back goes as a waiting message does, so every app drops it.
+    for (const { kind, taskId } of decision.events) {
+      if (kind !== "turn.cancelled" || taskId == null || !state.team()) continue;
+      const lineId = untrueEnding(state, taskId);
+      if (lineId === undefined) continue;
+      const payload = { turnId: lineId, messageId: lineId };
+      events.push(this.#append(command, { kind, taskId, payload }));
+      if (state.usesOwnersAccounts(state.task(taskId)?.botId ?? "")) using.push(taskId);
+    }
+    for (const taskId of using) {
+      const ended = accountsEnded(state, taskId, command.kind === "request.answer");
+      if (ended === undefined) continue;
+      const ordinal = (state.messages(taskId).at(-1)?.ordinal ?? 0) + 1;
+      const said = { messageId: this.#newId(), role: "system", status: "whole", ordinal, ...ended };
+      events.push(this.#append(command, { kind: "message.sent", taskId, payload: said }));
+    }
     if (command.kind === "connection.record") bindConnectionSubject(db, command.payload);
     markClientUse(db, command, events);
     for (const effect of decision.effects) {

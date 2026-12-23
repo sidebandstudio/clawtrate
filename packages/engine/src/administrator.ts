@@ -1,105 +1,286 @@
-// How the engine knows the computer's administrator ran `pair`. Node.js can't say who opened the
-// control socket, so `pair`, run with `sudo`, shows it instead: it asks the engine for a
-// challenge, writes it into a new file in /tmp, then asks for its code. Only the administrator
-// (root) can make a file root owns, and no file root already owns says the challenge: one moved
-// or linked there is refused. `pair` removes the file at once; nothing is written in the person's
-// home.
+// How the administrator's code and its address go straight to their Terminal. `pair`, run with
+// `sudo`, asks the engine for a challenge and, in /tmp, makes a folder named after it with its
+// socket inside. The engine makes a code only once it is connected to that socket, in a folder root
+// owns that nobody else may write in, and writes the code there alone, in one line with its address
+// and what was asked. Node.js can't say who opened the control socket, but a name the engine takes
+// needs a folder only root can make, and only root can put the socket inside it or take it away.
+// `pair` removes both at once; nothing is written in the person's home.
 import { randomBytes } from "node:crypto";
-import {
-  closeSync,
-  constants,
-  fchmodSync,
-  fstatSync,
-  openSync,
-  readFileSync,
-  rmSync,
-  writeSync,
-} from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, rmSync, statSync, type Stats } from "node:fs";
+import { connect, createServer, type Socket } from "node:net";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import type { CodeFor } from "./control-client.ts";
+import { hostName } from "./devices/devices.ts";
+import { PIN_PATTERN } from "./lan/key.ts";
 
-/** Where the proof is written, and who must own it: root's /tmp, but for tests. */
-export interface ProofPlace {
+/** Where `pair` makes its folder, and who must own it: root's in /tmp, but for tests. */
+export interface TerminalPlace {
   folder: string;
   owner: number;
 }
 
-export const ROOT_PROOF: ProofPlace = { folder: "/tmp", owner: 0 };
+export const ROOT_TERMINAL: TerminalPlace = { folder: "/tmp", owner: 0 };
 
-/** A challenge is good this long, and once. */
+/** A challenge is good this long, and once; `pair`'s folder is there no longer. */
 export const CHALLENGE_MS = 30_000;
 /** At most this many are good at once; another drops the oldest. */
 const MAX_CHALLENGES = 4;
+/** `pair` has this long to read its code. */
+const TAKE_MS = 5000;
 
 /** A challenge as the engine makes one. */
 const CHALLENGE = /^[0-9a-f]{32}$/;
+/** A code as the engine makes one. */
+const CODE = /^[A-Z2-7]{20}$/;
+/** The code's id and the engine's. */
+const ID = /^[\w-]{1,64}$/;
+/** The longest line `pair` takes, its end included. */
+const LINE_CHARS = 2048;
+/** The last moment a `Date` holds. */
+const LAST_MS = 8.64e15;
+/** The socket inside `pair`'s folder. */
+const SOCKET = "s";
 
-const proofFile = (folder: string, challenge: string): string =>
-  join(folder, `clawtrate-pair-${challenge}`);
+type Clock = { after(ms: number, fn: () => void): () => void };
 
-/** The engine's side: challenges made, and whether a proof of one holds. */
-export function administratorProofs(
-  clock: { after(ms: number, fn: () => void): () => void },
-  place: ProofPlace = ROOT_PROOF,
+const freshName = (): string => randomBytes(16).toString("hex");
+/** The folder `pair` makes for a challenge, holding the socket. */
+const terminalDir = (folder: string, name: string): string =>
+  join(folder, `clawtrate-pair-${name}`);
+
+/** A code and all about it, as the engine writes it to the administrator's Terminal. */
+export interface MadeCode {
+  code: string;
+  codeId: string;
+  expiresAt: number;
+  /** Null for a code for this computer itself. */
+  host: string | null;
+  port: number;
+  engineId: string;
+  pin?: string;
+  /** The engine's own key, as a device checks it. */
+  key?: string;
+}
+
+/** The code in `line`; undefined unless it has exactly the engine's form and is for what was `asked`. */
+function madeCode(line: string, asked: CodeFor): MadeCode | undefined {
+  if (line.indexOf("\n") !== line.length - 1) return undefined;
+  let read: unknown;
+  try {
+    read = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  if (typeof read !== "object" || read === null) return undefined;
+  const { asked: heard, ...made } = read as Record<string, unknown>;
+  const { code, codeId, expiresAt, host, port, engineId, pin, key, ...more } = made;
+  const whole = (value: unknown, most: number) =>
+    Number.isInteger(value) && (value as number) >= 1 && (value as number) <= most;
+  const right =
+    isDeepStrictEqual(heard, asked) &&
+    Object.keys(more).length === 0 &&
+    typeof code === "string" &&
+    CODE.test(code) &&
+    typeof codeId === "string" &&
+    ID.test(codeId) &&
+    whole(expiresAt, LAST_MS) &&
+    // The address asked for, when one was; else the engine's own, as a device can dial it.
+    (asked.host === undefined
+      ? typeof host === "string" && hostName(host) === host
+      : host === asked.host) &&
+    whole(port, 65_535) &&
+    typeof engineId === "string" &&
+    ID.test(engineId) &&
+    (!("pin" in made) || (typeof pin === "string" && PIN_PATTERN.test(pin))) &&
+    (!("key" in made) || (typeof key === "string" && PIN_PATTERN.test(key)));
+  return right ? (made as unknown as MadeCode) : undefined;
+}
+
+/** The engine's connection to the administrator's Terminal. */
+export interface Terminal {
+  /** Aborts once `pair` has closed it. */
+  gone: AbortSignal;
+  /** Writes `made` there with what was `asked`, and says whether `pair` read it. */
+  give(made: MadeCode, asked: object): Promise<boolean>;
+  close(): void;
+}
+
+/** How the engine looks at `pair`'s folder; the real `node:fs`, but for tests. */
+export interface TerminalFs {
+  lstatSync: (path: string) => Stats;
+  statSync: (path: string) => Stats;
+}
+
+const REAL_FS: TerminalFs = { lstatSync, statSync };
+
+/** The engine's side: challenges made, and the connection to the socket opened for one. */
+export function administratorTerminals(
+  clock: Clock,
+  place: TerminalPlace = ROOT_TERMINAL,
+  io: TerminalFs = REAL_FS,
 ) {
   const live = new Set<string>();
+  /**
+   * The challenge's folder and the socket in it, as the administrator made them: a folder root owns
+   * that nobody else may write in, never a link, with a socket root owns inside, both on the same
+   * disk as `place.folder` itself. Undefined for any other, so a name the person's own program could
+   * make is never taken — including one on a file system that person mounted, which can report any
+   * owner and mode it likes but sits on its own device. Only root can mount over `place.folder`
+   * itself, so the device the kernel fills in there is trusted.
+   */
+  const theirs = (challenge: string): { dir: Stats; socket: Stats } | undefined => {
+    const dir = terminalDir(place.folder, challenge);
+    try {
+      const onDisk = io.statSync(place.folder).dev;
+      const folder = io.lstatSync(dir);
+      const ours =
+        folder.isDirectory() &&
+        folder.uid === place.owner &&
+        (folder.mode & 0o022) === 0 &&
+        folder.dev === onDisk;
+      if (!ours) return undefined;
+      const socket = io.lstatSync(join(dir, SOCKET));
+      if (!(socket.isSocket() && socket.uid === place.owner && socket.dev === onDisk))
+        return undefined;
+      return { dir: folder, socket };
+    } catch {
+      return undefined;
+    }
+  };
+  const same = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino;
   return {
     challenge(): string {
-      const challenge = randomBytes(16).toString("hex");
+      const challenge = freshName();
       live.add(challenge);
       if (live.size > MAX_CHALLENGES) live.delete(live.values().next().value!);
       clock.after(CHALLENGE_MS, () => live.delete(challenge));
       return challenge;
     },
-    /** Uses the challenge up, then reads its proof without following a link. */
-    proven(challenge: unknown): boolean {
-      if (typeof challenge !== "string" || !live.delete(challenge)) return false;
-      let fd: number;
-      try {
-        fd = openSync(
-          proofFile(place.folder, challenge),
-          constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-        );
-      } catch {
-        return false;
+    /** Uses the challenge up, then connects to its socket; undefined when that isn't theirs. */
+    async reach(challenge: unknown): Promise<Terminal | undefined> {
+      if (typeof challenge !== "string" || !live.delete(challenge)) return undefined;
+      const before = theirs(challenge);
+      if (before === undefined) return undefined;
+      const socket = connect(join(terminalDir(place.folder, challenge), SOCKET));
+      const gone = new AbortController();
+      const closed = new Promise<void>((resolve) => {
+        socket.once("close", () => {
+          gone.abort();
+          resolve();
+        });
+      });
+      const connected = await new Promise<boolean>((resolve) => {
+        socket.once("connect", () => resolve(true));
+        socket.on("error", () => resolve(false));
+      });
+      // The same folder and socket still there: in a folder only root can write in, so it is what
+      // was connected to, and nobody else could have put it there meanwhile.
+      const after = connected ? theirs(challenge) : undefined;
+      if (
+        after === undefined ||
+        !same(after.dir, before.dir) ||
+        !same(after.socket, before.socket)
+      ) {
+        socket.destroy();
+        return undefined;
       }
-      try {
-        const found = fstatSync(fd);
-        const kept =
-          found.isFile() &&
-          found.uid === place.owner &&
-          found.nlink === 1 &&
-          (found.mode & 0o022) === 0 &&
-          found.size === challenge.length;
-        return kept && readFileSync(fd, "utf8") === challenge;
-      } finally {
-        closeSync(fd);
-      }
+      // Read, though `pair` sends nothing, to see it close.
+      socket.resume();
+      return {
+        gone: gone.signal,
+        async give(made, asked) {
+          let written = false;
+          const cancel = clock.after(TAKE_MS, () => socket.destroy());
+          socket.end(
+            `${JSON.stringify({ ...made, asked })}\n`,
+            (error?: Error | null) => (written = !error),
+          );
+          // `pair` closes its end once it has read the code.
+          await closed;
+          cancel();
+          return written && socket.readableEnded;
+        },
+        close: () => void socket.destroy(),
+      };
     },
   };
 }
 
+/** `pair`'s socket, open for one code. */
+export interface CodeSocket {
+  /**
+   * The code that came for what was `asked`, once the engine has said it gave it; undefined when
+   * none did, or when more than one connection sent something or one sent anything else. Any
+   * program can connect, so what is wrong or doubtful is no code.
+   */
+  take(asked: CodeFor): MadeCode | undefined;
+  /** Removes the socket and its folder, and cuts who is connected. Safe to call again. */
+  close(): void;
+}
+
 /**
- * `pair`'s side: writes the proof of `challenge`, and returns what removes it. The challenge names a
- * file, so nothing is written for one that isn't as the engine makes it: undefined then.
+ * Makes `pair`'s folder for `challenge` and opens its socket, for `CHALLENGE_MS` at most. The
+ * challenge names the folder, which is made new: none is opened for one that isn't as the engine
+ * makes it, nor where anything has that name, a link included. Undefined then.
  */
-export function writeProof(
+export function openCodeSocket(
   challenge: unknown,
-  folder = ROOT_PROOF.folder,
-): (() => void) | undefined {
+  clock: Clock,
+  folder = ROOT_TERMINAL.folder,
+): CodeSocket | undefined {
   if (typeof challenge !== "string" || !CHALLENGE.test(challenge)) return undefined;
-  const path = proofFile(folder, challenge);
-  const remove = () => rmSync(path, { force: true });
-  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW;
-  const fd = openSync(path, flags, 0o644);
+  const dir = terminalDir(folder, challenge);
+  const path = join(dir, SOCKET);
+  /** What each connection has sent, up to one character more than a line may have. */
+  const sent = new Map<Socket, string>();
+  const server = createServer((socket) => {
+    sent.set(socket, "");
+    socket.on("error", () => {});
+    socket.on("data", (chunk: Buffer) => {
+      const text = (sent.get(socket)! + chunk.toString("latin1")).slice(0, LINE_CHARS + 1);
+      sent.set(socket, text);
+      if (text.length > LINE_CHARS) socket.destroy();
+    });
+    socket.once("close", () => {
+      if (sent.get(socket) === "") sent.delete(socket);
+    });
+  });
+  server.on("error", () => {});
+  let made = false;
+  let cancel = (): void => {};
+  let open = true;
+  const close = (): void => {
+    // Once: afterwards the name may be anyone's.
+    if (!open) return;
+    open = false;
+    cancel();
+    for (const socket of sent.keys()) socket.destroy();
+    server.close();
+    if (made) rmSync(dir, { recursive: true, force: true });
+  };
   try {
-    // Readable by the engine's user whatever root's umask is.
-    fchmodSync(fd, 0o644);
-    writeSync(fd, challenge);
-  } catch (error) {
-    remove();
-    throw error;
-  } finally {
-    closeSync(fd);
+    // A folder only root can write in: `mkdir` fails if anything has the name, a link included, so
+    // the socket inside is never put through a link, and nobody else can place one there. The mode
+    // is set as it is made, so no loose umask leaves it writable before the `chmod` below.
+    mkdirSync(dir, { mode: 0o755 });
+    made = true;
+    chmodSync(dir, 0o755);
+    // It is there once this returns, so what stops `pair` finds all of this done or none.
+    server.listen(path);
+    // The engine's user can connect whatever root's umask is.
+    chmodSync(path, 0o666);
+  } catch {
+    close();
+    return undefined;
   }
-  return remove;
+  cancel = clock.after(CHALLENGE_MS, close);
+  return {
+    take(asked) {
+      const [line, ...more] = [...sent.values()].filter((text) => text !== "");
+      if (line === undefined || line.length > LINE_CHARS || more.length > 0) return undefined;
+      return madeCode(line, asked);
+    },
+    close,
+  };
 }

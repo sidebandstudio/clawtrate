@@ -570,6 +570,26 @@ describe("the Claude Code adapter, against recordings", () => {
     ]);
   });
 
+  it.each(["overage", "seven_day_overage_included"])(
+    "#4655: a window that counts extra usage isn't the plan's: %s",
+    async (rateLimitType) => {
+      const played = play(
+        edited("rate_limits", (frame) => {
+          const info = frame.rate_limit_info as { rateLimitType?: string } | undefined;
+          return info?.rateLimitType === "five_hour"
+            ? { ...frame, rate_limit_info: { ...info, rateLimitType } }
+            : frame;
+        }),
+      );
+      const watched = await open(played, { home: "/tmp/claude-adapter-test-home" });
+      await watched.session.startTurn({ turnId: "t1", text: "Say hi.", files: [] });
+      await watched.closed();
+      played.player.finish();
+      const windows = of(watched.events, "limits").flatMap((event) => event.limits.windows);
+      expect(windows.map(({ id }) => id)).toEqual(["seven_day"]);
+    },
+  );
+
   it("leaves out a limit's value that is null, missing or not a number, and a window with no id", () => {
     const window = (info: Record<string, unknown>) =>
       limitWindow({ status: "allowed", ...info } as never);

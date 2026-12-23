@@ -1,7 +1,7 @@
 // What needs you, on the rail: each question and approval a task waits on, led by the decision and
 // what answering it changes, with the task it came from. A request answered on another device goes
 // quiet here, and its notification is closed, before it is ever chosen; choosing a notification
-// opens its task and answers nothing; one request makes one notification. Apart from them, in Your plan, a plan's limit
+// opens its task and answers nothing; one request makes one notification. Apart from them, in Usage, a plan's limit
 // says when it was read, and a stale, a missing and an unreachable one each say so with no number.
 // The engine is this file's own (needs-you-engine.ts), with two apps on it; the notifications are
 // the desktop host's own, shown on a stand-in of the system's.
@@ -30,9 +30,6 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => own?.stop());
 
-/** What used your plans, the heading that opens it. */
-const openerOf = (page: Page) =>
-  page.getByTestId("plan-use").getByRole("button", { name: "What used your plans", exact: true });
 const needs = (page: Page) => page.getByTestId("rail-needs-you");
 const need = (page: Page, words: string) =>
   needs(page).getByTestId("rail-need").filter({ hasText: words });
@@ -122,27 +119,7 @@ async function openSettings(page: Page) {
 }
 
 // First, while this file's engine has run nothing yet.
-test("#3783 review: Back to settings then Your plan on a narrow layout starts with What used your plans closed", async ({
-  page,
-}) => {
-  await seedBot(own.url, "Beechwood");
-  await page.setViewportSize({ width: 390, height: 844 });
-  await openSettings(page);
-  const plan = settingsPage(page).getByRole("button", { name: "Usage", exact: true });
-  await plan.click();
-  const counts = openerOf(page);
-  await expect(counts).toHaveAttribute("aria-expanded", "false");
-  await counts.click();
-  await expect(counts).toHaveAttribute("aria-expanded", "true");
-  await expect(page.getByTestId("runs-line")).toContainText("No finished runs");
-  await page.getByRole("button", { name: "Back to settings", exact: true }).click();
-  await expect(plan).toBeVisible();
-  await plan.click();
-  await expect(counts).toBeVisible();
-  await expect(counts).toHaveAttribute("aria-expanded", "false", { timeout: 2000 });
-});
-
-test("#3783 review: coming back to Your plan reads the runs again only on a press, narrow and wide", async ({
+test("#3783 review: Usage reads what runs used once each time it is shown, and nothing while the list covers it, narrow and wide", async ({
   page,
 }) => {
   await seedBot(own.url, "Hornbeam");
@@ -157,33 +134,36 @@ test("#3783 review: coming back to Your plan reads the runs again only on a pres
     });
     server.onMessage((message) => socket.send(message));
   });
-  const reads = () => sent.filter((type) => type === "readWorkCounts").length;
-  for (const narrow of [true, false]) {
-    await page.setViewportSize(narrow ? { width: 390, height: 844 } : { width: 1440, height: 900 });
-    await openSettings(page);
-    const settings = settingsPage(page);
-    const plan = settings.getByRole("button", { name: "Usage", exact: true });
-    const counts = openerOf(page);
-    // The answer shows: the rows, or the line that there are none.
-    const line = page.getByTestId("runs-line").or(page.getByTestId("use-row").first());
-    await plan.click();
-    const before = reads();
-    // A press reads once, and its answer shows.
-    await counts.click();
-    await expect(line).toBeVisible();
-    expect(reads()).toBe(before + 1);
-    // Away and back: closed, and nothing read meanwhile.
-    if (narrow) await page.getByRole("button", { name: "Back to settings", exact: true }).click();
-    else await settings.getByRole("button", { name: "General", exact: true }).click();
-    await plan.click();
-    await expect(counts).toHaveAttribute("aria-expanded", "false");
-    await expect(line).toHaveCount(0);
-    // Pressed again: its read is the only one since the first, and it answers.
-    await counts.click();
-    await expect(line).toBeVisible();
-    expect(reads()).toBe(before + 2);
-    await page.keyboard.press("Escape");
-  }
+  const reads = () => sent.filter((type) => type === "readUsageHistory").length;
+  const usage = page.getByTestId("settings-usage");
+  const limits = page.getByTestId("limits");
+  // Narrow: the list first; the page reads once it is shown.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openSettings(page);
+  const plan = settingsPage(page).getByRole("button", { name: "Usage", exact: true });
+  await plan.click();
+  await expect(limits).toBeVisible();
+  await expect.poll(reads).toBe(1);
+  // Back to the list and in again: the same page, and what it read is still shown.
+  await page.getByRole("button", { name: "Back to settings", exact: true }).click();
+  await expect(plan).toBeVisible();
+  await plan.click();
+  await expect(usage).toBeVisible();
+  await expect(limits).toBeVisible();
+  expect(reads()).toBe(1);
+  await page.keyboard.press("Escape");
+  // Wide: Settings opens on it, and it reads; away to General and back, it reads once more.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openSettings(page);
+  await expect(usage).toBeVisible();
+  await expect.poll(reads).toBe(2);
+  const settings = settingsPage(page);
+  await settings.getByRole("button", { name: "General", exact: true }).click();
+  await expect(usage).toHaveCount(0);
+  expect(reads()).toBe(2);
+  await settings.getByRole("button", { name: "Usage", exact: true }).click();
+  await expect(limits).toBeVisible();
+  await expect.poll(reads).toBe(3);
 });
 
 test("#3783: a question answered on another device goes quiet here and closes its notification before it is chosen, and makes one notification", async ({
@@ -509,7 +489,7 @@ test("#3783: a connector call and a Mac approval are only previews in the list: 
 });
 
 // Last: it stops this file's engine.
-test("#3783: Your plan shows a limit with when it was read, then plainly, with no number, when it is stale, missing or can't be reached; what used the plan is apart", async ({
+test("#3783: Usage shows a limit, then plainly, with no number, when it is stale, missing or can't be reached", async ({
   page,
 }) => {
   const botId = await seedBot(own.url, "Yarrow");
@@ -529,36 +509,18 @@ test("#3783: Your plan shows a limit with when it was read, then plainly, with n
   const limits = page.getByTestId("limits");
   const chatgpt = limits.locator('[data-account="codex:codex"]');
   const claude = limits.locator('[data-account="claude:claude"]');
-  // Fresh: the figure, and when it was read.
+  // Fresh: the figure. When it was read is on its own page, and here once it is a while ago.
   await expect(chatgpt).toHaveAttribute("data-testid", "limit");
-  await expect(chatgpt).toContainText(`${USED_PERCENT}% used`);
-  await expect(chatgpt).toContainText(/Read \d+:\d\d\s[AP]M/);
+  // #4655: what is left of it.
+  await expect(chatgpt).toContainText(`${100 - USED_PERCENT}%`);
+  await expect(chatgpt).not.toContainText("Read ");
+  await chatgpt.getByRole("button", { name: "Open Codex" }).click();
+  await expect(page.getByTestId("limits-read")).toContainText(/\d+:\d\d\s[AP]M/);
+  await page.getByRole("button", { name: "Back to Usage" }).click();
   // Missing: never reported, and said so.
   await expect(claude).toHaveAttribute("data-state", "missing");
-  await expect(claude).toContainText("hasn't shared this plan's limits yet.");
+  await expect(claude).toContainText("hasn't given its limits yet.");
   await expect(claude).not.toContainText("%");
-  // What used it, apart from the limits, by bot. This stand-in reports no use, and says so.
-  // This file's earlier checks ran on the same engine: each grouping has the same runs.
-  const runs = page.getByTestId("plan-use");
-  const rows = runs.getByTestId("use-row");
-  // Closed, it has asked the engine for nothing; opened, it reads.
-  await expect(openerOf(page)).toHaveAttribute("aria-expanded", "false");
-  await expect(rows).toHaveCount(0);
-  await openerOf(page).click();
-  await expect(rows.filter({ hasText: "Yarrow" })).toHaveText(/^Yarrow\s*1 run\s*Not reported$/);
-  await expect(runs).toContainText("Last 7 days");
-  const summed = async () =>
-    (await rows.locator("small").allInnerTexts()).reduce(
-      (sum, line) => sum + Number(/(\d+) runs?/.exec(line)?.[1]),
-      0,
-    );
-  const total = await summed();
-  expect(total).toBeGreaterThan(0);
-  await runs.getByRole("radio", { name: "Source" }).click();
-  await expect(rows.first()).not.toContainText(/Yarrow|Sorrel|Tansy/);
-  expect(await summed()).toBe(total);
-  await expect(runs).not.toContainText("%");
-  await expect(runs.getByTestId("runs-note")).toContainText("not of your plan's limit.");
   await picture(page, "plan-fresh");
 
   // Stale: the same reading, a day and more on, says so with no number, and names its day.
@@ -566,7 +528,6 @@ test("#3783: Your plan shows a limit with when it was read, then plainly, with n
   await page.clock.setFixedTime(Date.now() + 26 * 3_600_000);
   await settingsPage(page).getByRole("button", { name: "Providers", exact: true }).click();
   await plan().click();
-  await openerOf(page).click();
   await expect(chatgpt).toHaveAttribute("data-state", "stale");
   await expect(chatgpt).toContainText(
     new RegExp(`Last read ${readOn}, \\d+:\\d\\d\\s[AP]M, too long ago to go by\\.`),
@@ -583,10 +544,11 @@ test("#3783: Your plan shows a limit with when it was read, then plainly, with n
     await expect(each).not.toContainText("%");
   }
   await expect(limits.getByRole("meter")).toHaveCount(0);
-  // Nor are the runs counted before shown as now's.
-  await expect(runs.getByTestId("runs-line")).toHaveText(
-    /^Can't reach .+, so the runs can't be counted now\.$/,
+  // Nor is what the bots used before shown as now's.
+  await expect(page.getByTestId("usage-status")).toHaveText(
+    /^Can't reach .+, so what your bots used can't be read now\.$/,
   );
-  await expect(rows).toHaveCount(0);
+  await expect(page.getByTestId("usage-report")).toHaveCount(0);
+  await expect(page.getByTestId("usage-bot")).toHaveCount(0);
   await picture(page, "plan-offline");
 });

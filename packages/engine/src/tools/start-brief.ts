@@ -2,6 +2,7 @@ import { TURN_OVER } from "../briefs/commands.ts";
 import {
   briefRunText,
   handedBrief,
+  readMaterial,
   handPayload,
   NOT_A_BRIEF_RUN,
   type BriefMaterial,
@@ -37,14 +38,15 @@ export const startBrief = defineTool({
     const turnId = runningTurn(context);
     if (context.turnId !== undefined && context.turnId !== turnId) refuse(TURN_OVER);
     if (publishedBefore(context, turnId)) return { text: BRIEF_KEPT, existed: true };
-    const ids = { botId, taskId, turnId };
+    const ids = { botId, taskId, turnId, asksChanges: context.asksChanges ?? false };
     // A turn keeps the first list it is handed: a brief routine's run its own, already handed.
     if (record.view((state) => state.briefHandoff(turnId)) === undefined) {
       // Its day in this computer's time zone, as the bot is told the time.
       const askedIn = usableTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
-      const read = record.readers()["brief.material"]?.({ ...ids, askedIn });
+      const read = readMaterial(record, { ...ids, askedIn });
       if (read === undefined || !("value" in read)) return refuse(TURN_OVER);
       const material = read.value as BriefMaterial;
+      context.turnReads?.readBrief(context, material);
       const result = context.commit("brief.hand", { ...handPayload(material, turnId), botId });
       if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
     }
