@@ -515,6 +515,32 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       await picture(page, name("mark-team"));
     });
+
+    test("#4146: an iPhone's row offers This is mine, or says to open Clawtrate on it, or that it needs a newer version", async ({
+      page,
+    }) => {
+      const iphone = { mayMark: "alone", iphone: true };
+      const CAN = { ...PHONE_NEW, ...iphone, name: "iPhone Air", markCode: true };
+      const CLOSED = { ...PHONE_OLD, ...iphone, name: "iPhone 17 Pro", markCode: false };
+      const OLDER = { ...IPAD, ...iphone, name: "iPhone 15", markCode: false, connected: true };
+      const { section } = await openHere(page, [own([CAN, CLOSED, OLDER])]);
+      await expect(row(section, CLOSED.id)).toContainText(
+        "To mark this iPhone as yours, open Clawtrate on it first.",
+      );
+      await expect(row(section, OLDER.id)).toContainText(
+        "This iPhone can't be marked as yours yet. It needs a newer version of the app.",
+      );
+      for (const { id } of [CLOSED, OLDER])
+        await expect(row(section, id).getByTestId("device-mark")).toHaveCount(0);
+      await picture(page, name("iphones"));
+      await row(section, CAN.id).getByRole("button", { name: "This is mine: iPhone Air" }).click();
+      const question = page.getByTestId("device-mark-confirm");
+      await expect(question.getByRole("textbox", { name: "Code from iPhone Air" })).toBeFocused();
+      await expect(question).toContainText(
+        "On iPhone Air, go to Settings › Computers, choose Studio and press Mark as yours.",
+      );
+      await picture(page, name("mark-iphone"));
+    });
   });
 }
 
@@ -526,14 +552,19 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
     /**
      * homelab's page, or this Mac's own (`here`), this device's mark there read as `mark`, and its
-     * codes as `ownMarkCode`. `ownMarkOpened` is what Terminal was asked to open.
+     * codes as `ownMarkCode`, with `more`. `ownMarkOpened` is what Terminal was asked to open.
      */
-    async function openMark(page: Page, mark: unknown, machine: "ssh" | "here" = "ssh") {
+    async function openMark(
+      page: Page,
+      mark: unknown,
+      machine: "ssh" | "here" = "ssh",
+      more: object = {},
+    ) {
       const kept = { id: "home-homelab", name: "homelab", current: true, revoked: false };
       const change = { machine: { kept: { ...kept, removal: null }, run: null } } as Change;
       const opened = await open(page, [ALL], [], machine === "ssh" ? change : {}, machine);
       await page.evaluate(
-        ({ mark, expiresAt }) => {
+        ({ mark, expiresAt, more }) => {
           type Fixture = {
             invoke(command: { type: string }): Promise<unknown>;
             setState(change: (state: ClawtrateState) => ClawtrateState): void;
@@ -558,6 +589,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
                 by: "terminal",
                 command: { line: "ssh -t -- homelab 'sudo -k …'", reaches: true },
                 opens: true,
+                ...more,
               });
             if (command.type === "ownMarkTerminal") {
               marks.ownMarkOpened = command;
@@ -573,7 +605,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             connection: { ...state.connection, hello: state.connection.hello + 1 },
           }));
         },
-        { mark, expiresAt: at + 5 * 60_000 },
+        { mark, expiresAt: at + 5 * 60_000, more },
       );
       return { ...opened, row: opened.settings.getByTestId("own-mark") };
     }
@@ -606,6 +638,20 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(row).toContainText("Yours");
       await expect(row.getByRole("button", { name: "Not mine" })).toBeVisible();
       await picture(page, name("mine"));
+    });
+
+    test("#4146: where Clawtrate there takes the code too, the sheet says so under what Terminal takes", async ({
+      page,
+    }) => {
+      const both = { app: true, name: "MacBook Pro" };
+      const { row } = await openMark(page, { kind: "offered", by: "terminal" }, "ssh", both);
+      await row.getByRole("button", { name: "Mark this Mac as yours" }).click();
+      const sheet = page.getByTestId("own-mark-sheet");
+      await expect(sheet.getByRole("button", { name: "Open Terminal" })).toBeVisible();
+      await expect(sheet).toContainText(
+        "Or, in Clawtrate on homelab: open that computer's page in Settings › Computers and press This is mine for MacBook Pro.",
+      );
+      await picture(page, name("both"));
     });
 
     test("#4146: on this Mac's own page, the app's only computer, Terminal is opened by its id", async ({

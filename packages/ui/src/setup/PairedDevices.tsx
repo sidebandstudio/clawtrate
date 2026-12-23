@@ -50,6 +50,20 @@ const toTheSecond = (at: number) =>
     second: "2-digit",
   });
 
+/** How often the list is read again while an iPhone's row waits for its app. */
+const AGAIN_MS = 3_000;
+
+/**
+ * Why an unmarked iPhone's row has no "This is mine": its app hasn't said it can show a code. One
+ * that isn't connected may say so once it is opened; an engine that doesn't tell says neither.
+ */
+const iPhoneNeeds = ({ mayMark, iphone, markCode, connected }: ListedDevice): string | null =>
+  !mayMark || !iphone || markCode
+    ? null
+    : markCode === false && !connected
+      ? W.iPhoneClosed
+      : W.iPhoneNoCode;
+
 /** How often each of `values` comes. */
 const counted = (values: readonly string[]) => {
   const counts = new Map<string, number>();
@@ -205,15 +219,20 @@ export function PairedDevices({
   // Only the newest read's answer is taken.
   const asked = useRef(0);
 
-  const load = useCallback((): Promise<PairedDevicesRead> => {
-    const mine = ++asked.current;
-    const lived = life.current;
-    const take = (answer: PairedDevicesRead) => {
-      if (mine === asked.current && lived === life.current) setRead(answer);
-      return answer;
-    };
-    return bridge.invoke({ type: "pairedDevices" }).then(take, () => take({ kind: "failed" }));
-  }, [bridge]);
+  /** `quiet`: nobody asked for it, so a list that can't be read leaves the one on screen. */
+  const load = useCallback(
+    (quiet = false): Promise<PairedDevicesRead> => {
+      const mine = ++asked.current;
+      const lived = life.current;
+      const take = (answer: PairedDevicesRead) => {
+        if (mine === asked.current && lived === life.current)
+          if (!quiet || answer.kind === "listed") setRead(answer);
+        return answer;
+      };
+      return bridge.invoke({ type: "pairedDevices" }).then(take, () => take({ kind: "failed" }));
+    },
+    [bridge],
+  );
 
   // Left, or bound to something else now: whatever was under way does nothing more here.
   const leave = useCallback(() => {
@@ -226,6 +245,21 @@ export function PairedDevices({
   useEffect(() => {
     if (canManage) void load();
   }, [boundTo, canManage, load]);
+
+  // Nothing tells that an iPhone's app was opened or updated, so its row's sentence would stay:
+  // the list is read again meanwhile, but never under a press, which keeps the list it was made on.
+  const waiting =
+    canManage &&
+    read.kind === "listed" &&
+    read.devices.some((device) => device.markCode === false && iPhoneNeeds(device) !== null) &&
+    editing === null &&
+    asking === null &&
+    !busy;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => void load(true), AGAIN_MS);
+    return () => clearInterval(timer);
+  }, [waiting, load]);
 
   const notAllowed = (
     <div className="facts settings-card" data-testid="paired-devices-not-allowed">
@@ -408,6 +442,7 @@ export function PairedDevices({
               const self = device.id === listed.self;
               const detail = details.get(device.id) ?? null;
               const which = W.which(device.name, detail);
+              const needs = iPhoneNeeds(device);
               return (
                 <div
                   key={device.id}
@@ -487,11 +522,11 @@ export function PairedDevices({
                             detail ?? W.joined(fullDate(device.createdAt), null),
                           ].join(" · ")}
                         </small>
-                        {device.mayMark && device.iphone && <small>{W.iPhoneNoCode}</small>}
+                        {needs !== null && <small>{needs}</small>}
                       </span>
                       <span className="pd-acts">
                         {/* One button for both, so the keyboard stays on it as it changes. */}
-                        {(device.mine || (device.mayMark && !device.iphone)) && (
+                        {(device.mine || (device.mayMark && needs === null)) && (
                           <button
                             type="button"
                             className="button"

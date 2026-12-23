@@ -167,6 +167,7 @@ export function ownMarkHost(
             ? expiresAt
             : at + CODE_LASTS_MS,
         by,
+        ...(by === "terminal" && app === true && { app }),
         ...(typeof name === "string" && isDeviceName(name) && { name }),
         command: line === null ? null : { line, reaches: home !== undefined },
         opens: opens !== null,

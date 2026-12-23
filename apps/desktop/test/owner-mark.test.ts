@@ -137,7 +137,8 @@ describe("#4146: this device's own mark on the host", () => {
   it("#4146: the code is made with its line, its end is told, and the mark can be taken back", async () => {
     const { host, code, use, opened, ssh } = await setup();
     const made = await code();
-    expect(made).toMatchObject({ by: "terminal", name: "MacBook", opens: true });
+    // The owner's app is open there, and takes it too.
+    expect(made).toMatchObject({ by: "terminal", app: true, name: "MacBook", opens: true });
     expect(made.code).toMatch(/^[A-Z2-7]{8}$/);
     expect(made.expiresAt).toBeGreaterThan(Date.now());
     // The app's own line, with only the program's path from the engine, and never the code.
@@ -209,9 +210,15 @@ describe("#4146: this device's own mark on the host", () => {
     const { call } = client;
     let now = { terminal: "unconfirmable", app: true };
     client.call = async (kind, payload) => ({ ...((await call(kind, payload)) as object), ...now });
-    expect(await host.code(page)).toMatchObject({ kind: "made", by: "app", command: null });
+    const inApp = await host.code(page);
+    expect(inApp).toMatchObject({ kind: "made", by: "app", command: null });
+    expect(inApp).not.toHaveProperty("app");
     now = { terminal: "unconfirmable", app: false };
     expect(await host.code(page)).toEqual({ kind: "failed" });
+    now = { terminal: "yes", app: false };
+    const inTerminal = await host.code(page);
+    expect(inTerminal).toMatchObject({ kind: "made", by: "terminal" });
+    expect(inTerminal).not.toHaveProperty("app");
   });
 
   it.each([

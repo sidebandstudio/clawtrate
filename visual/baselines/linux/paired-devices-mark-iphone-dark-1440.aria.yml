@@ -1,0 +1,58 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "This Mac Your bots":
+  - button "Back to Computers"
+  - heading "This Mac Your bots" [level=3]
+  - text: Bots work while this Mac is on. Running
+  - button "Bring your bots over None found on this Mac yet"
+  - heading "Phones and other apps" [level=4]
+  - text: Connecting a phone isn't available yet.
+  - region "Paired devices":
+    - heading "Paired devices" [level=4]
+    - paragraph: Remove any you don't know.
+    - text: iPhone Air Connected · Joined Nov 14, 5:40 PM
+    - 'button "This is mine: iPhone Air"': This is mine
+    - button "Rename iPhone Air": Rename
+    - button "Remove iPhone Air": Remove
+    - text: iPhone 17 Pro Last seen yesterday 5:40 PM · Joined Oct 17, 6:40 PM To mark this iPhone as yours, open Clawtrate on it first.
+    - button "Rename iPhone 17 Pro": Rename
+    - button "Remove iPhone 17 Pro": Remove
+    - text: iPhone 15 Connected · Joined Nov 4, 5:40 PM This iPhone can't be marked as yours yet. It needs a newer version of the app.
+    - button "Rename iPhone 15": Rename
+    - button "Remove iPhone 15": Remove
+    - dialog "Is iPhone Air yours?":
+      - heading "Is iPhone Air yours?" [level=2]
+      - paragraph: Say yes only if nobody else uses it. It can do what only you can, such as approve emails your bots write and connect your other computers.
+      - textbox "Code from iPhone Air"
+      - paragraph: On iPhone Air, go to Settings › Computers, choose Studio and press Mark as yours. If the button isn't there, update Clawtrate on iPhone Air.
+      - button "Cancel"
+      - button "Yes, it's mine"
+  - button "Details"
+  - status
+- status

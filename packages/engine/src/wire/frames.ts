@@ -3831,6 +3831,11 @@ export interface DeviceSummary {
   mayMark?: "alone" | "team";
   /** Beside `mayMark`: it is an iPhone, whose app can't send an email yet. */
   iphone?: true;
+  /**
+   * Beside `iphone`: whether its app has said, since the engine started, that it can show the code
+   * to be marked (`connection.understands` with `markCode`).
+   */
+  markCode?: boolean;
 }
 
 /**

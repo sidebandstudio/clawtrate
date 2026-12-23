@@ -47,6 +47,11 @@
   user-select: text;
 }
 
+/* The other place that takes the code, last in the sheet: under the command or its buttons. */
+.other-sheet p.own-mark-or {
+  margin: 14px 0 0;
+}
+
 /* Copy code first, Make a new code at the other end; Remove first, Done at the other end. */
 .phone-sheet .b-actions.phone-sheet-foot {
   justify-content: space-between;

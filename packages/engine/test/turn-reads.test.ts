@@ -1667,7 +1667,7 @@ describe("#3617: a phone nobody marked", () => {
     const mine = await e.mine();
     await e.words.message(mine);
     const rename = (name: string) => e.ask("device.rename", { deviceId: e.unmarkedId(), name });
-    // An iPhone has no way to be marked yet. In a chat that is open it goes by that name at once.
+    // This iPhone's app hasn't said it can show the code. In an open chat the name changes at once.
     const next = await e.opened(mine.taskId);
     await rename("iPhone 17");
     const line = { kind: "accounts-ended", device: "iPhone 17", works: "here" };
@@ -1693,6 +1693,30 @@ describe("#3617: a phone nobody marked", () => {
       { ...line, works: "here" },
     ]);
     await close();
+  });
+
+  it("#4146: an iPhone whose app can show the code is said to be one the owner can mark, in an open chat at once", async () => {
+    const e = await onPhone();
+    const { taskId } = await e.mine();
+    await e.words.message({ taskId });
+    await e.ask("device.rename", { deviceId: e.unmarkedId(), name: "iPhone" });
+    const line = { kind: "accounts-ended", device: "iPhone" };
+    const says = async (markCode: boolean) => {
+      const id = randomUUID();
+      e.phone.send({ t: "call", id, kind: "connection.understands", payload: { markCode } });
+      let frame = await e.phone.next();
+      while (frame.id !== id) frame = await e.phone.next();
+      expect(frame).toMatchObject({ ok: true });
+    };
+    const next = await e.opened(taskId);
+    await says(true);
+    const can = [{ ...line, mark: "can" }];
+    expect(await next()).toEqual(can);
+    expect(await e.lines(e.phone, taskId)).toEqual(can);
+    // An older app on it can't show one: there is no way again.
+    await says(false);
+    expect(await next()).toEqual([{ ...line, works: "here" }]);
+    expect(await e.lines(e.phone, taskId)).toEqual([line]);
   });
 
   it("#3617: once it is removed, its line says someone else wrote there, as it can't be marked", async () => {
