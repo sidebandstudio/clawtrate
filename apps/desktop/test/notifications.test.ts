@@ -132,7 +132,8 @@ type Toast = {
  * it still comes up, unheard. A banner that goes, timed out or dismissed, goes to Action Center
  * (electron/electron#40197); Electron hears of it a moment later (`hear`) and says `closed`. A
  * close is `Remove` from Action Center once Electron has heard, `Hide` before, and `Hide` takes
- * only a banner on screen.
+ * only a banner on screen. `windowsToastCenter` in notification-center.ts models the same toasts
+ * under Electron's `Notification`, with Electron's weak hold; a change to either belongs in both.
  */
 function windowsToasts() {
   const toasts: Toast[] = [];
@@ -460,18 +461,9 @@ it("#3875 review: on macOS a kept notification, and a task's next one after its 
   expect(app.notifications.take()).toMatchObject({ taskKey: key, requestId: "q3" });
 });
 
-it("#3875 on Windows and other systems an answered request's notification is left as main leaves it", async () => {
-  // Windows: a toast answered before it is made, and one answered once it is up.
-  const win = windowsToasts();
-  const app = await host({ platform: "win32", system: win.system });
-  const keys = ["agent:marlow:t0", "agent:marlow:t1"];
-  app.notifications.update(state(keys.map((key) => task(key))), false);
-  app.notifications.update(state(keys.map((key, n) => askingFor(key, `r${n}`))), true);
-  app.notifications.update(state([ended(keys[0]!), askingFor(keys[1]!, "r1")]), true);
-  win.make();
-  app.notifications.update(state(keys.map((key) => ended(key))), true);
-  expect(win.states()).toEqual(["banner", "banner"]);
-  // Any other system: nothing is closed on answer either.
+it("#3875 on systems other than macOS and Windows an answered request's notification is left as main leaves it", async () => {
+  // Windows closes them too (#3924, windows-toast-resolution.test.ts).
+  const keys = ["agent:marlow:t0"];
   const closed: boolean[] = [];
   const other = await host({
     platform: "linux",
