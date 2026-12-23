@@ -201,3 +201,28 @@ it("#4657: an engine that says nothing of the Mac's use, as one from before it, 
   await until(me.client, () => mainOf(me, botId));
   expect(mainOf(me, botId)).not.toHaveProperty("usesMac");
 });
+
+it("#4657: a chat's own yes to the Mac is read while the engine says it, and gone once it doesn't", async () => {
+  const { address } = await engine([], { computerHost });
+  let yes: unknown = true;
+  const me = await peer(address, {
+    reshape(frame) {
+      for (const task of (frame.tasks ?? []) as Record<string, unknown>[]) task.mayUseMac = yes;
+    },
+  });
+  const botId = await bot(me);
+  await until(me.client, () => mainOf(me, botId)?.mayUseMac === true);
+  // Another change of the engine's sends its chats again, now with something that is no yes.
+  yes = "something-newer";
+  await me.apply({ type: "setBotComputer", botId, on: true, stamp: stamp(me.client) });
+  await until(me.client, () => botOf(me, botId)?.canUseMac === true);
+  expect(mainOf(me, botId)).not.toHaveProperty("mayUseMac");
+});
+
+it("#4657: an engine that says nothing of a chat's own yes, as one from before it, gives none", async () => {
+  const { address } = await engine([], { computerHost });
+  const me = await peer(address);
+  const botId = await bot(me);
+  await until(me.client, () => mainOf(me, botId));
+  expect(mainOf(me, botId)).not.toHaveProperty("mayUseMac");
+});

@@ -1,0 +1,50 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Computer use"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Computer use":
+  - heading "Computer use" [level=3]
+  - region "Finish setup":
+    - heading "Finish setup" [level=4]
+    - paragraph: Give Clawtrate two macOS permissions, so your bots can ask to use this Mac. You stay in control of each session.
+    - button "Continue setup"
+    - link "How it works":
+      - /url: https://clawtrate.dev/docs/#watch-a-bot-s-computer
+  - group "Bots on this Mac":
+    - heading "Bots on this Mac" [level=4]
+    - paragraph: No bots yet.
+  - group "Mac permissions":
+    - heading "Mac permissions" [level=4]
+    - button "Screen Recording On": Screen Recording See what’s on the screen. On
+    - button "Accessibility Off": Accessibility Move the pointer, click and type. Off
+    - paragraph: Only you can approve a macOS permission. Choose one to open it in System Settings.
+  - group "During a session":
+    - heading "During a session" [level=4]
+    - text: Watch, take over or stop Open Computer beside a bot’s chat to watch. Use Take control to pause a bot immediately. Stop computer use, in the menu bar, ends its session.
+  - status
+- status

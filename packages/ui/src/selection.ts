@@ -685,6 +685,8 @@ export function useSelection(
   return useMemo(
     () => ({
       bot,
+      /** The bot on screen is the one opened last here, not the first there is. */
+      openedHere: bot !== undefined && bot.id === botId,
       listed,
       openingHome,
       setOpeningHome,
@@ -709,6 +711,7 @@ export function useSelection(
     }),
     [
       bot,
+      botId,
       listed,
       openingHome,
       setOpeningHome,

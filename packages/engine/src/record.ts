@@ -264,7 +264,7 @@ export class EngineRecord {
         tasks: withTeamChats(
           this.#db,
           stateView(this.#db, this.#botsRoot, this.pendingMail),
-          shellTasks(this.#db),
+          shellTasks(this.#db, computer),
         ),
         bots: withArchivedTasks(
           this.#db,
