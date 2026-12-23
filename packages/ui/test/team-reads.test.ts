@@ -27,7 +27,7 @@ const state = (tasks: object[], connection: object = {}, items: object[] = []) =
     tasksByBot: { otto: tasks },
   }) as unknown as ClawtrateState;
 const signal = (of: ClawtrateState, known: string[] = ["t1"]) =>
-  teamSignal(of, "chat", ["pip", "otto"], new Set(known));
+  teamSignal(of, "chat", new Set(known));
 
 describe("the reads of a bot team's open chat", () => {
   it("#4322: a change to a bot's other tasks is nothing to read, and one to a task of the chat is", () => {
@@ -36,6 +36,18 @@ describe("the reads of a bot team's open chat", () => {
     const now = signal(state([task("t1", "done", { updatedAt: 9 }), task("other")]))!;
     expect(now).not.toBe(before);
     expect(changedTasks(before, now)).toEqual(["t1"]);
+  });
+
+  it("#4322: a bot the chat didn't begin with is read of as any other", () => {
+    const rex = (status: string) => {
+      const now = state([task("t1")]);
+      return signal(
+        { ...now, tasksByBot: { ...now.tasksByBot, rex: [task("t9", status)] } } as never,
+        [...["t1", "t9"]],
+      )!;
+    };
+    expect(changedTasks(rex("running"), rex("waiting"))).toEqual(["t9"]);
+    expect(changedTasks(rex("waiting"), rex("done"))).toEqual(["t9"]);
   });
 
   it("#4322: a request that comes or is settled is a change of its task", () => {

@@ -291,11 +291,20 @@ export class TeamPlay {
     return this;
   }
 
-  /** The person's Stop: everyone at work, and the line it leaves. */
-  stop(): this {
+  /** The person stops a bot in its own task: this chat is sent nothing of it. */
+  stoppedThere(botId: string): this {
+    const asked = this.newest(botId);
+    asked.state = "stopped";
+    asked.turn = { ...asked.turn, status: "stopped", stopRequested: true, endedAt: this.at };
+    delete asked.request;
+    return this;
+  }
+
+  /** The person's Stop: everyone at work, and the line it leaves. `lead`: how it found the lead. */
+  stop(lead: "working" | "waiting" = "working"): this {
     const runs: { botId: string; taskId: string; turnId: string; was: string }[] = [];
     if (this.run !== null)
-      runs.push({ botId: this.lead, taskId: TASK, turnId: this.run, was: "working" });
+      runs.push({ botId: this.lead, taskId: TASK, turnId: this.run, was: lead });
     for (const asked of this.asked) {
       const was = asked.state;
       if (was !== "working" && was !== "waiting" && was !== "queued" && was !== "answered")

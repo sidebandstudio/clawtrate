@@ -89,6 +89,12 @@ export const SCENES = {
       .you("How many bathrooms does No. 21 have?", "otto")
       .wait(40)
       .answers("otto", "One, on the first floor.", { actions: 2 }),
+  stoppedThere: () =>
+    round()
+      .wait(300)
+      .you("How many bathrooms does No. 21 have?", "otto")
+      .wait(20)
+      .stoppedThere("otto"),
   needs: () =>
     asked(3)
       .ends()

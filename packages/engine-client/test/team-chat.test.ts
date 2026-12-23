@@ -6,6 +6,8 @@ import { basename, join } from "node:path";
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
 import type { BridgeResultFor, TeamEntry } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import type { EngineClient } from "../src/client.ts";
+import { exchangedFile, holdShown, MAX_SHOWN_FILES } from "../src/commands/exchange.ts";
 import { NotAvailable } from "../src/index.ts";
 import { bot, engine, peer, SECRET, stamp, until, type Peer } from "./engine.ts";
 
@@ -100,6 +102,29 @@ const childOf = (me: Peer, botId: string, key: string) => {
 };
 
 describe("a bot team's open chat in the app", () => {
+  it("#4322: the files it knows of have a limit, the oldest go first, and those of an open chat stay", () => {
+    const state = { transcripts: { chat: {} } as Record<string, object> };
+    const client = { state } as unknown as EngineClient;
+    const file = (id: string, taskId: string) => ({
+      ...{ id, taskId, name: "prices.csv", type: "text/csv", size: 1 },
+    });
+    const others = (from: string) => {
+      for (let n = 0; n < MAX_SHOWN_FILES; n += 1)
+        holdShown(client, "other", file(`${from}-${n}`, "june-2"));
+    };
+    holdShown(client, "chat", file("shown", "june-1"));
+    others("a");
+    // By both ways to it: its bot's task, and the chat that shows it.
+    expect(exchangedFile(client, "june-1", "shown")).toBeDefined();
+    expect(exchangedFile(client, "chat", "shown")).toBeDefined();
+    expect(exchangedFile(client, "june-2", "a-0")).toBeUndefined();
+    expect(exchangedFile(client, "june-2", `a-${MAX_SHOWN_FILES - 1}`)).toBeDefined();
+    delete state.transcripts.chat;
+    others("b");
+    expect(exchangedFile(client, "june-1", "shown")).toBeUndefined();
+    expect(exchangedFile(client, "chat", "shown")).toBeUndefined();
+  });
+
   it("#4322: gives each answer whole with its file, and an approval as its card, answered in its bot's task", async () => {
     const { me, key, june, otto } = await talking({
       pip: [

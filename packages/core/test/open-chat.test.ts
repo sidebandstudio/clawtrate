@@ -1,6 +1,7 @@
 // A bot team's open chat (#4322) as it is drawn, from the chat's transcript and the two reads of it.
 import { describe, expect, it } from "vitest";
 import {
+  onlyWriting,
   openChat,
   type InterSessionMessage,
   type Run,
@@ -130,7 +131,130 @@ describe("a bot team's open chat", () => {
     expect(drawn.interSession).toEqual([]);
     // Before the reads come, the chat's own messages say the same.
     const early = openChat(transcript, "pip", { entries: [], asked: [] });
-    expect(rows(early.items).slice(0, 6)).toEqual(rows(items).slice(0, 6));
+    expect(rows(early.items)).toEqual(rows(items));
+  });
+
+  it("#4322: nothing is said of a bot whose state isn't known, nor that one didn't answer that did", () => {
+    const one = chat(
+      [item("hi", 1), back("m-june", 20), lead("one", 21, "r2")],
+      [run("r1", "hi", { steps: TWO }), run("r2", "m-june")],
+      { "m-june": "t-june" },
+    );
+    expect(rows(openChat(one, "pip", { entries: [], asked: [] }).items)).toEqual([
+      ...["hi", "asked june+otto", "answer june", "lead one"],
+    ]);
+    // Otto's answer went to a call that waited: the chat has no message of it.
+    const waited = chat(
+      [item("hi", 1), lead("done", 40, "r1", { followsCall: "c-t-otto" })],
+      [run("r1", "hi", { steps: TWO })],
+    );
+    const entries = [answer("t-june", "june", 20)];
+    const june = stands("t-june", "june", "answered");
+    const closing = (asked: TeamAsked[]) =>
+      closingOf(openChat(waited, "pip", { entries, asked }).items);
+    expect(closing([june])).toEqual([]);
+    for (const otto of [
+      stands("t-otto", "otto", "answered", {}, { endedAt: 30 }),
+      stands("t-otto", "otto", "gone"),
+    ])
+      expect(closing([june, otto])).toMatchObject([{ answered: [{ botId: "june" }], out: [] }]);
+    // A run of the lead's that said nothing isn't its last word while someone may be out.
+    const silent = chat(
+      [item("hi", 1), back("m-june", 20)],
+      [run("r1", "hi", { steps: TWO }), run("r2", "m-june")],
+      { "m-june": "t-june" },
+    );
+    expect(openChat(silent, "pip", { entries: [], asked: [] }).quiet.has("r2")).toBe(true);
+  });
+
+  it("#4322: words said while a bot was still out never close, however its run then ended", () => {
+    const otto = { botId: "otto", taskKey: "t-otto", runId: "run-t-otto", was: "working" as const };
+    const items = [item("hi", 1), back("m-june", 20), lead("Otto is still out", 21, "r2")];
+    const runs = [run("r1", "hi", { steps: TWO }), run("r2", "m-june")];
+    const closing = (state: TeamAsked["state"], endedAt: number, more: TranscriptItem[] = []) =>
+      closingOf(
+        openChat(chat([...items, ...more], runs, { "m-june": "t-june" }), "pip", {
+          entries: [],
+          asked: [
+            stands("t-june", "june", "answered"),
+            stands("t-otto", "otto", state, {}, { endedAt }),
+          ],
+        }).items,
+      );
+    const stop = item("stop", 30, { role: "system", teamStopped: [otto] });
+    expect(closing("stopped", 30, [stop])).toEqual([]);
+    expect(closing("stopped", 30)).toEqual([]);
+    expect(closing("failed", 30)).toEqual([]);
+    // It had ended before the lead spoke: the lead closed without it.
+    expect(closing("stopped", 15)).toMatchObject([{ out: ["otto"] }]);
+  });
+
+  it("#4322: a run stopped in its own chat has its row, unless a Stop's line here names it", () => {
+    const handedTo = { botId: "june", taskKey: "t-june", state: "open" } as const;
+    const named = { runId: null, messageId: "and you?", at: 5 };
+    const drawn = (ended: Partial<Run> | null, stops: TranscriptItem[] = []) =>
+      rows(
+        openChat(chat([item("and you?", 5, { handedTo }), ...stops], []), "pip", {
+          entries: [],
+          asked: [stands("t-june", "june", "stopped", named, ended)],
+        }).items,
+      );
+    const stop = (runId: string, was: "working" | "answered" = "working") =>
+      item("stop", 9, {
+        role: "system",
+        teamStopped: [{ botId: "june", taskKey: "t-june", runId, was }],
+      });
+    expect(drawn({ endedAt: 9 })).toEqual(["@june and you?", "ended june"]);
+    // Taken back before it began: there is no run.
+    expect(drawn(null)).toEqual(["@june and you?", "ended june"]);
+    expect(drawn({ endedAt: 9 }, [stop("run-t-june")])).toEqual(["@june and you?", "stopped"]);
+    expect(drawn(null, [stop("gone")])).toEqual(["@june and you?", "stopped"]);
+    // That Stop was of a run before this one.
+    expect(drawn({ endedAt: 12 }, [stop("earlier")])).toEqual([
+      ...["@june and you?", "stopped", "ended june"],
+    ]);
+  });
+
+  it("#4322: a bot at work is in the line, with those asked beside it, when the run that asked isn't loaded", () => {
+    const { atWork } = openChat(chat([item("later", 100)], [], {}, { hasMore: true }), "pip", {
+      entries: [answer("t-june", "june", 20)],
+      asked: [stands("t-june", "june", "answered"), stands("t-otto", "otto", "working")],
+    });
+    expect(atWork).toMatchObject({ alone: false, startedAt: 10 });
+    expect(atWork!.members.map(({ botId, state }) => [botId, state])).toEqual([
+      ...[
+        ["pip", "waiting"],
+        ["june", "answered"],
+        ["otto", "working"],
+      ],
+    ]);
+  });
+
+  it("#4322: an answer whose request nothing else holds is still drawn", () => {
+    const { items } = openChat(chat([item("later", 100)], []), "pip", {
+      entries: [answer("t-june", "june", 20)],
+      asked: [],
+    });
+    expect(rows(items)).toEqual(["asked june", "answer june", "later"]);
+  });
+
+  it("#4322: words the lead is still writing are no reason to draw the chat again, all else is", () => {
+    const writing = (text: string, more: Partial<Run> = {}) =>
+      run("r1", "hi", {
+        ...{ state: "running", steps: TWO, text, textItemId: "m1", textComplete: false },
+        ...more,
+      });
+    const before = chat([item("hi", 1)], [writing("Go")]);
+    const after = (more: Partial<Transcript>) => ({ ...before, loadedAt: 9, ...more });
+    expect(onlyWriting(before, after({ runs: [writing("Go on Thursday")] }))).toBe(true);
+    for (const other of [
+      { runs: [writing("Go", { steps: [...TWO, called("june", "t-3", 12, "running")] })] },
+      { runs: [writing("Go", { state: "waiting" })] },
+      { runs: [writing("Go", { textItemId: "m2" })] },
+      { runs: [...before.runs, run("r2", "hi")] },
+      { items: [...before.items, item("more", 5)] },
+    ])
+      expect(onlyWriting(before, after(other))).toBe(false);
   });
 
   it("#4322: an answer a call waited for, which the chat has no message of, stands where it was said, whole", () => {

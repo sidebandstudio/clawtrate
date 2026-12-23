@@ -170,6 +170,28 @@ test('#4322: a message to a bot by "@" goes to it alone, with what was said in t
   await expect(said(page, "Pip")).toHaveCount(1);
 });
 
+test("#4322: a bot asked by name and stopped in its own task is said to be stopped, and never heard to have answered", async ({
+  page,
+}) => {
+  await talk(page, "Stopped there");
+  await box(page).focus();
+  await page.keyboard.type("Read it again @ju");
+  await expect(page.getByTestId("composer-menu-row").first()).toContainText("Only June answers");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect(said(page, "June").getByTestId("approval-card")).toBeVisible();
+  const [waiting] = waits();
+  await viewer.call({ type: "openSession", key: waiting!.key });
+  const run = () => viewer.state().transcripts[waiting!.key]?.runs.at(-1);
+  await expect.poll(() => run()?.state).toBe("waiting");
+  await viewer.call({ type: "stopRun", key: waiting!.key, runId: run()!.id });
+  const words = "June's run for this message was stopped before it replied.";
+  await expect(said(page, "June")).toContainText(words);
+  await expect(page.getByTestId("announcer")).toHaveText(words);
+  await expect(page.locator("[data-decision]")).toHaveCount(0);
+  await expect(band(page)).toHaveCount(0);
+});
+
 test("#4322: a helper that breaks says so in its place, and the lead goes on", async ({ page }) => {
   await talk(page, "Broken");
   await write(page, "Ask June alone");

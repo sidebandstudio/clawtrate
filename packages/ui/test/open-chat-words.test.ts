@@ -14,8 +14,10 @@ const heard = (
   lastAnswer: string | null = null,
   stops = 0,
   ends = 0,
+  more: { answers?: number; halted?: Record<string, string> } = {},
 ) => ({
-  ...{ atWork, lastAnswer, stops, ends },
+  ...{ atWork, lastAnswer, stops, ends, answers: more.answers ?? 0 },
+  halted: new Map(Object.entries(more.halted ?? {})),
 });
 
 describe("the words of a bot team's open chat", () => {
@@ -70,12 +72,29 @@ describe("the words of a bot team's open chat", () => {
     expect(teamSaid(asked, heard(null, null, 1), name)).toBe(
       "Stopped. Nobody on the team is working.",
     );
-    expect(teamSaid(heard(work({ june: "working" }, true)), heard(null), name)).toBe(
+    const alone = heard(work({ june: "working" }, true));
+    expect(teamSaid(alone, heard(null, null, 0, 0, { answers: 1 }), name)).toBe(
       "June has answered.",
     );
+    // Its task was deleted, say: nobody hears that it answered.
+    expect(teamSaid(alone, heard(null), name)).toBeNull();
     expect(teamSaid(heard(work({ june: "working" }, true)), heard(null, null, 0, 1), name)).toBe(
       "June couldn't answer.",
     );
+  });
+
+  it("#4322: a bot stopped in its own chat is heard to be stopped, never to have answered", () => {
+    const stopped = "June's run for this message was stopped before it replied.";
+    const over = heard(null, null, 0, 0, { halted: { "t-june": "june" } });
+    expect(teamSaid(heard(work({ june: "working" }, true)), over, name)).toBe(stopped);
+    // Asked by a lead that had said all it had to say.
+    expect(teamSaid(heard(work({ pip: "waiting", june: "working" })), over, name)).toBe(stopped);
+    const still = heard(work({ pip: "waiting", june: "stopped", otto: "working" }), null, 0, 0, {
+      halted: { "t-june": "june" },
+    });
+    const asked = heard(work({ pip: "waiting", june: "working", otto: "working" }));
+    expect(teamSaid(asked, still, name)).toBe(stopped);
+    expect(teamSaid(still, still, name)).toBeNull();
   });
 
   it("#4322: the opened list says whom the lead waits for, and why a bot couldn't answer", () => {
