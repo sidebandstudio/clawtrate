@@ -5,6 +5,7 @@
 
 import {
   allowedActionOf,
+  ALWAYS_ANY_SITE,
   decisionRefusal,
   type ApprovalCard as Approval,
   type ApprovalDecision,
@@ -413,7 +414,11 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
           <span className="tag" data-tone={outcome.tone ?? undefined}>
             {outcome.tag}
           </span>
-          <span className="request-line" title={approvalLine(card, view)}>
+          <span
+            className="request-line"
+            data-whole={view.asked === null ? undefined : true}
+            title={approvalLine(card, view)}
+          >
             {approvalLine(card, view)}
           </span>
           <time className="request-when">
@@ -752,7 +757,7 @@ function PendingApproval({
       aria-disabled={sending || undefined}
       onClick={() => !sending && (view.engine ? decide("allow-always") : openForm())}
     >
-      {view.engine ? "Always allow" : "Always allow…"}
+      {view.asked?.address ? ALWAYS_ANY_SITE : view.engine ? "Always allow" : "Always allow…"}
     </button>
   );
 
@@ -778,7 +783,7 @@ function PendingApproval({
     >
       <header className="request-head">
         <h2 className="request-title">{view.title}</h2>
-        {/* The title says it already; the call is behind Details. */}
+        {/* The title says it already; the call is behind Details, but for a web request's below. */}
         {!view.engine && (
           <span className="tag" data-tone="warn">
             Needs approval
@@ -796,6 +801,12 @@ function PendingApproval({
           {view.summary.middle}
           {view.summary.machine && <b>{view.summary.machine}</b>}
           {view.summary.code && view.summary.lead ? "." : ""}
+        </p>
+      )}
+      {/* Text alone: nothing here opens it. */}
+      {view.asked && (
+        <p className="request-asked" data-address={view.asked.address || undefined}>
+          <code>{view.asked.text}</code>
         </p>
       )}
       <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} />

@@ -137,6 +137,31 @@ describe("asking", () => {
     );
   });
 
+  it("#4904: a long address goes in the list with its site and its end, its middle cut", () => {
+    const record = testRecord();
+    const asks = (prompt: string, tool = "WebFetch") => {
+      const taskId = newTask(record);
+      request(record, started(record, taskId), "a1", "approval", prompt, { kind: "tool", tool });
+      return listed(record, taskId)!.asking!.prompt;
+    };
+    const long = `${"row=2&".repeat(100)}end=1`;
+    const cut = asks(`WebFetch: https://\u0435xample.com/beds?${long}`);
+    expect(cut).toMatch(/^WebFetch: https:\/\/xn--xample-2of\.com\/beds\?row=2[^…]*…[^…]*&end=1$/u);
+    expect(cut.length).toBeLessThanOrEqual(ASKING_PROMPT_MAX_CHARS);
+    expect(asks("WebFetch: https://example.com/beds")).toBe("WebFetch: https://example.com/beds");
+    // A site too long for the list, and any other words, are cut at their end.
+    const site = `https://${"beds.".repeat(48)}example.com/`;
+    for (const [prompt, tool] of [
+      [`WebFetch: ${site}`, "WebFetch"],
+      [`WebSearch: ${"beans ".repeat(100)}`, "WebSearch"],
+      [`WebFetch: https://example.com/${long}`, "Skill"],
+    ] as const) {
+      const words = asks(prompt, tool);
+      expect(words.endsWith("…")).toBe(true);
+      expect(Array.from(words).length).toBeLessThanOrEqual(ASKING_PROMPT_MAX_CHARS);
+    }
+  });
+
   it("#4731: a question goes in the list as its words, and says so; an approval as it is written", () => {
     const record = testRecord();
     const link = `[the guide](https://plants.example.com/${"seedlings".repeat(70)})`;

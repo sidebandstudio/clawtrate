@@ -1,7 +1,10 @@
 import {
   allowedActionOf,
+  ALWAYS_ANY_SITE,
   approvalHeadline,
   decisionRefusal,
+  WEB_ASK_CHARS,
+  webAsk,
   type ApprovalCard as Approval,
   type ApprovalDecision,
   type Bot,
@@ -76,10 +79,13 @@ export function ApprovalCard({
     control ? availableMac(now) !== undefined : now.canManage;
   const title = redact(asks?.title ?? headline?.words ?? prompt);
   const reason = asks?.line ?? card.action?.reason;
+  const web = headline && webAsk(card.action, prompt);
   const call = headline && redact(headline.call);
-  const callText = call && (
-    <Txt testID="approval-call" size={S["text-sm"]} style={{ fontFamily: FONTS.mono }}>
-      {call}
+  // The address or the search a web request is for: on the card itself, and text alone.
+  const webText = web && redact(web.short(WEB_ASK_CHARS));
+  const mono = (testID: string, text: string) => (
+    <Txt testID={testID} size={S["text-sm"]} style={{ fontFamily: FONTS.mono }}>
+      {text}
     </Txt>
   );
   const allowed = card.decision === "allow-always" ? allowedActionOf(card.action) : null;
@@ -112,14 +118,14 @@ export function ApprovalCard({
       <RequestFrame
         testID="approval-folded"
         folded
-        label={[`${tag}. ${outcome}`, call].filter(Boolean).join(". ")}
+        label={[`${tag}. ${outcome}`, webText ?? call].filter(Boolean).join(". ")}
       >
         <Txt size={S["text-sm"]} weight="medium">
           {tag}
         </Txt>
         <Txt color="text-muted">{outcome}</Txt>
         <FileNames files={card.plugin?.files} />
-        {callText}
+        {call && mono("approval-call", webText ?? call)}
       </RequestFrame>
     );
   }
@@ -181,6 +187,7 @@ export function ApprovalCard({
         {title}
       </Txt>
       <FileNames files={card.plugin?.files} />
+      {webText && mono("approval-asked", webText)}
       {reason && (
         <Txt testID="approval-reason" size={S["text-sm"]} color="text-muted">
           {redact(reason)}
@@ -198,7 +205,7 @@ export function ApprovalCard({
             // Its words line up with the card's text above.
             style={{ paddingHorizontal: 0 }}
           />
-          {details && callText}
+          {details && mono("approval-call", call)}
         </View>
       )}
       {asks && !mayChange(connection) && <Txt color="text-muted">{redact(asks.notHere)}</Txt>}
@@ -206,7 +213,8 @@ export function ApprovalCard({
         {(!asks || mayChange(connection)) &&
           decisions.has("allow-once") &&
           answer("allow-once", allowLabel({ always }), "approval-approve", true)}
-        {always && answer("allow-always", "Always allow", "approval-always")}
+        {always &&
+          answer("allow-always", web?.site ? ALWAYS_ANY_SITE : "Always allow", "approval-always")}
         {answer("deny", "Don't allow", "approval-deny")}
       </View>
       {error && (
