@@ -80,6 +80,10 @@ it("#4187: an unlinked row stays while Slack hasn't confirmed the end of the app
   // The workspace still has a link, so nothing there ends yet.
   await engine.call("unlink", { linkId: channel });
   await soon(() => expect(engine.links()?.links).toMatchObject([{ id: direct, trouble: null }]));
+  // Word of an older sign-in says nothing about a link that is there.
+  service.frame({ t: "unrevoked", service: "slack", workspaceId: DIRECT.workspaceId });
+  expect(await service.got(service.deliver("none"))).toBe("gone");
+  expect(engine.links()?.links).toMatchObject([{ id: direct, trouble: null }]);
   await engine.call("unlink", { linkId: direct });
   await soon(() => expect(service.links.size).toBe(0));
   const cleanup = [{ id: direct, trouble: "cleanup" }];
@@ -166,7 +170,6 @@ it("#4187: a new link in the workspace takes the place of a sign-in that never e
 it("#4187: where the service doesn't take the sign-in the waits grow to ten minutes, and begin again after", async () => {
   const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
   await once(wss, "listening");
-  onTestFinished(() => void wss.close());
   const origin = `http://127.0.0.1:${(wss.address() as AddressInfo).port}`;
   const key = chatKey(tempDir("chat-key-"));
   let taken = false;
@@ -199,7 +202,10 @@ it("#4187: where the service doesn't take the sign-in the waits grow to ten minu
     heard: () => {},
     changed: () => {},
   });
-  onTestFinished(() => socket.close());
+  onTestFinished(() => {
+    socket.close();
+    wss.close();
+  });
   socket.update();
   await soon(() => expect(waits.length).toBeGreaterThan(12));
   expect(waits[0]).toBeLessThanOrEqual(1_000);
@@ -211,6 +217,12 @@ it("#4187: where the service doesn't take the sign-in the waits grow to ten minu
   // One more try may have been under way. A connection that is cut comes back as fast as ever.
   expect(Math.min(...waits.slice(before, before + 3))).toBeLessThanOrEqual(1_000);
   expect(Math.max(...waits.slice(before + 2))).toBeLessThanOrEqual(60_000);
+  // Nor does it wait longer for a service that isn't there at all.
+  for (const each of wss.clients) each.terminate();
+  wss.close();
+  const down = waits.length;
+  await soon(() => expect(waits.length).toBeGreaterThan(down + 12));
+  expect(Math.max(...waits.slice(down))).toBeLessThanOrEqual(60_000);
 });
 
 it("#4187: the key is made once, for its user alone, and one that others can read is never used", async () => {
