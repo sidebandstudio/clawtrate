@@ -13,6 +13,7 @@ import {
   type ChatHere,
   type ChatLate,
   type ChatPlaceSeen,
+  type ChatReadOver,
   type ChatReady,
   type ChatRevoked,
   type ChatUnrevoked,
@@ -41,12 +42,30 @@ export const CHAT_LOOK_MS = 5_000;
 export const CHAT_CALL_MS = 60_000;
 /** The most links a service may name at a sign-in. */
 const LINKS_MAX = 1_000;
-const HEARD: ReadonlySet<unknown> = new Set(["event", "place", "late", "revoked", "unrevoked"]);
+const HEARD: ReadonlySet<unknown> = new Set([
+  "event",
+  "place",
+  "late",
+  "revoked",
+  "unrevoked",
+  "read-over",
+]);
 
 type Body<T> = T extends { t: "call"; id: string } ? Omit<T, "t" | "id"> : never;
 export type ChatCallBody = Body<ChatCall>;
 /** What comes from the service by itself, once it is there. */
-export type ChatHeard = ChatDelivery | ChatPlaceSeen | ChatLate | ChatRevoked | ChatUnrevoked;
+export type ChatHeard =
+  | ChatDelivery
+  | ChatPlaceSeen
+  | ChatLate
+  | ChatRevoked
+  | ChatUnrevoked
+  | ChatReadOver;
+/** What the service says at a sign-in that the engine goes by. */
+export type ChatReadyHeard = Pick<
+  ChatReady,
+  "links" | "ended" | "stopped" | "reads" | "reading"
+>;
 /** `unsent`: nothing left this engine. `lost`: it may have arrived, and no answer to it came. */
 export type ChatCallResult = ChatAnswer | "unsent" | "lost";
 
@@ -58,7 +77,7 @@ export interface ChatSocketOptions {
   /** Whether there is a link, one being made or ended, or word of an ended one to wait for. */
   wanted: () => boolean;
   /** What the service has of this engine, before anything else on a new connection. */
-  ready: (ready: Pick<ChatReady, "links" | "ended" | "stopped">) => void;
+  ready: (ready: ChatReadyHeard) => void;
   heard: (frame: ChatHeard) => void;
   /** It can be reached now, or no longer. */
   changed: () => void;
@@ -274,7 +293,7 @@ export class ChatSocket {
         const answer = { t: "engine", protocol: CHAT_PROTOCOL, key: key.key, signature };
         return socket.send(JSON.stringify(answer));
       }
-      const { ended, links, stopped } = frame;
+      const { ended, links, reading, reads, stopped } = frame;
       if (
         frame.t !== "ready" ||
         frame.engineId !== key.engineId ||
@@ -291,10 +310,10 @@ export class ChatSocket {
       this.#refused = false;
       if (this.#wait > CHAT_RETRY_MAX_MS) this.#wait = CHAT_RETRY_FIRST_MS;
       this.#since = this.#pinged = clock.now();
-      this.#options.ready({ links, ended, stopped } as Pick<
-        ChatReady,
-        "links" | "ended" | "stopped"
-      >);
+      this.#options.ready({
+        ...{ links, ended, stopped },
+        ...(reads === true && { reads, reading: Array.isArray(reading) ? reading : [] }),
+      } as ChatReadyHeard);
       for (const wait of this.#waiting) wait(true);
       this.#options.changed();
     });
