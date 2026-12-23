@@ -36,6 +36,7 @@ import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
 /** What went on the clipboard. */
 const copied = vi.hoisted(() => [] as string[]);
+const WINDOW = vi.hoisted(() => ({ fontScale: 1, width: 390, height: 844 }));
 
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
@@ -51,7 +52,7 @@ vi.mock("react-native", async () => ({
     isReduceMotionEnabled: async () => true,
   },
   AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
-  useWindowDimensions: () => ({ fontScale: 1, width: 390, height: 844 }),
+  useWindowDimensions: () => WINDOW,
 }));
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaView: "SafeAreaView",
@@ -231,6 +232,25 @@ function shownCode(state: OwnMarkState) {
   return sheet.code.code;
 }
 
+async function drawSheet(sheet: NonNullable<ReturnType<typeof ownMarkView>["sheet"]>) {
+  let drawn!: ReactTestRenderer;
+  await act(async () => {
+    drawn = create(
+      createElement(
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(OwnMarkSheet, { sheet, onPress: () => {}, onClose: () => {} }),
+      ),
+    );
+  });
+  onTestFinished(() => void act(() => drawn.unmount()));
+  return drawn;
+}
+
+/** A style as drawn, its arrays and gaps folded into one. */
+const flat = (style: unknown): Record<string, unknown> =>
+  Object.assign({}, ...[style].flat(9).filter(Boolean));
+
 describe("#4146: Mark this iPhone as yours on a computer's page", () => {
   it.each([
     ["sudo asks for a password there", { terminal: "yes" }, true, OFFERED],
@@ -343,21 +363,7 @@ describe("#4146: Mark this iPhone as yours on a computer's page", () => {
     const { model, view } = marking(at.phone);
     await vi.waitFor(() => expect(view().row).toEqual(OFFERED));
     await model.makeCode();
-    let drawn!: ReactTestRenderer;
-    await act(async () => {
-      drawn = create(
-        createElement(
-          ThemeContext.Provider,
-          { value: themeFor("dark") },
-          createElement(OwnMarkSheet, {
-            sheet: view().sheet!,
-            onPress: () => {},
-            onClose: () => {},
-          }),
-        ),
-      );
-    });
-    onTestFinished(() => void act(() => drawn.unmount()));
+    const drawn = await drawSheet(view().sheet!);
     const command = drawn.root.find(
       (node) => (node.type as unknown) === "Text" && node.props.testID === "own-mark-command",
     );
@@ -375,6 +381,29 @@ describe("#4146: Mark this iPhone as yours on a computer's page", () => {
       () => expect(copied).toEqual(["sudo -k /opt/clawtrate/bin/clawtrate-engine pair --mine"]),
       { timeout: 5_000 },
     );
+  });
+
+  it("#4146: at the largest text size, the command sits whole above a Copy as wide as it", async () => {
+    const at = await computer();
+    const { model, view } = marking(at.phone);
+    await vi.waitFor(() => expect(view().row).toEqual(OFFERED));
+    await model.makeCode();
+    WINDOW.fontScale = 3.12;
+    onTestFinished(() => void (WINDOW.fontScale = 1));
+    const drawn = await drawSheet(view().sheet!);
+    const host = (type: string, id: string) =>
+      drawn.root.find((node) => (node.type as unknown) === type && node.props.testID === id);
+    const command = host("Text", "own-mark-command");
+    const copy = host("Pressable", "own-mark-copy");
+    const box = command.parent!.parent!;
+    expect(box.type).toBe("View");
+    expect(flat(box.props.style)).toMatchObject({
+      flexDirection: "column",
+      alignItems: "stretch",
+    });
+    expect(box.findAll((node) => node === command || node === copy)).toEqual([command, copy]);
+    expect(flat(command.props.style).flex).toBeUndefined();
+    expect(flat(copy.props.style({ pressed: false })).alignSelf).toBe("stretch");
   });
 
   it("#4146: with only the owner's app there, the code is typed beside this iPhone's name, or for this iPhone", async () => {

@@ -47,6 +47,7 @@ import {
   labelsHidden,
   listRowBackground,
   listRowInsets,
+  multilineTextAlignment,
   navigationBarTitleDisplayMode,
   navigationTitle,
   onAppear,
@@ -93,7 +94,15 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { AccessibilityInfo, Image, Linking, Modal, StyleSheet, View } from "react-native";
+import {
+  AccessibilityInfo,
+  Image,
+  Linking,
+  Modal,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import MARK from "../../assets/logo-mark.png";
 import { Access } from "../components/Access.tsx";
@@ -137,7 +146,7 @@ import {
 } from "../../../../packages/ui/src/usage/words.ts";
 import type { Panes } from "../presentation/panes.ts";
 import { useSheetAnimation } from "../components/motion.ts";
-import { FONTS, S, type Appearance, useTheme } from "../theme/index.ts";
+import { FONTS, S, stacked, type Appearance, useTheme } from "../theme/index.ts";
 import type { ModifierConfig } from "@expo/ui/swift-ui/modifiers";
 
 const LICENSES_TITLE = "Licenses";
@@ -627,29 +636,50 @@ function OwnMarkRow({
   onPress: (press: MarkButton["press"]) => void;
 }) {
   useSaid(failed);
+  // Beside the words at large text, the button is squeezed until its label breaks inside a word.
+  const stack = stacked(useWindowDimensions().fontScale);
+  const words = (
+    <VStack alignment="leading" spacing={2}>
+      <Words testID="own-mark-title">{title}</Words>
+      <Words style="subheadline" color="text-muted" testID="own-mark-line">
+        {line}
+      </Words>
+    </VStack>
+  );
+  const action = button && (
+    <UIButton
+      testID="own-mark-button"
+      onPress={() => onPress(button.press)}
+      modifiers={[
+        buttonStyle("bordered"),
+        accessibilityLabel(button.spoken),
+        ...(button.busy ? [disabled(true)] : []),
+      ]}
+    >
+      <UIText
+        modifiers={[
+          multilineTextAlignment("center"),
+          ...(stack ? [frame({ maxWidth: Infinity })] : []),
+        ]}
+      >
+        {button.label}
+      </UIText>
+    </UIButton>
+  );
   return (
     <Group>
-      <HStack spacing={12}>
-        <VStack alignment="leading" spacing={2}>
-          <Words testID="own-mark-title">{title}</Words>
-          <Words style="subheadline" color="text-muted" testID="own-mark-line">
-            {line}
-          </Words>
+      {stack ? (
+        <VStack alignment="leading" spacing={12}>
+          {words}
+          {action}
         </VStack>
-        <Spacer />
-        {button && (
-          <UIButton
-            testID="own-mark-button"
-            label={button.label}
-            onPress={() => onPress(button.press)}
-            modifiers={[
-              buttonStyle("bordered"),
-              accessibilityLabel(button.spoken),
-              ...(button.busy ? [disabled(true)] : []),
-            ]}
-          />
-        )}
-      </HStack>
+      ) : (
+        <HStack spacing={12}>
+          {words}
+          <Spacer />
+          {action}
+        </HStack>
+      )}
       {failed && (
         <Words color="danger" testID="own-mark-failed">
           {failed}

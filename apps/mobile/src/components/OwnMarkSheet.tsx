@@ -105,12 +105,13 @@ export function OwnMarkSheet({
                     </Txt>
                   )}
                   {sheet.line && (
+                    // At large text Copy fills the row, so the command goes above it, whole.
                     <View
                       style={{
-                        flexDirection: "row",
-                        alignItems: "center",
+                        flexDirection: stack ? "column" : "row",
+                        alignItems: stack ? "stretch" : "center",
                         gap: S["space-2"],
-                        padding: S["space-2"],
+                        padding: stack ? S["space-3"] : S["space-2"],
                         paddingLeft: S["space-3"],
                         borderRadius: S["radius-sm"],
                         backgroundColor: c["bg-inset"],
@@ -123,13 +124,14 @@ export function OwnMarkSheet({
                         testID="own-mark-command"
                         size={S["text-sm"]}
                         accessibilityLabel={sheet.line}
-                        style={{ flex: 1, fontFamily: FONTS.mono }}
+                        style={[{ fontFamily: FONTS.mono }, !stack && { flex: 1 }]}
                       >
                         {sheet.line.replaceAll("-", "\u2011")}
                       </Txt>
                       <Button
                         label={W.copy}
                         small
+                        large={stack}
                         testID="own-mark-copy"
                         onPress={() => void copy(sheet.line!)}
                       />
