@@ -299,6 +299,12 @@ const DEVICE = [
     within: "languages",
   },
   {
+    name: "speechServices",
+    file: "packages/core/src/speech.ts",
+    type: "SpeechSource",
+    within: "services",
+  },
+  {
     name: "spokenReplies",
     file: "packages/ui/src/voice-settings.ts",
     type: "voiceSettings",

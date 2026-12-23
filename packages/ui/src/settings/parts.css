@@ -280,6 +280,14 @@ button.sp-row:focus-visible {
   color: var(--text-faint);
 }
 
+/* The one in use, in a list to pick from. */
+.sp-check {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--accent);
+}
+
 /* A state that can be well or unwell: a dot and words. */
 .sp-state {
   display: inline-flex;

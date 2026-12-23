@@ -9,8 +9,8 @@ The engine is a local program. It keeps a record of bots, tasks, messages and tu
 What it never does:
 
 - It never takes an agent program's sign-in, key or token. The program runs on the person's own settings and sign-in. The engine never opens anything inside an agent program's home. When it imports from another product, files that hold only sign-ins are never opened, and from a settings file that may also hold keys only the named fields are kept.
-- Clawtrate never calls a model itself. The app and the engine leave even a task's name to the bot's own agent program.
-- It never hears speech. In a call, speech becomes text, and text becomes speech, on the person's device only. The engine receives the words as the task's messages, never a sound, and keeps no speech key. A speech key, if the person adds one, stays in that device's keychain and is never sent to a bot. See [Calls](#calls).
+- Clawtrate never calls a model itself, except a speech service the person chose and added a key for, which their device calls and the engine never does. The app and the engine leave even a task's name to the bot's own agent program.
+- It never hears speech. In a call, speech becomes text, and text becomes speech, on the person's device only. The engine receives the words as the task's messages, never a sound, and keeps no speech key. If the person adds their own key for a speech service and chooses that service for Dictate, their device sends the recording straight to it. The key stays on that device, encrypted with its keychain, and is never sent to a bot. See [Calls](#calls).
 - The `clawtrate-engine` program takes the owner's secret from a descriptor its parent passes (`--secret-fd`), never from an argument or an environment variable. A terminal is refused (see [Run the engine](#run-the-engine)).
 - It listens on `127.0.0.1` unless told otherwise.
 - When it imports from another product, it changes nothing that product keeps. Files are opened read-only. A database the other product has open is read the way SQLite lets a second program read it, which only marks the read in that database's shared-memory file.

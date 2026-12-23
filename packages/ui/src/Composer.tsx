@@ -1,6 +1,7 @@
 import {
   atMenuRows,
   isPersonsOwn,
+  isSpeechService,
   isStopNow,
   jsonTextLength,
   MAX_MENU_QUERY_CHARS,
@@ -15,6 +16,8 @@ import {
   MAX_MESSAGE_JSON_CHARS,
   MAX_QUOTES,
   quotedMessage,
+  RECORDING_KEPT,
+  recordingFor,
   refusedLinkState,
   refusedTaskId,
   unansweredSend,
@@ -64,7 +67,7 @@ import { shownStamp } from "./stamp.ts";
 import { readDraft, writeDraft } from "./kept-drafts.ts";
 import { keepFiles, keptFilesOf } from "./kept-files.ts";
 import { onLinkWords, takeLinkWords } from "./link-words.ts";
-import { holdFiles, holdWords } from "./unsent-here.ts";
+import { holdFiles, holdRecording, holdWords } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
 import {
   ArrowUpIcon,
@@ -82,9 +85,11 @@ import {
   DICTATION_WORDS,
   OFF,
   placeWords,
+  type KeptLine,
   type DictationView,
 } from "./dictation.ts";
 import { DictationBar, DictationNote, setDictatingNow, useSpeechOn } from "./Dictation.tsx";
+import { useSpeechServices } from "./speech-services.ts";
 import {
   composerFor,
   couldNotStart,
@@ -206,6 +211,11 @@ function writeDraftTasks(key: string, keys: string[]): void {
 const arrivedAt = new Map<string, string>();
 /** The draft key a write for `key` lands under now. */
 const draftHome = (key: string): string => arrivedAt.get(key) ?? key;
+/**
+ * The recording that waits for a draft while its composer isn't drawn. One at most, as the host
+ * holds one.
+ */
+let keptRecording: { home: string; line: KeptLine } | null = null;
 /** The composers drawn for each draft key, told when its words or tasks are written for them. */
 const draftReaders = new Map<string, Set<() => void>>();
 function onDraftWritten(key: string, read: () => void): () => void {
@@ -928,8 +938,15 @@ export function Composer({
     if (!dictation) return;
     const at = dictatedAt;
     const now = draftNow;
+    if (keptRecording && draftHome(keptRecording.home) === draftHome(now.current)) {
+      dictation.restore(keptRecording.line);
+      keptRecording = null;
+    }
     return () => {
       const words = dictation.leave();
+      const left = dictation.view();
+      if (left.phase === "off" && left.kept)
+        keptRecording = { home: draftHome(now.current), line: left.kept };
       if (!words) return;
       const home = draftHome(now.current);
       writeDraft(home, placeWords(readDraft(home), at.current.start, at.current.end, words).text);
@@ -937,6 +954,18 @@ export function Composer({
     };
   }, [dictation]);
   const listening = dictating.phase !== "off";
+  const dictationLine = dictating.phase === "off" ? dictating.line : null;
+  // A recording that waits: with Dictate off it does so out of sight, and is back with it.
+  const kept = (dictation && dictating.phase === "off" && dictating.kept) || null;
+  const listensWith = useSpeechServices(bridge.speech?.services)?.dictation;
+  const keptRef = useRef<HTMLDivElement>(null);
+  const [keptElsewhere, setKeptElsewhere] = useState(false);
+  // An update doesn't install by itself over one, nor over a dictation under way.
+  useEffect(() => {
+    const at = dictation?.view();
+    holdRecording(keptRecording !== null || (!!at && (at.phase !== "off" || !!at.kept)));
+  }, [dictating, dictation, keptElsewhere]);
+  useEffect(() => () => holdRecording(keptRecording !== null), []);
   // A window hidden or closed does the same, into the box; one only behind another keeps listening.
   useLayoutEffect(() => {
     if (!dictation) return;
@@ -995,14 +1024,25 @@ export function Composer({
   }, [onCall, dictation]);
   const callDisabled = call !== null && !onCall && (call.offer.disabled || !connected);
   const callReason = call?.offer.disabled ? call.offer.reason : null;
-  const startDictation = () => {
-    if (!dictation) return;
+  /** The words go where the caret is now. */
+  const markCaret = () => {
     const field = focusRef.current;
     dictatedAt.current = {
       start: field?.selectionStart ?? text.length,
       end: field?.selectionEnd ?? text.length,
     };
+  };
+  const startDictation = () => {
+    if (!dictation) return;
     setMenu(null);
+    // The host holds one recording: the one that waits comes first, and a new one never ends it.
+    if (isSpeechService(listensWith)) {
+      if (kept)
+        return keptRef.current?.querySelector<HTMLElement>('[data-testid^="dictate-"]')?.focus();
+      if (keptRecording) return setKeptElsewhere(true);
+    }
+    setKeptElsewhere(false);
+    markCaret();
     dictation.clearLine();
     dictation.start();
   };
@@ -1576,7 +1616,8 @@ export function Composer({
         )
           return;
         event.preventDefault();
-        if (dictation.view().phase !== "finishing") dictation.discard();
+        const { phase, ...at } = dictation.view();
+        if (phase !== "finishing" || ("service" in at && at.service)) dictation.discard();
         return;
       }
       if (!command(event)) return;
@@ -2982,10 +3023,47 @@ export function Composer({
             <Menu label="How to send" entries={menuEntries} onClose={closeMenu} trigger={trigger} />
           )}
         </div>
-        {dictating.phase === "off" && dictating.line && (
-          <DictationNote line={dictating.line} openSettings={speech?.openSettings?.bind(speech)} />
+        {kept && !onCall && (
+          <div ref={keptRef} data-testid="dictation-kept">
+            {kept.kept.service === listensWith ? (
+              <DictationNote
+                line={
+                  kept.message === RECORDING_KEPT
+                    ? kept
+                    : { ...kept, message: `${kept.message} ${RECORDING_KEPT}` }
+                }
+                openSettings={undefined}
+                again={kept.kept.sent}
+                onAgain={() => {
+                  markCaret();
+                  dictation?.again();
+                }}
+                onDiscard={() => dictation?.drop()}
+              />
+            ) : (
+              <DictationNote
+                line={{ kind: "failed", message: recordingFor(kept.kept.service), started: true }}
+                openSettings={undefined}
+                onDiscard={() => dictation?.drop()}
+              />
+            )}
+          </div>
         )}
-        {!(dictating.phase === "off" && dictating.line) && <CallNote />}
+        {dictation && keptElsewhere && !listening && !onCall && (
+          <DictationNote
+            line={{ kind: "failed", message: DICTATION_WORDS.elsewhere, started: false }}
+            openSettings={undefined}
+            onDiscard={() => {
+              keptRecording = null;
+              dictation?.drop();
+              setKeptElsewhere(false);
+            }}
+          />
+        )}
+        {dictationLine && (
+          <DictationNote line={dictationLine} openSettings={speech?.openSettings?.bind(speech)} />
+        )}
+        {!dictationLine && <CallNote />}
       </div>
       {menu && touch && (
         <>

@@ -273,6 +273,8 @@
       "notifications.showing",
       "notifications.subscribe",
       "speechLanguage.read",
+      "speechServices.now",
+      "speechServices.subscribe",
       "spokenReplies.forCall",
       "spokenReplies.get",
       "spokenReplies.names"
@@ -297,6 +299,9 @@
       "appearance.uninstallTheme",
       "dictate.set",
       "speechLanguage.choose",
+      "speechServices.disconnect",
+      "speechServices.leave",
+      "speechServices.use",
       "spokenReplies.chooseSpeed",
       "spokenReplies.chooseVoice"
     ]

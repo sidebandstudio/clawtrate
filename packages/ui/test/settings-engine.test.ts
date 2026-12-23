@@ -611,6 +611,33 @@ describe("#4654: what has moved is found by its old words", () => {
     expect(found(true, "voice")).toEqual([["voice", null]]);
   });
 
+  it("#4658: a speech key and its services find Voice only where it offers them", () => {
+    const at = (query: string, services: boolean) =>
+      settingEntries(true, { ...ALL_SHOWN, services })
+        .filter(([, , , also = []]) => also.some((word) => findIn(word, query)))
+        .map(([section]) => [section, settingRow(true, section, query) ?? null]);
+    for (const [query, row] of [
+      ["transcribe", "voice-transcribe"],
+      ["Transcribe with", "voice-transcribe"],
+      ["Privacy and billing", null],
+      ["Use your own API", "voice-own-api"],
+      ["API key", "voice-own-api"],
+      ["ElevenLabs", "voice-own-api"],
+    ] as const) {
+      expect(at(query, true), query).toEqual([["voice", row]]);
+      expect(at(query, false), query).toEqual([]);
+    }
+  });
+
+  it("#4658: with Dictation Off, Dictate's words lead to what turns it on again, whose switch isn't there", () => {
+    for (const query of ["dictate", "dictation", "microphone"]) {
+      expect(settingRow(true, "voice", query, true), query).toBe("voice-transcribe");
+      expect(settingRow(true, "voice", query, false), query).toBe("dictate-switch");
+    }
+    expect(settingRow(true, "voice", "language", true)).toBe("voice-language");
+    expect(settingRow(true, "notifications", "quiet hours", true)).toBe("quiet-hours-switch");
+  });
+
   it("#4658: language finds Voice only where there is another one to pick", () => {
     const at = (languages: boolean) =>
       settingEntries(true, { ...ALL_SHOWN, languages })
