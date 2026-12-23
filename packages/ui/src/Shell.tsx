@@ -181,6 +181,7 @@ import {
 } from "./return-place.ts";
 import { onComposerSent } from "./Composer.tsx";
 import { onReadingSent } from "./work/reading-ask.ts";
+import { CoveredBot } from "./settings-close.ts";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { EngineUpdatedNotice } from "./Updates.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
@@ -2943,7 +2944,9 @@ export function Shell({
         </p>
         {settingsShown && settingsNav && settingsPane && (
           <SettingsSlotsContext.Provider value={settingsSlots}>
-            <ThemeEditor.Provider value={themeEditor}>{settings}</ThemeEditor.Provider>
+            <CoveredBot.Provider value={bot?.id ?? null}>
+              <ThemeEditor.Provider value={themeEditor}>{settings}</ThemeEditor.Provider>
+            </CoveredBot.Provider>
           </SettingsSlotsContext.Provider>
         )}
       </div>

@@ -908,7 +908,7 @@ export function Settings({
         return {
           title: COMPUTER_USE_TITLE,
           back: toNav,
-          body: <ComputerUsePage announce={announce} />,
+          body: <ComputerUsePage announce={announce} openBot={onOpenBot} />,
           foot: null,
         };
       case "allowed":
