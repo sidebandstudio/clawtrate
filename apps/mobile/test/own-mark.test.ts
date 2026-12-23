@@ -11,6 +11,8 @@ import {
   type EngineSocket,
   type PairedDevice,
 } from "@clawtrate/engine-client";
+import { createElement } from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import {
@@ -21,6 +23,7 @@ import {
 import { SUDO_KEEP_MS } from "../../../packages/engine/src/devices/sudo-check.ts";
 import { testRecord } from "../../../packages/engine/test/helpers.ts";
 import { manualClock, SECRET, serve } from "../../../packages/engine/test/socket.ts";
+import { OwnMarkSheet } from "../src/components/OwnMarkSheet.tsx";
 import { engineClient } from "../src/engine.ts";
 import {
   ownMark,
@@ -29,6 +32,35 @@ import {
   type MarkEngine,
   type OwnMarkState,
 } from "../src/own-mark.ts";
+import { ThemeContext, themeFor } from "../src/theme/index.ts";
+
+/** What went on the clipboard. */
+const copied = vi.hoisted(() => [] as string[]);
+
+vi.mock("react-native", async () => ({
+  ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+  View: "View",
+  Text: "Text",
+  TextInput: "TextInput",
+  ScrollView: "ScrollView",
+  Pressable: "Pressable",
+  Modal: "Modal",
+  AccessibilityInfo: {
+    addEventListener: () => ({ remove: () => {} }),
+    announceForAccessibilityWithOptions: () => {},
+    isReduceMotionEnabled: async () => true,
+  },
+  AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+  useWindowDimensions: () => ({ fontScale: 1, width: 390, height: 844 }),
+}));
+vi.mock("react-native-safe-area-context", () => ({
+  SafeAreaView: "SafeAreaView",
+  useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }),
+}));
+vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
+vi.mock("expo-clipboard", () => ({
+  setStringAsync: async (text: string) => !!copied.push(text),
+}));
 
 const PROGRAM = "/opt/clawtrate/bin/clawtrate-engine";
 const THERE = "Studio";
@@ -304,6 +336,45 @@ describe("#4146: Mark this iPhone as yours on a computer's page", () => {
       run: "Clawtrate can't show the exact command for Studio. In Terminal there, run clawtrate-engine pair --mine with sudo and the engine's folder.",
       line: null,
     });
+  });
+
+  it("#4146: Copy hands over the command with plain hyphens, and the drawn one can't be selected", async () => {
+    const at = await computer();
+    const { model, view } = marking(at.phone);
+    await vi.waitFor(() => expect(view().row).toEqual(OFFERED));
+    await model.makeCode();
+    let drawn!: ReactTestRenderer;
+    await act(async () => {
+      drawn = create(
+        createElement(
+          ThemeContext.Provider,
+          { value: themeFor("dark") },
+          createElement(OwnMarkSheet, {
+            sheet: view().sheet!,
+            onPress: () => {},
+            onClose: () => {},
+          }),
+        ),
+      );
+    });
+    onTestFinished(() => void act(() => drawn.unmount()));
+    const command = drawn.root.find(
+      (node) => (node.type as unknown) === "Text" && node.props.testID === "own-mark-command",
+    );
+    // Drawn with non-breaking hyphens, which Terminal doesn't take as options.
+    expect(command.children.join("")).toBe(
+      "sudo \u2011k /opt/clawtrate/bin/clawtrate\u2011engine pair \u2011\u2011mine",
+    );
+    expect(command.props.selectable).toBeFalsy();
+    const copy = drawn.root.find(
+      (node) => (node.type as unknown) === "Pressable" && node.props.testID === "own-mark-copy",
+    );
+    await act(async () => copy.props.onPress({ nativeEvent: {} }));
+    // Copy loads the clipboard's module when first pressed.
+    await vi.waitFor(
+      () => expect(copied).toEqual(["sudo -k /opt/clawtrate/bin/clawtrate-engine pair --mine"]),
+      { timeout: 5_000 },
+    );
   });
 
   it("#4146: with only the owner's app there, the code is typed beside this iPhone's name, or for this iPhone", async () => {

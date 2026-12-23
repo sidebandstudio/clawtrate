@@ -116,11 +116,12 @@ export function OwnMarkSheet({
                         backgroundColor: c["bg-inset"],
                       }}
                     >
-                      {/* It wraps only between its words (design rule 25), and is read as typed. */}
+                      {/* It wraps only between its words (design rule 25), and is read as typed.
+                          Not selectable: its hyphens are drawn non-breaking, which Terminal doesn't
+                          take as options; Copy gives the real line. */}
                       <Txt
                         testID="own-mark-command"
                         size={S["text-sm"]}
-                        selectable
                         accessibilityLabel={sheet.line}
                         style={{ flex: 1, fontFamily: FONTS.mono }}
                       >
