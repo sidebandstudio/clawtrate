@@ -453,6 +453,8 @@ export function copyWith(db: DatabaseSync, home: string, now: number): Copy {
   // of its own off the list, which is never removed: the safe way round.
   let made = false;
   let linked = false;
+  // The copy's own name once made and before the list names it: it goes with the rest.
+  let named: string | undefined;
   try {
     schema = schemaOf(db);
     // Made first with the record's own permissions: `VACUUM INTO` writes into an empty file.
@@ -470,11 +472,13 @@ export function copyWith(db: DatabaseSync, home: string, now: number): Copy {
     noteWritten(home, [{ name: link, until, kind: "link", id: idOf(home, link)! }]);
     const final = copyName(schema, until);
     linkSync(temp, join(home, final));
+    named = final;
     noteWritten(
       home,
       [{ name: final, until, kind: "copy", link, id: idOf(home, final)! }],
       [tempName],
     );
+    named = undefined;
     made = false;
     linked = false;
     rmSync(temp, { force: true });
@@ -482,6 +486,10 @@ export function copyWith(db: DatabaseSync, home: string, now: number): Copy {
   } catch (error) {
     if (made) {
       try {
+        // Only while it is still the file this run made: the temporary file's, whose name keeps
+        // that file's identity from any other. A file put in its place meanwhile stays.
+        const id = named === undefined ? undefined : idOf(home, named);
+        if (id !== undefined && id === idOf(home, tempName)) rmSync(join(home, named!));
         rmSync(temp, { force: true });
         if (linked) rmSync(join(home, link), { force: true });
         noteWritten(home, [], [tempName, ...(linked ? [link] : [])]);

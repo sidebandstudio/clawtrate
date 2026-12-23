@@ -494,6 +494,76 @@ describe("what the update writes", () => {
     expect(state()).toEqual(before);
     expect(isCopyOf(folder, kept.name, kept.link)).toBe(true);
   });
+
+  it("keeps the last copy and leaves no file of its own off the list, whichever flush fails, and a retry keeps one copy", () => {
+    // Each flush of a file of the copy's own, one at a time: its temporary file and each save of
+    // the list, the one that names the copy included.
+    const own = /^\.record-cop(?:y|ies)-[0-9a-f]{12}$/;
+    let failAt = 0;
+    let flushes = 0;
+    diskSteps((name) => failAt > 0 && own.test(name) && (flushes += 1) === failAt);
+    const unlisted = (folder: string) => {
+      const listed = new Set(list(folder).map((entry) => entry.name));
+      return readdirSync(folder).filter(
+        (name) =>
+          !/^record\.sqlite(?:-wal|-shm)?$/.test(name) &&
+          name !== WRITTEN_FILE &&
+          !listed.has(name),
+      );
+    };
+    let tried = 0;
+    for (let n = 1; ; n += 1) {
+      const folder = home();
+      failAt = 0;
+      const kept = copyRecord(folder, MADE);
+      flushes = 0;
+      failAt = n;
+      let threw: unknown;
+      try {
+        copyRecord(folder, MADE + DAY);
+      } catch (error) {
+        threw = error;
+      }
+      failAt = 0;
+      // Past its last flush: nothing failed.
+      if (flushes < n) break;
+      tried += 1;
+      if (threw !== undefined) {
+        expect(threw).toMatchObject({ code: "EIO" });
+        expect(isCopyOf(folder, kept.name, kept.link)).toBe(true);
+      }
+      expect(recordSchema(folder)).toBe(50);
+      expect(unlisted(folder)).toEqual([]);
+      // A later start tries again, and nothing fails: one copy, the one it made, on the list.
+      const again = copyRecord(folder, MADE + 2 * DAY);
+      expect(files(folder)).toEqual([again.name, "record.sqlite"]);
+      expect(links(folder)).toEqual([again.link]);
+      expect(isCopyOf(folder, again.name, again.link)).toBe(true);
+      expect(unlisted(folder)).toEqual([]);
+    }
+    expect(tried).toBeGreaterThanOrEqual(4);
+  });
+
+  it("leaves a file put in the place of its copy when the list that names the copy can't be saved", () => {
+    const folder = home();
+    const kept = copyRecord(folder, MADE);
+    const name = copyName(50, MADE + DAY + KEPT_MS);
+    let saves = 0;
+    // The third save of the list is the one that names the copy; just before its flush fails,
+    // another file takes the copy's name.
+    diskSteps((file) => {
+      if (!/^\.record-copies-[0-9a-f]{12}$/.test(file) || (saves += 1) !== 3) return false;
+      rmSync(join(folder, name));
+      writeFileSync(join(folder, name), "theirs");
+      return true;
+    });
+    expect(() => copyRecord(folder, MADE + DAY)).toThrow("EIO");
+    expect(readFileSync(join(folder, name), "utf8")).toBe("theirs");
+    expect(files(folder)).toEqual([kept.name, name, "record.sqlite"].sort());
+    expect(links(folder)).toEqual([kept.link]);
+    expect(isCopyOf(folder, kept.name, kept.link)).toBe(true);
+    expect(recordSchema(folder)).toBe(50);
+  });
 });
 
 describe("an engine", () => {
