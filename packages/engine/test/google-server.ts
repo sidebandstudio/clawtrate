@@ -39,7 +39,7 @@ export async function googleServer() {
     granted: undefined as GoogleScope[] | undefined,
     consent: true,
     expires: 3600,
-    /** 0 drops the connection, as a network failure does. */
+    /** For these two, 0 drops the connection, as a network failure does. */
     refreshStatus: 200,
     revokeStatus: 200,
     authorizations: [] as URLSearchParams[],
@@ -179,6 +179,7 @@ export async function googleServer() {
       fake.revocations++;
       fake.revoked.push(form.get("token")!);
       await fake.beforeRevoke();
+      if (fake.revokeStatus === 0) return void req.socket.destroy();
       return send(fake.revokeStatus, { error: "invalid_token" });
     }
     if (url.pathname !== "/token" || form.get("client_id") !== clientId) return bad();

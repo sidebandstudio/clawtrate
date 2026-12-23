@@ -461,8 +461,8 @@ export const LinkIcon = (props: IconProps) => (
 /** A link taken apart. */
 export const UnlinkIcon = (props: IconProps) => (
   <Icon {...props}>
-    <path d="m9.6 4.2.9-.9a2.6 2.6 0 0 1 3.7 3.7l-1.6 1.6M6.4 11.8l-.9.9A2.6 2.6 0 0 1 1.8 9l1.6-1.6" />
-    <path d="M5.2 2v1.8M2 5.2h1.8M10.8 14v-1.8M14 10.8h-1.8" />
+    <path d="m8 4.8 1.5-1.5a2.26 2.26 0 0 1 3.2 3.2L11.2 8M8 11.2l-1.5 1.5a2.26 2.26 0 0 1-3.2-3.2L4.8 8" />
+    <path d="M5 1.9v1.7M1.9 5h1.7M11 14.1v-1.7M14.1 11h-1.7" />
   </Icon>
 );
 
