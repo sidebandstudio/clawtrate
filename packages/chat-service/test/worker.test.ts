@@ -399,6 +399,31 @@ describe("the service on Cloudflare", () => {
     expect(answer.status).toBe(401);
   });
 
+  it("#4187: a bot may read its linked channel only where the setting says so", async () => {
+    for (const [setting, reads] of [
+      [undefined, undefined],
+      ["off", undefined],
+      ["true", undefined],
+      ["on", true],
+    ] as const) {
+      vi.resetModules();
+      started = await import("../src/worker.ts");
+      if (setting !== undefined) env.SLACK_READ_CHANNEL = setting;
+      engines.rest();
+      const own = engineKey();
+      await ask(chatEnginePath(own.id), { headers: { upgrade: "websocket" } });
+      const [socket] = engines.objects.get(own.id)!.sockets;
+      const [hello] = socket!.frames;
+      if (hello?.t !== "hello") throw new Error("The service speaks first.");
+      const signature = sign(null, Buffer.from(chatSignInText(hello)), own.privateKey);
+      const frame = { t: "engine", protocol: hello.protocol, key: own.key };
+      const said = JSON.stringify({ ...frame, signature: signature.toString("base64url") });
+      await engines.one(own.id).webSocketMessage(socket!, said);
+      const ready = socket!.frames.at(-1) as { t: string; reads?: true };
+      expect([ready.t, ready.reads], setting).toEqual(["ready", reads]);
+    }
+  });
+
   it("#4187: nothing it runs needs Node", () => {
     const folder = join(import.meta.dirname, "../src");
     const listener = ["listener-room.ts", "mentions.ts", "protocol.ts"];

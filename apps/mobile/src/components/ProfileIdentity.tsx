@@ -73,6 +73,8 @@ export function ProfileIdentity({
             accessibilityLabel={`Change ${name}'s picture`}
             testID="profile-change-picture"
             onPress={() => open("picture")}
+            // A lopsided creature on the centre line reaches up to 6.5 points past its box.
+            hitSlop={{ left: 7, right: 7 }}
             style={{
               minWidth: TOUCH.roundButton,
               minHeight: TOUCH.roundButton,

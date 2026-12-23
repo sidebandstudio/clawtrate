@@ -145,6 +145,8 @@ async function ran(
     taskId,
     scripted,
     shown: record.snapshot(taskId),
+    /** What the task's next turn is shown to start with. */
+    preview: (await runner.preview(taskId))?.parts.map((part) => part.text).join(""),
     /** The chat's rows as an app that follows the task hears of them. */
     live: rowsOf(said.map((event) => event.payload as Frame)),
     /** The tasks Bo was given. */
@@ -313,6 +315,74 @@ describe("#4320: rules about Clawtrate's own tools", () => {
       ]);
     },
   );
+
+  it.each([
+    ["claude", "the tool", [SEND]],
+    ["claude", "its whole server", ["mcp__mail"]],
+    ["codex", "the tool", [SEND]],
+    ["codex", "its whole server, spelled another way", ["mcp__Mail"]],
+  ] as const)(
+    "#4320: a bot on %s that can't be held to ask before a tool runs while a rule turns off %s",
+    async (program, _what, deny) => {
+      const e = await ran(program, [...deny], [DONE], [], [SEND, MESSAGE_BOT]);
+      expect(e.shown.turns).toMatchObject([{ status: "finished" }]);
+      expect(e.scripted.opened[0]?.askFirst).toEqual([MESSAGE_BOT]);
+      expect(e.scripted.opened[0]?.rules?.deny).toEqual([...deny]);
+    },
+  );
+
+  it("#4320: what a bot's next turn is shown to start with names the tools the run is told it asks about, and none its rules turn off", async () => {
+    const e = await ran("claude", [SEND], [DONE], [], [SEND, MESSAGE_BOT], { askFirst: true });
+    expect(e.scripted.opened).toHaveLength(1);
+    const asks = "The person is asked before each use of message_bot:";
+    expect(e.scripted.opened[0]?.instructions).toContain(asks);
+    expect(e.preview).toContain(asks);
+    const none = await ran("claude", [SEND], [DONE], [], [SEND], { askFirst: true });
+    expect(none.scripted.opened).toHaveLength(1);
+    for (const text of [none.scripted.opened[0]?.instructions, none.preview]) {
+      expect(text).toContain("message_bot");
+      expect(text).not.toContain("The person is asked before each use of");
+    }
+  });
+
+  it.each(["claude", "codex"] as const)(
+    "#4320: a whole server a bot on %s can't be held to ask about counts with one of its tools turned off, and not with all of it",
+    async (program) => {
+      const one = await ran(program, [SEND], [DONE], [], ["mcp__mail"]);
+      expect(one.scripted.opened).toEqual([]);
+      expect(one.shown.turns).toMatchObject([
+        {
+          status: "failed",
+          failureMessage: expect.stringContaining(": asking before using mail. Change its rules"),
+        },
+      ]);
+      const all = await ran(program, ["mcp__mail"], [DONE], [], ["mcp__mail"]);
+      expect(all.shown.turns).toMatchObject([{ status: "finished" }]);
+      expect(all.scripted.opened[0]?.askFirst).toBeUndefined();
+    },
+  );
+
+  it.each([
+    ["a tool", "a server", ["mcp__my__docs"], ["mcp__my--docs"], ["mcp__my__docs"]],
+    ["a server", "a tool", ["mcp__my--docs"], ["mcp__my__docs"], ["mcp__my--docs"]],
+    ["a server", "itself", ["mcp__my--docs"], ["mcp__My--Docs"], undefined],
+  ] as const)(
+    "#4320: a bot still asks about %s while a rule turns off %s of the same spelling, but for its own",
+    async (_what, _rule, askFirst, deny, given) => {
+      const e = await ran("claude", [...deny], [DONE], [], [...askFirst], { askFirst: true });
+      expect(e.shown.turns).toMatchObject([{ status: "finished" }]);
+      expect(e.scripted.opened[0]?.askFirst).toEqual(given);
+      expect(e.scripted.opened[0]?.rules?.deny).toEqual([...deny]);
+    },
+  );
+
+  it("#4320: a rule its program can't be held to still stops a bot that has the same tool on its list", async () => {
+    const e = await ran("opencode", [SEND], [DONE], [], [SEND]);
+    expect(e.scripted.opened).toEqual([]);
+    expect(e.shown.turns).toMatchObject([
+      { status: "failed", failureMessage: expect.stringContaining(": using mail's send. Change") },
+    ]);
+  });
 
   it("#4320: a bot on Claude Code gives its program the connected tools it asks about", async () => {
     const e = await ran("claude", [], [DONE], [], [SEND, "mcp__files"], { askFirst: true });

@@ -25,13 +25,19 @@ export function broughtIn(db: DatabaseSync, taskId: string, how: Outside): void 
  * a new one does until it is named here. What an account gives back closes nothing (`chat/work.ts`).
  */
 export const ENGINE_INSIDE = [
+  "add_computer",
   "add_subscription",
   "ask_again",
   "ask_question",
+  "cancel_update",
   "change_routine_message",
   "change_routine_schedule",
+  "check_for_update",
   "connect_computer_again",
+  "copy_bot",
+  "delete_bot",
   "forget",
+  "install_agent",
   "list_bot_teams",
   "list_computers",
   "list_routines",
@@ -46,8 +52,11 @@ export const ENGINE_INSIDE = [
   "read_gmail",
   "refresh_models",
   "remember",
+  "remove_computer",
   "remove_routine",
+  "remove_subscription",
   "rename_bot",
+  "rename_computer",
   "rename_subscription",
   "render_page",
   "replace_memory",
@@ -70,6 +79,7 @@ export const ENGINE_INSIDE = [
   "set_run_time_limit",
   "set_week_limit",
   "sign_in_agent",
+  "update_clawtrate",
 ];
 /** Claude Code's own tools that show nothing from outside the bot's folder and its session. */
 const INSIDE = [...QUIET_TOOLS].filter((tool) => !WEB_TOOLS.has(tool));

@@ -34,6 +34,8 @@ export interface Env {
   SLACK_CLIENT_ID?: string;
   SLACK_CLIENT_SECRET?: string;
   SLACK_SIGNING_SECRET?: string;
+  /** `on`: a bot may read its linked channel, where its person lets it. Anything else is off. */
+  SLACK_READ_CHANNEL?: string;
   DISCORD_APPLICATION_ID?: string;
   DISCORD_PUBLIC_KEY?: string;
   DISCORD_CLIENT_SECRET?: string;
@@ -59,6 +61,7 @@ const ENGINE_CALLS = [
   "fileOf",
   "openLink",
   "placeSeen",
+  "readOver",
   "returned",
   "revoked",
   "unrevoked",
@@ -79,6 +82,9 @@ const INSTALLATION_CALLS = [
   "install",
   "hold",
   "link",
+  "read",
+  "readOff",
+  "readOn",
   "release",
   "removed",
   "send",
@@ -147,6 +153,7 @@ function partsOf(env: Env): Parts {
     SLACK_CLIENT_ID: clientId,
     SLACK_CLIENT_SECRET: clientSecret,
     SLACK_SIGNING_SECRET: signingSecret,
+    SLACK_READ_CHANNEL: readChannel,
     DISCORD_APPLICATION_ID: applicationId,
     DISCORD_PUBLIC_KEY: publicKey,
     DISCORD_CLIENT_SECRET: discordSecret,
@@ -159,7 +166,14 @@ function partsOf(env: Env): Parts {
     settings: {
       origin: new URL(env.CHAT_ORIGIN).origin,
       ...(clientId && clientSecret && signingSecret
-        ? { slack: { clientId, clientSecret, signingSecret } }
+        ? {
+            slack: {
+              clientId,
+              clientSecret,
+              signingSecret,
+              ...(readChannel === "on" && { reads: true as const }),
+            },
+          }
         : {}),
       ...(applicationId && publicKey && discordSecret
         ? {

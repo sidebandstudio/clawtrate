@@ -15,6 +15,7 @@ import type { ConnectionView } from "./connections/record.ts";
 import type { Role } from "./devices/roles.ts";
 import type { ImportView } from "./import/record.ts";
 import type { SettingChangeView } from "./setting-changes.ts";
+import type { AskedUpdateView } from "./asked-update.ts";
 import type { SettingsView } from "./settings.ts";
 import type { T3View } from "./t3code/record.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
@@ -169,7 +170,8 @@ export interface StateView
     SubscriptionView,
     SettingsView,
     T3View,
-    SettingChangeView {
+    SettingChangeView,
+    AskedUpdateView {
   readonly engineId: string;
   task(id: string): Task | undefined;
   /**
@@ -186,6 +188,8 @@ export interface StateView
    */
   messageBotReply(sourceTaskId: string, taskId: string): Message[];
   message(id: string): Message | undefined;
+  /** The lines that say an add or a removal of a computer goes on (`computer-adds.ts`), in no order. */
+  computersGoingOn(): { id: string; taskId: string; text: string }[];
   /** The receipt kept for the command `commandId`, if one came. */
   receipt(commandId: string): Pick<Receipt, "kind" | "status" | "made" | "acceptedAt"> | undefined;
   /**

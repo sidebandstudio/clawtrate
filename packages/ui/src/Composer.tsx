@@ -70,7 +70,7 @@ import { shownStamp } from "./stamp.ts";
 import { readDraft, writeDraft } from "./kept-drafts.ts";
 import { attachedAs, keepFiles, keptFilesOf, type Attached } from "./kept-files.ts";
 import { onLinkWords, takeLinkWords } from "./link-words.ts";
-import { holdFiles, holdRecording, holdWords } from "./unsent-here.ts";
+import { holdFiles, holdRecording } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
 import {
   ArrowUpIcon,
@@ -617,10 +617,12 @@ export function Composer({
     draftNow.current = draftKey;
   }, [draftKey]);
   const [text, setTextState] = useState(() => readDraft(draftKey));
+  // What is typed answers a question whose answer is a secret: it stays in memory.
+  const secretNow = useRef(false);
   const setText = useCallback((next: string) => {
     setTextState(next);
     const home = draftHome(draftNow.current);
-    writeDraft(home, next);
+    writeDraft(home, next, secretNow.current);
     draftWritten(home);
   }, []);
   // A chip whose thread the engine refused to link, with its words, until it is removed or the
@@ -665,11 +667,6 @@ export function Composer({
     holdFiles(draftKey, onlyHere);
     return () => holdFiles(draftKey, keptFilesOf(gateway, taskKey).filter(isLostOnQuit).length);
   }, [draftKey, gateway, taskKey, onlyHere]);
-  const holdsDraft = text !== "" || files.length > 0;
-  useEffect(() => {
-    holdWords(draftKey, holdsDraft);
-    return () => holdWords(draftKey, false);
-  }, [draftKey, holdsDraft]);
   // Passages from "Ask about this", sent above the words; they stay with this task and gateway.
   // The task's session, once its history named one: a task that later takes this key is another.
   const sessionId = transcript?.sessionId || undefined;
@@ -893,7 +890,7 @@ export function Composer({
     const task = link && link.gateway === gatewayNow ? listedTask(link.key) : undefined;
     // A message never links its own thread.
     if (!task || task.key === taskKey) return null;
-    // And the client would link it: listed there too, its title carrying no credential it holds.
+    // And the client would link it: listed there too.
     const linkable = await bridge.invoke({ type: "linkTasks", keys: [task.key] }).catch(() => []);
     if (linkable.length === 0) return null;
     setTaskKeys((current) => (current.includes(task.key) ? current : [...current, task.key]));
@@ -976,6 +973,7 @@ export function Composer({
     if (!dictation) return;
     const at = dictatedAt;
     const now = draftNow;
+    const secret = secretNow;
     if (keptRecording && draftHome(keptRecording.home) === draftHome(now.current)) {
       dictation.restore(keptRecording.line);
       keptRecording = null;
@@ -987,7 +985,8 @@ export function Composer({
         keptRecording = { home: draftHome(now.current), line: left.kept };
       if (!words) return;
       const home = draftHome(now.current);
-      writeDraft(home, placeWords(readDraft(home), at.current.start, at.current.end, words).text);
+      const placed = placeWords(readDraft(home), at.current.start, at.current.end, words);
+      writeDraft(home, placed.text, secret.current);
       draftWritten(home);
     };
   }, [dictation]);
@@ -1001,9 +1000,10 @@ export function Composer({
   // An update doesn't install by itself over one, nor over a dictation under way.
   useEffect(() => {
     const at = dictation?.view();
-    holdRecording(keptRecording !== null || (!!at && (at.phase !== "off" || !!at.kept)));
+    const here = !!at && (at.phase !== "off" || !!at.kept);
+    holdRecording(here || (keptRecording?.home ?? false));
   }, [dictating, dictation, keptElsewhere]);
-  useEffect(() => () => holdRecording(keptRecording !== null), []);
+  useEffect(() => () => holdRecording(keptRecording?.home ?? false), []);
   // A window hidden or closed does the same, into the box; one only behind another keeps listening.
   useLayoutEffect(() => {
     if (!dictation) return;
@@ -1114,6 +1114,10 @@ export function Composer({
     queueFor,
     queueSends,
   });
+  const secret = view.answers?.questions.some((each) => each.secret) === true;
+  useLayoutEffect(() => {
+    secretNow.current = secret;
+  }, [secret]);
 
   // Checked as drawn, against the gateway's current policy: a reconnect that changed it
   // changes what is refused. The request is the one the engine would build: the words as sent,
@@ -1378,7 +1382,11 @@ export function Composer({
         submitting.current = false;
         if (failed === null) onAnnounce("Answer sent");
         else {
+          // Back in the box a secret is still one, also with its question gone by now.
+          const now = secretNow.current;
+          secretNow.current ||= question.questions.some((each) => each.secret);
           restoreMeant({ text: words, handTo: null }, "failed send");
+          secretNow.current = now;
           onNotice({ title: "Couldn't send this answer.", reason: failed });
         }
         return;
@@ -1754,7 +1762,7 @@ export function Composer({
       } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
         if (target === focusRef.current) return;
         event.preventDefault();
-        if (dictation && event.repeat) return;
+        if (event.repeat) return;
         void sendAs(view.mode);
       } else if (event.key.toLowerCase() === "i" && !event.shiftKey) {
         event.preventDefault();
@@ -2261,12 +2269,21 @@ export function Composer({
     if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.shiftKey && !command(event)) return; // a new line
     event.preventDefault();
-    // A held Enter that pressed Done may still be repeating after focus returns here.
-    if (dictation && event.repeat) return;
+    // A held Enter that pressed Done, sent a message or opened a link may still be repeating as
+    // focus comes here with words in the field: sending them takes a new press.
+    if (event.repeat) return;
     if (event.shiftKey && command(event)) void sendAs("new-task");
     // Where the engine steers, Option-Enter can't queue: it sends as Enter does.
     else if (event.altKey && decided !== "steer") void sendAs("queue");
     else void sendAs(view.mode);
+  };
+
+  // Nor does a key held since before the window came forward press what sends the draft: its first
+  // repeat here would, at once for Enter and as it is let go for Space.
+  const onHeldKey = (event: KeyboardEvent<HTMLElement>) => {
+    if (!event.repeat || (event.key !== "Enter" && event.key !== " ")) return;
+    if ((event.target as Element).closest(".send-button, .menu, .week-refusal"))
+      event.preventDefault();
   };
 
   const addFiles = useCallback((list: FileList | File[]) => {
@@ -2744,7 +2761,7 @@ export function Composer({
     typeof document !== "undefined" && document.documentElement.dataset.input === "touch";
 
   return (
-    <footer className="composer" data-testid="composer" data-keeps-words="">
+    <footer className="composer" data-testid="composer" data-keeps-words="" onKeyDown={onHeldKey}>
       {connected && quoteWrap && gatewayId && !reading && (
         <QuoteAction
           wrap={quoteWrap}

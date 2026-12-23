@@ -7,6 +7,9 @@ import { workingBotIds } from "../menu-bar.ts";
 /** How long the Mac, and every paired device, must have gone untouched. */
 export const IDLE_INSTALL_AFTER_MS = 10 * 60_000;
 
+/** How long words left in a field that keeps them nowhere hold an update back. */
+export const LEFT_WORDS_MS = 24 * 60 * 60_000;
+
 export interface IdleFacts {
   /** The screen is locked or the screensaver is on. */
   away: boolean;
@@ -24,8 +27,11 @@ export interface IdleFacts {
     | "accounts"
     | "workMachines"
   > | null;
-  /** The window holds words or a file not yet sent. */
-  unsent: boolean;
+  /**
+   * The window holds files, passages or a recording not yet sent; or when words were last typed in
+   * a field of it that keeps them nowhere.
+   */
+  unsent: boolean | number;
   /** `devices.list` as this Mac's engine answered it, [] with no engine; undefined when unread. */
   devices: unknown;
   /** The install would ask for an administrator's password. */
@@ -86,7 +92,9 @@ export function idleInstallHold(facts: IdleFacts): IdleHold | null {
   if (facts.idleMs < IDLE_INSTALL_AFTER_MS) return "recently-used";
   const work = workHold(engine);
   if (work) return work;
-  if (facts.unsent) return "unsent";
+  // Half a sentence left in a field for days never keeps an old version here.
+  if (typeof facts.unsent === "number" ? now - facts.unsent < LEFT_WORDS_MS : facts.unsent)
+    return "unsent";
   // An upload from a device sends a piece at least once a minute or ends, so a device quiet for
   // this long has none running.
   if (

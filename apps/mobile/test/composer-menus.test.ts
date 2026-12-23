@@ -698,6 +698,66 @@ describe("F-649: task keys in the iPhone composer, on the engine", () => {
     expect(drawn.drafts.taskKeys(mine())).toEqual([trip]);
     expect(textOf(one(drawn, "composer-task-chip"))).toBe(THREAD_LINK_WORDS.gone);
   });
+
+  it("#1894: a linked task renamed to hold a credential this device holds goes with it hidden, as its chip shows it", async () => {
+    const redact = (text: string) => text.split("held-credential").join("•••");
+    const { chat, drawn, backups, sent } = await onEngine({ redact });
+    await focus(drawn);
+    await linkBackups(drawn, "Read this");
+    await act(async () => {
+      await chat.me.client.command("task.rename", {
+        taskId: backups,
+        title: "Backups held-credential",
+      });
+      await until(
+        () => linkedOn(chat.me.client, [backups])[0]?.title === "Backups held-credential",
+      );
+    });
+    expect(one(drawn, "composer-task-remove").props.accessibilityLabel).toBe(
+      "Remove task, Backups •••",
+    );
+    await press(one(drawn, "send"));
+    await waitFor(() => sent().length === 1);
+    const link = { gateway: chat.me.client.state.connection.gatewayId!, key: backups };
+    expect(sent()[0]).toMatchObject({
+      text: withThreadLinks("Read this", [{ title: "Backups •••", link }]),
+      links: [backups],
+    });
+    expect(sent()[0]!.text).not.toContain("held-credential");
+  });
+
+  it("#1894: a message that starts with a path, not a command the bot lists, goes with its tasks", async () => {
+    const { chat, drawn, backups, sent } = await onEngine();
+    const words = "/tmp/notes.txt is the file to compare";
+    await focus(drawn);
+    await linkBackups(drawn, words);
+    await press(one(drawn, "send"));
+    await waitFor(() => sent().length === 1 || all(drawn, "composer-notice").length > 0);
+    expect(all(drawn, "composer-notice").map(textOf)).toEqual([]);
+    const link = { gateway: chat.me.client.state.connection.gatewayId!, key: backups };
+    expect(sent()).toMatchObject([
+      { text: withThreadLinks(words, [{ title: "Backups", link }]), links: [backups] },
+    ]);
+  });
+
+  it('#1894: a "/" word goes with its tasks when the bot\'s "/" list can\'t be read', async () => {
+    const { chat, drawn, backups, sent } = await onEngine();
+    const words = "/review the notes in this task";
+    await focus(drawn);
+    await linkBackups(drawn, words);
+    // The engine refuses the read: it names a bot it doesn't have.
+    chat.held.rewrite = (frame) => {
+      if (frame.kind === "bot.commands") (frame.payload as { botId: string }).botId = "nobody";
+    };
+    await press(one(drawn, "send"));
+    await waitFor(() => sent().length === 1 || all(drawn, "composer-notice").length > 0);
+    chat.held.rewrite = null;
+    expect(all(drawn, "composer-notice").map(textOf)).toEqual([]);
+    const link = { gateway: chat.me.client.state.connection.gatewayId!, key: backups };
+    expect(sent()).toMatchObject([
+      { text: withThreadLinks(words, [{ title: "Backups", link }]), links: [backups] },
+    ]);
+  });
 });
 
 describe('the "/" menu on iPhone, on the engine (F-071)', () => {

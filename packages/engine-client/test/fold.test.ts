@@ -673,6 +673,33 @@ describe("the transcript", () => {
     });
     expect(transcript.items.map((item) => [item.role, item.id])).toEqual([["user", "m1"]]);
   });
+
+  it("#4124: a question that arrives in an open chat keeps its program's mark that the answer is a secret", () => {
+    const asked = (requestId: string, more: Record<string, unknown>) =>
+      event("request.changed", {
+        turnId: "u2",
+        requestId,
+        kind: "question",
+        prompt: "Which key?",
+        options: [],
+        status: "open",
+        ...more,
+      });
+    const record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Hi",
+        ordinal: 1,
+        startsTurn: "u2",
+      }),
+      event("turn.began", { turnId: "u2", canSteer: false }),
+      asked("key", { secret: true }),
+      asked("other", {}),
+    ]);
+    const { questions } = transcriptOf("t1", record, 5);
+    expect(questions.map((card) => card.questions[0]?.secret)).toEqual([true, undefined]);
+  });
 });
 
 describe("F-721: an approval's action and when it was answered", () => {
@@ -884,6 +911,53 @@ it("#3348: Allow on a saved Mac grant waits for the verified installation on tha
   const stopped = applyEvents(record, [closed, result]);
   expect(transcriptOf("t1", stopped, 5).approvals[0]?.action?.macAccess).toBe("checking");
   expect(applyEvents(empty, [result]).requests).toEqual([]);
+});
+
+it("#4187: an open card whose chat's accounts were closed says so, and asks for what it did", () => {
+  const ids = { turnId: "u1", requestId: "a1" };
+  const action = { kind: "command", command: "ls" };
+  const asked = (given?: object) =>
+    event("request.changed", {
+      ...ids,
+      kind: "approval",
+      prompt: "ls",
+      options: [
+        { id: "allow_once", label: "Allow" },
+        { id: "decline", label: "Don't allow" },
+      ],
+      status: "open",
+      ...(given && { action: given }),
+    });
+  const card = (given?: object) => {
+    const events = [asked(given), event("request.accounts-closed", ids)];
+    return transcriptOf("t1", applyEvents(empty, events), 5).approvals[0]!;
+  };
+  expect(card({ ...action, closesAccounts: true })).toMatchObject({
+    status: "pending",
+    accountsClosed: true,
+  });
+  expect(card({ ...action, closesAccounts: true }).action).toEqual(action);
+  expect(card()).toMatchObject({ status: "pending", accountsClosed: true });
+  expect(card()).not.toHaveProperty("action");
+});
+
+it("#4187: the card that asked for an account, closed with the accounts, keeps that it was", () => {
+  const ids = { turnId: "u1", requestId: "clawtrate:account:c1" };
+  const asked = event("request.changed", {
+    ...ids,
+    kind: "approval",
+    prompt: "Can Ada use ada@example.com for this request from Slack?",
+    options: [
+      { id: "allow_request", label: "Allow for this request" },
+      { id: "decline", label: "Don't allow" },
+    ],
+    status: "open",
+    action: { kind: "access" },
+  });
+  const closed = [event("request.accounts-closed", ids), event("request.closed", ids)];
+  const { approvals, questions } = transcriptOf("t1", applyEvents(empty, [asked, ...closed]), 5);
+  expect(approvals).toEqual([]);
+  expect(questions).toMatchObject([{ status: "closed", raw: { accountsClosed: true } }]);
 });
 
 describe("steps", () => {
@@ -1192,6 +1266,18 @@ describe("the shell and the connection", () => {
     expect(folded({})).not.toHaveProperty("keptAlways");
   });
 
+  it("#4320: carries what a bot asks about first and what else it can be asked about, and nothing from an engine that doesn't say", () => {
+    const frame = shell("Garden");
+    const folded = (more: object) =>
+      foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
+    const says = {
+      askFirst: ["mcp__mail__send"],
+      canAsk: { without: ["send_file"], connected: "needs-update" as const },
+    };
+    expect(folded(says)).toMatchObject(says);
+    for (const key of ["askFirst", "canAsk"]) expect(folded({})).not.toHaveProperty(key);
+  });
+
   it("keeps every part the shell did not change", () => {
     const first = foldShell(initialState, shell("Garden"), read);
     expect(first.tasksByBot.ada?.map((each) => [each.key, each.status])).toEqual([
@@ -1271,7 +1357,9 @@ describe("the shell and the connection", () => {
   it("#4124: carries whether Tailscale serves the engine and could, once the engine has looked", () => {
     const tunnelOf = (state: typeof initialState) => state.connection.tunnel;
     const with$ = (
-      tunnel: { on: boolean; available: boolean; reason?: "not-found" | "failed" } | undefined,
+      tunnel:
+        | { on: boolean; available: boolean; reason?: "not-found" | "failed" | "unavailable" }
+        | undefined,
       from = initialState,
     ) =>
       foldShell(
@@ -1286,6 +1374,8 @@ describe("the shell and the connection", () => {
     expect(with$({ on: false, available: false }).connection).not.toHaveProperty("tunnel");
     const missing = with$({ on: false, available: false, reason: "not-found" });
     expect(tunnelOf(missing)).toEqual({ on: false, available: false });
+    // As a paired device is told it (#5015).
+    expect(with$({ on: false, available: false, reason: "unavailable" }, missing)).toBe(missing);
     const ready = with$({ on: false, available: true }, missing);
     expect(tunnelOf(ready)).toEqual({ on: false, available: true });
     expect(with$({ on: false, available: true }, ready)).toBe(ready);

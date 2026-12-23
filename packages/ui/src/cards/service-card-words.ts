@@ -52,6 +52,13 @@ export function readFirstLine({
   return `You asked to read ${read} first, so answers in this chat wait for you. ${ends}`;
 }
 
+/** What the bot was given of the other messages there, to write the answer. */
+export const writtenLine = ({
+  place,
+  read,
+}: Pick<ServiceWaitCard, "place"> & Required<Pick<ServiceWaitCard, "read">>): string =>
+  `Written after reading ${read === "thread" ? "this thread in " : ""}${place ?? "the channel"}.`;
+
 const when = (at: number, now: number): string => {
   const days = daysAgo(at, now);
   const day = days <= 0 ? "" : days === 1 ? "yesterday " : `on ${listDay(at, now)} `;

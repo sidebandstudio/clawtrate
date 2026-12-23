@@ -132,6 +132,7 @@ import {
 } from "./bot-teams.ts";
 import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
 import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
+import type { ComputerAskAnswer } from "./computer-asks.ts";
 import type { JoinAnswer } from "./joining.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
@@ -450,6 +451,8 @@ export type BridgeCommand =
   | { type: "moveAllow"; machineId: string; bots: number }
   /** A yes or a no to a device waiting to join the engine in use (`ClawtrateState.joining`). */
   | { type: "answerJoin"; requestId: string; yes: boolean }
+  /** A yes or a no to a change to the computers a bot elsewhere asks for (`computerAsks`). */
+  | { type: "answerComputerAsk"; askId: string; yes: boolean }
   /** Close the connection and keep the gateway and the pairing, until `retry` reconnects. */
   | { type: "suspend"; stamp?: GatewayStamp }
   | { type: "retry"; stamp?: GatewayStamp }
@@ -586,7 +589,7 @@ export type BridgeCommand =
   | { type: "readComposerMenu"; key: string | null; trigger: "/" | "@"; query?: string }
   /**
    * The links of these tasks for a message or a copy (`linkTasks`): only those the sidebar lists on
-   * the connected gateway whose titles carry no credential the client holds.
+   * the connected gateway, their titles without the credential the client uses there.
    */
   | {
       type: "linkTasks";
@@ -1318,8 +1321,10 @@ export type BridgeCommand =
       stamp: GatewayStamp;
     }
   /**
-   * The Effort menu (#799): the bot's effort alone, for the model the menu was drawn for, which
-   * the host checks is still the bot's.
+   * The Effort menu (#799): the bot's effort alone. `provider` and `model` name the model the menu
+   * was drawn for; the host doesn't check it is still the bot's. `shownEffort` is the bot's own
+   * effort the menu was drawn from (null for none): the engine refuses the choice when the bot's
+   * effort is now neither that one nor the one chosen (#1707).
    */
   | {
       type: "setBotEffort";
@@ -1327,6 +1332,7 @@ export type BridgeCommand =
       provider: string;
       model: string;
       effort: string;
+      shownEffort: string | null;
       stamp: GatewayStamp;
     }
   | { type: "setBotComputer"; botId: string; on: boolean; stamp: GatewayStamp }
@@ -1340,13 +1346,23 @@ export type BridgeCommand =
    * On the engine: what it stops the bot from doing (tools denied by pattern, the only files it may
    * change), as a whole; null clears them. `seen` is what the screen showed when they were changed:
    * the change is worked out from it, so a rule another device changed since stays. Without it, from
-   * the host's newest.
+   * the host's newest. `unask` goes off the tools it asks about first, in the same change: a tool
+   * that is turned off isn't asked about.
    */
   | {
       type: "setBotRules";
       botId: string;
       rules: BotRulesChange | null;
       seen?: BotRulesChange | null;
+      unask?: string[];
+      stamp: GatewayStamp;
+    }
+  /** On the engine: adds to and takes off the tools the bot asks about before each use. */
+  | {
+      type: "setBotAskFirst";
+      botId: string;
+      add: string[];
+      remove: string[];
       stamp: GatewayStamp;
     }
   /** Takes one action off the bot's list: it asks again next time. */
@@ -2124,6 +2140,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   moveBots: MoveStart;
   moveAllow: MoveAllow;
   answerJoin: JoinAnswer;
+  answerComputerAsk: ComputerAskAnswer;
   suspend: void;
   retry: void;
   helpCheck: void;
@@ -2325,6 +2342,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setBotMacLevel: void;
   setBotUsesProfile: void;
   setBotRules: void;
+  setBotAskFirst: void;
   removeAllowedAction: void;
   setBotFastMode: void;
   setBotPermissions: void;
@@ -3308,6 +3326,8 @@ export type BotSkillRead = {
   text: string;
   hash: string;
   editable: boolean;
+  /** Which skill of that name it is: another one made later says another. An older engine says none. */
+  made?: string;
 };
 
 /** How a shared skill stands with one bot. */
@@ -3380,15 +3400,22 @@ export type SkillFiles = {
 
 export type BotRulesChange = { deny: string[]; writeOnly?: string[] };
 
-/** As many names as the engine keeps (`RULES_MAX`), each as long as it takes (`RULE_MAX_CHARS`). */
+/**
+ * Tools or paths a rule names: as many as the engine keeps (`RULES_MAX`), each as long as it takes
+ * (`RULE_MAX_CHARS`).
+ */
+function ruleNames(list: unknown): string[] {
+  if (!Array.isArray(list) || list.length > 64) throw new Error("invalid rules");
+  return list.map((each) => shortText(each, 512, "rule"));
+}
+
 function botRules(value: unknown): BotRulesChange {
   const { deny, writeOnly, ...rest } = record(value, "rules");
-  const names = (list: unknown) => {
-    if (!Array.isArray(list) || list.length > 64) throw new Error("invalid rules");
-    return list.map((each) => shortText(each, 512, "rule"));
-  };
   if (Object.keys(rest).length > 0) throw new Error("invalid rules");
-  return { deny: names(deny), ...(writeOnly === undefined ? {} : { writeOnly: names(writeOnly) }) };
+  return {
+    deny: ruleNames(deny),
+    ...(writeOnly === undefined ? {} : { writeOnly: ruleNames(writeOnly) }),
+  };
 }
 
 /** One allowed action, as long as the engine keeps one (`ALLOWED_MAX_CHARS`). */
@@ -4657,6 +4684,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         // The bot's model as the config names it (an `@q4_k_m` may be its own), as for Allow.
         model: configuredModel(providerId(command.provider), command.model),
         effort: id(command.effort, "effort"),
+        shownEffort: command.shownEffort === null ? null : id(command.shownEffort, "effort"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "setBotMacLevel":
@@ -4700,6 +4728,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.seen !== undefined && {
           seen: command.seen === null ? null : botRules(command.seen),
         }),
+        ...(command.unask !== undefined && { unask: ruleNames(command.unask) }),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "setBotAskFirst":
+      return {
+        type: "setBotAskFirst",
+        botId: botId(command.botId),
+        add: ruleNames(command.add),
+        remove: ruleNames(command.remove),
         stamp: gatewayStampOf(command.stamp),
       };
     case "setBotPermissions":
@@ -5400,6 +5437,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: "answerJoin",
         requestId: id(command.requestId, "request id"),
+        yes: command.yes,
+      };
+    case "answerComputerAsk":
+      if (typeof command.yes !== "boolean") throw new Error("invalid answer");
+      return {
+        type: "answerComputerAsk",
+        askId: id(command.askId, "question id"),
         yes: command.yes,
       };
     case "machineConnectAgain":

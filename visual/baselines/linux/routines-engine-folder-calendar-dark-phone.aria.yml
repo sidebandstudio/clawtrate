@@ -1,0 +1,64 @@
+- status
+- main "Routines":
+  - button "Back to bots"
+  - heading "Routines" [level=1]
+  - button "New routine"
+  - group "Routine views":
+    - button "Schedule"
+    - button "Calendar" [pressed]
+    - button "History"
+  - combobox "Bots":
+    - option "All bots" [selected]
+    - option "main"
+    - option "Juniper"
+    - option "Marlow"
+    - option "Otto"
+    - option "Pip"
+    - option "Quartermaster of the Family Calendar and Errands"
+  - status: November 2026
+  - radiogroup "Show":
+    - radio "Day"
+    - radio "3 days" [checked]
+    - radio "Week"
+  - button "Previous 3 days"
+  - button "Today"
+  - button "Next 3 days"
+  - button "Monday, November 16, 2026, 2 routines":
+    - text: Mon
+    - strong: "16"
+  - button "Tuesday, November 17, 2026, 1 routine":
+    - text: Tue
+    - strong: "17"
+  - button "Wednesday, November 18, 2026, 1 routine":
+    - text: Wed
+    - strong: "18"
+  - group "Routines by day":
+    - heading "Today Nov 16" [level=3]
+    - button "New routine on Monday, November 16, 2026"
+    - list "Today Nov 16":
+      - listitem:
+        - button "Morning digest, Marlow, Mon Nov 16 8:00 AM, ran":
+          - time: 8:00 AM
+          - strong: Morning digest
+      - listitem:
+        - button "Plan the week, Pip, Mon Nov 16 4:40 PM, waits for Pip's folder":
+          - time: 4:40 PM
+          - strong: Plan the week
+          - text: Not run yet
+    - heading "Tuesday Nov 17" [level=3]
+    - button "New routine on Tuesday, November 17, 2026"
+    - list "Tuesday Nov 17":
+      - listitem:
+        - button "Morning digest, Marlow, Tue Nov 17 8:00 AM":
+          - time: 8:00 AM
+          - strong: Morning digest
+    - heading "Wednesday Nov 18" [level=3]
+    - button "New routine on Wednesday, November 18, 2026"
+    - list "Wednesday Nov 18":
+      - listitem:
+        - button "Morning digest, Marlow, Wed Nov 18 8:00 AM":
+          - time: 8:00 AM
+          - strong: Morning digest
+  - paragraph: Routines on this Mac run only while Clawtrate is open.
+  - status
+- status

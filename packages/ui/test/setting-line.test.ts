@@ -193,6 +193,18 @@ describe("#3873: Undo on a bot's change to one of the person's settings", () => 
     expect(button()).toBeUndefined();
   });
 
+  it("#3873: a refusal that may pass, as while another bot has the deleted bot's name, keeps Undo", async () => {
+    const refused = "Another bot is called Writer now. Rename it first, then press Undo.";
+    await draw({}, "Ana deleted Writer.");
+    await press();
+    await act(async () => sent[0]!.refuse(refused, "undo-unfinished"));
+    expect(said()).toBe(`Ana deleted Writer. Undo didn't go through: ${refused}`);
+    expect(button()).toBeDefined();
+    await press();
+    await act(async () => sent[1]!.refuse("There is nothing to undo."));
+    expect(button()).toBeUndefined();
+  });
+
   it("#3873: a newer change of the setting, or a connection that may not change settings, leaves the sentence without Undo", async () => {
     await draw({ replaced: true });
     expect(said()).toBe(SAID);
@@ -212,6 +224,17 @@ describe("#3873: Undo on a bot's change to one of the person's settings", () => 
       `${SAID} Undo didn't go through: That was changed again since, so it was left as it is.`,
     );
     expect(button()).toBeUndefined();
+  });
+
+  it("#3873: a refusal that may pass keeps Undo, as for a computer's name while its app isn't open", async () => {
+    await draw();
+    await press();
+    await act(async () =>
+      sent[0]!.refuse("Open Clawtrate on Studio to change this.", "undo-unfinished"),
+    );
+    expect(said()).toBe(`${SAID} Undo didn't go through: Open Clawtrate on Studio to change this.`);
+    await press();
+    expect(sent).toHaveLength(2);
   });
 });
 

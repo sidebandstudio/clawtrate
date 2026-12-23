@@ -12,6 +12,7 @@
     "./calls": "./src/calls/on.ts",
     "./computer": "./src/computer.ts",
     "./computer-name": "./src/computer-name.ts",
+    "./computer-stop-words": "./src/computer-stop-words.ts",
     "./desktop-transfer": "./src/desktop-transfer.ts",
     "./update-keys": "./src/update-keys.ts",
     "./mac": "./src/mac/index.ts",
@@ -25,7 +26,9 @@
     "./memory-items": "./src/memory/items.ts",
     "./skill-file": "./src/bots/skill-file.ts",
     "./file-not-removed": "./src/tools/file-not-removed.ts",
-    "./safe-file-name": "./src/safe-file-name.ts"
+    "./safe-file-name": "./src/safe-file-name.ts",
+    "./delete-words": "./src/bots/delete-words.ts",
+    "./update-words": "./src/update-words.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",

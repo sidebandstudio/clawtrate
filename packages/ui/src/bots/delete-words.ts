@@ -13,7 +13,16 @@ import {
   type ConfirmTarget,
   type ConnectionState,
 } from "@clawtrate/core";
+import {
+  botGoesLine,
+  FOLDER_LINE,
+  leadLine,
+  saidElsewhereLine,
+  TASKS_STAY,
+} from "@clawtrate/engine/delete-words";
 import { atStart } from "../format.ts";
+
+export { leadLine };
 
 /**
  * Reads where only the newest counts: each call starts one and returns whether it is still the
@@ -169,22 +178,9 @@ export const removesHeading = (on?: string) =>
 export const keepsHeading = (on?: string) =>
   on === undefined ? KEEPS_HEADING : `Clawtrate asks ${on} to keep`;
 
-/** On the engine, the bot's one folder: what the engine's `BOT_OWN_FILES` and `BOT_OWN_FOLDERS` name. */
-const ENGINE_FOLDER_LINE = "Its folder, with its job, instructions, memory, skills and files";
-
 /** The folder box's label: on the engine, the one folder the list names. */
 export const folderLabel = (on?: string) =>
   on === undefined ? FOLDER_OPTION : "Also remove this bot's folder";
-
-/**
- * What deleting a team's lead means for the team. The chats are the bot's own tasks, so they leave
- * the app with it whether its folder goes or stays; the lists below say what stays on disk.
- */
-export function leadLine(name: string, { team, chats }: { team: string; chats: number }): string {
-  const stays = `${name} leads the team ${team}. The team stays and needs a new lead`;
-  if (chats === 0) return `${stays}.`;
-  return `${stays}, but its ${chats === 1 ? "chat goes" : `${chats} chats go`} with ${name}.`;
-}
 
 /** What the gateway removes and what it is asked to keep, for the box as it is. */
 export function deleteLines(
@@ -199,29 +195,27 @@ export function deleteLines(
   /** The app offers Undo after this delete (`undoable`). */
   undo = false,
 ): { goes: string[]; stays: string[] } {
-  const said = `What ${name} said in other bots' tasks`;
+  const said = saidElsewhereLine(name);
   const folder = removeFolder && canRemoveFolder(read);
   const shared = read.folder === "shared" ? sharedLine(read) : null;
   // The engine keeps no channel routes and no approvals saved for a command; a bot's folder is
   // its own. Only the purge deletes its tasks and routines: `bot.remove` alone hides them and
   // pauses its routines (packages/engine/src/bots/record.ts, "bot.purged").
   if (on !== undefined) {
-    const bot = `${name}, with its settings and its place in your sidebar`;
+    const bot = botGoesLine(name);
     return folder
-      ? { goes: [bot, "Its tasks", "Its routines", ENGINE_FOLDER_LINE], stays: [said] }
+      ? { goes: [bot, "Its tasks", "Its routines", FOLDER_LINE], stays: [said] }
       : {
           goes: undo ? [bot, endsLine(read.ends)] : [bot],
           stays: [
-            undo
-              ? "Its tasks and routines stay on this computer's disk"
-              : "Its tasks and routines stay on this computer's disk; the app can't bring them back",
-            shared ? `${ENGINE_FOLDER_LINE}. ${shared}.` : ENGINE_FOLDER_LINE,
+            undo ? TASKS_STAY : `${TASKS_STAY}; the app can't bring them back`,
+            shared ? `${FOLDER_LINE}. ${shared}.` : FOLDER_LINE,
             said,
           ],
         };
   }
   const goes = [
-    `${name}, with its settings and its place in your sidebar`,
+    botGoesLine(name),
     "Its tasks",
     "Its routines and channel routes",
     "Approvals saved for its commands",

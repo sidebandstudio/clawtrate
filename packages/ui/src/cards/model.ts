@@ -30,12 +30,14 @@ import {
   firstUnseen,
   MAX_PLUGIN_DETAIL_CHARS,
   MAX_TITLE_CHARS,
+  ownersLines,
   shownExactly,
   startedTaskOf,
   WEB_ASK_CHARS,
   webAsk,
 } from "@clawtrate/core";
 import { BOT_MESSAGES_LABEL } from "../bots/bot-messages.ts";
+import { askedByRule } from "../bots/rule-words.ts";
 import { THREAD_STATE_WORDS } from "../thread-links.ts";
 import { firstWords } from "./first-words.ts";
 import { macControlOutcome, macControlWords } from "./mac-control-words.ts";
@@ -142,9 +144,14 @@ export type ApprovalView = {
   asked: { text: string; address: boolean; command?: true } | null;
   /** Who is asking, when it is not the task's own bot. */
   askerLine: string | null;
-  /** Why the agent says it asks, when it gave a reason; or what a yes to one of the engine's own cards does. */
+  /**
+   * Why the agent says it asks, when it gave a reason; or what a yes to one of the engine's own
+   * cards does, a line for each thing it says.
+   */
   reason: string | null;
-  /** What allowing it ends, where the engine says so. */
+  /** That the person put this tool on the bot's Ask first list, when that is why it asks. */
+  ruleLine: string | null;
+  /** What allowing it ends, or that it ended meanwhile, where the engine says so. */
   ends: string | null;
   warnings: string[];
   /** The exact text decided on, and its label. */
@@ -169,6 +176,8 @@ export type ApprovalView = {
    * call behind Details, and "Always allow" the engine's own, with no form.
    */
   engine: boolean;
+  /** One of the engine's own cards to its owner, whose words say all of it: it has no Details. */
+  saysAll: boolean;
   /**
    * The bot asks for a setting of its own, its Ask before changes off or control of its Mac:
    * `notHere` where only another person may.
@@ -193,7 +202,7 @@ export function approvalView(
         ? macControlWords(asker, on)
         : null;
   // The engine's own question to its owner: the question on its first line, then what a yes allows.
-  const [question, ...allows] = card.byOwner ? (card.plugin?.title ?? "").split("\n") : [];
+  const [question, ...allows] = ownersLines(card, card.plugin?.title ?? "");
   // A plugin's request names its action in the plugin's own words, shown as sent in the summary;
   // an engine request whose call the engine recorded, in the shared plain words.
   const headline =
@@ -340,11 +349,10 @@ export function approvalView(
     reason: asks
       ? asks.line
       : question
-        ? allows.join(" ") || null
+        ? allows.join("\n") || null
         : (headline && card.action?.reason) || null,
-    ends: card.action?.closesAccounts
-      ? `If you allow this, ${own} can't use your accounts in this chat any more.`
-      : null,
+    ruleLine: card.ruleAsked ? askedByRule(asker) : null,
+    ends: accountsLine(card, own),
     warnings: approvalWarnings(card),
     exact,
     message,
@@ -361,6 +369,7 @@ export function approvalView(
     },
     noun: card.kind === "exec" ? "command" : "action",
     engine: headline !== null || asks !== null || !!question,
+    saysAll: !!question,
     ...(asks && { ownSetting: { notHere: asks.notHere } }),
   };
 }
@@ -390,6 +399,20 @@ const remembers = (on?: string) =>
 
 function possessive(name: string): string {
   return name === "the gateway's machine" ? "the gateway's" : `${name}'s`;
+}
+
+/** On a card the person's connected accounts were closed under. */
+const ACCOUNTS_CLOSED = "This chat can't use your accounts any more.";
+
+/** What a yes to the card does to the person's connected accounts, or that they closed meanwhile. */
+export function accountsLine(
+  { accountsClosed, action }: Pick<ApprovalCard, "accountsClosed" | "action">,
+  bot: string,
+): string | null {
+  if (accountsClosed) return ACCOUNTS_CLOSED;
+  return action?.closesAccounts
+    ? `If you allow this, ${bot} can't use your accounts in this chat any more.`
+    : null;
 }
 
 /** Characters of a command the summary shows; the full request holds the rest. */
@@ -644,6 +667,11 @@ export function answeredRows(item: QuestionItem, answers: string[] | undefined):
   });
 }
 
+/** Whether a card that asked for one of the person's accounts, drawn as a question, closed with them. */
+export const closedWithAccounts = (card: Pick<QuestionCard, "raw" | "status">): boolean =>
+  card.status === "closed" &&
+  (card.raw as { accountsClosed?: unknown } | null | undefined)?.accountsClosed === true;
+
 /** What a settled question says under each title. */
 export function questionNote(card: QuestionCard, run: Pick<Run, "state"> | undefined): string {
   switch (card.status) {
@@ -654,6 +682,7 @@ export function questionNote(card: QuestionCard, run: Pick<Run, "state"> | undef
     case "cancelled":
       return "Cancelled: you stopped the run";
     case "closed":
+      if (closedWithAccounts(card)) return ACCOUNTS_CLOSED;
       return run?.state === "failed" ? "Closed: the run failed" : "Closed: the run ended";
     default:
       return "";

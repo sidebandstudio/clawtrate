@@ -87,6 +87,7 @@
     "test/works-on.test.ts",
     "test/own-mark.test.ts",
     "test/help-repairs.test.ts",
+    "test/strip-countdown.test.ts",
     "src/env.d.ts",
     "render-env.d.ts"
   ]

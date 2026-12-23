@@ -250,6 +250,22 @@ test.describe("Settings › Voice", () => {
     expect(await page.content()).not.toContain("made-up-key");
   });
 
+  test("#4124: a key being typed is in none of what the page keeps for its next start", async ({
+    page,
+  }) => {
+    const settings = await openVoice(page, "on", "dark", "&languages=several&services=none");
+    await settings.getByTestId("voice-transcribe").click();
+    const sheet = page.getByTestId("speech-sheet");
+    await sheet.getByRole("button", { name: "OpenAI" }).click();
+    const field = sheet.getByLabel("OpenAI API key");
+    await expect(field).toHaveAttribute("type", "password");
+    await field.pressSequentially("made-up-key-0123456789");
+    const kept = await page.evaluate(() =>
+      JSON.stringify([{ ...localStorage }, { ...sessionStorage }]),
+    );
+    expect(kept).not.toContain("made-up");
+  });
+
   test("#4658: a key that couldn't be kept says so, empties the field and changes nothing", async ({
     page,
   }) => {

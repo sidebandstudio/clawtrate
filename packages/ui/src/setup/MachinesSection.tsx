@@ -70,17 +70,18 @@ import {
   WaitCard,
 } from "../OtherComputer.tsx";
 import { CommandLine } from "../ConnectScreen.tsx";
-import { KEY_WORDS } from "../EngineKey.tsx";
+import { KEY_WORDS, keyWordsOf, type KeyWords } from "../EngineKey.tsx";
 import { requestAgentsPage } from "./agents-page.ts";
 import { OwnMark } from "./OwnMark.tsx";
 import { PairedDevices } from "./PairedDevices.tsx";
 import { useComputerName } from "./ComputerName.tsx";
-import { BACKGROUND_WORDS, backgroundShown, notYetOf } from "../background-engine.ts";
+import { BACKGROUND_WORDS, notYetOf } from "../background-engine.ts";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { LaptopIcon, ServerIcon } from "./machine-icons.tsx";
 import { AllowMovesRow, MoveBotsRow } from "./MoveBots.tsx";
 import { MACHINE_WORDS, MACHINES_WORDS as W, removeFailed } from "./machine-words.ts";
 import { tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
+import { engineToForget, forgetComputer } from "../bots/forget-typed.ts";
 import { AddPage, WorkPage, WorkRemoveSheet } from "./WorkMachines.tsx";
 import { AddComputer, botsNamed, botsOf, ComputersList } from "../settings/ComputersPage.tsx";
 
@@ -585,9 +586,15 @@ export type Refused =
   | Extract<OtherComputerPhoneCode, { kind: "refused" }>["state"]
   | `key-${KeyMissing["why"]}`;
 
-/** What a refusal says, and its one button: Try again (`retry` keeps it running first), or Install again. */
-export const refusalOf = (state: Refused | "failed", name: string, background = false) => {
-  const key = KEY_WORDS[background ? "background" : "there"];
+/**
+ * What a refusal says, and its one button: Try again (`retry` keeps it running first), or Install
+ * again. A missing key may also have the command that makes a new one (`KeyWords`).
+ */
+export const refusalOf = (
+  state: Refused | "failed",
+  name: string,
+  key: KeyWords = KEY_WORDS.there,
+) => {
   switch (state) {
     case "no-phone":
       return { line: [W.noPhone(name)], button: "retry" } as const;
@@ -599,9 +606,9 @@ export const refusalOf = (state: Refused | "failed", name: string, background = 
         button: "retry",
       } as const;
     case "key-gone":
-      return { line: [key.gone(name)], button: "again" } as const;
+      return { line: [key.gone(name)], button: "again", command: key.command } as const;
     case "key-unreadable":
-      return { line: [key.unreadable(name)], button: "again" } as const;
+      return { line: [key.unreadable(name)], button: "again", command: key.command } as const;
     default:
       return { line: [W.phoneFailed], button: "again" } as const;
   }
@@ -640,6 +647,8 @@ export function MachinePhoneRow({
   onPress: () => void;
   children?: ReactNode;
 }) {
+  // What makes a new key, where that is this Mac's Terminal.
+  const command = stop !== null && "command" in stop ? stop.command : undefined;
   return (
     <div className="facts settings-card" data-testid="machine-phone">
       <div className="settings-card-row">
@@ -669,6 +678,11 @@ export function MachinePhoneRow({
                 : MACHINE_WORDS.tryAgain}
         </button>
       </div>
+      {command && (
+        <div className="other-code">
+          <CommandLine command={command} label={KEY_WORDS.copy} />
+        </div>
+      )}
       {children}
     </div>
   );
@@ -715,8 +729,7 @@ function MachinePhone({
   // Install again is a setup run: the row waits on it.
   const settingUp = run?.name === target && run.status === "running";
   const busy = asking || settingUp;
-  const stop =
-    refused === null ? null : refusalOf(refused, name, backgroundShown(connection, botHomes));
+  const stop = refused === null ? null : refusalOf(refused, name, keyWordsOf(connection, botHomes));
   const make = (retry: boolean) => {
     const mine = ++asked.current;
     const still = stillOwned;
@@ -1194,7 +1207,11 @@ export function RemoveSheet({
   const name = calledOf(machine, here);
   const from = fromOf(machine, here);
   const ssh = machine.kind === "ssh";
-  const { connection, joining } = useClawtrateState();
+  const { connection, joining, botHomes } = useClawtrateState();
+  // What was typed for its bots goes with it, by its engine as the sheet opened on it.
+  const [engineId] = useState(() =>
+    engineToForget(machine.homeId, botHomes, machine.current ? connection.gatewayId : null),
+  );
   // This Mac's background engine as the sheet opened on it: the host does nothing once that isn't
   // so any more.
   const [drawn] = useState<BackgroundEngineDrawn | null>(() => {
@@ -1228,7 +1245,7 @@ export function RemoveSheet({
       bridge.invoke({ type: "backgroundEngineRemove", drawn }).then(
         (answer) => {
           // Done: Clawtrate restarts on its own engine, and the sheet stays as it is meanwhile.
-          if (answer.kind === "done") return;
+          if (answer.kind === "done") return forgetComputer(engineId);
           setBusy(false);
           if (answer.kind === "busy" || answer.kind === "refused") setRefused(answer.message);
           else if (answer.kind === "working") setRefused(BACKGROUND_WORDS.working);
@@ -1247,9 +1264,10 @@ export function RemoveSheet({
         (result) => {
           setBusy(false);
           if (unchanged(result)) return;
-          if (result.state === "removed")
+          if (result.state === "removed") {
+            forgetComputer(engineId);
             onRemoved({ line: W.removedCode(name, from), lingerOffCommand: null });
-          else failedOn("remove", result);
+          } else failedOn("remove", result);
         },
         () => {
           setBusy(false);
@@ -1262,9 +1280,10 @@ export function RemoveSheet({
       (result) => {
         setBusy(false);
         if (unchanged(result)) return;
-        if (result.state === "removed")
+        if (result.state === "removed") {
+          forgetComputer(engineId);
           onRemoved({ line: W.removedSsh(name), lingerOffCommand: lingerOf(result) });
-        else failedOn("remove", result);
+        } else failedOn("remove", result);
       },
       () => {
         setBusy(false);
@@ -1280,8 +1299,10 @@ export function RemoveSheet({
       (result) => {
         setBusy(false);
         if (unchanged(result)) return;
-        if (result.state === "removed") onClose();
-        else failedOn("forget", result);
+        if (result.state === "removed") {
+          forgetComputer(engineId);
+          onClose();
+        } else failedOn("forget", result);
       },
       () => {
         setBusy(false);
@@ -1510,12 +1531,16 @@ export function useEngineMachines({
   }, [active, bridge, keptNames]);
   const platform = bridge.info.setup?.platform;
   // The computers that run the bots of the one where they live now, from its engine's shell.
-  const { botHomes, workMachines: work = [] } = useClawtrateState();
+  const { botHomes, workMachines: work = [], botsElsewhere } = useClawtrateState();
   const here = hereIn(connection, platform, botHomes);
   const machines = machinesOf(connection, found, platform, botHomes);
-  // Only an engine that can be managed from here makes a work code.
+  // A work code is offered only by an engine that runs its bots on the computer that joins with it,
+  // and that can be managed from here.
   const canWork =
-    connection.engine === true && connection.canManage && connection.status === "connected";
+    connection.engine === true &&
+    connection.canManage &&
+    connection.status === "connected" &&
+    botsElsewhere === true;
   const [removingWork, setRemovingWork] = useState(false);
   const [phoneAsked, setPhoneAsked] = useState(phoneAsk);
   if (phoneAsked !== phoneAsk) {
@@ -1560,8 +1585,10 @@ export function useEngineMachines({
     setAt({ page: "machine", kind: at.kind, homeId: at.homeId });
   }
   const working = at.page === "work" ? work.find((each) => each.id === at.machineId) : undefined;
-  // A machine no longer listed (removed, or forgotten) takes the page back to the list.
-  const page = shown || working || at.page === "add" ? at : ({ page: "list" } as const);
+  // A machine no longer listed (removed, or forgotten) takes the page back to the list, and so does
+  // Add a computer on an engine that runs no bots elsewhere.
+  const adds = at.page === "add" && botsElsewhere === true;
+  const page = shown || working || adds ? at : ({ page: "list" } as const);
   const living = machines.find((each) => each.current)!;
   const home = living.kind === "here" ? sentence(here) : living.name;
   // A computer connected with a setup code is the one in use now: Add is done, so the list shows it.

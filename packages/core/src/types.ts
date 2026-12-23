@@ -36,6 +36,7 @@ import type { MachineState } from "./ssh-machines.ts";
 import type { LanState, PhoneJoined } from "./phone-wifi.ts";
 import type { MarkedNotice } from "./paired-devices.ts";
 import type { EngineWork } from "./move-bots.ts";
+import type { ComputerAsks } from "./computer-asks.ts";
 import type { Joining, JoinWait } from "./joining.ts";
 
 export type ConnectionStatus =
@@ -218,6 +219,12 @@ export type ConnectionState = {
    * False on an engine from before, which is sent the whole list.
    */
   botEdits?: boolean;
+  /**
+   * What bots can be made to ask about before each use (its welcome's `askFirst`): its own `tools`,
+   * by name, and on each agent program its own (`own`), connected ones (`connected`). Absent from an
+   * engine that can't.
+   */
+  askFirst?: { tools: string[]; on: Record<string, string[]> };
   /** The engine keeps bot teams (its welcome's `botTeams`). False on an engine from before. */
   botTeams?: boolean;
   /**
@@ -526,6 +533,18 @@ export type Bot = {
     writeOnly?: string[];
     status: { deny: Record<string, string>; writeOnly?: string };
   };
+  /**
+   * On the engine, the tools the bot asks about before each use, by pattern (`mcp__mail__send`),
+   * beside its rules, which win.
+   */
+  askFirst?: string[];
+  /**
+   * What can go on that list now: the engine's own tools (`ConnectionState.askFirst`) but those
+   * `without` names, and whether its connected ones can, or could once its agent's program
+   * ("needs-update") or Clawtrate on the computer it works on ("needs-update-there") is updated.
+   * Absent for a viewer that can't change it, and from an engine that doesn't say.
+   */
+  canAsk?: { without?: string[]; connected: boolean | "needs-update" | "needs-update-there" };
   /** On the engine, what the bot does without asking, as the person answered "Always allow". */
   allowed?: AllowedAction[];
   /**
@@ -567,6 +586,10 @@ export type Bot = {
    * starts nothing until one is. Present and true only then.
    */
   needsSubscription?: true;
+  /** On the engine, with a team, to a Member: it takes no message of theirs. */
+  cantChat?: true;
+  /** On the engine, with a team, to a Member: they can't start a new main chat with it. */
+  cantStartMain?: true;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
   cut?: string[];
 };
@@ -808,6 +831,13 @@ export type Task = {
    * ahead there without asking. Present only on a connection that may change Mac access.
    */
   mayUseMac?: true;
+  /**
+   * On the engine, with a team, to a Member: the chat isn't theirs to rename, pin, archive, bring
+   * back or give another model.
+   */
+  cantChange?: true;
+  /** On the engine, with a team, to a Member: they can't delete the chat, their own either. */
+  cantDelete?: true;
   /** Paths of fields cut to their bound. */
   cut?: string[];
 };
@@ -1019,6 +1049,16 @@ export type LimitLowered = {
   undone: boolean;
 };
 
+/** On the engine, someone of a team, as this connection is told of them. */
+export type PersonShown = {
+  /** None for the original owner until they gave one. */
+  name?: string;
+  /** The original owner. */
+  owner?: true;
+  /** The person this connection's device belongs to. */
+  you?: true;
+};
+
 export type TranscriptItem = {
   /** Stable display key. */
   id: string;
@@ -1146,6 +1186,13 @@ export type TranscriptItem = {
   sender?: "bot" | "check-in";
   /** On the engine, a person's message that came from Slack or Discord, and which of them. */
   via?: ChatServiceName;
+  /** On the engine, with a team, on a message a person sent: who. None when nobody is known to. */
+  from?: PersonShown;
+  /**
+   * On the engine, with a team, to a Member: the message isn't theirs to cancel, take back, send
+   * now, delete or unlink.
+   */
+  cantChange?: true;
   /**
    * On the engine, a system line the screen draws from these fields, in its own words; the item
    * has no blocks. Only the engine sets it, and only for a kind this build draws.
@@ -1678,7 +1725,8 @@ export type BotChanger = { name: string; role: "owner" | "manager" };
  * A line the engine wrote in a task: `skill-left`, something in a place of the bot's skills left as
  * it was (`in-the-way` at a skill's name, or the `place` itself), with the path in the bot's
  * folder; `skills-left`, how many more a turn left than it named; `bot-made`, the task's bot made
- * the bot `botId`, given the job `job` (cut, `jobCut`), which `makeId` undoes; `bot-renamed`, the
+ * the bot `botId`, given the job `job` (cut, `jobCut`), or as a copy of the bot then named
+ * `copyOf`, which `makeId` undoes; `bot-renamed`, the
  * task's bot renamed itself, which `renameId` undoes. `undone` once the record says so.
  */
 export type EngineLine =
@@ -1703,6 +1751,7 @@ export type EngineLine =
       makeId: string;
       job: string;
       jobCut: boolean;
+      copyOf?: string;
       undone: boolean;
     }
   | {
@@ -1884,7 +1933,12 @@ export type EngineLine =
       mark?: "can" | "done";
       works?: "here" | "marked";
       answered?: true;
-    };
+    }
+  /**
+   * `run-stopped`: with a team, who stopped the run `turnId`: the owner (`owner`), or the person
+   * `name` was then. Its item has no time: it belongs to the run.
+   */
+  | { kind: "run-stopped"; turnId: string; name?: string; owner?: true };
 
 /**
  * What a press on a proposal's card wrote (`brief-proposed` `receipt`): a brief turned on, or the
@@ -2096,6 +2150,10 @@ export type BotHome = {
    */
   connecting?: true;
   gatewayId?: string | null;
+  /** The engine it was last let in to, by its id, where `gatewayId` says none: ended, or offline. */
+  engineId?: string;
+  /** `tasksByBot` is its engine's own list, read since it connected. */
+  tasksRead?: true;
   /** Its engine's version, as that engine says it, while it is connected. */
   engineVersion?: string;
   /** Where that engine's own update stands, as `engineUpdate` says it where the bots live. */
@@ -2164,12 +2222,16 @@ export type ClawtrateState = {
   engineAgents?: EngineAgent[];
   /** On the engine, to a connection that manages it: the machines bots work on. */
   workMachines?: WorkMachine[];
+  /** On such an engine, only once it says its bots can work on one: nothing offers that before. */
+  botsElsewhere?: true;
   /** On the engine, the import running there, while one runs. */
   engineImport?: EngineImport;
   /** On an engine that moves this computer's bots to another it joined: whether it has, and the move. */
   engineWork?: EngineWork;
   /** To a connection that may change settings, on an engine where a device waits: those waiting. */
   joining?: Joining;
+  /** On the desktop app: a bot on another computer asks for a change to its computers. */
+  computerAsks?: ComputerAsks;
   /** On the engine, to its owner alone: the Google accounts and what each bot may do on them. */
   connections?: ConnectionsState;
   /** On the engine, to an Owner: Slack and Discord, where the engine offers them (`ServiceLinksState`). */
@@ -2710,6 +2772,11 @@ export interface ServiceLink extends Omit<ServiceLinkPlace, "placeId"> {
    */
   read: "off" | "asking" | "on" | null;
   /**
+   * Why the last try to turn that on changed nothing, until the next one. `other-account`: it was
+   * another account at Slack than the one that linked it.
+   */
+  readEnded?: "expired" | "admin" | "refused" | "other-account";
+  /**
    * Why the bot no longer answers there. `app-removed`, `sign-in-ended`, `permission-missing` and
    * `place-gone` are the channel service's own answers. `moved`: its person linked the place from
    * another engine. `ended`: the service has the link no more and said no reason. `cleanup`:
@@ -2790,6 +2857,8 @@ export interface ServiceWaitCard extends Omit<TaskServiceWait, "stands"> {
    * these accounts first. `canAllow`: allowing them for a request there ends that.
    */
   readFirst?: { accounts: string[]; canAllow: boolean };
+  /** The bot was given the last messages of the channel, or of the message's thread, to write it. */
+  read?: "channel" | "thread";
 }
 
 /** Why a reply isn't there, as the channel service says it. */

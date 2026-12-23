@@ -77,7 +77,7 @@ export function welcomed(
 ): ConnectionState {
   const operate = frame.scopes.includes("operate");
   // Said again by each welcome: one that says nothing of it leaves none from before.
-  const { google: _before, ...held } = connection;
+  const { google: _before, askFirst: _asked, ...held } = connection;
   const google = googleOf(frame);
   return {
     ...held,
@@ -107,6 +107,14 @@ export function welcomed(
     unknownAccounts: frame.unknownAccounts === true,
     pageRevisions: frame.pageRevisions === true,
     botEdits: frame.botEdits === true,
+    ...(frame.askFirst && {
+      askFirst: {
+        tools: [...frame.askFirst.tools],
+        on: Object.fromEntries(
+          Object.entries(frame.askFirst.on).map(([agent, kinds]) => [agent, [...kinds]]),
+        ),
+      },
+    }),
     queueSends: frame.queueSends === true,
     handTo: operate && frame.handTo !== undefined,
     library: frame.library === true,

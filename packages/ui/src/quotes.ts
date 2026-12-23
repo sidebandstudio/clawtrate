@@ -100,6 +100,13 @@ export function dropQuotes(gatewayId: string | null, taskKey: string): void {
   for (const listener of [...listeners]) listener(null);
 }
 
+/** The places passages wait in. */
+export const quotePlaces = (): { gatewayId: string; taskKey: string }[] =>
+  [...held.keys()].map((key) => {
+    const at = key.indexOf("\n");
+    return { gatewayId: key.slice(0, at), taskKey: key.slice(at + 1) };
+  });
+
 /** Whether passages wait under `taskKey`, for whichever session: a draft holds them there. */
 export const quotesKeptAt = (gatewayId: string | null, taskKey: string): boolean => {
   const key = keyOf({ gatewayId, taskKey });

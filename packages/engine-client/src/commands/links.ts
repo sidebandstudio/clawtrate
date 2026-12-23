@@ -86,7 +86,8 @@ export const LINK_COMMANDS = {
     return command.keys.flatMap((key) => {
       const task = tasks.find((each) => each.key === key);
       if (task === undefined) return [];
-      const thread = { link: { gateway: engineId, key }, title: task.title };
+      // A link's label goes out with the message: this device's own credential stays out of it.
+      const thread = { link: { gateway: engineId, key }, title: client.hideOwn(task.title) };
       return threadLinkMarkdown(thread.link, thread.title) === null ? [] : [thread];
     });
   },

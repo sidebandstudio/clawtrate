@@ -74,6 +74,13 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
           status: bot.ruleStatus,
         },
       }),
+    ...(bot.askFirst !== undefined && { askFirst: [...bot.askFirst] }),
+    ...(bot.canAsk !== undefined && {
+      canAsk: {
+        ...(bot.canAsk.without && { without: [...bot.canAsk.without] }),
+        connected: bot.canAsk.connected,
+      },
+    }),
     ...(bot.allowed !== undefined && { allowed: bot.allowed.map((each) => ({ ...each })) }),
     ...(bot.allowedAt !== undefined && { allowedAt: [...bot.allowedAt] }),
     ...(bot.keptAlways !== undefined && { keptAlways: [...bot.keptAlways] }),
@@ -84,6 +91,8 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
     ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
     ...(bot.worksOn !== undefined && { worksOn: bot.worksOn }),
     ...(bot.needsSubscription === true && { needsSubscription: true as const }),
+    ...(bot.cantChat === true && { cantChat: true as const }),
+    ...(bot.cantStartMain === true && { cantStartMain: true as const }),
     // Undo of a rename is offered only for the one it can still undo.
     ...(bot.renameId !== null && bot.previousName !== null ? { renameId: bot.renameId } : {}),
   };
@@ -259,6 +268,8 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.personAtMac === true && { personAtMac: true as const }),
     ...(task.usesMac === true && { usesMac: true as const }),
     ...(task.mayUseMac === true && { mayUseMac: true as const }),
+    ...(task.cantChange === true && { cantChange: true as const }),
+    ...(task.cantDelete === true && { cantDelete: true as const }),
   };
 }
 
@@ -400,6 +411,8 @@ export function foldShell(
     ?.slice(0, MAX_WORK_MACHINES)
     .map((machine) => machineOf(machine, offers));
   const sameMachines = JSON.stringify(workMachines) === JSON.stringify(state.workMachines);
+  // Whether its bots can work on one: an engine that says nothing runs none there.
+  const elsewhere = shell.botsElsewhere === true;
   const running = importOf(shell);
   const sameImport = JSON.stringify(running) === JSON.stringify(state.engineImport);
   // Whether this computer joined another engine, and its last move there.
@@ -455,6 +468,7 @@ export function foldShell(
     sameTunnel &&
     sameOwner &&
     sameMachines &&
+    elsewhere === (state.botsElsewhere === true) &&
     sameWork &&
     sameJoining
   )
@@ -462,7 +476,7 @@ export function foldShell(
   // An import that ended leaves the state, and so does work an engine no longer sends.
   const { connections: _accounts, serviceLinks: _links, workMachines: _machines, ...base } = state;
   const { engineImport: _ended, engineWork: _work, joining: _joins, ...others } = base;
-  const { botTeams: _teams, ...rest } = others;
+  const { botTeams: _teams, botsElsewhere: _elsewhere, ...rest } = others;
   const { lan: _gone, tunnel: _tunnel, ownersDevice: _was, ...connection } = state.connection;
   return {
     ...rest,
@@ -470,6 +484,7 @@ export function foldShell(
     ...(serviceLinks && { serviceLinks }),
     ...(botTeams && { botTeams: sameTeams ? state.botTeams! : botTeams }),
     ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
+    ...(elsewhere && { botsElsewhere: true as const }),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
     discovery: sameDiscovery ? held : discovery,

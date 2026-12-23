@@ -50,6 +50,7 @@ import {
   openForStart,
   restoreOwn,
   retireAtCommit,
+  sentBackFrom,
   writeAttempt,
   type HomeLock,
   type Opened,
@@ -72,6 +73,7 @@ import { createLan, LAN_NOT_AVAILABLE, type Lan, type LanSetUp } from "./lan/lan
 import { EngineRecord } from "./record.ts";
 import type { Payload } from "./wire/frames.ts";
 import { COMPUTER_USE, type ComputerHost } from "./computer.ts";
+import { askedUpdates } from "./asked-update.ts";
 import { computerNames } from "./computer-names.ts";
 import { createComputerRequests } from "./computer-requests.ts";
 import { ENGINE_RULES } from "./rules.ts";
@@ -112,6 +114,7 @@ import {
 import { createLimitReads } from "./subscriptions/limit-reads.ts";
 import type { Command, CommitResult } from "./types.ts";
 import { IN_APP_UPDATE, updateCallers, type StartUpdate } from "./update-calls.ts";
+import { updateRuns } from "./update.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type Worker } from "./worker.ts";
 import { findT3 } from "./t3code/find.ts";
 import { createT3Watcher, type T3Watcher } from "./t3code/watch.ts";
@@ -510,6 +513,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let programs: AgentWork | undefined;
   // The owner's apps that carry out a change to their computers, as the server and the tools share it.
   const computers = createComputerRequests();
+  let asked: ReturnType<typeof askedUpdates> | undefined;
   let control: ControlSocket | undefined;
   let tunnel: Tunnel | undefined;
   let lan: Lan | undefined;
@@ -545,6 +549,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     running = false;
     stopLooking();
     stopWaiting();
+    asked?.close();
     try {
       // No check-in fires once the close has begun.
       scheduler?.stop();
@@ -623,6 +628,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(importFrom === undefined ? IMPORT_UNAVAILABLE.deciders : {}),
     };
     const version = options.version ?? ENGINE_VERSION;
+    const sentBack = sentBackFrom(folder, version, options.programRoot);
     const opened = openForStart(folder, {
       version,
       now: clock.now(),
@@ -751,6 +757,25 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(setUp === undefined ? {} : { setUp }),
     });
     const names = computerNames(record.deviceRows(), options.computer?.host);
+    // The process that waited for them has ended: no app tells this one how those end.
+    if (record.view((state) => state.computersGoingOn().length > 0))
+      record.commit({
+        id: `computer-adds-left:${randomUUID()}`,
+        kind: "computer.adds.left",
+        payload: { mac: names.own() },
+        at: clock.now(),
+      });
+    const updates = updateCallers({
+      record,
+      home: folder,
+      ...(options.update === undefined ? {} : { start: options.update }),
+    });
+    asked = askedUpdates({
+      ...{ record, updates, version, computer: names.own, clock },
+      runs: () => options.programRoot !== undefined && updateRuns(options.programRoot),
+      // Every engine but the desktop app's own is started with the program.
+      inApp: options.update === undefined,
+    });
     const t3Code: T3CodeReach | undefined =
       options.t3Code ??
       (setUp === undefined
@@ -764,6 +789,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       record,
       programs,
       computers,
+      ...(IN_APP_UPDATE && { updates: asked }),
       botsRoot,
       home: folder,
       files,
@@ -893,11 +919,6 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...(log && { log }),
       });
     }
-    const updates = updateCallers({
-      record,
-      home: folder,
-      ...(options.update === undefined ? {} : { start: options.update }),
-    });
     const screen =
       options.control?.platform === "linux" &&
       !tools.computer &&
@@ -1056,6 +1077,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         stopLooking = clock.after(EXPIRED_LOOK_MS, lookForExpired);
       };
       lookForExpired();
+      // This is the engine the update ended on: the bot's task says how it went.
+      asked?.sayRestarted(sentBack);
       if (!checked) {
         checkMainTasks(record, clock.now());
         // An import left running by a process that ended has stopped, whether or not this one
@@ -1096,7 +1119,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           read: (botId) => readSkills(botsRoot, botId),
           place: shared.place,
         },
-        onlyAnswers: (turn) => limitedInput(made.record, botsRoot, turn, fileBytes),
+        onlyAnswers: (turn) => limitedInput(made.record, botsRoot, turn, fileBytes, chats?.channel),
         changes: {
           look: (botId, turnId) => {
             const look = lookAt(record, botsRoot, botId);

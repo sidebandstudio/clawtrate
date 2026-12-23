@@ -994,6 +994,31 @@ for (const theme of ["dark", "light"] as const) {
         await switchEach(settingsPage(page), ["mac-mini", "studio"]);
       });
 
+      test("#4124: removing a computer takes along what was typed for its bots, and no other's", async ({
+        page,
+      }) => {
+        await open(page, theme, MACHINES);
+        await page.evaluate(() => {
+          for (const each of ["homelab", "mac-mini", "studio"])
+            localStorage.setItem(`clawtrate.draft.engine:home-${each}-engine|beds`, "Water them");
+        });
+        for (const [each, button] of [
+          ["homelab", /^Remove Clawtrate from homelab/],
+          ["studio", /^Remove/],
+        ] as const) {
+          const settings = await computersAgain(page);
+          await row(settings, each).locator(".mh-open").click();
+          await settings.getByRole("button", { name: button }).click();
+          const sheet = page.getByTestId("machine-remove");
+          await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+          await expect(sheet).toHaveCount(0);
+        }
+        const drafts = await page.evaluate(() =>
+          Object.keys(localStorage).filter((key) => key.endsWith("|beds")),
+        );
+        expect(drafts).toEqual(["clawtrate.draft.engine:home-mac-mini-engine|beds"]);
+      });
+
       test("#3872: Add a computer while a setup runs opens that setup, and starts no other", async ({
         page,
       }) => {

@@ -1848,6 +1848,7 @@
     display: none;
   }
 
+  .r-event[data-waits] small,
   .r-event .r-event-text small {
     display: block;
   }

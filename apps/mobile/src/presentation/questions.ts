@@ -33,6 +33,7 @@ import {
 } from "@clawtrate/core";
 import {
   answeredRows,
+  closedWithAccounts,
   questionNote,
   type AnsweredRow,
 } from "../../../../packages/ui/src/cards/model.ts";
@@ -292,6 +293,7 @@ export function settledNote(
   card: QuestionCard,
   run: Pick<Run, "state" | "outcomeKnown"> | undefined,
 ): string {
+  if (closedWithAccounts(card)) return questionNote(card, run);
   if (
     card.status === "expired" ||
     (card.status === "closed" && !(run && isTerminal(run.state) && run.outcomeKnown))

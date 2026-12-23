@@ -81,6 +81,7 @@ const opener = { isConnected: true, closest: () => null, focus: vi.fn(() => take
 beforeEach(async () => {
   dialogs = {};
   drawn = true;
+  opener.isConnected = true;
   opener.focus.mockClear();
   vi.stubGlobal("document", { activeElement: opener, body: {} });
   vi.stubGlobal("requestAnimationFrame", (work: () => void) => work());
@@ -218,4 +219,51 @@ it("#531: with its opener gone or inert, a closed sheet gives the keyboard to it
     expect(fallback.focus).toHaveBeenCalledOnce();
     expect(away.focus).not.toHaveBeenCalled();
   }
+});
+
+it("#4996: with what opened it gone, closing a sheet gives the keyboard to the chat's message field", async () => {
+  const field = {
+    isConnected: true,
+    closest: () => null,
+    getClientRects: () => [{}],
+    focus: vi.fn(() => takes(field)),
+  };
+  const body = {};
+  opener.isConnected = false;
+  vi.stubGlobal("document", {
+    activeElement: body,
+    body,
+    querySelector: (selector: string) => (selector === ".composer-input" ? field : null),
+  });
+  await draw([]);
+  expect(opener.focus).not.toHaveBeenCalled();
+  expect(field.focus).toHaveBeenCalledOnce();
+});
+
+it("#531: with what opened it gone, a closed sheet gives the chat the keyboard at once, and leaves it where it moved after", async () => {
+  const frames: (() => void)[] = [];
+  vi.stubGlobal("requestAnimationFrame", (work: () => void) => frames.push(work));
+  const nextFrame = () => frames.splice(0).forEach((work) => work());
+  const field = {
+    isConnected: true,
+    closest: () => null,
+    getClientRects: () => [{}],
+    focus: vi.fn(() => takes(field)),
+  };
+  const body = {};
+  vi.stubGlobal("document", {
+    activeElement: opener,
+    body,
+    querySelector: (selector: string) => (selector === ".composer-input" ? field : null),
+  });
+  await draw(["first", "second"]);
+  opener.isConnected = false;
+  await draw(["first"]);
+  expect(document.activeElement).toBe(field);
+  const row = {};
+  takes(row);
+  nextFrame();
+  expect(document.activeElement).toBe(row);
+  expect(field.focus).toHaveBeenCalledOnce();
+  expect(opener.focus).not.toHaveBeenCalled();
 });

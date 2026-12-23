@@ -366,7 +366,9 @@ export function engineLineWords(
           ? `${line.name} was removed.`
           : working
             ? `Removing ${line.name}…`
-            : `${bot} made ${line.name}.`,
+            : line.copyOf === undefined
+              ? `${bot} made ${line.name}.`
+              : `${bot} made a copy of ${line.copyOf}, called ${line.name}.`,
       );
     case "bot-renamed":
       return plain(

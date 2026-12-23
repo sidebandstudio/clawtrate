@@ -66,7 +66,7 @@ const need = (context: ToolContext): ToolPrograms =>
   context.programs ?? refuse(SUBSCRIPTION_REFUSALS.noPrograms);
 
 /** An engine call as the app sends it: its value, or its refusal in the engine's own words. */
-async function called(
+export async function called(
   programs: ToolPrograms,
   kind: string,
   payload: Record<string, unknown>,
@@ -78,7 +78,7 @@ async function called(
   return "refused" in answered ? refuse(answered.refused) : answered.value;
 }
 
-const agentRow = (programs: ToolPrograms, agent: BotAgent): ShellAgent | undefined =>
+export const agentRow = (programs: ToolPrograms, agent: BotAgent): ShellAgent | undefined =>
   programs.list().find((each) => each.agent === agent);
 
 /**
@@ -86,7 +86,11 @@ const agentRow = (programs: ToolPrograms, agent: BotAgent): ShellAgent | undefin
  * agent's sign-in here, and `sign_in_agent` would take this turn's words. Else the person signs it
  * in, as from a routine's run, a paired device, or for an agent signed in from Terminal.
  */
-const opensSignIn = (context: ToolContext, programs: ToolPrograms, subscription: Subscription) =>
+export const opensSignIn = (
+  context: ToolContext,
+  programs: ToolPrograms,
+  subscription: Pick<Subscription, "agent" | "id">,
+) =>
   agentRow(programs, subscription.agent)?.canSignIn === true &&
   signInOpens(subscription.agent, subscription.id, context);
 

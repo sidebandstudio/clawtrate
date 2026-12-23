@@ -35,6 +35,7 @@ import { checkCall, checkNoCall } from "./call.ts";
 import { checkDictate, checkKeptDictate } from "./dictate.ts";
 import { debuggingPort } from "./desktop-driver.ts";
 import { computerLinkIdle } from "./first-run/computer.ts";
+import { hostCheck, hostCheckProblem, type Answer } from "./computer-host.ts";
 import { quitWithin } from "./quit.ts";
 import { dictionaryRequests, requestsSoFar } from "./net-log.ts";
 import {
@@ -158,6 +159,30 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   const { connection } = (await hello()).state;
   expect(connection.status).toBe("connected");
   expect(connection.gatewayUrl).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/ws$/);
+  // #2880: an installed Windows app's engine has no computer host. Asked to stop computer use in a
+  // task that doesn't exist, which changes nothing, it refuses the call as unknown. The page reads
+  // the engine's devices before and after, so the refusal is the engine's own (computer-host.ts).
+  if (WINDOWS) {
+    expect(connection.scopes).toContain("manage");
+    const { gatewayId, target } = connection;
+    const answers = await page.evaluate(
+      (commands) =>
+        Promise.all(
+          commands.map((command) =>
+            (
+              window as unknown as { clawtrateHost: { send(command: object): Promise<unknown> } }
+            ).clawtrateHost
+              .send(command)
+              .then(
+                (value): Answer => ({ value }),
+                (error: unknown) => ({ refused: String((error as Error).message ?? error) }),
+              ),
+          ),
+        ),
+      hostCheck({ gatewayId, target }),
+    );
+    expect(hostCheckProblem(answers), "the engine has no computer host").toBeNull();
+  }
   const listens = await new Promise<boolean>((resolve) => {
     const socket = new WebSocket(connection.gatewayUrl!);
     socket.onopen = () => {

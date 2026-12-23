@@ -15,11 +15,14 @@ The host holds these by name. No value is in the repository. A service missing o
 | `SLACK_CLIENT_ID`        | The Slack app's client id.                                               |
 | `SLACK_CLIENT_SECRET`    | The Slack app's client secret.                                           |
 | `SLACK_SIGNING_SECRET`   | What Slack signs each event with.                                        |
+| `SLACK_READ_CHANNEL`     | `on` lets a bot read its linked channel. Anything else is off.           |
 | `DISCORD_APPLICATION_ID` | The Discord app's id.                                                    |
 | `DISCORD_PUBLIC_KEY`     | The key Discord signs each command with, in hex.                         |
 | `DISCORD_CLIENT_SECRET`  | The Discord app's client secret.                                         |
 | `DISCORD_LISTENER_KEY`   | The listener's public key. Without it there is no listener.              |
 | `CHAT_DAY_REQUESTS`      | What the host allows in a day. Without it, the free plan's 100,000.      |
+
+`SLACK_READ_CHANNEL` stays off. While it is, Clawtrate offers no Read channel, and the service refuses to turn it on or to read. Once it is `on`, the Slack app has to have `channels:history` and `channels:read` among its bot permissions. Only the person who turns Read channel on is asked for them. Turn it on only after a release of the Mac app that can turn Read channel off is out: an older one shows the switch and can't change it.
 
 Slack sends events to `/slack/events` and presses and shortcuts to `/slack/actions`. Its message shortcut has the callback id `ask`. Discord sends commands to `/discord/interactions` and webhook events to `/discord/events`. The return addresses are `/slack/return` and `/discord/return`. `/open/slack` is the page that a button in Slack leads to, since those open only web addresses. It opens `clawtrate://connections/slack` and says in words where that is. `/open` is the same for a line that says a bot waits, in Slack and in Discord. It opens `clawtrate://open`, which names nothing and approves nothing. Clawtrate comes forward and looks at its own list, “Needs you”: one request opens in its task, at its card, and of several the list shows, with the keyboard on the first. Where a device waits to be let in, the list shows too, and the link never opens or answers that question. With none, with a dialog open, or where words typed on a page would be lost, the app stays where it was.
 
@@ -39,7 +42,7 @@ The listener hears one person 40 times a minute and 100 times a day. Commands an
 
 Discord sends mentions and direct messages only over a connection that stays open, signed in as the app's bot. The listener is the small program that holds it ([`src/listener`](../../packages/chat-service/src/listener)). It connects out to Discord and to the service, and opens no port. It keeps no message: what the service hasn't taken yet waits in memory. The two ends check each other's words against [`protocol.ts`](../../packages/chat-service/src/listener/protocol.ts), which lists the only posts the service can ask for.
 
-A line that says a bot works, and the line of an answer that is ready, are kept with a nonce before they are posted, and with the message's id once Discord has said it. When nobody here heard that answer, the same post goes again with the same nonce: Discord then gives the message it already made. It knows a nonce for a few minutes only, so the room's alarm looks for such a line a minute after its post, and nobody asks for it after three. That is one more alarm for a line, also where the id came at once: a direct message costs one more request and six more written rows for it.
+A line that says a bot works, and the line of an answer that is ready, are kept with a nonce before they are posted, and with the message's id once Discord has said it. When nobody here heard that answer, the same post goes again with the same nonce: Discord then gives the message it already made. It knows a nonce for a few minutes only, so the room's alarm looks for such a line a minute after its post, and nobody asks for it after three. That is one more alarm for a line, also where the id came at once: a direct message costs one more request and six more written rows for it. An offer of a new chat in a direct message is kept the same way. The alarm doesn't look for it, as its words aren't kept: it is asked for as it is settled.
 
 It isn't set up anywhere yet. It needs Linux with systemd and Node 26.
 

@@ -224,6 +224,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "serviceLinks.cancel": "manage",
   "serviceLinks.bot": "manage",
   "serviceLinks.use": "manage",
+  "serviceLinks.read": "manage",
   "serviceLinks.unlink": "manage",
   "serviceLinks.retry": "manage",
   "serviceLinks.waiting": "manage",

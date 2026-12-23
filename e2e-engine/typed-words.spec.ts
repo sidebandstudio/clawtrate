@@ -1,0 +1,231 @@
+// What a person typed and hasn't sent or saved, over a restart of the app (#4124), as a page that is
+// loaded again: a question's own answer and a new bot's form have their words back, each only where
+// they were typed, and nothing goes to the engine by itself. Sent, they are kept nowhere, and what
+// was typed for a bot goes with it when it is deleted. The engine is this file's own (gaps-engine.ts).
+
+import { expect, test, type Page } from "@playwright/test";
+import { answeredAs } from "./answers.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
+import { startGapsEngine, type GapsEngine } from "./gaps-engine.ts";
+import { seedBot } from "./seed.ts";
+import { settingsPage } from "./settings-page.ts";
+
+let own: GapsEngine;
+test.beforeAll(async () => {
+  own = await startGapsEngine();
+});
+test.afterAll(async () => own?.stop());
+
+const QUESTION = "Which trail should I map?";
+const card = (page: Page) => page.getByTestId("question-card");
+const ownAnswer = (page: Page) => card(page).getByPlaceholder("Type your own answer");
+const botRow = (page: Page, name: string) =>
+  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}(,|$)`) });
+/** All the page keeps for its next start. */
+const kept = (page: Page) => page.evaluate(() => JSON.stringify({ ...localStorage }));
+
+async function openBot(page: Page, name: string) {
+  await botRow(page, name).click();
+  await expect(botRow(page, name)).toHaveAttribute("aria-current", "true");
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+}
+/** The bot asks its question, and waits for the answer. */
+async function asks(page: Page, name: string, message = "Please pick a trail with me") {
+  await openBot(page, name);
+  const field = page.getByTestId("composer-input");
+  await field.fill(message);
+  await field.press("Enter");
+  await expect(card(page)).toHaveAttribute("data-state", "pending");
+}
+async function newBot(page: Page) {
+  await page.keyboard.press("ControlOrMeta+n");
+  const dialog = page.getByTestId("new-bot");
+  await expect(dialog.getByRole("heading", { name: "New bot" })).toBeVisible();
+  return dialog;
+}
+
+test("#4124: what was typed and not sent is back after a restart, only where it was typed, and nothing was sent or saved by itself", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Alder");
+  await seedBot(own.url, "Birch");
+  // The command types the page sends its host.
+  const sent: string[] = [];
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const request = JSON.parse(String(message)) as { command?: { type: string } };
+      if (request.command) sent.push(request.command.type);
+      server.send(message);
+    });
+    server.onMessage((message) => ws.send(message));
+  });
+  await page.goto(own.url);
+  await asks(page, "Birch");
+  await asks(page, "Alder");
+  await ownAnswer(page).fill("Coast path");
+  const dialog = await newBot(page);
+  await dialog.getByRole("textbox", { name: "Name" }).fill("Fern");
+  await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Waters the beds");
+
+  // An answer nothing ended, last changed 31 days ago.
+  await page.evaluate(() =>
+    localStorage.setItem(
+      "clawtrate.draft.kept/engine:e|t|q|question",
+      `${Date.now() - 31 * 24 * 60 * 60_000} {"trail":"Old answer"}`,
+    ),
+  );
+  sent.length = 0;
+  await page.reload();
+  // Another bot's question has none of it.
+  await openBot(page, "Birch");
+  await expect(card(page).locator(".request-title")).toHaveText(QUESTION);
+  await expect(ownAnswer(page)).toHaveValue("");
+  await openBot(page, "Alder");
+  await expect(ownAnswer(page)).toHaveValue("Coast path");
+  await expect(card(page)).toHaveAttribute("data-state", "pending");
+  await expect.poll(() => kept(page)).not.toContain("Old answer");
+  const again = await newBot(page);
+  await expect(again.getByRole("textbox", { name: "Name" })).toHaveValue("Fern");
+  await expect(again.getByRole("textbox", { name: "What is it for?" })).toHaveValue(
+    "Waters the beds",
+  );
+  await expect(botRow(page, "Fern")).toHaveCount(0);
+  expect(sent.length).toBeGreaterThan(0);
+  // It read and followed; none of these is a change.
+  const changes =
+    /^(send|steer|answer|dismiss|decide|approve|create|save|change|add|set|delete)[A-Z]/;
+  expect(sent.filter((type) => changes.test(type))).toEqual([]);
+
+  // Emptied, or sent, it is kept nowhere.
+  await again.getByRole("textbox", { name: "Name" }).fill("");
+  await again.getByRole("textbox", { name: "What is it for?" }).fill("");
+  await again.getByRole("button", { name: "Close" }).click();
+  await ownAnswer(page).press("Enter");
+  await answeredAs(page, QUESTION, "Coast path");
+  await expect.poll(() => kept(page)).not.toContain("Coast path");
+  const left = await kept(page);
+  expect(left).not.toContain("Fern");
+  expect(left).not.toContain("Waters the beds");
+});
+
+test("#4124: what was typed for a bot goes with it: at once when it can't come back, and at the next start once Undo is over", async ({
+  page,
+}) => {
+  for (const [name, folder] of [
+    ["Hawthorn", true],
+    ["Rowan", false],
+  ] as const) {
+    await seedBot(own.url, name);
+    await page.goto(own.url);
+    await asks(page, name);
+    await ownAnswer(page).fill(`Answer for ${name}`);
+    await page.getByTestId("composer-input").fill(`Draft for ${name}`);
+    const words = [`Answer for ${name}`, `Draft for ${name}`];
+    for (const each of words) expect(await kept(page)).toContain(each);
+    if (!(await page.getByTestId("work-panel").isVisible()))
+      await page.keyboard.press("ControlOrMeta+\\");
+    await openBotSettings(page);
+    await page.getByRole("button", { name: "Delete bot…" }).click();
+    const dialog = page.getByTestId("delete-bot");
+    if (folder)
+      await dialog.getByRole("checkbox", { name: "Also remove this bot's folder" }).check();
+    await dialog.getByTestId("delete-type").fill(name);
+    await dialog.getByRole("button", { name: `Delete ${name}` }).click();
+    await expect(botRow(page, name)).toHaveCount(0);
+    if (!folder) {
+      await expect(page.getByTestId("rail-notice")).toContainText(`${name} was deleted`);
+      for (const each of words) expect(await kept(page)).toContain(each);
+      await page.reload();
+    }
+    for (const each of words) await expect.poll(() => kept(page)).not.toContain(each);
+  }
+});
+
+test("#4124: the answer to a question marked secret is never in the browser's storage", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Juniper");
+  await page.goto(own.url);
+  await asks(page, "Juniper", "Please ask for the gate key");
+  await ownAnswer(page).fill("made-up-gate-key");
+  expect(await kept(page)).not.toContain("made-up-gate-key");
+  // The message box answers it too.
+  const box = page.getByTestId("composer-input");
+  await box.fill("made-up-shed-key");
+  await expect(box).toHaveValue("made-up-shed-key");
+  expect(await kept(page)).not.toContain("made-up-shed-key");
+  // Its card away and back, it is still there; a restart ends it.
+  await seedBot(own.url, "Linden");
+  await openBot(page, "Linden");
+  await openBot(page, "Juniper");
+  await expect(ownAnswer(page)).toHaveValue("made-up-gate-key");
+  await expect(box).toHaveValue("made-up-shed-key");
+  await page.reload();
+  await expect(ownAnswer(page)).toHaveValue("");
+  await expect(box).toHaveValue("");
+});
+
+test("#4124: a change typed over a bot's own skill is there after Undo, and never in a later skill of its name", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Maple");
+  await page.goto(own.url);
+  await openBot(page, "Maple");
+  if (!(await page.getByTestId("work-panel").isVisible()))
+    await page.keyboard.press("ControlOrMeta+\\");
+  await openBotSettings(page);
+  const skills = page.getByTestId("bot-skills");
+  const skill = page.getByTestId("skill-page");
+  const add = async (text: string) => {
+    await skills.getByRole("button", { name: "Add skill" }).click();
+    const form = page.getByTestId("skill-add");
+    await form.getByRole("textbox", { name: "Name" }).fill("tide-table");
+    await form.getByRole("textbox", { name: "Description" }).fill("Read the tide table");
+    await form.getByRole("textbox", { name: "Instructions" }).fill(text);
+    await form.getByRole("button", { name: "Add skill" }).click();
+    await expect(skill.getByRole("heading", { name: "tide-table" })).toBeVisible();
+  };
+  const remove = async () => {
+    // From its page in Settings, back to the bot's own settings.
+    await page.getByRole("button", { name: "Back to chats" }).click();
+    await openBotSettings(page);
+    const back = skill.getByRole("button", { name: "Back to settings" });
+    await expect(skills.or(back)).toBeVisible();
+    if (await back.isVisible()) await back.click();
+    await skills.getByRole("button", { name: /^tide-table/ }).click();
+    await skill.getByRole("button", { name: "Remove" }).click();
+    // The list may still be loading behind it, under a status of its own.
+    await expect(
+      skills.getByRole("status").filter({ hasText: "Removed tide-table" }),
+    ).toBeVisible();
+  };
+  /** Its page in Settings › Skills. */
+  const open = async () => {
+    await page.keyboard.press("ControlOrMeta+,");
+    await settingsPage(page).getByRole("button", { name: "Skills", exact: true }).click();
+    // Settings may still be on the skill's page.
+    const row = page.getByTestId("skills-page").getByRole("button", { name: /^tide-table/ });
+    const title = page.locator("#b-section-title", { hasText: "tide-table" });
+    await expect(row.or(title).first()).toBeVisible();
+    if (await row.isVisible()) await row.click();
+    await expect(page.locator("#b-section-title")).toHaveText("tide-table");
+  };
+  const field = page.getByTestId("skill-edit").getByRole("textbox", { name: "Instructions" });
+  await add("High water first.");
+  await open();
+  await page.getByRole("button", { name: "Edit tide-table" }).click();
+  await field.fill("Low water first, then high.");
+  await remove();
+  await skills.getByRole("button", { name: "Undo" }).click();
+  await expect(skills.getByRole("button", { name: /^tide-table/ })).toBeVisible();
+  await open();
+  await expect(field).toHaveValue("Low water first, then high.");
+  // Removed again, and another made under its name.
+  await remove();
+  await add("Springs and neaps.");
+  await open();
+  await expect(page.getByTestId("skill-says")).toContainText("Springs and neaps.");
+  await expect(field).toHaveCount(0);
+  await expect.poll(() => kept(page)).not.toContain("Low water first");
+});

@@ -422,6 +422,10 @@ describe("several computers", () => {
     const { box, mini, fakes, runtime } = await four();
     await connectedEach(runtime);
     await switchTo(runtime, "mini", "Bea");
+    const homeOf = () => runtime.client.state.botHomes!.find((home) => home.name === "box")!;
+    const engineId = homeOf().gatewayId;
+    expect(engineId).toEqual(expect.any(String));
+    expect(homeOf()).not.toHaveProperty("engineId");
 
     // Its forward drops, and its engine let this device go meanwhile: connecting again says so.
     const [onBox] = await box.devices();
@@ -440,6 +444,8 @@ describe("several computers", () => {
     expect(clients.get(idOf(runtime, "studio"))?.state.connection.status).toBe("connected");
     expect(clients.get(idOf(runtime, "office"))?.state.connection.status).toBe("connected");
     expect(clients.has(idOf(runtime, "box"))).toBe(false);
+    // Which engine it was is still said, so what was typed for it can go with it (#4124).
+    expect(homeOf()).toMatchObject({ ended: true, gatewayId: null, engineId });
     expect((await mini.devices()).length).toBe(1);
   });
 
@@ -3083,6 +3089,24 @@ describe("#4178: a name of the person's own for a computer", () => {
       ownName: "studio",
       called: undefined,
     });
+  });
+
+  it("#3873: a rename that is only for the name before it leaves one given since, of either kind", async () => {
+    const { runtime, boxId, studioId } = await two();
+    for (const [id, own] of [
+      [boxId, "box"],
+      [studioId, "studio"],
+    ] as const) {
+      await rename(runtime, id, "Den");
+      expect(await runtime.rename(id, null, "Attic")).toEqual({ state: "changed" });
+      expect(namesOf(runtime, id).name).toBe("Den");
+      const replaced = vi.fn<(called: string | null) => void>();
+      expect(await runtime.rename(id, null, "Den", replaced)).toEqual({ state: "renamed" });
+      expect(replaced.mock.calls).toEqual([["Den"]]);
+      expect(namesOf(runtime, id).name).toBe(own);
+      // Asked again, it is done already.
+      expect(await runtime.rename(id, null, "Den")).toEqual({ state: "renamed" });
+    }
   });
 
   it("#4178: it stays through a relaunch, and a cleared one stays cleared", async () => {

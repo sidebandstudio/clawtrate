@@ -11,6 +11,7 @@ import {
   idleInstallHold,
   idleInstallQuit,
   type IdleFacts,
+  LEFT_WORDS_MS,
 } from "../../src/main/update/idle-install.ts";
 import type { UpdateInstaller } from "../../src/main/update/install.ts";
 import { createUpdatePreferenceStore } from "../../src/main/update/preferences.ts";
@@ -164,7 +165,8 @@ describe("#4317: the decision", () => {
       { engine: engine([task("waiting", { waitingFor: "approval", asking: live })]) },
       "run-waiting",
     ],
-    ["a composer holds something unsent", { unsent: true }, "unsent"],
+    ["a file, a passage or a recording isn't sent", { unsent: true }, "unsent"],
+    ["words were typed in a field today", { unsent: NOW - LEFT_WORDS_MS + 1 }, "unsent"],
     [
       "a paired device sent something in the last 10 minutes",
       { devices: [{ id: "phone", activeAt: NOW - IDLE_INSTALL_AFTER_MS + 1 }] },
@@ -195,6 +197,10 @@ describe("#4317: the decision", () => {
   ])("#4317: holds it when %s, alone", (_name, change, hold) => {
     expect(idleInstallHold({ ...idle(), ...change })).toBe(hold);
   });
+});
+
+it("#4124: words left in a field for a day keep no old version here", () => {
+  expect(idleInstallHold({ ...idle(), unsent: NOW - LEFT_WORDS_MS })).toBeNull();
 });
 
 describe("#4317: what the install needs", () => {

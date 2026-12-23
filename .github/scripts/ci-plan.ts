@@ -298,6 +298,12 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/key-words.ts",
   // Paired devices asks whether one is the owner's in the engine's own words.
   "packages/engine/src/devices/mark-words.ts",
+  // Updates says why there is no update in the engine's own words.
+  "packages/engine/src/update-words.ts",
+  // The delete dialog says what goes and what stays in the words a bot's card for it uses.
+  "packages/engine/src/bots/delete-words.ts",
+  // The sidebar says why a change to the computers didn't work in the words of a bot's line for it.
+  "packages/engine/src/computer-stop-words.ts",
   // The memory page reads items with the engine's parser.
   "packages/engine/src/memory/items.ts",
   // The skill page splits and joins a skill's front matter with the engine's own code.
@@ -582,6 +588,7 @@ const CLIENT_TESTS = [
   "packages/engine/test/restart-review.test.ts",
   "packages/engine/test/turn-reads.test.ts",
   "packages/engine/test/chat-work.test.ts",
+  "packages/engine/test/chat-service-read.test.ts",
   "packages/engine/test/chat-service-work.test.ts",
   "tools/credits/test/**/*.test.ts",
   "tools/brand/test/**/*.test.ts",

@@ -72,19 +72,23 @@ import { setBotPicture } from "./set-bot-picture.ts";
 import { readTask } from "./read-task.ts";
 import { listTasks } from "./list-tasks.ts";
 import { messageTask } from "./message-task.ts";
+import { installAgent } from "./install-agent.ts";
+import { UPDATE_TOOLS } from "./update-clawtrate.ts";
+import type { AskedUpdates } from "../asked-update.ts";
 import { renameBot } from "./rename-bot.ts";
 import { keepChanges, lookAt } from "../bots/changes.ts";
 import { setAsking, setInstructions, setJob } from "./own-settings.ts";
 import { setMacLevel } from "./mac-level.ts";
 import { RUN_SETTING_TOOLS } from "./run-settings.ts";
 import { ACCESS_TOOLS } from "./access-settings.ts";
+import { ASKED_BOT_TOOLS } from "./asked-bots.ts";
 import { SETTING_CHANGE_TOOLS } from "./change-setting.ts";
 import { listRoutines, ROUTINE_TOOLS } from "./routines.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
 import { startBrief } from "./start-brief.ts";
 import { startTask } from "./start-task.ts";
 import { createTurnSignIns, signInAgent } from "./sign-in.ts";
-import { COMPUTERS_TOOLS } from "./computers.ts";
+import { COMPUTERS_TOOLS } from "./remove-computer.ts";
 import { T3_CODE_CHANGES, T3_CODE_TOOLS, type T3CodeReach } from "./t3code.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
 import { setBotModel, setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
@@ -146,15 +150,18 @@ export const TOOLS: readonly Tool[] = [
   ...RUN_SETTING_TOOLS,
   ...ACCESS_TOOLS,
   ...SETTINGS_TOOLS,
+  installAgent,
   signInAgent,
   ...SETTING_CHANGE_TOOLS,
+  ...ASKED_BOT_TOOLS,
+  ...UPDATE_TOOLS,
   // Offered with or without an app open: the call says what to open or update (#3873).
   ...COMPUTERS_TOOLS,
 ];
 
 /**
  * A session on another machine: only its own model, none of this engine's subscriptions or
- * sign-ins, no make_bot, whose bot would work here with this engine's reach, nothing of the bot
+ * sign-ins, no make_bot, copy_bot or delete_bot, whose bots are this engine's own, nothing of the bot
  * teams, whose list names every bot and its job, no send_file, which can't take a file from its
  * folder there (`botFile`), and its own memory without the person's profile.
  */
@@ -165,8 +172,11 @@ const TOOLS_ELSEWHERE: readonly Tool[] = [
       tool !== listBotTeams &&
       tool !== proposeBotTeam &&
       tool !== sendFile &&
+      tool !== installAgent &&
       tool !== signInAgent &&
       !SETTING_CHANGE_TOOLS.includes(tool) &&
+      !ASKED_BOT_TOOLS.includes(tool) &&
+      !(UPDATE_TOOLS as readonly Tool[]).includes(tool) &&
       !ACCESS_TOOLS.includes(tool) &&
       !(COMPUTERS_TOOLS as readonly Tool[]).includes(tool) &&
       ![rememberTool, forgetTool, replaceMemoryTool].includes(tool) &&
@@ -252,6 +262,8 @@ export interface ToolEndpointOptions {
   programs?: ToolPrograms;
   /** The owner's apps that carry out a change to their computers, for the Computers tools. */
   computers?: ComputerRequests;
+  /** The engine's own update, for its tools. */
+  updates?: AskedUpdates;
   /** How T3 Code is reached on this computer, for its tools; absent, they aren't offered (#49). */
   t3Code?: T3CodeReach;
   botsRoot: string;
@@ -518,9 +530,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     // The card closed under the call that waits on it.
     const asksControl = (event.payload.action as RequestAction | undefined)?.macControl;
     if (
-      event.kind === "request.changed" &&
-      (event.payload.stopAsking === "changed" ||
-        (asksControl && event.payload.status === "dismissed"))
+      event.kind === "request.closed" ||
+      (event.kind === "request.changed" &&
+        (event.payload.stopAsking === "changed" ||
+          (asksControl && event.payload.status === "dismissed")))
     )
       waiters.get(`${turnId}\n${requestId}`)?.resolve(undefined);
     if (!["turn.stopping", "turn.ended", "task.deleted"].includes(event.kind)) return;
@@ -579,6 +592,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     record,
     ...(options.programs === undefined ? {} : { programs: options.programs }),
     ...(options.computers === undefined ? {} : { computers: options.computers }),
+    ...(options.updates === undefined ? {} : { updates: options.updates }),
     botsRoot,
     ...(grant.elsewhere && { elsewhere: true }),
     ...(grant.work && { work: true }),

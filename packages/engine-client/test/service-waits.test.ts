@@ -92,6 +92,8 @@ it("#4187: why an answer waits is on its card as the engine said it", async () =
   const card = (readFirst?: { accounts: string[]; canAllow?: true }) =>
     serviceWaitCardOf({ ...waits!, ...(readFirst && { readFirst }) }, [], (text) => text);
   expect(card()).not.toHaveProperty("readFirst");
+  expect(card()).not.toHaveProperty("read");
+  expect(serviceWaitCardOf({ ...waits!, read: "thread" }, [], String)?.read).toBe("thread");
   const accounts = ["desk@example.com"];
   expect(card({ accounts, canAllow: true })?.readFirst).toEqual({ accounts, canAllow: true });
   expect(card({ accounts })?.readFirst).toEqual({ accounts, canAllow: false });

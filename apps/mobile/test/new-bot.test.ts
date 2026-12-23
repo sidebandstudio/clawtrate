@@ -381,6 +381,16 @@ describe("New bot on iPhone", () => {
     expect(large.host("new-bot-name").props.autoFocus).toBe(false);
   });
 
+  // React Native's font scale for iOS's largest standard size (XXXL) and the first accessibility size (AX1).
+  it.each([
+    [1.353, true],
+    [1.786, false],
+  ])("#1837: at font scale %s Name opens the keyboard: %s", async (fontScale, focused) => {
+    dimensions.fontScale = fontScale;
+    const ui = await sheet("openai/model");
+    expect(ui.host("new-bot-name").props.autoFocus).toBe(focused);
+  });
+
   it("#4815: a long job's last line ends above the buttons once still, however fast its lines come", async () => {
     type Scrolled = { nativeEvent: { contentOffset: { y: number } } };
     // In the window the sheet's scroll runs from 100 to the buttons at 400. In its content the job

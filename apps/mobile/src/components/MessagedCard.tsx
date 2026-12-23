@@ -32,6 +32,7 @@ import {
   type RawSource,
 } from "../presentation/messaged.ts";
 import { useMachine } from "../machine.ts";
+import { prepareChat } from "../prepare-chat.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import {
@@ -194,7 +195,8 @@ export function MessagedCard({
   onOpen: ((target: OpenTarget) => void) | null;
 }) {
   const { c } = useTheme();
-  const { redact, engine } = useRuntime();
+  const runtime = useRuntime();
+  const { redact, engine } = runtime;
   const on = useMachine();
   const { fontScale } = useWindowDimensions();
   const [keptOpen, setOpen] = useView<boolean>(taskKey, viewKey, false);
@@ -457,6 +459,7 @@ export function MessagedCard({
                 testID="messaged-open"
                 accessibilityRole="button"
                 accessibilityLabel={go.spoken}
+                onPressIn={() => prepareChat(runtime, go)}
                 onPress={() => onOpen({ botId: go.botId, key: go.key, runId: go.runId })}
                 style={{ minHeight: TOUCH.taskRow, justifyContent: "center" }}
               >

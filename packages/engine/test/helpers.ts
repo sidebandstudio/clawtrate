@@ -9,9 +9,13 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 import type { Scope } from "../src/wire/frames.ts";
 
+/** No bot could read its linked Slack channel before its migration (`CHANNEL_READ_MIGRATION`). */
+export const BEFORE_CHANNEL_READ = `ALTER TABLE chat_links DROP COLUMN reads;
+  ALTER TABLE chat_events DROP COLUMN read_of; ALTER TABLE chat_events DROP COLUMN read_at;
+  ALTER TABLE chat_events DROP COLUMN read_count; ALTER TABLE chat_events DROP COLUMN read_last;`;
 /** No record kept who changed what of a bot before its migration (`BOT_CHANGES_MIGRATION`). */
-export const BEFORE_BOT_CHANGES =
-  "DROP TABLE bot_changes; ALTER TABLE turns DROP COLUMN files_before;";
+export const BEFORE_BOT_CHANGES = `${BEFORE_CHANNEL_READ}
+  DROP TABLE bot_changes; ALTER TABLE turns DROP COLUMN files_before;`;
 /** No message kept a bot's change to a setting beside its sentence before `SETTING_LINES_MIGRATION`. */
 export const BEFORE_SETTING_LINES = `${BEFORE_BOT_CHANGES}
   DROP INDEX messages_by_change; ALTER TABLE messages DROP COLUMN change_json;`;
@@ -226,7 +230,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_BOT_CHANGES;
+export const BEFORE_LAST_MIGRATION = BEFORE_CHANNEL_READ;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

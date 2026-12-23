@@ -557,6 +557,13 @@ export const BUSY: MachineResult = { state: "busy" };
 export const NOT_FOUND: MachineResult = { state: "not-found" };
 export const SAVE_FAILED: MachineResult = { state: "save-failed" };
 export const RENAMED: MachineResult = { state: "renamed" };
+export const NAME_CHANGED: MachineResult = { state: "changed" };
+/** Whether a rename to `name` that is only for the name `was` may be made: one already made may. */
+export const nameStands = (
+  { called = null }: { called?: string | null },
+  name: string | null,
+  was: string | null | undefined,
+) => was === undefined || called === was || called === name;
 
 /**
  * `kept` with the person's own name for it: `name`, or none when that is null or its own (`own`).
@@ -634,9 +641,16 @@ export type OtherComputerRuntime = EngineHostRuntime & {
   /**
    * Calls the computer `homeId` `name` here, or by its own name again (null, or that name): nothing
    * of it is told to that computer. `renamed`; `not-found`; or `save-failed`, with nothing changed.
-   * It holds no other change back, and takes its turn among the writes.
+   * It holds no other change back, and takes its turn among the writes. `was`: the person's name for
+   * it (null for none) that must still stand as the write is made, else `changed`, with nothing done.
+   * `replaced` is told, as the write is made, the person's name for it that this one takes the place of.
    */
-  rename(homeId: string, name: string | null): Promise<MachineResult>;
+  rename(
+    homeId: string,
+    name: string | null,
+    was?: string | null,
+    replaced?: (called: string | null) => void,
+  ): Promise<MachineResult>;
   useBotHome(homeId: string): boolean;
   retryBotHome(homeId: string): Promise<void>;
   readonly local: EngineClient;
@@ -687,8 +701,12 @@ export function botHome(
   current: boolean,
   state: ClawtrateState,
 ): BotHome {
-  const { connection, engineUpdate, bots, tasksByBot, sidebar } = state;
+  const { connection, discovery, engineUpdate, bots, tasksByBot, sidebar } = state;
   const connected = connection.status === "connected" && connection.gatewayId !== null;
+  const { tasksRead } = discovery;
+  const read =
+    tasksRead?.gatewayId === connection.gatewayId &&
+    tasksRead.connectedAt === connection.connectedAt;
   return {
     id,
     name,
@@ -696,6 +714,7 @@ export function botHome(
     current,
     connected,
     gatewayId: connection.gatewayId,
+    ...(connected && read && { tasksRead: true as const }),
     ...(connected && connection.serverVersion && { engineVersion: connection.serverVersion }),
     ...(engineUpdate && { engineUpdate }),
     ...(sidebar && { sidebar }),
@@ -1169,6 +1188,7 @@ export async function withOtherComputer(
       const gone = ended(remote);
       // Its bots go with its session.
       const own = remote === focused ? state : gone ? initialState : remote.client.state;
+      const { engineId } = remote.kept;
       botHomes.push({
         ...botHome(
           remote.id,
@@ -1179,6 +1199,7 @@ export async function withOtherComputer(
           own,
         ),
         ownName: ownName(remote.kept),
+        ...(own.connection.gatewayId === null && engineId !== undefined && { engineId }),
         ...(isHere(remote.kept) && { thisMac: true as const }),
         ...(remote.kept.called !== undefined && { called: remote.kept.called }),
         ...(gone ? { ended: true as const } : remote.fresh && { connecting: true as const }),
@@ -1787,16 +1808,19 @@ export async function withOtherComputer(
       );
       return (await forgetting) ?? BUSY;
     },
-    async rename(homeId, name) {
+    async rename(homeId, name, was, replaced) {
       if (closed || !remotes.has(homeId)) return NOT_FOUND;
       let found = false;
+      let stands = true;
       const change = (each: KeptComputer) => calledBy(each, name, ownName(each));
       try {
         await keep((list) =>
           list.map((each) => {
             if (idOf(each) !== homeId) return each;
             found = true;
-            return change(each);
+            stands = nameStands(each, name, was);
+            if (stands) replaced?.(each.called ?? null);
+            return stands ? change(each) : each;
           }),
         );
       } catch {
@@ -1804,6 +1828,7 @@ export async function withOtherComputer(
       }
       const remote = remotes.get(homeId);
       if (!found || remote === undefined) return NOT_FOUND;
+      if (!stands) return NAME_CHANGED;
       remote.kept = change(remote.kept);
       refresh();
       return RENAMED;

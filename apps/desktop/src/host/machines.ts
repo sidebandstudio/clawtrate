@@ -57,6 +57,7 @@ import {
   isName,
   keepRunning,
   look,
+  placeOf,
   phoneCode,
   reach,
   remove,
@@ -81,7 +82,9 @@ import {
   leaveWait,
   LIST_WAIT_MS,
   listAtLaunch,
+  NAME_CHANGED,
   NOT_FOUND,
+  nameStands,
   REMOVED,
   RENAMED,
   REVOKE_WAIT_MS,
@@ -167,6 +170,8 @@ export type KeptMachine = {
   device: PairedDevice;
   current: boolean;
   id?: string;
+  /** The engine it was last let in to: what is typed for its bots is kept by it. */
+  engineId?: string;
   /** Written before Clawtrate is removed there, until that failed or the machine is let in again. */
   removing?: boolean;
   /** Its session ended because another engine answers there now (`BotHome.replaced`). */
@@ -193,6 +198,7 @@ const isKept = (value: unknown): value is KeptMachine => {
     typeof kept.device.token === "string" &&
     typeof kept.current === "boolean" &&
     (kept.id === undefined || typeof kept.id === "string") &&
+    (kept.engineId === undefined || typeof kept.engineId === "string") &&
     (kept.removing === undefined || typeof kept.removing === "boolean") &&
     (kept.replaced === undefined || typeof kept.replaced === "boolean")
   );
@@ -205,6 +211,7 @@ const keptFields = ({
   device,
   current,
   id,
+  engineId,
   removing,
   replaced,
 }: KeptMachine): KeptMachine => ({
@@ -213,6 +220,7 @@ const keptFields = ({
   device: { id: device.id, token: device.token },
   current,
   ...(id === undefined ? {} : { id }),
+  ...(engineId === undefined ? {} : { engineId }),
   ...(removing ? { removing } : {}),
   ...(replaced ? { replaced } : {}),
 });
@@ -270,12 +278,25 @@ export type MachinesOptions = {
 export type MachinesRuntime = OtherComputerRuntime & {
   found(): ReturnType<typeof foundMachines>;
   /**
+   * Where `ssh` goes for a machine found, in one line: its host, with the user when it isn't this
+   * Mac's own and the port when it isn't 22. Read from the person's settings, with nothing dialled;
+   * null when `ssh` can't say.
+   */
+  addressOf(machine: { name: string; names: readonly string[] }): Promise<string | null>;
+  /**
    * Adds the machine named `name`, beside any others, or sets up again the one kept by that name,
    * then switches to it as Switch does; its progress is on `connection.machine.run`. `by`: the
    * window that pressed it. `busy`, with nothing done and nothing kept for later, while another
    * change runs; else `started`.
    */
   add(name: string, by?: string): MachineResult;
+  /**
+   * The same add for a caller that is no window, as a bot's request: the app stays on the computer it
+   * is on. Resolves once it has ended, with its run, or with null when it started none, as for a
+   * machine kept by that name already. `stop` ends it. Null, with nothing done, while another change
+   * runs.
+   */
+  addStaying(name: string, stop: AbortSignal): Promise<MachineRun | null> | null;
   /**
    * Connects the machine `homeId` names (as `remove` names it) again over SSH, pairing again when
    * that engine ended this device, as the change that runs: which computer is in use stays as it
@@ -302,6 +323,8 @@ export type MachinesRuntime = OtherComputerRuntime & {
   tries(homeId: string): MachineTries | null;
   /** Removes the phone that joined the machine in use with a code made there, and no other device. */
   phoneRemove(deviceId: string): Promise<PhoneRemoval>;
+  /** Shows every window what a bot on another computer asks for; undefined for nothing. */
+  showComputerAsks(asks: ClawtrateState["computerAsks"]): void;
   /** Set once `close` is called: after it every machine command is refused. */
   readonly closed: boolean;
   /** Ends what runs on each machine and closes its forward, for good: before the app quits. */
@@ -696,6 +719,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     ownName: machine.name,
     ownShown: shownComputer(machine.name, knownNames(machine.id)),
     ...(machine.kept?.called === undefined ? {} : { called: machine.kept.called }),
+    ...(state.connection.gatewayId === null &&
+      machine.kept?.engineId !== undefined && { engineId: machine.kept.engineId }),
   });
 
   /** What the windows see: the engine of the machine in use, else the other runtime's. */
@@ -914,7 +939,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       saying = { id: mark.id, name: mark.name, computer, app: mark.app };
     return { ...state, deviceMarked: saying };
   };
-  const snapshot = () => withMarked(withHomes(withShownWork(shown())));
+  /** What a bot on another computer asks of the person (`computerAsking`), whichever is shown. */
+  let computerAsks: ClawtrateState["computerAsks"];
+  const snapshot = (): ClawtrateState => {
+    const state = withMarked(withHomes(withShownWork(shown())));
+    return computerAsks === undefined ? state : { ...state, computerAsks };
+  };
   const withHomes = (state: ClawtrateState): ClawtrateState => {
     const homes = state.botHomes;
     if (sidebars.size) {
@@ -971,6 +1001,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           home.current !== last.current ||
           home.connected !== last.connected ||
           home.gatewayId !== last.gatewayId ||
+          home.engineId !== last.engineId ||
+          home.tasksRead !== last.tasksRead ||
           home.engineVersion !== last.engineVersion ||
           home.engineUpdate !== last.engineUpdate ||
           home.ended !== last.ended ||
@@ -1575,8 +1607,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     if (changed) {
       const written = await (
         fresh
-          ? keep((list) => [...list, { name, device, current: false, id }])
-          : keepEntry(machine, (each) => ({ ...settledEntry(each), device, replaced: false }))
+          ? keep((list) => [...list, { name, device, current: false, id, engineId }])
+          : keepEntry(machine, (each) => ({
+              ...settledEntry(each),
+              ...{ device, engineId, replaced: false },
+            }))
       ).then(
         () => true,
         () => false,
@@ -1598,6 +1633,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         device,
         current: machine.kept?.current === true,
         id,
+        engineId,
       };
       if (!machines.includes(machine)) machines.push(machine);
     }
@@ -1623,7 +1659,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     before.client?.stop();
     void before.forward?.close();
     // The same session there, as it was: the list written again as the store holds it, after.
-    const writing = changed ? Promise.resolve() : keepEntry(machine, settledEntry);
+    const settled = (each: KeptMachine) => ({ ...settledEntry(each), engineId });
+    if (!changed) machine.kept = settled(machine.kept!);
+    const writing = changed ? Promise.resolve() : keepEntry(machine, settled);
     // The same machine's engine again, the one its last client or its kept view had (read now: the
     // view may have been read meanwhile).
     if (machine.kept?.current === true) {
@@ -1829,13 +1867,19 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
 
   /**
    * Adds `name`, in the setup it holds. Once its one write landed, the machine is switched to as the
-   * Switch button does; one that couldn't be is still kept, its run saying so.
+   * Switch button does; one that couldn't be is still kept, its run saying so. `staying`, which ends
+   * it: `addStaying`'s, with no switch. Says its run once that ended; null when it started none.
    */
-  const add = async (name: string, release?: () => void) => {
+  const add = async (
+    name: string,
+    release?: () => void,
+    staying?: AbortSignal,
+  ): Promise<MachineRun | null> => {
     // The kept list first: this machine may be in it.
     if (!atLaunch.here) await atLaunch.ready.catch(() => {});
-    if (!atLaunch.here) return;
-    if (closed || run?.status === "running") return;
+    if (!atLaunch.here) return null;
+    if (closed || staying?.aborted || run?.status === "running") return null;
+    if (staying !== undefined && machines.some((each) => each.name === name)) return null;
     // The machine kept by this name is set up again; any other name is a machine of its own.
     let machine = machines.find((each) => each.name === name) ?? null;
     if (machine === null) {
@@ -1843,6 +1887,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       adding = machine;
     }
     const added = machine;
+    const end = () => void endRun(added);
+    staying?.addEventListener("abort", end, { once: true });
     await setUp(added, () =>
       start(
         added,
@@ -1886,14 +1932,16 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             note("connect", failed);
             return false;
           }
-          if (!(await openAdded(added.id, signal)) && run !== null) run = { ...run, opened: false };
+          if (staying === undefined && !(await openAdded(added.id, signal)) && run !== null)
+            run = { ...run, opened: false };
           // Done once the switch's own write has landed too.
           await written();
           return true;
         },
         release,
       ),
-    );
+    ).finally(() => staying?.removeEventListener("abort", end));
+    return run;
   };
 
   /**
@@ -2499,17 +2547,23 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (homeId !== undefined || used === null) return computers.forget(homeId);
       return removal(used.id, (machine, free) => forgetMachine(machine, true, free));
     },
-    async rename(homeId, name) {
+    async rename(homeId, name, was, replaced) {
       refuseClosed();
       const machine = byId(homeId);
-      if (machine === null) return computers.rename(homeId, name);
+      if (machine === null) return computers.rename(homeId, name, was, replaced);
       const change = (kept: KeptMachine) => calledBy(kept, name, machine.name);
+      let stands = true;
       try {
-        await keepEntry(machine, change);
+        await keepEntry(machine, (kept) => {
+          stands = nameStands(kept, name, was);
+          if (stands) replaced?.(kept.called ?? null);
+          return stands ? change(kept) : kept;
+        });
       } catch {
         return SAVE_FAILED;
       }
       if (machine.kept === null) return NOT_FOUND;
+      if (!stands) return NAME_CHANGED;
       machine.kept = change(machine.kept);
       refresh();
       return RENAMED;
@@ -2538,11 +2592,28 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       // This computer, by its host name, is This Mac's own row.
       return foundMachines(transport, { here: deviceName });
     },
+    async addressOf({ name, names }) {
+      refuseClosed();
+      const place = await placeOf(transport, name);
+      if (place === null) return null;
+      const { user, hostName, port } = place;
+      // Settings that give no host of its own say the name again: Tailscale's full one says more.
+      const full = names.find((each) => each.toLowerCase().startsWith(`${name.toLowerCase()}.`));
+      const host = hostName.toLowerCase() === name.toLowerCase() ? (full ?? hostName) : hostName;
+      const as = user === transport.localUser ? "" : `${user}@`;
+      const at = host.includes(":") && port !== 22 ? `[${host}]` : host;
+      return `${as}${at}${port === 22 ? "" : `:${port}`}`;
+    },
     add(name, by) {
       refuseClosed();
       // One change at a time: a press while one runs starts nothing, and the run shown stays.
       if (run?.status === "running") return BUSY;
       return computers.setup.run(by, (release) => add(name, release)) === null ? BUSY : STARTED;
+    },
+    addStaying(name, stop) {
+      refuseClosed();
+      if (run?.status === "running") return null;
+      return computers.setup.run(undefined, (release) => add(name, release, stop));
     },
     connectAgain(homeId, by) {
       refuseClosed();
@@ -2614,6 +2685,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     },
     local: computers.local,
     homeClients,
+    showComputerAsks(asks) {
+      computerAsks = asks;
+      store.set(snapshot());
+    },
     get closed() {
       return closed;
     },

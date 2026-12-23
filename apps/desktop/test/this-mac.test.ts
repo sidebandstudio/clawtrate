@@ -29,10 +29,14 @@ import {
 import { createServer } from "node:net";
 import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { Writable } from "node:stream";
+import type { TLSSocket } from "node:tls";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
+import { pinOf } from "../../../packages/engine/src/lan/key.ts";
 import { migrateTo } from "../../../packages/engine/src/schema.ts";
+import { runPair } from "../../../packages/engine/src/serve.ts";
 import { manualClock } from "../../../packages/engine/test/socket.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { answerOtherComputerCommand } from "../src/main/other-computer-commands.ts";
@@ -166,6 +170,17 @@ async function background(
     }[];
   return { engine, owner, devices, close, port: engine.port };
 }
+
+/** The Wi-Fi, which is this computer alone, with nothing published. */
+const wifi: LanSetUp = {
+  bonjour: {
+    publish: async (service) => ({ hostname: () => service.name, end: async () => {} }),
+    close: async () => {},
+  },
+  addresses: () => ["127.0.0.1"],
+  bindHost: "127.0.0.1",
+  firstPort: 0,
+};
 
 const createBot = (owner: EngineClient, name: string) =>
   owner.command("bot.create", { name, job: "Keeps the garden.", agent: "codex" });
@@ -309,6 +324,18 @@ async function withOwn(
   };
   onTestFinished(quit);
   return { runtime, quit };
+}
+
+/** The app with only this Mac's background bots: its one client, with no computer in use beside. */
+async function onlyThose(at: Mac, app: Awaited<ReturnType<typeof start>>) {
+  await connected(app.client!);
+  const { runtime } = await withOwn(at, app, {
+    local: {
+      client: app.client!,
+      joined: { engineId: app.here.engineId, device: () => null },
+    } as unknown as Parameters<typeof withOtherComputer>[0]["local"],
+  });
+  return runtime;
 }
 
 /**
@@ -2099,26 +2126,9 @@ describe("each state the background engine can be in", () => {
 
   it("#4124: a phone's code from this Mac's background bots is for the Wi-Fi once a phone can get in, alone and beside the app's own", async () => {
     const at = mac();
-    // Nothing is published, and the Wi-Fi is this computer alone.
-    const lan: LanSetUp = {
-      bonjour: {
-        publish: async (service) => ({ hostname: () => service.name, end: async () => {} }),
-        close: async () => {},
-      },
-      addresses: () => ["127.0.0.1"],
-      bindHost: "127.0.0.1",
-      firstPort: 0,
-    };
-    const { owner, port } = await background(at.home, { lan });
-    /** The app with only those bots: they are its one client, and no computer is in use beside. */
+    const { owner, port } = await background(at.home, { lan: wifi });
     const alone = await start(at);
-    await connected(alone.client!);
-    const { runtime } = await withOwn(at, alone, {
-      local: {
-        client: alone.client!,
-        joined: { engineId: alone.here.engineId, device: () => null },
-      } as unknown as Parameters<typeof withOtherComputer>[0]["local"],
-    });
+    const runtime = await onlyThose(at, alone);
     expect(alone.client!.state.connection).toMatchObject({ phoneCodes: true });
     // Beside bots of the app's own, those are the ones in use.
     const other = { ...mac(), home: at.home };
@@ -2138,6 +2148,67 @@ describe("each state the background engine can be in", () => {
       expect(new URL(made.link).searchParams.get("host")).toBe(`127.0.0.1:${on.port}`);
       expect(made.link).toContain(on.pin);
     }
+  });
+
+  it("#4124: after a lost key the page's own way works from start to end: a new key from Terminal, a code made in the app, and a phone in with it", async () => {
+    const at = mac();
+    const options = { lan: wifi, waitForYes: "always" } as const;
+    const first = await background(at.home, options);
+    const before = await start(at);
+    await connected(before.client!);
+    // One that may say yes, which the new key then shuts out.
+    await answering(first.owner, first.port);
+    const { pin: lost } = (await first.owner.call("lan.on", {})) as { pin: string };
+    await before.quit();
+    await first.close();
+    rmSync(join(at.home, "lan", "key.pem"));
+
+    const engine = await background(at.home, { ...options, shares: false, log: () => {} });
+    const app = await start(at);
+    const runtime = await onlyThose(at, app);
+    expect(await runtime.phoneCode()).toEqual({ kind: "no-key", why: "gone" });
+    // The command the page names. Its own code would wait: the page's next step doesn't use it.
+    let printed = "";
+    const stdout = new Writable({
+      write: (chunk, _, done) => done(void (printed += String(chunk))),
+    });
+    await runPair({
+      argv: ["--home", at.home, "--new-key"],
+      personHome: at.person,
+      platform: process.platform,
+      stdout,
+    });
+    expect(printed).toContain("It waits for your yes on a device that's already connected.");
+
+    const made = await runtime.phoneCode();
+    if (made.kind !== "made") throw new Error("no code");
+    const link = parseEngineLink(made.link)!;
+    expect(link.key).not.toBe(lost);
+    const shown: string[] = [];
+    const phone = createEngineClient({
+      pair: { code: link.code, name: "iPhone" },
+      onPaired() {},
+      here: false,
+      open: (url) => {
+        const socket = new WebSocket(url, { rejectUnauthorized: false });
+        socket.once("upgrade", (response) => {
+          const { publicKey } = (response.socket as TLSSocket).getPeerX509Certificate()!;
+          shown.push(pinOf(publicKey));
+        });
+        return socket as unknown as EngineSocket;
+      },
+    });
+    onTestFinished(() => phone.stop());
+    // The Wi-Fi's listener speaks TLS alone, here at this computer's own address.
+    void phone.connect({ url: `wss://${link.host}/ws` });
+    await connected(phone);
+    expect(shown).toEqual([link.key]);
+    expect((await engine.devices()).map(({ name }) => name).toSorted()).toEqual([
+      "Studio Mac",
+      "Tablet",
+      "iPhone",
+    ]);
+    expect(engine.owner.state.joining?.requests ?? []).toEqual([]);
   });
 
   it("#4124: a start never waits longer than its limit, whatever the engine does", async () => {

@@ -35,6 +35,9 @@ export type ArchivedTask = {
   preview: string | null;
   archivedAt: number | null;
   updatedAt: number | null;
+  /** As on a listed task (`Task.cantChange`, `Task.cantDelete`). */
+  cantChange?: true;
+  cantDelete?: true;
 };
 
 export type ArchivedList = { tasks: ArchivedTask[]; more: boolean };

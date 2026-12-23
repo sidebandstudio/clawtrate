@@ -654,6 +654,8 @@ export interface RequestEvent {
   readonly ownerOnly?: true;
   /** An approval of a tool the bot asks about before each use (`OpenSessionInput.askFirst`). */
   readonly ruleAsked?: true;
+  /** A question the program says is answered with a secret, such as a key. */
+  readonly secret?: true;
   /**
    * An approval its turn's end closed, so what it asked for never ran. None on one the program
    * took back itself: it may have settled that another way.

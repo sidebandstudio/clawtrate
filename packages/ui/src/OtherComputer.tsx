@@ -39,12 +39,13 @@ import {
   type ReactNode,
 } from "react";
 import { Creature } from "./Avatar.tsx";
-import { backgroundShown, backgroundStopped } from "./background-engine.ts";
+import { backgroundStopped } from "./background-engine.ts";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
+import { choseElsewhere } from "./chat-link-ready.ts";
 import { Dialog } from "./bots/Dialog.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
-import { KEY_WORDS } from "./EngineKey.tsx";
+import { KEY_WORDS, keyWordsOf } from "./EngineKey.tsx";
 import { ENGINE_RESTARTING } from "./engine-update.ts";
 import { PHONE_SHEET_WORDS, usePressOnAsk } from "./PhoneCodeSheet.tsx";
 import { clockTime, daysAgo, fullDate, machineName } from "./format.ts";
@@ -1104,6 +1105,8 @@ export function OtherComputerSheetProvider({
     () =>
       bridge.onChatLink?.((delivery) => {
         if (delivery.status !== "pair") return setChatLink(delivery);
+        // Its sheet takes the window, so a chat link still waiting is offered instead of opening.
+        choseElsewhere();
         // One a command printed has its engine's key: it is for the wait that shows the command.
         if (taker.current && delivery.link.includes("&key=")) taker.current(delivery.link);
         else setOpen({ link: delivery.link, at: delivery.id });
@@ -1970,7 +1973,7 @@ export function OtherPhone({
 }) {
   const bridge = useBridge();
   const { connection, botHomes } = useClawtrateState();
-  const keyWords = KEY_WORDS[backgroundShown(connection, botHomes) ? "background" : "there"];
+  const keyWords = keyWordsOf(connection, botHomes);
   const [code, setCode] = useState<
     { link: string; expiresAtMs: number } | "asking" | "failed" | "expired" | KeyMissing | null
   >(null);
@@ -2032,6 +2035,11 @@ export function OtherPhone({
           <p className="form-error" role="alert">
             {noKey ? keyWords[noKey.why](other.name) : OTHER_WORDS.problems.phone}
           </p>
+        )}
+        {noKey && keyWords.command && (
+          <div className="other-code">
+            <CommandLine command={keyWords.command} label={KEY_WORDS.copy} />
+          </div>
         )}
       </div>
       {sharingOff}

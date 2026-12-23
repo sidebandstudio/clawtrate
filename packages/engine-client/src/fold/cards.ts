@@ -56,6 +56,7 @@ export function questionCard(request: AgentRequest): QuestionCard {
         multiSelect: false,
         // An approval drawn as a question is answered by its options alone.
         allowsOther: request.kind === "question",
+        ...(request.secret === true && { secret: true }),
       },
     ],
     createdAt: request.createdAt,
@@ -267,7 +268,9 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
     },
     ...(request.action === undefined ? {} : { action: shownAction(request, request.action) }),
     ...(request.ownerOnly === true && { ownerOnly: true }),
+    ...(request.accountsClosed === true && { accountsClosed: true }),
     ...(request.byOwner === true && { byOwner: true }),
+    ...(request.ruleAsked === true && { ruleAsked: true }),
     ...(declineLabel !== undefined && { declineLabel }),
     ...(request.t3Code !== undefined && { t3Code: request.t3Code }),
     ...(request.stopAsking !== undefined && { stopAsking: request.stopAsking }),

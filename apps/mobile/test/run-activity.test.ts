@@ -284,3 +284,53 @@ it("F-090: a run line with no kept actions and nothing reported doesn't unfold; 
   expect(runUnfolds(line(null), "high")).toBe(true);
   expect(runUnfolds(line(null, "low"), null)).toBe(true);
 });
+
+/** A thought `id` the run had at `at`. */
+const thinking = (id: string, at: number, text: string): Step => ({
+  ...toolStep(id, "reasoning", { startedAt: at, status: "done", output: stepText(text) }),
+  id,
+  kind: "reasoning",
+  toolName: null,
+  toolCallId: null,
+});
+
+it("#1814: a question splits the thoughts before and after it", () => {
+  const prompt = said("user", "row-0:0", "Look at the notes", { timestamp: 1_000 });
+  const t = withCalls(
+    transcript({ items: [prompt], runs: [{ ...run, anchorItemId: prompt.id }] }),
+    thinking("r1", 1_500, "I should ask which file."),
+    call("question", 2_000, "ask_user"),
+    thinking("r2", 3_000, "Now read the file they chose."),
+    call("read", 3_500),
+  );
+  const rows: ChatShownRow[] = [
+    { kind: "user", id: prompt.id, text: "Look at the notes", messageKey: null, files: [] },
+    { kind: "asked", id: "question", title: "Asking you a question", question: "Which file?" },
+    chatRows(TASK, t, "Otto", 6_000, LINK).find((row) => row.kind === "running")!,
+  ];
+  const opened = withRunActivity(rows, t, true, callFromStep, undefined, () => true);
+  expect(
+    opened.map((row) =>
+      row.kind === "thought" ? row.thought.segments.map(({ id }) => id).join("+") : row.id,
+    ),
+  ).toEqual([prompt.id, run.id, "r1", "question", "r2", "read"]);
+});
+
+it("#1814: a thought from history before its prompt loads opens in its own run's line", () => {
+  const THOUGHT = "The notes are in the second folder.";
+  const thought = said("assistant", "row-1:1", [{ kind: "reasoning", text: THOUGHT }], {
+    runId: run.id,
+  });
+  const t = withCalls(
+    transcript({
+      items: [thought],
+      startsInRun: true,
+      runs: [{ ...run, anchorItemId: "row-0:0" }],
+    }),
+    thinking("r1", 1_500, THOUGHT),
+    call("read", 2_000),
+  );
+  const opened = project(t, true).filter((row) => row.kind !== "stamp" && row.kind !== "note");
+  expect(opened.map((row) => row.kind)).toEqual(["activity", "thought", "action"]);
+  expect(opened[1]).toMatchObject({ kind: "thought", activityId: run.id });
+});

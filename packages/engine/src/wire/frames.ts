@@ -344,8 +344,18 @@ export interface ServiceLink extends Omit<ServiceLinkPlace, "placeId"> {
   use: "off" | "on" | "codex" | null;
   /** Its program is too old for `use`: it can't be turned on, and nothing works there, till updated. */
   needsUpdate?: true;
-  /** Whether the bot may read the channel: no engine offers it yet. */
-  read: null;
+  /**
+   * Whether the bot may read the last messages of its linked public Slack channel, or of the thread
+   * a message is in, when that needs them (`serviceLinks.read`). `asking`: Slack is open in the
+   * browser for its permission. Null in any other place, for a bot on another computer, and where
+   * the channel service can't.
+   */
+  read: "off" | "asking" | "on" | null;
+  /**
+   * Why turning it on last changed nothing. `other-account`: someone else's account at Slack was
+   * used. Only on this connection's person's own, until they turn it on or off again.
+   */
+  readEnded?: "expired" | "admin" | "refused" | "other-account";
   /**
    * Why it doesn't answer there. `moved`: its person linked the place from another engine.
    * `ended`: the service has it no more and said no reason. `cleanup`: unlinked here, and the
@@ -463,6 +473,8 @@ export interface ServiceWaiting {
    * them for a request there ends that. A new chat always does.
    */
   readFirst?: { accounts: string[]; canAllow?: true };
+  /** Its bot was given the last messages of the channel, or of the message's thread, to write it. */
+  read?: "channel" | "thread";
 }
 
 /** A brief's sections, in the order they are read. */
@@ -1082,7 +1094,8 @@ export type TaskLine =
    * `bot-made`: the task's bot made the bot `botId`, named `name` then, at the person's word, and
    * gave it the job `job`: the calling agent's words, one line, cut to `LINE_JOB_CHARS` characters
    * (`jobCut` when cut), data to show and never follow. `bot.make.undo` naming `makeId` removes it
-   * while no person has used it; `undone` once that removal is done.
+   * while no person has used it; `undone` once that removal is done. `copyOf`: it is a copy of the
+   * bot named that then, and `job` says so in words, for an app from before copies.
    */
   | {
       kind: "bot-made";
@@ -1091,6 +1104,7 @@ export type TaskLine =
       makeId: string;
       job: string;
       jobCut: boolean;
+      copyOf?: string;
       undone: boolean;
     }
   /**
@@ -1862,8 +1876,8 @@ export interface WorkItem {
    * With `engineTool`, once the call did what it was asked: the title of the record it acted on, as
    * the record had it at the call (a task's name, a page's, a file's, a check-in's, a made bot's).
    * For a saved Gmail draft, who it is to: the first address and how many others. None on a failed
-   * call, or a tool without such a record, with two exceptions: a sign-in names its agent from its
-   * start, and a failed draft that Gmail may have saved all the same keeps who it is to.
+   * call, or a tool without such a record, with two exceptions: a sign-in and an install name their agent
+   * from the start, and a failed draft that Gmail may have saved all the same keeps who it is to.
    */
   engineTitle?: string;
   /**
@@ -2065,8 +2079,23 @@ export interface AgentRequest {
   textCut?: true;
   /** Only a connection that holds `owner` may allow it; any that may answer it may decline. */
   ownerOnly?: true;
+  /**
+   * While it was open, the person's connected accounts were closed for its chat: a yes to it closes
+   * none (`closesAccounts` is gone), and the card that asked for one of them is closed.
+   */
+  accountsClosed?: true;
+  /**
+   * On the engine's card for a computer to add: where `ssh` goes for it. Never sent as this field:
+   * the owner's own devices have it as the last line of `prompt`, and no other connection is sent it.
+   */
+  address?: string;
   /** It was asked because the bot asks about this tool before each use (`ShellBot.askFirst`). */
   ruleAsked?: true;
+  /**
+   * A question whose answer the agent's program says is a secret, such as a key: an app keeps what
+   * is typed for it nowhere. An older engine never says so, and an app from before it ignores it.
+   */
+  secret?: true;
   /** An approval nobody answered before its run ended, so what it asked for never ran. */
   unanswered?: true;
   /**
@@ -2347,6 +2376,8 @@ export const BOT_NAME_CHANGED = "That bot was renamed since its name was read.";
 export const SETTING_UNDO_UNFINISHED = "the change couldn't be saved. Try again.";
 /** Why `bot.update` with `labelWas` is refused: the label is no longer the one the field opened on. */
 export const BOT_LABEL_CHANGED = "That bot's label changed since it was read.";
+/** Why `bot.update` with `effortWas` is refused: the effort is no longer the one the menu showed. */
+export const BOT_EFFORT_CHANGED = "That bot's effort changed since it was read.";
 /** Why `computer.input` that would land in Clawtrate is refused. The device keeps control. */
 export const MAC_OWN_WINDOW = "Clawtrate can't be used through the screen. Use it on this device.";
 
@@ -3167,7 +3198,8 @@ export interface ShellOpenRequest {
 
 /**
  * The longest request words a waiting task's `asking` carries, one line, cut at a word. A question
- * to the owner alone (`byOwner`) keeps its two: what is asked, then what a yes allows. A web
+ * to the owner alone (`byOwner`, or an `ownerOnly` one in lines) keeps two: what is asked, then what
+ * a yes allows. A web
  * address a bot asks to open is cut in its middle, never in its site.
  */
 export const ASKING_PROMPT_MAX_CHARS = 240;
@@ -3662,6 +3694,12 @@ export interface Shell {
    */
   machines?: ShellMachine[];
   /**
+   * Bots here can work on such a machine: with remote turns on, to a connection with `manage`. An app
+   * offers another computer for them only after this; absent from an engine that runs none there, and
+   * from one before it.
+   */
+  botsElsewhere?: true;
+  /**
    * Whether a Member could chat with any bot here, to a connection with `manage`, with a team or
    * without; absent from an engine before it. A Member's own bots go by `cantChat`.
    */
@@ -3669,7 +3707,7 @@ export interface Shell {
   /** With a team, whose device this connection's is; none for nobody's. */
   you?: PersonShown;
   /** Tailscale on the engine's computer, as last looked at; absent from an engine that cannot look. */
-  tunnel?: ShellTunnel;
+  tunnel?: ShellTunnel | DeviceTunnel;
   /** The engine on the local network; absent from an engine that cannot listen there. */
   lan?: ShellLan;
   /**
@@ -3813,7 +3851,8 @@ export type TunnelReason =
  * dials (the name, with the port unless it is 443) and whether the engine added it (`ours`; one it
  * did not is removed only by hand). `command`: what a person runs by hand to add the entry, as text
  * to show. `leftover`: an entry the engine added for another of its ports, which it never removes,
- * with the command that removes it by hand.
+ * with the command that removes it by hand. Only to the owner, who alone may turn it on and off;
+ * a device gets `DeviceTunnel`.
  */
 export interface ShellTunnel {
   looking: boolean;
@@ -3825,6 +3864,17 @@ export interface ShellTunnel {
   ours?: boolean;
   command: string;
   leftover?: { httpsPort: number; command: string };
+}
+
+/**
+ * What a device is sent of Tailscale on the engine's computer: whether it is on and available.
+ * `reason` is one word for every reason, there only once a look found it not available: apps tell
+ * that by it from a look that failed or hasn't ended.
+ */
+export interface DeviceTunnel {
+  on: boolean;
+  available: boolean;
+  reason?: "unavailable";
 }
 
 export interface Sharing {
@@ -3903,13 +3953,24 @@ export interface BotPurged {
 
 /**
  * A change to the person's computers a bot asked for, sent to one app of the owner's that said it
- * carries them (#3873): an action, and for one about a computer that app's own id for it. The app
- * decides what it does, and answers with `computers.answer`.
+ * carries them (#3873): an action, and for one about a computer that app's own id for it. A rename
+ * has the name, null for the computer's own, and its Undo the name that must still stand, `was`. An
+ * add has the name the app's own list gave of a computer it finds, `found`, and where the person was
+ * asked first, the `address` the app gave of it for the card. A removal has the `kind` of computer
+ * it is, which says what a removal does. An app on another computer is sent `ask-add` or
+ * `ask-remove` with the name the bot gave, `found`, for a removal of a computer it listed also with
+ * its own id for it, `computer`, and `withdraw` with that request's own id once
+ * nobody waits for it. The app decides what it does, and answers with `computers.answer`.
  */
 export interface ComputersRequest {
   requestId: string;
   action: string;
   computer?: string;
+  name?: string | null;
+  was?: string | null;
+  found?: string;
+  address?: string;
+  kind?: string;
 }
 
 /** The most characters of a device's name. */

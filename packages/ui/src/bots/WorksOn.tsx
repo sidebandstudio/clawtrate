@@ -4,7 +4,7 @@
 // task. A sign-in there is its own, whatever its name: nothing is chosen by a matching one.
 
 import type { AccountsState, Bot, ConnectionState, WorkMachine } from "@clawtrate/core";
-import { useState, type ReactNode } from "react";
+import { useState, type ReactNode, type RefObject } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
 import { useBridge } from "../bridge.tsx";
@@ -23,7 +23,11 @@ import {
   WORKS_ON_WORDS as W,
 } from "./works-on-words.ts";
 
-/** Where `bot` works, and what it runs on there; `homeRunsOn` is the Runs on row of this engine's computer. */
+/**
+ * Where `bot` works, and what it runs on there; `homeRunsOn` is the Runs on row of this engine's
+ * computer. `next` takes the keyboard from the sheet when a bot that came back takes this group with
+ * it: where the engine runs no bots on another computer, only a bot set to work on one has it.
+ */
 export function WhereItWorks({
   bot,
   machines,
@@ -31,6 +35,7 @@ export function WhereItWorks({
   connection,
   announce,
   homeRunsOn,
+  next,
 }: {
   bot: Bot;
   machines: readonly WorkMachine[];
@@ -38,6 +43,7 @@ export function WhereItWorks({
   connection: ConnectionState;
   announce: (text: string) => void;
   homeRunsOn: ReactNode;
+  next: RefObject<HTMLElement | null>;
 }) {
   // The machine the sheet moves it to (null: this engine's computer); undefined with no sheet.
   const [moving, setMoving] = useState<string | null | undefined>(undefined);
@@ -91,6 +97,7 @@ export function WhereItWorks({
           machines={machines}
           accounts={accounts}
           connection={connection}
+          next={next}
           onMoved={(machine) => {
             setMoved({ botId: bot.id, machine });
             announce(W.movedNote(bot.name, machine));
@@ -146,6 +153,7 @@ function MoveSheet({
   machines,
   accounts,
   connection,
+  next,
   onMoved,
   onClose,
 }: {
@@ -154,6 +162,7 @@ function MoveSheet({
   machines: readonly WorkMachine[];
   accounts: AccountsState;
   connection: ConnectionState;
+  next: RefObject<HTMLElement | null>;
   onMoved: (machine: string) => void;
   onClose: () => void;
 }) {
@@ -191,7 +200,13 @@ function MoveSheet({
     }
   };
   return (
-    <Dialog kind="create" labelledBy="b-move-title" onClose={onClose} testId="move-bot">
+    <Dialog
+      kind="create"
+      labelledBy="b-move-title"
+      onClose={onClose}
+      testId="move-bot"
+      fallbackFocus={next}
+    >
       <div className="b-sheet" aria-busy={busy}>
         <header className="b-head">
           <h2 id="b-move-title" tabIndex={-1}>

@@ -2,7 +2,7 @@
 // opens at its card, of several the sidebar's Needs you shows, and where nothing waits or the person
 // would lose something the app stays as it was. At 1440 and at phone width. The requests are the
 // fixture's (apps/desktop/src/fixture/service-waits.ts), and nothing here is a picture.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
 import { holdFrames, releaseFrames } from "./bots-helpers.ts";
 import {
@@ -19,6 +19,7 @@ import {
 
 type Host = {
   clawtrateFixture: {
+    getState(): ClawtrateState;
     setState(change: (state: ClawtrateState) => ClawtrateState): void;
     openLink(raw: string): void;
     sent: BridgeCommand[];
@@ -120,6 +121,78 @@ async function settingsOpen(page: Page) {
 async function atCard(page: Page) {
   await expect(card(page)).toBeInViewport();
   await expect(card(page).locator(":focus")).toHaveCount(1);
+}
+
+/** Nothing covers the card: `control`, in it, is what a click there reaches. */
+async function inSight(control: Locator) {
+  expect(
+    await control.evaluate((control) => {
+      const box = control.getBoundingClientRect();
+      const at = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return control.contains(at) && !control.closest("[inert]");
+    }),
+  ).toBe(true);
+}
+
+const DISK = "agent:otto:disk-space";
+const reader = (page: Page) => page.getByTestId("artifact-reader");
+const whole = (page: Page) => page.locator("[data-covers-window]");
+const question = (page: Page) => page.locator("#card-question-question-1");
+
+/**
+ * Otto's report in the whole window, and the one request that waits: a question in the chat beside
+ * it, from the scene that asks one. With `fold`, the sidebar is folded while the file goes wide.
+ */
+async function wholeFileAsked(page: Page, fold: boolean) {
+  await openFixture(page, `scene=run-question&${OTTO_DISK}&panel=closed`);
+  const asked = await page.evaluate(
+    (key) => (window as unknown as Host).clawtrateFixture.getState().transcripts[key]!.questions,
+    DISK,
+  );
+  expect(asked).toHaveLength(1);
+  await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&access=admin&panel=closed&engine=on`);
+  if (fold) await page.keyboard.press("ControlOrMeta+b");
+  const row = page
+    .getByTestId("bot-file")
+    .filter({ has: page.getByText("disk-report.md", { exact: true }) })
+    .locator(".bot-file-open");
+  await row.scrollIntoViewIfNeeded();
+  await row.click();
+  await expect(reader(page)).toHaveAttribute("data-state", "content");
+  await page.getByTestId("artifact-wide").click();
+  await expect(whole(page)).toHaveCount(1);
+  await page.evaluate(
+    ({ key, asked }) =>
+      (window as unknown as Host).clawtrateFixture.setState((state) => ({
+        ...state,
+        transcripts: {
+          ...state.transcripts,
+          [key]: {
+            ...state.transcripts[key]!,
+            questions: asked.map((card) => ({ ...card, id: "question-1", sessionKey: key })),
+          },
+        },
+        tasksByBot: {
+          ...state.tasksByBot,
+          otto: state.tasksByBot.otto!.map((task) =>
+            task.key === key
+              ? {
+                  ...task,
+                  status: "waiting" as const,
+                  asking: {
+                    requestId: "question-1",
+                    kind: "question" as const,
+                    prompt: "Which disks?",
+                    createdAt: 1,
+                  },
+                }
+              : task,
+          ),
+        },
+      })),
+    { key: DISK, asked },
+  );
+  await settle(page);
 }
 
 /** Every request is listed, the first with the keyboard, and it is on screen. */
@@ -356,6 +429,59 @@ test.describe("Open Clawtrate with the sidebar out of the way", () => {
     await atList(page, 5);
     await expect(joinRows(page)).toHaveCount(3);
     await expect(joinRows(page).first()).toBeInViewport();
+  });
+
+  test("#4187: one request under Settings over the Work drawer closes both and is at its card", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 800, height: 700 });
+    await openFixture(page, `${ENGINE.replace("panel=closed", "panel=open")}&waits=reply`);
+    await settingsOpen(page);
+    await openLink(page);
+    await expect(settingsPage(page)).toHaveCount(0);
+    await expect(page.locator("#bots-rail")).not.toHaveAttribute("inert", "");
+    await atCard(page);
+    await inSight(card(page).locator(":focus"));
+  });
+
+  for (const [width, fold, over] of [
+    [1100, true, false],
+    [1440, false, true],
+  ] as const)
+    test(`#4187: one request at ${width} with a file in the whole window${fold ? ", and the sidebar unfolded since," : " under Settings"} is at its card, the file ${fold ? "closed" : "beside it"}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await wholeFileAsked(page, fold);
+      if (fold) await page.keyboard.press("ControlOrMeta+b");
+      if (over) await settingsOpen(page);
+      await settle(page);
+      await openLink(page);
+      await expect(settingsPage(page)).toHaveCount(0);
+      await expect(whole(page)).toHaveCount(0);
+      await expect(reader(page)).toBeVisible({ visible: !fold });
+      const first = question(page).locator(".option").first();
+      await expect(first).toBeFocused();
+      await expect(first).toBeInViewport({ ratio: 1 });
+      await inSight(first);
+    });
+
+  test("#4187: of several at 1100, a folded sidebar beside Work unfolds to the list, Work out of its way", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await openFixture(page, ENGINE.replace("panel=closed", "panel=open"));
+    const rail = page.locator("#bots-rail");
+    await page.keyboard.press("ControlOrMeta+b");
+    await expect(rail).toHaveAttribute("data-width", "pictures");
+    await ask(page, 5);
+    // Work is docked beside the chat while the sidebar is folded.
+    await expect(rail).not.toHaveAttribute("inert", "");
+    await openLink(page);
+    await expect(rail).not.toHaveAttribute("data-width", "pictures");
+    await expect(rail).not.toHaveAttribute("inert", "");
+    await atList(page, 5);
+    await inSight(needs(page).first());
   });
 
   test("#4187: of several, the Work drawer over the sidebar closes", async ({ page }) => {

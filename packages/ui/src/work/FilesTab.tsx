@@ -358,10 +358,15 @@ export function FilesTab({
   }, [artifactRequest, taskKey]);
 
   // The whole window ends when the handed-over file is closed; Previous and Next keep it.
+  // Only then: going to the whole window can dock the pane, and `onWide` is another function after.
   const reading = level.kind === "artifact";
+  const onWideRef = useRef(onWide);
   useEffect(() => {
-    if (reading) return () => onWide(false);
-  }, [reading, onWide]);
+    onWideRef.current = onWide;
+  });
+  useEffect(() => {
+    if (reading) return () => onWideRef.current(false);
+  }, [reading]);
 
   // "Sent in chat": the files the bot handed over in this task, newest first (F-635).
   const sent = useSentInChat({ bridge, taskKey, transcript, visible, online, connectedAt });
