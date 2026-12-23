@@ -275,7 +275,7 @@ export interface EngineServerOptions {
    * engine, its host lets in device sessions as a code's host does, and a code the owner makes
    * without a host carries it.
    */
-  tunnel?: Pick<Tunnel, "shell" | "subscribe" | "followed" | "host" | "freshHost">;
+  tunnel?: Pick<Tunnel, "shell" | "deviceShell" | "subscribe" | "followed" | "host" | "freshHost">;
   /**
    * The engine's listener on the local network, sent in the shell. What comes in by it passes this
    * server's checks as a device only; a code the owner makes without a host while it listens is for
@@ -832,7 +832,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ...(machines && { botsElsewhere: true as const }),
           membersCanChat: bots.some((bot) => bot.status !== "removed" && !cant(bot)),
         }),
-        ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
+        ...(tunnel && {
+          tunnel: seesTunnel(connection) ? tunnel.shell() : tunnel.deviceShell(),
+        }),
         ...(lan === undefined ? {} : { lan: lan.shell(seesLan(connection)) }),
         // The computer this one joined is named only with the machines.
         ...(ownWork && seesWork(connection) && { work: ownWork.shell(managing) }),
@@ -1361,8 +1363,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { ...answer, value: { ...page, checkIns: page.checkIns.map(shown) } };
     });
   };
-  const seesLan = (connection: Connection): boolean =>
-    connection.deviceId === undefined || connection.lan;
+  /** The computer's Tailscale name and the like: the owner's alone, as `tunnel.look` answers it. */
+  const seesTunnel = (connection: Connection): boolean => connection.deviceId === undefined;
+  const seesLan = (connection: Connection): boolean => seesTunnel(connection) || connection.lan;
   /** Whose Slack and Discord a connection is shown; each person's own differs. */
   const whoseLinks = (connection: Connection): string => {
     if (options.serviceLinks === undefined) return "";
@@ -1379,6 +1382,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       seesFolders(connection),
       seesWork(connection),
       connection.botTeams,
+      seesTunnel(connection),
       lan !== undefined && seesLan(connection),
       seesMachines(connection),
       isMember(connection),
