@@ -3,7 +3,7 @@
 import type { ScriptStep } from "@clawtrate/agents";
 import { initialState, withThreadLinks } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { CameBack, OutcomeUnknownError, Withdrawn } from "../src/errors.ts";
+import { CameBack, NotAvailable, OutcomeUnknownError, Withdrawn } from "../src/errors.ts";
 import { welcomed } from "../src/fold/connection.ts";
 import { RETRY_FIRST_MS } from "../src/index.ts";
 import { bot, engine, peer, until, type Peer } from "./engine.ts";
@@ -223,6 +223,23 @@ describe("#4719: a message asked to wait behind one still on its way from this c
     expect((back as Error).message).toBe((refused as Error).message);
     expect(texts(me)).toEqual(["Plan"]);
     expect(me.client.state.transcripts[key]!.outbox).toEqual([]);
+    release();
+  });
+
+  it("#4719: an engine from before `queue`, met on a reconnect while it waits, never gets it: it comes back", async () => {
+    const { me, send, release, is } = await working();
+    is.lost = true;
+    const first = send("Water first", "auto");
+    await expect.poll(() => texts(me)).toContain("Water first");
+    const second = send("Then the beds", "queue").catch((error: unknown) => error);
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    is.older = true;
+    is.lost = false;
+    me.clock.advance(RETRY_FIRST_MS);
+    await first;
+    expect(await second).toBeInstanceOf(NotAvailable);
+    expect(texts(me)).not.toContain("Then the beds");
     release();
   });
 });

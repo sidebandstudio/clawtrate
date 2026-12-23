@@ -2723,12 +2723,12 @@ export function Chat({
             notice={composerNotice}
             onNotice={keepComposerNotice}
             onStarted={(replied) => replied && actions.clearReply(replied)}
-            onSent={(replied, messageId, chosen) => {
+            // Its reply went as it left the field (`onReply`): one chosen since stays.
+            onSent={(_replied, messageId, chosen) => {
               toEnd();
-              if (replied) actions.clearReply(replied);
               if (chosen) actions.sent(messageId, chosen);
             }}
-            // Back with its words, the reply is the one chosen again, unless another was meanwhile.
+            // Back with its words, the reply is the one chosen again, unless the bar holds another.
             onReply={(replied, back) =>
               back ? !actions.replying && actions.env?.reply(back) : actions.clearReply(replied)
             }

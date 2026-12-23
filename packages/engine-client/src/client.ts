@@ -72,7 +72,7 @@ import { foldShell } from "./fold/shell.ts";
 import { foldUsage } from "./fold/usage.ts";
 import { askedBotOf, loadingTranscript, transcriptOf } from "./fold/transcript.ts";
 import type { HostClient } from "./host.ts";
-import { CameBack, OutcomeUnknownError, Withdrawn } from "./errors.ts";
+import { CameBack, NotAvailable, OutcomeUnknownError, Withdrawn } from "./errors.ts";
 import { createBotPictures, type PictureRead } from "./pictures.ts";
 import { createEngineUpdates, type EngineUpdates } from "./engine-update.ts";
 import { keepRoutines } from "./commands/routines.ts";
@@ -1338,7 +1338,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                 );
               });
             });
-      const sent = waited.then((how) => send({ id, ...(how && { now: true as const }) }));
+      const sent = waited.then((how) => {
+        // An engine from before `queue`, met on a reconnect while it waited, would steer it.
+        if (ahead.length > 0 && !how && store.get().connection.queueSends !== true)
+          throw new NotAvailable();
+        return send({ id, ...(how && { now: true as const }) });
+      });
       return sent.then(
         (made) => {
           settle();

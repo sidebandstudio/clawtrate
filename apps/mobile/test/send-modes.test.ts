@@ -1150,6 +1150,87 @@ describe("#4719: a message pressed while the last one is still sending", () => {
     expect(engineSent(task)).toEqual(["Plan Saturday"]);
     expect(task.transcript().outbox).toEqual([]);
   });
+
+  it("#4719: the one ahead refused while its own file is still read, it never reaches the engine and comes back after the one ahead's words", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    refuse(task, "Here are the notes");
+    await stillSending(task, drawn);
+    await type(drawn, "Read them first");
+    await attachNotes(drawn);
+    const read = deferred<void>();
+    drawn.pickers.hold = read.promise;
+    await press(one(drawn, "send"));
+
+    await act(() => task.chat.held.release());
+    await settle(() => task.transcript().outbox.length === 0);
+    await act(() => sleep(50));
+    await act(async () => read.resolve());
+    await settle(() => field(drawn).props.value !== "");
+    await act(() => sleep(50));
+    expect(field(drawn).props.value).toBe("Here are the notes\nRead them first");
+    expect(texts(drawn, "composer-notice")).toEqual([REFUSED]);
+    expect(all(drawn, "attached-file")).toHaveLength(2);
+    expect(engineSent(task)).toEqual(["Plan Saturday", "Here are the notes"]);
+  });
+
+  it("#4719: Cancel on it takes its file away with its words", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    await stillSending(task, drawn);
+    await type(drawn, "Read them first");
+    await attachNotes(drawn);
+    await press(one(drawn, "send"));
+    await settle(() => all(drawn, "outgoing-cancelQueued").length === 1);
+    await press(one(drawn, "outgoing-cancelQueued"));
+    await settle(() => texts(drawn, "outgoing-caption").length === 1);
+    await act(() => sleep(50));
+    expect(field(drawn).props.value).toBe("");
+    expect(all(drawn, "attached-file")).toHaveLength(0);
+
+    await act(() => task.chat.held.release());
+    await settle(() => running(task) !== undefined);
+    expect(engineSent(task)).toEqual(["Plan Saturday", "Here are the notes"]);
+  });
+
+  it("#4719: Edit on it with passages is refused in the engine's words, so none is lost, and it still goes with them", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    await stillSending(task, drawn);
+    await quote(task, "looks dry");
+    await type(drawn, "Read them first");
+    await press(one(drawn, "send"));
+    await settle(() => all(drawn, "outgoing-takeBackMessage").length === 1);
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await settle(() => all(drawn, "outgoing-note").length === 1);
+    expect(texts(drawn, "outgoing-note")).toEqual([
+      "Edit this message on a device that supports reply quotes.",
+    ]);
+    expect(field(drawn).props.value).toBe("");
+    expect(texts(drawn, "outgoing-caption")).toEqual(["Sending", "Sends when it's done"]);
+
+    await act(() => task.chat.held.release());
+    await settle(() => engineSent(task).length === 3);
+    expect(task.chat.sent("message.send").at(-1)).toMatchObject({
+      text: "Read them first",
+      quotes: [{ text: "looks dry" }],
+    });
+  });
+
+  it("#4719: a reply chosen again while the last one still sends stays once that one went", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    await voiceOver(all(drawn, "turn-user")[0]!, "reply");
+    await stillSending(task, drawn);
+    await voiceOver(all(drawn, "turn-user")[0]!, "reply");
+    expect(all(drawn, "reply-bar-text")).toHaveLength(1);
+
+    await act(() => task.chat.held.release());
+    await settle(() => task.transcript().outbox.length === 0);
+    await act(() => sleep(50));
+    expect(engineSent(task)).toEqual(["Plan Saturday", "Here are the notes"]);
+    expect(all(drawn, "reply-bar-text")).toHaveLength(1);
+  });
 });
 
 describe("F-282: Start as new task", () => {

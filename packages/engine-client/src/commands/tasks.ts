@@ -15,6 +15,8 @@ export const NOT_OPEN_QUESTION = "That question is no longer open.";
 export const ONE_ANSWER = "This question takes one answer.";
 /** The engine's words for a message that is no longer waiting to run. */
 export const NOT_WAITING = "That message is not waiting.";
+/** The engine's own words for Edit on a waiting message whose passages wouldn't come back. */
+const QUOTES_KEPT = "Edit this message on a device that supports reply quotes.";
 export const NO_SUCH_DECISION = "This approval doesn't offer that choice.";
 
 /** The open task's request a card was drawn from. */
@@ -225,6 +227,7 @@ export const TASK_COMMANDS = {
   async takeBackMessage(command, { client, mine, taken }) {
     const key = mine(command.key);
     const going = client.going(key, command.messageId);
+    if (going?.quotes?.length && !command.replyQuotes) throw new Error(QUOTES_KEPT);
     if (going?.files.length === 0 && client.endWait(key, command.messageId, new Withdrawn())) {
       const links = [...(going.links ?? [])];
       const text = wordsOf({ text: going.text, links: links.map((taskId) => ({ taskId })) });

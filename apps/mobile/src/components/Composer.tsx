@@ -217,8 +217,9 @@ const madeFor = new Map<string, string>();
 // Each task's messages still on their way, in the order pressed, by their draft's key, in the
 // drafts that hold their words. One pressed after another is handed to the engine client once that
 // one was (`handed`), and waits there, shown, until that one went; or it comes back with it. Those
-// pressed later come back first (`ended`), so the earlier one's words land in front.
-type Ahead = { handed: Promise<boolean>; ended: Promise<void> };
+// pressed later come back first (`ended`), so the earlier one's words land in front. One coming
+// back after it was handed over says so (`back`) to one still reading its files.
+type Ahead = { handed: Promise<boolean>; ended: Promise<void>; back?: true };
 const aheadIn = new WeakMap<Drafts, Map<string, readonly Ahead[]>>();
 
 /** What the composer says above its field of a send or a Stop that didn't go as asked. */
@@ -895,7 +896,7 @@ export function Composer({
         // The files leave the draft with the words, and come back with them if refused.
         const { messageId } = await attached.send(where, async (attachmentIds) => {
           // Behind the last one: once it was handed over, and only to wait, never into its turn.
-          if (before && !(await before.handed)) throw new CameBack();
+          if (before && (!(await before.handed) || before.back)) throw new CameBack();
           // Files take a moment to read: they go only if core says Send still goes now, to the
           // gateway it was pressed on, whether or not this chat is still on screen.
           const waits = sendWait(pressedOn, client.store.get());
@@ -1001,13 +1002,17 @@ export function Composer({
         }
       }
       // Cancelled, or taken back by Edit, while it waited behind the last one: nothing comes back.
-      else if (error instanceof Withdrawn) held.release();
+      else if (error instanceof Withdrawn) {
+        held.release();
+        for (const chip of taken) attached.remove(where, chip.key);
+      }
       // A creation core keeps says itself what became of it, with its ways on (`NewTask`); one
       // that Use another gateway overtook brings nothing back.
       else if (!held.tracked() && !(error instanceof Forgotten)) {
         // Those pressed after it come back first, so its words land in front of theirs.
         const list = ahead.get(where) ?? [];
         const after = mine ? list.slice(list.indexOf(mine) + 1) : [];
+        if (mine) mine.back = true;
         settle(false);
         await Promise.all(after.map((each) => each.ended));
         // The words come back first in the field, with their chip, in the same store change; their
