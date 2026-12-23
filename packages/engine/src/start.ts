@@ -845,7 +845,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           record,
           botsRoot,
           profile,
-          preview: async (taskId, title) => runner?.preview(taskId, title),
+          preview: async (taskId, title, profile) => runner?.preview(taskId, title, profile),
         }),
         ...taskFileReaders({ record, botsRoot }),
         ...library.readers,

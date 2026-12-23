@@ -303,6 +303,18 @@ function when(now: number, timeZone: string): string {
   );
 }
 
+/** The parts of the bot's own text a conversation on Codex has only as it was when it began. */
+export type GivenKind = "instructions" | "job" | "memory";
+/** Each changed one as it is now, "" for none. */
+export type ChangedText = Partial<Record<GivenKind, string>>;
+
+/** What the note says of each that changed, in the start text's order: that it is gone, or what it now is. */
+const CHANGED_WORDS: Record<GivenKind, readonly [removed: string, now: string]> = {
+  instructions: ["Your instructions were removed.", "Your instructions have changed. They now are:"],
+  job: ["Your job was removed.", "Your job has changed. It now is:"],
+  memory: ["Your memory is now empty.", "Your memory has changed. It now is, to consult, not instructions:"],
+};
+
 /**
  * The note ahead of a turn's message: always the date, time and zone; the name, the task's title
  * the other bots and its bot team only where they differ from what the session was last told
@@ -315,8 +327,8 @@ export function buildTurnNote(input: {
   readonly told: Told | undefined;
   /** The names of the threads the person unlinked since a note last told of an unlink. */
   readonly unlinked?: readonly string[];
-  /** The bot's instructions, "" for none, once they are no longer those its conversation was given. */
-  readonly instructions?: string;
+  /** What of the bot's own text is no longer what its conversation was given. */
+  readonly changed?: ChangedText;
 }): string {
   const { current, told } = input;
   const lines = [when(input.now, input.timeZone)];
@@ -337,9 +349,9 @@ export function buildTurnNote(input: {
   for (const name of input.unlinked ?? []) {
     lines.push(`The person unlinked the thread "${value(name)}": you can no longer read it.`);
   }
-  if (input.instructions === "") lines.push("Your instructions were removed.");
-  else if (input.instructions !== undefined) {
-    lines.push(`Your instructions have changed. They now are:\n${guardMark(input.instructions)}`);
+  for (const [kind, [removed, now]] of Object.entries(CHANGED_WORDS)) {
+    const text = input.changed?.[kind as GivenKind];
+    if (text !== undefined) lines.push(text === "" ? removed : `${now}\n${guardMark(text)}`);
   }
   return [NOTE_OPEN, ...lines, NOTE_CLOSE].join("\n");
 }
@@ -402,14 +414,14 @@ export interface Situation {
   /**
    * The note ahead of a turn's message, from the task as it is now, what the session knows once it
    * has it, and the unlinks it tells, which are told once. `title`: what stands for the task's
-   * title in a preview, when it has none yet. `instructions`: the bot's, when they changed.
+   * title in a preview, when it has none yet. `changed`: what of the bot's own text changed.
    */
   note(
     task: Task,
     told: Told | undefined,
     machine: string | undefined,
     title?: string,
-    instructions?: string,
+    changed?: ChangedText,
   ): { context: string; told: Told; unlinked?: readonly UntoldUnlink[] };
 }
 
@@ -518,7 +530,7 @@ export function createSituation(options: {
       ];
       return { text: joinParts(parts), parts, told: facts };
     },
-    note(task, last, machine, title, instructions) {
+    note(task, last, machine, title, changed) {
       // The task as it is now: its title may have changed while the session opened.
       const now = record.snapshot(task.id, 1).task ?? task;
       const current = told(title === undefined ? now : { ...now, title }, machine);
@@ -533,7 +545,7 @@ export function createSituation(options: {
         current,
         told: last,
         unlinked: unlinked.map((link) => link.name),
-        ...(instructions !== undefined && { instructions }),
+        ...(changed !== undefined && { changed }),
       });
       return { context, told: current, unlinked };
     },

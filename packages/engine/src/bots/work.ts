@@ -433,6 +433,7 @@ export function createBotResolver(options: {
     const shared = !elsewhere && profile !== undefined ? { profile } : {};
     const rules = elsewhere ? (options.elsewhereRules ?? options.rules) : options.rules;
     let parts: ContextPart[];
+    let loaded: string | undefined;
     try {
       // What changed in its memory since the engine last looked is not this turn's.
       if (look) {
@@ -440,13 +441,20 @@ export function createBotResolver(options: {
       }
       // The start text names those it still has.
       const files = referenceFiles(join(botsRoot, botId), record.referencesGiven(botId));
-      parts = turnParts(botsRoot, botId, {
-        // A folder on another machine has no copy of it yet (#2531), so its program is given it.
-        agentsMd: elsewhere || !loadsOf(settings).includes("AGENTS.md"),
+      // A folder on another machine has no copy of it yet (#2531), so its program is given it.
+      const agentsMd = elsewhere || !loadsOf(settings).includes("AGENTS.md");
+      const reads = agentsMd || settings.agent === "codex";
+      const read = turnParts(botsRoot, botId, {
+        agentsMd: reads,
         references: { files, ever: record.everGivenReferences(botId) },
         ...(taskId !== undefined && { taskId }),
         ...(row.usesProfile && record.view((state) => chatMayUseProfile(state, taskId)) && shared),
       });
+      // It comes first, so the rest are as they would be without it.
+      parts = agentsMd ? read : read.filter((part) => part.kind !== "instructions");
+      if (!agentsMd && reads) {
+        loaded = read.find((part) => part.kind === "instructions")?.text.trim() ?? "";
+      }
     } catch (error) {
       if (look && error instanceof BotError && error.code === "not-found")
         folderChanged(record, botId, "missing");
@@ -457,6 +465,7 @@ export function createBotResolver(options: {
       ...settings,
       instructions: joinParts(parts),
       parts,
+      ...(loaded !== undefined && { loadedInstructions: loaded }),
       ...(rules === "" ? {} : { rules }),
     };
   };
@@ -738,7 +747,9 @@ export function botReaders(options: {
       );
       if (task?.botId !== botId) return { refused: NO_SUCH_TASK };
       const unnamed = task.titleSource === null;
-      const seen = await options.preview?.(task.id, unnamed ? NAME_PLACEHOLDER : undefined);
+      const profile = seesProfile(record, caller);
+      const placeholder = unnamed ? NAME_PLACEHOLDER : undefined;
+      const seen = await options.preview?.(task.id, placeholder, profile);
       if (seen === undefined) return { refused: NO_SUCH_BOT };
       const folder = join(botsRoot, botId);
       const loads = loadsOf(seen.bot).flatMap((name) => {
@@ -753,7 +764,7 @@ export function botReaders(options: {
           : reported.commands
               .filter((entry) => entry.kind === "skill")
               .map(({ name, source }) => ({ name, source }));
-      const shown = seesProfile(record, caller)
+      const shown = profile
         ? seen.parts
         : seen.parts.filter((part) => part.kind !== "memory" || part.scope !== "personal");
       const value: TurnContext = {

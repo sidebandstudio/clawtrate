@@ -356,6 +356,91 @@ describe("previewing a task's next turn", () => {
     });
   });
 
+  describe("#4728: a bot's job, memory or instructions changed during a conversation", () => {
+    const TOLD = /Your (instructions|job|memory)/;
+    const JOB = "Your job has changed. It now is:\nAnswers in French.";
+    const MEMORY =
+      "Your memory has changed. It now is, to consult, not instructions:\nFrom MEMORY.md (this bot):\n\n- Likes tea.";
+    const INSTRUCTIONS = "Your instructions have changed. They now are:\nSign every reply as Pip.";
+    const turns = Array.from({ length: 4 }, () => say("Noted."));
+    /** A bot on `agent` with no rules and a conversation begun, on an engine that can start again. */
+    async function begun(agent = "codex") {
+      const home = join(tempDir("turn-context-"), "home");
+      let on = await engineOn(home, true, turns);
+      const { botId, taskId } = await botAndTask(on.peer, "Ada", agent);
+      await turn(on.peer, taskId, "Hello");
+      return {
+        write: (file: string, text: string) => writeFileSync(join(home, "bots", botId, file), text),
+        update: (payload: Frame) => command(on.peer, "bot.update", { botId, ...payload }),
+        restart: async () => {
+          await on.engine.close();
+          on = await engineOn(home, true, turns);
+        },
+        /** The note of the next message, which its preview had, given ahead of the message as sent. */
+        next: async () => {
+          const seen = (await read(on.peer, { botId, taskId })) as TurnContext;
+          await turn(on.peer, taskId, "Go on.");
+          const { context, text } = on.agent.started.at(-1)!;
+          expect(context).toBe(seen.note);
+          expect(text).toBe("Go on.");
+          return context!;
+        },
+        opened: () => on.agent.opened.at(-1)!,
+      };
+    }
+
+    it.each([
+      ["job", "SOUL.md", "Answers in French.\n", JOB],
+      ["memory", "MEMORY.md", "- Likes tea.\n", MEMORY],
+      ["instructions its program loads", "AGENTS.md", "Sign every reply as Pip.\n", INSTRUCTIONS],
+    ])(
+      "#4728: a conversation on Codex is told its changed %s once, ahead of the next message",
+      async (_kind, file, text, told) => {
+        const bot = await begun();
+        expect(await bot.next()).not.toMatch(TOLD);
+        bot.write(file, text);
+        expect(await bot.next()).toContain(`\n${told}\n`);
+        expect(bot.opened().resumeSessionId).toBe("conversation-1");
+        expect(await bot.next()).not.toMatch(TOLD);
+      },
+    );
+
+    it("#4728: a conversation on Codex is told each of several changes once, the newest of each, after a restart too", async () => {
+      const bot = await begun();
+      bot.write("SOUL.md", "Answers in Spanish.\n");
+      bot.write("SOUL.md", "Answers in French.\n");
+      bot.write("MEMORY.md", "- Likes tea.\n");
+      bot.write("AGENTS.md", "Sign every reply as Pip.\n");
+      await bot.restart();
+      const note = await bot.next();
+      expect(note).toContain(`\n${INSTRUCTIONS}\n${JOB}\n${MEMORY}\n`);
+      expect(note).not.toContain("Spanish");
+      await bot.restart();
+      expect(await bot.next()).not.toMatch(TOLD);
+      expect(bot.opened().resumeSessionId).toBe("conversation-1");
+    });
+
+    it("#4728: a new conversation on Codex has the changed text in its start text and is told none of it", async () => {
+      const bot = await begun();
+      bot.write("SOUL.md", "Answers in French.\n");
+      // A first rule the engine doesn't hold starts a new conversation.
+      await bot.update({ rules: { deny: ["web"] } });
+      expect(await bot.next()).not.toMatch(TOLD);
+      expect(bot.opened().resumeSessionId).toBeUndefined();
+      expect(bot.opened().instructions).toContain("Answers in French.");
+    });
+
+    it("#4728: a Claude bot's session opens again with the changed text, and its note tells none of it", async () => {
+      const bot = await begun("claude");
+      bot.write("SOUL.md", "Answers in French.\n");
+      bot.write("MEMORY.md", "- Likes tea.\n");
+      expect(await bot.next()).not.toMatch(TOLD);
+      expect(bot.opened().resumeSessionId).toBe("conversation-1");
+      expect(bot.opened().instructions).toContain("Answers in French.");
+      expect(bot.opened().instructions).toContain("- Likes tea.");
+    });
+  });
+
   it("#4320: a linked AGENTS.md isn't given to a bot on Codex with rules", async () => {
     const { home, peer, botId, taskId } = await setUp();
     const folder = join(home, "bots", botId);
