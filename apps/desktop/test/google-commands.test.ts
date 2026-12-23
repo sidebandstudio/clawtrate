@@ -18,6 +18,12 @@ import { googleServer } from "../../../packages/engine/test/google-server.ts";
 
 afterEach(() => vi.restoreAllMocks());
 
+/**
+ * A sign-in starts with the engine making an RSA key, which takes anything from a few milliseconds
+ * to more than a second. So a wait for what comes after it is longer than vitest's own.
+ */
+const AFTER_KEY = { timeout: 10_000 };
+
 const BOTH: GoogleSignInAsk = { kind: "connect", groups: ["mail", "calendar"] };
 
 /**
@@ -108,7 +114,7 @@ async function app(
   /** A connected account, signed in with Google's stand-in. */
   const connect = async (ask: GoogleSignInAsk = BOTH) => {
     const going = signIn(ask);
-    await vi.waitFor(() => expect(browser.opened.length).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(browser.opened.length).toBeGreaterThan(0), AFTER_KEY);
     await browser.finish();
     const result = await going;
     browser.opened.length = 0;
@@ -153,7 +159,7 @@ async function app(
 
 /** Until the browser was sent to Google's stand-in. */
 const opened = (a: Awaited<ReturnType<typeof app>>) =>
-  vi.waitFor(() => expect(a.browser.opened.length).toBeGreaterThan(0));
+  vi.waitFor(() => expect(a.browser.opened.length).toBeGreaterThan(0), AFTER_KEY);
 
 describe("#4249: a Google sign-in from the app's own page", () => {
   it("#4249: connects a new account with Gmail and Calendar, and then finds it already connected", async () => {
@@ -296,7 +302,7 @@ describe("#4249: a Google sign-in from the app's own page", () => {
     a.me.hold.when = null;
     for (const frame of a.me.hold.frames.splice(0)) frame.deliver();
     // The attempt that answered late is ended by its own id, and the browser never opened.
-    await vi.waitFor(() => expect(a.called()).toContain("connection.cancel"));
+    await vi.waitFor(() => expect(a.called()).toContain("connection.cancel"), AFTER_KEY);
     expect(a.browser.opened).toEqual([]);
 
     // While the browser is open: its return after that is taken by nothing.
@@ -773,7 +779,7 @@ describe("#4249: what the commands are held to, on a host of the test's own", ()
     ).toEqual({ kind: "failed" });
   });
 
-  it("#4249: only a result's kind and its account reach the window, and an error's words never do", async () => {
+  it("#4249: only a result's kind, its account and the list's number reach the window, and an error's words never do", async () => {
     const secret = "https://accounts.google.com/?code=never-shown";
     const more = held({
       signIn: async () =>
@@ -785,6 +791,7 @@ describe("#4249: what the commands are held to, on a host of the test's own", ()
     expect(await more.commands.answer(SIGN_IN, page)).toEqual({
       kind: "connected",
       connectionId: "desk",
+      reviewed: 7,
     });
     const fails = held({
       signIn: async () => {

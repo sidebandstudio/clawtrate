@@ -130,7 +130,9 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
         : after === "unconfirmed"
           ? "0.3.0"
           : runningVersion;
-  const supportsRestart = kind === "ready" || kind === "offered" || kind === "inspecting";
+  // `signed=1`: a build that can install updates itself, in any state.
+  const supportsRestart =
+    kind === "ready" || kind === "offered" || kind === "inspecting" || params.get("signed") === "1";
   function installFor(state: DesktopUpdateState): DesktopUpdateSnapshot["install"] {
     if (kind === "inspection-failed" && state.kind === "verified")
       return {

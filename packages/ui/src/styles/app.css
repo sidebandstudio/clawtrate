@@ -3811,22 +3811,6 @@ button.thread-link:hover {
   color: var(--text-muted);
 }
 
-.settings-card fieldset[role="radiogroup"] {
-  display: flex;
-  flex: none;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.settings-card fieldset[role="radiogroup"] label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  font-size: var(--text-md);
-}
-
 /* As an "i"'s card in a card is inset. */
 :is(.settings-general, .settings-notifications, .settings-voice) .settings-card > .form-error {
   display: block;

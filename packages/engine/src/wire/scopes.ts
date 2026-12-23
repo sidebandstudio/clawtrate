@@ -45,6 +45,11 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.remove": "manage",
   "bot.restore": "manage",
   "bot.purge": "manage",
+  // A bot team's settings: its bots gain nothing by it, but who works together is a setting.
+  "botTeam.create": "manage",
+  "botTeam.update": "manage",
+  "botTeam.remove": "manage",
+  "botTeam.restore": "manage",
   "import.start": "manage",
   "import.stop": "manage",
   "import.undo.task": "manage",
@@ -121,6 +126,9 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "usage.buckets": "read",
   // A bot's runs today, against its limit.
   "bot.runs": "read",
+  // The bot teams, and what deleting one bot for good would take from them.
+  "botTeams.list": "read",
+  "bot.teams": "read",
   // Why a bot may not answer, from the record and the last look at each program: Get help.
   "help.check": "read",
   "connection.log": "owner",
@@ -214,6 +222,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "file.put.end": "operate",
   "file.drop": "operate",
   "agents.look": "read",
+  // Usage opened: each signed-in program whose plan's limits were last read a while ago is asked.
+  "limits.read": "read",
   // It installs a program on the engine's computer; a paired app may.
   "agent.install": "manage",
   // They start and stop a program's own sign-in, which opens a browser on the engine's computer:

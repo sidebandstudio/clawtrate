@@ -3,9 +3,12 @@
   - heading "Updates" [level=3]
   - heading "Clawtrate on this device" [level=4]
   - group "Update status":
-    - text: Clawtrate 0.1.0 Clawtrate 0.2.0 is available.
+    - text: Clawtrate Version 0.1.0 · Clawtrate 0.2.0 is available.
     - button "Download"
   - text: Download updates in the background Downloads each newer build as soon as it's found.
   - switch "Download updates in the background"
-  - group: Build details
+  - group: Build details Stable
   - status: Clawtrate 0.2.0 is available.
+  - group "Your computers":
+    - heading "Your computers" [level=4]
+    - text: This Mac Engine 0.1.0

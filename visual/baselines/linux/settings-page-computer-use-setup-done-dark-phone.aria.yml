@@ -1,0 +1,61 @@
+- status
+- region "Computer use":
+  - button "Back to settings"
+  - heading "Computer use" [level=3]
+  - region "Let bots use this Mac":
+    - heading "Let bots use this Mac" [level=4]
+    - paragraph: A bot asks before it uses this Mac, unless you turn it on here. You stay in control of each session.
+    - link "How it works":
+      - /url: https://clawtrate.dev/docs/#watch-a-bot-s-computer
+  - group "Bots on this Mac":
+    - heading "Bots on this Mac" [level=4]
+    - text: main Ask every time
+    - switch "main"
+    - text: Juniper Ask every time
+    - switch "Juniper"
+    - text: Marlow Ask every time
+    - switch "Marlow"
+    - text: Otto Ask every time
+    - switch "Otto"
+    - text: Pip Ask every time
+    - switch "Pip"
+    - text: Quartermaster of the Family Calendar and Errands Ask every time
+    - switch "Quartermaster of the Family Calendar and Errands"
+  - group "Mac permissions":
+    - heading "Mac permissions" [level=4]
+    - button "Screen Recording On": Screen Recording See what’s on the screen. On
+    - button "Accessibility On": Accessibility Move the pointer, click and type. On
+    - paragraph: Only you can approve a macOS permission. Choose one to open it in System Settings.
+  - group "During a session":
+    - heading "During a session" [level=4]
+    - text: Watch, take over or stop Open Computer beside a bot’s chat to watch. Use Take control to pause a bot immediately. Stop computer use, in the menu bar, ends its session.
+  - dialog "Set up this Mac":
+    - heading "Set up this Mac" [level=2]
+    - button "Close"
+    - list:
+      - listitem:
+        - heading "Give two macOS permissions Done" [level=3]
+        - text: Screen Recording See what’s on the screen. On Accessibility Move the pointer, click and type. On
+      - listitem:
+        - heading "Try it" [level=3]
+        - paragraph: Opens a chat with Otto. Otto asks before it uses this Mac. Nothing is sent until you press Send.
+        - button "Try it"
+      - listitem:
+        - text: Optional
+        - heading "Let a bot go ahead without asking" [level=3]
+        - paragraph: Bots ask before they use this Mac, unless you turn one on here. You can change this any time.
+        - text: main Ask every time
+        - switch "main"
+        - text: Juniper Ask every time
+        - switch "Juniper"
+        - text: Marlow Ask every time
+        - switch "Marlow"
+        - text: Otto Ask every time
+        - switch "Otto"
+        - text: Pip Ask every time
+        - switch "Pip"
+        - text: Quartermaster of the Family Calendar and Errands Ask every time
+        - switch "Quartermaster of the Family Calendar and Errands"
+    - status
+  - status
+- status

@@ -120,7 +120,7 @@ for (const theme of ["dark", "light"] as const) {
       }) => {
         const settings = await open(page, theme);
         await expect(settings.locator('[data-machine="here"]')).toContainText(
-          "This MacYour botsYour bots live here",
+          "This MacYour botsThis device",
         );
         const rows = settings.locator('[data-machine="work"]');
         await expect(rows).toHaveCount(2);
@@ -129,7 +129,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(rows.last()).toContainText("MacBook AirJuniper and Otto work here");
         await expect(rows.last()).toContainText("Last seen today 4:29 PM");
         // Apart from the phones and apps that share the bots.
-        await expect(settings.getByText("Phones and other apps")).toBeVisible();
+        await expect(settings.getByTestId("settings-your-phone")).toBeVisible();
         await picture(page, name("list"));
       });
 
@@ -137,7 +137,7 @@ for (const theme of ["dark", "light"] as const) {
         page,
       }) => {
         const settings = await open(page, theme);
-        await settings.getByRole("button", { name: /^Add a computer/ }).click();
+        await settings.getByRole("button", { name: /^Add computer/ }).click();
         const add = settings.getByTestId("add-computer");
         await expect(add).toContainText("Run your bots on another computer");
         await expect(add.getByRole("button", { name: /^Set up over SSH/ })).toBeVisible();

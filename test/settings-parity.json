@@ -103,6 +103,7 @@
     "readServiceChannels",
     "readTurnContext",
     "readUsageHistory",
+    "readUsageLimits",
     "readWorkCounts",
     "stopAskingAgent"
   ],

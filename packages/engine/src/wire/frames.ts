@@ -2116,7 +2116,12 @@ export interface LimitWindow {
   /** An ISO 8601 time. */
   resetsAt?: string;
   windowMinutes?: number;
-  /** Engine time in milliseconds of this window's last change. Absent on older records. */
+  /** What the program calls it, for a window of one model. */
+  name?: string;
+  /**
+   * Engine time in milliseconds of this window's last change, or of the program's last answer that
+   * had it when the engine asked. Absent on older records.
+   */
   recordedAt?: number;
   /** Only when a value was reported. Older apps read the same percentage from usedPercent. */
   reading?: { value: number; unit: "percent"; denominator?: number };
@@ -2126,6 +2131,13 @@ export interface LimitWindow {
 export interface SubscriptionLimits {
   windows: LimitWindow[];
   plan?: string;
+  /**
+   * The program gives no plan limits for this sign-in: an API key, or one that may not read the
+   * limits its plan has.
+   */
+  none?: true;
+  /** There were windows, and every one has reset since: `seenAt` is of a reading too old to go by. */
+  ended?: true;
   seenAt: number;
 }
 
@@ -2596,6 +2608,61 @@ export interface BotRuns {
   used: number;
   /** When the next day starts, by the engine's computer: an engine time in milliseconds. */
   resetsAt: number;
+}
+
+/** A bot team has at least two bots, its lead among them, and at most this many. */
+export const BOT_TEAM_MIN_BOTS = 2;
+/** One run can start five tasks, so a lead can ask at most five others at once. */
+export const BOT_TEAM_MAX_BOTS = 6;
+export const BOT_TEAM_NAME_MAX_CHARS = 80;
+/** The most characters of a bot team's goal, and of its example task. */
+export const BOT_TEAM_GOAL_MAX_CHARS = 300;
+/** The most characters of what a bot does in a team. */
+export const BOT_TEAM_ROLE_MAX_CHARS = 128;
+
+/**
+ * How a bot team talks: `lead`, through its lead, or `open`, where every bot is given what is said
+ * in the team's chat. The engine refuses `open` for now.
+ */
+export type BotTeamRoute = "lead" | "open";
+
+/** Several of a person's bots that work together, one of them the lead, as `botTeams.list` gives it. */
+export interface BotTeam {
+  id: string;
+  name: string;
+  /** What the team is for, in the person's words; null for none. */
+  goal: string | null;
+  /** Null once its lead was deleted for good, until a person chooses another. */
+  leadBotId: string | null;
+  route: BotTeamRoute;
+  /** A task a person wrote to try the team with; null for none. */
+  example: string | null;
+  /** Goes up with each change. `botTeam.update` names the one it was made from. */
+  revision: number;
+  members: BotTeamMember[];
+}
+
+export interface BotTeamMember {
+  botId: string;
+  /** What it does in the team, in the person's words: it allows the bot nothing. Empty for none. */
+  role: string;
+  /** The bot is removed. It is back in the team when it is restored. */
+  removed?: true;
+  /**
+   * Why the lead can't message it now: it is `closed` to the lead, or works on another computer
+   * than the lead reaches. Absent when the lead can, and while there is no lead to ask.
+   */
+  unreachable?: "closed" | "computer";
+}
+
+/** A team that deleting one bot for good would change, as `bot.teams` gives it. */
+export interface BotTeamLeft {
+  id: string;
+  name: string;
+  /** The bot leads it now, so it would have no lead. */
+  leads: boolean;
+  /** How many of the team's chats would be deleted with the bot, whose tasks they are. */
+  chats: number;
 }
 
 /** An agent program as `help.check` tells it: as last looked at, never looked at again for it. */

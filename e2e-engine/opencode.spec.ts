@@ -134,7 +134,7 @@ test("F-753: not on the computer, OpenCode's row in What your bots run on shows 
     await picture(page, "usage-not-installed");
     await settings.getByRole("button", { name: "Computers", exact: true }).click();
     // This Mac's own page, where what the bots run on opens again.
-    await page.getByText("Your bots live here").click();
+    await page.getByText("This device").click();
     await settings.locator('[data-page="agents"]').first().click();
     // Not on the computer, its row is under More agents.
     await page.getByTestId("first-run").getByRole("button", { name: "More agents" }).click();
