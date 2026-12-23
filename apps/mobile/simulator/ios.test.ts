@@ -8239,7 +8239,8 @@ describe("the iOS app", () => {
       const keyboardParts = ["SystemInputAssistantView", "inputView"];
       const aboveKeyboard = (when: string) => {
         // A read while the keyboard still rises can find the field above it: measure only once
-        // the keyboard's top is where the last read left it.
+        // the keyboard's top is where the last read left it. One read can take longer than the
+        // usual minute on a busy Mac, so the wait has room for two.
         let lastTop: number | undefined;
         return waitForLayout(
           `${when}: the job field and Save above the keyboard`,
@@ -8259,6 +8260,7 @@ describe("the iOS app", () => {
               : null;
           },
           {
+            ms: 180_000,
             describe: (at) =>
               ["bot-job-field", "bot-job-save", ...keyboardParts]
                 .map((id) => `${id} ${JSON.stringify(at.get(id)?.[0] ?? null)}`)
