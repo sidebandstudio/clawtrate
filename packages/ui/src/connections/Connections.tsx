@@ -183,7 +183,7 @@ export function useConnectionsSection({
       setOver(null);
       requestAnimationFrame(() => land(accountId));
     },
-    [land],
+    [land, setOver],
   );
   // A dialog stays only while what it acts on is there: a Remove whose bot no longer holds
   // anything on its account goes, sending nothing.
