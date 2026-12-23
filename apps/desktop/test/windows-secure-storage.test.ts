@@ -2,8 +2,10 @@
 // process seals through the public async calls the app's box makes (`safeStorageBox`) opens in the
 // next process on the same profile, after a normal quit. With that box, the app's own stores keep
 // two computers paired by code, a machine and each computer's saved view through restarts; a
-// removal keeps the others; records copied to a fresh profile stay locked and unchanged; and a first
-// process stopped just after saving leaves both lists to reopen or stay sealed. Every value is
+// removal keeps the others; records copied to a fresh profile stay locked and unchanged; a first
+// process stopped just after saving leaves both lists to reopen or stay sealed; and a removal while
+// another program holds the computers' file isn't said to be kept, leaves the old file, and lands
+// when tried again once that program lets go. Every value is
 // random and made for this run, no file holds a token or a view's words in plain text, and every
 // folder the processes are given (profile, home, temporary and crash folders) is inside one this
 // run makes and removes. Nothing connects to anything. It runs only on Windows where the binary is
@@ -48,6 +50,14 @@ function electronBinary(): string | null {
 }
 
 const electron = process.platform === "win32" ? electronBinary() : null;
+
+const POWERSHELL = join(
+  process.env.SystemRoot ?? "C:\\Windows",
+  "System32",
+  "WindowsPowerShell",
+  "v1.0",
+  "powershell.exe",
+);
 
 it.runIf(process.env.CLAWTRATE_WINDOWS_SAFE_STORAGE_TESTS === "1")(
   "finds the development Electron binary on Windows",
@@ -169,6 +179,31 @@ async function stores(job) {
       current: each.current,
     }));
   };
+  if (job.step === "held") {
+    // A removal while another program holds the computers' file open: what the store answers, and
+    // the file as it is then. It says it tried, then waits (a bounded time) to be told the program
+    // has ended, and tries the same removal again in the same run.
+    const kept = listed(JSON.parse(process.env.CLAWTRATE_TEST_PLAN).computers);
+    const remove = () => computers.save(kept).catch((error) => String(error.code));
+    const first = await remove();
+    const held = {
+      computers: await read(await computers.load(), paths.computers),
+      file: digest(readFileSync(paths.computers)),
+    };
+    writeFileSync(process.env.CLAWTRATE_HOLD_TRIED, "");
+    const until = Date.now() + 30000;
+    while (!existsSync(process.env.CLAWTRATE_HOLD_RELEASED)) {
+      if (Date.now() > until) return end({ failed: "not released" });
+      await new Promise((go) => setTimeout(go, 5));
+    }
+    return end({
+      first,
+      held,
+      retried: await remove(),
+      computers: await read(await computers.load(), paths.computers),
+      machines: await read(await machines.load(), paths.machines),
+    });
+  }
   const sidebars = {};
   for (const device of job.devices) {
     const view = await views.load({ kind: "computer", device }, "sidebar");
@@ -367,12 +402,81 @@ describe.skipIf(!electron)("Electron's safeStorage on Windows across a restart",
     }
   }
 
+  /**
+   * Holds `file` open in a Windows PowerShell of its own, sharing it only for reading (.NET's
+   * `FileShare.Read`, as most Windows programs open a file), so nothing can replace or delete it,
+   * until `tried` is there; then it closes the file and ends. It gets the test's environment with
+   * the profile's folders in place of the account's. Once it has ended, every handle of it closed,
+   * `released` is made and `ended` answers its exit code and what it said on standard error. Ended
+   * by its handle if it runs two minutes.
+   */
+  async function holdOpen(
+    profile: Profile,
+    file: string,
+    { tried, released }: { tried: string; released: string },
+  ) {
+    const child = spawn(
+      POWERSHELL,
+      [
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        // .NET calls alone, so no module is looked for or loaded.
+        "$ErrorActionPreference='Stop'\n$PSModuleAutoLoadingPreference='None'\n" +
+          "$f=[IO.File]::Open($env:CLAWTRATE_HELD,'Open','Read','Read')\n" +
+          "[Console]::Out.WriteLine('held')\n" +
+          "[Console]::Out.Flush()\n" +
+          "$until=[DateTime]::UtcNow.AddSeconds(60)\n" +
+          "while (-not [IO.File]::Exists($env:CLAWTRATE_HOLD_TRIED)) {\n" +
+          "  if ([DateTime]::UtcNow -gt $until) { throw 'never tried' }\n" +
+          "  [Threading.Thread]::Sleep(5)\n" +
+          "}\n" +
+          "$f.Close()",
+      ],
+      {
+        cwd: root,
+        env: { ...process.env, ...profile.env, CLAWTRATE_HELD: file, CLAWTRATE_HOLD_TRIED: tried },
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      },
+    );
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (data: Buffer) => (out += String(data)));
+    child.stderr.on("data", (data: Buffer) => (err += String(data)));
+    const exit = new Promise<number | null>((resolve) => {
+      child.once("error", (error) => {
+        err += String(error);
+        resolve(null);
+      });
+      child.once("close", resolve);
+    });
+    running.set(child, exit);
+    const timer = setTimeout(() => child.kill(), 120_000);
+    const ended = exit.then((code) => {
+      clearTimeout(timer);
+      running.delete(child);
+      writeFileSync(released, "");
+      return { code, err };
+    });
+    await new Promise<void>((resolve, reject) => {
+      const look = () => out.includes("held") && (child.stdout.off("data", look), resolve());
+      child.stdout.on("data", look);
+      void ended.then(
+        () => reject(new Error(`the holder ended before it held the file: ${err}`)),
+        reject,
+      );
+    });
+    return { ended };
+  }
+
   // Only a writer gets its plan, through its own environment: no job file, and no later process,
   // has a token. After every step the whole run's folder is checked, job results included.
   const secrets: Buffer[] = [];
   async function storesStep(
     profile: Profile,
-    step: "write" | "interrupt" | "read",
+    step: "write" | "interrupt" | "read" | "held",
     devices: string[],
     plan?: Plan,
   ) {
@@ -522,6 +626,51 @@ describe.skipIf(!electron)("Electron's safeStorage on Windows across a restart",
         });
         console.info("#654 abrupt exit: both lists reopened");
       }
+    },
+  );
+
+  it(
+    "#654: removing a computer while another program holds the list's file isn't said to be kept, leaves the old file, and lands once it lets go",
+    { timeout: 300_000 },
+    async () => {
+      const profile = newProfile("stores-held");
+      const [a, b] = [computer(true), computer(false)];
+      const machine: KeptMachine = { name: "studio", device: device(), current: false };
+      const pair: Plan = {
+        computers: [a.kept, b.kept],
+        machines: [machine],
+        views: [],
+        forget: [],
+      };
+      const both = { computers: entries(pair.computers), machines: entries([machine]), views: {} };
+      expect(await storesStep(profile, "write", [], pair)).toEqual(both);
+      const [computersFile, machineFile] = recordDigests(profile);
+
+      // B removed while the list's file is held, and again in the same run once it is let go.
+      const folder = dirname(profile.paths.userData);
+      const marks = { tried: join(folder, "removal-tried"), released: join(folder, "released") };
+      const holder = await holdOpen(profile, join(profile.paths.userData, "other-computer"), marks);
+      const removal: Plan = { computers: [a.kept], machines: [], views: [], forget: [] };
+      const env = {
+        ...profile.env,
+        CLAWTRATE_HOLD_TRIED: marks.tried,
+        CLAWTRATE_HOLD_RELEASED: marks.released,
+      };
+      const { first, ...outcome } = await storesStep({ ...profile, env }, "held", [], removal);
+      const { code, err } = await holder.ended;
+      expect(code, `the holder let go of the file: ${err}`).toBe(0);
+      expect(first, "said to be kept while the old file was held").not.toBe(true);
+      const after = { computers: entries(removal.computers), machines: entries([machine]) };
+      expect(outcome).toEqual({
+        held: { computers: entries(pair.computers), file: computersFile },
+        retried: true,
+        ...after,
+      });
+      expect(await storesStep(profile, "read", [])).toEqual({ ...after, views: {} });
+      const [computersNow, machineNow] = recordDigests(profile);
+      expect(computersNow).not.toBe(computersFile);
+      expect(machineNow).toBe(machineFile);
+      console.info(`#654 held file: the removal answered ${String(first)}, and landed once let go`);
     },
   );
 
