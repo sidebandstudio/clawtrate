@@ -17,6 +17,7 @@ export const LINES = {
   post: () => "Post",
   dont: () => "Don't post",
   "new-chat": () => "Start a new chat",
+  see: () => "See it",
 } as const;
 
 export const PAGES = {
