@@ -1,0 +1,91 @@
+/* Settings › Connections: the card that sets up a task, one step at a time. */
+
+.cx-task {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+/* The step's own gap sets its lines apart. */
+.cx-task > .cx-card-line {
+  margin-bottom: 0;
+}
+
+.cx-task .cx-foot {
+  margin-top: 8px;
+}
+
+.cx-task .sp-icon[data-tile] .cx-logo {
+  width: 22px;
+  height: 22px;
+}
+
+.cx-task .sp-line {
+  text-wrap: pretty;
+}
+
+/* A menu beside its row's name, which stays whole: a long bot or address ends in "…". The names
+   take the same room, so the menus line up. */
+.cx-task .sp-row:has(.cx-mode) .sp-words {
+  flex: none;
+  min-width: 4em;
+}
+
+.cx-task .sp-value:has(> .cx-mode) {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+}
+
+.cx-task .sp-value > .cx-mode {
+  flex: 0 1 236px;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
+.cx-task .cx-mode select {
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.cx-task-for {
+  overflow-wrap: anywhere;
+}
+
+.cx-task-plus {
+  width: 15px;
+  height: 15px;
+  color: var(--accent-line);
+}
+
+.cx-task-note {
+  margin: 0 2px;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.cx-task-note[data-tone="ok"] {
+  color: var(--text-muted);
+}
+
+.cx-task-note[data-tone="warn"] {
+  color: var(--warn);
+}
+
+.cx-task-on {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin: 0 2px;
+  font-size: var(--text-md);
+}
+
+.cx-task-on .icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--accent-line);
+}

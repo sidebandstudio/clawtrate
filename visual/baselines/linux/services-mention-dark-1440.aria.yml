@@ -1,0 +1,64 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Connections"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Connections":
+  - heading "Connections" [level=3]
+  - button "Activity"
+  - button "Add app"
+  - radiogroup "Show connections":
+    - radio "By app" [checked]
+    - radio "By bot"
+  - group "Connected apps":
+    - heading "Connected apps" [level=4]
+    - button "Google, desk@example.com No access": Google, desk@example.com desk@example.com No access
+    - button "Google, club@example.com No access": Google, club@example.com club@example.com · Waiting to confirm No access
+    - button "Slack, Harbour Press Otto has access":
+      - text: Slack, Harbour Press Harbour Press
+      - img "Otto has access"
+    - button "Discord, Riverside Rowing Pip has access":
+      - text: Discord, Riverside Rowing Riverside Rowing
+      - img "Pip has access"
+    - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
+  - 'dialog "Link main to #desk?"':
+    - 'heading "Link main to #desk?" [level=2]'
+    - text: main
+    - button "Change"
+    - term: Slack workspace
+    - definition: Harbour Press
+    - term: Place
+    - definition: "#desk"
+    - term: Where you mentioned Clawtrate
+    - definition: 9:02 AM
+    - term: Who sees the answers
+    - definition: Only you, until you post one
+    - paragraph: main can answer from its own files. Its answers go to Slack.
+    - button "Cancel"
+    - button "Link"
+  - status
+- status

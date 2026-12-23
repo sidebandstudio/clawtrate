@@ -322,6 +322,20 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
     text: "The Google, Gmail and Google Calendar marks belong to Google LLC. They appear unchanged in Settings › Connections, only to identify a Google account and what a permission on it is for.",
   },
   {
+    name: "Slack icon (Slack)",
+    category: "logos",
+    license: "Trademark",
+    sourceUrl: "https://slack.com/media-kit",
+    text: "The Slack name and icon belong to Slack Technologies, LLC. The icon appears unchanged in Settings › Connections, beside the name, only to say a bot is linked to Slack.",
+  },
+  {
+    name: "Discord symbol (Discord)",
+    category: "logos",
+    license: "Trademark",
+    sourceUrl: "https://discord.com/branding",
+    text: "The Discord name and symbol belong to Discord Inc. The symbol appears unchanged in Settings › Connections, beside the name, only to say a bot is linked to Discord.",
+  },
+  {
     name: "Figtree (@fontsource-variable/figtree 5.3.0)",
     category: "fonts",
     license: "OFL-1.1",

@@ -1,0 +1,989 @@
+// Slack and Discord in Settings › Connections (#4187): a row on the list for each workspace or
+// server where a bot is linked, and one for each service offered with none; a page for each, with
+// its links, Change bot and Unlink, and what a linked bot can do there; and linking, one step at a
+// time, as the engine says it stands. Nothing shows unless the engine offers the service.
+
+import type {
+  Bot,
+  ChatServiceName,
+  HelloStamp,
+  ServiceLink,
+  ServiceLinkChannel,
+  ServiceLinking,
+  ServiceLinksState,
+} from "@clawtrate/core";
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { Avatar } from "../Avatar.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
+import type { SectionView } from "../bots/AccountsSection.tsx";
+import { Confirm } from "../bots/Dialog.tsx";
+import {
+  BackIcon,
+  DownloadIcon,
+  EyeIcon,
+  FileIcon,
+  HashIcon,
+  LockIcon,
+  LinkIcon,
+  MoreIcon,
+  PersonIcon,
+  ReplyIcon,
+  WarnIcon,
+} from "../icons.tsx";
+import {
+  SettingsCard,
+  SettingsGroup,
+  SettingsOpenRow,
+  SettingsPage,
+  SettingsRow,
+  SettingsSwitchRow,
+} from "../settings/parts.tsx";
+import { ConnectionRow, connectionPage } from "./ConnectionsList.tsx";
+import {
+  ChooseChannel,
+  LinkingDialog,
+  MoreSheet,
+  MoveConfirm,
+  ownLinkAt,
+  PickBot,
+} from "./ServiceDialogs.tsx";
+import { ServiceMark } from "./service-marks.tsx";
+import {
+  endedNote,
+  movedWords,
+  noBotsLine,
+  placeName,
+  placeTitle,
+  placeWords,
+  SERVICE_NAMES,
+  SERVICE_WORDS,
+  workspaceTitle,
+} from "./service-words.ts";
+import { ACCESS_WORDS, changeFailed } from "./words.ts";
+import "./services.css";
+
+/** A service's page: one workspace or server, or the service alone while nothing is linked there. */
+type ServicePage = { service: ChatServiceName; workspaceId: string | null };
+/** What is open over a page. */
+type Over =
+  | { pick: string }
+  | { move: string; to: string }
+  | { unlink: string }
+  | { channel: string }
+  | { place: string; to: ServiceLinkChannel }
+  | "more"
+  | null;
+
+/** A service offered, for Add an app: whether a place is linked there, and its page. */
+export type ServiceApp = { service: ChatServiceName; linked: boolean; open: () => void };
+
+/** Where the links are, by service and workspace, in the order the engine lists them. */
+export function serviceGroups(state: ServiceLinksState | undefined) {
+  const groups = new Map<
+    string,
+    { service: ChatServiceName; workspaceId: string; links: ServiceLink[] }
+  >();
+  for (const link of state?.links ?? []) {
+    if (!state?.offered.includes(link.service)) continue;
+    const key = `${link.service}:${link.workspaceId}`;
+    const group = groups.get(key) ?? {
+      service: link.service,
+      workspaceId: link.workspaceId,
+      links: [],
+    };
+    group.links.push(link);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+/** The bots that can be linked now, in the bots' order. */
+export function linkableBots(state: ServiceLinksState, bots: readonly Bot[]) {
+  return bots.filter((bot) => !state.cannotLink.some((each) => each.botId === bot.id));
+}
+
+/** A step of linking that is still under way: which one it is, until the next. Null once ended. */
+function stepKey(linking: ServiceLinking | null): string | null {
+  if (!linking || linking.step === "linked" || linking.step === "ended") return null;
+  return linking.step === "confirm"
+    ? `confirm:${linking.request}`
+    : `${linking.step}:${linking.service}`;
+}
+
+export function useServiceLinks({
+  bots,
+  announce,
+  shown,
+}: {
+  bots: readonly Bot[];
+  announce: (text: string) => void;
+  /** Connections is the page of Settings that shows. */
+  shown: boolean;
+}): {
+  /** On the list, a row for each place linked and each service with none. */
+  rows: ReactNode;
+  /** Over the list, the step of linking that asks something, or how it ended. */
+  card: ReactNode;
+  apps: readonly ServiceApp[];
+  page: SectionView | null;
+} {
+  const bridge = useBridge();
+  const state = useClawtrateState();
+  const links = state.serviceLinks;
+  const { gatewayId, target, hello } = state.connection;
+  const stamp: HelloStamp = { gatewayId, target, hello };
+  const reviewed = links?.reviewed ?? 0;
+  const meansId = useId();
+
+  const [page, setPage] = useState<ServicePage | null>(null);
+  const [over, setOver] = useState<Over>(null);
+  const [busy, setBusy] = useState(false);
+  const [answer, setAnswer] = useState<string | null>(null);
+  // Said on the row of a service once its last link there was unlinked, until linking starts again.
+  const [unlinked, setUnlinked] = useState<ChatServiceName | null>(null);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  // The bot chosen to answer, for the request it was chosen on (none yet, while Discord waits for
+  // its command); it goes with that linking.
+  const [choice, setChoice] = useState<{ botId: string; request: string | null } | null>(null);
+  // The card the person closed on this device: a step, whatever the engine answered, or an ending.
+  const [closed, setClosed] = useState<string | null>(null);
+  // The engine on which this window saw a linking under way: only then is its ending news here.
+  const [sawOn, setSawOn] = useState<string | null>(null);
+
+  const offered = links?.offered ?? [];
+  const linking = links?.linking && offered.includes(links.linking.service) ? links.linking : null;
+  const groups = serviceGroups(links);
+  const botName = (id: string) =>
+    bots.find((bot) => bot.id === id)?.name ?? SERVICE_WORDS.removedBot;
+
+  // A page whose service is no longer offered goes back to the list. While the engine is away it
+  // waits, and shows again with the links.
+  const shownService = page && offered.includes(page.service) ? page : null;
+  const pageOver = links !== undefined && page !== null && shownService === null;
+  useEffect(() => {
+    if (pageOver) setPage(null);
+  }, [pageOver]);
+  // The page open now, for an answer that comes once the person is elsewhere.
+  const pageNow = useRef<ServicePage | null>(null);
+  useEffect(() => {
+    pageNow.current = shown ? page : null;
+    return () => {
+      pageNow.current = null;
+    };
+  });
+
+  // A question stays only while its link is there.
+  const overLink =
+    over !== null && typeof over === "object"
+      ? "pick" in over
+        ? over.pick
+        : "move" in over
+          ? over.move
+          : "channel" in over
+            ? over.channel
+            : "place" in over
+              ? over.place
+              : over.unlink
+      : null;
+  const overHeld = overLink === null || links?.links.some((each) => each.id === overLink);
+  useEffect(() => {
+    if (!overHeld) setOver(null);
+  }, [overHeld]);
+
+  const step = stepKey(linking);
+  useEffect(() => {
+    if (step === null) return setChoice(null);
+    setSawOn(gatewayId ?? "");
+    setClosed(null);
+    setAnswer(null);
+  }, [step, gatewayId]);
+  const saw = sawOn === (gatewayId ?? "");
+  const ending =
+    !saw || !linking
+      ? null
+      : linking.step === "linked"
+        ? `linked:${linking.linkId}`
+        : linking.step === "ended"
+          ? `ended:${linking.service}:${linking.why}`
+          : null;
+  // The card shown: a step the person hasn't closed here, or an ending they haven't seen yet.
+  const showing = step ?? ending;
+  const carded = linking !== null && showing !== null && showing !== closed ? linking : null;
+  // In the browser nothing is over the page, and Discord's link is only said.
+  const overPage =
+    shown &&
+    carded !== null &&
+    carded.step !== "browser" &&
+    (carded.step !== "ended" || carded.why === "admin") &&
+    !(carded.step === "linked" && carded.service === "discord");
+
+  const madeOnDiscord =
+    carded?.step === "linked" && carded.service === "discord"
+      ? links?.links.find((each) => each.id === carded.linkId)
+      : undefined;
+  useEffect(() => {
+    if (!madeOnDiscord) return;
+    setClosed(ending);
+    announce(SERVICE_WORDS.linkedIn(botName(madeOnDiscord.botId), placeName(madeOnDiscord)));
+  });
+
+  // How it ended is said as it is shown; the card that names the admin takes the keyboard itself.
+  const endedWords =
+    ending !== null && linking?.step === "ended" && linking.why !== "admin"
+      ? SERVICE_WORDS.ended[linking.why]
+      : null;
+  const endSaid = useRef("");
+  useEffect(() => {
+    // Under a new linking, how the last one ended is not left to be read.
+    const words = step === null ? endedWords : "";
+    if (words === null || words === endSaid.current) return;
+    announce(words);
+    endSaid.current = words;
+  });
+
+  // The button that opened a card may have gone with it: the keyboard goes to the page's title.
+  useEffect(() => {
+    if (overPage) return () => landOnTitle();
+  }, [overPage]);
+
+  if (!links || offered.length === 0) return { rows: null, card: null, apps: [], page: null };
+
+  const go = (next: ServicePage | null) => {
+    const from = page && !next ? `[data-page="${CSS.escape(connectionPage(rowKey(page)))}"]` : null;
+    flushSync(() => {
+      setPage(next);
+      setOver(null);
+      setAnswer(null);
+    });
+    (
+      (from ? document.querySelector<HTMLElement>(from) : null) ??
+      document.querySelector<HTMLElement>("#b-section-title")
+    )?.focus();
+  };
+
+  // One action at a time; a refusal shows on the page under its card.
+  const run = async (work: () => Promise<unknown>, said: string | null) => {
+    if (busy) return false;
+    setBusy(true);
+    setAnswer(null);
+    try {
+      await work();
+      if (said) announce(said);
+      return true;
+    } catch (failure) {
+      setAnswer(changeFailed(failure));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const start = (service: ChatServiceName) => {
+    setOver(null);
+    setUnlinked(null);
+    setChoice(null);
+    void run(() => bridge.invoke({ type: "startServiceLink", service, stamp }), null).then(
+      (started) => {
+        // A step closed here that the engine kept is this new linking's now.
+        if (started) setClosed((now) => (now === step ? null : now));
+        // The button pressed is Cancel now, and Add again after: the keyboard stays on it.
+        landOnTitle(`[data-testid="add-${service}"] button`);
+      },
+    );
+  };
+  // Closed on this device at once, whatever is under way and whatever the engine answers; a
+  // refusal then shows on the page.
+  const cancel = () => {
+    setClosed(step);
+    setAnswer(null);
+    bridge
+      .invoke({ type: "cancelServiceLink", stamp })
+      .catch((failure: unknown) => setAnswer(changeFailed(failure)))
+      .finally(() => landOnTitle());
+  };
+
+  const linkable = linkableBots(links, bots);
+  // First the bot chosen here, then the one already linked to that place.
+  const request = linking?.step === "confirm" ? linking.request : null;
+  const picked = choice && (choice.request ?? request) === request ? choice.botId : undefined;
+  const there = linking?.step === "confirm" ? ownLinkAt(links, linking)?.botId : undefined;
+  const chosen =
+    (linking?.step === "linking" ? bots.find((bot) => bot.id === linking.botId) : undefined) ??
+    linkable.find((bot) => bot.id === picked) ??
+    linkable.find((bot) => bot.id === there) ??
+    linkable[0];
+  const dialog = carded && overPage && (
+    <LinkingDialog
+      // Each card takes the keyboard as it opens; making the link stays on the one that asked.
+      key={carded.step === "linking" ? "confirm" : carded.step}
+      linking={carded}
+      state={links}
+      bots={bots}
+      chosen={chosen}
+      busy={busy}
+      answer={answer}
+      onChoose={(botId) => setChoice({ botId, request })}
+      onCancel={cancel}
+      onConfirm={(botId, replaces) => {
+        if (carded.step !== "confirm") return;
+        void run(
+          () =>
+            bridge.invoke({
+              type: "confirmServiceLink",
+              request: carded.request,
+              placeId: carded.placeId,
+              botId,
+              replaces,
+              reviewed,
+              stamp,
+            }),
+          null,
+        );
+      }}
+      onClose={() => setClosed(ending)}
+    />
+  );
+
+  /** What a service waits for, or how linking it ended, for each place that shows the service. */
+  const standing = (service: ChatServiceName): string | null => {
+    if (linking?.service !== service) return null;
+    // On the list there is no other place for what a press on a card was refused with.
+    if (answer && !shownService && !dialog) return answer;
+    if (step !== null && step !== closed) {
+      if (linking.step === "browser") return SERVICE_WORDS.waitBrowser(service);
+      if (linking.step === "command") return SERVICE_WORDS.waitCommand;
+    }
+    return ending && endedNote(linking, service);
+  };
+
+  const rows = (
+    <>
+      {groups.map((group) => {
+        const key = rowKey(group);
+        // Only the bots that still answer there.
+        const answering = bots.filter((bot) =>
+          group.links.some((each) => each.botId === bot.id && each.trouble === null),
+        );
+        const workspace = workspaceTitle(group.links[0]!);
+        const needs = groupNeeds(links, group.links);
+        const stands = standing(group.service);
+        return (
+          <ConnectionRow
+            key={key}
+            id={key}
+            mark={<ServiceMark service={group.service} size={20} />}
+            // Two workspaces are two rows, so each row's name says which it is.
+            name={
+              <>
+                <span aria-hidden="true">{SERVICE_NAMES[group.service]}</span>
+                <span className="visually-hidden">{`${SERVICE_NAMES[group.service]}, ${workspace}`}</span>
+              </>
+            }
+            line={
+              <>
+                {workspace}
+                {needs && (
+                  <>
+                    {" · "}
+                    <span className="cx-needs" data-tone="warn">
+                      {SERVICE_WORDS.needs[needs]}
+                    </span>
+                  </>
+                )}
+                {stands && <span className="cx-second">{stands}</span>}
+              </>
+            }
+            bots={answering.length > 0 ? answering : null}
+            onOpen={() => go({ service: group.service, workspaceId: group.workspaceId })}
+          />
+        );
+      })}
+      {offered
+        .filter((service) => !groups.some((group) => group.service === service))
+        .map((service) => (
+          <ConnectionRow
+            key={service}
+            id={service}
+            mark={<ServiceMark service={service} size={20} />}
+            name={SERVICE_NAMES[service]}
+            line={
+              <>
+                {SERVICE_WORDS.offer[service]}
+                {standing(service) && <span className="cx-second">{standing(service)}</span>}
+              </>
+            }
+            bots={null}
+            onOpen={() => go({ service, workspaceId: null })}
+          />
+        ))}
+    </>
+  );
+  const apps = offered.map((service) => {
+    const linked = groups.find((group) => group.service === service);
+    return {
+      service,
+      linked: linked !== undefined,
+      open: () => go({ service, workspaceId: linked?.workspaceId ?? null }),
+    };
+  });
+
+  if (!shownService) return { rows, card: dialog, apps, page: null };
+
+  const { service } = shownService;
+  // A page opened before anything was linked shows the first link made there.
+  const group = groups.find(
+    (each) =>
+      each.service === service &&
+      (shownService.workspaceId === null || each.workspaceId === shownService.workspaceId),
+  );
+  const waiting =
+    linking?.service === service &&
+    step !== closed &&
+    (linking.step === "browser" || linking.step === "command");
+  const stands = standing(service);
+  const cancelButton = (
+    <button type="button" className="button" data-size="sm" onClick={cancel}>
+      {SERVICE_WORDS.cancel}
+    </button>
+  );
+
+  const crumb = (
+    <button
+      type="button"
+      className="icon-button b-back"
+      data-variant="quiet"
+      aria-label={`Back to ${ACCESS_WORDS.section}`}
+      onClick={() => go(null)}
+    >
+      <BackIcon />
+      {ACCESS_WORDS.section}
+    </button>
+  );
+
+  const addRow = (
+    <SettingsRow
+      icon={<ServiceMark service={service} size={18} />}
+      tile
+      title={SERVICE_WORDS.offer[service]}
+      // What the service will ask for stays beside the button that opens it.
+      line={
+        <>
+          {noBotsLine(links, bots) ?? SERVICE_WORDS.permission[service]}
+          {(stands ?? (unlinked === service || null)) && (
+            <span className="cx-second">{stands ?? SERVICE_WORDS.unlinked}</span>
+          )}
+        </>
+      }
+      testId={`add-${service}`}
+    >
+      {waiting ? (
+        cancelButton
+      ) : (
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          data-size="sm"
+          data-add={service}
+          disabled={busy || linkable.length === 0}
+          onClick={() => start(service)}
+        >
+          {SERVICE_WORDS.add(service)}
+        </button>
+      )}
+    </SettingsRow>
+  );
+
+  const transit = (
+    <span className="cx-lock-line">
+      <LockIcon />
+      {SERVICE_WORDS.transit}
+    </span>
+  );
+
+  // A card over the page says itself what it was refused with.
+  const answerLine = answer && !dialog && (
+    <p className="cx-line cx-answer" role="alert">
+      {answer}
+    </p>
+  );
+
+  if (!group)
+    return {
+      rows,
+      card: null,
+      apps,
+      page: {
+        title: SERVICE_NAMES[service],
+        mark: <ServiceMark service={service} size={20} tile />,
+        back: crumb,
+        backTo: ACCESS_WORDS.section,
+        body: (
+          <SettingsPage>
+            <SettingsGroup foot={transit}>
+              <SettingsCard testId={`service-${service}`}>{addRow}</SettingsCard>
+              {answerLine}
+            </SettingsGroup>
+            {dialog}
+          </SettingsPage>
+        ),
+        foot: null,
+      },
+    };
+
+  const workspace = workspaceTitle(group.links[0]!);
+  const live = group.links.filter((each) => each.trouble === null);
+  // Said only where the service guarantees it, for every link that answers.
+  const onlyDirect =
+    live.length > 0 && live.every((each) => each.direct && each.audience === "private");
+  const asked = (id: string) => group.links.find((each) => each.id === id);
+
+  // Read channel, on a public Slack channel alone: a switch, or waiting for Slack's permission.
+  const readRow = (link: ServiceLink, bot: string) => {
+    if (link.read === null) return null;
+    const place = placeName(link);
+    const set = (on: boolean) =>
+      void run(
+        () => bridge.invoke({ type: "setServiceLinkRead", linkId: link.id, on, reviewed, stamp }),
+        // Turning it on is said once Slack has answered, by the switch itself.
+        on ? null : SERVICE_WORDS.readOff(bot, place),
+      );
+    if (link.read === "asking")
+      return (
+        <SettingsRow
+          icon={<EyeIcon />}
+          title={SERVICE_WORDS.readName}
+          line={SERVICE_WORDS.waitBrowser(service)}
+          testId={`read-${link.id}`}
+        >
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            disabled={busy}
+            onClick={() => set(false)}
+          >
+            {SERVICE_WORDS.cancel}
+          </button>
+        </SettingsRow>
+      );
+    const means = `${meansId}-read-${link.id}`;
+    return (
+      <div className="cx-use" data-icon="">
+        <SettingsSwitchRow
+          icon={<EyeIcon />}
+          title={SERVICE_WORDS.readName}
+          line={SERVICE_WORDS.readLine(place)}
+          on={link.read === "on"}
+          busy={busy}
+          describedBy={means}
+          testId={`read-${link.id}`}
+          onToggle={() => set(link.read !== "on")}
+        />
+        <ul className="cx-means" id={means}>
+          {SERVICE_WORDS.readMeans(place).map((each) => (
+            <li key={each}>{each}</li>
+          ))}
+        </ul>
+      </div>
+    );
+  };
+
+  const linkRow = (link: ServiceLink) => {
+    const bot = botName(link.botId);
+    const face = bots.find((each) => each.id === link.botId);
+    const { trouble } = link;
+    const line =
+      trouble === "cleanup"
+        ? SERVICE_WORDS.cleanup(service)
+        : trouble !== null
+          ? SERVICE_WORDS.trouble[trouble](service, bot)
+          : link.by === null
+            ? SERVICE_WORDS.goesTo(bot)
+            : SERVICE_WORDS.othersGoesTo(bot, link.by);
+    const own = link.by === null && trouble !== "cleanup";
+    const mine = own && trouble === null;
+    const repair = own && trouble !== null && trouble !== "place-gone" ? trouble : null;
+    const row = (
+      <SettingsRow
+        icon={face ? <Avatar bot={face} className="cx-link-face" /> : undefined}
+        title={placeTitle(link)}
+        line={
+          <>
+            {line}
+            {repair && <span className="cx-second">{SERVICE_WORDS.permission[service]}</span>}
+          </>
+        }
+        testId={`link-${link.id}`}
+      >
+        {own && (
+          <span className="cx-link-actions">
+            {mine && (
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                data-move={link.id}
+                aria-label={`${SERVICE_WORDS.changeBot}, ${placeTitle(link)}`}
+                disabled={busy}
+                onClick={() => setOver({ pick: link.id })}
+              >
+                {SERVICE_WORDS.changeBot}
+              </button>
+            )}
+            {repair && (
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                data-repair={link.id}
+                aria-label={`${SERVICE_WORDS.repair[repair](service)}, ${placeTitle(link)}`}
+                disabled={busy || waiting || linkable.length === 0}
+                onClick={() => start(service)}
+              >
+                {SERVICE_WORDS.repair[repair](service)}
+              </button>
+            )}
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              data-unlink={link.id}
+              aria-label={`${SERVICE_WORDS.unlink}, ${placeTitle(link)}`}
+              disabled={busy}
+              onClick={() => setOver({ unlink: link.id })}
+            >
+              {SERVICE_WORDS.unlink}
+            </button>
+          </span>
+        )}
+      </SettingsRow>
+    );
+    if (mine && service === "slack" && !link.direct)
+      return (
+        <Fragment key={link.id}>
+          {row}
+          {readRow(link, bot)}
+          <SettingsOpenRow
+            icon={<HashIcon />}
+            title={SERVICE_WORDS.chooseName}
+            line={SERVICE_WORDS.chooseLine}
+            value={placeName(link)}
+            testId={`channel-${link.id}`}
+            onOpen={() => setOver({ channel: link.id })}
+          />
+        </Fragment>
+      );
+    // What the bot may use there, under the bot that answers: only the person's own to turn on,
+    // and only in their own conversation.
+    if (!mine || !link.direct || link.use === null) return <Fragment key={link.id}>{row}</Fragment>;
+    const codex = link.use === "codex";
+    const on = link.use === "on";
+    const means = `${meansId}-${link.id}`;
+    return (
+      <Fragment key={link.id}>
+        {row}
+        <div className="cx-use">
+          <SettingsSwitchRow
+            title={SERVICE_WORDS.ownTools(bot)}
+            line={codex ? SERVICE_WORDS.useCodex : undefined}
+            on={on}
+            disabled={codex}
+            busy={busy}
+            describedBy={codex ? undefined : means}
+            testId={`use-${link.id}`}
+            onToggle={() =>
+              void run(
+                () =>
+                  bridge.invoke({
+                    type: "setServiceLinkUse",
+                    linkId: link.id,
+                    on: !on,
+                    reviewed,
+                    stamp,
+                  }),
+                on
+                  ? SERVICE_WORDS.ownToolsOff(bot, service)
+                  : SERVICE_WORDS.ownToolsOn(bot, service),
+              )
+            }
+          />
+          {!codex && (
+            <ul className="cx-means" id={means}>
+              {SERVICE_WORDS.useMeans[service].map((each) => (
+                <li key={each}>{each}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </Fragment>
+    );
+  };
+
+  const picking =
+    over !== null && typeof over === "object" && "pick" in over ? asked(over.pick) : undefined;
+  const moving =
+    over !== null && typeof over === "object" && "move" in over ? asked(over.move) : undefined;
+  const unlinking =
+    over !== null && typeof over === "object" && "unlink" in over ? asked(over.unlink) : undefined;
+
+  const choosing =
+    over !== null && typeof over === "object" && "channel" in over
+      ? asked(over.channel)
+      : undefined;
+  const placing =
+    over !== null && typeof over === "object" && "place" in over ? asked(over.place) : undefined;
+  // The question asked closes with its answer; one opened since stays.
+  const answered = () => setOver((now) => (now === over ? null : now));
+  const place = () => {
+    if (!placing || over === null || typeof over !== "object" || !("place" in over)) return;
+    const { id: linkId, botId } = placing;
+    const { placeId, place: to } = over.to;
+    void run(
+      () => bridge.invoke({ type: "changeServiceLinkPlace", linkId, placeId, reviewed, stamp }),
+      SERVICE_WORDS.placeMoved(botName(botId), to),
+    ).then(answered);
+  };
+
+  const move = () => {
+    if (!moving || over === null || typeof over !== "object" || !("move" in over)) return;
+    const { id: linkId, botId: fromId } = moving;
+    const to = over.to;
+    void run(
+      () => bridge.invoke({ type: "changeServiceLinkBot", linkId, botId: to, reviewed, stamp }),
+      movedWords(moving, botName(fromId), botName(to)),
+    ).then(answered);
+  };
+  const end = (link: ServiceLink) => {
+    const { id: linkId } = link;
+    const last = group.links.length === 1;
+    const elsewhere = groups.some((each) => each.service === service && each !== group);
+    void run(
+      () => bridge.invoke({ type: "unlinkService", linkId, reviewed, stamp }),
+      SERVICE_WORDS.unlinkDone(botName(link.botId), placeWords(link, true)),
+    ).then((done) => {
+      answered();
+      if (!done || !last) return;
+      if (!elsewhere) setUnlinked(service);
+      // Only from the page it was asked on: to the offer to link again, or, with another
+      // workspace linked, to the list.
+      if (pageNow.current === page) go(elsewhere ? null : { service, workspaceId: null });
+    });
+  };
+
+  return {
+    rows,
+    card: null,
+    apps,
+    page: {
+      title: SERVICE_NAMES[service],
+      mark: <ServiceMark service={service} size={20} tile />,
+      back: crumb,
+      backTo: ACCESS_WORDS.section,
+      actions: (
+        <button
+          ref={moreButton}
+          type="button"
+          className="icon-button cx-more-button"
+          aria-label={SERVICE_WORDS.more(service)}
+          aria-haspopup="dialog"
+          onClick={() => setOver("more")}
+        >
+          <MoreIcon />
+        </button>
+      ),
+      body: (
+        <SettingsPage>
+          <SettingsGroup>
+            <SettingsCard testId="service-workspace">
+              <SettingsRow
+                icon={<ServiceMark service={service} size={18} />}
+                tile
+                title={workspace}
+                line={
+                  group.links.every((each) => each.workspace === null && each.direct)
+                    ? undefined
+                    : SERVICE_WORDS.workspace[service]
+                }
+              />
+              {!links.reachable && (
+                <SettingsRow
+                  icon={<WarnIcon />}
+                  title={SERVICE_WORDS.unreachable(service)}
+                  line={SERVICE_WORDS.unreachableLine}
+                  testId="service-unreachable"
+                >
+                  <button
+                    type="button"
+                    className="button"
+                    data-size="sm"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(() => bridge.invoke({ type: "retryServiceLinks", stamp }), null)
+                    }
+                  >
+                    {SERVICE_WORDS.tryAgain}
+                  </button>
+                </SettingsRow>
+              )}
+              {stands && (
+                <SettingsRow
+                  icon={<LinkIcon />}
+                  title={SERVICE_WORDS.linkingName}
+                  line={stands}
+                  testId="service-linking"
+                >
+                  {waiting ? cancelButton : null}
+                </SettingsRow>
+              )}
+            </SettingsCard>
+          </SettingsGroup>
+          <SettingsGroup
+            heading={SERVICE_WORDS.links}
+            foot={service === "slack" ? SERVICE_WORDS.linkChannel : undefined}
+          >
+            <SettingsCard testId="service-links">{group.links.map(linkRow)}</SettingsCard>
+            {answerLine}
+          </SettingsGroup>
+          <SettingsGroup heading={SERVICE_WORDS.canDo} foot={transit}>
+            <SettingsCard testId="service-can-do">
+              <SettingsRow
+                icon={<FileIcon />}
+                title={SERVICE_WORDS.answerName}
+                line={SERVICE_WORDS.answerLine(service)}
+              />
+              <SettingsRow
+                icon={<ReplyIcon />}
+                title={SERVICE_WORDS.askName}
+                line={SERVICE_WORDS.askLine[service]}
+              />
+              <SettingsRow
+                icon={<DownloadIcon />}
+                title={SERVICE_WORDS.filesName}
+                line={SERVICE_WORDS.filesLine(service)}
+              />
+              <SettingsRow
+                icon={<PersonIcon />}
+                title={SERVICE_WORDS.faceName}
+                line={SERVICE_WORDS.faceLine[service]}
+              />
+              {live.some((each) => !each.direct) && (
+                <SettingsRow
+                  icon={<EyeIcon />}
+                  title={SERVICE_WORDS.channelName[service]}
+                  line={SERVICE_WORDS.channelLine[service]}
+                />
+              )}
+              {onlyDirect && (
+                <SettingsRow icon={<EyeIcon />} title={SERVICE_WORDS.whoSees}>
+                  {SERVICE_WORDS.onlyYou}
+                </SettingsRow>
+              )}
+            </SettingsCard>
+          </SettingsGroup>
+          {dialog}
+          {over === "more" && (
+            <MoreSheet
+              service={service}
+              busy={busy}
+              disabled={linkable.length === 0 || waiting}
+              onAdd={() => start(service)}
+              onClose={() => setOver(null)}
+            />
+          )}
+          {picking && (
+            <PickBot
+              link={picking}
+              bots={bots}
+              state={links}
+              onPick={(to) =>
+                to === picking.botId ? setOver(null) : setOver({ move: picking.id, to })
+              }
+              onClose={() => setOver(null)}
+            />
+          )}
+          {moving && over !== null && typeof over === "object" && "move" in over && (
+            <MoveConfirm
+              service={service}
+              title={SERVICE_WORDS.moveTitle(
+                placeWords(moving),
+                botName(moving.botId),
+                botName(over.to),
+              )}
+              line={SERVICE_WORDS.moveLine(botName(moving.botId))}
+              busy={busy}
+              fallbackFocus={moreButton}
+              onMove={move}
+              onCancel={() => setOver(null)}
+            />
+          )}
+          {choosing && (
+            <ChooseChannel
+              link={choosing}
+              bot={botName(choosing.botId)}
+              onPick={(to) => setOver({ place: choosing.id, to })}
+              onClose={() => setOver(null)}
+            />
+          )}
+          {placing && over !== null && typeof over === "object" && "place" in over && (
+            <MoveConfirm
+              service={service}
+              title={SERVICE_WORDS.placeTitle(
+                botName(placing.botId),
+                placeName(placing),
+                over.to.place,
+              )}
+              line={SERVICE_WORDS.placeLine(placeName(placing))}
+              busy={busy}
+              fallbackFocus={moreButton}
+              onMove={place}
+              onCancel={() => setOver(null)}
+            />
+          )}
+          {unlinking && (
+            <Confirm
+              title={SERVICE_WORDS.unlinkTitle(
+                botName(unlinking.botId),
+                placeWords(unlinking, true),
+              )}
+              text={SERVICE_WORDS.unlinkLine}
+              action={SERVICE_WORDS.unlink}
+              busy={busy}
+              fallbackFocus={moreButton}
+              onAction={() => end(unlinking)}
+              onCancel={() => setOver(null)}
+            />
+          )}
+        </SettingsPage>
+      ),
+      foot: null,
+    },
+  };
+}
+
+/** The keyboard on the page's title, or on what comes first, when what held it has gone. */
+function landOnTitle(first?: string) {
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      if (document.activeElement === null || document.activeElement === document.body)
+        (
+          (first ? document.querySelector<HTMLElement>(first) : null) ??
+          document.querySelector<HTMLElement>("#b-section-title")
+        )?.focus();
+    }),
+  );
+}
+
+/** A row's key on the list, which focus comes back to: a workspace's, or a service's alone. */
+function rowKey(page: { service: ChatServiceName; workspaceId: string | null }) {
+  return page.workspaceId === null ? page.service : `${page.service}:${page.workspaceId}`;
+}
+
+/** What a workspace's links need, for its row on the list: the first of its own that doesn't answer. */
+export function groupNeeds(state: ServiceLinksState, links: readonly ServiceLink[]) {
+  if (!state.reachable) return "unreachable";
+  for (const { by, trouble } of links)
+    if (by === null && trouble !== null && trouble !== "cleanup") return trouble;
+  return null;
+}

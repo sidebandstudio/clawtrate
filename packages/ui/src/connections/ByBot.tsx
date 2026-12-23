@@ -1,7 +1,8 @@
 // Settings › Connections by bot: the choice between the accounts and the bots, and a row for each
 // bot with what it can use. The whole row opens the bot's page.
 
-import type { Bot, GoogleAccount } from "@clawtrate/core";
+import type { Bot, GoogleAccount, GoogleOffer } from "@clawtrate/core";
+import type { ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { Segments } from "../appearance/Segments.tsx";
 import { AppsIcon, BotIcon } from "../icons.tsx";
@@ -29,18 +30,26 @@ export const botPage = (id: string) => `connection-bot:${id}`;
 export function ByBot({
   accounts,
   bots,
+  offer,
   onOpen,
+  children,
 }: {
   /** None while no engine has said which there are. */
   accounts: readonly GoogleAccount[] | undefined;
   bots: readonly Bot[];
+  offer: GoogleOffer | undefined;
   onOpen: (botId: string) => void;
+  /** Under the bots, with what the list says of access at its end. */
+  children?: ReactNode;
 }) {
   return (
     <SettingsPage>
       <div data-testid="connections-by-bot">
         {bots.length > 0 ? (
-          <SettingsGroup heading={BY_WORDS.bots} foot={ACCESS_WORDS.listNote}>
+          <SettingsGroup
+            heading={BY_WORDS.bots}
+            foot={children ? undefined : ACCESS_WORDS.listNote}
+          >
             <SettingsCard>
               {bots.map((bot) => (
                 <SettingsOpenRow
@@ -52,7 +61,7 @@ export function ByBot({
                       {bot.name}
                     </span>
                   }
-                  line={uses(botLine(accounts, bot.id))}
+                  line={uses(botLine(accounts, bot.id, offer))}
                   page={botPage(bot.id)}
                   onOpen={() => onOpen(bot.id)}
                 />
@@ -62,6 +71,7 @@ export function ByBot({
         ) : (
           <p className="cx-line">{ACCESS_WORDS.noBots}</p>
         )}
+        {children}
       </div>
     </SettingsPage>
   );

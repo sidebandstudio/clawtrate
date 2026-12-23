@@ -491,6 +491,7 @@ describe("#4654: what has moved is found by its old words", () => {
   it.each([
     ["quiet hours", "notifications", "quiet-hours-switch"],
     ["dictate", "voice", "dictate-switch"],
+    ["microphone", "voice", "dictate-switch"],
     ["subscriptions", "accounts", null],
     ["your plan", "usage", null],
     ["app access", "access", null],
@@ -501,7 +502,7 @@ describe("#4654: what has moved is found by its old words", () => {
 
   it.each([
     ["notifications", "Notifications", 'data-testid="quiet-hours-switch"'],
-    ["voice", "Voice", 'id="dictate-switch"'],
+    ["voice", "Voice", 'data-testid="dictate-switch"'],
     ["gateway", "Computers", 'data-testid="settings-your-phone"'],
   ] as const)("#4654: search's row on %s is drawn on the page it opens", (section, title, row) => {
     const html = draw(section, true, [CODEX], info, undefined, macWith());

@@ -211,6 +211,12 @@ function readJson<T extends object>(key: string): T {
   }
 }
 
+/** The bot whose chat is open on this home, as the shell keeps it: for a page over the chat. */
+export function chatBotId(home: string): string | null {
+  const first = readPreference("firstHome");
+  return readPreference(home && first && first !== home ? `bot:${home}` : "bot");
+}
+
 // A late reply updates only the selection it started on, even when two homes use the same keys.
 function useHomeValue<T>(home: string, initial: () => T) {
   const [values, setValues] = useState(() => new Map([[home, initial()]]));

@@ -59,6 +59,8 @@ export interface View {
   mail: boolean;
   /** The files a bot asks to send another bot (`AgentRequest.files`). */
   files: boolean;
+  /** Which of a bot's words were on the way to its answer (`Message.progress`). */
+  progress: boolean;
 }
 
 /** The longest text of an approval that a released app shows whole. */
@@ -159,6 +161,24 @@ function withoutQuotes<T extends { text?: unknown; quotes?: unknown }>(message: 
   return { ...rest, text: withQuotes(String(message.text), quotes as Message["quotes"]) } as T;
 }
 
+/**
+ * A message as an app that doesn't ask for the mark is sent it: such an app may fold marked words
+ * away, and everything a bot says stays in the chat (#4730).
+ */
+function withoutProgress(message: Message): Message {
+  if (message.progress === undefined) return message;
+  const { progress: _progress, ...rest } = message;
+  return rest;
+}
+
+/**
+ * Whether a connection with `view` is sent an event at all. Only one that asks is sent the mark; that
+ * a message isn't marked any more goes to all, as an app can hold marks an engine from before this
+ * sent it.
+ */
+export const sentTo = (event: StoredEvent, view: View): boolean =>
+  view.progress || event.kind !== "message.progress" || event.payload.progress !== true;
+
 /** A request, or its `request.changed` payload, as a connection with `view` is sent it. */
 function viewRequest<
   T extends { prompt?: unknown; options?: unknown; action?: unknown; files?: unknown },
@@ -200,9 +220,10 @@ export function viewHeld<
       ? held
       : { ...held, requests: held.requests.map((request) => viewRequest(request, view)) };
   const retried = view.retries ? asked : olderTurns(asked);
-  const quoted = view.quotes
+  const marked = view.progress
     ? retried
-    : { ...retried, messages: retried.messages.map(withoutQuotes) };
+    : { ...retried, messages: retried.messages.map(withoutProgress) };
+  const quoted = view.quotes ? marked : { ...marked, messages: marked.messages.map(withoutQuotes) };
   if (view.recovery || !quoted.turns.some((turn) => turn.recovery?.outcome === "unknown")) {
     return quoted;
   }

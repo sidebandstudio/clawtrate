@@ -192,6 +192,14 @@ export const StarIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Something to start: a four-pointed star with a small one beside it. */
+export const SparkleIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M6.9 3 8 6.3a1.6 1.6 0 0 0 1 1L12.3 8.4 9 9.5a1.6 1.6 0 0 0-1 1l-1.1 3.3-1.1-3.3a1.6 1.6 0 0 0-1-1L1.5 8.4l3.3-1.1a1.6 1.6 0 0 0 1-1L6.9 3Z" />
+    <path d="M12.75 1.75v3M11.25 3.25h3" />
+  </Icon>
+);
+
 /** Two files side by side, compared: arrows each way. */
 export const CompareIcon = (props: IconProps) => (
   <Icon {...props}>
@@ -476,9 +484,24 @@ export const UsageIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** A number sign: a channel. */
+export const HashIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M2.75 6h10.5M2.75 10h10.5M6.6 2.75 5.4 13.25M10.6 2.75 9.4 13.25" />
+  </Icon>
+);
+
 export const LinkIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M6.75 9.25a2.75 2.75 0 0 0 3.9 0l2-2a2.75 2.75 0 0 0-3.9-3.9l-.75.75M9.25 6.75a2.75 2.75 0 0 0-3.9 0l-2 2a2.75 2.75 0 0 0 3.9 3.9l.75-.75" />
+  </Icon>
+);
+
+/** A link taken apart. */
+export const UnlinkIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="m8 4.8 1.5-1.5a2.26 2.26 0 0 1 3.2 3.2L11.2 8M8 11.2l-1.5 1.5a2.26 2.26 0 0 1-3.2-3.2L4.8 8" />
+    <path d="M5 1.9v1.7M1.9 5h1.7M11 14.1v-1.7M14.1 11h-1.7" />
   </Icon>
 );
 

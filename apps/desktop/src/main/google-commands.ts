@@ -130,17 +130,17 @@ export function googleCommands(side: GoogleSide) {
     const mine = { stamp, caller, stop: new AbortController(), dropped: false };
     signingIn = mine;
     try {
-      const result: GoogleSignIn = await host.signIn(
-        request(ask),
-        { remote: false },
-        mine.stop.signal,
-      );
+      const result = await host.signIn(request(ask), { remote: false }, mine.stop.signal);
       // The host says `cancelled` for every stop: this one was the engine's connection going.
       if (result.kind === "cancelled" && mine.dropped) return { kind: "failed" };
-      // Only the kind and the account's id, whatever else a result could carry.
-      return "connectionId" in result
-        ? { kind: result.kind, connectionId: result.connectionId }
-        : { kind: result.kind };
+      // Only the kind, and with an account its id and where the engine's list stands now, whatever
+      // else a result could carry. The engine sends its list before this answer, so that list has
+      // the account as this sign-in left it. Without one the connection went: nobody can say.
+      if (!("connectionId" in result)) return { kind: result.kind };
+      const reviewed = side.own()?.connections?.reviewed;
+      return reviewed === undefined
+        ? { kind: "unknown" }
+        : { kind: result.kind, connectionId: result.connectionId, reviewed };
     } catch {
       return { kind: "failed" };
     } finally {

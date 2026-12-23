@@ -124,7 +124,6 @@ import {
 } from "./Composer.tsx";
 import { takeCardArrival, type CardArrival } from "./notify.ts";
 import {
-  messageDrawn,
   callsClawtrateTool,
   callsWithoutRow,
   currentRun,
@@ -154,7 +153,6 @@ import {
 } from "./LiveTurn.tsx";
 import {
   ActionScope,
-  ReplyUpdates,
   ItemFeed,
   LiveActions,
   RunFeed,
@@ -712,20 +710,6 @@ const TranscriptView = memo(function TranscriptView({
       ]),
     );
   }, [recorded, transcript.runs, task.key, task.botId, task.sessionId, connection]);
-  // An update someone answered or reacted to stays in view. Index these once per
-  // transcript instead of rebuilding the reply thread for each candidate message.
-  const responded = useMemo(() => {
-    const ids = new Set<string>();
-    for (const item of transcript.items) {
-      if (item.replyTo) ids.add(item.replyTo.id);
-      for (const block of item.blocks)
-        if (block.kind === "text" && block.replyToId) ids.add(block.replyToId);
-    }
-    for (const pending of transcript.outbox) if (pending.replyToId) ids.add(pending.replyToId);
-    for (const [id, reactions] of Object.entries(transcript.reactions ?? {}))
-      if (reactions.length) ids.add(id);
-    return ids;
-  }, [transcript.items, transcript.outbox, transcript.reactions]);
   // The thread open over the transcript, and what opened it, for focus to go back to.
   const [thread, setThread] = useState<{ messageId: string; from: HTMLElement | null } | null>(
     null,
@@ -1189,19 +1173,17 @@ const TranscriptView = memo(function TranscriptView({
   // as words do.
   const documents = useContext(ChatDocumentsContext);
   const opens = useContext(WorkLinksContext)?.openArtifact !== undefined;
-  const notesHidden = !commandsShown && !thinkingShown;
   const echoed = [...live.echoes].join("\n");
   const restarted = [...live.resumedBefore.keys()].join("\n");
   const withFiles = useMemo(() => {
     const { folded } = foldCalls({ items, calls: heldCalls, hasMore });
     const hidden = new Set([...echoed.split("\n"), ...folded.keys()]);
-    if (notesHidden) for (const item of items) if (item.progress) hidden.add(item.id);
     return messageFiles(items, {
       documents: opens ? documents : null,
       hidden,
       restarts: new Set(restarted.split("\n")),
     });
-  }, [items, heldCalls, hasMore, documents, opens, notesHidden, echoed, restarted]);
+  }, [items, heldCalls, hasMore, documents, opens, echoed, restarted]);
 
   // Drawing more history moves just the start of the window. Keep the previous rows
   // intact so a prepend does not rebuild and reconcile every message already shown.
@@ -1227,15 +1209,6 @@ const TranscriptView = memo(function TranscriptView({
         );
       }
     };
-    // A completed run may have several progress messages before the answer. Only adjacent
-    // rows in the same time block can join. A steer, a timestamp or a model change breaks it.
-    const finished = new Set(
-      commandsShown || thinkingShown
-        ? []
-        : transcript.runs
-            .filter((run) => run.state === "completed" && run.textComplete && !run.error)
-            .map((run) => run.id),
-    );
     // Keep a command and its eventual reply together when more messages arrive.
     const byPosition = exchangePositions(items, exchanges);
     const addExchanges = (index: number) => {
@@ -1244,7 +1217,6 @@ const TranscriptView = memo(function TranscriptView({
         for (const turn of group)
           rows.push(<ThemeExchangeRow key={`studio-${turn.id}`} turn={turn} />);
     };
-    let earlier: TranscriptItem[] = [];
     // A held call is one row at its start; the messages said in it fold under that row.
     const calls = foldCalls({ items, calls: heldCalls, hasMore });
     const callRows = (list: readonly TaskCall[] | undefined) => {
@@ -1282,8 +1254,7 @@ const TranscriptView = memo(function TranscriptView({
     );
     const answers = new Map<string, string>();
     for (const item of items)
-      if (item.role === "assistant" && item.runId && !item.progress)
-        answers.set(item.runId, item.id);
+      if (item.role === "assistant" && item.runId) answers.set(item.runId, item.id);
     /** The person's last message so far, with the files handed over before it. */
     let question: { text: string; before: Handed[] } | null = null;
     const handed: Handed[] = [];
@@ -1321,7 +1292,6 @@ const TranscriptView = memo(function TranscriptView({
         }
         if (at !== null) previous = at;
         callRows(opens);
-        earlier = [];
         continue;
       }
       // A call with nothing said shown sits before what came after it began.
@@ -1329,12 +1299,7 @@ const TranscriptView = memo(function TranscriptView({
       const resumed = live.resumedBefore.get(item.id);
       if (resumed) rows.push(resumed);
       // A skill note that follows a run is drawn with that run's line, as a line of its own (F-560).
-      if (live.folded.has(item.id)) {
-        earlier = [];
-        continue;
-      }
-      // A progress note is drawn in its run's list, beside its actions, unless thinking is shown.
-      if (!messageDrawn(item, { commands: commandsShown, thinking: thinkingShown })) continue;
+      if (live.folded.has(item.id)) continue;
       if (item.role === "user") {
         // What ended the turn before this message sits under that turn: above the time
         // that introduces this message, which is not when that turn's work happened.
@@ -1358,40 +1323,6 @@ const TranscriptView = memo(function TranscriptView({
         );
       }
       if (at !== null) previous = at;
-      if (start !== rows.length || earlier.at(-1)?.runId !== item.runId) earlier = [];
-      if (
-        item.role === "assistant" &&
-        item.runId &&
-        finished.has(item.runId) &&
-        !live.echoes.has(item.id) &&
-        !live.incomplete.has(item.id)
-      ) {
-        const next = items[index + 1];
-        if (next?.role === "assistant" && next.runId === item.runId) earlier.push(item);
-        else {
-          // One that carried a file never folds (`ReplyUpdates`), and its row may be a message's
-          // with others.
-          if (
-            earlier.length >= 2 &&
-            !earlier.some((each) => each.files?.length || each.pictures?.length)
-          ) {
-            const messages = rows.splice(-earlier.length);
-            rows.push(
-              <ReplyUpdates
-                key={`updates-${item.id}`}
-                earlier={earlier}
-                final={item}
-                responded={responded}
-              >
-                {messages}
-              </ReplyUpdates>,
-            );
-            for (const member of [...earlier, item])
-              starts.set(member.id, Math.min(starts.get(member.id)!, rows.length - 1));
-          }
-          earlier = [];
-        }
-      } else earlier = [];
       const updateLine = updateNoticeLine(item, task.key, noticeScope);
       rows.push(
         <CardSlot key={item.id} item={item}>
@@ -1488,12 +1419,9 @@ const TranscriptView = memo(function TranscriptView({
     items,
     changes,
     live,
-    commandsShown,
-    thinkingShown,
     transcript.runs,
     exchanges,
     now,
-    responded,
     task.key,
     noticeScope,
     bot.name,
@@ -1529,12 +1457,7 @@ const TranscriptView = memo(function TranscriptView({
 
   return (
     <>
-      <CardScope
-        taskKey={task.key}
-        transcript={transcript}
-        notesShown={commandsShown || thinkingShown}
-        onTarget={drawWhole}
-      >
+      <CardScope taskKey={task.key} transcript={transcript} onTarget={drawWhole}>
         <ActionScope
           taskKey={task.key}
           transcript={transcript}

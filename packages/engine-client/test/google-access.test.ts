@@ -200,6 +200,19 @@ describe("#4249: what an account needs, in the state", () => {
     expect("revokePending" in seen(account())).toBe(false);
   });
 
+  it("#4249: an account that isn't connected offers nothing, and says what its kept sign-in had", () => {
+    const scopes: ShellConnection["scopes"] = ["gmail.readonly", "calendar.events.readonly"];
+    expect(seen(account({ state: "needs-reconnect", scopes }))).toMatchObject({
+      offered: [],
+      held: ["read", "calendar-read"],
+    });
+    // Connected, what it holds is what it offers; ended for good, it had nothing kept.
+    const connected = seen(account({ scopes }));
+    expect(connected.offered).toEqual(["read", "calendar-read"]);
+    expect("held" in connected).toBe(false);
+    expect("held" in seen(account({ state: "disconnected", scopes: [] }))).toBe(false);
+  });
+
   it("#4249: each ability its sign-in doesn't hold says whether it was removed or not granted", () => {
     const row = account({
       scopes: ["gmail.readonly"],
@@ -635,6 +648,28 @@ describe("#3881 review: a grant write goes on one connection, once", () => {
           .filter((frame) => String(frame.kind).startsWith("grant.")),
       ).toEqual([]);
     });
+
+  it("#4187: a deliberate reattach drops the links to Slack and Discord with the accounts", async () => {
+    const { viewer } = await desk();
+    viewer.client.store.update((state) => ({
+      ...state,
+      serviceLinks: {
+        reviewed: 1,
+        offered: ["slack"],
+        reachable: true,
+        links: [],
+        cannotLink: [],
+        linking: null,
+      },
+    }));
+    expect(viewer.client.state.serviceLinks).toBeDefined();
+    viewer.hold.when = (frame) => frame.t === "welcome" || frame.t === "shell";
+    await viewer.client.connect({ url: viewer.sockets[0]!.requested });
+    await expect.poll(() => viewer.hold.frames.length).toBeGreaterThan(0);
+    expect(viewer.client.state.connection.status).toBe("connecting");
+    expect(viewer.client.state.serviceLinks).toBeUndefined();
+    expect(viewer.client.state.connections).toBeUndefined();
+  });
 
   it("a shell still on its way from the last connection brings no account back while the next one's welcome is held", async () => {
     const { viewer, payload } = await desk();
