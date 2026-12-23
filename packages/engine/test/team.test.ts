@@ -3185,14 +3185,13 @@ describe("#3617: who answered a card, and who can", () => {
   ] as const)(
     "#3617: what a card says a person may do is what the engine takes from them, this Mac %s",
     async (_, macComputer) => {
-      const { e, ask, turnId, taskId, peers } = await cards(macComputer);
+      const { e, ask, peers } = await cards(macComputer);
       addPerson(e.db);
       addPerson(e.db, "kit", "manager");
       addPerson(e.db, "lee");
       addPerson(e.db, "noor", "owner");
       for (const peer of Object.values(peers))
         await request(peer, "call", "connection.understands", { mail: true, t3Code: true });
-      const sams = e.working(e.ada, MEMBERS);
       // The accounts the emails go from, connected by the owner here: one from before the engine
       // kept whose each is.
       for (const [id, key] of [
@@ -3244,8 +3243,10 @@ describe("#3617: who answered a card, and who can", () => {
         ["a question", "question", {}, says({ text: "Friday" }), skip],
       ];
       const seen = new Set<string>();
-      for (const at of [{ taskId, turnId }, sams])
-        for (const [what, kind, given, yes, declines] of cardsOf)
+      for (const from of [OWNERS, MEMBERS])
+        for (const [what, kind, given, yes, declines] of cardsOf) {
+          // A chat for each kind of card: one refused stays open, and each open one slows the rest.
+          const at = e.working(e.ada, from);
           for (const [who, peer] of Object.entries(peers)) {
             const said: Record<string, boolean> = {};
             const taken: Record<string, boolean> = {};
@@ -3266,10 +3267,11 @@ describe("#3617: who answered a card, and who can", () => {
               });
               taken[way] = result.ok === true;
             }
-            const own = at === sams ? "Sam's turn" : "the owner's turn";
+            const own = from === MEMBERS ? "Sam's turn" : "the owner's turn";
             expect(said, `${who}, ${what} in ${own}`).toEqual(taken);
             seen.add(JSON.stringify(said));
           }
+        }
       // Each of the three there is came up.
       expect(seen.size).toBe(3);
     },
