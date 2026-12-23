@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import type {
   AgentAdapter,
   AgentCapabilities,
+  AgentLimits,
   AgentLook,
   AgentModel,
   AgentSession,
@@ -46,8 +47,10 @@ import {
   NO_SESSION_PERSISTENCE_REFUSED,
   refusedOption,
   SIGN_IN_BROWSER,
+  type QueryLike,
   type RunQuery,
 } from "./launch.ts";
+import { readClaudeLimits } from "./limits.ts";
 import { readClaudeModels } from "./models.ts";
 import { ClaudeSession } from "./session.ts";
 
@@ -95,6 +98,7 @@ export class ClaudeAdapter implements AgentAdapter {
   readonly kind = "claude";
   readonly reportsFirstOutput = true;
   readonly acceptsAskImages = true;
+  readonly readsLimits = true;
   readonly #options: ClaudeAdapterOptions;
 
   constructor(options: ClaudeAdapterOptions = {}) {
@@ -126,7 +130,8 @@ export class ClaudeAdapter implements AgentAdapter {
   /**
    * `claude --version` and `claude auth status --json` of the `claude` a session would start, then,
    * once signed in and when `readModels` says so, its models, from a query opened only to ask for
-   * them: a program the look would not otherwise start. Signed out on macOS, the keychain list too.
+   * them: a program the look would not otherwise start. The same query is asked for the plan's
+   * limits when `readLimits` says so. Signed out on macOS, the keychain list too.
    */
   async look(input: LookInput): Promise<AgentLook> {
     const executable = await findClaude(input.env, this.#options.claudePath).catch(() => undefined);
@@ -160,7 +165,7 @@ export class ClaudeAdapter implements AgentAdapter {
       ...(status.plan === undefined ? {} : { plan: status.plan }),
     };
     const wanted = input.readModels?.(seen) ?? true;
-    const models =
+    const read =
       wanted && status.signedIn && !input.signal.aborted
         ? await this.#models(input, executable)
         : undefined;
@@ -171,24 +176,33 @@ export class ClaudeAdapter implements AgentAdapter {
         ? {}
         : { signedOutBecause: status.signedOutBecause }),
       ...(status.plan === undefined ? {} : { plan: status.plan }),
-      ...(models === undefined ? {} : { models }),
+      ...(read === undefined ? {} : { models: read.models }),
+      ...(read?.limits === undefined ? {} : { limits: read.limits }),
     };
   }
 
   /**
    * The models a query of `executable` reports; none when it gives none, or none within
-   * `MODELS_READ_MS`, when its query is closed.
+   * `MODELS_READ_MS`, when its query is closed. With them, the plan's limits when they are asked for.
    */
-  async #models(input: LookInput, executable: string): Promise<AgentModel[] | undefined> {
+  async #models(
+    input: LookInput,
+    executable: string,
+  ): Promise<{ models: AgentModel[]; limits: AgentLimits | undefined } | undefined> {
+    const clock = this.#options.clock ?? SYSTEM_CLOCK;
     const limit = new AbortController();
     const stop = () => limit.abort();
     input.signal.addEventListener("abort", stop, { once: true });
-    void (this.#options.clock ?? SYSTEM_CLOCK).sleep(MODELS_READ_MS).then(stop);
+    void clock.sleep(MODELS_READ_MS).then(stop);
     try {
       const run = this.#options.run ?? (await loadQuery());
       const managed = await hasManagedToolServers(this.#options.managedToolServersPath);
       const options = modelsQueryOptions(input, executable, managed);
-      return await readClaudeModels(run, options, limit.signal);
+      const readLimits =
+        !limit.signal.aborted && input.readLimits?.() === true
+          ? (query: QueryLike) => readClaudeLimits(query, clock)
+          : undefined;
+      return await readClaudeModels(run, options, limit.signal, readLimits);
     } catch {
       return undefined;
     } finally {

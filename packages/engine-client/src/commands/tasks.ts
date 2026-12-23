@@ -1,8 +1,13 @@
 // The connection, tasks and chat: each command as the engine's own.
-import { type ReplyQuote, unansweredSend, type QuestionAnswer } from "@clawtrate/core";
+import {
+  type BridgeCommand,
+  type ReplyQuote,
+  unansweredSend,
+  type QuestionAnswer,
+} from "@clawtrate/core";
 import type { AgentRequest } from "@clawtrate/engine/wire";
 import { arrivedSend, type EngineClient, type Outgoing } from "../client.ts";
-import { OutcomeUnknownError } from "../errors.ts";
+import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { NOT_CONNECTED } from "../requests.ts";
 import { ANSWER, cardId, drawnAs, optionFor } from "../fold/cards.ts";
 import { wordsOf } from "../fold/transcript.ts";
@@ -71,6 +76,37 @@ function send(
     return made[0]!;
   };
   return client.sending(taskId, shown, go, sendId);
+}
+
+/**
+ * A person's message from this task straight to another bot (`task.handTo`): its words and links,
+ * and anything else it holds for the engine to refuse, so nothing is dropped unsaid. Its id is that
+ * of the message this task keeps, which the engine names first. An engine that doesn't offer it is
+ * sent nothing: a draft kept with its bot can come back to one.
+ */
+function handOff(
+  client: EngineClient,
+  taskId: string,
+  command: Extract<BridgeCommand, { type: "sendMessage" }> & { handTo: string },
+): Promise<string> {
+  if (client.state.connection.handTo !== true) return Promise.reject(new NotAvailable());
+  const { text, handTo: botId, linkKeys, replyToId, quotes, attachmentIds: ids } = command;
+  const shown = { text, attachments: [], files: [], handTo: botId };
+  const go = async (outgoing: Outgoing) => {
+    const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
+    const payload = {
+      taskId,
+      botId,
+      text,
+      ...links,
+      ...(replyToId !== undefined && { replyTo: replyToId }),
+      ...(quotes?.length && { quotes }),
+      ...(ids.length > 0 && { files: ids }),
+    };
+    const { made } = await client.command("task.handTo", payload, outgoing);
+    return made[0]!;
+  };
+  return client.sending(taskId, shown, go, command.sendId);
 }
 
 /** How many set-up asks with an id each client remembers, as a gateway keeps them. */
@@ -156,6 +192,9 @@ export const TASK_COMMANDS = {
   },
   async sendMessage(command, viewer) {
     const key = viewer.mine(command.key);
+    const { handTo } = command;
+    if (handTo !== undefined)
+      return { messageId: await handOff(viewer.client, key, { ...command, handTo }) };
     const { attachmentIds: ids, linkKeys, replyToId } = command;
     // An engine from before takes no `queue`: there the engine decides, as it always has.
     const queue = command.mode === "queue" && viewer.client.state.connection.queueSends === true;

@@ -122,11 +122,16 @@ export function plansOf(accounts: readonly GatewayAccount[], limits: ProviderLim
   return subscriptionGroups(accounts)
     .flatMap((group) => group.accounts)
     .filter((account) => !NO_LIMITS.includes(account.provider))
-    .map((account) => ({
-      account,
-      name: subscriptionName(account, accounts),
-      windows: limits?.providers.find((each) => each.account === account.id)?.windows ?? [],
-    }));
+    .map((account) => {
+      const found = limits?.providers.find((each) => each.account === account.id);
+      return {
+        account,
+        name: subscriptionName(account, accounts),
+        windows: found?.windows ?? [],
+        none: found?.none === true,
+        endedAt: found?.endedAt,
+      };
+    });
 }
 
 /**
@@ -163,6 +168,13 @@ export function planCard(name: string, windows: readonly LimitWindow[], now: num
 /** A plan the engine has no limits for: "Claude hasn't shared this plan's limits yet." */
 export const noPlanLimits = (provider: string): string =>
   `${PLAN_SERVICES[provider] ?? ENGINE_AGENT_NAMES[provider] ?? provider} hasn't shared this plan's limits yet.`;
+
+/** On a plan's card, a program that hasn't said: "Claude Code hasn't given its limits yet." */
+export const noReadingYet = (provider: string): string =>
+  `${ENGINE_AGENT_NAMES[provider] ?? provider} hasn't given its limits yet.`;
+/** A sign-in its program gives none for: an API key, or one that may not read its plan's. */
+export const noLimitsGiven = (provider: string): string =>
+  `${ENGINE_AGENT_NAMES[provider] ?? provider} gives no plan limits for this sign-in.`;
 
 /** On the engine, the iPhone's name for its page of the plans; this app's Settings calls it Usage. */
 export const PLAN_SECTION = "Your plan";
@@ -551,20 +563,29 @@ export function readWhen(at: number, now: number): string {
     : `${day.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${clock(at)}`;
 }
 
+const staleLine = (read: number | undefined, now: number): string =>
+  `${read === undefined ? "Its last reading is too old to go by." : `Last read ${readWhen(read, now)}, too long ago to go by.`} It's read again when a bot next runs on this plan.`;
+
 /**
  * What a plan's card says on the engine: its figures with when they were read, or, with no figure,
- * why there is none: the computer out of reach, signed out, its program not there, nothing ever
- * reported, or a reading too old to go by.
+ * why there is none: the computer out of reach, signed out, its program not there, a sign-in it
+ * gives no plan limits for, nothing ever reported, or a reading too old to go by.
  */
 export type PlanState =
   | { kind: "shown"; card: NonNullable<ReturnType<typeof planCard>>; read: string | null }
-  | { kind: "offline" | "signed-out" | "not-installed" | "missing" | "stale"; line: string };
+  | {
+      kind: "offline" | "signed-out" | "not-installed" | "none" | "missing" | "stale";
+      line: string;
+    };
 
 export function planState({
   name,
   provider,
   status,
   windows,
+  none = false,
+  noReading = noPlanLimits(provider),
+  endedAt,
   online,
   machine,
   now,
@@ -574,6 +595,12 @@ export function planState({
   /** The account's status: `missing` or `expired` signed out, `not-found` no program. */
   status: string | null;
   windows: readonly LimitWindow[];
+  /** Its program gives no plan limits for the sign-in. */
+  none?: boolean;
+  /** What it says when its program has given no limits; the iPhone's words when not given. */
+  noReading?: string;
+  /** When it was last read, once every window it had has reset. */
+  endedAt?: number | undefined;
   online: boolean;
   machine: string;
   now: number;
@@ -593,7 +620,10 @@ export function planState({
       kind: "not-installed",
       line: `${ENGINE_AGENT_NAMES[provider] ?? service} isn't on ${machine}, so its limits can't be read.`,
     };
-  if (windows.length === 0) return { kind: "missing", line: noPlanLimits(provider) };
+  if (none) return { kind: "none", line: noLimitsGiven(provider) };
+  if (windows.length === 0 && endedAt !== undefined)
+    return { kind: "stale", line: staleLine(endedAt, now) };
+  if (windows.length === 0) return { kind: "missing", line: noReading };
   const card = planCard(name, windows, now);
   const live = windows.filter((each) => each.resetAt === null || each.resetAt > now);
   const oldest = Math.min(...live.map((each) => each.readAt ?? now));
@@ -613,11 +643,7 @@ export function planState({
         null,
       );
   if (card === null || cause !== null) {
-    const read = (cause ?? most).readAt;
-    return {
-      kind: "stale",
-      line: `${read === undefined ? "Its last reading is too old to go by." : `Last read ${readWhen(read, now)}, too long ago to go by.`} It's read again when a bot next runs on this plan.`,
-    };
+    return { kind: "stale", line: staleLine((cause ?? most).readAt, now) };
   }
   return {
     kind: "shown",

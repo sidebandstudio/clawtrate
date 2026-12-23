@@ -1,0 +1,266 @@
+// The bot a half-written message goes to (#4324), through the real composer on a real engine: chosen
+// in Ada's task, it is still the one the words go to after the person left and came back.
+import { createElement, type ComponentProps } from "react";
+import { describe, expect, it } from "vitest";
+import { reviewOf, type BridgeCommand, type ClawtrateBridge } from "@clawtrate/core";
+import { bot, engine, peer, until, type Peer } from "../../engine-client/test/engine.ts";
+import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
+import { Composer, type Notice } from "../src/Composer.tsx";
+import { ThreadLinksContext } from "../src/ThreadLink.tsx";
+import {
+  act,
+  bridgeFor,
+  create,
+  setUpRailWorld,
+  textOf,
+  waitUntil,
+  type Renderer,
+} from "./rail-harness.ts";
+
+setUpRailWorld();
+
+const WORDS = "Check the soil numbers for bed 3.";
+type Sent = Extract<BridgeCommand, { type: "sendMessage" }>;
+type Field = {
+  value: string;
+  "aria-label": string;
+  onChange(event: unknown): void;
+  onKeyDown(event: unknown): void;
+};
+
+type Script = Parameters<typeof engine>[0][number];
+
+async function adaAndBo(first: Script = [{ type: "say", pieces: ["Hello."] }]) {
+  const { address } = await engine([first]);
+  const me = await peer(address);
+  const ada = await bot(me, "Ada");
+  const bo = await bot(me, "Bo");
+  const { key } = await me.apply({ type: "newTask", botId: ada, label: null });
+  await me.apply({ type: "openSession", key });
+  await until(me.client, (state) => state.transcripts[key]?.status === "ready");
+  return { me, ada, bo, key };
+}
+
+/** On an engine, as the shell tells the composer: a queued message has Edit there. */
+const ON_ENGINE = { gatewayId: null, tasks: [], open() {}, bot: () => null, engine: true };
+
+/** Ada's task's composer, drawn anew each time it is opened; `sends` answers its sends instead. */
+function composerOf(
+  { me, ada, key }: { me: Peer; ada: string; key: string },
+  sends?: (command: Sent) => Promise<unknown>,
+) {
+  const real = bridgeFor(me);
+  const sent: Sent[] = [];
+  const notices: Omit<Notice, "id">[] = [];
+  const bridge = {
+    ...real,
+    invoke: (command: BridgeCommand) => {
+      if (command.type !== "sendMessage") return real.invoke(command);
+      sent.push(command);
+      return sends ? sends(command) : real.invoke(command);
+    },
+  } as ClawtrateBridge;
+  const Here = () => {
+    const state = useClawtrateState();
+    const composer = createElement(Composer, {
+      bot: state.bots.find((each) => each.id === ada)!,
+      gateway: `engine:${key}`,
+      gatewayId: state.connection.gatewayId,
+      taskKey: key,
+      transcript: state.transcripts[key],
+      connected: true,
+      notesHost: {} as HTMLElement,
+      notices: [],
+      needsYou: null,
+      onReview: () => {},
+      onNotice: (notice) => void notices.push(notice),
+      onDismissNotice: () => {},
+      onClearNotices: () => {},
+      onAnnounce: () => {},
+      focusRef: { current: null },
+      limits: null,
+      canAnswer: true,
+    } satisfies ComponentProps<typeof Composer>);
+    return createElement(ThreadLinksContext.Provider, { value: ON_ENGINE }, composer);
+  };
+  let tree: Renderer;
+  const field = () => tree.root.findAllByProps({ "data-testid": "composer-input" })[0]!;
+  const props = () => field().props as unknown as Field;
+  return {
+    sent,
+    notices,
+    text: () => props().value,
+    /** The bot named on the chip, or null with none. */
+    chip: () => {
+      const chip = tree.root.findAllByProps({ "data-testid": "hand-to-chip" })[0];
+      return chip ? chip.findAll((node) => node.type === "b")[0]!.props.children : null;
+    },
+    open: () =>
+      act(() => {
+        tree = create(createElement(BridgeProvider, { bridge, children: createElement(Here) }));
+      }),
+    leave: () => act(() => tree.unmount()),
+    type: (value: string) =>
+      act(() => props().onChange({ target: { value, selectionStart: value.length } })),
+    press: (key: string, more = {}) =>
+      act(async () => {
+        const at = { selectionStart: 0, selectionEnd: 0, setSelectionRange() {} };
+        const event = { key, preventDefault() {}, stopPropagation() {}, currentTarget: at };
+        props().onKeyDown({ ...event, nativeEvent: { isComposing: false }, ...more });
+      }),
+    /** Edit on a queued message above the box. */
+    edit: () =>
+      tree.root.findAll((node) => node.type === "button" && node.props.children === "Edit")[0],
+    menu: () => tree.root.findAllByProps({ role: "menuitem" }),
+    async chooseBo() {
+      await this.type("@Bo");
+      const row = () => tree.root.findAllByProps({ "data-name": "Bo" })[0];
+      await waitUntil(() => row() !== undefined, "Bo in the @ list");
+      await act(() => (row()!.props.onClick as () => void)());
+    },
+    openSendMenu: () =>
+      act(() => {
+        const send = tree.root.findAllByProps({ "data-testid": "send" })[0]!;
+        (send.props.onContextMenu as (event: unknown) => void)({ preventDefault() {} });
+      }),
+  };
+}
+
+describe("the bot a half-written message goes to (#4324)", () => {
+  it("#4324: leaving the task and coming back keeps the chosen bot with the words, and Enter sends to it", async () => {
+    const world = await adaAndBo();
+    const box = composerOf(world);
+    await box.open();
+    await box.chooseBo();
+    await box.type(WORDS);
+    await box.leave();
+    await box.open();
+    expect([box.chip(), box.text()]).toEqual(["Bo", WORDS]);
+    await box.press("Enter");
+    expect(box.sent).toMatchObject([{ text: WORDS, handTo: world.bo }]);
+    await until(world.me.client, (state) =>
+      state.transcripts[world.key]?.items.find((item) => item.handedTo?.botId === world.bo),
+    );
+    expect([box.chip(), box.text()]).toEqual([null, ""]);
+    await box.leave();
+    await box.open();
+    expect([box.chip(), box.text()]).toEqual([null, ""]);
+    await box.leave();
+  });
+
+  it("#4324: a send refused after the person left brings the words back with their bot", async () => {
+    let refuse!: (error: Error) => void;
+    const box = composerOf(await adaAndBo(), () => new Promise((_, reject) => (refuse = reject)));
+    await box.open();
+    await box.chooseBo();
+    await box.type(WORDS);
+    await box.press("Enter");
+    expect([box.chip(), box.text()]).toEqual([null, ""]);
+    await box.leave();
+    await act(async () => refuse(new Error("Bo was removed.")));
+    await box.open();
+    expect([box.chip(), box.text()]).toEqual(["Bo", WORDS]);
+    await box.leave();
+  });
+
+  it("#4324: a send refused while the next message is typed for the task's own bot names the other bot in front", async () => {
+    let refuse!: (error: Error) => void;
+    const box = composerOf(await adaAndBo(), () => new Promise((_, reject) => (refuse = reject)));
+    await box.open();
+    await box.chooseBo();
+    await box.type(WORDS);
+    await box.press("Enter");
+    await box.type("Thanks.");
+    await act(async () => refuse(new Error("Not now.")));
+    expect([box.chip(), box.text()]).toEqual([null, `@Bo ${WORDS}\nThanks.`]);
+    await box.leave();
+  });
+
+  it("#4324: Edit on a message queued for the task's own bot never leaves its words with the bot chosen since", async () => {
+    // Ada's run waits on the person, so the next message to her is queued.
+    const world = await adaAndBo([
+      { type: "ask", id: "q", kind: "question", prompt: "Which bed?" },
+    ]);
+    const { me, key } = world;
+    const send = (text: string) =>
+      me.apply({ type: "sendMessage", key, mode: "queue", attachmentIds: [], text });
+    await send("Water the beds.");
+    await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "waiting");
+    await send("Then the pots.");
+    const box = composerOf(world);
+    await box.open();
+    await box.chooseBo();
+    await box.type(WORDS);
+    await waitUntil(() => box.edit() !== undefined, "the queued message");
+    await act(async () => (box.edit()!.props.onClick as () => void)());
+    await waitUntil(() => box.text().includes("Then the pots."), "its words back");
+    expect([box.chip(), box.text()]).toEqual([null, `Then the pots.\n\n@Bo ${WORDS}`]);
+    await box.leave();
+  });
+
+  it("#4324: a bot that is gone when the draft comes back stays on it: the send is refused, and the words stay", async () => {
+    const world = await adaAndBo();
+    const box = composerOf(world);
+    await box.open();
+    await box.chooseBo();
+    await box.type(WORDS);
+    await box.leave();
+    const read = await world.me.apply({ type: "readBotDelete", botId: world.bo });
+    await world.me.apply({
+      type: "deleteBot",
+      botId: world.bo,
+      stamp: read.stamp,
+      reviewed: reviewOf(read),
+      typed: "Bo",
+      deleteFiles: false,
+    });
+    await until(world.me.client, (state) => !state.bots.some((each) => each.id === world.bo));
+    await box.open();
+    expect([box.chip(), box.text()]).toEqual(["Bo", WORDS]);
+    await box.press("Enter");
+    await waitUntil(() => box.notices.length > 0, "the refusal");
+    expect(box.sent).toMatchObject([{ handTo: world.bo }]);
+    expect(box.notices[0]!.reason).toBe("Bo was removed.");
+    expect([box.chip(), box.text()]).toEqual(["Bo", WORDS]);
+    const { items } = world.me.client.state.transcripts[world.key]!;
+    expect(items).toEqual([]);
+    await box.leave();
+  });
+
+  it("#4324: the up arrow brings a sent message back with the bot it went to", async () => {
+    const world = await adaAndBo();
+    const box = composerOf(world);
+    await box.open();
+    await box.chooseBo();
+    await box.type(WORDS);
+    await box.press("Enter");
+    await until(world.me.client, (state) =>
+      state.transcripts[world.key]?.items.find((item) => item.handedTo?.answer),
+    );
+    await waitUntil(() => box.text() === "", "an empty field");
+    await box.press("ArrowUp");
+    expect([box.chip(), box.text()]).toEqual(["Bo", WORDS]);
+    await box.leave();
+  });
+
+  it("#4324: while a bot is chosen, Send's menu offers no new task and its keys start none", async () => {
+    const world = await adaAndBo();
+    const box = composerOf(world);
+    const offered = () => box.menu().map((row) => textOf(row));
+    await box.open();
+    await box.type(WORDS);
+    await box.openSendMenu();
+    expect(offered().join()).toContain("Start as new task");
+    await box.leave();
+    await box.open();
+    await box.type("");
+    await box.chooseBo();
+    await box.type(WORDS);
+    await box.openSendMenu();
+    expect(offered().join()).not.toContain("Start as new task");
+    await box.press("Enter", { shiftKey: true, metaKey: true, ctrlKey: true });
+    expect(box.sent).toEqual([]);
+    expect([box.chip(), box.text()]).toEqual(["Bo", WORDS]);
+    await box.leave();
+  });
+});

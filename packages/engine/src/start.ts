@@ -94,6 +94,7 @@ import {
   type TurnClock,
   type TurnRunner,
 } from "./turns/runner.ts";
+import { createLimitReads } from "./subscriptions/limit-reads.ts";
 import type { Command, CommitResult } from "./types.ts";
 import { IN_APP_UPDATE, updateCallers, type StartUpdate } from "./update-calls.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type Worker } from "./worker.ts";
@@ -680,8 +681,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     accounts = googleAccounts(record, options.google);
     const { setUp } = options;
     // Before the tools: a bot's Subscriptions tools reach the programs as the app's calls do.
+    const limitReads = createLimitReads({ record, clock });
     programs = createAgentWork({
       record,
+      limitReads,
       agents,
       env: { ...env },
       cwd: folder,
@@ -950,6 +953,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       const situation = createSituation({ record, botsRoot, clock, ...(computer && { computer }) });
       runner = createTurnRunner({
         record,
+        limitReads,
         agents,
         resolveBot,
         live,

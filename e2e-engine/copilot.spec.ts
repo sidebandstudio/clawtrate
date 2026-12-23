@@ -149,7 +149,7 @@ test("not on the computer, GitHub Copilot's row in What your bots run on is unde
     const settings = settingsPage(page);
     await settings.getByRole("button", { name: "Computers", exact: true }).click();
     // This Mac's own page, where what the bots run on opens again.
-    await page.getByText("Your bots live here").click();
+    await page.getByText("This device").click();
     await settings.locator('[data-page="agents"]').first().click();
     const agentsPage = page.getByTestId("first-run");
     await agentsPage.getByRole("button", { name: "More agents" }).click();
