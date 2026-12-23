@@ -9380,6 +9380,9 @@ describe("the iOS app", () => {
       // A run, so the engine records the tools Sorrel's agent says it has.
       await engineTask(url, credential, sorrel, "Send the reading list to the group.", "Mail");
       const mail = { id: "profile-rule-mcp__mail" };
+      // A system menu keeps its choices' words but not their ids, and iOS may read a choice's note
+      // with it. Not the "Can't use mail" row behind the menu.
+      const cantUse = { text: "Can't use(?:[\\s\\S]*It's turned off for this bot\\.)?" };
       launch({ fresh: true, engine: true });
       await picturedSteps("engine-rules-add", [
         waitFor({ id: "home" }, 120_000),
@@ -9411,10 +9414,9 @@ describe("the iOS app", () => {
         still,
         capture("engine-rules"),
         scrollTo({ id: "profile-rule-add-web" }, "UP", SETTINGS_SCROLL_MS),
-        tap({ id: "profile-rule-add-web" }),
-        // A system menu keeps its choices' words but not their ids, and iOS may read a choice's
-        // note with it. Not the "Can't use mail" row behind the menu.
-        tap({ text: "Can't use(?:[\\s\\S]*It's turned off for this bot\\.)?" }),
+        still,
+        ...tapUntilShown({ id: "profile-rule-add-web" }, cantUse, "Open web's choices"),
+        tap(cantUse),
       ]);
       await until("the engine keeps No web", async () => (await kept()).includes("web"));
       await steps("engine-rules-remove", [
