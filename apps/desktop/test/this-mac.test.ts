@@ -2039,6 +2039,11 @@ describe("what the windows are told of this Mac's background engine", () => {
     expect(on.runtime.client.state.connection.otherComputer?.name).toBe("This Mac");
     // Settings › Computers tells its row by this, and by nothing of its address.
     expect(on.homes.map(({ thisMac }) => thisMac)).toEqual([undefined, true]);
+    // In use, it is known as this Mac's own for its mark, by its id in the list; the app's own isn't.
+    on.runtime.useBotHome(on.homes[0]!.id);
+    expect(on.runtime.devicesOn()).toEqual({ client: on.runtime.local, self: null });
+    on.runtime.useBotHome(on.homes[1]!.id);
+    expect(on.runtime.devicesOn()?.thisMac).toEqual({ homeId: on.homes[1]!.id });
     // A name the person gave it still wins.
     expect(await on.runtime.rename(on.homes[1]!.id, "Studio desk")).toEqual(RENAMED);
     expect(on.runtime.client.state.botHomes!.map(({ name }) => name)).toEqual([
@@ -2089,6 +2094,59 @@ describe("what the windows are told of this Mac's background engine", () => {
       "Studio",
     ]);
     expect("backgroundEngine" in none.connection).toBe(false);
+  });
+
+  it("#4146: the app on the background engine knows it as this Mac's own, by the id its page has", async () => {
+    const at = mac();
+    await background(at.home);
+    const started = await start(at);
+    const runtime = await withOtherComputer({
+      local: await started.here.engine!.started,
+      store: started.here.store,
+      open: started.open,
+      deviceName: "Studio Mac",
+      left: started.here.left,
+      background: started.here,
+    });
+    onTestFinished(() => runtime.client.stop());
+    await until(runtime.client.store, ({ connection }) => connection.status === "connected");
+    const on = runtime.devicesOn()!;
+    expect(on.self).not.toBeNull();
+    // The only computer the app has: it lists none, and says that one's id alone.
+    const { botHomeId, botHomes } = runtime.client.state;
+    expect(botHomes).toBeUndefined();
+    expect(on.thisMac).toEqual({ homeId: botHomeId });
+  });
+
+  it("#4146: an engine at another address isn't this Mac's own, whatever name and id it says", async () => {
+    const at = mac();
+    const { owner } = await background(at.home);
+    const { gatewayId } = owner.state.connection;
+    await sealedComputerStore(at.kept, fakeBox()).save({
+      host: "studio.example.com",
+      device: { id: "d-1", token: "token-1" },
+      name: "This Mac",
+      current: true,
+      engineId: gatewayId!,
+    });
+    const local = await startHostRuntime({
+      kind: "desktop",
+      displayName: "Clawtrate Desktop",
+      version: "0.2.0",
+      engine: { home: at.own, agents: agents(), env: {} },
+    });
+    onTestFinished(() => local.stop());
+    const runtime = await withOtherComputer({
+      local,
+      store: sealedComputerStore(at.kept, fakeBox()),
+      open: () => ({ readyState: 0, send() {}, close() {} }) as unknown as ReturnType<typeof dial>,
+      deviceName: "Studio Mac",
+      background: { engineId: gatewayId, shown: () => undefined, follow() {} },
+    });
+    onTestFinished(() => runtime.client.stop());
+    const on = runtime.devicesOn()!;
+    expect(on.self).toBe("d-1");
+    expect(on).not.toHaveProperty("thisMac");
   });
 
   it("#4124: no token, code or folder of this Mac's reaches the windows", async () => {

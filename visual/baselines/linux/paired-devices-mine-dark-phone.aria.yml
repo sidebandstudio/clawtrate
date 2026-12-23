@@ -16,5 +16,5 @@
     - button "Rename iPad": Rename
     - button "Remove iPad": Remove
   - button "Details"
-  - status: Phone is yours
+  - status: Phone is marked as yours
 - status

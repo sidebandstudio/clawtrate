@@ -15,7 +15,7 @@ import { createFileStore } from "../src/tools/files.ts";
 import { SCHEMA_VERSION } from "../src/schema.ts";
 import { processStartedAt, UPDATE_LOCK } from "../src/update.ts";
 import { googleServer } from "./google-server.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, markOwn, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const DESK = "desk@example.com";
 const ENV = { ENGINE_TEST: "yes" };
@@ -329,7 +329,7 @@ it("#4348: an engine that stops with an email waiting starts with its card close
   const desk = await pair("Desk");
   expect(await send(desk.peer, s.turnId)).toMatchObject({ ok: false, reason: CARD_CLOSED });
   const phone = await pair("Phone");
-  await codes.call("device.owner.set", { deviceId: phone.deviceId, ownerDevice: true });
+  await markOwn(me, phone.peer, phone.deviceId);
   expect(await send(phone.peer, s.turnId)).toMatchObject({ ok: false, reason: CARD_CLOSED });
 
   expect((await shownTo(await app(engine.port), s.taskId)).requests).toEqual([CLOSED]);

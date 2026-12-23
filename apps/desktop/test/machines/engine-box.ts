@@ -165,7 +165,7 @@ export async function answering(owner: EngineClient, port: number) {
 export async function engineBox(
   options: Pick<
     Parameters<typeof startEngine>[0],
-    "computer" | "update" | "waitForYes" | "control"
+    "computer" | "update" | "waitForYes" | "control" | "markTerminal" | "markProgram"
   > = {},
 ) {
   // Short, for the control socket's path when there is one.

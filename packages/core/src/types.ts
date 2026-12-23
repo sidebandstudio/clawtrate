@@ -28,6 +28,7 @@ import type { GatewaySettingsState } from "./gateway-settings.ts";
 import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
 import type { MachineState } from "./ssh-machines.ts";
 import type { LanState, PhoneJoined } from "./phone-wifi.ts";
+import type { MarkedNotice } from "./paired-devices.ts";
 import type { EngineWork } from "./move-bots.ts";
 import type { Joining, JoinWait } from "./joining.ts";
 
@@ -280,6 +281,11 @@ export type ConnectionState = {
   clientId?: string;
   /** Hellos this client has had. 0 before the first. */
   hello: number;
+  /**
+   * How many times the engine told this device of a mark: how its own request ended, or another
+   * device marked. Its own mark is read again at each (`ownMark`). Absent before the first.
+   */
+  marksTold?: number;
   /**
    * The gateway said it is restarting (its `shutdown` event with `restartExpectedMs`):
    * "restarting" until the next hello, "late" once `RESTART_WAIT_MS` has passed without one.
@@ -2000,6 +2006,8 @@ export type ClawtrateState = {
   botHomeId?: string;
   /** Includes the focused home when there is more than one. */
   botHomes?: BotHome[];
+  /** Another device was marked as the owner's own: said once, then dismissed. */
+  deviceMarked?: MarkedNotice;
   computerUseUndo?: ComputerUseUndo;
   discovery: DiscoveryState;
   bots: Bot[];

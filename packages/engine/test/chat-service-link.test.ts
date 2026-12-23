@@ -290,8 +290,7 @@ it("#4187: a device that isn't an Owner's sees no links and can change none", as
 /** The person's own phone, beside the app on this computer. */
 async function phone(engine: Awaited<ReturnType<typeof chatEngine>>) {
   const device = await engine.device();
-  const { deviceId } = device;
-  await engine.ask("call", "device.owner.set", { deviceId, ownerDevice: true });
+  await device.marked();
   const links = () => device.shell().serviceLinks as ShellServiceLinks | undefined;
   await soon(() => expect(links()).toBeDefined());
   return { ...device, links };

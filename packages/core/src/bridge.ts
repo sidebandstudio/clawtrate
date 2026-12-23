@@ -112,7 +112,11 @@ import {
 } from "./phone-wifi.ts";
 import {
   isDeviceName,
+  isMarkCode,
   type DevicesStamp,
+  type OwnMark,
+  type OwnMarkCode,
+  type OwnMarkEnd,
   type PairedDeviceChange,
   type PairedDevicesRead,
 } from "./paired-devices.ts";
@@ -397,7 +401,26 @@ export type BridgeCommand =
   | { type: "pairedDevices" }
   | { type: "pairedDeviceRename"; stamp: DevicesStamp; deviceId: string; name: string }
   | { type: "pairedDeviceRemove"; stamp: DevicesStamp; deviceId: string }
-  | { type: "pairedDeviceMark"; stamp: DevicesStamp; deviceId: string; mine: boolean }
+  // `code`: what that device shows, for `mine: true`, which the engine takes only with it.
+  | {
+      type: "pairedDeviceMark";
+      stamp: DevicesStamp;
+      deviceId: string;
+      mine: boolean;
+      code?: string;
+    }
+  /**
+   * This device's own mark on the engine in use: read it, make a code to be marked with, wait for
+   * how that code's request ended, open this Mac's Terminal with its line, or take the mark back.
+   * The Terminal is asked for by the computer's id: the host has the line, and takes none.
+   */
+  | { type: "ownMark" }
+  | { type: "ownMarkCode" }
+  | { type: "ownMarkEnd"; id: string }
+  | { type: "ownMarkTerminal"; homeId: string }
+  | { type: "ownMarkDrop" }
+  /** The notice of another device marked as the owner's own was said (`deviceMarked`). */
+  | { type: "dismissDeviceMarked"; id: string }
   /**
    * The computers that run the engine in use's bots (`work-machines.ts`): make a code for another
    * to join, or remove one.
@@ -2038,6 +2061,13 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   pairedDeviceRename: PairedDeviceChange;
   pairedDeviceRemove: PairedDeviceChange;
   pairedDeviceMark: PairedDeviceChange;
+  ownMark: OwnMark;
+  ownMarkCode: OwnMarkCode;
+  ownMarkEnd: OwnMarkEnd;
+  /** Whether Terminal opened with it. */
+  ownMarkTerminal: boolean;
+  ownMarkDrop: PairedDeviceChange;
+  dismissDeviceMarked: void;
   workCode: WorkCode;
   workMachineRemove: WorkMachineRemoval;
   moveBots: MoveStart;
@@ -5254,12 +5284,24 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "pairedDeviceMark":
       if (typeof command.mine !== "boolean") throw new Error("Invalid choice.");
+      if (command.code !== undefined && (!command.mine || !isMarkCode(command.code)))
+        throw new Error("Invalid code.");
       return {
         type: "pairedDeviceMark",
         stamp: devicesStampOf(command.stamp),
         deviceId: deviceIdOf(command.deviceId),
         mine: command.mine,
+        ...(command.code !== undefined && { code: command.code }),
       };
+    case "ownMark":
+    case "ownMarkCode":
+    case "ownMarkDrop":
+      return { type: command.type };
+    case "ownMarkEnd":
+    case "dismissDeviceMarked":
+      return { type: command.type, id: id(command.id, "mark") };
+    case "ownMarkTerminal":
+      return { type: "ownMarkTerminal", homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
     case "moveBots": {
       const { botIds } = command;
       if (

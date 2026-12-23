@@ -1,9 +1,9 @@
 // Settings › Machines › the machine in use › Paired devices: the phones and computers let in to its
 // engine, each with Rename, and Remove after a confirmation; never Remove for this app's own
 // device. The owner's app on the engine's own computer also says which are theirs: "This is mine"
-// asks once, "Not mine" doesn't, and a device of someone else's has neither. The host reads the
-// list and sends each change only on the list it was pressed on (`paired-devices.ts`); this screen
-// draws what it is given and says only what is known.
+// asks once, with the code that device shows, "Not mine" doesn't, and a device of someone else's
+// has neither. The host reads the list and sends each change only on the list it was pressed on
+// (`paired-devices.ts`); this screen draws what it is given and says only what is known.
 //
 // What is open here (a confirmation, a name being typed, the list's actions) belongs to one
 // connection with one grant: a reconnect, another machine or engine, or a change of grant closes
@@ -11,6 +11,8 @@
 // after what it was bound to changed, does nothing more here, even back on the same machine.
 import {
   isDeviceName,
+  isMarkCode,
+  markCodeOf,
   type DevicesStamp,
   type ListedDevice,
   type PairedDeviceChange,
@@ -131,10 +133,16 @@ export function PairedDevices({
   machine,
   canManage,
   connectedOn,
+  botsSend = false,
+  computer = "this computer",
   announce,
 }: {
   machine: string;
   canManage: boolean;
+  /** A bot may send email now, from any account there: a mark turns that off. */
+  botsSend?: boolean;
+  /** The engine's computer by its own name, as another device lists it. */
+  computer?: string | undefined;
   connectedOn: string;
   announce: ((text: string) => void) | null;
 }) {
@@ -144,6 +152,14 @@ export function PairedDevices({
   const [note, setNote] = useState<Note | null>(null);
   const [editing, setEditing] = useState<(Pressed & { draft: string }) | null>(null);
   const [asking, setAsking] = useState<(Pressed & { action: "remove" | "mark" }) | null>(null);
+  // The code typed in "This is mine"'s question, and what is wrong with it; gone with the question.
+  const [typed, setTyped] = useState("");
+  const [codeNote, setCodeNote] = useState<string | null>(null);
+  const codeField = useRef<HTMLInputElement>(null);
+  if (asking === null && (typed !== "" || codeNote !== null)) {
+    setTyped("");
+    setCodeNote(null);
+  }
   // A change under way, until the list read after it is in: no other one starts, and
   // nothing typed or pressed meanwhile is taken, so nothing is queued and nothing is lost.
   const [pending, setPending] = useState<Action | null>(null);
@@ -281,26 +297,39 @@ export function PairedDevices({
     setEditing(null);
   };
 
+  /** The code can't be taken: said under its field, which has the keyboard again. */
+  const turnCodeAway = (why: string) => {
+    setCodeNote(why);
+    codeField.current?.focus();
+    codeField.current?.select();
+  };
+
   /** Remove or "This is mine" once confirmed, or "Not mine", which asks nothing. */
   const send = (action: Exclude<Action, "rename">, pressed: Pressed) => {
     if (busy) return;
     const { stamp, device } = pressed;
+    const code = markCodeOf(typed);
+    if (action === "mark" && !isMarkCode(code)) return turnCodeAway(W.markCodeForm);
     const lived = life.current;
+    setCodeNote(null);
     setPending(action);
     bridge
       .invoke(
         action === "remove"
           ? { type: "pairedDeviceRemove", stamp, deviceId: device.id }
-          : { type: "pairedDeviceMark", stamp, deviceId: device.id, mine: action === "mark" },
+          : action === "mark"
+            ? { type: "pairedDeviceMark", stamp, deviceId: device.id, mine: true, code }
+            : { type: "pairedDeviceMark", stamp, deviceId: device.id, mine: false },
       )
-      .then(
-        (answer) => settle(answer, action, pressed, device.name, lived),
-        () => settle({ kind: "unknown" }, action, pressed, device.name, lived),
-      )
-      .finally(() => {
+      .catch((): PairedDeviceChange => ({ kind: "unknown" }))
+      .then(async (answer) => {
+        // A wrong code keeps the question open, to type it again.
+        const again = answer.kind === "failed" && answer.reason === "code";
+        if (!again) await settle(answer, action, pressed, device.name, lived);
         if (lived !== life.current) return;
         setPending(null);
-        setAsking(null);
+        if (again) turnCodeAway(W.markCodeWrong);
+        else setAsking(null);
       });
   };
 
@@ -449,10 +478,11 @@ export function PairedDevices({
                         {device.connected ? W.connected : lastSeen(device.lastSeenAt)}
                       </small>
                       {detail !== null && <small>{detail}</small>}
+                      {device.mayMark && device.iphone && <small>{W.iPhoneNoCode}</small>}
                     </span>
                     <span className="pd-acts">
                       {/* One button for both, so the keyboard stays on it as it changes. */}
-                      {(device.mine || device.mayMark) && (
+                      {(device.mine || (device.mayMark && !device.iphone)) && (
                         <button
                           type="button"
                           className="button"
@@ -523,7 +553,7 @@ export function PairedDevices({
           }}
           testId={`device-${asking.action}-confirm`}
         >
-          <div className="b-confirm">
+          <div className={asking.action === "mark" ? "b-confirm other-sheet" : "b-confirm"}>
             <h2 id={`device-${asking.action}-title`} tabIndex={-1}>
               {asking.action === "mark"
                 ? W.markTitle(asking.which, asking.device.name)
@@ -535,14 +565,51 @@ export function PairedDevices({
                 : [
                     W.markLine,
                     ...(asking.device.mayMark === "team" ? [W.markTeam] : []),
-                    ...(asking.device.iphone ? [W.markIPhone] : []),
+                    ...(botsSend ? [W.markEmails] : []),
                   ].join(" ")}
             </p>
+            {asking.action === "mark" && (
+              <>
+                <div className="other-field">
+                  <input
+                    ref={codeField}
+                    type="text"
+                    data-testid="device-mark-code"
+                    aria-label={W.markCode(asking.which)}
+                    placeholder={W.markCode(asking.device.name)}
+                    aria-describedby="device-mark-hint"
+                    aria-invalid={codeNote !== null || undefined}
+                    autoComplete="off"
+                    autoCapitalize="characters"
+                    spellCheck={false}
+                    data-b-focus
+                    maxLength={32}
+                    value={typed}
+                    readOnly={busy}
+                    onChange={(event) => {
+                      setTyped(event.target.value);
+                      setCodeNote(null);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") send(asking.action, asking);
+                    }}
+                  />
+                </div>
+                {codeNote !== null && (
+                  <p className="form-error" role="alert">
+                    {codeNote}
+                  </p>
+                )}
+                <p className="other-fine" id="device-mark-hint">
+                  {W.markCodeHint(asking.device.name, computer)}
+                </p>
+              </>
+            )}
             <div className="b-actions">
               <button
                 type="button"
                 className="button"
-                data-b-focus
+                data-b-focus={asking.action === "remove" || undefined}
                 disabled={pending === asking.action}
                 onClick={() => setAsking(null)}
               >

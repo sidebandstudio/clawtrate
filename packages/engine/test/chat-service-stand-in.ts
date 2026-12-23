@@ -45,7 +45,7 @@ import { startEngine, type ServerClock } from "../src/index.ts";
 import type { Snapshot } from "../src/types.ts";
 import type { ServiceWaiting, ShellServiceLinks } from "../src/wire/frames.ts";
 import { ENGINE_PROTOCOL } from "../src/wire/frames.ts";
-import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, markOwn, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 /** Waits for what a test expects of the other side, less than a test's own time so it says what. */
 export const soon = <T>(check: () => T | Promise<T>): Promise<T> =>
@@ -637,7 +637,8 @@ export async function chatEngine(
     closed = true;
   };
   onTestFinished(close);
-  const { ask, shell, snapshot, tasks } = talk(await owner(engine.port));
+  const me = await owner(engine.port);
+  const { ask, shell, snapshot, tasks } = talk(me);
   const call = async <T = null>(kind: string, payload: object = {}): Promise<T> => {
     const answered = await ask("call", `serviceLinks.${kind}`, payload);
     if (answered.ok !== true) throw new Error(String(answered.reason));
@@ -666,6 +667,8 @@ export async function chatEngine(
         ...talk(peer),
         deviceId: String((welcome.device as Frame).id),
         leave: () => peer.socket.close(),
+        /** The owner's app says it is theirs, with the code it shows. */
+        marked: () => markOwn(me, peer, String((welcome.device as Frame).id)),
       };
     },
     links: () => shell().serviceLinks as ShellServiceLinks | undefined,

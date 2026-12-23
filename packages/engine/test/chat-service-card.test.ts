@@ -207,10 +207,7 @@ it("#4187: an answer that waits is told to its person's own closed phone, and to
     ["address-of-the-persons-own", true],
   ] as const) {
     const phone = await engine.device();
-    const { deviceId } = phone;
-    expect(await engine.ask("call", "device.owner.set", { deviceId, ownerDevice })).toMatchObject({
-      ok: true,
-    });
+    if (ownerDevice) await phone.marked();
     expect(await phone.ask("call", "device.push.set", { address })).toMatchObject({ ok: true });
     phone.leave();
   }

@@ -21,6 +21,7 @@ const EVERY: Record<Kind, 0> = {
   otherComputerPhoneCode: 0, phoneWifiCode: 0, phoneWifiOn: 0, phoneAddressCode: 0, phoneRemove: 0, sharingOff: 0, engineKeyRenew: 0, machinesFound: 0, machineAdd: 0,
   machineConnectAgain: 0, machineRemove: 0, machineForget: 0, machineUse: 0, machinePhoneRemove: 0, machineVerify: 0,
   pairedDevices: 0, pairedDeviceRename: 0, pairedDeviceRemove: 0, pairedDeviceMark: 0,
+  ownMark: 0, ownMarkCode: 0, ownMarkEnd: 0, ownMarkTerminal: 0, ownMarkDrop: 0, dismissDeviceMarked: 0,
   workCode: 0, workMachineRemove: 0,
   moveBots: 0, moveAllow: 0, answerJoin: 0,
   suspend: 0, retry: 0, helpCheck: 0, helpRepair: 0, helpClose: 0, openSession: 0, closeSession: 0,
