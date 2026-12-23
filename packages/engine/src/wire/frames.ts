@@ -2410,6 +2410,11 @@ export interface ShellBot {
    */
   weekLimit?: WeekLimit | null;
   /**
+   * When the last run that counts in its use ended: what `bot.week` answers is newer from then on.
+   * Absent before any did, and from an engine before it.
+   */
+  usedAt?: number;
+  /**
    * What the engine stops it from doing, as a person set it with `bot.update` (`rules: null`
    * clears them); there only when set. Its own agent can't change them.
    */

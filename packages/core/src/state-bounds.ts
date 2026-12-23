@@ -1671,6 +1671,7 @@ const bot = flagged<Bot>()({
   tools: list(MAX_BOT_TOOLS, id(MAX_BOT_TOOL_CHARS + 2)),
   runsADay: NUMBER,
   weekLimit: object<WeekLimit>()({ tokens: NUMBER, pause: FLAG, until: NUMBER, held: FLAG }),
+  usedAt: NUMBER,
   archivedTasks: NUMBER,
   worksOn: ID,
   needsSubscription: FLAG,

@@ -1149,6 +1149,7 @@ function ByBot({
   weeks,
   onLimit,
   history,
+  known,
   figure,
   accounts,
   bots,
@@ -1162,6 +1163,8 @@ function ByBot({
   weeks: ReadonlyMap<string, BotWeek>;
   onLimit: (botId: string) => void;
   history: UsageHistory;
+  /** Whether all the time shown was counted: without it, no use is not known, never 0. */
+  known: boolean;
   figure: UsageFigureKind;
   accounts: readonly string[] | null;
   bots: readonly Bot[];
@@ -1179,6 +1182,7 @@ function ByBot({
       <WeekLimitButton bot={bot} week={weeks.get(bot.id) ?? null} row onOpen={onLimit} />
     );
   const may = canChangeBots(connection);
+  const none = valueText(figure, known ? 0 : null);
   return (
     <SettingsGroup
       heading="By bot"
@@ -1236,7 +1240,7 @@ function ByBot({
                 className="u-bot"
                 data-bot={bot.id}
                 data-testid="usage-bot"
-                aria-label={`${[bot.name, where, valueText(figure, 0)].filter(Boolean).join(", ")}. Open its usage.`}
+                aria-label={`${[bot.name, where, known ? none : MISSING_WORDS.uncounted].filter(Boolean).join(", ")}. Open its usage.`}
                 onClick={() => onOpen(bot.id)}
               >
                 <Face bot={bot} className="u-bot-face" />
@@ -1250,7 +1254,13 @@ function ByBot({
                     </small>
                   )}
                 </span>
-                <b className="u-bot-total">{valueText(figure, 0)}</b>
+                <b
+                  className="u-bot-total"
+                  data-none={known ? undefined : "uncounted"}
+                  title={known ? undefined : MISSING_WORDS.uncounted}
+                >
+                  {none}
+                </b>
                 <ChevronIcon />
               </button>
               {limitOf(bot)}
@@ -1628,6 +1638,7 @@ export function useUsagePage({
       weeks={weeks}
       onLimit={weekLimit.open}
       history={history}
+      known={report.view.known.every(Boolean)}
       figure={figure}
       accounts={accounts}
       bots={bots}

@@ -338,6 +338,7 @@ export function fieldEscape(
 }
 
 const STILL_IN_COMPOSER = "This message is still in the composer.";
+const EDITS_NOT_SENT = "Couldn't send these edits.";
 
 export type Notice = {
   id: string;
@@ -1229,6 +1230,9 @@ export function Composer({
     pageRequest,
     () =>
       async ({ text: words, replyTo, sendId, past, again }) => {
+        // What was said of these edits before no longer holds.
+        for (const notice of notices)
+          if (notice.title === EDITS_NOT_SENT) onDismissNotice(notice.id);
         if (
           !connected ||
           bot.missingFolder ||
@@ -1237,7 +1241,7 @@ export function Composer({
           submitting.current
         ) {
           onNotice({
-            title: "Couldn't send these edits.",
+            title: EDITS_NOT_SENT,
             reason:
               "This conversation can't send a message right now. Apply them again in a moment.",
           });
@@ -1262,7 +1266,7 @@ export function Composer({
           if (unansweredSend(error)) return { messageId: null };
           const week = refusedWeekLimit(error);
           onNotice({
-            title: "Couldn't send these edits.",
+            title: EDITS_NOT_SENT,
             reason: error instanceof Error ? error.message : String(error),
             ...(week && { week: { refused: week, again } }),
           });
@@ -1271,7 +1275,17 @@ export function Composer({
           submitting.current = false;
         }
       },
-    [connected, bot.missingFolder, bot.needsSubscription, holding, onNotice, bridge, taskKey],
+    [
+      connected,
+      bot.missingFolder,
+      bot.needsSubscription,
+      holding,
+      notices,
+      onDismissNotice,
+      onNotice,
+      bridge,
+      taskKey,
+    ],
   );
 
   /**

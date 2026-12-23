@@ -534,6 +534,8 @@ export type Bot = {
    * that has none to set. `readBotWeek` says what it has used, and whether the limit still holds.
    */
   weekLimit?: WeekLimit | null;
+  /** On the engine, when its last counted run ended: `readBotWeek` has more to say from then on. */
+  usedAt?: number;
   /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
   archivedTasks?: number;
   /**
