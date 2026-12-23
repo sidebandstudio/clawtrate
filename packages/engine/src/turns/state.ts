@@ -353,6 +353,7 @@ type TurnView = Pick<
   | "startingCalls"
   | "itemStartedTask"
   | "request"
+  | "answeredBy"
   | "personSpokeIn"
   | "openRequests"
   | "requestsOf"
@@ -568,6 +569,12 @@ export function turnView(db: DatabaseSync): TurnView {
         .prepare("SELECT * FROM requests WHERE turn_id = ? ORDER BY rowid")
         .all(turnId)
         .map(toRequest),
+    answeredBy(turnId, id) {
+      const row = db
+        .prepare("SELECT answered_by FROM requests WHERE turn_id = ? AND id = ?")
+        .get(turnId, id);
+      return row?.answered_by == null ? null : String(row.answered_by);
+    },
     openRequests: (taskId) =>
       db
         .prepare("SELECT * FROM requests WHERE task_id = ? AND status = 'open' ORDER BY rowid")

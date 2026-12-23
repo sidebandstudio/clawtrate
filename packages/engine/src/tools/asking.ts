@@ -26,6 +26,8 @@ import { goesOn, refuse, runningTurn, type Tool, ToolRefusal, type ToolContext }
 import { WRITE_TOOL } from "./written.ts";
 
 const ALLOW = "allow_once";
+/** With a team, only the original owner allows this tool's card, as a sign-in's. */
+const ADD_SUBSCRIPTION = "add_subscription";
 const OPTIONS: readonly RequestOption[] = [
   { id: ALLOW, label: "Allow" },
   { id: DECLINE, label: "Decline" },
@@ -173,6 +175,9 @@ export async function askPerson(
     // Only a call known by its item from its start: a receipt comes with the answer, too late here.
     ...(context.itemId !== undefined && { itemId: context.itemId }),
     ...details,
+    ...(tool.name === ADD_SUBSCRIPTION && record.view((state) => state.team())
+      ? { ownerOnly: true }
+      : {}),
     ...(approved !== undefined && { files: approved.map(({ name, size }) => ({ name, size })) }),
   };
   const answer = await context.awaitAnswer(

@@ -99,6 +99,7 @@ import {
 } from "../src/work.ts";
 import { memoryKeychain } from "../src/connections/keychain.ts";
 import type { ComputerHost } from "../src/computer.ts";
+import { FOLLOW_LOOK_MS } from "../src/agents/setup.ts";
 import { CANT_ASK_REFUSED } from "../src/devices/roles.ts";
 import { addPerson } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -2108,13 +2109,16 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     const scripted = () => new ScriptedAgent({ turns, capabilities: { permissionModes: modes } });
     const { asksEveryTime: _not, ...before } = scripted().capabilities();
     /** A program whose version the machine knows only once it has looked, and each time again. */
-    const versioned = (program: { can: boolean; known?: boolean }, opens?: () => void) => {
+    const versioned = (
+      program: { can: boolean; known?: true | "needs-update" },
+      opens?: () => void,
+    ) => {
       const agent = scripted();
       const open = agent.openSession.bind(agent);
       return Object.assign(agent, {
-        capabilities: () => ({ ...before, asksEveryTime: program.known === true }),
+        capabilities: () => ({ ...before, asksEveryTime: program.known ?? "unknown" }),
         look: async () => {
-          program.known = program.can;
+          program.known = program.can || "needs-update";
           return { found: true, signedIn: true } as const;
         },
         openSession: async (input: OpenSessionInput) => {
@@ -2150,7 +2154,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       const payload = { taskId: at.taskId, text: "Plan the week." };
       const sent = await command(sam, "message.send", payload);
       expect(sent).toMatchObject(sends ? { ok: true } : { ok: false, reason: CANT_ASK_REFUSED });
-      return at;
+      return { ...at, sam };
     };
     const newer = versioned({ can: true });
     const there = await run(newer);
@@ -2161,10 +2165,46 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
 
     // A machine on an earlier version of Clawtrate says nothing of it.
     const silent = Object.assign(scripted(), { capabilities: () => before });
-    for (const agent of [silent, versioned({ can: false })]) {
-      expect(await (await run(agent, false)).turns()).toEqual([]);
+    for (const [agent, why] of [
+      [silent, undefined],
+      [versioned({ can: false }), "needs-update"],
+    ] as const) {
+      const at = await run(agent, false);
+      expect(await at.turns()).toEqual([]);
       expect(agent.opened).toEqual([]);
+      // The owner is told when an update of the program there would open the bot to Members.
+      at.me.send({ t: "follow", stream: "shell" });
+      const { bots } = await until(at.me, (frame) => frame.t === "shell");
+      at.me.send({ t: "unfollow", stream: "shell" });
+      expect((bots as Frame[]).find((bot) => bot.id === at.botId)!.membersCantChat).toBe(why);
     }
+
+    // The Member's list marks the bot by its program there, and by nothing while it isn't connected.
+    const updated = { can: false };
+    const older = await run(versioned(updated), false);
+    /** A list sent to the Member in which the bot is marked, or isn't. */
+    const marked = (is: boolean) =>
+      until(
+        older.sam,
+        ({ t, bots }) =>
+          t === "shell" &&
+          (bots as Frame[]).some((bot) => bot.id === older.botId && (bot.cantChat === true) === is),
+      );
+    older.sam.send({ t: "follow", stream: "shell" });
+    await marked(true);
+    await older.drop();
+    await marked(false);
+    await older.back();
+    await marked(true);
+    // Updated there with nobody looking: asked again behind the list, a minute after it last looked.
+    updated.can = true;
+    const real = Date.now.bind(Date);
+    const later = vi.spyOn(Date, "now").mockImplementation(() => real() + FOLLOW_LOOK_MS);
+    onTestFinished(() => later.mockRestore());
+    older.sam.send({ t: "unfollow", stream: "shell" });
+    older.sam.send({ t: "follow", stream: "shell" });
+    await marked(false);
+    later.mockRestore();
 
     // Its program is an older one by the time the session opens.
     const program = { can: true };

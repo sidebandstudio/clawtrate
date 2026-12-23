@@ -7,8 +7,8 @@ import { isIP } from "node:net";
 import type { DirectRequest } from "../bots/work.ts";
 import { noKeyOf, type EngineKey } from "../lan/key.ts";
 import { LAN_HOST, LAN_NO_ADDRESS, type LanShown } from "../lan/lan.ts";
-import type { Payload } from "../types.ts";
 import type { From } from "../turns/speaker.ts";
+import type { Payload } from "../types.ts";
 import {
   isDeviceName,
   type DeviceSummary,
@@ -253,6 +253,8 @@ export interface Devices {
   name(id: string): string | undefined;
   /** The person of the team the device belongs to; null for the original owner's and nobody's. */
   person(id: string): string | null;
+  /** Whether the person has a device here now. */
+  has(person: string): boolean;
   rename(id: string, name: string): boolean;
   /**
    * Mark or unmark a live device pairing without changing its scopes or extending its life; what
@@ -621,6 +623,8 @@ export function createDevices(options: DevicesOptions): Devices {
     machineEnded: (token) => rows.endedMachine(digest(token).toString("hex")),
     name: (id) => sessions.get(id)?.name,
     person: (id) => sessions.get(id)?.personId ?? null,
+    has: (person) =>
+      [...sessions.values()].some((each) => each.personId === person && !expired(each)),
     rename(id, name) {
       const session = live().find((each) => each.id === id && !isMachine(each));
       if (session === undefined) return false;
@@ -746,13 +750,13 @@ export interface Caller {
   door?: true;
   /** The original owner: their credential, or a device they marked as theirs. */
   owner?: true;
+  /** Who it is, as a command's messages keep them; undefined for one that may send none. */
+  from?: From;
   /** The name from this authenticated pairing, never from the call's payload. */
   deviceName?: string;
   /** Whether its device session has ended since the call came, for a call that was held. */
   removed?: () => boolean;
   host: string;
-  /** What the connection that asks is allowed, and whether it is the original owner's own. */
-  from?: From;
   /** It came in by the owner's own hosts, here or through a forward: no phone can use its host. */
   ownHost?: true;
 }

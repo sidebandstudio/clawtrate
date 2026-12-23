@@ -1088,7 +1088,8 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
      * subscription of `agent`, as Settings does, the one `subscription.add` with no folder, so the
      * engine makes its own; and a line in its task `taskId` with Undo. Only while the turn that
      * asked, `turnId`, still runs in that task and nobody stopped it, only when the person's own
-     * message started it, and once a turn. It moves no bot and changes where none start.
+     * message started it, with a team only with nobody's words in it but the owner's, and once a
+     * turn. It moves no bot and changes where none start.
      */
     "subscription.add.bot": (state, command, newId) =>
       decide(() => {

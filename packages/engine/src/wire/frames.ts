@@ -72,6 +72,13 @@ export interface Task {
   createdAt: number;
   updatedAt: number;
   lastSequence: number;
+  /**
+   * With a team, to a Member: the chat isn't theirs to rename, pin, archive, bring back or give
+   * another model. As it was when this was sent.
+   */
+  cantChange?: true;
+  /** With a team, to a Member: they can't delete the chat, their own either. */
+  cantDelete?: true;
 }
 
 export interface Message {
@@ -258,6 +265,13 @@ export interface Message {
    * message. An app from before briefs reads only `text`.
    */
   brief?: Brief;
+  /**
+   * With a team, on a message a person sent: who. None on one from a device nobody was given. Only
+   * its own sender is offered to try it again.
+   */
+  from?: PersonShown;
+  /** With a team, to a Member: it isn't theirs to cancel, take back, send now, delete or unlink. */
+  cantChange?: true;
   /**
    * The service a person's message came through, from a place linked to the bot. Its turn only
    * answers: it has no tools. Absent on every other message, also of the same task.
@@ -1063,6 +1077,16 @@ export type TaskLine =
       kind: "accounts-ended";
       name?: string;
       answered?: true;
+    }
+  /**
+   * `run-stopped`: with a team, who stopped the turn `turnId`: the owner (`owner`), or the person
+   * `name` was then. None is kept for a device nobody was given.
+   */
+  | {
+      kind: "run-stopped";
+      turnId: string;
+      name?: string;
+      owner?: true;
     }
   /**
    * `runs-on-changed`: the task's bot moved the bot `botId` (itself or another, named `bot` then,
@@ -1973,15 +1997,24 @@ export interface AgentRequest {
    * finds them in `prompt`, or is offered no yes when they don't fit there.
    */
   files?: AskedFile[];
+  /** With a team: who answered it. None for a device nobody was given, or the engine's own answer. */
+  answeredBy?: PersonShown;
   /**
-   * On an open email, and on an open card only the owner may allow (`byOwner`): whether the engine
-   * takes its yes from this connection, and whether it takes a no or a skip. As it was when this
-   * was sent.
+   * With a team, on an open one, and without one on an open email or card only the owner may allow
+   * (`byOwner`): whether the engine takes an answer to it, or a yes, from this connection, and
+   * whether it takes a no or a skip. As it was when this was sent.
    */
   you?: { answer: boolean; decline: boolean };
   /**
-   * With `you.answer` false: who can allow it, the owner. None on a device that is nobody's: that
-   * may be the person who can.
+   * On an open question, when words typed as the answer here would end what its bot may do with
+   * this person's connected accounts in this chat, for good. Choosing one of its options doesn't.
+   */
+  endsAccountsOf?: PersonShown;
+  /**
+   * With `you.answer` false: who can answer it now, the owner first. None on an email or a
+   * card for the owner alone, on a device that is nobody's: that may be the person who can. On a
+   * card of real work from Slack or Discord, only the person who sent it, and empty once their link
+   * no longer lets it work.
    */
   canAnswer?: PersonShown[];
 }
@@ -2405,6 +2438,15 @@ export interface ShellBot {
   label: string | null;
   picture: BotPicture | null;
   agent: BotAgent;
+  /** With a team, to a Member: the engine takes no message of theirs for this bot. */
+  cantChat?: true;
+  /**
+   * With a team, to the owner and Managers: no Member can use this bot, and an update of its agent's
+   * program where the bot works is all that is missing. None where that wouldn't open it.
+   */
+  membersCantChat?: "needs-update";
+  /** With a team, to a Member: they can't start a new main chat. An ordinary new chat they can. */
+  cantStartMain?: true;
   /** Null is the agent's own default. */
   model: string | null;
   /**
@@ -2676,7 +2718,7 @@ export interface ShellSubscription extends Partial<SubscriptionSignIn> {
    * with `subscription.default.set`, or the agent's default while none is. Absent on the others.
    */
   startsHere?: true;
-  /** Null until a session on it has reported them. */
+  /** Null until a session on it has reported them, and with a team always to a Member. */
   limits: SubscriptionLimits | null;
   /** Set while a turn on it last stopped on a usage limit; `until` when that limit resets. */
   out: { until: number | null } | null;
@@ -3502,6 +3544,13 @@ export interface Shell {
    * connects, leaves or says something new of its agents.
    */
   machines?: ShellMachine[];
+  /**
+   * Whether a Member could chat with any bot here, to a connection with `manage`, with a team or
+   * without; absent from an engine before it. A Member's own bots go by `cantChat`.
+   */
+  membersCanChat?: boolean;
+  /** With a team, whose device this connection's is; none for nobody's. */
+  you?: PersonShown;
   /** Tailscale on the engine's computer, as last looked at; absent from an engine that cannot look. */
   tunnel?: ShellTunnel;
   /** The engine on the local network; absent from an engine that cannot listen there. */
@@ -3511,7 +3560,10 @@ export interface Shell {
    * Clawtrate is open; false whenever that is not certain. Absent from an engine before it.
    */
   runsOnItsOwn?: boolean;
-  /** This computer's moves to the engine it joined, for the app; absent from an engine without them. */
+  /**
+   * This computer's moves to the engine it joined, for the app; absent from an engine without them,
+   * and for a connection that may not ask for one.
+   */
   work?: ShellWork;
   /** The devices waiting for a yes, to a connection with `manage`; absent while none would wait. */
   joining?: ShellJoining;

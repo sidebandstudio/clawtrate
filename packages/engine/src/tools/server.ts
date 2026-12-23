@@ -171,7 +171,7 @@ const TOOLS_ELSEWHERE: readonly Tool[] = [
  * The tools that change a bot's settings or routines, or make a bot: refused to a turn with words
  * said with less than `manage` (`wordsMayManage`).
  */
-const MANAGING: ReadonlySet<Tool> = new Set([
+export const MANAGING: ReadonlySet<Tool> = new Set([
   renameBot,
   setBotPicture,
   scheduleCheckIn,
