@@ -995,6 +995,32 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect((await botNow(me, "Pip")).subscription).toBe("codex");
   });
 
+  it("#4320: a bot that works there asks here before each use of a tool it is set to ask about", async () => {
+    const opened: OpenSessionInput[] = [];
+    const input = { handoff: "background", message: "Water the beds." };
+    const program = scripted([{ type: "tool", id: "t1", tool: "start_task", input }]);
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: (given) => (opened.push(given), program.openSession(given)),
+    };
+    const at = await machineAndHome(agent);
+    const askFirst = ["mcp__clawtrate__start_task"];
+    await command(at.me, "bot.update", { botId: at.botId, askFirst });
+    await at.send("Plan the beds.");
+    const card = await settle(async () => {
+      const { requests } = await snapshot(at.me, at.taskId);
+      expect(requests).toMatchObject([{ status: "open", ruleAsked: true }]);
+      return requests[0]!;
+    });
+    const [turn] = await at.turns();
+    const answer = { optionId: "decline" };
+    await command(at.me, "request.answer", { turnId: turn!.id, requestId: card.id, answer });
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    expect((await snapshot(at.me, at.taskId)).items).toMatchObject([{ status: "failed" }]);
+    expect(opened[0]?.askFirst).toEqual(askFirst);
+  });
+
   it("#2531: runs there, on that machine's own program and sign-in, and its events land at home", async () => {
     // It names the file it made by its whole path on the machine, as a program does.
     const opened: OpenSessionInput[] = [];

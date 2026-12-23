@@ -43,6 +43,7 @@ import {
   claudeEnv,
   claudeNameCall,
   claudeNameOf,
+  connectedAsks,
   findClaude,
   hasManagedToolServers,
   loadQuery,
@@ -53,6 +54,7 @@ import {
   type QueryLike,
   type RunQuery,
 } from "./launch.ts";
+import { notAsked, notHeldLine, RulesNotHeldError } from "../rules.ts";
 import { readClaudeLimits } from "./limits.ts";
 import { readClaudeModels } from "./models.ts";
 import { ClaudeSession } from "./session.ts";
@@ -98,6 +100,7 @@ const CAPABILITIES: AgentCapabilities = {
   hasSpeedOption: true,
   answersOnly: true,
   ownFolderOnly: true,
+  askFirst: true,
 };
 
 export class ClaudeAdapter implements AgentAdapter {
@@ -182,7 +185,7 @@ export class ClaudeAdapter implements AgentAdapter {
 
   /**
    * Fails when there is no `claude` to start, or none that can be held to `answersOnly`,
-   * `asksEveryTime` or `ownFolderOnly`.
+   * `asksEveryTime`, `ownFolderOnly` or a connected tool of `askFirst`.
    */
   async openSession(input: OpenSessionInput): Promise<AgentSession> {
     const executable = await findClaude(input.env, this.#options.claudePath);
@@ -204,6 +207,12 @@ export class ClaudeAdapter implements AgentAdapter {
       // while that file stays the same.
       input.beforeActing?.();
       if (!(await this.#readAsks(executable, input))) throw new CantAskEveryTimeError();
+    }
+    const asked = connectedAsks(input);
+    if (asked.length > 0) {
+      input.beforeActing?.();
+      if (!(await this.#readAsks(executable, input)))
+        throw new RulesNotHeldError(notHeldLine("this version of Claude Code", notAsked(asked)));
     }
     const run = this.#options.run ?? (await loadQuery());
     const log = this.#options.log ?? ((line: string) => console.warn(line));

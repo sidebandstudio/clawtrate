@@ -655,6 +655,12 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     throw new ToolRefusal(refusalText(what));
   };
 
+  /** Whether the bot asks before each use of the engine's `tool`, as it is set now. */
+  const ruleAsks = ({ botId }: Grant, tool: string): boolean => {
+    const askFirst = record.view((state) => state.bot(botId)?.askFirst) ?? [];
+    return denyingRule(askFirst, `mcp__${TOOL_SERVER_NAME}__${tool}`) !== undefined;
+  };
+
   /**
    * What a tool with a card of its own waits on: the card's answer. After a yes the bot's rules are
    * checked again, as one may have come while the card waited, and a call they refuse then gets
@@ -801,7 +807,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           }
           let approved: ToolContext["approved"];
           let unasked = false;
-          if (grant.asks) {
+          // It only adds a question: every refusal came before it, and comes again after a yes.
+          const ruleAsked = ruleAsks(grant, tool.name);
+          if (grant.asks || ruleAsked) {
             const done = tool.doneBefore?.(input, call) === true;
             const count =
               !done && OWN_TASK_TOOLS.has(tool.name) ? startsNow(grant, turnId) : undefined;
@@ -809,16 +817,18 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             // With a team, a Member's words in the turn ask too. Turned off on its card, it holds until
             // the run ends.
             const asking =
-              stillAsks(turnId) || record.view((state) => turnAsks(state, grant.botId, turnId));
-            if (!done && asking && (grant.work ? asksInWork(tool) : asksFirst(tool, count))) {
+              grant.asks &&
+              (stillAsks(turnId) || record.view((state) => turnAsks(state, grant.botId, turnId))) &&
+              (grant.work ? asksInWork(tool) : asksFirst(tool, count));
+            if (!done && (asking || ruleAsked)) {
               const held = () => {
                 heldToWork();
                 notHandedOff();
                 heldToRules(grant, tool.name, input);
                 heldToWords(tool, turnId);
               };
-              unasked = tool.allowed?.(input, call) === true;
-              if (!unasked) approved = await askPerson(tool, input, call, held);
+              unasked = !ruleAsked && tool.allowed?.(input, call) === true;
+              if (!unasked) approved = await askPerson(tool, input, call, held, ruleAsked);
             }
           }
           const result: ToolResult = await tool.run(input as never, {

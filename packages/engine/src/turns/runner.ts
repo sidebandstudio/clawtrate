@@ -6,9 +6,11 @@ import { folderHolds } from "./retry.ts";
 import { mayGoAgain } from "./recovery.ts";
 import { join, sep } from "node:path";
 import {
+  ASKS_HELD,
   cleanText,
   ProgramNotFoundError,
   notHeldLine,
+  notAsked,
   RULES_ENFORCED,
   isAboutServer,
   ruleKind,
@@ -232,7 +234,7 @@ function settingsOf(state: StateView, taskId: string, botId: string): string {
   if (row === undefined || task === undefined) return "";
   const named = state.subscription(row.subscription);
   const subscription = named?.agent === row.agent ? row.subscription : row.agent;
-  const { agent, model, effort, fast, permissions, modelSubscription, rules } = row;
+  const { agent, model, effort, fast, permissions, modelSubscription, rules, askFirst } = row;
   return JSON.stringify([
     agent,
     subscription,
@@ -243,13 +245,22 @@ function settingsOf(state: StateView, taskId: string, botId: string): string {
     modelSubscription,
     task.model,
     rules,
+    askFirst,
   ]);
 }
 
 /** The settings of a bot as the record has them now, as the engine's resolver answers them. */
 export type BotSettingsNow = Pick<
   BotSetup,
-  "agent" | "subscription" | "home" | "model" | "effort" | "fast" | "permissions" | "botRules"
+  | "agent"
+  | "subscription"
+  | "home"
+  | "model"
+  | "effort"
+  | "fast"
+  | "permissions"
+  | "botRules"
+  | "askFirst"
 >;
 
 /** Whether a resolved setup runs on exactly the settings the record has now. */
@@ -263,7 +274,8 @@ function sameSettings(resolved: BotSetup, now: BotSettingsNow | undefined): bool
     resolved.effort === now.effort &&
     (resolved.fast ?? false) === (now.fast ?? false) &&
     resolved.permissions === now.permissions &&
-    JSON.stringify(resolved.botRules) === JSON.stringify(now.botRules)
+    JSON.stringify(resolved.botRules) === JSON.stringify(now.botRules) &&
+    JSON.stringify(resolved.askFirst) === JSON.stringify(now.askFirst)
   );
 }
 
@@ -298,6 +310,8 @@ export interface BotSetup {
   readonly forWords?: true;
   /** What the engine stops it from doing: its rules, held by its agent's adapter or not run. */
   readonly botRules?: BotRules;
+  /** The tools it asks about before each use: held by the engine and its agent's adapter, or not run. */
+  readonly askFirst?: readonly string[];
   /** The bot's own text. */
   readonly instructions: string;
   /** That text in its labelled parts, when the resolver gives them. */
@@ -2123,6 +2137,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ...(event.text === undefined ? {} : { text: event.text }),
           ...(event.textCut === true ? { textCut: true } : {}),
           ...(event.ownerOnly === true ? { ownerOnly: true } : {}),
+          ...(event.ruleAsked === true ? { ruleAsked: true } : {}),
         });
         return;
       }
@@ -2338,6 +2353,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...((bot.forWords === true || bot.forWork !== undefined) && { asksEveryTime: true }),
       ...(bot.forWork !== undefined && { ownFolderOnly: true }),
       ...(bot.botRules === undefined ? {} : { rules: bot.botRules }),
+      ...(bot.askFirst === undefined ? {} : { askFirst: bot.askFirst }),
       ...(files === undefined ? {} : { filesFolder: files.folder(task.id) }),
       ...(granted === undefined ? {} : { toolServer: granted.toolServer }),
       // Its program reaches the engine's tools before it can call one: until a request has come with
@@ -2560,7 +2576,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
     }
     // A bot never runs without its rules: one its agent's program can't hold stops the turn.
-    const cannot = bot.botRules ? unenforced(bot.botRules, RULES_ENFORCED[bot.agent] ?? []) : [];
+    // A connected tool is asked about by its adapter, on another machine by one that says it can.
+    const asks = (ASKS_HELD[bot.agent] ?? []).filter(
+      (kind) => kind === "own" || adapter.capabilities().askFirst === true,
+    );
+    const cannot = [
+      ...(bot.botRules ? unenforced(bot.botRules, RULES_ENFORCED[bot.agent] ?? []) : []),
+      ...notAsked(bot.askFirst ?? [], asks),
+    ];
     if (cannot.length > 0) {
       const line = rulesNotHeldLine(bot.agent, cannot);
       return finish(turn, "failed", { kind: "other", rulesNotHeld: true }, line);

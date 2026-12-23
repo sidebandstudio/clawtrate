@@ -636,6 +636,8 @@ function standingAnswer(
 ): Answer | undefined {
   if (payload.kind !== "approval" || payload.status !== "open") return undefined;
   if (asksForWords(state, id)) return undefined;
+  // Asked about each time: no answer from before stands for this one.
+  if (payload.ruleAsked === true) return undefined;
   const allowed = allowedOf(payload.action as Parameters<typeof allowedOf>[0]);
   const bot = state.bot(state.task(taskId)?.botId ?? "");
   const options = Array.isArray(payload.options) ? (payload.options as { id?: unknown }[]) : [];
@@ -2218,6 +2220,7 @@ const RUNNER: Record<string, Decider> = {
       ...(typeof itemId === "string" ? { itemId } : {}),
       ...whole,
       ...(ownerOnly === true && { ownerOnly }),
+      ...(command.payload.ruleAsked === true && { ruleAsked: true }),
       ...(byOwner === true && { byOwner }),
       ...(byOwner === true && (t3Code === "send" || t3Code === "start") && { t3Code }),
       ...(stopAsking === "asked" && { stopAsking }),

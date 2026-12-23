@@ -1,5 +1,6 @@
 // A bot's rules: what the system stops it from doing, whatever its instructions or the agent's
-// own settings say. A rule only ever denies; it never puts a question to the person. This file
+// own settings say. A rule only ever denies; the tools a bot asks about first are a list of their
+// own beside the rules (`checkAskFirst`), which only ever adds a question. This file
 // imports nothing, so an app can read rules and their status without Node; the checks against
 // real paths are in `rule-check.ts`.
 
@@ -94,6 +95,62 @@ export function serverOf(pattern: string): { server: string; tool?: string } {
  */
 export const heldByEngine = (pattern: string): boolean =>
   pattern.startsWith("mcp__") && serverOf(pattern).server === TOOL_SERVER_NAME;
+
+/** The engine's own tools a bot can be made to ask about before each use. */
+export const ASK_FIRST_TOOLS: readonly string[] = [
+  "message_bot",
+  "start_task",
+  "make_bot",
+  "send_file",
+  "schedule_check_in",
+  "pause_routine",
+  "resume_routine",
+  "change_routine_schedule",
+  "change_routine_message",
+  "remove_routine",
+];
+
+/** A tool a bot asks about first: one of `ASK_FIRST_TOOLS`, or a connected server or its tool. */
+export type AskKind = "own" | "connected";
+
+/**
+ * Which of them a bot on each agent program can be held to ask about. The engine asks about its own
+ * tools as a call comes to it, on a program that waits for the answer. Of connected tools only
+ * Claude Code's are asked about, before each is used.
+ */
+export const ASKS_HELD: Readonly<Record<string, readonly AskKind[]>> = {
+  claude: ["own", "connected"],
+  codex: ["own"],
+  opencode: ["own"],
+};
+
+/**
+ * `value` as the tools a bot asks about before each use, none for null, or why it is refused: each
+ * `mcp__clawtrate__<tool>` for one of `ASK_FIRST_TOOLS`, or `mcp__<server>` or
+ * `mcp__<server>__<tool>` for a connected one.
+ */
+export function checkAskFirst(value: unknown): string[] | { refused: string } {
+  if (value === null) return [];
+  if (!isList(value))
+    return { refused: `The tools a bot asks about are a list of at most ${RULES_MAX} names.` };
+  const bad = value.find((pattern) => {
+    if (!isRulePattern(pattern) || !pattern.startsWith("mcp__")) return true;
+    const { server, tool = "" } = serverOf(pattern);
+    // Its server's name spelled another way could be about another server too.
+    return heldByEngine(pattern)
+      ? !ASK_FIRST_TOOLS.includes(tool)
+      : serverForm(server) === serverForm(TOOL_SERVER_NAME);
+  });
+  return bad === undefined
+    ? [...new Set(value)]
+    : { refused: `"${bad}" is not a tool a bot can ask about before each use.` };
+}
+
+/** Those of `askFirst` that aren't of the kinds `held`, in plain words: "asking before using mail". */
+export const notAsked = (askFirst: readonly string[], held: readonly AskKind[] = []): string[] =>
+  askFirst
+    .filter((pattern) => !held.includes(heldByEngine(pattern) ? "own" : "connected"))
+    .map((pattern) => `asking before ${deniedWords(pattern)}`);
 
 /**
  * Whether the program of a bot on `agent` runs with the person's own settings alone, and none of the

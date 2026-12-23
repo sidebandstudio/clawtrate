@@ -3,7 +3,12 @@
 // for each of the five programs, which calls the tools as its program does, against a test record.
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { type AgentAdapter, ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
+import {
+  type AgentAdapter,
+  type AgentCapabilities,
+  ScriptedAgent,
+  type ScriptStep,
+} from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -16,6 +21,7 @@ import {
   type EngineRecord,
   type StoredEvent,
 } from "../src/index.ts";
+import { createSituation } from "../src/situation.ts";
 import type * as Frames from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock, serve, type Frame } from "./socket.ts";
@@ -60,6 +66,8 @@ async function ran(
   deny: string[],
   script: ScriptStep[],
   between: ((rule: (deny: string[]) => void) => void)[] = [],
+  askFirst: string[] = [],
+  can: Partial<AgentCapabilities> = {},
 ) {
   const path = recordPath();
   const record = testRecord(path, { newId: randomUUID });
@@ -74,6 +82,7 @@ async function ran(
     });
   const scripted = new ScriptedAgent({
     turns: [script],
+    capabilities: can,
     clock: { sleep: async () => between.shift()?.(rule) },
   });
   const agent: AgentAdapter = {
@@ -92,6 +101,7 @@ async function ran(
     record,
     agents: new Map<string, AgentAdapter>([[program, agent]]),
     resolveBot: createBotResolver({ record, botsRoot: root, rules: TOOLS_RULES }),
+    situation: createSituation({ record, botsRoot: root, clock }),
     live: new Live(),
     clock,
     tools: endpoint,
@@ -107,15 +117,30 @@ async function ran(
     commit("bot.create", { name, job: "", agent: "codex", permissions: "full" });
   await worker.drain();
   const db = new DatabaseSync(path);
+  // As a bot moved here from a program that can be held to ask about each of `askFirst`.
   db.prepare(
-    `UPDATE bots SET agent = ?, subscription = ?, model = 'one', model_subscription = ?
-     WHERE id = 'ada'`,
-  ).run(program, program, program);
+    `UPDATE bots SET agent = ?, subscription = ?, model = 'one', model_subscription = ?,
+     rules_json = ? WHERE id = 'ada'`,
+  ).run(
+    program,
+    program,
+    program,
+    askFirst.length === 0 ? null : JSON.stringify({ deny: [], askFirst }),
+  );
   db.close();
   if (deny.length > 0) rule(deny);
   const taskId = String(commit("task.create", { botId: "ada" }).events[0]?.taskId);
   const live: StoredEvent[] = [];
-  record.subscribe((event) => void live.push(event));
+  record.subscribe((event) => {
+    live.push(event);
+    const { turnId, requestId, status } = event.payload;
+    if (event.kind === "request.changed" && status === "open")
+      setImmediate(commit, "request.answer", {
+        turnId,
+        requestId,
+        answer: { optionId: "decline" },
+      });
+  });
   commit("message.send", { taskId, text: "Tell Bo about the tide" });
   await worker.drain();
   const said = live.filter((event) => event.kind === "message.sent" && event.taskId === taskId);
@@ -255,4 +280,51 @@ describe("#4320: rules about Clawtrate's own tools", () => {
       });
     },
   );
+
+  it.each(["claude", "codex", "opencode"] as const)(
+    "#4320: a bot on %s asks before each use of one it is set to ask about, and is told so",
+    async (program) => {
+      const e = await ran(program, [], [tell("one"), tell("two"), DONE], [], [MESSAGE_BOT]);
+      expect(e.shown.turns).toMatchObject([{ status: "finished" }]);
+      expect(e.shown.requests).toMatchObject(
+        Array(2).fill({ prompt: "Message Bo: The tide changed.", ruleAsked: true }),
+      );
+      expect(e.given).toEqual([]);
+      expect(e.scripted.opened[0]?.instructions).toContain(
+        "The person is asked before each use of message_bot: if they say no, " +
+          "that is their answer, so don't look for another way to do the same.",
+      );
+    },
+  );
+
+  const SEND = "mcp__mail__send";
+  it.each([
+    ["claude", SEND, {}, "using mail's send"],
+    ["codex", SEND, { askFirst: true }, "using mail's send"],
+    ["opencode", SEND, { askFirst: true }, "using mail's send"],
+    ["copilot", MESSAGE_BOT, {}, "using clawtrate's message_bot"],
+    ["kiro", MESSAGE_BOT, {}, "using clawtrate's message_bot"],
+  ] as const)(
+    "#4320: a bot on %s that can't be held to ask before %s doesn't run, and says so",
+    async (program, tool, can, words) => {
+      const e = await ran(program, [], [DONE], [], [tool], can);
+      expect(e.scripted.opened).toEqual([]);
+      expect(e.shown.turns).toMatchObject([
+        {
+          status: "failed",
+          failureChoice: "rules",
+          failureMessage: expect.stringContaining(`: asking before ${words}. Change its rules`),
+        },
+      ]);
+    },
+  );
+
+  it("#4320: a bot on Claude Code gives its program the connected tools it asks about", async () => {
+    const e = await ran("claude", [], [DONE], [], [SEND, "mcp__files"], { askFirst: true });
+    expect(e.shown.turns).toMatchObject([{ status: "finished" }]);
+    expect(e.scripted.opened[0]?.askFirst).toEqual([SEND, "mcp__files"]);
+    expect(e.scripted.opened[0]?.instructions).toContain(
+      "before each use of mcp__mail__send and every tool of mcp__files:",
+    );
+  });
 });

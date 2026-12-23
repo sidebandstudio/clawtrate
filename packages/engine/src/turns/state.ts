@@ -285,17 +285,25 @@ function keptDetails(
   json: unknown,
 ): Pick<
   AgentRequest,
-  "action" | "text" | "textCut" | "ownerOnly" | "byOwner" | "t3Code" | "stopAsking" | "files"
+  | "action"
+  | "text"
+  | "textCut"
+  | "ownerOnly"
+  | "ruleAsked"
+  | "byOwner"
+  | "t3Code"
+  | "stopAsking"
+  | "files"
 > {
   if (json == null) return {};
-  const { text, textCut, ownerOnly, byOwner, t3Code, stopAsking, files, ...action } = JSON.parse(
-    String(json),
-  ) as Record<string, unknown>;
+  const { text, textCut, ownerOnly, ruleAsked, byOwner, t3Code, stopAsking, files, ...action } =
+    JSON.parse(String(json)) as Record<string, unknown>;
   return {
     ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
     ...(typeof text === "string" ? { text } : {}),
     ...(textCut === true ? { textCut: true as const } : {}),
     ...(ownerOnly === true ? { ownerOnly: true as const } : {}),
+    ...(ruleAsked === true ? { ruleAsked: true as const } : {}),
     ...(byOwner === true ? { byOwner: true as const } : {}),
     ...(t3Code === "send" || t3Code === "start" ? { t3Code } : {}),
     ...(stopAsking === "asked" || stopAsking === "changed" ? { stopAsking } : {}),
@@ -305,7 +313,8 @@ function keptDetails(
 
 /** `action_json` as `keptDetails` reads it, from a request's event. */
 function detailsJson(payload: Record<string, unknown>): string | null {
-  const { action, text, textCut, ownerOnly, byOwner, t3Code, stopAsking, files } = payload;
+  const { action, text, textCut, ownerOnly, ruleAsked, byOwner, t3Code, stopAsking, files } =
+    payload;
   const kept = {
     ...(typeof action === "object" && action !== null ? action : {}),
     ...(typeof text === "string" ? { text } : {}),
@@ -313,6 +322,7 @@ function detailsJson(payload: Record<string, unknown>): string | null {
     ...(ownerOnly === true ? { ownerOnly } : {}),
     ...(byOwner === true ? { byOwner } : {}),
     // The engine's own marks: never from an action, which an agent's program words.
+    ruleAsked: ruleAsked === true ? true : undefined,
     t3Code,
     stopAsking,
     ...(Array.isArray(files) ? { files } : {}),

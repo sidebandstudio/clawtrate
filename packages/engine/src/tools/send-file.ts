@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import { z } from "zod";
+import { hashText } from "../bots/files.ts";
 import { MAX_SENT_FILE_BYTES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
 import { botFile, defineTool, madeBefore, refuse, type ToolContext } from "./tool.ts";
 
@@ -78,9 +79,22 @@ export const sendFile = defineTool({
           "document's name, such as Trail report. Give every format of it the same name.",
       ),
   },
+  outgoing({ path }, context) {
+    const bytes = botFile(context, path, MAX_SENT_FILE_BYTES);
+    const name = basename(path);
+    const file = { name, type: typeOf(bytes, name), size: bytes.byteLength, hash: hashText(bytes) };
+    return Promise.resolve([file]);
+  },
   run({ path, caption, document }, context) {
     const bytes = botFile(context, path, MAX_SENT_FILE_BYTES);
     const name = basename(path);
+    const seen = context.approved?.[0];
+    if (seen !== undefined && seen.hash !== hashText(bytes)) {
+      return refuse(
+        `${name} changed after the person was asked, so their yes doesn't cover it. Nothing was ` +
+          "sent. Ask again if it should still go.",
+      );
+    }
     return deliver(context, name, bytes, typeOf(bytes, name), caption, path, document);
   },
 });

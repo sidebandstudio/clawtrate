@@ -26,6 +26,7 @@ import { parseArgs } from "node:util";
 import { WebSocket, type RawData } from "ws";
 import {
   CantAskEveryTimeError,
+  checkAskFirst,
   checkRules,
   engineToolPrompt,
   OWN_SETTINGS_FOLDERS,
@@ -843,6 +844,8 @@ export interface WorkSessionAsked {
   fast?: boolean;
   /** The bot's rules: this computer's program holds them, or the session doesn't open. */
   rules?: BotRules;
+  /** The tools the bot asks about before each use; the engine's own are asked about at its home. */
+  askFirst?: string[];
 }
 
 /** What only this computer gives a session: its own tool proxy, and the secret no event may show. */
@@ -959,6 +962,8 @@ export function startWork(options: WorkOptions): Work {
         moves: boolean;
         /** The home said there too that a bot moved to it keeps its weekly limit. */
         movesWeekLimit: boolean;
+        /** And that a bot moved to it goes on asking before each use of a tool. */
+        askFirst: boolean;
         /** The home's version, as its welcome said it. */
         version?: string;
       }
@@ -1059,6 +1064,11 @@ export function startWork(options: WorkOptions): Work {
       const rules = checkRules(body.rules);
       if (rules !== null && "refused" in rules) throw new Said(REFUSED);
       if (rules !== null) asked.rules = rules;
+      if (body.askFirst !== undefined) {
+        const askFirst = checkAskFirst(body.askFirst);
+        if ("refused" in askFirst) throw new Said(REFUSED);
+        asked.askFirst = askFirst;
+      }
       // Its id is taken before anything waits, so a second open with it is refused.
       const held: Serving = { turnId: undefined, requests: new Map() };
       opened.set(sid, held);
@@ -1438,6 +1448,7 @@ export function startWork(options: WorkOptions): Work {
           served: serving,
           moves: frame.moves === true,
           movesWeekLimit: frame.movesWeekLimit === true,
+          askFirst: typeof frame.askFirst === "object",
           ...(typeof frame.version === "string" && { version: frame.version }),
         };
         // Read each time it is said: what a program can be held to goes by its last look.
@@ -1537,6 +1548,7 @@ export function startWork(options: WorkOptions): Work {
         botIds,
         linked.version,
         linked.movesWeekLimit,
+        linked.askFirst,
       );
     },
     async open(asked, own = {}, link) {
@@ -1570,7 +1582,7 @@ export function startWork(options: WorkOptions): Work {
       // The folders listed whole only for a bot that asks first.
       const folders = permissionMode === "ask" ? OWN_SETTINGS_FOLDERS : [];
       const workSettings = new OwnSettings(cwd, undefined, workFiles, env.HOME, folders);
-      const { subscription, resumeSessionId, model, effort, mode, fast, rules } = asked;
+      const { subscription, resumeSessionId, model, effort, mode, fast, rules, askFirst } = asked;
       if (subscription !== undefined && subscription !== asked.agent) {
         throw new Said(NO_SUCH_SUBSCRIPTION);
       }
@@ -1602,6 +1614,7 @@ export function startWork(options: WorkOptions): Work {
           ...(mode !== undefined && { mode }),
           ...(fast !== undefined && { fast }),
           ...(rules !== undefined && { rules }),
+          ...(askFirst !== undefined && { askFirst }),
           ...own,
           workSettings,
           beforeActing: () => {

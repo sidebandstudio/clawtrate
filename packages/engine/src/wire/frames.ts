@@ -16,10 +16,16 @@
 // without Node.
 
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
-import type { AllowedAction, BotRules, RuleStatuses } from "@clawtrate/agents/rules";
+import type { AllowedAction, AskKind, BotRules, RuleStatuses } from "@clawtrate/agents/rules";
 import { AGENT_NAMES } from "./subscription-name.ts";
 
-export type { AllowedAction, BotRules, RuleStatus, RuleStatuses } from "@clawtrate/agents/rules";
+export type {
+  AllowedAction,
+  AskKind,
+  BotRules,
+  RuleStatus,
+  RuleStatuses,
+} from "@clawtrate/agents/rules";
 
 export type Payload = Record<string, unknown>;
 
@@ -1932,6 +1938,8 @@ export interface AgentRequest {
   textCut?: true;
   /** Only a connection that holds `owner` may allow it; any that may answer it may decline. */
   ownerOnly?: true;
+  /** It was asked because the bot asks about this tool before each use (`ShellBot.askFirst`). */
+  ruleAsked?: true;
   /**
    * Only the original owner may allow it, by their credential or on a device they marked as theirs;
    * any that may answer it may decline. The engine's cards for T3 Code (#49). An app that doesn't
@@ -2148,6 +2156,8 @@ export const RUNS_A_DAY_MAX = 1000;
  */
 export interface BotEdit {
   rules?: { add?: string[]; remove?: string[]; writeOnly?: string[] | null };
+  /** Only to an engine whose welcome says `askFirst`: one from before it refuses the edit. */
+  askFirst?: { add?: string[]; remove?: string[] };
   closedTo?: { add?: string[]; remove?: string[] };
   allowed?: { remove: AllowedAction[] };
 }
@@ -2429,6 +2439,11 @@ export interface ShellBot {
    * not run.
    */
   ruleStatus?: RuleStatuses;
+  /**
+   * The tools it asks about before each use, as a person set them with `bot.update` (null for
+   * none); there only when it has any. They never let it do more than its other settings.
+   */
+  askFirst?: string[];
   /**
    * What it does without asking, each as a person answered "Always allow" for it; there only when
    * it has any. `bot.update` with `allowed` only takes some away.
@@ -3873,6 +3888,12 @@ export type ServerFrame =
        * it a changed list whole.
        */
       botEdits?: true;
+      /**
+       * `bot.update` takes `askFirst`. `tools` are the engine's own a bot can ask about, by name;
+       * `on` says for a bot on each agent program whether it can ask about those (`own`) and about
+       * the connected ones its `tools` list (`connected`). A program not there can't.
+       */
+      askFirst?: { tools: string[]; on: Readonly<Record<string, readonly AskKind[]>> };
       /**
        * `message.send` takes `queue: true`: the message waits for a turn of its own even beside a
        * running turn that takes one. An engine without it ignores `queue` and steers, so an app

@@ -5982,6 +5982,17 @@ describe("#3617: a bot's settings tools go by the words of its turn", () => {
     expect((await call("list_routines", {})).error).toBe(false);
   });
 
+  it("#4320: a turn without manage is refused before the question a bot is set to ask", async () => {
+    const e = await engine({ asks: true });
+    const askFirst = ["mcp__clawtrate__pause_routine"];
+    e.commit("bot.update", { botId: "ada", askFirst });
+    const { taskId, token } = await workingFrom(e, { allowed: "operate", owner: false });
+    const { call } = await e.client(token);
+    const said = await call("pause_routine", { routine_id: "any" });
+    expect(said).toEqual({ text: NOT_MANAGING, error: true });
+    expect(e.record.snapshot(taskId).requests).toEqual([]);
+  });
+
   it("#4659: a bot sets its weekly limit with no card for an Owner or a Manager, and not for a Member, also one who wrote into the run", async () => {
     const e = await engine({ asks: true, canSteer: true });
     const limit = () => e.record.view((state) => state.bot("ada")?.weekLimit?.tokens ?? null);

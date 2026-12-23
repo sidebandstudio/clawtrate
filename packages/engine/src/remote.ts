@@ -288,7 +288,8 @@ function fitsEvent(event: Members): boolean {
         ["open", "answered", "dismissed"].includes(event.status as string) &&
         maybe(event.itemId, isName) &&
         maybe(event.text, (text) => isText(text) && text.length <= CARD_TEXT_MAX_CHARS) &&
-        maybe(event.textCut, (cut) => cut === true)
+        maybe(event.textCut, (cut) => cut === true) &&
+        maybe(event.ruleAsked, (asked) => asked === true)
       );
     case "turn_ended": {
       if (!isText(turnId)) return false;
@@ -832,6 +833,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     link.sessions.set(sid, remote);
     const { instructions, resumeSessionId, model, effort, mode, fast, permissionMode, rules } =
       input;
+    const { askFirst } = input;
     try {
       await call(
         link,
@@ -850,6 +852,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           ...(input.asksEveryTime === true && { asksEveryTime: true }),
           // Held there by that machine's own program, as here: a bot never runs without its rules.
           ...(rules !== undefined && { rules }),
+          ...(askFirst !== undefined && { askFirst }),
           // The cards' words come from these there; the token stays here.
           ...(input.toolServer !== undefined && {
             names: options.names(asked.botId, link.machineId),

@@ -33,6 +33,7 @@ import {
   MOVE_OTHER_JOIN,
   MOVE_UNKNOWN_JOIN,
   MOVE_NOT_TAKEN,
+  MOVE_NO_ASK_FIRST,
   MOVE_NO_WEEK_LIMIT,
   MOVE_TOO_MANY,
   MOVE_TOO_OLD,
@@ -579,6 +580,22 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect(moveWords("studio", "office")(MOVE_NO_WEEK_LIMIT)).toBe(
       "Clawtrate on office is too old for weekly limits, so that bot's limit can't go along. Update it, or remove the limit, then move the bot again.",
     );
+  });
+
+  it("#4320: a bot that asks before each use of a tool goes only to an engine that asks too, and lands asking", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const askFirst = ["mcp__clawtrate__message_bot"];
+    await command(at.mac.me, "bot.update", { botId: at.wren, askFirst });
+    const parent = join(at.work, "bots", at.home.running.engineId);
+    mkdirSync(parent, { recursive: true });
+    const never = () => Promise.reject(new Error("sent"));
+    const older = moveOut(at.mac.running.own!, never, parent, "home/join", [at.wren]);
+    await expect(older).rejects.toThrow(MOVE_NO_ASK_FIRST);
+    await stillHere(at);
+    const link = at.startLink();
+    await at.allowed();
+    await link.running.move([at.wren]);
+    expect(await wrenAtHome(at)).toMatchObject([{ askFirst }]);
   });
 
   it("F-713 #4357: a bot moved in from a machine needs a subscription chosen here once that machine goes, though Codex is signed in here", async () => {

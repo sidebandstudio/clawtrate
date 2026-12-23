@@ -299,6 +299,7 @@ const readable = (tool: string) => {
  * input gives only by id. `known.taskTitle`: the current title of the task `message_task` sends
  * to, as the engine has it.
  * `known.timeZone`: the engine's own time zone, for a card the engine itself makes (`when`).
+ * `known.asks`: whether a bot `make_bot` makes will ask before changes; it will when not given.
  */
 export function engineToolPrompt(
   tool: string,
@@ -309,6 +310,7 @@ export function engineToolPrompt(
     readonly subscriptionName?: string;
     readonly taskTitle?: string;
     readonly timeZone?: string;
+    readonly asks?: boolean;
   } = {},
 ): string {
   const kept = quoted(known.routineName);
@@ -331,11 +333,11 @@ export function engineToolPrompt(
       return joined(`Message ${to}${sent}`, firstWords(input.message));
     }
     case "make_bot": {
-      // The new bot takes its maker's agent, model and permissions, and a card is made only when
-      // the maker asks first: so does the new bot.
+      // The new bot takes its maker's agent, model and permissions: it asks first when that does.
       const name = quoted(input.name);
       const bot = name === undefined ? "Make a bot" : `Make a bot named ${name}`;
-      return joined(`${bot} that asks before changes`, firstWords(input.job));
+      const asks = known.asks === false ? "" : " that asks before changes";
+      return joined(`${bot}${asks}`, firstWords(input.job));
     }
     case "set_bot_model": {
       const who = quoted(input.bot) ?? "it";
@@ -389,6 +391,15 @@ export function engineToolPrompt(
         who === undefined ? "Change how hard it thinks" : `Change how hard ${who} thinks`;
       return joined(head, level === undefined ? undefined : levelName(level));
     }
+    case "send_file":
+      return joined(
+        `Send you the file ${quoted(input.path) ?? "it names"}`,
+        firstWords(input.caption),
+      );
+    case "pause_routine":
+      return `Pause ${routine}`;
+    case "remove_routine":
+      return `Remove ${routine}`;
     case "resume_routine":
       return `Turn ${routine} back on`;
     case "change_routine_schedule":
@@ -451,6 +462,8 @@ function wholeOf(tool: string, input: Record<string, unknown>): unknown {
       return input.message;
     case "make_bot":
       return input.job;
+    case "send_file":
+      return input.caption;
     case "schedule_check_in":
     case "remember":
       return input.text;
@@ -460,6 +473,8 @@ function wholeOf(tool: string, input: Record<string, unknown>): unknown {
       return `${String(input.item)}\n\n${String(input.text)}`;
     case "set_bot_model":
     case "set_effort":
+    case "pause_routine":
+    case "remove_routine":
     case "resume_routine":
     case "change_routine_schedule":
     case "sign_in_agent":

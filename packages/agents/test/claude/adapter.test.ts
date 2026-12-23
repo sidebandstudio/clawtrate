@@ -335,6 +335,25 @@ describe("the Claude Code adapter, against recordings", () => {
     },
   );
 
+  it("#4320: a Claude Code from before 2.1.337 doesn't start for a connected tool the bot asks about", async () => {
+    const e = versioned("2.1.336");
+    const open = (askFirst: string[]) =>
+      e.adapter.openSession({
+        ...e.input,
+        instructions: "",
+        model: "claude-sonnet-4-6",
+        permissionMode: "ask",
+        askFirst,
+      });
+    await expect(open(["mcp__mail"])).rejects.toThrow(
+      "This bot's rules are not enforced on this version of Claude Code: asking before using mail.",
+    );
+    expect(e.replay.opened).toEqual([]);
+    // The engine asks about its own, whatever the version.
+    await (await open(["mcp__clawtrate__send_file"])).close();
+    expect(e.at.asked).toBe(1);
+  });
+
   it("#3617: a Claude Code changed since it was looked at can't be held to ask every time until its version is read again", async () => {
     const e = versioned("2.1.337");
     await e.look();

@@ -67,6 +67,9 @@ export const MOVE_TOO_OLD =
 /** Why a bot with a weekly limit stays here: a home from before the limits would drop its limit. */
 export const MOVE_NO_WEEK_LIMIT =
   "The engine this computer joined is too old for weekly limits, so that bot's limit can't go along. Update it, or remove the limit, then move the bot again.";
+/** The same for a bot that asks before each use of a tool: that home would not ask. */
+export const MOVE_NO_ASK_FIRST =
+  "The engine this computer joined is too old to ask before each use of a tool, as that bot does. Update it, then move the bot again.";
 /** The home's refusal of one more bot than a person there allowed. */
 export const MOVE_TOO_MANY =
   "The engine this computer joined allowed fewer bots than that. Allow more there, then move them again.";
@@ -148,6 +151,8 @@ export interface MovingBot {
   permissions: string;
   usesProfile: boolean;
   rules: unknown;
+  /** The tools it asks about before each use, when it has any (`MOVE_NO_ASK_FIRST`). */
+  askFirst?: string[];
   /** Only "no bot may message it": a list names this engine's bots, which mean nothing there. */
   closedTo?: "all";
   /** Its runs a day, when it has a limit; an engine from before it has none to set. */
@@ -351,6 +356,7 @@ function settingsOf(row: BotRow, botsRoot: string, here: boolean): MovingBot | s
     permissions: row.permissions,
     usesProfile: row.usesProfile,
     rules: row.rules,
+    ...(row.askFirst.length > 0 && { askFirst: row.askFirst }),
     ...(row.closedTo === "all" && { closedTo: "all" as const }),
     ...(row.runsADay !== null && { runsADay: row.runsADay }),
     ...(row.weekLimit !== null && {
@@ -572,7 +578,7 @@ export type Ask = (body: Payload) => Promise<unknown>;
  * the next; its drop here; then its arrival there. `parent` is the folder `work` runs the home's
  * bots in, `joinKey` names this computer's join of that home, and `homeVersion` is that home's
  * version, as its welcome said it, and `weekLimits` whether it said a bot moved there keeps its
- * weekly limit.
+ * weekly limit, `askFirst` whether it goes on asking before each use of a tool.
  */
 export async function moveOut(
   own: OwnBots,
@@ -582,6 +588,7 @@ export async function moveOut(
   botIds: readonly string[],
   homeVersion?: string,
   weekLimits = false,
+  askFirst = false,
 ): Promise<Moved[]> {
   const older =
     homeVersion !== undefined &&
@@ -597,6 +604,8 @@ export async function moveOut(
     // Refused before anything goes: the person removes the limit, or updates that engine.
     if (!leaving.dropped && leaving.weekLimited && !weekLimits)
       throw new MoveRefused(MOVE_NO_WEEK_LIMIT);
+    if (!leaving.dropped && leaving.bot.askFirst !== undefined && !askFirst)
+      throw new MoveRefused(MOVE_NO_ASK_FIRST);
     // A folder renames only within its disk: refused before anything goes.
     if (leaving.folder !== undefined && statSync(leaving.folder).dev !== statSync(parent).dev) {
       throw new MoveRefused(OTHER_DISK);
@@ -820,6 +829,7 @@ export function moveLander(options: {
         // The machine drops the bot only once its settings, chats and routines are all here.
         if (body.dropped === true) return { botId: row.id };
         const { model, effort, fast, permissions, usesProfile, rules, closedTo, runsADay } = bot;
+        const { askFirst } = bot;
         const weekLimit = landedWeekLimit(bot.weekLimit, row.agent, now());
         taken("bot.update", {
           botId: row.id,
@@ -829,6 +839,7 @@ export function moveLander(options: {
           permissions,
           usesProfile,
           rules,
+          ...(askFirst !== undefined && { askFirst }),
           ...(closedTo === "all" && { closedTo }),
           ...(runsADay !== undefined && { runsADay }),
           ...(weekLimit !== undefined && { weekLimit }),
