@@ -3277,9 +3277,17 @@ describe("the iOS app", () => {
       const { engine, link, launchThrough } = await cuttableEngine();
       const { url, credential } = engine;
       onTestFinished(() => engineRemoveBots(url, credential, ["Orache"]));
-      // Orache's turns say nothing for two minutes: its run shows Thinking.
+      // Orache's turns say nothing until let go on: its run shows Thinking.
       const [orache] = await engineBots(url, credential, ["Orache"], ENGINE_PONDERER);
       const key = await engineNewTask(url, credential, orache!, "Seed order");
+      const status = async () =>
+        (await engineTasks(url, credential, orache!, 2)).find((task) => task.key === key)?.status;
+      // A check that fails leaves no turn open.
+      onTestFinished(async () => {
+        if ((await status()) !== "running") return;
+        await engineGoOn(url, credential, orache!);
+        await until("Orache's turn to end", async () => (await status()) !== "running");
+      });
       const pictures = await shoot();
       onTestFinished(() => {
         link.release();
@@ -3322,8 +3330,11 @@ describe("the iOS app", () => {
           see({ id: "running-text", text: "Thinking" }),
           notSee({ id: "outgoing-waiting" }),
           capture(`sending-thinking-${size}`, "dark"),
-          waitGone({ id: "running" }, 240_000),
         ]);
+        // Thinking was seen, so the turn may answer now.
+        await engineGoOn(url, credential, orache!);
+        await steps(`sending-done-${size}`, [waitGone({ id: "running" }, 240_000)]);
+        expect(await status(), "Orache's turn ended without the check's go on").toBe("done");
         // The engine's own record holds each message once.
         sent.push(text);
         const persons = (await engineMessages(url, credential, key)).filter(
