@@ -6,6 +6,7 @@
 
 import type {
   Bot,
+  BotChanger,
   ChatServiceName,
   GoogleAbility,
   GoogleAccount,
@@ -21,6 +22,7 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Avatar } from "../Avatar.tsx";
 import { BackIcon, HistoryIcon, PlusIcon } from "../icons.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
+import { changersLine } from "../bots/changed-words.ts";
 import { chatBotId } from "../selection.ts";
 import { SettingsPage } from "../settings/parts.tsx";
 import {
@@ -248,6 +250,22 @@ export function useConnectionsSection({
     );
     if (kept.length < notRemoved.length) setNotRemoved(kept);
   }, [accounts, notRemoved]);
+
+  // Who else can change a bot, said over its switches before anything is allowed: read each time the
+  // section opens.
+  const [changers, setChangers] = useState<readonly BotChanger[]>([]);
+  useEffect(() => {
+    if (!shown) return;
+    let current = true;
+    // Refused by an engine from before, which has nobody else.
+    bridge.invoke({ type: "listBotChangers" }).then(
+      (read) => current && setChangers(read),
+      () => current && setChangers([]),
+    );
+    return () => {
+      current = false;
+    };
+  }, [bridge, shown, gatewayId, target, hello]);
 
   // A question that goes by itself takes with it what opened it, at times: once it has tried to
   // give the keyboard back, on the next frame, a keyboard left nowhere goes where Remove's does.
@@ -780,6 +798,7 @@ export function useConnectionsSection({
             said={came?.accountId === account?.id ? came : null}
             send={account && bot ? sendFor(account, bot) : null}
             offer={offer}
+            whoElse={bot ? changersLine(changers, bot.name) : null}
             onBot={setBotId}
             onToggle={(ability, on) => account && bot && toggle(account, bot, ability, on)}
             onSwitch={() => setOver("accounts")}
@@ -849,6 +868,7 @@ export function useConnectionsSection({
             notRemoved={notRemoved.filter((each) => each.botId === pageBot.id)}
             sendFor={(of) => sendFor(of, pageBot)}
             offer={offer}
+            whoElse={changersLine(changers, pageBot.name)}
             places={placesOf(pageBot.id)}
             onPlace={openService}
             onToggle={(of, ability, on) => toggle(of, pageBot, ability, on)}

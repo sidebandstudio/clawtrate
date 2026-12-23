@@ -12,6 +12,7 @@ import { SKILLS_WORDS } from "../settings/skills-words.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { usePageDraft, type DraftKind } from "./page-drafts.ts";
 import { SKILLS_GROUP } from "./settings-sections.ts";
+import type { ShownChanges } from "./use-changes.ts";
 
 /** A skill Remove archived, and the name Undo puts it back by. */
 export type RemovedSkill = { name: string; archived: string };
@@ -32,6 +33,7 @@ export function SkillsSection({
   admin,
   connection,
   removed,
+  changes,
   onOpen,
   onAdd,
   onUndone,
@@ -48,6 +50,7 @@ export function SkillsSection({
   admin: boolean;
   connection: ConnectionState;
   removed: RemovedSkill | null;
+  changes: ShownChanges;
   onOpen: (skill: string) => void;
   onAdd: () => void;
   onUndone: () => void;
@@ -114,6 +117,9 @@ export function SkillsSection({
                   <span className="b-row-main">
                     <span>{skill.name}</span>
                     {whyOf(skill.name) && <small>{whyOf(skill.name)}</small>}
+                    {changes.by("skill", skill.name) && (
+                      <small>{changes.by("skill", skill.name)}</small>
+                    )}
                   </span>
                   <span className="b-open-value">
                     <span>{skill.shared ? SKILLS_WORDS.shared : `${name}${OWN_MARK}`}</span>
@@ -149,6 +155,13 @@ export function SkillsSection({
       {skills !== null && skills.agent === null && (
         <p className="b-hint">{notReported(agent, name)}</p>
       )}
+      {/* One just removed here says so itself, with Undo. */}
+      {skills !== null &&
+        changes.gone("skill", [...own.map((each) => each.name), removed?.name]).map((line) => (
+          <p key={line} className="b-hint">
+            {line}
+          </p>
+        ))}
       {removed && (
         <p className="b-hint b-skill-removed" role="status">
           {`Removed ${removed.name}. It's in ${name}'s archive.`}{" "}

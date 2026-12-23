@@ -1283,6 +1283,37 @@ textarea {
   margin-left: auto;
 }
 
+/* A quiet line that opens what it says when pressed. */
+.engine-line-open {
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+
+.engine-line-open > span {
+  white-space: nowrap;
+}
+
+.engine-line-open .icon {
+  width: 12px;
+  height: 12px;
+  margin-left: 5px;
+  color: var(--text-faint);
+  vertical-align: -1px;
+}
+
+.engine-line-open:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 /* The shell's .jump-latest: a pill centred over the foot of the transcript,
    shown when new output lands while the reader is elsewhere. The way back from
    a search result is the same pill, over its top. */

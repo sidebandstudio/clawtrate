@@ -15,6 +15,7 @@ import {
   sameAllowed,
 } from "@clawtrate/agents";
 import { runsCommand } from "../bots/agent-commands.ts";
+import { ownerTold } from "../bots/changes.ts";
 import { macControlRefusal } from "../bots/mac-level.ts";
 import { answerStopAsking, stopAskingRefusal } from "../bots/stop-asking.ts";
 import { CALL_OVER, finishedCut, NO_CALL } from "../calls/record.ts";
@@ -1852,7 +1853,7 @@ const ranOn = (turn: Turn): { subscriptionId?: string } =>
 
 /** What the turn runner reports. These kinds are never in the scope table: no client sends them. */
 const RUNNER: Record<string, Decider> = {
-  "turn.begin"(state, command) {
+  "turn.begin"(state, command, newId) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "queued") return NOTHING;
     const subscriptionId = text(command, "subscriptionId");
@@ -1888,7 +1889,8 @@ const RUNNER: Record<string, Decider> = {
       ...(state.message(turn.messageId)?.via !== undefined &&
         state.workOf(turn.messageId) === undefined && { apart: true }),
     };
-    return { events: [{ kind: "turn.began", taskId: turn.taskId, payload }], effects: [] };
+    const began = { kind: "turn.began", taskId: turn.taskId, payload };
+    return { events: [began, ...ownerTold(state, turn, command.at, newId)], effects: [] };
   },
 
   /**

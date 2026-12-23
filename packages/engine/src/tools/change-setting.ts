@@ -15,9 +15,11 @@ import { settingKey } from "../setting-written.ts";
 import { DECLINE } from "../turns/commands.ts";
 import { personBegan } from "../turns/run-limit.ts";
 import { turnAsks, wordsMayManage } from "../turns/speaker.ts";
+import { TURN_LIMIT_MAX_MINUTES, TURN_LIMIT_MIN_MINUTES } from "../wire/frames.ts";
 import { commandScope } from "../wire/scopes.ts";
 import { AGENT_NAMES } from "../wire/subscription-name.ts";
 import { CHANGED, DECLINED, NOT_ANSWERED, STOPPED } from "./asking.ts";
+import { SUBSCRIPTION_REFUSALS } from "./subscriptions.ts";
 import { defineTool, goesOn, refuse, runningTurn, type ToolContext } from "./tool.ts";
 
 const ALLOW = "allow_once";
@@ -124,7 +126,9 @@ export async function changeSetting(
   // Read back from the record.
   const read = now(context, setting, of, to);
   if (read.from !== to) return refuse(NOT_SAVED);
-  return `${before.words.said} The task shows a line saying so, and the person can undo it.`;
+  // The line's own sentence, as the person reads it.
+  const line = result.events.find((event) => event.kind === "message.sent")!;
+  return `${String(line.payload.text)} The task shows a line saying so, and the person can undo it.`;
 }
 
 export const setNewBotsStart = defineTool({
@@ -157,3 +161,67 @@ export const setNewBotsStart = defineTool({
     );
   },
 });
+
+export const renameSubscription = defineTool({
+  name: "rename_subscription",
+  description:
+    "Gives a named subscription another name, as its page in Settings › Providers (called " +
+    "Subscriptions in the iPhone app and older apps) does. An agent's own subscription has no name " +
+    "to change. It moves no bot and changes no sign-in. Use it when the person asks. The task shows " +
+    "a line saying so, and the person can undo it until it is renamed again. In a run the person's " +
+    "own message didn't start it asks them first. Returns what it is called now, read back after " +
+    "the change, or why nothing was changed.",
+  input: {
+    subscription: z.string().describe("The subscription's id, from list_subscriptions."),
+    name: z
+      .string()
+      .describe(
+        "Its new name alone, as the person gave it, such as Client, without the agent's: one line, " +
+          "at most 60 characters, not another subscription of that agent's.",
+      ),
+  },
+  ownCard: true,
+  async run({ subscription, name }, context) {
+    if (context.record.view((state) => state.subscription(subscription)) === undefined)
+      return refuse(SUBSCRIPTION_REFUSALS.noSubscription);
+    return changeSetting(
+      context,
+      "subscription-name",
+      subscription,
+      // As the engine keeps it, so what is read back is what was set.
+      name.trim(),
+      "That subscription has that name already. Nothing was changed.",
+    );
+  },
+});
+
+export const setRunTimeLimit = defineTool({
+  name: "set_run_time_limit",
+  description:
+    "Sets how many minutes a reply may take before Clawtrate stops it, for every bot, as Stop a reply " +
+    "that runs longer than in Settings › General does. It isn't how many runs a day a bot may have: " +
+    "that is set_run_limit. It holds at once, for replies going on too, so one that has taken longer " +
+    "stops, yours included. Use it when the person asks. The task shows a line saying so, and the " +
+    "person can undo it. In a run the person's own message didn't start it asks them first. Returns " +
+    "the limit now, read back after the change, or why nothing was changed.",
+  input: {
+    minutes: z
+      .number()
+      .int()
+      .min(TURN_LIMIT_MIN_MINUTES)
+      .max(TURN_LIMIT_MAX_MINUTES)
+      .describe("How many minutes a reply may take, a whole number."),
+  },
+  ownCard: true,
+  run: ({ minutes }, context) =>
+    changeSetting(
+      context,
+      "turn-limit",
+      "every-bot",
+      minutes,
+      "Replies stop after that long already. Nothing was changed.",
+    ),
+});
+
+/** The tools that change a setting with the one line and the one card above. */
+export const SETTING_CHANGE_TOOLS = [setNewBotsStart, renameSubscription, setRunTimeLimit];

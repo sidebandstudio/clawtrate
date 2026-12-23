@@ -612,6 +612,23 @@ describe("check-ins", () => {
     });
   });
 
+  it("#4726: a one-time routine whose time went by while its bot was removed is back turned off, not run and still listed", () => {
+    const e = engine();
+    const past = create(e, { kind: "once", at: T0 + MINUTE });
+    const ahead = create(e, { kind: "once", at: T0 + HOUR }, { name: "Later" });
+    e.bot("remove");
+    e.clock.set(T0 + 2 * MINUTE);
+    e.bot("restore");
+    expect(checkIn(e.record, past)).toMatchObject({
+      enabled: false,
+      pausedReason: null,
+      nextRunAt: null,
+    });
+    expect(checkIn(e.record, ahead)).toMatchObject({ enabled: true, nextRunAt: T0 + HOUR });
+    expect(e.scheduler.tick()).toBe(0);
+    expect(sent(e.record, past)).toEqual([]);
+  });
+
   it("gives each run the outcome of the turn it started, read from the turn, or null", async () => {
     const path = recordPath();
     const e = engine(path);

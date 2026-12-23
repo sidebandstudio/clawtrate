@@ -862,7 +862,12 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         const name = nameOf(command.payload.name);
         checkFreeName(state.subscriptions(), found.agent, name, found.id);
         const payload = { subscriptionId: found.id, name };
-        return { events: [{ kind: "subscription.renamed", payload }], effects: [] };
+        // A bot's line of an earlier rename loses its Undo; the name it has already renames nothing.
+        const replaced =
+          name === found.name
+            ? []
+            : settingWritten(state, settingKey("subscription-name", found.id), command.id);
+        return { events: [{ kind: "subscription.renamed", payload }, ...replaced], effects: [] };
       }),
 
     /**
@@ -918,7 +923,9 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
           state.newBotSubscription(found.agent) === found.id
             ? settingWritten(state, settingKey("new-bots-start", found.agent), command.id)
             : [];
-        const removed = [{ kind: "subscription.removed", payload }, ...replaced];
+        // Gone, it has no name to put back.
+        const named = settingWritten(state, settingKey("subscription-name", found.id), command.id);
+        const removed = [{ kind: "subscription.removed", payload }, ...replaced, ...named];
         // Its own folder is removed once it is gone, only if empty; a folder the person gave stays.
         const effects = found.homeMade
           ? [

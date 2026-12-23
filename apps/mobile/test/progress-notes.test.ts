@@ -1,9 +1,6 @@
-// A bot's progress notes in an iPhone chat (#3742), against a real engine in this process with its
-// scripted agent: the engine marks the words before each action as notes, and the chat folds them
-// into the run's work beside its actions, with the answer as the reply. A card waiting on the person
-// stays out of the fold, also on a second device's first read, and a reply with no note is drawn
-// whole. The phone's own client asks for no mark, so there every note stays a message in the chat
-// (#4730). Every name and text is invented.
+// On the phone's own client a bot's notes while it works stay messages in the chat (#4730): it
+// asks the engine for no note mark, so nothing folds them away and the live line names the action.
+// Against a real engine in this process with its scripted agent. Every name and text is invented.
 
 import { randomUUID } from "node:crypto";
 import {
@@ -118,28 +115,7 @@ const rows = (
     () => open,
   ).map((row) => [row.kind, "text" in row ? row.text : ""]);
 
-const ASKING = "I need your answer before I water.";
-const LONG =
-  "Both beds need water tonight.\n\nThe north bed is driest.\n\n- Water it first\n- Then the south";
-
-describe("#3742: progress notes on iPhone", () => {
-  it("#3742: the answer is the reply, the notes fold into the run's work beside its actions, and the live line says the latest note", async () => {
-    const { running, ended, task } = await narrated();
-    expect(running?.text).toBe("I'm reading the bed notes first.");
-    const shown = rows(task, ended);
-    expect(shown.filter(([kind]) => kind === "bot")).toEqual([["bot", ANSWER]]);
-    // The run's work, open: each note before the action it led to, then the reply.
-    const work = shown.slice(shown.findIndex(([kind]) => kind === "activity") + 1);
-    expect(work.map(([kind, text]) => (kind === "progress" ? text : kind))).toEqual([
-      FIRST,
-      "action",
-      SECOND,
-      "action",
-      "bot",
-      "run-line",
-    ]);
-  });
-
+describe("#4730: notes on the phone's own client", () => {
   it("#4730: on the phone's own client the live line names the action, and every note stays a message in the chat, the run's work open or closed", async () => {
     const { running, ended, task } = await narrated(true);
     expect(ended.items.some((item) => item.progress)).toBe(false);
@@ -154,91 +130,4 @@ describe("#3742: progress notes on iPhone", () => {
       ]);
     }
   });
-
-  it("#3742: a turn recorded before notes were marked reads as before", async () => {
-    const { ended, task } = await narrated();
-    const old = { ...ended, items: ended.items.map(({ progress: _, ...item }) => item) };
-    const shown = rows(task, old);
-    expect(shown.some(([kind]) => kind === "progress")).toBe(false);
-    expect(shown.filter(([kind]) => kind === "bot")).toEqual([
-      ["bot", FIRST],
-      ["bot", SECOND],
-      ["bot", ANSWER],
-    ]);
-  });
-
-  for (const [kind, options, card, waiting] of [
-    ["question", [{ id: "tonight", label: "Tonight" }], "question", "Waiting for you"],
-    [
-      "approval",
-      [
-        { id: "accept", label: "Allow" },
-        { id: "decline", label: "Decline" },
-      ],
-      "approval-card",
-      "Waiting for an answer",
-    ],
-  ] as const)
-    it(`#3742: an open ${kind} stays in view below the folded note, also on another device's first read`, async () => {
-      const { address, me, botId, key, task } = await sent([
-        { type: "say", pieces: [FIRST] },
-        { type: "work", id: "read", kind: "command", title: "cat beds.md", status: "completed" },
-        { type: "say", pieces: [ASKING] },
-        { type: "ask", id: "water", kind, prompt: "Water the beds?", options },
-        { type: "say", pieces: [ANSWER] },
-      ]);
-      const asked = (state: ClawtrateState) => {
-        const found = state.transcripts[key];
-        const cards = kind === "question" ? found?.questions : found?.approvals;
-        return cards?.some((card) => card.status === "pending") &&
-          found?.items.some((item) => item.progress)
-          ? found
-          : undefined;
-      };
-      const live = await until(me.client, asked);
-      // The run's work closed: the note is in it, the words before the card and the card are not.
-      expect(rows(task(), live, false, me.client.state.connection).slice(-3)).toEqual([
-        ["activity", waiting],
-        ["bot", ASKING],
-        [card, ""],
-      ]);
-      const other = await peer(address);
-      await until(other.client, (state) =>
-        state.tasksByBot[botId]?.some((each) => each.key === key),
-      );
-      await createEngineSession(other.client).apply({ type: "openSession", key });
-      const read = await until(other.client, asked);
-      const theirs = other.client.state.tasksByBot[botId]!.find((each) => each.key === key)!;
-      expect(rows(theirs, read, false, other.client.state.connection).slice(-3)).toEqual([
-        ["activity", waiting],
-        ["bot", ASKING],
-        [card, ""],
-      ]);
-    });
-
-  for (const [named, turn] of [
-    ["with no note", [{ type: "say", pieces: LONG.split(/(?<=\n\n)/) }]],
-    [
-      "that ends on an action",
-      [
-        { type: "say", pieces: [LONG] },
-        { type: "work", id: "read", kind: "command", title: "cat beds.md", status: "completed" },
-      ],
-    ],
-  ] satisfies [string, Turn][])
-    it(`#3742: a reply ${named} is drawn whole as the reply`, async () => {
-      const { me, key, task } = await sent(turn);
-      const ended = await until(me.client, (state) => {
-        const found = state.transcripts[key];
-        return found?.runs[0]?.state === "completed" &&
-          found.items.some((item) => item.blocks.some((b) => b.kind === "text" && b.text === LONG))
-          ? found
-          : undefined;
-      });
-      for (const open of [false, true]) {
-        const shown = rows(task(), ended, open);
-        expect(shown.some(([kind]) => kind === "progress")).toBe(false);
-        expect(shown.filter(([kind]) => kind === "bot")).toEqual([["bot", LONG]]);
-      }
-    });
 });

@@ -1957,10 +1957,13 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       String(botId),
     );
   },
+  // A removed bot asked to be put back, or deleted for good, again has no reason until this try has
+  // its own: who waits on it can tell the two apart.
   "bot.requested"(db, event) {
-    db.prepare("UPDATE bots SET pending = pending + 1 WHERE id = ?").run(
-      String(event.payload.botId),
-    );
+    db.prepare(
+      `UPDATE bots SET pending = pending + 1,
+         failure = CASE WHEN status = 'removed' THEN NULL ELSE failure END WHERE id = ?`,
+    ).run(String(event.payload.botId));
   },
   "bot.settled"(db, event) {
     const { payload } = event;
@@ -2079,6 +2082,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     leaveBotTeams(db, id);
     // The files it was given go with it: a bot made later under its id was given none.
     db.prepare("DELETE FROM bot_references WHERE bot_id = ?").run(id);
+    db.prepare("DELETE FROM bot_changes WHERE bot_id = ?").run(id);
     // Its makes go with it, made or making: their lines went with its tasks.
     db.prepare("DELETE FROM bot_makes WHERE bot_id = ? OR maker_id = ?").run(id, id);
     // A bot made later under its id gets none of its shared skills' switches, copies or credit.

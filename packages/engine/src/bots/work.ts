@@ -67,6 +67,7 @@ import {
 import { worksElsewhere } from "./bot.ts";
 import { asMessage, BotError, inTurns } from "./files.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
+import { keepChanges, lookAt } from "./changes.ts";
 import { undoSetting, UndoUnfinished } from "./own-settings.ts";
 import { addSkill, removeSkill, restoreSkill } from "./skill-edits.ts";
 import { splitSkill } from "./skill-file.ts";
@@ -274,7 +275,7 @@ export function botEffectHandlers(
       }
     }),
     "bot.restore": report("restore", (payload) => ({
-      bot: restoreBot(botsRoot, entryOf(payload) ?? ""),
+      bot: restoreBot(botsRoot, entryOf(payload) ?? "", heldNow(text(payload, "botId")).createdAt),
     })),
     "bot.purge": report("purge", (payload) => {
       const entry = entryOf(payload);
@@ -1017,7 +1018,7 @@ export function botCallers(options: {
   shared?: LibraryCopies;
 }): Record<string, DirectRequest> {
   const { record, botsRoot, shared } = options;
-  return {
+  const callers: Record<string, DirectRequest> = {
     "bot.file.write": aboutReadyBot(record, (botId, payload) => {
       // Never in the folder of a bot a newer build made on an agent this one doesn't offer.
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
@@ -1218,14 +1219,53 @@ export function botCallers(options: {
       return {};
     }),
     // A change the bot made to its own job, instructions or Ask before changes, put back.
-    "bot.setting.undo": aboutReadyBot(record, (botId, payload) => {
+    "bot.setting.undo": aboutReadyBot(record, (botId, payload, caller) => {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
-      undoSetting(record, botsRoot, botId, payloadText(payload, "changeId"), Date.now());
+      const changeId = payloadText(payload, "changeId");
+      undoSetting(record, botsRoot, botId, changeId, Date.now(), caller?.from);
       return {};
     }),
   };
+  /** The skill an add, a removal or an Undo is about, and its file as the bot's folder has it. */
+  const skillOf = (kind: string, payload: Payload): { name: string; path: string } | undefined => {
+    if (!kind.startsWith("bot.skill.")) return undefined;
+    const kept = record.readers()["skill.change"]?.({ changeId: payload.changeId });
+    if (kept !== undefined && "value" in kept)
+      return (kept.value as { change: LearnedSkill }).change;
+    const { name } = payload;
+    return typeof name === "string" ? { name, path: `skills/${name}` } : undefined;
+  };
+  // With a team, what each of them changed is kept with who sent it.
+  return Object.fromEntries(
+    Object.entries(callers).map(([kind, answer]) => [
+      kind,
+      (payload: Payload, ...rest: [signal?: AbortSignal, caller?: Caller]) => {
+        const { botId } = payload;
+        const ready = typeof botId === "string" && isReady(record, botId);
+        const before = lookAt(record, botsRoot, ready ? botId : undefined);
+        const about = before && skillOf(kind, payload);
+        const answered = (answer as (...given: unknown[]) => ReturnType<DirectRequest>)(
+          payload,
+          ...rest,
+        );
+        const { value } = answered as { value?: { name?: unknown } };
+        // Put back by Undo, it may stand under another name: the answer says which.
+        const put = value?.name;
+        const skill = typeof put === "string" ? { name: put, path: `skills/${put}` } : about;
+        const sure = value &&
+          skill && {
+            name: skill.name,
+            // Put back, it may only come to the folder later, as the bot's next run starts.
+            removed:
+              typeof put !== "string" && !existsSync(join(botsRoot, String(botId), skill.path)),
+          };
+        keepChanges(record, botsRoot, before, { from: rest[1]?.from }, Date.now(), sure);
+        return answered;
+      },
+    ]),
+  );
 }
 
 const valueOf = <T>(

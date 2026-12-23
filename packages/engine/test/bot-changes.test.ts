@@ -1,0 +1,819 @@
+// Who changed a bot's instructions, and the rest of what it goes by, on a shared engine (#3617): what
+// the record keeps of it, what the bot's page is answered, and the one line the owner is sent in a
+// chat. People are stand-ins written into the record. No agent runs.
+import { createHash, randomUUID } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { expect, it, onTestFinished } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { keepChanges, keepCutOff, lookAt, lookKept } from "../src/bots/changes.ts";
+import { createBot, linkBotSkills } from "../src/bots/index.ts";
+import { botCallers } from "../src/bots/work.ts";
+import { localPerson } from "../src/connections/record.ts";
+import { ENGINE_PROTOCOL } from "../src/index.ts";
+import { createLibrary } from "../src/library/library.ts";
+import { createFileStore } from "../src/tools/files.ts";
+import type { From } from "../src/turns/speaker.ts";
+import type { Scope } from "../src/wire/frames.ts";
+import { addDevice, addPerson, recordPath, testConnection, testRecord } from "./helpers.ts";
+import { connect, manualClock, owner, serve, type Frame, type Peer } from "./socket.ts";
+
+const OWNERS: From = { allowed: "owner", owner: true };
+const KITS: From = { allowed: "manage", owner: false, person: "kit" };
+const THEOS: From = { allowed: "manage", owner: false, person: "theo" };
+const DEVICE: Scope[] = ["read", "operate", "manage"];
+const ME = { owner: true, you: true };
+
+/** A ready bot, Otto, that may read the owner's Gmail (unless `account` is false), and Kit and Theo. */
+async function engine({ team = true, account = true } = {}) {
+  const botsRoot = tempDir("bot-changes-");
+  const path = recordPath();
+  const record = testRecord(path, { newId: randomUUID });
+  const db = new DatabaseSync(path);
+  onTestFinished(() => db.close());
+  const { id: otto, createdAt } = createBot(botsRoot, { name: "Otto", agent: "codex" });
+  db.prepare(
+    `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
+     VALUES (?, 'Otto', 'null', 'codex', 'ask', ?, 'ready', 'codex')`,
+  ).run(otto, createdAt);
+  testConnection(record, account ? otto : undefined);
+  // The account is one the owner of this engine connected.
+  db.prepare("UPDATE connections SET connected_by = ?").run(localPerson(db));
+  const joined = () => {
+    addPerson(db, "kit", "manager");
+    addPerson(db, "theo", "manager");
+  };
+  if (team) joined();
+  const kits = addDevice(record, db, "kit", DEVICE);
+  const nobodys = addDevice(record, db, null, DEVICE);
+  const marked = addDevice(record, db, null, DEVICE, true);
+  const clock = manualClock();
+  clock.advance(10_000);
+  const store = createFileStore(tempDir("bot-changes-library-"), { under: "library" });
+  const library = createLibrary({ record, botsRoot, store, now: Date.now });
+  onTestFinished(() => library.close());
+  const own = botCallers({ record, botsRoot, shared: library.copies });
+  const { port } = await serve(record, {
+    clock,
+    readers: library.readers,
+    callers: { ...own, ...library.callers },
+  });
+  const welcomed = async (credential: string) => {
+    const peer = await connect(port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+    while ((await peer.next()).t !== "welcome");
+    return peer;
+  };
+  const ask = async (peer: Peer, t: "read" | "call" | "command", kind: string, payload: Frame) => {
+    const id = randomUUID();
+    peer.send({ t, id, kind, payload: { botId: otto, ...payload } });
+    for (;;) {
+      const frame = await peer.next();
+      if (frame.id !== id && frame.commandId !== id) continue;
+      expect(frame, kind).toMatchObject({ ok: true });
+      return frame.value;
+    }
+  };
+  let at = 5000;
+  const commit = (kind: string, payload: Frame, from?: From) => {
+    const command = { id: randomUUID(), kind, payload, at: ++at, ...(from && { from }) };
+    const result = record.commit(command);
+    expect(result.receipt.status, `${kind}: ${result.receipt.error}`).toBe("accepted");
+    return result;
+  };
+  const chat = (from?: From) =>
+    String(commit("task.create", { botId: otto }, from).events[0]?.taskId);
+  /** A turn begins on `from`'s message in the chat: the owner's line in it, if any. */
+  const begins = (from: From, taskId = chat(from)) => {
+    const messageId = commit("message.send", { taskId, text: "Hello" }, from).receipt.made[0]!;
+    const turnId = record.view((state) => state.turnOfMessage(messageId))!.id;
+    const { events } = commit("turn.begin", { turnId, subscriptionId: "codex", canSteer: true });
+    const said = events.find((event) => event.kind === "message.sent");
+    return { taskId, turnId, line: said?.payload.line as Frame | undefined };
+  };
+  const end = (turnId: string) => commit("turn.end", { turnId, status: "finished" });
+  /** `work` done by the agent itself in the turn, with none of the engine's calls. */
+  const itself = (turnId: string, work: () => void, beside: string[] = []) => {
+    const before = lookAt(record, botsRoot, otto);
+    work();
+    keepChanges(record, botsRoot, before, { turnId, beside, found: true }, ++at);
+  };
+  const file = (name: string) => join(botsRoot, otto, name);
+  const write = (name: string, text: string) => writeFileSync(file(name), text);
+  /** Time goes by for what is committed next. */
+  const later = (ms: number) => void (at += ms);
+  const changes = (peer: Peer) => ask(peer, "read", "bot.changes", {}) as Promise<Frame[]>;
+  return {
+    record,
+    db,
+    botsRoot,
+    otto,
+    team: joined,
+    me: await owner(port),
+    kit: await welcomed(kits),
+    nobody: await welcomed(nobodys),
+    marked: await welcomed(marked),
+    library,
+    ask,
+    commit,
+    chat,
+    begins,
+    end,
+    itself,
+    file,
+    write,
+    later,
+    changes,
+  };
+}
+
+type Engine = Awaited<ReturnType<typeof engine>>;
+
+/** `peer` saves the bot's instructions in Settings. */
+async function instructs({ ask, file }: Engine, peer: Peer, text: string) {
+  const hash = createHash("sha256")
+    .update(readFileSync(file("AGENTS.md"), "utf8"))
+    .digest("hex");
+  await ask(peer, "call", "bot.file.write", { name: "AGENTS.md", text, hash });
+}
+const skill = (e: Engine, peer: Peer, name: string) =>
+  e.ask(peer, "call", "bot.skill.add", { name, description: "How to do it.", text: "Do it." });
+
+it("#3617: the owner sees who last changed a bot's instructions, and each other part", async () => {
+  const e = await engine();
+  await instructs(e, e.me, "Be brief.");
+  await instructs(e, e.kit, "Be kind.");
+  await skill(e, e.kit, "invoices");
+  await e.ask(e.me, "call", "bot.memory.add", { scope: "bot", text: "Likes tea." });
+  await e.ask(e.kit, "command", "bot.update", { rules: { deny: ["web"] } });
+  await e.ask(e.me, "command", "bot.update", { permissions: "full" });
+  await e.ask(e.kit, "call", "bot.skill.remove", { name: "invoices" });
+  const shown = await e.changes(e.me);
+  expect(shown).toEqual([
+    { what: "skill", name: "invoices", removed: true, by: { name: "kit" }, at: expect.any(Number) },
+    { what: "asking", by: ME, at: expect.any(Number) },
+    { what: "rules", by: { name: "kit" }, at: expect.any(Number) },
+    { what: "memory", by: ME, at: expect.any(Number) },
+    { what: "instructions", by: { name: "kit" }, at: expect.any(Number) },
+  ]);
+  // Also on a device the owner marked, and nowhere else.
+  expect(await e.changes(e.marked)).toEqual(shown);
+  expect(await e.changes(e.kit)).toEqual([]);
+  expect(await e.changes(e.nobody)).toEqual([]);
+});
+
+it("#3617: only the owner is told who else can change a bot, a Member never among them", async () => {
+  const e = await engine();
+  addPerson(e.db, "sam", "member");
+  addPerson(e.db, "noor", "owner");
+  const who = (peer: Peer) => e.ask(peer, "read", "bots.changers", {});
+  const both = [
+    { name: "kit", role: "manager" },
+    { name: "theo", role: "manager" },
+    { name: "noor", role: "owner" },
+  ];
+  expect(await who(e.me)).toEqual(both);
+  expect(await who(e.marked)).toEqual(both);
+  expect(await who(e.kit)).toEqual([]);
+  expect(await who(e.nobody)).toEqual([]);
+});
+
+it("#3617: who changed a bot goes when the bot is deleted for good", async () => {
+  const e = await engine();
+  await instructs(e, e.kit, "Be kind.");
+  expect(e.db.prepare("SELECT COUNT(*) AS n FROM bot_changes").get()).toEqual({ n: 1 });
+  e.db.prepare("UPDATE bots SET status = 'removed' WHERE id = ?").run(e.otto);
+  e.commit("bot.settle", { botId: e.otto, work: "purge", ok: true });
+  expect(e.db.prepare("SELECT COUNT(*) AS n FROM bot_changes").get()).toEqual({ n: 0 });
+});
+
+it("#3617: with no team nothing is kept of who changed a bot, and what was changed before names nobody", async () => {
+  const e = await engine({ team: false });
+  await instructs(e, e.me, "Be brief.");
+  await e.ask(e.me, "command", "bot.update", { rules: { deny: ["web"] } });
+  expect(e.begins(OWNERS).line).toBeUndefined();
+  e.team();
+  expect(await e.changes(e.me)).toEqual([]);
+  expect(e.begins(OWNERS).line).toBeUndefined();
+});
+
+it("#3617: what others changed is one line, once, as the next turn of the owner's begins", async () => {
+  const e = await engine();
+  await instructs(e, e.kit, "Be kind.");
+  await skill(e, e.kit, "invoices");
+  await skill(e, e.kit, "receipts");
+  // The owner's own changes are no news to them.
+  await e.ask(e.me, "command", "bot.update", { rules: { deny: ["web"] } });
+  const times = (await e.changes(e.me)).slice(1).map((each) => Number(each.at));
+  // Kit's own chat can't use the account: the line waits.
+  expect(e.begins(KITS).line).toBeUndefined();
+  expect(e.begins(OWNERS).line).toEqual({
+    kind: "bot-changed",
+    botId: e.otto,
+    people: ["kit"],
+    changes: [{ what: "instructions" }, { what: "skill", count: 2 }],
+    since: Math.min(...times),
+    at: Math.max(...times),
+  });
+  expect(e.begins(OWNERS).line).toBeUndefined();
+  e.commit("bot.update", { botId: e.otto, rules: null }, THEOS);
+  expect(e.begins(OWNERS).line).toMatchObject({ people: ["theo"], changes: [{ what: "rules" }] });
+});
+
+it("#3617: the tools a bot asks about before each use count as its rules", async () => {
+  const e = await engine();
+  const askFirst = ["mcp__clawtrate__make_bot"];
+  e.commit("bot.update", { botId: e.otto, askFirst }, OWNERS);
+  expect(e.begins(OWNERS).line).toBeUndefined();
+  e.commit("bot.update", { botId: e.otto, askFirst }, KITS);
+  expect(e.begins(OWNERS).line).toBeUndefined();
+  e.commit("bot.update", { botId: e.otto, askFirst: null }, KITS);
+  expect(e.begins(OWNERS).line).toMatchObject({ people: ["kit"], changes: [{ what: "rules" }] });
+});
+
+it("#3617: a line names two people and counts the others", async () => {
+  const e = await engine();
+  addPerson(e.db, "sam", "manager");
+  const rules = [{ deny: ["web"] }, null, { deny: ["web"] }];
+  for (const [index, from] of [KITS, THEOS, { ...KITS, person: "sam" }].entries())
+    e.commit("bot.update", { botId: e.otto, rules: rules[index] }, from);
+  expect(e.begins(OWNERS).line).toMatchObject({
+    people: ["kit", "theo"],
+    others: 1,
+    changes: [{ what: "rules" }],
+  });
+});
+
+it("#3617: a routine of the owner's nobody touched gets the line too", async () => {
+  const e = await engine();
+  const made = { botId: e.otto, name: "Mail", text: "Read the mail.", place: "new-task" };
+  const schedule = { kind: "every", ms: 3_600_000, anchor: 0 };
+  const { receipt } = e.commit("checkin.create", { ...made, schedule }, OWNERS);
+  await instructs(e, e.kit, "Be kind.");
+  const { events } = e.commit("checkin.run", { checkInId: receipt.made[0] }, OWNERS);
+  const ran = events.find((event) => event.kind === "message.sent")!;
+  const turnId = e.record.view((state) => state.turnOfMessage(String(ran.payload.messageId)))!.id;
+  const began = e.commit("turn.begin", { turnId, subscriptionId: "codex", canSteer: true });
+  expect(began.events.at(-2)?.payload.line).toMatchObject({ people: ["kit"] });
+});
+
+it("#3617: a bot with no account of the owner's on gets no line until one is", async () => {
+  const e = await engine({ account: false });
+  await instructs(e, e.kit, "Be kind.");
+  expect(e.begins(OWNERS).line).toBeUndefined();
+  expect(await e.changes(e.me)).toHaveLength(1);
+  const connectionId = e.record.shell().connections![0]!.id;
+  const grant = { botId: e.otto, connectionId, capability: "read", mode: "allow" };
+  e.commit("grant.set", { ...grant, reviewed: e.record.shell().sequence });
+  expect(e.begins(OWNERS).line).toMatchObject({ people: ["kit"] });
+});
+
+it("#3617: only the owner's devices are sent the line, as it comes and when the chat is read", async () => {
+  const e = await engine();
+  await instructs(e, e.kit, "Be kind.");
+  const taskId = e.chat(OWNERS);
+  const peers = [e.me, e.marked, e.kit, e.nobody];
+  const snapshot = async (peer: Peer) => {
+    peer.send({ t: "follow", stream: "task", taskId });
+    for (;;) {
+      const frame = await peer.next();
+      if (frame.t === "task.snapshot") return frame.messages as Frame[];
+    }
+  };
+  for (const peer of peers) await snapshot(peer);
+  const { turnId } = e.begins(OWNERS, taskId);
+  e.end(turnId);
+  const live = async (peer: Peer) => {
+    const kinds: unknown[] = [];
+    for (;;) {
+      const frame = await peer.next();
+      if (frame.t !== "task.events") continue;
+      for (const event of frame.events as { kind: string; payload: Frame }[]) {
+        if (event.kind === "message.sent")
+          kinds.push((event.payload.line as Frame | undefined)?.kind ?? "message");
+        if (event.kind === "turn.ended") return kinds;
+      }
+    }
+  };
+  const heard = [];
+  for (const peer of peers) heard.push(await live(peer));
+  expect(heard).toEqual([
+    ["message", "bot-changed"],
+    ["message", "bot-changed"],
+    ["message"],
+    ["message"],
+  ]);
+  const read = [];
+  for (const peer of peers) read.push((await snapshot(peer)).length);
+  expect(read).toEqual([2, 2, 1, 1]);
+  // Also on an older page of the chat.
+  const again = e.begins(OWNERS, taskId).turnId;
+  const next = e.record.view((state) => state.turn(again))!.messageId;
+  const older = [];
+  for (const peer of peers) {
+    const page = (await e.ask(peer, "read", "task.history", { taskId, before: next })) as Frame;
+    older.push((page.messages as Frame[]).length);
+  }
+  expect(older).toEqual([2, 2, 1, 1]);
+  // And no bot can read it, whichever chat it asks from.
+  const given = e.record.givenMessages(taskId, 10)!.messages;
+  expect(given.map(({ line }) => line)).toEqual(given.map(() => null));
+  // The list's preview is the last message everyone may see.
+  const task = e.record.shell().tasks.find(({ id }) => id === taskId);
+  expect(JSON.stringify(task)).toContain("Hello");
+  // Nor does when the line came show in the list, or in what a bot is told of its chats.
+  e.end(again);
+  await instructs(e, e.kit, "Newer still.");
+  const told = e.begins(OWNERS, taskId);
+  expect(told.line).toBeDefined();
+  const { sentAt } = e.db
+    .prepare(
+      `SELECT messages.created_at AS sentAt FROM messages
+         JOIN turns ON turns.message_id = messages.id WHERE turns.id = ?`,
+    )
+    .get(told.turnId) as { sentAt: number };
+  const row = e.record.shell().tasks.find(({ id }) => id === taskId);
+  expect(row).toMatchObject({ lastMessageAt: sentAt, activityAt: sentAt });
+  const own = e.record.view((state) => state.ownTasks(e.otto, undefined, 10)).tasks;
+  expect(own.find(({ id }) => id === taskId)?.lastMessageAt).toBe(sentAt);
+});
+
+it("#3617: Ask before changes makes a line only while someone else left it off", async () => {
+  const e = await engine();
+  const set = (permissions: string, from: From) =>
+    e.commit("bot.update", { botId: e.otto, permissions }, from);
+  set("full", KITS);
+  set("ask", KITS);
+  expect(e.begins(OWNERS).line).toBeUndefined();
+  set("full", KITS);
+  expect(e.begins(OWNERS).line).toMatchObject({ people: ["kit"], changes: [{ what: "asking" }] });
+  set("ask", THEOS);
+  expect(e.begins(OWNERS).line).toBeUndefined();
+  expect(await e.changes(e.me)).toMatchObject([{ what: "asking", by: { name: "theo" } }]);
+  // Someone else turned it off, but it is off now because the owner turned it off since.
+  set("full", KITS);
+  set("ask", OWNERS);
+  set("full", OWNERS);
+  expect(e.begins(OWNERS).line).toBeUndefined();
+});
+
+it("#3617: Undo of a bot's own change of Ask before changes is a change from who pressed it", async () => {
+  const e = await engine();
+  const turnedOn = () => {
+    e.commit("bot.update", { botId: e.otto, permissions: "full" }, OWNERS);
+    const { taskId } = e.begins(OWNERS);
+    const change = { botId: e.otto, taskId, setting: "asking" };
+    const { events } = e.commit("bot.setting.change", change);
+    return events.find((event) => event.kind === "bot.setting.changed")!.payload.changeId;
+  };
+  await e.ask(e.me, "call", "bot.setting.undo", { changeId: turnedOn() });
+  expect(await e.changes(e.me)).toMatchObject([{ what: "asking", by: ME }]);
+  expect(e.begins(OWNERS).line).toBeUndefined();
+  await e.ask(e.kit, "call", "bot.setting.undo", { changeId: turnedOn() });
+  expect(await e.changes(e.me)).toMatchObject([{ what: "asking", by: { name: "kit" } }]);
+  expect(e.begins(OWNERS).line).toMatchObject({ people: ["kit"], changes: [{ what: "asking" }] });
+});
+
+it("#3617: a bot team's goal, roles and lead are changes of the instructions of each bot they reach", async () => {
+  const e = await engine();
+  for (const id of ["ada", "bea"])
+    e.db
+      .prepare(
+        `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
+         VALUES (?, ?, 'null', 'codex', 'ask', 1, 'ready', 'codex')`,
+      )
+      .run(id, id);
+  /** Who last changed each bot's instructions, told apart by when. */
+  const last = () =>
+    e.record.view((state) =>
+      [e.otto, "ada", "bea"].map((id) => {
+        const { person, sequence } = state.botChanges(id).at(-1) ?? {};
+        return { person, sequence };
+      }),
+    );
+  /** Which of Otto, Ada and Bea `work` changed, and from whom. */
+  const changed = (work: () => void) => {
+    const before = last();
+    work();
+    return last().map((now, at) => (now.sequence === before[at]!.sequence ? "-" : now.person));
+  };
+  let revision = 1;
+  let teamId = "";
+  const members = (roles: string[]) =>
+    [e.otto, "ada", "bea"].map((botId, at) => ({ botId, role: roles[at]! }));
+  const update = (set: Frame, from: From) =>
+    changed(() => void e.commit("botTeam.update", { teamId, revision: revision++, ...set }, from));
+  const team = { name: "Trip", goal: "Plan it.", leadBotId: e.otto };
+  expect(
+    changed(() => {
+      const made = e.commit("botTeam.create", { ...team, members: members(["", "", ""]) }, KITS);
+      teamId = made.receipt.made[0]!;
+      revision = e.record.view((state) => state.botTeams())[0]!.revision;
+    }),
+  ).toEqual(["kit", "kit", "kit"]);
+  expect(update({ goal: "Plan it well." }, THEOS)).toEqual(["theo", "theo", "theo"]);
+  // A role is told to the bot that has it and to the lead.
+  expect(update({ members: members(["", "Books.", ""]) }, KITS)).toEqual(["kit", "kit", "-"]);
+  expect(update({ leadBotId: "bea" }, KITS)).toEqual(["kit", "kit", "kit"]);
+  // Its name and an example task say nothing of what they do.
+  expect(update({ name: "Trips", example: "Go." }, KITS)).toEqual(["-", "-", "-"]);
+  expect(changed(() => void e.commit("botTeam.remove", { teamId }, THEOS))).toEqual([
+    "theo",
+    "theo",
+    "theo",
+  ]);
+  expect(changed(() => void e.commit("botTeam.restore", { teamId }, KITS))).toEqual([
+    "kit",
+    "kit",
+    "kit",
+  ]);
+  expect(e.begins(OWNERS).line).toMatchObject({
+    people: ["theo", "kit"],
+    changes: [{ what: "instructions" }],
+  });
+  expect(await e.changes(e.me)).toMatchObject([{ what: "instructions", by: { name: "kit" } }]);
+});
+
+it("#3617: what an agent changed before a restart in the middle of its turn is kept, once", async () => {
+  const e = await engine();
+  const { turnId } = e.begins(KITS);
+  e.record.keepLook(turnId, lookKept(lookAt(e.record, e.botsRoot, e.otto)));
+  e.write("AGENTS.md", "A line of its own.\n");
+  const held = () =>
+    e.db.prepare("SELECT files_before AS look FROM turns WHERE id = ?").get(turnId);
+  expect(String(held()!.look)).not.toContain("A line of its own.");
+  keepCutOff(e.record, e.botsRoot);
+  const found = [{ what: "instructions", run: { by: { name: "kit" } } }];
+  expect(await e.changes(e.me)).toMatchObject(found);
+  expect(held()).toEqual({ look: null });
+  // Nothing is left for the next start.
+  await instructs(e, e.me, "Be brief.");
+  keepCutOff(e.record, e.botsRoot);
+  expect(await e.changes(e.me)).toMatchObject([{ what: "instructions", by: ME }]);
+});
+
+it("#3617: what a bot remembers brings a line of its own at most once in seven days, and is named beside anything else", async () => {
+  const e = await engine();
+  const remembers = (text: string) => {
+    const { turnId } = e.begins(KITS);
+    e.itself(turnId, () => e.write("MEMORY.md", text));
+  };
+  const DAY = 86_400_000;
+  const memory = {
+    people: [],
+    changes: [],
+    runs: { people: ["kit"], changes: [{ what: "memory" }] },
+  };
+  remembers("- Kit likes tea.\n");
+  expect(e.begins(OWNERS).line).toMatchObject(memory);
+  e.later(DAY);
+  remembers("- Kit likes coffee.\n");
+  expect(e.begins(OWNERS).line).toBeUndefined();
+  expect(await e.changes(e.me)).toMatchObject([{ what: "memory", run: { by: { name: "kit" } } }]);
+  e.later(6 * DAY);
+  expect(e.begins(OWNERS).line).toMatchObject(memory);
+  // The next day, with something else.
+  e.later(DAY);
+  remembers("- Kit likes milk.\n");
+  await instructs(e, e.kit, "Be kind.");
+  expect(e.begins(OWNERS).line).toMatchObject({
+    changes: [{ what: "instructions" }],
+    runs: { changes: [{ what: "memory" }] },
+  });
+});
+
+it("#3617: what is found changed as a run ends says who started the run, if that is known, and never that they changed it", async () => {
+  const e = await engine();
+  const kits = e.begins(KITS);
+  e.itself(kits.turnId, () => e.write("AGENTS.md", "Be kind.\n"));
+  const at = expect.any(Number);
+  expect(await e.changes(e.me)).toEqual([
+    { what: "instructions", at, run: { by: { name: "kit" } } },
+  ]);
+  const { line } = e.begins(OWNERS);
+  expect(line).toEqual({
+    kind: "bot-changed",
+    botId: e.otto,
+    people: [],
+    changes: [],
+    since: at,
+    at,
+    runs: { people: ["kit"], changes: [{ what: "instructions" }], since: at, at },
+  });
+  // Someone else's turn of the bot ran meanwhile, so either may have written it.
+  const mine = e.begins(OWNERS);
+  e.itself(kits.turnId, () => e.write("SOUL.md", "Plans.\n"), [mine.turnId]);
+  expect((await e.changes(e.me))[0]).toEqual({ what: "job", at, run: {} });
+  expect(e.begins(OWNERS).line).toMatchObject({ runs: { people: [], unknown: true } });
+});
+
+it("#3617: what someone changed and what changed during a run they started are told apart in one line", async () => {
+  const e = await engine();
+  const { turnId } = e.begins(KITS);
+  await instructs(e, e.kit, "Be kind.");
+  e.itself(turnId, () => e.write("AGENTS.md", "Be quick.\n"));
+  expect(await e.changes(e.me)).toMatchObject([
+    { what: "instructions", run: { by: { name: "kit" } } },
+  ]);
+  const said = { people: ["kit"], changes: [{ what: "instructions" }] };
+  expect(e.begins(OWNERS).line).toMatchObject({ ...said, runs: said });
+  // What came during a run the owner started is no news to them, but on the bot's page.
+  const mine = e.begins(OWNERS);
+  e.itself(mine.turnId, () => e.write("AGENTS.md", "Be brief.\n"));
+  expect(e.begins(OWNERS).line).toBeUndefined();
+  expect(await e.changes(e.me)).toMatchObject([{ what: "instructions", run: { by: ME } }]);
+});
+
+it("#3617: a change made in Settings while a turn runs stays theirs who made it", async () => {
+  const e = await engine();
+  const { turnId } = e.begins(OWNERS);
+  const before = lookAt(e.record, e.botsRoot, e.otto);
+  await instructs(e, e.kit, "Be kind.");
+  keepChanges(e.record, e.botsRoot, before, { turnId }, 20_000);
+  expect(await e.changes(e.me)).toMatchObject([{ what: "instructions", by: { name: "kit" } }]);
+});
+
+it("#3617: a change to a skill bots share is one of each bot it is on for, from who made it", async () => {
+  const e = await engine();
+  const { id: iris, createdAt } = createBot(e.botsRoot, { name: "Iris", agent: "codex" });
+  e.db
+    .prepare(
+      `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
+       VALUES (?, 'Iris', 'null', 'codex', 'ask', ?, 'ready', 'codex')`,
+    )
+    .run(iris, createdAt);
+  const last = async (botId = e.otto) => {
+    const shown = (await e.ask(e.me, "read", "bot.changes", { botId })) as Frame[];
+    return shown.map(({ at: _at, ...each }) => each);
+  };
+  const named = (name: string, by: Frame, removed = false) => ({
+    what: "skill",
+    name,
+    ...(removed && { removed }),
+    by,
+  });
+  const kit = { name: "kit" };
+  const said = { description: "How to do it.", text: "Do it." };
+  const shared = (await e.ask(e.me, "call", "library.share", {
+    name: "invoices",
+    ...said,
+    botIds: [e.otto, iris],
+  })) as { skillId: string; versionId: string };
+  expect(await last()).toEqual([named("invoices", ME)]);
+  expect(e.begins(OWNERS).line).toBeUndefined();
+  const { skillId } = shared;
+  const text = "---\nname: invoices\ndescription: How to do it.\n---\n\nDo more.\n";
+  const edited = (await e.ask(e.kit, "call", "library.edit", {
+    ...shared,
+    text,
+    botId: undefined,
+  })) as { versionId: string };
+  expect(await last()).toEqual([named("invoices", kit)]);
+  expect(await last(iris)).toEqual([named("invoices", kit)]);
+  expect(e.begins(OWNERS).line).toMatchObject({
+    people: ["kit"],
+    changes: [{ what: "skill", name: "invoices" }],
+  });
+  // Its copy comes as the bot's next run starts, before that run's files are looked at.
+  await e.library.copies.place(e.otto, "a-turn", false);
+  const { turnId } = e.begins(OWNERS);
+  e.itself(turnId, () => {});
+  expect(await last()).toEqual([named("invoices", kit)]);
+  // Off for one bot is no change of the other.
+  await e.ask(e.kit, "call", "library.switch", { skillId, on: false });
+  expect(await last()).toEqual([named("invoices", kit, true)]);
+  expect(await last(iris)).toEqual([named("invoices", kit)]);
+  await e.ask(e.me, "call", "library.switch", { skillId, on: true });
+  expect(await last()).toEqual([named("invoices", ME)]);
+  const { versionId } = edited;
+  await e.ask(e.kit, "call", "library.rename", { skillId, versionId, name: "bills" });
+  expect(await last(iris)).toEqual([named("invoices", kit, true), named("bills", kit)]);
+  await e.ask(e.kit, "call", "library.delete", { skillId });
+  expect(await last(iris)).toEqual([named("bills", kit, true), named("invoices", kit, true)]);
+});
+
+it("#3617: a bot whose own skill becomes a shared one isn't changed by it", async () => {
+  const e = await engine();
+  await skill(e, e.kit, "invoices");
+  const [before] = await e.changes(e.me);
+  await e.ask(e.me, "call", "library.share", { name: "invoices", botIds: [] });
+  expect(await e.changes(e.me)).toEqual([before]);
+});
+
+it("#3617: a bot's changed copy given to the others is a change of them, and so is its undo", async () => {
+  const e = await engine();
+  const { id: iris, createdAt } = createBot(e.botsRoot, { name: "Iris", agent: "codex" });
+  e.db
+    .prepare(
+      `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
+       VALUES (?, 'Iris', 'null', 'codex', 'ask', ?, 'ready', 'codex')`,
+    )
+    .run(iris, createdAt);
+  const of = (botId: string) => e.ask(e.me, "read", "bot.changes", { botId }) as Promise<Frame[]>;
+  const said = { description: "How to do it.", text: "Do it.", botIds: [e.otto, iris] };
+  const { skillId, versionId } = (await e.ask(e.me, "call", "library.share", {
+    name: "invoices",
+    ...said,
+  })) as { skillId: string; versionId: string };
+  await e.library.copies.place(iris, "a-turn", false);
+  const copy = join(e.botsRoot, iris, "skills/invoices/SKILL.md");
+  writeFileSync(copy, `${readFileSync(copy, "utf8")}\nAnd more.\n`);
+  const [was] = await of(iris);
+  const { hash } = (await e.ask(e.me, "read", "library.files", { skillId, botId: iris })) as Frame;
+  const taken = { skillId, versionId, botId: iris, hash };
+  const made = (await e.ask(e.kit, "call", "library.edit", taken)) as { versionId: string };
+  expect(await of(e.otto)).toMatchObject([{ name: "invoices", by: { name: "kit" } }]);
+  expect(await of(iris)).toEqual([was]);
+  await e.ask(e.me, "call", "library.undo", { skillId, ...made, botId: undefined });
+  expect(await of(e.otto)).toMatchObject([{ name: "invoices", by: ME }]);
+  expect(await of(iris)).toEqual([was]);
+});
+
+it("#3617: a bot's own skill that gives way to a shared one, and its undo, are changes from who did each", async () => {
+  const e = await engine();
+  await skill(e, e.me, "invoices");
+  const { skillId } = (await e.ask(e.me, "call", "library.share", {
+    name: "invoices",
+    description: "How to do it.",
+    text: "Do it.",
+    botIds: [],
+  })) as { skillId: string };
+  const [mine] = await e.changes(e.me);
+  expect(mine).toMatchObject({ name: "invoices", by: ME });
+  await e.ask(e.kit, "call", "library.switch", { skillId, on: true, archiveOwn: true });
+  expect(await e.changes(e.me)).toMatchObject([{ name: "invoices", by: { name: "kit" } }]);
+  await e.ask(e.me, "call", "library.undo", { skillId });
+  const [back, ...rest] = await e.changes(e.me);
+  expect(back).toMatchObject({ what: "skill", name: "invoices", by: ME });
+  // It has its own again, so none is gone.
+  expect(back).not.toHaveProperty("removed");
+  expect(rest).toEqual([]);
+});
+
+for (const how of ["while the bot runs", "when it can't be put in the bot's folder"])
+  it(`#3617: a shared skill put back ${how} is a change from who put it back, never one removed`, async () => {
+    const e = await engine();
+    const shared = { name: "invoices", description: "How to do it.", text: "Do it." };
+    await e.ask(e.me, "call", "library.share", { ...shared, botIds: [e.otto] });
+    await e.library.copies.place(e.otto, "a-turn", false);
+    const { archived } = (await e.ask(e.me, "call", "bot.skill.remove", {
+      name: "invoices",
+    })) as Frame;
+    expect(await e.changes(e.me)).toMatchObject([{ name: "invoices", removed: true, by: ME }]);
+    if (how === "while the bot runs") e.begins(OWNERS);
+    else {
+      chmodSync(e.file("skills"), 0o500);
+      onTestFinished(() => chmodSync(e.file("skills"), 0o700));
+    }
+    await e.ask(e.kit, "call", "bot.skill.undo", { archived });
+    expect(existsSync(e.file("skills/invoices"))).toBe(false);
+    const [last] = await e.changes(e.me);
+    expect(last).toMatchObject({ what: "skill", name: "invoices", by: { name: "kit" } });
+    expect(last).not.toHaveProperty("removed");
+  });
+
+it("#3617: a file given to a bot counts as a change of it", async () => {
+  const e = await engine();
+  const { turnId } = e.begins(KITS);
+  e.itself(turnId, () => {
+    mkdirSync(e.file("references"), { recursive: true });
+    e.write("references/prices.txt", "Tea 2\n");
+    mkdirSync(e.file("memory/tasks"), { recursive: true });
+    e.write("memory/tasks/one.md", "- Only here.\n");
+  });
+  expect(await e.changes(e.me)).toMatchObject([{ what: "file", name: "prices.txt" }]);
+  expect(await e.changes(e.me)).toHaveLength(1);
+});
+
+it("#3617: a change to anything the agent's program loads from the bot's folder is kept, each under what it is", async () => {
+  const e = await engine();
+  await skill(e, e.me, "invoices");
+  const { turnId } = e.begins(KITS);
+  const put = (path: string, text: string) => {
+    mkdirSync(join(e.file(path), ".."), { recursive: true });
+    e.write(path, text);
+  };
+  /** What the turn changing the file at `path` is kept as. */
+  const kept = async (path: string, text = "New.\n") => {
+    e.itself(turnId, () => put(path, text));
+    const [{ what, name, by, run, at }] = (await e.changes(e.me)) as [Frame];
+    expect({ by, run }, path).toEqual({ run: { by: { name: "kit" } } });
+    return [what, name, at];
+  };
+  const last = expect.any(Number);
+  for (const path of [
+    "CLAUDE.md",
+    "CLAUDE.local.md",
+    "AGENTS.override.md",
+    ".claude/CLAUDE.md",
+    ".claude/rules/house.md",
+    ".claude/agents/clerk.md",
+    ".claude/something-new.txt",
+    ".codex/agents/clerk.toml",
+    ".kiro/steering/house.md",
+    ".github/copilot-instructions.md",
+  ])
+    expect(await kept(path), path).toEqual(["instructions", undefined, last]);
+  for (const path of [
+    ".mcp.json",
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+    ".claude/hooks/before.sh",
+    ".codex/config.toml",
+    ".codex/hooks.json",
+    ".codex/rules/default.rules",
+    ".kiro/settings/mcp.json",
+    ".github/copilot/settings.json",
+  ])
+    expect(await kept(path), path).toEqual(["allowed", undefined, last]);
+  for (const path of ["skills/invoices/totals.sh", ".claude/skills/letters/SKILL.md"])
+    expect(await kept(path), path).toEqual(["skill", path.split("/").at(-2), last]);
+  // What `CLAUDE.md` pulls in, and what that pulls in, counts from then on; other files don't.
+  put("notes/house.md", "Be kind. See @more.md and `@code.md`.\n");
+  put("notes/more.md", "More.\n");
+  await kept("CLAUDE.md", "@AGENTS.md\n@notes/house.md\n");
+  const count = async () => (await e.changes(e.me)).map((each) => each.at);
+  const before = await count();
+  e.itself(turnId, () => put("notes/code.md", "Only named.\n"));
+  e.itself(turnId, () => put(".claude/worktrees/one/CLAUDE.md", "A checkout.\n"));
+  expect(await count()).toEqual(before);
+  expect(await kept("notes/more.md")).toEqual(["instructions", undefined, last]);
+  expect(await count()).not.toEqual(before);
+});
+
+it("#3617: beside a skill too large to read, a change to a bot's instructions and memory is still told apart", async () => {
+  // A folder of too many files is not looked into; one of too many bytes is, as far as they go.
+  const large: [files: number, bytes: number, seen: string[]][] = [
+    [5_001, 0, []],
+    [41, 1024 * 1024, ["charts"]],
+  ];
+  for (const [files, bytes, seen] of large) {
+    const e = await engine();
+    const { turnId } = e.begins(KITS);
+    const changed = async () => (await e.changes(e.me)).map(({ what, name }) => name ?? what);
+    e.itself(turnId, () => {
+      mkdirSync(e.file("skills/charts/parts"), { recursive: true });
+      const text = "x".repeat(bytes);
+      for (let n = 0; n < files; n += 1) e.write(`skills/charts/parts/${n}.js`, text);
+    });
+    // That there is too much to see all of is itself a change of the instructions, once.
+    expect(await changed()).toEqual([...seen, "instructions"]);
+    // One more small file moves where the look ends: no change of the skill.
+    e.itself(turnId, () => {
+      mkdirSync(e.file("memory"), { recursive: true });
+      e.write("memory/tea.md", "- Green.\n");
+    });
+    expect(await changed()).toEqual(["memory", ...seen, "instructions"]);
+    e.itself(turnId, () => e.write("AGENTS.md", "Be kind.\n"));
+    expect(await changed()).toEqual(["instructions", "memory", ...seen]);
+  }
+});
+
+it("#3617: beside a skill too large to read, a skill someone adds or removes is still told", async () => {
+  const e = await engine();
+  mkdirSync(e.file("skills/charts/parts"), { recursive: true });
+  for (let n = 0; n < 5_001; n += 1) e.write(`skills/charts/parts/${n}.js`, "x");
+  await skill(e, e.kit, "invoices");
+  const invoices = { what: "skill", name: "invoices", by: { name: "kit" } };
+  const last = async () => (await e.changes(e.me))[0];
+  expect(await last()).toMatchObject(invoices);
+  expect(await last()).not.toHaveProperty("removed");
+  const removed = await e.ask(e.me, "call", "bot.skill.remove", { name: "invoices" });
+  expect(await last()).toMatchObject({ ...invoices, removed: true, by: ME });
+  const { archived } = removed as { archived: string };
+  await e.ask(e.kit, "call", "bot.skill.undo", { archived });
+  expect(await last()).toMatchObject(invoices);
+  expect(await last()).not.toHaveProperty("removed");
+});
+
+it("#3617: a link in a bot's folder is told apart by where it leads, and the engine's own links and files are no change", async () => {
+  const e = await engine();
+  await skill(e, e.me, "invoices");
+  const { turnId } = e.begins(KITS);
+  const shown = await e.changes(e.me);
+  e.itself(turnId, () => {
+    linkBotSkills(e.botsRoot, e.otto);
+    rmSync(e.file("CLAUDE.md"));
+  });
+  expect(await e.changes(e.me)).toEqual(shown);
+  const elsewhere = tempDir("elsewhere-");
+  e.itself(turnId, () => symlinkSync(elsewhere, e.file(".codex")));
+  expect((await e.changes(e.me))[0]).toMatchObject({
+    what: "instructions",
+    run: { by: { name: "kit" } },
+  });
+  e.itself(turnId, () => {
+    rmSync(e.file("skills/invoices"), { recursive: true });
+    symlinkSync(elsewhere, e.file("skills/invoices"));
+  });
+  expect((await e.changes(e.me))[0]).toMatchObject({ what: "skill", run: { by: { name: "kit" } } });
+});

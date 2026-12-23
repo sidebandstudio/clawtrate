@@ -1168,6 +1168,7 @@ describe("migration 34", () => {
         read_service: 0,
         used_account: 0,
         read_unproven: 0,
+        files_before: null,
       })),
     );
     after

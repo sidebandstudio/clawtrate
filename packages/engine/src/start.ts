@@ -19,6 +19,7 @@ import {
   type AgentWork,
 } from "./agents/setup.ts";
 import { linkBotSkills, removeHalfMade } from "./bots/index.ts";
+import { keepChanges, keepCutOff, lookAt, lookKept } from "./bots/changes.ts";
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
 import { botCreate } from "./bots/record.ts";
@@ -1034,6 +1035,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const made = { record, namer, tools, shared: library.copies };
     const runWork = (): void => {
       const { record, namer, tools, shared } = made;
+      // First, before anything here writes to a bot's folder.
+      keepCutOff(record, botsRoot);
       removeHalfMade(botsRoot);
       if (!checked) checkBots({ record, botsRoot, at: clock.now() });
       retireGatewayGuides(record, botsRoot, clock.now());
@@ -1087,6 +1090,18 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           place: shared.place,
         },
         onlyAnswers: (turn) => limitedInput(made.record, botsRoot, turn, fileBytes),
+        changes: {
+          look: (botId, turnId) => {
+            const look = lookAt(record, botsRoot, botId);
+            record.keepLook(turnId, lookKept(look));
+            return look;
+          },
+          keep: (before, turnId, beside) => {
+            if (before === undefined) return;
+            keepChanges(record, botsRoot, before, { turnId, beside, found: true });
+            record.keepLook(turnId, null);
+          },
+        },
         ...(machines && { machines, machineName: names.machine }),
       });
       const turns = runner;

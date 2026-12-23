@@ -1,5 +1,6 @@
 import type { UsageCount } from "@clawtrate/agents";
 import type { DatabaseSync } from "node:sqlite";
+import type { ChangesView } from "./bots/changes.ts";
 import type { MakeView } from "./bots/make.ts";
 import type { BotView } from "./bots/record.ts";
 import type { BotTeamChatView } from "./bots/team-chat.ts";
@@ -161,6 +162,7 @@ export interface StateView
     BotTeamView,
     BotTeamChatView,
     CheckInView,
+    ChangesView,
     CallView,
     ConnectionView,
     ImportView,

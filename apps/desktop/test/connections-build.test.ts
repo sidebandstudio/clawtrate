@@ -2,7 +2,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import type * as FileSystem from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { inspect } from "node:util";
 import type { AfterPackContext } from "electron-builder";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
@@ -18,6 +18,7 @@ import type * as Haptics from "../packaging/haptics.ts";
 import { ENGINE_PATCHELF_VERSION } from "../packaging/engine-pins.ts";
 import { run } from "../packaging/release-beta.ts";
 import { holdsValue, SETTING_NAMES, SETTINGS } from "./fixtures/launches.ts";
+import { calls, xcrun } from "./fixtures/xcrun.ts";
 
 vi.mock("../packaging/haptics.ts", async (original) => ({
   ...(await original<typeof Haptics>()),
@@ -74,54 +75,6 @@ const holding = (folder: string): string[] =>
     .map((name) => join(folder, name))
     .filter((file) => statSync(file).isFile() && VALUES.test(readFileSync(file, "latin1")));
 
-/**
- * A stand-in for xcrun. It notes how it was called, writes what it read to its output and, as
- * clang does, to a piece in its TMPDIR. Then it ends, fails quoting what it read, or never ends and
- * writes more pieces, as a child of its own does.
- */
-function xcrun(then: "ends" | "fails" | "hangs"): string {
-  const file = join(kept, "xcrun.cjs");
-  const code = `#!${process.execPath}
-const fs = require("node:fs");
-const { join } = require("node:path");
-const args = process.argv.slice(2);
-const temp = process.env.TMPDIR;
-let input = "";
-process.stdin.setEncoding("utf8").on("data", (text) => (input += text)).on("end", () => {
-  const named = Object.keys(process.env).filter((name) => name.startsWith("CLAWTRATE_RELEASE_"));
-  const mode = fs.statSync(temp).mode & 0o777;
-  fs.appendFileSync(${JSON.stringify(join(kept, "calls"))}, JSON.stringify({ args, input, temp, mode, named }) + "\\n");
-  const slices = args[0] === "lipo" ? args.slice(2, 4).map((each) => fs.readFileSync(each, "utf8")).join("") : "";
-  fs.writeFileSync(args.at(-1), slices + input);
-  fs.writeFileSync(join(temp, "piece.o"), input);
-  if (${JSON.stringify(then)} === "fails") {
-    console.error("error: " + input);
-    console.log(input);
-    process.exit(1);
-  }
-  if (${JSON.stringify(then)} === "hangs") {
-    const more = 'let n = 0; setInterval(() => require("node:fs").writeFileSync(process.argv[1] + n++, process.argv[2]), 1)';
-    const child = require("node:child_process").spawn(process.execPath, ["-e", more, join(temp, "more"), input]);
-    fs.writeFileSync(${JSON.stringify(join(kept, "pids"))}, process.pid + " " + child.pid);
-    setInterval(() => {}, 1000);
-  }
-});
-`;
-  writeFileSync(file, code.replaceAll("\\\\n", "\\n"), { mode: 0o755 });
-  return file;
-}
-interface Call {
-  args: string[];
-  input: string;
-  temp: string;
-  mode: number;
-  named: string[];
-}
-const calls = (): Call[] =>
-  readFileSync(join(kept, "calls"), "utf8")
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line) as Call);
 const posix = it.skipIf(process.platform === "win32");
 
 posix(
@@ -132,11 +85,11 @@ posix(
     await buildConnections(
       join(out, "connections.node"),
       takeConnections(process.env),
-      xcrun("ends"),
+      xcrun(kept, "ends"),
     );
     const source = join(import.meta.dirname, "../packaging/mac/connections.m");
     const said = `#define CLAWTRATE_CONNECTIONS ${JSON.stringify(releaseConnections(env))}\n#include ${JSON.stringify(source)}\n`;
-    const made = calls();
+    const made = calls(kept);
     expect(made.map(({ args, input }) => [args[0], input])).toEqual([
       ["clang", said],
       ["clang", said],
@@ -145,7 +98,7 @@ posix(
     for (const call of made) {
       expect(call.args.join(" ")).not.toMatch(VALUES);
       expect(call.named).toEqual([]);
-      expect(call.temp.startsWith(temp)).toBe(true);
+      expect(dirname(call.temp)).toBe(out);
       expect(call.mode).toBe(0o700);
     }
     // The module itself holds them, and nothing else does.
@@ -159,7 +112,7 @@ posix(
   "#4249: a failed compile keeps the compiler's words without a client, hides them with one, and leaves no file",
   async () => {
     const failure = (env: NodeJS.ProcessEnv) =>
-      buildConnections(join(out, "connections.node"), env, xcrun("fails")).then(
+      buildConnections(join(out, "connections.node"), env, xcrun(kept, "fails")).then(
         () => "",
         (error: unknown) => inspect(error, { depth: null }),
       );
@@ -212,7 +165,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const)
           `import { buildConnections, takeConnections } from ${JSON.stringify(packaging)};
 process.execPath = ${JSON.stringify(join(kept, "bin/node"))};
 ${listener(signal)}
-await buildConnections(${JSON.stringify(join(out, "connections.node"))}, takeConnections(process.env), ${JSON.stringify(xcrun("hangs"))}).catch(() => new Promise(() => {}));
+await buildConnections(${JSON.stringify(join(out, "connections.node"))}, takeConnections(process.env), ${JSON.stringify(xcrun(kept, "hangs"))}).catch(() => new Promise(() => {}));
 `,
         );
         const build = spawn(process.execPath, [script], {
@@ -225,7 +178,7 @@ await buildConnections(${JSON.stringify(join(out, "connections.node"))}, takeCon
           build.once("close", (...how) => resolve(how)),
         );
         await vi.waitFor(() => expect(existsSync(join(kept, "pids")), said).toBe(true), 10_000);
-        await vi.waitFor(() => expect(holding(temp).length).toBeGreaterThan(3), 10_000);
+        await vi.waitFor(() => expect(holding(out).length).toBeGreaterThan(3), 10_000);
         const pids = readFileSync(join(kept, "pids"), "utf8").split(" ").map(Number);
         // A build that failed to end them leaves none of them behind all the same.
         onTestFinished(() => {

@@ -315,6 +315,15 @@ button.b-job-text {
   cursor: text;
 }
 
+.b-job-changed {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  text-align: left;
+  color: var(--text-faint);
+}
+
 .b-job-text[data-empty] {
   color: var(--text-faint);
 }

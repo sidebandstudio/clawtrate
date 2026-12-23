@@ -18,6 +18,7 @@ import {
   SKILL_DESCRIPTION_REFUSED,
   SKILL_NAME_REFUSED,
 } from "../bots/skill-edits.ts";
+import { keepShared } from "../bots/changes.ts";
 import { createCopies, type LibraryCopies } from "./copies.ts";
 import {
   LIBRARY_SKILL_FILES_MAX,
@@ -368,6 +369,31 @@ export function createLibrary(options: {
   const timer = setInterval(tidy, LIBRARY_CLEAN_EVERY_MS);
   timer.unref();
   const copies = createCopies({ record, rows, botsRoot, store, now });
+  /**
+   * A call that changes what bots share: with a team, kept as a change of each bot it reaches, but
+   * for the one whose own skill or copy becomes the shared one, or is its own again (`sharerOf`).
+   */
+  const changeFrom = (
+    sharerOf: (payload: Payload) => unknown,
+    fn: (payload: Payload, caller: Caller | undefined) => unknown,
+  ): LibraryCall =>
+    answer((payload, caller) => {
+      const by = { from: caller?.from, at: now(), sharer: sharerOf(payload) };
+      return keepShared(record, rows, () => fn(payload, caller), by);
+    });
+  const change = (fn: (payload: Payload, caller: Caller | undefined) => unknown): LibraryCall =>
+    changeFrom(() => undefined, fn);
+  const copyFrom = ({ botId }: Payload): unknown => botId;
+  const sharedFrom = ({ text: written, botId }: Payload): unknown =>
+    written === undefined ? botId : undefined;
+  /** The bot whose skill or copy the version an undo takes back was made from. */
+  const undoneFrom = ({ skillId, versionId, botId }: Payload): unknown => {
+    if (botId !== undefined || typeof skillId !== "string") return undefined;
+    return rows
+      .history(skillId)
+      .find((each) => each.fromBotId && (versionId === undefined || each.versionId === versionId))
+      ?.fromBotId;
+  };
 
   return {
     clean,
@@ -483,7 +509,7 @@ export function createLibrary(options: {
        * the bot `botId`'s own `skills/<name>/`, every file, which stays on for it too. Refused when one
        * of `botIds` has another skill of that name, unless `archiveOwn` says it goes to its archive.
        */
-      "library.share": answer((payload, caller) => {
+      "library.share": changeFrom(sharedFrom, (payload, caller) => {
         const name = skillName(payload);
         const { botIds = [] } = payload;
         if (!Array.isArray(botIds)) throw new LibraryRefusal(BAD_REQUEST);
@@ -521,7 +547,7 @@ export function createLibrary(options: {
       }),
       // A new `SKILL.md`, whole, for the version `versionId`: refused once the skill changed since.
       // With `botId` instead of `text`, every file as that bot changed its copy, which is `hash`.
-      "library.edit": answer((payload, caller) => {
+      "library.edit": changeFrom(copyFrom, (payload, caller) => {
         const skillId = text(payload, "skillId");
         const versionId = text(payload, "versionId");
         const { name } = rows.current(skillId);
@@ -563,7 +589,7 @@ export function createLibrary(options: {
         );
       }),
       // A new name, in the library and on `SKILL.md`'s `name:` line, for the version `versionId`.
-      "library.rename": answer((payload, caller) => {
+      "library.rename": change((payload, caller) => {
         const skillId = text(payload, "skillId");
         const versionId = text(payload, "versionId");
         const name = skillName(payload);
@@ -582,7 +608,7 @@ export function createLibrary(options: {
           ),
         );
       }),
-      "library.switch": answer((payload, caller) => {
+      "library.switch": change((payload, caller) => {
         const skillId = text(payload, "skillId");
         if (typeof payload.on !== "boolean") throw new LibraryRefusal(BAD_REQUEST);
         // Off is for any bot the record has; on only for one that runs here.
@@ -599,7 +625,7 @@ export function createLibrary(options: {
       // A switch with `archiveOwn` as if it never was; an edit from a bot's copy, by the version
       // `versionId` it made; or, with neither, a whole share of a bot's own skill. Each bot has its
       // own again, one in the archive from its next run.
-      "library.undo": answer((payload, caller) => {
+      "library.undo": changeFrom(undoneFrom, (payload, caller) => {
         const skillId = text(payload, "skillId");
         const { botId, versionId } = payload;
         if (botId !== undefined) {
@@ -610,11 +636,11 @@ export function createLibrary(options: {
         return {};
       }),
       // Off every bot at once, kept with its switches until `library.restore` or its text goes.
-      "library.delete": answer((payload, caller) => {
+      "library.delete": change((payload, caller) => {
         rows.remove(text(payload, "skillId"), caller?.from, now());
         return {};
       }),
-      "library.restore": answer((payload, caller) => {
+      "library.restore": change((payload, caller) => {
         rows.restore(text(payload, "skillId"), caller?.from, now());
         sweep();
         return {};

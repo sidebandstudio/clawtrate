@@ -27,6 +27,7 @@ import { titlePerson } from "../turns/speaker.ts";
 import { ITEMS, toItem } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes } from "./commands.ts";
+import { ANYONES, LAST_SHOWN } from "./shown.ts";
 import { drawnWords } from "./words.ts";
 
 /** Length of a message excerpt. A missed run has a complete plain preview. */
@@ -285,7 +286,8 @@ function routineTasks(db: DatabaseSync): Map<string, ShellRoutine> {
  */
 const ACTIVITY_AT = `COALESCE(
   (SELECT recent.created_at FROM (SELECT created_at, check_in_id, turn_id, ordinal FROM messages
-      WHERE task_id = tasks.id ORDER BY ordinal DESC LIMIT ${ACTIVITY_SCAN_ROWS}) AS recent
+      WHERE task_id = tasks.id AND ${ANYONES}
+      ORDER BY ordinal DESC LIMIT ${ACTIVITY_SCAN_ROWS}) AS recent
     WHERE recent.check_in_id IS NULL AND NOT EXISTS (SELECT 1 FROM turns
       JOIN messages AS asked ON asked.id = turns.message_id
       WHERE turns.id = recent.turn_id AND asked.check_in_id IS NOT NULL)
@@ -317,7 +319,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
          (tasks.can_use_mac > 0 AND EXISTS (SELECT 1 FROM bots
            WHERE bots.id = tasks.bot_id AND bots.works_on IS NULL)) AS may_use_mac
        FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
-         AND last.ordinal = (SELECT MAX(ordinal) FROM messages WHERE task_id = tasks.id)
+         AND last.ordinal = ${LAST_SHOWN}
        WHERE tasks.archived_at IS NULL
        ORDER BY tasks.pinned DESC, COALESCE(last.created_at, tasks.created_at) DESC,
          tasks.rowid DESC`,

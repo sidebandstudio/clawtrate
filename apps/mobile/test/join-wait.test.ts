@@ -286,6 +286,89 @@ describe("#4647: a phone already connected lets a new device in", () => {
     expect(await join.outcome).toBe("join-declined");
   });
 
+  it("#4124: a tap on an alert answered on another device says so and sends nothing", async () => {
+    const set = await engine();
+    const phone = await connectedPhone(set);
+    const answers: BridgeCommand[] = [];
+    asking({
+      client: phone.client,
+      session: {
+        apply: (command) => {
+          if (command.type === "answerJoin") answers.push(command);
+          return phone.session.apply(command);
+        },
+      },
+    });
+    const other = createEngineClient({ open, credential: SECRET });
+    onTestFinished(() => other.stop());
+    await other.connect({ url: set.url });
+    const count = alerts.length;
+
+    const join = await waitingJoin(set, phoneCodes().codes);
+    const asked = await nextAlert(count + 1);
+    const { id } = phone.client.state.joining!.requests[0]!;
+    await createEngineSession(other).apply({ type: "answerJoin", requestId: id, yes: false });
+    expect(await join.outcome).toBe("join-declined");
+    await until(() => phone.client.state.joining?.answered?.id === id, "the answer");
+    asked.press(JOIN_WORDS.letIn);
+    expect((await nextAlert(count + 2)).title).toBe("Answered on another device.");
+    expect(answers).toEqual([]);
+  });
+
+  it("#4124: when this phone's own answer went and only its reply was lost, a tap on the alert that asked again says nothing and sends nothing", async () => {
+    const set = await engine();
+    const phone = await connectedPhone(set);
+    const answers: BridgeCommand[] = [];
+    asking({
+      client: phone.client,
+      session: {
+        apply: (command) => {
+          if (command.type !== "answerJoin") return phone.session.apply(command);
+          answers.push(command);
+          return Promise.reject(new Error("The connection dropped."));
+        },
+      },
+    });
+    const count = alerts.length;
+
+    const join = await waitingJoin(set, phoneCodes().codes);
+    const { id } = phone.client.state.joining!.requests[0]!;
+    (await nextAlert(count + 1)).press(JOIN_WORDS.letIn);
+    (await nextAlert(count + 2)).press("OK");
+    const again = await nextAlert(count + 3);
+    // The engine takes the answer only now: the phone had asked again, still told it waits.
+    await phone.session.apply(answers[0]!);
+    expect(await join.outcome).toBe("paired");
+    await until(() => phone.client.state.joining?.answered?.id === id, "the answer");
+    again.press(JOIN_WORDS.letIn);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(alerts.slice(count).map(([title]) => title)).toEqual([
+      "Let a new device in?",
+      "Couldn't send your answer. Try again.",
+      "Let a new device in?",
+    ]);
+    expect(answers).toHaveLength(1);
+  });
+
+  it("#4124: an empty list of waiting devices asks nothing, before a device waits and after", async () => {
+    const set = await engine();
+    const phone = await connectedPhone(set);
+    await until(() => phone.client.state.joining !== undefined, "the list");
+    expect(phone.client.state.joining).toEqual({ letIn: true, requests: [] });
+    const count = alerts.length;
+    asking(phone);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(alerts).toHaveLength(count);
+
+    const join = await waitingJoin(set, phoneCodes().codes);
+    (await nextAlert(count + 1)).press(JOIN_WORDS.no);
+    expect(await join.outcome).toBe("join-declined");
+    await until(() => phone.client.state.joining?.requests.length === 0, "the empty list again");
+    expect(phone.client.state.joining?.answered).toMatchObject({ yes: false });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(alerts).toHaveLength(count + 1);
+  });
+
   it("#4124: an answer that didn't go says to try again, and the device is asked about again", async () => {
     const set = await engine();
     const phone = await connectedPhone(set);

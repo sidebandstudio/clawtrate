@@ -185,7 +185,9 @@ async function keepCommands(page: Page, held = false) {
     kept.commands = [];
     fixture.invoke = (command) => {
       kept.commands.push(command);
-      return held ? new Promise(() => {}) : Promise.resolve();
+      return held
+        ? new Promise(() => {})
+        : Promise.resolve(command.type === "readBotChanges" ? [] : undefined);
     };
   }, held);
 }
@@ -266,11 +268,11 @@ async function expectGreyRefusal(page8: Locator, sentence: string) {
   await expect(line).toHaveText(sentence);
   await expect(line).toHaveClass("b-hint");
 }
-/** The commands kept, but the bots' job reads, which `jobReads` counts. */
+/** The commands kept, but reads of who changed a bot, and of the bots' jobs, which `jobReads` counts. */
 const commands = (page: Page) =>
   page.evaluate(() =>
     (window as unknown as { commands: Record<string, unknown>[] }).commands.filter(
-      (each) => each.type !== "readBotJob",
+      (each) => each.type !== "readBotJob" && each.type !== "readBotChanges",
     ),
   );
 /** How many times each bot's job was read since the commands were kept, by bot id. */
