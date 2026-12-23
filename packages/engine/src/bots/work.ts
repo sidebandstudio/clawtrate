@@ -274,7 +274,7 @@ export function botEffectHandlers(
       }
     }),
     "bot.restore": report("restore", (payload) => ({
-      bot: restoreBot(botsRoot, entryOf(payload) ?? ""),
+      bot: restoreBot(botsRoot, entryOf(payload) ?? "", heldNow(text(payload, "botId")).createdAt),
     })),
     "bot.purge": report("purge", (payload) => {
       const entry = entryOf(payload);

@@ -83,7 +83,7 @@ const EVERY: Record<Kind, 0> = {
   setCommandMachine: 0, setBotWorkspace: 0, setMachineDefaults: 0, renameMachine: 0,
   removeMachine: 0, renameDevice: 0, removeDevice: 0, makePhoneCode: 0, readPhoneCodeUse: 0,
   removePhoneCodeDevice: 0, readDeviceRequests: 0, takeDevicePrompt: 0, approveDevice: 0,
-  approveMoreAccess: 0, refuseDevice: 0, readBotDelete: 0, deleteBot: 0, finishBotDelete: 0,
+  approveMoreAccess: 0, refuseDevice: 0, readBotDelete: 0, deleteBot: 0, finishBotDelete: 0, restoreBot: 0,
   readBotCopy: 0, duplicateBot: 0, checkBotCopy: 0, retryBotCopy: 0, findBotCopy: 0,
   readBotExport: 0, checkBotImport: 0, importBot: 0,
   helpReadAgain: 0, switchToClaudeCode: 0,

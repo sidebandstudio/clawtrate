@@ -13,11 +13,11 @@ import {
   PictureSaveRefused,
   reviewOf,
 } from "@clawtrate/core";
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { CHANGED_SINCE_READ, type BotPurged } from "../src/index.ts";
+import { CHANGED_SINCE_READ, RETRY_FIRST_MS, type BotPurged } from "../src/index.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 describe("a bot's files on the engine", () => {
@@ -312,6 +312,111 @@ describe("deleting a bot the dialog no longer shows as it is", () => {
     expect(removals()).toHaveLength(1);
     expect(await me.apply(remove)).toMatchObject({ kind: "changed", reason: "gone" });
     expect(removals()).toHaveLength(1);
+  });
+});
+
+describe("Undo of a delete that kept the bot's folder", () => {
+  /** Ada, deleted with her folder kept as the dialog does it, on a peer made with `options`. */
+  async function deleted(options: Parameters<typeof peer>[1] = {}) {
+    const { address, home } = await engine([]);
+    const me = await peer(address, options);
+    const botId = await bot(me, "Ada");
+    await me.apply({ type: "newTask", botId, label: "Plan" });
+    const tasks = me.client.state.tasksByBot[botId];
+    const shown = await me.apply({ type: "readBotDelete", botId });
+    expect(shown).toMatchObject({ restorable: true, ends: { accounts: false, links: false } });
+    const at = stamp(me.client);
+    await me.apply({
+      type: "deleteBot",
+      ...{ botId, stamp: at, deleteFiles: false, reviewed: reviewOf(shown), typed: "Ada" },
+    });
+    expect(me.client.state.bots).toEqual([]);
+    const undo = () => me.apply({ type: "restoreBot", botId, stamp: at });
+    const sent = () =>
+      me.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.kind === "bot.restore");
+    return { address, home, me, botId, tasks, at, undo, sent };
+  }
+
+  it("#4726: the bot is back with its tasks here and in another window, and a second Undo sends nothing", async () => {
+    const { address, me, botId, tasks, undo, sent } = await deleted();
+    const other = await peer(address);
+    await connected(other.client);
+    expect(other.client.state.bots).toEqual([]);
+    expect(await undo()).toEqual({ kind: "restored" });
+    expect(me.client.state.bots.map((each) => each.name)).toEqual(["Ada"]);
+    expect(me.client.state.tasksByBot[botId]).toEqual(tasks);
+    await until(other.client, (state) => state.bots.some((each) => each.id === botId));
+    expect(await undo()).toEqual({ kind: "restored" });
+    expect(sent()).toHaveLength(1);
+  });
+
+  it("#4726: with another folder in its place the bot stays deleted, and Undo works once that is gone", async () => {
+    const { home, me, botId, undo, sent } = await deleted();
+    const place = join(home, "bots", botId);
+    mkdirSync(place);
+    const taken = { kind: "refused", message: "Another folder is in its place.", again: true };
+    expect(await undo()).toEqual(taken);
+    // The same reason again is this try's own answer.
+    expect(await undo()).toEqual(taken);
+    expect(me.client.state.bots).toEqual([]);
+    rmSync(place, { recursive: true });
+    expect(await undo()).toEqual({ kind: "restored" });
+    expect(sent()).toHaveLength(3);
+  });
+
+  it("#4726: with its folder gone, the bot stays deleted and Undo isn't offered again", async () => {
+    const { home, me, undo } = await deleted();
+    rmSync(join(home, "bots", ".removed"), { recursive: true });
+    const message = "Its folder is gone.";
+    expect(await undo()).toEqual({ kind: "refused", message, again: false });
+    expect(me.client.state.bots).toEqual([]);
+  });
+
+  it("#4726: an engine without the command is said, and Undo isn't offered again", async () => {
+    const { me, undo } = await deleted({
+      rewrite: (frame) => {
+        if (frame.kind === "bot.restore") frame.kind = "bot.unheard";
+      },
+    });
+    const message = "This engine can't bring it back.";
+    expect(await undo()).toEqual({ kind: "refused", message, again: false });
+    expect(me.client.state.bots).toEqual([]);
+  });
+
+  it("#4726: Undo is held to the engine, not to the connection the bot was deleted on", async () => {
+    const { me, botId, at, sent } = await deleted();
+    const elsewhere = { ...at, gatewayId: "another" };
+    expect(await me.apply({ type: "restoreBot", botId, stamp: elsewhere })).toEqual({
+      kind: "refused",
+      message: "Clawtrate is connected to another computer now.",
+      again: false,
+    });
+    expect(sent()).toEqual([]);
+    // As after the same engine restarted, which counts the connection's target up.
+    const before = { ...at, target: at.target - 1 };
+    expect(await me.apply({ type: "restoreBot", botId, stamp: before })).toEqual({
+      kind: "restored",
+    });
+  });
+
+  it("#4726: a connection that drops before the answer says so at once, and Undo works when it is back", async () => {
+    const { me, undo, sent } = await deleted();
+    me.cut.after = (frame) => frame.kind === "bot.restore";
+    expect(await undo()).toEqual({
+      kind: "refused",
+      message: "The connection dropped before the answer came.",
+      again: true,
+    });
+    expect(await undo()).toEqual({
+      kind: "refused",
+      message: "Not connected to the engine.",
+      again: true,
+    });
+    me.clock.advance(RETRY_FIRST_MS);
+    await connected(me.client);
+    // The reconnect sent nothing by itself.
+    expect(sent()).toHaveLength(1);
+    expect(await undo()).toEqual({ kind: "restored" });
   });
 });
 

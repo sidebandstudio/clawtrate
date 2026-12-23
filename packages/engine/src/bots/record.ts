@@ -1957,10 +1957,13 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       String(botId),
     );
   },
+  // A removed bot asked to be put back, or deleted for good, again has no reason until this try has
+  // its own: who waits on it can tell the two apart.
   "bot.requested"(db, event) {
-    db.prepare("UPDATE bots SET pending = pending + 1 WHERE id = ?").run(
-      String(event.payload.botId),
-    );
+    db.prepare(
+      `UPDATE bots SET pending = pending + 1,
+         failure = CASE WHEN status = 'removed' THEN NULL ELSE failure END WHERE id = ?`,
+    ).run(String(event.payload.botId));
   },
   "bot.settled"(db, event) {
     const { payload } = event;
