@@ -456,6 +456,33 @@ describe("Stop in a bot team's chat", () => {
     }
   });
 
+  it("#4741: reaches a run below a task that was deleted, or one whose bot was purged", () => {
+    const e = homes();
+    const chat = e.chat();
+    const lead = e.says(chat);
+    const below = ["june", "otto"].map((botId) => {
+      const helper = e.begin(botId, e.asks(lead, botId).taskId);
+      const kai = e.begin("kai", e.asks(helper, "kai").taskId);
+      e.ends(helper, "finished");
+      return { helper, kai };
+    });
+    e.ends(lead, "finished");
+    e.commit("task.delete", { taskId: below[0]!.helper.taskId });
+    e.db.prepare("UPDATE bots SET status = 'removed' WHERE id = 'otto'").run();
+    e.commit("bot.settle", { botId: "otto", work: "purge", ok: true });
+    expect(e.atWork()).toEqual(["kai", "kai"]);
+    const atWork = () =>
+      e
+        .record()
+        .shell()
+        .tasks.find(({ id }) => id === chat)?.teamChat?.atWork;
+    expect(atWork()).toBe(true);
+
+    e.commit("botTeam.stop", { taskId: chat });
+    expect(e.atWork()).toEqual([]);
+    expect(atWork()).toBe(false);
+  });
+
   it("#4322: is only for a team's chat, and does nothing when nobody works there", () => {
     const e = homes();
     const chat = e.chat();
@@ -527,6 +554,19 @@ describe("a helper's run that didn't finish", () => {
     expect(heard(e, two.chat)).toMatchObject([{ text: BROKE_LINE, told: true }]);
   });
 
+  it("#4741: a Stop while the time limit ends a run tells the lead nothing", () => {
+    const e = homes();
+    for (const stop of ["botTeam.stop", "turn.stop"]) {
+      const { chat, june } = asked(e);
+      e.commit("turn.limit", { turnId: june.turnId });
+      e.commit(stop, { taskId: chat, turnId: june.turnId });
+      e.ends(june, "stopped");
+      expect(heard(e, chat)).toEqual([]);
+      expect(e.atWork()).toEqual([]);
+      expect(e.turns(june.taskId)[0]).toMatchObject({ status: "stopped", stopReason: null });
+    }
+  });
+
   it("#4322: a call that still waits is told by itself; one whose wait ended is told with no run", () => {
     const e = homes();
     const waits = asked(e, { replyBack: false });
@@ -537,6 +577,24 @@ describe("a helper's run that didn't finish", () => {
     e.ends(late.june, "failed", BROKE);
     expect(heard(e, late.chat)).toMatchObject([{ text: BROKE_LINE }]);
     expect(e.atWork()).toEqual([]);
+  });
+
+  it("#4741: one that failed as the call's wait ended, before it heard, is told the lead once", () => {
+    const e = homes();
+    const waited = asked(e, { replyBack: false });
+    e.ends(waited.june, "failed", BROKE);
+    expect(heard(e, waited.chat)).toEqual([]);
+    e.commit("handoff.late", { taskId: waited.june.taskId });
+    e.commit("handoff.late", { taskId: waited.june.taskId });
+    const line = { text: BROKE_LINE, fromBot: "june", fromTask: waited.june.taskId, told: true };
+    expect(heard(e, waited.chat)).toEqual([line]);
+    expect(e.atWork()).toEqual([]);
+    // Its program gave the call up while the lead's run went on: the word starts a run there.
+    const gaveUp = asked(e, { replyBack: false });
+    e.ends(gaveUp.june, "failed", BROKE);
+    e.commit("handoff.late", { taskId: gaveUp.june.taskId, back: true });
+    expect(heard(e, gaveUp.chat)).toEqual([{ ...line, fromTask: gaveUp.june.taskId }]);
+    expect(e.atWork()).toEqual(["pip"]);
   });
 
   it("#4322: a restart that ends two helpers' runs tells the lead of each", () => {

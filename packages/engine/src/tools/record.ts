@@ -19,6 +19,7 @@ import {
   nextOrdinal,
   replyRun,
   sendToTask,
+  unfinishedBack,
   whyCommandRefused,
   whyNotRunnable,
 } from "../turns/commands.ts";
@@ -489,7 +490,8 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
    * task the call was made in when it comes, with no turn of its own. With `back`, its program gave
    * the call up while its run went on, and the reply starts a turn there, as one not waited for
    * does, unless that run then ends without finishing. One that came already, its task's first turn
-   * finished, comes back now, unless it is back there already.
+   * finished, comes back now, unless it is back there already. In a bot team's chat, one that ended
+   * without finishing before the call heard is told now, as its end tells a call that waits no more.
    */
   "handoff.late"(state, command, newId) {
     const taskId = typeof command.payload.taskId === "string" ? command.payload.taskId : "";
@@ -497,12 +499,22 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (handoff?.tool !== "message_bot" || handoff.replyBack || handoff.replyLate) return NONE;
     const back = command.payload.back === true;
     const first = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
+    const late: NewEvent = {
+      kind: "handoff.late",
+      taskId: handoff.sourceTaskId,
+      payload: { taskId, ...(back && { back }) },
+    };
     if (first?.status === "queued" || first?.status === "running") {
-      const payload = { taskId, ...(back && { back }) };
-      return {
-        events: [{ kind: "handoff.late", taskId: handoff.sourceTaskId, payload }],
-        effects: [],
-      };
+      return { events: [late], effects: [] };
+    }
+    if (
+      first !== undefined &&
+      first.status !== "finished" &&
+      state.botTeamChat(handoff.sourceTaskId)
+    ) {
+      const now = back ? { ...handoff, gaveUp: true } : { ...handoff, replyLate: true };
+      const told = unfinishedBack(state, now, first, newId, first.failureKind);
+      return told.events.length === 0 ? NONE : { ...told, events: [late, ...told.events] };
     }
     if (first?.status !== "finished" || cameBack(state, handoff) !== undefined) return NONE;
     if (back) return replyRun(state, { ...handoff, gaveUp: true }, first, newId);

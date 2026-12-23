@@ -713,7 +713,8 @@ export function firstMessage(
 
 /**
  * Stops a turn. One that has not started is removed with its message, as a cancel does: the agent
- * never had it, so it is not part of the conversation.
+ * never had it, so it is not part of the conversation. A person's Stop of one the engine is
+ * stopping already (`reason`) takes over as why it stopped, as its program is being ended anyway.
  */
 export function stopTurn(turn: Turn, reason?: StopReason): Decided {
   const { id: turnId, taskId } = turn;
@@ -726,10 +727,13 @@ export function stopTurn(turn: Turn, reason?: StopReason): Decided {
     const payload = { turnId, messageId: turn.messageId };
     return { events: [{ kind: "turn.cancelled", taskId, payload }], effects: [] };
   }
-  if (turn.status !== "running" || turn.stopRequested) return NOTHING;
+  if (turn.status !== "running") return NOTHING;
+  if (turn.stopRequested && (reason !== undefined || turn.stopReason === null)) return NOTHING;
   const payload = { turnId, handed: turn.handed, ...(reason === undefined ? {} : { reason }) };
+  const stopping: NewEvent = { kind: "turn.stopping", taskId, payload };
+  if (turn.stopRequested) return { events: [stopping], effects: [] };
   return {
-    events: [{ kind: "turn.stopping", taskId, payload }],
+    events: [stopping],
     effects: [{ kind: "turn.interrupt", payload: { taskId, turnId } }],
   };
 }
@@ -1102,11 +1106,8 @@ function repliedBack(
   const asked = askedInTeam(state, turn);
   const stopped = turn.stopRequested && turn.stopReason === null;
   if (status !== "finished") {
-    if (asked?.turnId !== turn.id || stopped || !(asked.replyBack || asked.replyLate)) return none;
-    const line = unfinishedLine(state, turn, failureKind);
-    return asked.replyLate || (asked.gaveUp && isStopping(state, asked))
-      ? { events: lateReply(state, asked, turn, newId, line), effects: [] }
-      : replyRun(state, asked, turn, newId, line);
+    if (asked === undefined || !(asked.replyBack || asked.replyLate)) return none;
+    return unfinishedBack(state, asked, turn, newId, failureKind);
   }
   if (asked && (stopped || asked.turnId !== turn.id)) {
     // A call that still waits is given the answer itself.
@@ -1133,6 +1134,27 @@ function repliedBack(
   }
   if (!handoff.replyBack) return none;
   return replyRun(state, handoff, turn, newId);
+}
+
+/**
+ * The engine's word, in a bot team's chat, that `turn`, the first run `asked` started, ended
+ * without finishing, told where it was asked as a reply its call no longer waits for comes back.
+ * Nothing for a retry's run, or one the person stopped.
+ */
+export function unfinishedBack(
+  state: StateView,
+  asked: Handoff,
+  turn: Turn,
+  newId: () => string,
+  failureKind: unknown,
+): Decided {
+  if (asked.turnId !== turn.id || (turn.stopRequested && turn.stopReason === null)) {
+    return { events: [], effects: [] };
+  }
+  const line = unfinishedLine(state, turn, failureKind);
+  return asked.replyLate || (asked.gaveUp && isStopping(state, asked))
+    ? { events: lateReply(state, asked, turn, newId, line), effects: [] }
+    : replyRun(state, asked, turn, newId, line);
 }
 
 /** Whether the run that made the handoff's call, or a retry of it, is being stopped. */

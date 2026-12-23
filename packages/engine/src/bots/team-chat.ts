@@ -86,6 +86,12 @@ export interface BotTeamChatView {
 
 const LIST = (at: number) => `(SELECT value FROM json_each(?${at}))`;
 
+/**
+ * A task whose hand-off went with the task that started it, deleted or with its bot: its chain of
+ * starts (`tasks/chain.ts`), which a deletion leaves as it was, says what it is under instead.
+ */
+const START_GONE = "tasks.started_by_task NOT IN (SELECT id FROM tasks)";
+
 /** ?1 the chat, ?2 its lead, ?3 what is left out, ?4 how many. */
 const SAID_IN_CHAT = `SELECT id, at FROM (
     SELECT m.id, m.created_at AS at, m.ordinal AS n FROM messages m
@@ -192,7 +198,9 @@ export const botTeamChatView = (db: DatabaseSync): BotTeamChatView => ({
       .prepare(
         `WITH RECURSIVE above(id, up) AS (SELECT ?, 0
            UNION SELECT handoffs.source_task_id, up + 1 FROM above
-             JOIN handoffs ON handoffs.task_id = above.id)
+             JOIN handoffs ON handoffs.task_id = above.id
+           UNION SELECT json_extract(link.value, '$.taskId'), up + 1 + link.key FROM above
+             JOIN tasks ON tasks.id = above.id AND ${START_GONE}, json_each(tasks.chain_json) AS link)
          SELECT chat.task_id, chat.team_id, chat.members_json, chat.route, tasks.bot_id, team.name, team.goal
          FROM above JOIN bot_team_chats AS chat ON chat.task_id = above.id
            JOIN tasks ON tasks.id = chat.task_id
@@ -259,7 +267,9 @@ export const botTeamChatView = (db: DatabaseSync): BotTeamChatView => ({
   tasksUnder: (taskId) =>
     db
       .prepare(
-        `WITH RECURSIVE under(id) AS (SELECT task_id FROM handoffs WHERE source_task_id = ?
+        `WITH RECURSIVE under(id) AS (SELECT task_id FROM handoffs WHERE source_task_id = ?1
+           UNION SELECT tasks.id FROM tasks, json_each(tasks.chain_json) AS link
+             WHERE json_extract(link.value, '$.taskId') = ?1 AND ${START_GONE}
            UNION SELECT handoffs.task_id FROM under
              JOIN handoffs ON handoffs.source_task_id = under.id)
          SELECT tasks.id FROM under JOIN tasks ON tasks.id = under.id ORDER BY tasks.rowid`,

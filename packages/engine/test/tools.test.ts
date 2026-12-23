@@ -5417,7 +5417,11 @@ describe("a person's Stop of a turn and the runs its message_bot calls started (
     const limited = e.commit("turn.limit", { turnId: ada.turnId });
     expect(limited.events.map((event) => event.kind)).toEqual(["turn.stopping"]);
     expect(firstTurn(e, toBo)?.stopRequested).toBe(false);
-    // Asked to stop already, the person's Stop adds nothing.
+    // Asked to stop already, the person's Stop takes over as the reason (#4741), and reaches no more.
+    const stop = e.commit("turn.stop", { turnId: ada.turnId }).events;
+    expect(stop.map(({ kind, payload }) => [kind, payload.reason])).toEqual([
+      ["turn.stopping", undefined],
+    ]);
     expect(e.commit("turn.stop", { turnId: ada.turnId }).events).toEqual([]);
     await vi.waitFor(() => expect(e.record.snapshot(ada.taskId).turns[0]?.status).toBe("stopped"));
     // Ended, it gives no Stop of what it started.
