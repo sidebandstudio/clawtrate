@@ -490,6 +490,18 @@ jobs:
           if ($ran.numPassedTests -ne 20 -or $ran.numFailedTests -ne 0) {
             throw "Expected the 20 cases for a person's files on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
           }
+      # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
+      - uses: actions/cache@v6
+        with:
+          path: ~/AppData/Local/electron/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
+      - run: node -e "require('electron')"
+        working-directory: apps/desktop
+      # The variable makes a missing binary fail the check instead of skipping it.
+      - name: Check Electron's secure storage across a restart on Windows
+        run: pnpm exec vitest run apps/desktop/test/windows-secure-storage.test.ts
+        env:
+          CLAWTRATE_WINDOWS_SAFE_STORAGE_TESTS: "1"
       # Skipped elsewhere: Tailscale's command line found only at its installer's full path, in a
       # Program Files folder of the test's own, and run there with no shell and within its time and
       # output bounds; the engine's entry added and removed through it, a device let in by its host
@@ -514,18 +526,6 @@ jobs:
           if ($ran.numPassedTests -ne 1 -or $ran.numFailedTests -ne 0) {
             throw "Expected the 1 case for With Tailscale from the desktop host to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
           }
-      # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
-      - uses: actions/cache@v6
-        with:
-          path: ~/AppData/Local/electron/Cache
-          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
-      - run: node -e "require('electron')"
-        working-directory: apps/desktop
-      # The variable makes a missing binary fail the check instead of skipping it.
-      - name: Check Electron's secure storage across a restart on Windows
-        run: pnpm exec vitest run apps/desktop/test/windows-secure-storage.test.ts
-        env:
-          CLAWTRATE_WINDOWS_SAFE_STORAGE_TESTS: "1"
       # It takes about a minute. A stuck app should cost minutes, not the job's whole limit.
       - run: pnpm test:desktop-updates
         timeout-minutes: 5
