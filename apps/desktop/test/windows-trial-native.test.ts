@@ -1,0 +1,422 @@
+// The Windows upgrade trial's first-window probe (e2e-packaged/windows-beta/first-window.ts), run
+// natively as the trial runs it: its script in Windows PowerShell 5.1, against real Electron
+// windows of this file's own. Each window shows a page this file writes, either the rows the trial
+// presses, shaped as the app's rail renders them, or something wrong. The probe must read the page
+// through UI Automation by the window's process ID alone, press its rows, find the lock Electron
+// holds on the data folder, and fail a window that shows no bot, sits on a folder no app holds or
+// has an error dialog open. No installer, signing key, feed or network is used, and nothing presses
+// a key or moves the mouse: a press is UI Automation's Invoke on a button in the page.
+//
+// It opens windows on the desktop, so it runs only on a disposable GitHub-hosted Windows runner,
+// and only when CLAWTRATE_WINDOWS_TRIAL_NATIVE_TESTS=1 asks for it. The variable also makes another
+// machine or a missing Electron binary fail the check instead of skipping it. Every folder Electron
+// is given is inside one this file makes and removes, the folders a start of Electron or the app
+// would use in the runner account's own application data must stay as they were, and the only
+// processes stopped are the ones this file started, by their handles.
+
+import { spawn, type ChildProcess } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { powershellAsync } from "../../../e2e-packaged/windows-beta/app.ts";
+import {
+  lookScript,
+  lookUntil,
+  ordinaryProfile,
+  parseLook,
+  row,
+  shows,
+  summary,
+  walkWindow,
+  type Look,
+  type Seen,
+} from "../../../e2e-packaged/windows-beta/first-window.ts";
+import { PRODUCT_NAME } from "../src/main/identity.ts";
+
+const DESKTOP = resolve(import.meta.dirname, "..");
+const PREFIX = "clawtrate-first-window-";
+
+/** The development Electron binary, read from its package: requiring the package would fetch it. */
+function electronBinary(): string | null {
+  try {
+    const dir = dirname(
+      createRequire(join(DESKTOP, "package.json")).resolve("electron/package.json"),
+    );
+    const path = join(dir, "dist", readFileSync(join(dir, "path.txt"), "utf8").trim());
+    return existsSync(path) ? path : null;
+  } catch {
+    return null;
+  }
+}
+
+const OPT_IN = process.env.CLAWTRATE_WINDOWS_TRIAL_NATIVE_TESTS === "1";
+/** A GitHub-hosted Windows runner: a machine made for one job and thrown away after it. */
+const HOSTED =
+  process.platform === "win32" &&
+  process.env.GITHUB_ACTIONS === "true" &&
+  process.env.RUNNER_ENVIRONMENT === "github-hosted";
+const electron = OPT_IN && HOSTED ? electronBinary() : null;
+
+it.runIf(OPT_IN)(
+  "#4005: the first window's native checks run on a disposable GitHub-hosted Windows runner, in Windows PowerShell 5.1, with the development Electron",
+  async () => {
+    expect(process.platform).toBe("win32");
+    expect(process.env.GITHUB_ACTIONS).toBe("true");
+    expect(process.env.RUNNER_ENVIRONMENT).toBe("github-hosted");
+    expect(electron).not.toBeNull();
+    // The PowerShell the trial runs its probe in.
+    expect(
+      await powershellAsync(
+        "'{0}.{1} {2}' -f $PSVersionTable.PSVersion.Major, $PSVersionTable.PSVersion.Minor, $PSVersionTable.PSEdition",
+      ),
+    ).toBe("5.1 Desktop");
+  },
+);
+
+/** The names the trial gives its bot, its second task and the reply that task holds (trial.ts). */
+const BOT = "Fern";
+const TASK = "Trial";
+const HELLO = "Hello from the scripted bot.";
+/** The title of the app's dialog when its engine can't start (src/engine/process.ts). */
+const DIALOG = "Clawtrate couldn't start";
+
+/** A page of the window's own. A press on a button with `data-shows` unhides the element it names. */
+const page = (body: string) => `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>${PRODUCT_NAME}</title></head>
+<body>
+${body}
+<script>
+  for (const button of document.querySelectorAll("[data-shows]"))
+    button.addEventListener("click", () => {
+      document.getElementById(button.dataset.shows).hidden = false;
+    });
+</script>
+</body>
+</html>
+`;
+
+// A bot and its tasks as the rail renders them while the engine is there (packages/ui/src/Rail.tsx):
+// each row a button named by its label that also opens a menu. The tasks show only after a press on
+// the bot, and the messages only after a press on the task, so a step passes only when its press
+// reached the page.
+const RAIL = page(`
+<ul aria-label="Bots">
+  <li><button type="button" aria-haspopup="menu" aria-label="${BOT}, idle" data-shows="tasks">${BOT}</button></li>
+</ul>
+<ul id="tasks" aria-label="${BOT}'s tasks" hidden>
+  <li><button type="button" aria-haspopup="menu" aria-label="Main">Main</button></li>
+  <li><button type="button" aria-haspopup="menu" aria-label="${TASK}" data-shows="messages">${TASK}</button></li>
+</ul>
+<main id="messages" hidden>
+  <p>Say hello</p>
+  <p>${HELLO}</p>
+</main>`);
+/** What a start on an empty data folder, or on another one, shows: no bot. */
+const EMPTY = page(
+  `<main><h1>Make your first bot</h1><button type="button">New bot</button></main>`,
+);
+/** A plain button, which opens no menu, under a heading that tells one app's page from another's. */
+const plain = (heading: string) =>
+  page(
+    `<h1>${heading}</h1><button type="button" data-shows="more">Show more</button><p id="more" hidden>More shown</p>`,
+  );
+
+// Electron's main script: the data folder and its lock as the app takes them, one window showing
+// the page, and a dialog when the job asks. It says it is ready, or why it failed, in a file.
+const MAIN = String.raw`
+const { app, BrowserWindow, dialog } = require("electron");
+const { readFileSync, renameSync, writeFileSync } = require("node:fs");
+const job = JSON.parse(readFileSync(process.argv[process.argv.length - 1], "utf8"));
+let told = false;
+function tell(outcome) {
+  if (told) return;
+  told = true;
+  writeFileSync(job.ready + ".part", JSON.stringify(outcome));
+  renameSync(job.ready + ".part", job.ready);
+}
+// Electron shows an uncaught error in a dialog of its own unless the app handles it.
+function failed(error) {
+  try {
+    tell({ failed: String((error && error.stack) || error) });
+  } finally {
+    app.exit(1);
+  }
+}
+process.on("uncaughtException", failed);
+process.on("unhandledRejection", failed);
+async function show() {
+  const win = new BrowserWindow({
+    title: job.title,
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+  });
+  await win.loadFile(job.page);
+  if (job.dialog) {
+    const box = {
+      type: "error",
+      title: job.dialog.title,
+      message: job.dialog.title,
+      detail: "Open Clawtrate again.",
+      buttons: ["OK"],
+    };
+    void (job.dialog.owned ? dialog.showMessageBox(win, box) : dialog.showMessageBox(box));
+  }
+  tell({ pid: process.pid });
+}
+try {
+  app.setPath("appData", job.appData);
+  app.setPath("userData", job.userData);
+  app.setPath("crashDumps", job.crashDumps);
+  app.disableHardwareAcceleration();
+  // The app's own lock on its data folder (src/main/index.ts), which the probe looks for.
+  if (!app.requestSingleInstanceLock()) throw new Error("another process holds this data folder");
+  app.whenReady().then(show).catch(failed);
+} catch (error) {
+  failed(error);
+}
+`;
+
+type Dialog = { owned: boolean; title: string };
+
+interface App {
+  pid: number;
+  /** The data folder it holds: where a person's own start of the app keeps its data. */
+  profile: string;
+}
+
+describe.skipIf(!electron)("the first window's probe against real Electron windows", () => {
+  let root: string;
+  /** Each running Electron and its end, so one left by a failure is stopped by its handle. */
+  const running: { child: ChildProcess; ended: Promise<void> }[] = [];
+
+  /** The folders a start of Electron or the app would use in the runner account's own data. */
+  const accountFolders = () =>
+    [ordinaryProfile(process.env.APPDATA!), join(process.env.APPDATA!, "Electron")].map(
+      (dir) => [dir, existsSync(dir) ? readdirSync(dir).sort() : null] as const,
+    );
+  let account: ReturnType<typeof accountFolders>;
+
+  beforeAll(() => {
+    account = accountFolders();
+    root = mkdtempSync(join(tmpdir(), PREFIX));
+    writeFileSync(join(root, "main.cjs"), MAIN);
+  });
+
+  afterEach(async () => {
+    for (const { child, ended } of running.splice(0)) {
+      child.kill();
+      await ended;
+    }
+  });
+
+  afterAll(() => {
+    // A helper of a stopped Electron can hold a file a moment longer: Node retries the removal.
+    if (root) rmSync(root, { recursive: true, maxRetries: 20, retryDelay: 500 });
+  });
+
+  /** Starts Electron on a data folder of its own in `name`, showing `body`; waits for its window. */
+  async function start(name: string, body: string, dialog: Dialog | null = null): Promise<App> {
+    const dir = join(root, name);
+    const home = join(dir, "home");
+    const appData = join(dir, "app-data");
+    const job = {
+      appData,
+      userData: ordinaryProfile(appData),
+      crashDumps: join(dir, "crash-dumps"),
+      page: join(dir, "page.html"),
+      ready: join(dir, "ready.json"),
+      title: PRODUCT_NAME,
+      dialog,
+    };
+    // Only what Windows needs, with the account's folders inside this run's.
+    const env = {
+      SystemRoot: process.env.SystemRoot,
+      HOME: home,
+      USERPROFILE: home,
+      APPDATA: join(home, "AppData", "Roaming"),
+      LOCALAPPDATA: join(home, "AppData", "Local"),
+      TEMP: join(dir, "temp"),
+      TMP: join(dir, "temp"),
+    };
+    for (const each of [job.userData, job.crashDumps, env.APPDATA, env.LOCALAPPDATA, env.TEMP])
+      mkdirSync(each, { recursive: true });
+    writeFileSync(job.page, body);
+    writeFileSync(join(dir, "job.json"), JSON.stringify(job));
+    const child = spawn(electron!, [join(root, "main.cjs"), join(dir, "job.json")], {
+      cwd: dir,
+      env,
+      stdio: "ignore",
+    });
+    let failure = null as Error | null;
+    const ended = new Promise<void>((done) => {
+      child.once("error", (error) => {
+        failure = error;
+        done();
+      });
+      child.once("exit", () => done());
+    });
+    running.push({ child, ended });
+    const deadline = Date.now() + 60_000;
+    while (!existsSync(job.ready)) {
+      if (failure !== null || child.exitCode !== null || child.signalCode !== null)
+        throw new Error(`Electron ended before its window was ready: ${failure ?? child.exitCode}`);
+      if (Date.now() > deadline) throw new Error("Electron's window was not ready within a minute");
+      await sleep(250);
+    }
+    const ready = JSON.parse(readFileSync(job.ready, "utf8")) as { pid?: number; failed?: string };
+    expect(ready.failed, "Electron's main script").toBeUndefined();
+    // The process the probe reads is the one this file started.
+    expect(ready.pid).toBe(child.pid);
+    return { pid: ready.pid!, profile: job.userData };
+  }
+
+  /** One look at `app`'s window and at the data folder `profile`, as the trial takes it. */
+  const look =
+    (app: App, profile = app.profile) =>
+    async (press?: RegExp): Promise<Look> =>
+      parseLook(await powershellAsync(lookScript(app.pid, profile, press)));
+
+  /** Looks at `app`'s window until `done` holds, for at most a minute. */
+  async function until(app: App, what: string, done: (seen: Look) => boolean): Promise<Look> {
+    const last = await lookUntil(look(app), 60_000, done);
+    if ("error" in last || !done(last))
+      throw new Error(`${what}: ${JSON.stringify(summary(last))}`);
+    return last;
+  }
+
+  /** The trial's walk of `app`'s window, which waits up to `show` for the bot. */
+  const walk = (app: App, profile = app.profile, show = 20_000) =>
+    walkWindow({
+      which: "the window",
+      look: look(app, profile),
+      bot: BOT,
+      task: TASK,
+      reply: HELLO,
+      busy: null,
+      limits: { show, press: 30_000 },
+    });
+  const failing = (seen: Seen[]) => seen.filter((each) => !each.ok).map((each) => each.what);
+  const said = (seen: Seen[]) => JSON.stringify(seen, null, 1);
+
+  const ONE_WINDOW = "the window is the app's one window, answering";
+  const HELD = "the window is on the data folder the upgrade began with";
+  const SHOWS_BOT = `the window shows ${BOT}, made before the update`;
+
+  it(
+    "#4005: walks a real window as the trial does: one window on the folder it holds, the bot, a press to its task and one to its messages",
+    { timeout: 240_000 },
+    async () => {
+      const app = await start("rail", RAIL);
+      const seen = await walk(app, app.profile, 90_000);
+      expect(
+        seen.map((each) => [each.what, each.ok]),
+        said(seen),
+      ).toEqual([
+        [ONE_WINDOW, true],
+        [HELD, true],
+        [SHOWS_BOT, true],
+        [`the window answers a press on ${BOT} with its task ${TASK}`, true],
+        [`the window answers a press on ${TASK} with its messages`, true],
+      ]);
+      // The task was hidden until the press on the bot: the press reached the page.
+      expect((seen[2]!.seen as { names: string[] }).names).not.toContain(TASK);
+    },
+  );
+
+  it(
+    "#4005: reads and presses only the window of the process it is given, not another Electron app's with the same title",
+    { timeout: 240_000 },
+    async () => {
+      const first = await start("first", plain("First app"));
+      const second = await start("second", plain("Second app"));
+      await until(first, "the first app's page", (seen) => seen.names.includes("First app"));
+      await until(second, "the second app's page", (seen) => seen.names.includes("Second app"));
+      expect((await look(second)(/^Show more$/)).pressed).toBe("Show more");
+      await until(second, "the second app's answer", (seen) => seen.names.includes("More shown"));
+      const other = await look(first)();
+      expect(other.windows).toEqual([
+        { className: expect.stringMatching(/^Chrome_WidgetWin_\d+$/), name: PRODUCT_NAME },
+      ]);
+      expect(other.held).toBe(true);
+      expect(other.names).toContain("Show more");
+      expect(other.names).not.toContain("Second app");
+      expect(other.names).not.toContain("More shown");
+    },
+  );
+
+  it(
+    "#4005: fails a window that shows no bot, having read its page",
+    { timeout: 240_000 },
+    async () => {
+      const app = await start("empty", EMPTY);
+      await until(app, "the page", (seen) => seen.names.includes("Make your first bot"));
+      const seen = await walk(app);
+      expect(failing(seen), said(seen)).toEqual([SHOWS_BOT]);
+      expect(seen).toHaveLength(3);
+    },
+  );
+
+  it(
+    "#4005: fails a window on a data folder no running app holds, even with a lock file in it",
+    { timeout: 240_000 },
+    async () => {
+      const app = await start("held", RAIL);
+      // The lock Electron holds on the window's own folder, while the probe reads the bot.
+      await until(app, "the bot on its own folder", (seen) => seen.held && shows(seen, row(BOT)));
+      const elsewhere = ordinaryProfile(join(root, "elsewhere"));
+      expect((await look(app, elsewhere)()).held).toBe(false);
+      // A lock file no process holds open, as a copied or restored folder can have.
+      mkdirSync(elsewhere, { recursive: true });
+      writeFileSync(join(elsewhere, "lockfile"), "");
+      const seen = await walk(app, elsewhere);
+      expect(failing(seen), said(seen)).toEqual([HELD]);
+      expect(seen).toHaveLength(3);
+      // The probe only opened it to look.
+      expect(existsSync(join(elsewhere, "lockfile"))).toBe(true);
+    },
+  );
+
+  it(
+    "#4005: fails a window while its process shows the error dialog the app shows when it can't start",
+    { timeout: 240_000 },
+    async () => {
+      const app = await start("dialog", RAIL, { owned: false, title: DIALOG });
+      await until(app, "the dialog", (seen) =>
+        seen.windows.some((each) => each.className === "#32770"),
+      );
+      const seen = await walk(app);
+      expect(failing(seen), said(seen)).toEqual([ONE_WINDOW, SHOWS_BOT]);
+      expect((seen[0]!.seen as { fault: string }).fault).toBe(
+        `a dialog is open: ${JSON.stringify(DIALOG)}`,
+      );
+    },
+  );
+
+  it("#4005: fails a window while a dialog it owns is open", { timeout: 240_000 }, async () => {
+    const app = await start("owned-dialog", RAIL, { owned: true, title: DIALOG });
+    // UI Automation may list a dialog a window owns beside that window or inside it.
+    await until(
+      app,
+      "the dialog",
+      (seen) =>
+        seen.windows.some((each) => each.className === "#32770") || seen.names.includes(DIALOG),
+    );
+    const seen = await walk(app);
+    expect(seen[0], said(seen)).toMatchObject({ what: ONE_WINDOW, ok: false });
+  });
+
+  it("#4005: leaves the runner account's own data folders for Electron and the app as they were", () => {
+    expect(accountFolders()).toEqual(account);
+  });
+});
