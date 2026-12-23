@@ -1026,6 +1026,49 @@ export const MAX_FILE_NAME_BYTES = 255;
 export const TOO_MUCH_WAITING = "Too many files are waiting to be sent. Send or remove some first.";
 
 /**
+ * A part of what a bot goes by: `name` is a skill's or a file's, `memory` is all of it, `allowed`
+ * what it may do without asking, and `asking` Ask before changes.
+ */
+export interface ChangedPart {
+  what: "instructions" | "job" | "memory" | "skill" | "file" | "rules" | "allowed" | "asking";
+  name?: string;
+}
+
+/**
+ * The last change of a part of what a bot goes by, as `bot.changes` answers the owner, newest
+ * first; empty to anyone else. Only changes made with a team are kept. `by` is absent when it isn't
+ * known who made it. With `run` it was found as a run ended, and nobody is known to have made it:
+ * `run.by` is who started that run, absent when it isn't known.
+ */
+export interface BotChange extends ChangedPart {
+  at: number;
+  /** It is gone since. */
+  removed?: true;
+  by?: PersonShown;
+  run?: { by?: PersonShown };
+}
+
+/** What a `bot-changed` line says of some changes: whose, what, and when the first and last was. */
+export interface BotChangesSaid {
+  /** Their names then, two at most. */
+  people: string[];
+  /** How many more people. */
+  others?: number;
+  /** Some of it is from nobody known. */
+  unknown?: true;
+  /** Each kind once: of several skills or files, only how many (`count`). */
+  changes: (ChangedPart & { count?: number; removed?: true })[];
+  since: number;
+  at: number;
+}
+
+/** Someone besides the owner who may change a bot, as `bots.changers` answers the owner. */
+export interface BotChanger {
+  name: string;
+  role: "owner" | "manager";
+}
+
+/**
  * `fresh-start`: what is above it in the task was brought over by an import from `product`, and the
  * bot starts fresh from here. `at` is when the import wrote it.
  */
@@ -1108,6 +1151,13 @@ export type TaskLine =
       name?: string;
       answered?: true;
     }
+  /**
+   * `bot-changed`: what other people changed of what the bot goes by since the owner was last told,
+   * said once, to the owner's devices alone. `runs` are those found in its files as runs ended, by
+   * the `people` who started the runs, as who made them isn't known. With those alone, `people` and
+   * `changes` are empty, and `since` and `at` are theirs.
+   */
+  | ({ kind: "bot-changed"; botId: string; runs?: BotChangesSaid } & BotChangesSaid)
   /**
    * `run-stopped`: with a team, who stopped the turn `turnId`: the owner (`owner`), or the person
    * `name` was then. None is kept for a device nobody was given.
@@ -4084,6 +4134,12 @@ export type ServerFrame =
       reason: RefusedReason;
       /** To a machine whose session has ended: this engine, and that session. */
       ended?: { engineId: string; machineId: string };
+      /**
+       * With `credential`, to a device whose code is right and still good: it needs a yes, no device
+       * may give one, and the bots' account isn't an administrator, who could let it in with the
+       * command of `join.waiting`. Never from an engine that has none.
+       */
+      nobody?: true;
     }
   | {
       t: "result";

@@ -794,7 +794,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         }
         address = null;
         const as = pair !== null ? "pairing" : device ? "device" : "owner";
-        connection({ status: "error", error: refusal(frame.reason, as), retryAt: null });
+        // Its code is right, and it said why no wait for a yes starts.
+        const nobody = pair !== null && frame.nobody === true;
+        connection({
+          status: "error",
+          error: refusal(frame.reason, as),
+          retryAt: null,
+          ...(nobody && { join: { expiresAt: clock.now(), ended: "nobody" as const } }),
+        });
         return failAll();
       }
       case "result":

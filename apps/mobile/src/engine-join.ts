@@ -34,7 +34,7 @@ export type SetupCodeProblem =
   /** The code went, and the connection dropped before the engine let the phone in. */
   | "join-dropped"
   /** The engine held the code for a yes, and the wait ended without one. */
-  | `join-${NonNullable<JoinWait["ended"]>}`
+  | `join-${Exclude<NonNullable<JoinWait["ended"]>, "nobody">}`
   /** The person ended that wait here: its code is used up all the same. */
   | "join-cancelled"
   | "failed";
@@ -202,7 +202,8 @@ export function engineCodes(join: EngineJoin): SetupCodes {
           );
         } else if (status === "error")
           end(
-            wait?.ended
+            // With nobody there to say yes, the engine refused the code.
+            wait?.ended && wait.ended !== "nobody"
               ? `join-${wait.ended}`
               : error?.code === PAIR_CODE_REFUSED
                 ? "code-refused"

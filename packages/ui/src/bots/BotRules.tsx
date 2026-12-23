@@ -32,7 +32,16 @@ import {
   withRule,
 } from "./rule-words.ts";
 
-export function RulesRow({ bot, onOpen }: { bot: Bot; onOpen: () => void }) {
+export function RulesRow({
+  bot,
+  changed,
+  onOpen,
+}: {
+  bot: Bot;
+  /** Who last changed a rule, or what it may do without asking. */
+  changed: string | null;
+  onOpen: () => void;
+}) {
   return (
     <dl className="facts b-solo">
       <div>
@@ -40,6 +49,7 @@ export function RulesRow({ bot, onOpen }: { bot: Bot; onOpen: () => void }) {
           <span className="b-open-body">
             <span className="b-row-main">
               <span>{RULES_LABEL}</span>
+              {changed && <small>{changed}</small>}
             </span>
             <span className="b-open-value" data-testid="bot-rules-summary">
               <span>{rulesSummary(bot.rules)}</span>
@@ -59,6 +69,7 @@ export function BotRules({
   name,
   agent,
   admin,
+  changed,
   save,
   remove,
   onBack,
@@ -68,6 +79,8 @@ export function BotRules({
   /** The bot's agent program (`claude`, `codex`), for its statuses' words. */
   agent: string | null;
   admin: boolean;
+  /** Who last changed the rules, and what the bot may do without asking. */
+  changed: { rules: string | null; allowed: string | null };
   /** Writes the bot's rules whole, null for none; `said` is announced once they are. */
   save: (rules: BotRulesChange | null, said: string) => Promise<void>;
   /** Takes an action off what the bot does without asking. */
@@ -163,6 +176,8 @@ export function BotRules({
           ))}
         </ul>
       )}
+      {changed.rules && <p className="b-hint">{changed.rules}</p>}
+      {bot.allowed === undefined && changed.allowed && <p className="b-hint">{changed.allowed}</p>}
       {bot.allowed !== undefined && (
         <>
           <h4 className="b-group">{ALLOWED_LABEL}</h4>
@@ -175,6 +190,7 @@ export function BotRules({
             off={off}
             onRemove={(action) => run(() => remove(action))}
           />
+          {changed.allowed && <p className="b-hint">{changed.allowed}</p>}
         </>
       )}
       <h4 className="b-group">Add a rule</h4>

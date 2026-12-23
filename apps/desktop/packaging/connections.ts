@@ -1,14 +1,14 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { nodeHeaders } from "./haptics.ts";
 
 /**
  * The release's public Google sign-in settings: a desktop client id, the value Google calls its
  * client secret and the permitted groups, then the same three for an early client, which an engine
  * uses only when its home asks. Both Mac builds that compile connections.node, the app's and the
- * standalone engine's, get these.
+ * standalone engine's, get these. A release given the early groups alone reads the early client from
+ * the vault (release-beta.ts).
  */
 export const RELEASE_CONNECTION_VARIABLES = [
   "CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID",
@@ -20,7 +20,7 @@ export const RELEASE_CONNECTION_VARIABLES = [
 ] as const;
 
 /** The groups a list variable names that Google sign-in has. */
-const namedGroups = (list = ""): string[] =>
+export const namedGroups = (list = ""): string[] =>
   list
     .split(",")
     .map((value) => value.trim())
@@ -155,9 +155,10 @@ const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 /**
  * One Node-API module for the app's utility process and the standalone Mac engine. The compiler
  * reads the settings from its standard input, so neither its arguments nor a file holds them. What
- * it writes on the way does: that stays in a folder of this build's own, which only this user can
- * read, and which goes however the build ends, a signal included. Its words can quote the
- * settings: they are hidden when those carry a client.
+ * it writes on the way does: that stays in a folder of this build's own beside `file`, which only
+ * this user can read, and which goes however the build ends, a signal included. What a build killed
+ * outright leaves is therefore in a release's signing folder, which the next release removes. The
+ * compiler's words can quote the settings: they are hidden when those carry a client.
  */
 export async function buildConnections(
   file: string,
@@ -169,7 +170,7 @@ export async function buildConnections(
   const hidden = clientId !== "" || early !== undefined;
   const headers = nodeHeaders();
   const source = join(import.meta.dirname, "mac", "connections.m");
-  const folder = mkdtempSync(join(tmpdir(), "connections-build-"));
+  const folder = mkdtempSync(join(dirname(file), "connections-build-"));
   let running: ChildProcess | undefined;
   /** At once, as an exit waits for nothing: the tool with all it started, then the folder. */
   const clean = () => {

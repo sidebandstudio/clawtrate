@@ -38,12 +38,15 @@ export function JobRow({
   connection,
   visible,
   announce,
+  changed = null,
   onPersonality,
 }: {
   bot: Bot;
   connection: ConnectionState;
   visible: boolean;
   announce: (text: string) => void;
+  /** Who last changed it, under it. */
+  changed?: string | null;
   onPersonality?: () => void;
 }) {
   const bridge = useBridge();
@@ -156,6 +159,7 @@ export function JobRow({
               {shown ? (value ?? NOT_SET_YET) : ""}
             </span>
           )}
+          {changed && !open && <small className="b-job-changed">{changed}</small>}
         </dd>
       </div>
     </dl>

@@ -275,21 +275,29 @@ const isConnected = (answer: OtherComputerAnswer): answer is Connected =>
 
 /**
  * What a refused Connect says. `again`: the computer whose page the code was for; `busy`: what runs
- * meanwhile, when another window's setup does.
+ * meanwhile, when another window's setup does; `name`: what the sheet calls the link's computer.
  */
 export function connectProblem(
   answer: Exclude<OtherComputerAnswer, Connected | { kind: "cancelled" }>,
   here: string,
   again?: ConnectAgain,
   busy: string | null = null,
+  name = again?.name ?? "",
 ): SheetProblem {
   switch (answer.kind) {
     case "busy":
       return { line: busy ?? MACHINES_WORDS.busy };
     case "gone":
       return { line: MACHINES_WORDS.gone(again?.name ?? "") };
-    case "not-let-in":
-      return { line: JOIN_WORDS.ended[answer.ended], reason: JOIN_WORDS.codeUsed };
+    case "not-let-in": {
+      if (answer.ended !== "nobody")
+        return { line: JOIN_WORDS.ended[answer.ended], reason: JOIN_WORDS.codeUsed };
+      const { title, line } =
+        again?.thisMac || isOwnAddress(name)
+          ? JOIN_WORDS.nobody.here
+          : JOIN_WORDS.nobody.there(name, "connect again");
+      return { line: `${title}.`, reason: line };
+    }
     case "unreachable":
       return {
         line: isOwnAddress(answer.name)
@@ -953,8 +961,11 @@ export function onSavedMachine({
     : id === botHomeId;
 }
 
-/** The listed computer a sheet's code is for, whose session there ended: its home's id and name. */
-export type ConnectAgain = { homeId: string; name: string };
+/**
+ * The listed computer a sheet's code is for, whose session there ended: its home's id and name, and
+ * whether it is this Mac's background engine.
+ */
+export type ConnectAgain = { homeId: string; name: string; thisMac?: true | undefined };
 
 /**
  * Opens the sheet from anywhere in the window, filled in with a link when one came. `onConnected`:
@@ -1079,7 +1090,7 @@ export function OtherComputerSheetProvider({
           done(
             isConnected(answer) || answer.kind === "cancelled"
               ? null
-              : connectProblem(answer, here, again),
+              : connectProblem(answer, here, again, null, again?.name ?? name),
             answer.kind === "not-let-in",
           ),
         () => done({ line: OTHER_WORDS.failed(name) }),
@@ -1254,7 +1265,9 @@ export function ConnectOtherSheet({
         next.current = "";
         if (answer.kind === "cancelled" || (link && !isConnected(answer))) return setText(link);
         if (!isConnected(answer))
-          return setProblem(connectProblem(answer, here, again, why.current));
+          return setProblem(
+            connectProblem(answer, here, again, why.current, again?.name ?? mine.name),
+          );
         onConnected?.(answer);
         onClose();
       },
@@ -1818,6 +1831,7 @@ export function EndedCard({
   const bridge = useBridge();
   const { botHomeId, botHomes } = useClawtrateState();
   const replaced = botHomes?.some((home) => home.current && home.replaced) === true;
+  const thisMac = botHomes?.find((home) => home.current)?.thisMac;
   const codeAgain = useCodeAgain(ssh ? undefined : botHomeId);
   const open = useOpenOtherComputer();
   const enterLink = useEnterLink();
@@ -1844,7 +1858,7 @@ export function EndedCard({
   const pasteCode = () => {
     if (busyLine !== null) return turnAway();
     clear();
-    open("", undefined, botHomeId ? { homeId: botHomeId, name: other.name } : undefined);
+    open("", undefined, botHomeId ? { homeId: botHomeId, name: other.name, thisMac } : undefined);
   };
   const installs = failed?.button === "installAgain" && onInstall !== undefined;
   const label = installs
@@ -1907,7 +1921,11 @@ export function EndedCard({
               join={join}
               onCancel={ssh ? undefined : () => cancelAgain(undefined)}
               onEnter={(link) =>
-                enterLink("otherComputerCancel", link, { homeId: botHomeId, name: other.name })
+                enterLink("otherComputerCancel", link, {
+                  homeId: botHomeId,
+                  name: other.name,
+                  thisMac,
+                })
               }
             />
           )}

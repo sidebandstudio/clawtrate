@@ -110,6 +110,8 @@ export interface Asker {
   here?: boolean;
   /** It can show a wait for a yes. */
   waits?: true;
+  /** Whether it is known that nobody can let it in: then no wait starts. Read only for one. */
+  nobody?(): boolean;
   /** Whether it is still there to be let in: one that is leaving gets no session. */
   there?(): boolean;
   ended(end: JoinEnd): void;
@@ -117,7 +119,10 @@ export interface Asker {
 }
 
 /** What `redeem` did with a code. */
-export type Redemption = { session: Redeemed } | { waiting: JoinRequest } | { refused: "protocol" };
+export type Redemption =
+  | { session: Redeemed }
+  | { waiting: JoinRequest }
+  | { refused: "protocol" | "nobody" };
 
 /**
  * When a device that gives a code made for the control socket waits for a yes from a device already
@@ -210,9 +215,12 @@ export interface Devices {
    * `waitForYes`: a device either gets its session now; or waits, its code used up, until a yes
    * opens it and calls `asker.letIn`, or until `asker.ended` (a no, `JOIN_WAIT_MS` past, sharing
    * turned off, or pushed out past `MAX_WAITING_JOINS`); or, when it can't show a wait, is refused
-   * `protocol`, a version it doesn't share, with its code still good.
+   * `protocol`, a version it doesn't share, or, when nobody can let it in (`asker.nobody`), is
+   * refused `nobody`, each with its code still good.
    */
   redeem(code: Code, name: string, asker?: Asker): Redemption;
+  /** Whether a device that gives `code` now would wait for a yes. */
+  waits(code: Code): boolean;
   /** Whether a device ever connected with its session, and whether one runs on this computer. */
   joined(): Joined | undefined;
   /** The device waiting with `id` has gone: its request ends, and nothing is called. */
@@ -229,6 +237,8 @@ export interface Devices {
   joins(): Omit<ShellJoining, "letIn"> | undefined;
   /** Whether the device may say yes: it may change settings, and said it runs on another computer. */
   mayLetIn(id: string): boolean;
+  /** Whether it may, or may once it says where it runs: one that hasn't said yet counts. */
+  mightLetIn(id: string): boolean;
   /** Keeps where the device says it runs. Once on the engine's own computer, it stays there. */
   setHere(id: string, here: boolean): void;
   /**
@@ -465,16 +475,18 @@ export function createDevices(options: DevicesOptions): Devices {
       ? joined !== undefined
       : waitForYes === "after-here" && joined === "here";
   };
-  const mayLetIn = (id: string): boolean => {
+  const waits = (code: Code): boolean => code.door && doorWaits();
+  const mightLetIn = (id: string): boolean => {
     const session = sessions.get(id);
     return (
       session !== undefined &&
       !expired(session) &&
       !isMachine(session) &&
-      session.here === false &&
+      session.here !== true &&
       session.scopes.includes("manage")
     );
   };
+  const mayLetIn = (id: string): boolean => mightLetIn(id) && sessions.get(id)?.here === false;
 
   const request = ({ id, codeId, name, askedAt, expiresAt }: Join): JoinRequest => ({
     id,
@@ -534,8 +546,9 @@ export function createDevices(options: DevicesOptions): Devices {
       return found?.work === work && fits(found.host, via) ? found : undefined;
     },
     redeem(code, name, asker) {
-      if (!code.door || !doorWaits()) return { session: open(code, name, asker?.here) };
+      if (!waits(code)) return { session: open(code, name, asker?.here) };
       if (asker?.waits !== true) return { refused: "protocol" };
+      if (asker.nobody?.() === true) return { refused: "nobody" };
       codes = codes.filter((each) => each !== code);
       const askedAt = now();
       const join: Join = {
@@ -555,6 +568,7 @@ export function createDevices(options: DevicesOptions): Devices {
       options.joinsChanged?.();
       return { waiting: request(join) };
     },
+    waits,
     joined: () => joined,
     drop(id) {
       const join = waiting.get(id);
@@ -580,6 +594,7 @@ export function createDevices(options: DevicesOptions): Devices {
         ? { requests: [...waiting.values()].map(request), ...(answered && { answered }) }
         : undefined,
     mayLetIn,
+    mightLetIn,
     setHere(id, here) {
       const session = sessions.get(id);
       if (session === undefined || session.here === true || session.here === here) return;

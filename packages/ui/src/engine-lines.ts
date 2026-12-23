@@ -3,6 +3,7 @@
 import type { EngineLine, LimitLowered, RunsOnSide } from "@clawtrate/core";
 import { askingTurnedOffWords } from "./cards/stop-asking-words.ts";
 import { subscriptionNameOf, type NamePlace } from "@clawtrate/engine/subscription-name";
+import { botChangedWords } from "./bots/changed-words.ts";
 import { blockedWords } from "./bots/rule-words.ts";
 import { ENGINE_AGENT_NAMES, levelWord } from "./bots/words.ts";
 
@@ -338,6 +339,8 @@ export function engineLineWords(
             ? `Putting back ${line.from}…`
             : `${line.from} renamed itself to ${line.to}.`,
       );
+    case "bot-changed":
+      return plain(botChangedWords(line, bot, Date.now()));
     case "skill-learned":
       return plain(skillLineWords(line, working));
     case "runs-on-changed":

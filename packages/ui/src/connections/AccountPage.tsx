@@ -104,6 +104,7 @@ export function AccountPage({
   said,
   send,
   offer,
+  whoElse,
   onBot,
   onToggle,
   onSwitch,
@@ -123,6 +124,8 @@ export function AccountPage({
   send: SendChoice | null;
   /** What the engine offers its owner here for Google; undefined for anything less. */
   offer: GoogleOffer | undefined;
+  /** Who else can change the bot, over its switches; null for nobody. */
+  whoElse: string | null;
   onBot: (botId: string) => void;
   onToggle: (ability: GoogleAbility, on: boolean) => void;
   onSwitch: () => void;
@@ -176,6 +179,11 @@ export function AccountPage({
           id={`${id}-panel`}
           aria-labelledby={`${id}-tab-${bot.id}`}
         >
+          {whoElse && (
+            <p className="cx-line cx-changers" data-testid="access-changers">
+              {whoElse}
+            </p>
+          )}
           <div className="cx-permissions">
             <SettingsCard testId="access-abilities">
               <AbilityRows

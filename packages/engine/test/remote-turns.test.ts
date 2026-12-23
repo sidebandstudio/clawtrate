@@ -73,6 +73,7 @@ import {
   SESSION_CLOSED,
   SHOWN_A_TURN,
 } from "../src/remote.ts";
+import { SETTING_CHANGE_TOOLS } from "../src/tools/change-setting.ts";
 import { PROGRESS_MS } from "../src/tools/server.ts";
 import { botFile, FILES_ELSEWHERE } from "../src/tools/tool.ts";
 import { HARD_FRAME_BYTES } from "../src/server.ts";
@@ -796,11 +797,13 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(instructions).not.toContain("sign_in_agent");
   });
 
-  it("#3873: a remote session can't choose where this computer's new bots start, and isn't told of it", async () => {
+  it("#3873: a remote session can't change this computer's own settings, and isn't told of the tools", async () => {
     const { client, instructions } = await reading();
     const tools = (await client.listTools()).tools;
-    expect(JSON.stringify(tools)).not.toContain("set_new_bots_start");
-    expect(instructions).not.toContain("set_new_bots_start");
+    for (const { name } of SETTING_CHANGE_TOOLS) {
+      expect(JSON.stringify(tools), name).not.toContain(name);
+      expect(instructions, name).not.toContain(name);
+    }
   });
 
   it("#2531: a remote set_bot_model naming another bot is refused, and that bot keeps its model", async () => {

@@ -14,7 +14,9 @@
 // engine for the same version, all four targets, signed (engine-package.ts),
 // and the app is built to carry that package. The build runs with a short list of ordinary variables plus
 // the keychain's path, the identity's hash and the profile's name, so neither
-// it nor anything it starts holds a secret. Then it checks a private copy of
+// it nor anything it starts holds one of them. An early Google client the vault
+// holds is read there too (EARLY_SECRETS), and goes only to the two steps that
+// compile connections.node. Then it checks a private copy of
 // each zip, app inside: signature, Gatekeeper, stapled ticket, bundle id,
 // version, architecture and the engine package it carries. From those verified
 // copies it writes the zips, the Beta feed, latest-mac.json, the engine's files,
@@ -81,6 +83,7 @@ import { APP_ID, PRODUCT_NAME } from "./config.ts";
 import {
   connectionsProblem,
   connectionVariableProblem,
+  namedGroups,
   RELEASE_CONNECTION_VARIABLES,
   releaseConnections,
   takeConnections,
@@ -117,6 +120,19 @@ export const SECRET_NAMES = [
 ] as const;
 export type SecretName = (typeof SECRET_NAMES)[number];
 export type Secrets = Record<SecretName, string>;
+
+/**
+ * The vault's names for the early Google client, each with the setting it is (connections.ts). Read
+ * beside SECRET_NAMES only for a release that is given the early groups without a client.
+ */
+export const EARLY_SECRETS = {
+  GOOGLE_CLAWTRATE_EARLY_CLIENT_ID: "CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID",
+  GOOGLE_CLAWTRATE_EARLY_CLIENT_SECRET: "CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_SECRET",
+} as const;
+type EarlyName = keyof typeof EARLY_SECRETS;
+const EARLY_NAMES = Object.keys(EARLY_SECRETS) as EarlyName[];
+const EARLY_CLIENT_ID = EARLY_SECRETS.GOOGLE_CLAWTRATE_EARLY_CLIENT_ID;
+const EARLY_GROUPS = "CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS";
 
 export interface RunResult {
   status: number | null;
@@ -169,13 +185,19 @@ function ended(result: RunResult): string {
   return `exited ${result.status}`;
 }
 
-/** Each secret from the vault, or the names it does not have. Values are never printed. */
+/**
+ * Each secret from the vault, and each of `more`, or all the names it does not have. Values are
+ * never printed.
+ */
 export function readSecrets(
   runner: Run,
-): { ok: true; secrets: Secrets } | { ok: false; missing: SecretName[] } {
-  const secrets: Partial<Secrets> = {};
-  const missing: SecretName[] = [];
-  for (const name of SECRET_NAMES) {
+  more: readonly EarlyName[] = [],
+):
+  | { ok: true; secrets: Secrets & Partial<Record<EarlyName, string>> }
+  | { ok: false; missing: Array<SecretName | EarlyName> } {
+  const secrets: Partial<Record<SecretName | EarlyName, string>> = {};
+  const missing: Array<SecretName | EarlyName> = [];
+  for (const name of [...SECRET_NAMES, ...more]) {
     const result = runner("fleet", ["secret", "get", name, "--scope", "personal"]);
     // What `$(...)` would keep: the output without its final newlines.
     const value = result.stdout.replace(/[\r\n]+$/, "");
@@ -489,11 +511,12 @@ export function searchListForBuild(
 }
 
 /**
- * The build's environment: the ordinary variables of `base` and its public
- * sign-in settings, and nothing else, plus the release keychain, the identity's
- * hash, the notary profile's name, the Beta feed and the build date. None of
- * them is a secret: what Google calls a desktop client's secret is in every
- * copy of the app.
+ * The build's environment: the ordinary variables of `base` and its sign-in
+ * settings, an early client from the vault included, and nothing else, plus the
+ * release keychain, the identity's hash, the notary profile's name, the Beta
+ * feed and the build date. None of them is a signing secret, and what Google
+ * calls a desktop client's secret is in every copy of the app. This build is
+ * the only program a release gives them in an environment.
  */
 export function buildEnvironment(
   base: NodeJS.ProcessEnv,
@@ -1180,7 +1203,9 @@ export function buildLog(stderr: string): string | undefined {
 
 /**
  * Prepares the next beta. `given`: the environment as it was with the sign-in settings, which only
- * the engine's compile step, the app's build and the checks of what both carry get.
+ * the engine's compile step, the app's build and the checks of what both carry get. With the early
+ * groups and no early client in it, those get the client the vault holds too. `given` itself stays
+ * as it is.
  */
 export async function prepare(
   runner: Run,
@@ -1220,13 +1245,32 @@ async function prepareLocked(
   clearLeftovers(runner, places.state);
   const problem = connectionVariableProblem(given);
   if (problem) stop(`${problem} Nothing was built.`);
-  const read = readSecrets(runner);
+  // Both are set, or neither: one alone is a problem above.
+  const early = !!given[EARLY_GROUPS]?.trim() && !given[EARLY_CLIENT_ID]?.trim();
+  if (early) {
+    // Each one named has to be known: a mistyped one would otherwise only be missing from the beta.
+    const named = given[EARLY_GROUPS]!.split(",").filter((group) => group.trim());
+    if (!named.length || namedGroups(given[EARLY_GROUPS]).length !== named.length)
+      stop(
+        `${EARLY_GROUPS} has to name mail, calendar or both, and nothing else. Nothing was built.`,
+      );
+  }
+  const read = readSecrets(runner, early ? EARLY_NAMES : []);
   if (!read.ok) {
     stop(
       `The vault has no value for ${read.missing.join(", ")}. Add ${read.missing.length > 1 ? "them" : "it"} and run again. Nothing was built.`,
     );
   }
   const { secrets } = read;
+  // On a copy: neither the environment nor the caller's object gets them.
+  if (early) {
+    given = { ...given };
+    for (const name of EARLY_NAMES) {
+      const value = secrets[name]!.trim();
+      if (/[\s\p{Cc}]/u.test(value)) stop(`${name} has a space or line break. Nothing was built.`);
+      given[EARLY_SECRETS[name]] = value;
+    }
+  }
   if (runner("git", ["status", "--porcelain"]).stdout.trim())
     stop("Commit or remove local changes first: a release is built from a clean checkout.");
   const commit = runner("git", ["rev-parse", "HEAD"]).stdout.trim();

@@ -1927,6 +1927,9 @@ describe("#3617: what each role may ask for", () => {
       "bot.file",
       "bot.memory",
       "bot.memory.change",
+      // Both answer everyone but the owner with nothing (`bot-changes.test.ts`).
+      "bot.changes",
+      "bots.changers",
       "bot.references",
       "bot.references.check",
       "bot.reference",
@@ -2008,6 +2011,8 @@ describe("#3617: what each role may ask for", () => {
       owner: [
         "add_subscription",
         "set_new_bots_start",
+        "rename_subscription",
+        "set_run_time_limit",
         "set_mac_level",
         "connect_computer_again",
         "list_computers",
