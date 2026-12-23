@@ -23,7 +23,9 @@ final class ClawtrateSwitchTaps: UIGestureRecognizer, UIGestureRecognizerDelegat
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
     var view = touches.first?.view
     while let current = view, !(current is UISwitch) { view = current.superview }
-    guard touches.count == 1, event.allTouches?.count == 1, let found = view as? UISwitch else {
+    guard touches.count == 1, event.allTouches?.count == 1, let found = view as? UISwitch,
+      found.isEnabled
+    else {
       state = .failed
       return
     }
@@ -40,8 +42,9 @@ final class ClawtrateSwitchTaps: UIGestureRecognizer, UIGestureRecognizerDelegat
 
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
     defer { state = .failed }
-    guard let pressed, pressed.isEnabled, let end = touches.first?.location(in: nil),
-      hypot(end.x - start.x, end.y - start.y) < 10
+    // A row replaced during the press takes its switch out of this window.
+    guard let pressed, pressed.isEnabled, pressed.window === view,
+      let end = touches.first?.location(in: nil), hypot(end.x - start.x, end.y - start.y) < 10
     else { return }
     var views: [UIView] = [pressed]
     var recognizers: [UIGestureRecognizer] = []
@@ -49,9 +52,14 @@ final class ClawtrateSwitchTaps: UIGestureRecognizer, UIGestureRecognizerDelegat
       views += view.subviews
       recognizers += view.gestureRecognizers ?? []
     }
-    // The switch has the tap if its long press began, or anything of its own recognized.
+    // The switch has the tap if its long press began, or anything of its own recognized. A finger
+    // that stops a moving list begins the list's pan, which fails the long press: that is no tap.
+    // Only pans count, since React Native's touch handler begins on every touch.
     guard recognizers.contains(where: { $0 is UILongPressGestureRecognizer }),
-      !recognizers.contains(where: { [.began, .changed, .ended].contains($0.state) })
+      !recognizers.contains(where: { [.began, .changed, .ended].contains($0.state) }),
+      !(touches.first?.gestureRecognizers ?? []).contains(where: {
+        $0 is UIPanGestureRecognizer && [.began, .changed, .ended, .cancelled].contains($0.state)
+      })
     else { return }
     pressed.setOn(!pressed.isOn, animated: true)
     pressed.sendActions(for: .valueChanged)
