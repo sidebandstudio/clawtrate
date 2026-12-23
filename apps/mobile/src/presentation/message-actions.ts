@@ -183,17 +183,27 @@ export function shownReactions(
 /** A line that starts with ">", after at most three spaces, is a block quote's, as in Markdown. */
 const QUOTE_LINE = /^ {0,3}> ?/;
 
+/** A code fence's line, as in Markdown: its mark, then the rest; "```a```" is inline code. */
+const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})(.*)$/;
+
 /**
  * Your message as it reads: runs of lines that start with ">" are block quotes, shown without
  * the mark, and the lines between are the text, as written. Blank lines at either end of a run
- * are the gap between the two.
+ * are the gap between the two. A fenced code block is text, whatever its lines start with.
  */
 export function quoteParts(text: string): Array<{ quote: boolean; text: string }> {
   const lines = text.split("\n");
   if (!lines.some((line) => QUOTE_LINE.test(line))) return [{ quote: false, text }];
   const parts: Array<{ quote: boolean; lines: string[] }> = [];
+  let fence: string | null = null;
   for (const line of lines) {
-    const quote = QUOTE_LINE.test(line);
+    const quote = fence === null && QUOTE_LINE.test(line);
+    if (!quote) {
+      const [, mark, rest = ""] = FENCE.exec(line) ?? [];
+      if (fence === null) fence = mark ?? null;
+      // Closed by a run of its own mark at least as long, alone on its line.
+      else if (mark?.startsWith(fence) && rest.trim() === "") fence = null;
+    }
     const shown = quote ? line.replace(QUOTE_LINE, "") : line;
     const last = parts.at(-1);
     if (last?.quote === quote) last.lines.push(shown);

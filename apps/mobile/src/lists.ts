@@ -175,10 +175,12 @@ export function homeArrangement(
 export function homeThreadList(state: ClawtrateState, kept: string | null) {
   const stamp = gatewayStamp(state.connection);
   const bots = listedBots(state, kept);
+  const read = sameStamp(stamp, state.discovery.tasksRead);
   return {
     gatewayId: stamp.gatewayId,
     bots,
-    tasks: sameStamp(stamp, state.discovery.tasksRead) ? listedThreads(bots, state.tasksByBot) : [],
+    read,
+    tasks: read ? listedThreads(bots, state.tasksByBot) : [],
   };
 }
 
