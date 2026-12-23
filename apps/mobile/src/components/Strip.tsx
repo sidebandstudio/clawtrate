@@ -30,7 +30,7 @@ import {
   taskSyncAfter,
   type SyncPhase,
 } from "../presentation/strip.ts";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useState } from "react";
 import { AccessibilityInfo, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import Animated, {
   cancelAnimation,
@@ -177,8 +177,10 @@ export function StatusStrip({
   }, [visible, reduceMotion, opacity]);
   const faded = useAnimatedStyle(() => ({ opacity: opacity.get() }));
   const countdown = strip?.countdown ?? false;
-  useEffect(() => {
+  // Before the countdown's first frame is drawn: `now` may be from when the chat opened.
+  useLayoutEffect(() => {
     if (!countdown) return;
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(timer);
   }, [countdown]);
