@@ -262,15 +262,16 @@ describe("the plan", () => {
     });
   });
 
-  it("#4005: runs the Windows job for the first window's probe and the trial files it loads, and not for the rest of the trial", () => {
+  it("#4005: runs the Windows and macOS jobs for the first window's probe and the trial files it loads, and not for the rest of the trial", () => {
     const unitAndWindows = { ...UNIT_ONLY, code: true, windows: true };
     expect(pr(["apps/desktop/test/windows-trial-native.test.ts"])).toEqual(unitAndWindows);
+    // The update tests, which both desktop jobs run, walk the first window with the probe.
     for (const file of [
       "e2e-packaged/windows-beta/first-window.ts",
       "e2e-packaged/windows-beta/app.ts",
       "e2e-packaged/real-update/verdict.ts",
     ])
-      expect(pr([file]), file).toEqual({ ...unitAndWindows, "windows-package": true });
+      expect(pr([file]), file).toEqual({ ...unitAndWindows, "windows-package": true, macos: true });
     // The probe imports neither the trial nor its unit test, which the unit job runs.
     for (const file of [
       "e2e-packaged/windows-beta/trial.ts",
