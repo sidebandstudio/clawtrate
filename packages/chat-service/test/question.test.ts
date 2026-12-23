@@ -12,10 +12,51 @@ const CHANNEL = "600000000000000001";
 /** Questions through a day, for what is only deleted later. */
 const MANY = 20;
 
+/**
+ * As measured: requests to the Worker, requests to the rooms, rows read and rows written. First one
+ * by itself, then with everything that is deleted later.
+ */
+type Measured = [alone: number[], everything: number[]];
 const COST = {
-  slack: { plain: {}, reads: {}, gives: {}, posts: {} },
-  discord: { plain: {}, reads: {}, gives: {}, posts: {} },
-};
+  slack: {
+    plain: [
+      [1, 4.15, 41, 9],
+      [1, 4.25, 46.1, 13.7],
+    ],
+    reads: [
+      [2, 6.15, 48, 10],
+      [2, 7.25, 65.1, 21.5],
+    ],
+    gives: [
+      [2, 8.2, 67, 14],
+      [2, 8.3, 74.05, 20.7],
+    ],
+    posts: [
+      [2, 8.3, 81, 18],
+      [2, 9.4, 102.3, 32.7],
+    ],
+  },
+  discord: {
+    plain: [
+      [1, 4.15, 41, 10],
+      [1, 5.25, 52.95, 20.7],
+    ],
+    reads: [
+      [2, 6.15, 49, 12],
+      [2, 8.25, 73.95, 32.5],
+    ],
+    gives: [
+      [2, 8.15, 54, 14],
+      [2, 9.25, 66.95, 25.7],
+    ],
+    posts: [
+      [2, 7.25, 65, 16],
+      [2, 8.35, 80, 29.7],
+    ],
+  },
+} satisfies Record<string, Record<string, Measured>>;
+/** Less than one request or one written row more for each question. */
+const SPARE = [0, 0.5, 5, 0.5];
 
 let world: World;
 let own: EngineKey;
@@ -62,9 +103,20 @@ const measure = async (question: () => Promise<void>) => {
     await later(30 * MINUTE);
   }
   for (let i = 0; i < 4; i += 1) await later(DAY);
-  const cost = { alone, everything: since(before, MANY) };
-  console.log("COST", expect.getState().currentTestName, JSON.stringify(cost));
-  return cost;
+  return [alone, since(before, MANY)].map(({ worker, rooms, read, written }) => [
+    worker,
+    rooms,
+    read,
+    written,
+  ]);
+};
+/** A cheaper one passes too: then its numbers above can come down. */
+const costsAtMost = async (question: () => Promise<void>, most: Measured) => {
+  const cost = await measure(question);
+  const over = cost.flatMap((one, i) =>
+    one.filter((n, kind) => n > most[i]![kind]! + SPARE[kind]!),
+  );
+  expect(over, `measured ${JSON.stringify(cost)}`).toEqual([]);
 };
 const send = async (threadId: string, what: object, reply?: string) => {
   const answer = await engine.call({
@@ -95,6 +147,46 @@ const read = async (id: string) => {
   await file.arrayBuffer();
 };
 
+describe("nobody asking", () => {
+  const cost = ([worker, rooms, read, written]: number[]) => ({ worker, rooms, read, written });
+  const nothing = cost([0, 0, 0, 0]);
+
+  it("#4187: an engine that waits costs nothing, however long and however often it pings", async () => {
+    await world.link(engine);
+    await later(3 * DAY);
+    await later(3 * DAY);
+    const before = costs();
+    for (let i = 0; i < 10 * 24; i += 1) {
+      const back = new Promise((resolve) => engine.socket.once("pong", resolve));
+      engine.socket.ping();
+      await back;
+      await later(DAY / 24);
+    }
+    expect(since(before)).toEqual(nothing);
+  });
+
+  it("#4187: a connection after a cut costs two requests and writes nothing", async () => {
+    await world.link(engine);
+    await later(3 * DAY);
+    await later(3 * DAY);
+    const before = costs();
+    engine.socket.terminate();
+    await world.engine({}, own);
+    await world.host.settled();
+    expect(since(before)).toEqual(cost([1, 1.05, 5, 0]));
+  });
+
+  it("#4187: what Slack says of the bot's own message costs two requests and writes nothing", async () => {
+    await world.link(engine);
+    await later(3 * DAY);
+    await later(3 * DAY);
+    const before = costs();
+    await world.post(world.event(world.direct("the answer", { bot_id: "B0APP" })));
+    await world.host.settled();
+    expect(since(before)).toEqual(cost([1, 1, 1, 0]));
+  });
+});
+
 describe("one question in Slack", () => {
   const ask = async (more: object = {}) => {
     const message = world.direct("What's next?", more);
@@ -105,7 +197,7 @@ describe("one question in Slack", () => {
 
   it("#4187: plain", async () => {
     await world.link(engine);
-    expect(await measure(async () => answered(await ask()))).toMatchObject(COST.slack.plain);
+    await costsAtMost(async () => answered(await ask()), COST.slack.plain);
   });
 
   it("#4187: with a file, which the bot reads", async () => {
@@ -117,7 +209,7 @@ describe("one question in Slack", () => {
       await read(id);
       await answered(thread);
     };
-    expect(await measure(question)).toMatchObject(COST.slack.reads);
+    await costsAtMost(question, COST.slack.reads);
   });
 
   it("#4187: answered with a file", async () => {
@@ -132,7 +224,7 @@ describe("one question in Slack", () => {
       await send(thread, { as: "files", files: [id] });
       await send(thread, DONE);
     };
-    expect(await measure(question)).toMatchObject(COST.slack.gives);
+    await costsAtMost(question, COST.slack.gives);
   });
 
   it("#4187: in a channel, with Post", async () => {
@@ -160,7 +252,7 @@ describe("one question in Slack", () => {
       await send(mention.ts, ANSWER);
       await send(mention.ts, { as: "card-gone", card, posted: true });
     };
-    expect(await measure(question)).toMatchObject(COST.slack.posts);
+    await costsAtMost(question, COST.slack.posts);
   });
 });
 
@@ -190,7 +282,7 @@ describe("one command at Discord", () => {
       const { threadId, reply } = await ask();
       await answered(threadId, reply);
     };
-    expect(await measure(question)).toMatchObject(COST.discord.plain);
+    await costsAtMost(question, COST.discord.plain);
   });
 
   it("#4187: with a file, which the bot reads", async () => {
@@ -201,7 +293,7 @@ describe("one command at Discord", () => {
       await read(id);
       await answered(threadId, reply);
     };
-    expect(await measure(question)).toMatchObject(COST.discord.reads);
+    await costsAtMost(question, COST.discord.reads);
   });
 
   it("#4187: answered with a file", async () => {
@@ -218,7 +310,7 @@ describe("one command at Discord", () => {
       expect(await file.json()).toEqual({ outcome: "posted" });
       await send(threadId, DONE, reply);
     };
-    expect(await measure(question)).toMatchObject(COST.discord.gives);
+    await costsAtMost(question, COST.discord.gives);
   });
 
   it("#4187: in a server, with Post", async () => {
@@ -233,6 +325,6 @@ describe("one command at Discord", () => {
       await send(threadId, ANSWER, reply);
       await send(threadId, { as: "card-gone", card, posted: true }, reply);
     };
-    expect(await measure(question)).toMatchObject(COST.discord.posts);
+    await costsAtMost(question, COST.discord.posts);
   });
 });

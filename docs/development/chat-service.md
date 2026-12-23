@@ -28,6 +28,8 @@ Cloudflare's free plan counts every row written in a day, for the whole service.
 
 Once Cloudflare's day is used up it turns every request away, and nobody can be told why. So each instance counts what it costs and tells one room, the day's, after each thousandth of the day. That count is a rough one. From 90% of the requests, the rows written or the rows read on, nothing new is started: each person reads once that Clawtrate has reached its limit for today. What already runs still gets its answer, and Stop and unlinking still work. Cloudflare's day begins at midnight UTC.
 
+[`question.test.ts`](../../packages/chat-service/test/question.test.ts) measures what one question costs, and fails when a change makes it cost more. Rows written run out first. An engine that waits costs nothing: Cloudflare answers its pings, and its room sleeps. Cloudflare also counts the time a room is awake, and a room with a timer stays awake. So clear every timer once it isn't needed, and don't use `AbortSignal.timeout` in a room: its timer can't be cleared. The day's count doesn't include this time.
+
 ## Tests
 
 ```bash
