@@ -2658,6 +2658,8 @@ if (process.argv[2] === "serve") {
       "add_subscription",
       "sign_in_agent",
       "set_new_bots_start",
+      "rename_subscription",
+      "set_run_time_limit",
       "list_computers",
       "connect_computer_again",
     ]);
@@ -2685,6 +2687,8 @@ if (process.argv[2] === "serve") {
       "add_subscription",
       "sign_in_agent",
       "set_new_bots_start",
+      "rename_subscription",
+      "set_run_time_limit",
       "connect_computer_again",
       "send_to_t3_thread",
       "start_t3_thread",

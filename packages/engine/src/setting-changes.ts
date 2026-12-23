@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { ENGINE_CARD } from "./chat/tables.ts";
 import { settingKey } from "./setting-written.ts";
+import { SETTINGS_DECIDERS } from "./settings.ts";
 import { subscriptionDeciders, subscriptionName } from "./subscriptions/record.ts";
 import { ownersTurn } from "./turns/speaker.ts";
 import type {
@@ -32,14 +33,14 @@ const NOT_THE_BOTS = { refused: "That task is not the bot's." };
 const NO_SUCH_SETTING = { refused: "That is not a setting a bot changes." };
 const RUN_OVER = { refused: "That run was stopped or ended, so it changes nothing." };
 /** As a subscription a bot adds (`ADD_REFUSALS.notTheOwner`): the original owner's alone to ask for. */
-export const SETTING_CHANGE_NOT_THE_OWNER =
+export const settingNotTheOwner = (place: string) =>
   "Only the owner can have this changed here: by asking for it in a message of their own, with " +
-  "nobody else's words in the run, or in Settings › Providers.";
+  `nobody else's words in the run, or in ${place}.`;
 
 /** What a change's sentences say, with each name as it is when they are read. */
 export interface SettingWords {
-  /** The line, once the change is made. */
-  readonly said: string;
+  /** The line, once the bot called `bot` made the change. */
+  readonly said: (bot: string) => string;
   /** The line once Undo put back what was there. */
   readonly undone: string;
   /** The card, when the change asks first: the change, and what the person chose before, if any. */
@@ -49,6 +50,8 @@ export interface SettingWords {
 export interface SettingEntry {
   /** The command a person's own button sends: its scope is the right a change and its Undo need. */
   readonly command: string;
+  /** Where a person changes it, as the refusal of anyone but the owner names it. */
+  readonly place: string;
   /** What the setting `of` is now; undefined when there is no such one. */
   read(state: StateView, of: string): unknown;
   /** The person's own command's payload that sets `of` to `value`. */
@@ -56,6 +59,8 @@ export interface SettingEntry {
   /** The sentences of a change of `of` from `from` to `to`; undefined when `to` isn't one there is. */
   words(state: StateView, of: string, from: unknown, to: unknown): SettingWords | undefined;
 }
+
+const minutes = (count: number) => `${count} ${count === 1 ? "minute" : "minutes"}`;
 
 const isAgent = (of: string): of is BotAgent => Object.hasOwn(AGENT_NAMES, of);
 
@@ -67,6 +72,7 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
   /** Where an agent's new bots start: `of` is the agent, the value a subscription's id. */
   "new-bots-start": {
     command: "subscription.default.set",
+    place: "Settings › Providers",
     read: (state, of) => (isAgent(of) ? (state.newBotSubscription(of) ?? of) : undefined),
     write: (of, value) => ({ agent: of, subscription: value }),
     words(state, of, from, to) {
@@ -79,9 +85,43 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
       // The agent's own default is no choice: the record keeps none for it.
       const chosen = state.newBotSubscription(of) !== null;
       return {
-        said: `New ${agent} bots now use ${after}.`,
+        said: () => `New ${agent} bots now use ${after}.`,
         undone: `New ${agent} bots use ${before} again.`,
         card: `Use ${after} for new ${agent} bots?${chosen ? ` They use ${before} now.` : ""}`,
+      };
+    },
+  },
+  /** What a named subscription is called: `of` is its id, the value the name a person gave it. */
+  "subscription-name": {
+    command: "subscription.rename",
+    place: "Settings › Providers",
+    read: (state, of) => state.subscription(of)?.name,
+    write: (of, value) => ({ subscriptionId: of, name: value }),
+    words(state, of, from, to) {
+      const found = state.subscription(of);
+      if (found === undefined || typeof from !== "string" || typeof to !== "string")
+        return undefined;
+      const named = (name: string) => subscriptionName({ ...found, name });
+      const [before, after] = [named(from), named(to)];
+      return {
+        said: (bot) => `${bot} renamed ${before} to ${after}.`,
+        undone: `${after} is called ${before} again.`,
+        card: `Rename ${before} to ${after}?`,
+      };
+    },
+  },
+  /** How long any bot's reply may take before it is stopped, in minutes; of every bot at once. */
+  "turn-limit": {
+    command: "settings.set",
+    place: "Settings › General",
+    read: (state, of) => (of === "every-bot" ? state.settings().turnLimitMinutes : undefined),
+    write: (_of, value) => ({ turnLimitMinutes: value }),
+    words(_state, _of, from, to) {
+      if (typeof from !== "number" || typeof to !== "number") return undefined;
+      return {
+        said: () => `Replies stop after ${minutes(to)} now, for every bot. It was ${from}.`,
+        undone: `Replies stop after ${minutes(from)} again, for every bot.`,
+        card: `Stop every bot's replies after ${minutes(to)}? They stop after ${from} now.`,
       };
     },
   },
@@ -124,7 +164,7 @@ const own = (
   payload: Payload,
   newId: () => string,
 ): Decision => {
-  OWN ??= subscriptionDeciders();
+  OWN ??= { ...subscriptionDeciders(), ...SETTINGS_DECIDERS };
   return OWN[entry.command]!(state, { ...command, payload }, newId);
 };
 
@@ -183,12 +223,12 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
     const turn = typeof turnId === "string" ? state.turn(turnId) : undefined;
     if (turn?.taskId !== task.id || turn.status !== "running" || turn.stopRequested)
       return RUN_OVER;
-    if (!ownersTurn(state, turn.id)) return { refused: SETTING_CHANGE_NOT_THE_OWNER };
     const entry =
       typeof setting === "string" && Object.hasOwn(SETTINGS, setting)
         ? SETTINGS[setting]
         : undefined;
     if (entry === undefined || typeof of !== "string") return NO_SUCH_SETTING;
+    if (!ownersTurn(state, turn.id)) return { refused: settingNotTheOwner(entry.place) };
     const from = entry.read(state, of);
     if (from === undefined) return NO_SUCH_SETTING;
     if (from === to) return { events: [], effects: [] };
@@ -211,7 +251,7 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
       payload: {
         messageId: newId(),
         role: "system",
-        text: words.said,
+        text: words.said(bot.name),
         status: "whole",
         ordinal: (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1,
         change,
