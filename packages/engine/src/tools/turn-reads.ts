@@ -4,10 +4,11 @@
 // with a Member's words at all. A brief's list counts as reading the chats it is made from, also one
 // a routine's run was handed.
 // What a turn read or used is kept in memory: a turn a restart puts back was never given its input,
-// and one a retry runs again keeps what it did before.
-import { handedSources, type BriefMaterial, type HandedSource } from "../briefs/state.ts";
+// and one a retry runs again keeps what it did before. What a turn hands on once it read a chat with
+// words from Slack or Discord carries them (`carriedFrom`).
+import { handedSources, type BriefMaterial } from "../briefs/state.ts";
 import type { EngineRecord } from "../record.ts";
-import { memberIn, othersIn, turnAsks } from "../turns/speaker.ts";
+import { chatsOf, holdsService, memberIn, othersIn, turnAsks } from "../turns/speaker.ts";
 import type { StateView } from "../types.ts";
 import { refuse, retriedTurns, type ToolContext } from "./tool.ts";
 
@@ -35,18 +36,6 @@ interface Done {
   using: number;
   used: boolean;
 }
-
-/** The chats a brief's sources come from. */
-const chatsOf = (state: StateView, sources: readonly HandedSource[]): string[] =>
-  sources.flatMap(({ kind, id, turnId }) => {
-    const taskId =
-      kind === "task"
-        ? id
-        : kind === "request" && turnId !== undefined
-          ? state.turn(turnId)?.taskId
-          : undefined;
-    return taskId === undefined ? [] : [taskId];
-  });
 
 export interface TurnReads {
   /** Keeps that the call's turn is given these chats, or refuses the call. */
@@ -126,6 +115,8 @@ export function createTurnReads(record: EngineRecord): TurnReads {
       });
       if (used) return said(state, context, USED);
       for (const done of mark(state, context)) done.read ??= who;
+      if (other.some((taskId) => holdsService(state, taskId)))
+        for (const { id } of own(state, context)) record.gaveService.add(id);
       return undefined;
     });
     if (refused !== undefined) refuse(refused);

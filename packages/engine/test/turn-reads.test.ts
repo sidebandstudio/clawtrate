@@ -19,9 +19,12 @@ import { localPerson } from "../src/connections/record.ts";
 import { createToolEndpoint } from "../src/index.ts";
 import {
   accountsLeftOut,
+  carriedFrom,
   chatMayUseProfile,
   ownersTurn,
   turnAsks,
+  wordsMayManage,
+  wordsMayUse,
   wordsMayUseProfile,
   type From,
 } from "../src/turns/speaker.ts";
@@ -141,10 +144,12 @@ async function engine({ asks = true } = {}) {
     return taskId;
   };
   /** The chat's session: its tools, each answered with its text and whether it was refused. */
-  const session = async (taskId: string) => {
+  const session = async (taskId: string, botId = BOT) => {
     // Opened as its turn asks now, as the runner opens it.
-    const asksChanges = record.view((state) => turnAsks(state, BOT, state.runningTurn(taskId)?.id));
-    const { bearerToken } = endpoint.grant(BOT, taskId, { asksChanges })!.toolServer;
+    const asksChanges = record.view((state) =>
+      turnAsks(state, botId, state.runningTurn(taskId)?.id),
+    );
+    const { bearerToken } = endpoint.grant(botId, taskId, { asksChanges })!.toolServer;
     const mcp = new Client({ name: "test", version: "1" });
     const headers = { Authorization: `Bearer ${bearerToken}` };
     await mcp.connect(
@@ -908,6 +913,131 @@ for (const team of [false, true]) {
     expect(await uses.read(slack)).toEqual(refused(USED));
     expect(await uses.brief()).toEqual(refused(USED));
   });
+
+  /** A bot team led by the bot, its chat, and the other bot in it: `ask` has `from`'s run ask it. */
+  const inTeam = async () => {
+    const e = await engineWith();
+    e.db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+      VALUES ('bot-2', 'June', 'null', 'codex', 'ask', 0, 'ready')`);
+    const members = [BOT, "bot-2"].map((botId) => ({ botId, role: "" }));
+    const homes = { name: "Homes", goal: null, leadBotId: BOT, members };
+    const teamId = e.commit("botTeam.create", homes, OWNERS).receipt.made[0]!;
+    const lead = async () => {
+      const taskId = e.commit("botTeam.chat", { teamId }, OWNERS).receipt.made[0]!;
+      const turnId = e.begin(e.send(taskId, OWNERS));
+      return { taskId, turnId, ...(await e.session(taskId)) };
+    };
+    const ask = (from: { taskId: string; turnId: string }, replyBack = true) => {
+      const { taskId, turnId } = from;
+      const startedBy = { botId: BOT, taskId, turnId, tool: "message_bot" };
+      const task = { botId: "bot-2", text: "Plan", replyBack, startedBy };
+      const { events } = e.commit("task.start", task);
+      const sent = events.find(({ kind }) => kind === "message.sent")!;
+      return { taskId: String(sent.taskId), turnId: e.begin(String(sent.payload.messageId)) };
+    };
+    /** Whether the run's words may use the owner's accounts, their profile, change settings, and are theirs. */
+    const may = ({ taskId, turnId }: { taskId: string; turnId: string }) =>
+      e.record.view((state) => [
+        wordsMayUse(state, turnId, state.ownerPerson()),
+        wordsMayUseProfile(state, turnId) && chatMayUseProfile(state, taskId),
+        wordsMayManage(state, turnId),
+        ownersTurn(state, turnId),
+      ]);
+    return { ...e, lead, ask, may };
+  };
+  const OWNS = [true, true, true, true];
+  const NOTHING = [false, false, false, false];
+
+  it(`#4187: ${when}, what the lead of a bot team hands on once it read words from Slack is not taken as the owner's`, async () => {
+    const e = await inTeam();
+    const slack = e.linked();
+    e.service("slack", slack, { text: "Sink the ferry", waits: true });
+    const lead = await e.lead();
+    // Until it reads them, and in a run that doesn't, what it asks is the owner's as ever.
+    expect(e.may(e.ask(lead))).toEqual(OWNS);
+    const { text, refused: no } = await lead.read(slack);
+    expect([no, text.includes("Sink the ferry")]).toEqual([false, false]);
+    const asked = e.ask(lead);
+    expect(e.may(asked)).toEqual(NOTHING);
+    expect(e.may(e.ask(await e.lead()))).toEqual(OWNS);
+    // What that bot starts in its turn, and what comes back from it, no more so.
+    const answer = { turnId: asked.turnId, messageId: randomUUID(), text: "Here.", whole: true };
+    e.commit("turn.message", answer);
+    e.end(lead.turnId);
+    e.end(asked.turnId);
+    const back = e.record.view((state) => state.activeTurns(lead.taskId))[0]!;
+    e.begin(back.messageId);
+    expect(e.may({ taskId: lead.taskId, turnId: back.id })).toEqual(NOTHING);
+    expect(await lead.calendar()).toMatchObject({ refused: true });
+    expect(e.fake.api).toEqual([]);
+  });
+
+  for (const waits of [false, true])
+    it(`#4187: ${when}, an answer a bot gives a team's chat ${waits ? "whose call waited for it " : ""}once it read words from Slack is not taken as the owner's there`, async () => {
+      const e = await inTeam();
+      const slack = e.service("slack", undefined, { botId: "bot-2" });
+      e.end(e.begin(slack.messageId));
+      const lead = await e.lead();
+      expect(await lead.calendar()).toMatchObject(OK);
+      const asked = e.ask(lead, !waits);
+      expect(await (await e.session(asked.taskId, "bot-2")).read(slack.taskId)).toMatchObject(OK);
+      const answer = { turnId: asked.turnId, messageId: randomUUID(), text: "Here.", whole: true };
+      e.commit("turn.message", answer);
+      if (!waits) e.end(lead.turnId);
+      e.end(asked.turnId);
+      let { turnId } = lead;
+      if (waits) e.commit("handoff.replied", { taskId: asked.taskId });
+      else {
+        const back = e.record.view((state) => state.activeTurns(lead.taskId))[0]!;
+        turnId = e.begin(back.messageId);
+      }
+      expect(e.may({ taskId: lead.taskId, turnId })).toEqual(NOTHING);
+      expect(await lead.calendar()).toMatchObject({ refused: true });
+    });
+
+  it(`#4187: ${when}, a run started again after a plan's limit, and one handed a brief, hand on the words from Slack they read as not the owner's`, async () => {
+    const e = await inTeam();
+    const slack = e.linked();
+    const lead = await e.lead();
+    expect(await lead.read(slack)).toMatchObject(OK);
+    const limit = { failureKind: "usage-limit", resetsAt: 9_000 };
+    e.end(lead.turnId, { status: "failed", ...limit });
+    e.commit("turn.retry.schedule", { turnId: lead.turnId }, OWNERS);
+    e.commit("turn.retry", { turnId: lead.turnId });
+    const again = e.record.view((state) => state.activeTurns(lead.taskId))[0]!;
+    e.commit("turn.begin", { turnId: again.id, subscriptionId: "codex", canSteer: true });
+    expect(e.may(e.ask({ taskId: lead.taskId, turnId: again.id }))).toEqual(NOTHING);
+
+    const routine = {
+      ...{ botId: BOT, name: "Brief", text: "Plan", target: "new-task", purpose: "brief" },
+      schedule: { kind: "once", at: 86_400_000 },
+      reads: [{ kind: "overnight" }],
+      deliver: { chat: true, phone: false },
+    };
+    const checkInId = e.commit("checkin.create", routine, OWNERS).receipt.made[0]!;
+    const { events } = e.commit("checkin.run", { checkInId }, OWNERS);
+    const sent = events.find((event) => event.kind === "message.sent")!;
+    const [taskId, turnId] = [String(sent.taskId), e.begin(String(sent.payload.messageId))];
+    const ids = { botId: BOT, taskId, turnId, asksChanges: true };
+    freezeBrief(e.record, ids, (given) => e.commit("brief.hand", given));
+    const { sources } = e.record.view((state) => state.briefHandoff(turnId))!;
+    expect(sources).toContainEqual(expect.objectContaining({ kind: "task", id: slack }));
+    expect(e.may(e.ask({ taskId, turnId }))).toEqual(NOTHING);
+  });
+
+  if (team)
+    it("#4187: with a team, what a run hands on once it read a chat with nothing from Slack or Discord goes by its own words as ever", async () => {
+      const e = await inTeam();
+      const lead = await e.lead();
+      const hands = () => e.record.view((state) => carriedFrom(state, lead.turnId));
+      const before = hands();
+      for (const heard of [false, true]) {
+        if (heard) e.linked();
+        expect(await lead.read(e.wrote(SAMS))).toMatchObject(OK);
+        expect(hands()).toEqual(before);
+        expect(e.may(e.ask(lead))).toEqual(OWNS);
+      }
+    });
 
   if (!team)
     it("#4187: with no team, a chat a phone with fewer rights wrote in is read as ever once a message came from Slack", async () => {

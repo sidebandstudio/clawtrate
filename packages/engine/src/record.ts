@@ -106,6 +106,8 @@ export class EngineRecord {
       stop?: () => void;
     }
   >();
+  /** The turns a tool gave words from Slack or Discord of another chat (`tools/turn-reads.ts`). */
+  readonly gaveService = new Set<string>();
   /** Available only on a record opened with its own bots folder. */
   readonly inventory?: (
     payload: Payload,
@@ -479,7 +481,7 @@ export class EngineRecord {
   view<T>(read: (state: StateView) => T): T {
     return transaction(
       this.#db,
-      () => read(stateView(this.#db, this.#botsRoot, this.pendingMail)),
+      () => read(stateView(this.#db, this.#botsRoot, this.pendingMail, this.gaveService)),
       "DEFERRED",
     );
   }
@@ -635,7 +637,7 @@ export class EngineRecord {
     if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
     // The ids the decider made are kept on the receipt, so a repeat can answer with them after pruning.
     const made: string[] = [];
-    const state = stateView(db, this.#botsRoot, this.pendingMail);
+    const state = stateView(db, this.#botsRoot, this.pendingMail, this.gaveService);
     const decision = decide(state, command, () => {
       const id = this.#newId();
       made.push(id);

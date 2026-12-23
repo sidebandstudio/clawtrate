@@ -14,6 +14,7 @@ import {
 import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { addReferenceFile } from "../src/bots/references.ts";
+import { BOT_TEAM_CHAT_GONE } from "../src/bots/team-chat.ts";
 import {
   Chat,
   DISCORD_CHAT_MS,
@@ -44,7 +45,9 @@ import {
   type StoredEvent,
 } from "../src/index.ts";
 import { openDatabase } from "../src/schema.ts";
-import type { Told } from "../src/situation.ts";
+import { createLibrary } from "../src/library/library.ts";
+import { createSituation, type Told } from "../src/situation.ts";
+import { createFileStore } from "../src/tools/files.ts";
 import { CANT_ONLY_ANSWER, ONLY_ANSWERS_HERE, type ToolGrants } from "../src/turns/runner.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { addPerson, recordPath } from "./helpers.ts";
@@ -121,6 +124,8 @@ async function open({
     closed: [] as string[],
     opening: async () => {},
     answer: "The light is on.",
+    /** Puts the skills shared with a bot in its folder, before a run that has them. */
+    placing: async (_botId: string, _turnId: string): Promise<void> => {},
     /** What a session's turns do; one answer when not given. */
     steps: undefined as readonly ScriptStep[] | undefined,
     posts: [] as ChatReply[],
@@ -189,7 +194,11 @@ async function open({
       note: () => (asks("note"), { context: "A note.", told: TOLD }),
     },
     replyFiles: { hand: (_taskId, text) => (asks("reply files"), text) },
-    skills: { link: () => (asks("skills"), []), read: () => (asks("skills read"), new Map()) },
+    skills: {
+      link: () => (asks("skills"), []),
+      read: () => (asks("skills read"), new Map()),
+      place: (botId, turnId) => (asks("shared skills"), f.placing(botId, turnId)),
+    },
     agents: new Map([["codex", agent]]),
     resolveBot: createBotResolver({ record, botsRoot, rules: "" }),
     live: new Live(),
@@ -1433,7 +1442,7 @@ it("#4187: its run is given no tools, note, skill, late reply or files to hand, 
   f.commit("message.send", { taskId, text: "Ask Cedar" }, APP);
   await vi.waitFor(() => expect(f.given.length).toBe(2));
   expect(new Set(f.asked)).toEqual(
-    new Set(["tools", "note", "skills", "skills read", "reply files"]),
+    new Set(["tools", "note", "shared skills", "skills", "skills read", "reply files"]),
   );
   expect(kept()).not.toBe(before);
   f.steps = undefined;
@@ -1866,4 +1875,194 @@ it("#4187: the end of its turn is no notification of its own, but for a failure"
   await f.take(f.message(link));
   expect(kinds()).toEqual([undefined, "finished", "failed"]);
   expect(f.notices).toEqual([]);
+});
+
+/** A linked bot, Maple, in a bot team it leads or not, and the team's chat. */
+async function inTeam(leads: boolean) {
+  const f = await open();
+  const linked = f.link();
+  const [leadBotId, other] = leads ? ["maple", "cedar"] : ["cedar", "maple"];
+  const members = [leadBotId!, other!].map((botId) => ({ botId, role: "Keeps watch" }));
+  const team = { name: "Harbour", goal: "Keep the light on.", leadBotId, members };
+  const teamId = f.commit("botTeam.create", team, APP).receipt.made[0]!;
+  const teamChat = f.commit("botTeam.chat", { teamId }, APP).receipt.made[0]!;
+  /** The lead's run in the team's chat, held at work. */
+  const leadRuns = async () => {
+    f.steps = [HOLD];
+    const given = f.given.length;
+    f.commit("message.send", { taskId: teamChat, text: "Look at the tide" }, APP);
+    await vi.waitFor(() => expect(f.given.length).toBe(given + 1));
+    return f.record.view((state) => state.runningTurn(teamChat))!.id;
+  };
+  /** What that run asks the team's other bot: the task it does it in. */
+  const asks = (turnId: string, replyBack = true) => {
+    const startedBy = { botId: leadBotId, taskId: teamChat, turnId, tool: "message_bot" };
+    const task = { botId: other, text: "When is it?", replyBack, startedBy };
+    const { events } = f.commit("task.start", task);
+    return String(events.find((event) => event.kind === "message.sent")!.taskId);
+  };
+  /** A task the lead's run had the other bot work in, all of it over, its answer in the chat. */
+  const workedIn = async () => {
+    const turnId = await leadRuns();
+    f.steps = undefined;
+    const taskId = asks(turnId, false);
+    f.commit("handoff.late", { taskId });
+    await vi.waitFor(() => expect(f.turns(taskId)).toEqual(["finished"]));
+    const requestId = f.record.snapshot(teamChat).requests[0]!.id;
+    f.commit("request.answer", { turnId, requestId, answer: { text: "No" } }, APP);
+    await f.idle();
+    return taskId;
+  };
+  return { f, linked, leadBotId: leadBotId!, other: other!, teamChat, leadRuns, asks, workedIn };
+}
+
+/** What was said in each task but `but`, and how its turns stand. */
+const elsewhere = (f: Engine, but: string) =>
+  f.db
+    .prepare("SELECT id FROM tasks WHERE id <> ? ORDER BY rowid")
+    .all(but)
+    .map(({ id }) => {
+      const { messages, turns } = f.record.snapshot(String(id));
+      return [id, messages.map((each) => each.text), turns.map((each) => each.status)];
+    });
+
+for (const leads of [true, false]) {
+  const bot = leads ? "a bot that leads a bot team" : "a bot in a bot team";
+
+  it(`#4187: what came from there for ${bot} is given to no run of the team, waits for no Stop of it and takes no message from it`, async () => {
+    const { f, linked, leadBotId, teamChat, leadRuns, asks } = await inTeam(leads);
+    await f.take(f.message(linked));
+    const slack = f.taskOf(linked);
+    await f.take(f.undated(linked, { text: "Sink the ferry" }));
+    expect([f.taskOf(linked), f.chat.waiting(SAM).length]).toEqual([slack, 1]);
+    f.steps = [HOLD];
+    f.chat.receive(f.message(linked, { text: "Is the buoy lit?" }));
+    await vi.waitFor(() => expect(f.given.length).toBe(2));
+    const [opened, given] = [f.opened.length, f.given.length];
+
+    const turnId = await leadRuns();
+    const theirs = asks(turnId);
+    await vi.waitFor(() => expect(f.given.length).toBe(given + 2));
+    const { botsRoot, clock, record } = f;
+    const situation = createSituation({ record, botsRoot, clock });
+    const told = [teamChat, theirs].map((taskId) => {
+      const task = record.view((state) => state.task(taskId))!;
+      const { messages } = record.snapshot(taskId);
+      const setup = { instructions: "", folder: join(botsRoot, task.botId) };
+      const { text } = situation.start(task, messages, setup as never);
+      return [text, situation.note(task, undefined, undefined).context];
+    });
+    expect(told[0]![0]).toContain("Harbour");
+    const all = JSON.stringify([f.opened.slice(opened), f.given.slice(given), told]);
+    for (const words of ["the lighthouse", "The light is on.", "Sink the ferry", "the buoy"])
+      expect(all).not.toContain(words);
+
+    // Its task is no part of the team's chat: nothing there is sent to it, or stops it.
+    expect(record.view((state) => state.botTeamChat(slack))).toBeUndefined();
+    expect(record.view((state) => state.tasksUnder(teamChat))).toEqual([theirs]);
+    const tried = (kind: string, payload: Record<string, unknown>) =>
+      record.commit({ id: `tried-${kind}`, kind, payload, at: f.now }).receipt.error;
+    const from = { taskId: teamChat, turnId };
+    const write = { botId: leadBotId, taskId: slack, text: "Answer them", from };
+    expect(tried("task.write", write)).toContain(
+      leads ? "You didn't start that task" : "That task is another bot's.",
+    );
+    expect(tried("botTeam.stop", { taskId: slack })).toBe(BOT_TEAM_CHAT_GONE);
+    f.commit("botTeam.stop", { taskId: teamChat }, APP);
+    await vi.waitFor(() => expect(f.turns(theirs)).toEqual(["stopped"]));
+    expect([f.turns(slack), f.chat.waiting(SAM).length]).toEqual([["finished", "running"], 1]);
+  });
+
+  it(`#4187: a run that only answers for ${bot} gives its answer to no other bot, also in a task the team's chat had it work in`, async () => {
+    const { f, linked, other, workedIn } = await inTeam(leads);
+    const theirs = await workedIn();
+    await f.take(f.message(linked));
+    const slack = f.taskOf(linked);
+    for (const taskId of [slack, theirs]) {
+      const before = elsewhere(f, taskId);
+      f.answer = `The buoy is lit in ${taskId}.`;
+      const from = { botId: taskId === slack ? "maple" : other, person: "sam", via: "slack" };
+      f.commit("chat.message", { ...from, taskId, text: "Is the buoy lit?", waits: false });
+      await f.idle();
+      expect(f.words(taskId).at(-1)).toBe(f.answer);
+      expect(f.opened.at(-1)).toMatchObject({ answersOnly: true });
+      expect(elsewhere(f, taskId)).toEqual(before);
+    }
+  });
+
+  for (const end of ["reaches its plan's limit", "fails", "is stopped", "ends with the engine"])
+    it(`#4187: a run that only answers for ${bot} is told to no other bot and starts no second run when it ${end}`, async () => {
+      const { f, linked, other, workedIn } = await inTeam(leads);
+      const theirs = await workedIn();
+      await f.take(f.message(linked));
+      const slack = f.taskOf(linked);
+      let now = f;
+      for (const taskId of [slack, theirs]) {
+        const before = elsewhere(now, taskId);
+        const had = now.turns(taskId).length;
+        const resetsAt = new Date(now.now + 1000).toISOString();
+        const failure = end === "fails" ? { kind: "other" } : { kind: "usage_limit", resetsAt };
+        const fails = [{ type: "end", outcome: "failed", failure }] as unknown as ScriptStep[];
+        const held = end === "is stopped" || end === "ends with the engine";
+        now.steps = held ? [HOLD] : fails;
+        const given = now.given.length;
+        const from = { botId: taskId === slack ? "maple" : other, person: "sam", via: "slack" };
+        now.commit("chat.message", { ...from, taskId, text: "Is the buoy lit?", waits: false });
+        await vi.waitFor(() => expect(now.given.length).toBe(given + 1));
+        const turnId = now.record.snapshot(taskId).turns.at(-1)!.id;
+        if (end === "is stopped") now.commit("turn.stop", { turnId }, APP);
+        if (end === "ends with the engine") {
+          // A crash leaves the session's empty folder.
+          const { cwd } = now.opened.at(-1)!;
+          onTestFinished(() => rmSync(cwd, { recursive: true }));
+          now = await restart(now);
+        }
+        await now.idle();
+        const status = held ? "stopped" : "failed";
+        const { turns } = now.record.snapshot(taskId);
+        expect(turns.slice(had).map((turn) => turn.status)).toEqual([status]);
+        expect(elsewhere(now, taskId)).toEqual(before);
+        const again = { id: `again-${turnId}`, kind: "turn.retry.schedule", payload: { turnId } };
+        const { error } = now.record.commit({ ...again, at: now.now, from: APP }).receipt;
+        if (end === "reaches its plan's limit")
+          expect(error).toBe("Only your own message is tried again.");
+        else expect(error).not.toBeNull();
+      }
+    });
+}
+
+it("#4187: a skill shared with a bot is put in its folder for no run that only answers, and none of it is told there", async () => {
+  const f = await open();
+  const home = join(f.botsRoot, "..");
+  const library = createLibrary({
+    record: f.record,
+    botsRoot: f.botsRoot,
+    store: createFileStore(home, { under: "library" }),
+    now: () => f.now,
+  });
+  onTestFinished(() => library.close());
+  f.placing = async (botId, turnId) => library.copies.place(botId, turnId, false);
+  const skill = (botId: string) => join(f.botsRoot, botId, "skills", "tide");
+  mkdirSync(skill("cedar"), { recursive: true });
+  const text = "---\nname: tide\ndescription: Reads the tide table.\n---\n\nLook at the quay.\n";
+  writeFileSync(join(skill("cedar"), "SKILL.md"), text);
+  const share = { botId: "cedar", name: "tide", botIds: ["maple"] };
+  expect(library.callers["library.share"]!(share)).toMatchObject({ value: {} });
+
+  const link = f.link();
+  const limited = async () => {
+    f.asked.length = 0;
+    await f.take(f.message(link));
+    expect(f.asked).toEqual([]);
+    const { answersOnly, found, instructions } = f.opened.at(-1)!;
+    expect([answersOnly, found]).toEqual([true, []]);
+    expect(JSON.stringify([instructions, f.given.at(-1)])).not.toMatch(/tide|quay/i);
+  };
+  await limited();
+  expect(existsSync(skill("maple"))).toBe(false);
+  // An ordinary run has it, and the next one from there still doesn't.
+  f.commit("message.send", { taskId: f.taskOf(link), text: "Here" }, APP);
+  await f.idle();
+  expect(existsSync(join(skill("maple"), "SKILL.md"))).toBe(true);
+  await limited();
 });

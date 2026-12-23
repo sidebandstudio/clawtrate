@@ -19,6 +19,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { localPerson } from "../connections/record.ts";
 import { retriedTurns } from "../tools/tool.ts";
+import type { HandedSource } from "../briefs/state.ts";
 import type { NewEvent, StateView } from "../types.ts";
 import type { ChatService, Message, Payload, Scope, TaskLine, Turn } from "../wire/frames.ts";
 
@@ -233,13 +234,41 @@ export const waitsForStart = (state: StateView, { id, via }: Message): boolean =
 /** Whether it counts here who wrote what: with a team, or once a message came from a service. */
 export const wordsCount = (state: StateView): boolean => state.team() || state.heardService();
 
+/** Whether the chat holds words from Slack or Discord, or once a message came from there, several people's. */
+export const holdsService = (state: StateView, taskId: string): boolean =>
+  state.heardService() && state.peopleIn(taskId).includes(SEVERAL);
+
 /**
  * Whether it counts who else wrote in the chat: with a team, or once it holds words that aren't
  * proven to be the owner's, which with no team came from Slack or Discord, here or elsewhere.
  */
 export const chatCounts = (state: StateView, taskId: string | undefined): boolean =>
-  state.team() ||
-  (taskId !== undefined && state.heardService() && state.peopleIn(taskId).includes(SEVERAL));
+  state.team() || (taskId !== undefined && holdsService(state, taskId));
+
+/** The chats a brief's sources come from. */
+export const chatsOf = (state: StateView, sources: readonly HandedSource[]): string[] =>
+  sources.flatMap(({ kind, id, turnId }) => {
+    const taskId =
+      kind === "task"
+        ? id
+        : kind === "request" && turnId !== undefined
+          ? state.turn(turnId)?.taskId
+          : undefined;
+    return taskId === undefined ? [] : [taskId];
+  });
+
+/**
+ * Whether the turn, or one it runs again, was given words from Slack or Discord of another chat: by
+ * a tool, or in the list a brief's run was handed.
+ */
+const readService = (state: StateView, turn: Turn): boolean =>
+  [...retriedTurns(state, turn), turn.id].some(
+    (id) =>
+      state.gaveService(id) ||
+      chatsOf(state, state.briefHandoff(id)?.sources ?? []).some((taskId) =>
+        holdsService(state, taskId),
+      ),
+  );
 
 /**
  * Who `words`, a turn's, are from. Where it counts (`chatCounts`), everyone else who wrote in the
@@ -359,13 +388,16 @@ export const ownersTurn = (state: StateView, turnId: string): boolean =>
  * Who the words the engine carries from a turn are from, as an event keeps it: the person behind
  * every word (`peopleBehind`), and its lowest right, at most `manage`, a word with nothing recorded
  * counting as `manage`. Undefined when nothing of the turn was recorded, or there is no such turn.
+ * What a turn hands on after it was given words from Slack or Discord (`readService`) can hold them,
+ * so it is from `SEVERAL` too, with what such a message is allowed.
  */
 export function carriedFrom(state: StateView, turnId: string | undefined): Payload | undefined {
   const turn = turnId === undefined ? undefined : state.turn(turnId);
   if (turn === undefined) return undefined;
+  const owner = state.ownerPerson();
+  if (readService(state, turn)) return speakerMark({ person: SEVERAL, allowed: "operate" }, owner);
   const words = wordsOf(state, turn);
   const person = peopleBehind(state, turn, written(words));
-  const owner = state.ownerPerson();
   if (words.every((each) => each.allowed === null))
     return speakerMark({ person, allowed: null }, owner);
   const allowed = words.reduce<Allowed>(

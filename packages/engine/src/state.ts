@@ -394,12 +394,14 @@ const SQL_UNTOLD_UNLINKS = `SELECT messages.id, link.value AS link FROM messages
 
 /**
  * Reads the state rows; it has no way to write them. `pendingMail`: the live calls waiting on an
- * email's card, by its request's id, which name the account the card itself doesn't.
+ * email's card, by its request's id, which name the account the card itself doesn't. `gaveService`:
+ * the turns a tool gave words from Slack or Discord.
  */
 export function stateView(
   db: DatabaseSync,
   botsRoot?: string,
   pendingMail: ReadonlyMap<string, { turnId: string; connectionId: string }> = new Map(),
+  gaveService: ReadonlySet<string> = new Set(),
 ): StateView {
   const turns = turnView(db);
   return {
@@ -498,6 +500,7 @@ export function stateView(
       const via = stmt(db, SQL_VIA).get(taskId)?.via;
       return via == null ? undefined : (via as ChatService);
     },
+    gaveService: (turnId) => gaveService.has(turnId),
     chatFrom(taskId) {
       const person = stmt(db, "SELECT person_id FROM tasks WHERE id = ?").get(taskId)?.person_id;
       return person == null ? null : String(person);
