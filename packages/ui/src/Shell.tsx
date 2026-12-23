@@ -241,6 +241,7 @@ export function Shell({
   inert = false,
   routinesLinkRef,
   botLinkRef,
+  watchLinkRef,
   cover: card,
   settings = null,
   onCloseSettings,
@@ -265,6 +266,8 @@ export function Shell({
   routinesLinkRef?: RefObject<((botId: string) => void) | null>;
   /** Set to what opens a bot's own conversation, for Settings. */
   botLinkRef?: RefObject<OpenBot | null>;
+  /** Set to what opens a bot's chat with its Computer tab, for Settings. */
+  watchLinkRef?: RefObject<((botId: string, key: string) => void) | null>;
   /**
    * What stands where a chat would be while there are no bots to show (another computer that
    * can't be reached, or let this one go); in one pane, under the rail's top. The app's frame
@@ -2104,6 +2107,17 @@ export function Shell({
     setWorkTab("computer");
     requestAnimationFrame(() => document.getElementById("work-tab-computer")?.focus());
   }, [setPanel, setWorkTab]);
+  useEffect(() => {
+    if (!watchLinkRef) return;
+    watchLinkRef.current = (botId, key) => {
+      selection.selectTask(botId, key);
+      openDetail();
+      showComputer();
+    };
+    return () => {
+      watchLinkRef.current = null;
+    };
+  });
   const goBackToFile = useCallback(() => {
     setPanel(true);
     setWorkTab("files");

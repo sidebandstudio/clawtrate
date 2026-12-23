@@ -72,7 +72,7 @@ const EVERY: Record<Kind, 0> = {
   releaseOpenClawUpdateHold: 0, setBotPicture: 0, readBotPicture: 0, refreshCheckIns: 0,
   saveCheckIn: 0, dismissCheckInSave: 0, newTask: 0, newMainTask: 0, listTaskModels: 0,
   setTaskModel: 0, renameTask: 0, regenerateTaskName: 0, pinTask: 0, markTask: 0, archiveTask: 0,
-  restoreTask: 0, deleteTask: 0, listArchived: 0, changeSidebar: 0, viewMac: 0, controlMac: 0, inputMac: 0, computerShow: 0,
+  restoreTask: 0, deleteTask: 0, listArchived: 0, changeSidebar: 0, stopMac: 0, viewMac: 0, controlMac: 0, inputMac: 0, computerShow: 0,
   computerLeave: 0, computerTabs: 0, computerChoose: 0, computerWatch: 0, computerStopWatching: 0,
   computerFrame: 0, computerTake: 0, computerCancelTake: 0, computerInput: 0, computerRelease: 0,
   computerCheck: 0, computerStopTask: 0, desktopRetry: 0, desktopSetUp: 0,

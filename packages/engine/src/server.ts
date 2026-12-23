@@ -642,12 +642,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const joins = devices.joins();
     const links = options.serviceLinks?.shown(fromOf(connection.scopes ?? [], connection.deviceId));
     const personAt = tools?.personAtMac?.task();
+    const usedIn = watchesMac(connection) ? tools?.macSession?.task() : undefined;
     const rows =
-      personAt === undefined
+      personAt === undefined && usedIn === undefined
         ? tasks
-        : tasks.map((task) =>
-            task.id === personAt ? { ...task, personAtMac: true as const } : task,
-          );
+        : tasks.map((task) => ({
+            ...task,
+            ...(task.id === personAt && { personAtMac: true as const }),
+            ...(task.id === usedIn && { usesMac: true as const }),
+          }));
     return shellForKinds(
       {
         t: "shell" as const,
@@ -715,6 +718,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         .map(([agent, state]) => ({ agent: agent as BotAgent, state }));
       return { ...machine, agents, ...bringing };
     });
+  /** As `computer.view` answers it. */
+  const watchesMac = (connection: Connection): boolean => {
+    const needs = callScope("computer.view", options.macComputer, options.virtualScreen);
+    return needs !== undefined && connection.scopes?.includes(needs) === true;
+  };
   const seesAccounts = (connection: Connection): boolean =>
     connection.scopes?.includes("owner") === true;
   // A Host header alone cannot make an externally bound listener local. Neither the device-only
@@ -856,7 +864,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       : `${from.allowed} ${from.owner} ${from.person ?? ""} ${from.device ?? ""}`;
   };
   const shellKey = (connection: Connection): string =>
-    `${seesAccounts(connection)}|${connection.botTeams}|${lan !== undefined && seesLan(connection)}|${seesMachines(connection)}|${letsIn(connection)}|${whoseLinks(connection)}|${[...connection.kinds].sort().join(",")}`;
+    `${seesAccounts(connection)}|${connection.botTeams}|${lan !== undefined && seesLan(connection)}|${seesMachines(connection)}|${watchesMac(connection)}|${letsIn(connection)}|${whoseLinks(connection)}|${[...connection.kinds].sort().join(",")}`;
 
   // One shell frame after a commit's events, however many there were.
   let shellQueued = false;
@@ -2300,6 +2308,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const unsubscribeLinks = options.serviceLinks?.subscribe(queueShell);
   const unsubscribeMachines = machines?.subscribe(queueShell);
   const unsubscribePerson = tools?.personAtMac?.subscribe(queueShell);
+  const unsubscribeSession = tools?.macSession?.subscribe(queueShell);
 
   const shutDown = async (): Promise<void> => {
     unsubscribe();
@@ -2315,6 +2324,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     unsubscribeLinks?.();
     unsubscribeMachines?.();
     unsubscribePerson?.();
+    unsubscribeSession?.();
     devices.close();
     marks.requests.close();
     const stopped = new Promise<void>((resolve) => http.close(() => resolve()));

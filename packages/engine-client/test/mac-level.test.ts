@@ -162,3 +162,42 @@ it("#4657: the line of a bot's own change to View only is drawn from its fields,
     { ...line, undone: true },
   ]);
 });
+
+/** Sends every task as one whose bot has the Mac. */
+const having = {
+  reshape(frame: Record<string, unknown>) {
+    for (const task of (frame.tasks ?? []) as Record<string, unknown>[]) task.usesMac = true;
+  },
+};
+const mainOf = (me: Peer, botId: string) => me.client.state.tasksByBot[botId]?.[0];
+
+it("#4657: the chat whose bot has the Mac is read from the engine, and Stop names that chat, once, unopened", async () => {
+  const { address } = await engine([], { computerHost });
+  const me = await peer(address, having);
+  const botId = await bot(me);
+  await until(me.client, () => mainOf(me, botId)?.usesMac === true);
+  const key = mainOf(me, botId)!.key;
+  // Its bot has nothing to stop here, and the engine says so.
+  expect(await me.apply({ type: "stopMac", key, stamp: stamp(me.client) })).toBe(false);
+  expect(calls(me, "computer.stop").map((frame) => frame.payload)).toEqual([{ taskId: key }]);
+});
+
+it("#4657: Stop pressed on the engine shown before this one is never sent to it", async () => {
+  const { address } = await engine([], { computerHost });
+  const me = await peer(address, having);
+  const botId = await bot(me);
+  await until(me.client, () => mainOf(me, botId)?.usesMac === true);
+  const key = mainOf(me, botId)!.key;
+  await expect(
+    me.apply({ type: "stopMac", key, stamp: { ...stamp(me.client), gatewayId: "another" } }),
+  ).rejects.toThrow();
+  expect(calls(me, "computer.stop")).toEqual([]);
+});
+
+it("#4657: an engine that says nothing of the Mac's use, as one from before it, names no chat", async () => {
+  const { address } = await engine([], { computerHost });
+  const me = await peer(address);
+  const botId = await bot(me);
+  await until(me.client, () => mainOf(me, botId));
+  expect(mainOf(me, botId)).not.toHaveProperty("usesMac");
+});

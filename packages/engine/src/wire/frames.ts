@@ -2913,6 +2913,11 @@ export interface ShellTask extends Task {
    * the record, so a restart ends it. An app from before it ignores it.
    */
   personAtMac?: true;
+  /**
+   * While its bot has the engine's Mac, to a connection that may watch it (`computer.view`) alone.
+   * Never in the record, so a restart ends it. An app from before it ignores it.
+   */
+  usesMac?: true;
 }
 
 /** What the shell says of a bot team's chat, beside the team itself (`Shell.botTeams`). */

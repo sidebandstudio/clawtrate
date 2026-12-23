@@ -287,6 +287,7 @@ export function Settings({
   onClose,
   onOpenBot = null,
   onOpenTask = null,
+  onWatch = null,
 }: {
   connection: ConnectionState;
   info: HostInfo;
@@ -317,6 +318,8 @@ export function Settings({
   onOpenBot?: ((botId: string) => void) | null;
   /** Closes Settings and opens one of a bot's tasks; null when the shell isn't shown. */
   onOpenTask?: OpenTask | null;
+  /** Closes Settings and opens a bot's chat with its Computer tab; null where no chat is shown. */
+  onWatch?: ((botId: string, key: string) => void) | null;
 }) {
   const slots = useContext(SettingsSlotsContext);
   // Settings is two parts, the list and the section: in the shell they stand in different places.
@@ -811,7 +814,7 @@ export function Settings({
         return {
           title: COMPUTER_USE_TITLE,
           back: toNav,
-          body: <ComputerUsePage announce={announce} openBot={onOpenBot} />,
+          body: <ComputerUsePage announce={announce} openBot={onOpenBot} onWatch={onWatch} />,
           foot: null,
         };
       case "allowed":
