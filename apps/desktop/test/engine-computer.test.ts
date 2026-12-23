@@ -35,6 +35,7 @@ it("#3348: the native Mac computer code never accesses the keychain", () => {
     "permission-probe.h",
     "paired-frame.h",
     "own-window.h",
+    "sharing-sessions.h",
     "own-window-rule.h",
   ]) {
     expect(native(name)).not.toMatch(/keychain|SecItem|SecAccessControl|dlsym|dlopen/i);
@@ -120,8 +121,16 @@ it("#4657: macOS is asked for a permission only by the command a person's press 
   expect(native("console.m")).not.toMatch(/CGRequestScreenCaptureAccess|TrustedCheckOptionPrompt/);
 });
 
+/** The one part of the check that reads the input itself: how often, and how long ago. */
+const countsOf = (source: string) => {
+  const from = source.indexOf("static void inputUse(void) {");
+  expect(from).toBeGreaterThan(0);
+  return source.slice(from, source.indexOf("\n}\n", from) + 3);
+};
+
 it("#4192: the check before input reads where windows are, never what they say, and operates nothing", () => {
-  const guard = native("own-window.h");
+  const source = native("own-window.h");
+  const guard = source.replace(countsOf(source), "");
   expect(guard).not.toMatch(
     /kCGWindowName|kCGWindowOwnerName|CGWindowListCreateImage|ScreenCapture|kAX(Title|Value|Description)Attribute|PerformAction|SetAttributeValue|CGEvent|Prompt|RequestAccess|NSLog|printf/,
   );
@@ -131,6 +140,36 @@ it("#4192: the check before input reads where windows are, never what they say, 
     /if \(!paired && role && !strcmp\(role, "input"\)\) return answerInputs\(\);/,
   );
   expect(native("permission-probe.h")).toContain("if (answerInput(command)) continue;");
+});
+
+it("#4626: what the person does is only counted, never which key, where or in which app", () => {
+  const counts = countsOf(native("own-window.h"));
+  // Every call in it. Making, sending, watching or reading an event would add one.
+  const calls = counts.match(/\b(?!for\b|sizeof\b)\w+(?=\()/g);
+  expect(new Set(calls)).toEqual(
+    new Set([
+      "inputUse",
+      "printf",
+      "CGEventSourceCounterForEventType",
+      "CGEventSourceSecondsSinceLastEventType",
+    ]),
+  );
+  expect(counts).not.toMatch(/\[NS|\[\w+ \w|@"|kAX/);
+  expect(counts.match(/printf\("[^"]*"/g)).toEqual(['printf("%u "', 'printf("%u %.3f "']);
+});
+
+it("#4830: of screen sharing the helper says only how many sessions are open, never whose", () => {
+  const sessions = native("sharing-sessions.h");
+  expect(sessions.match(/(?:printf|puts)\([^)]*\)/g)).toEqual([
+    'puts("-")',
+    'printf("%u\\n", sessions)',
+  ]);
+  expect(sessions.match(/@"[^"]*"/g)).toEqual([
+    '@"Process Name"',
+    '@"screensharingd"',
+    '@"AssertType"',
+    '@"PreventSystemSleep"',
+  ]);
 });
 
 it("#3348: a separate setup command captures a single small frame and returns only status", () => {

@@ -123,7 +123,7 @@
         - code: du
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - region "Subscription":
-      - status: Your ChatGPT plan · Side was removed.
+      - status: Codex · Side was removed.
     - status
   - button "Attach files"
   - textbox "Message Otto"

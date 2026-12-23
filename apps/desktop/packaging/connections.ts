@@ -1,14 +1,14 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { spawn, type ChildProcess } from "node:child_process";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { nodeHeaders } from "./haptics.ts";
 
 /**
  * The release's public Google sign-in settings: a desktop client id, the value Google calls its
  * client secret and the permitted groups, then the same three for an early client, which an engine
  * uses only when its home asks. Both Mac builds that compile connections.node, the app's and the
- * standalone engine's, get these.
+ * standalone engine's, get these. A release given the early groups alone reads the early client from
+ * the vault (release-beta.ts).
  */
 export const RELEASE_CONNECTION_VARIABLES = [
   "CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID",
@@ -20,7 +20,7 @@ export const RELEASE_CONNECTION_VARIABLES = [
 ] as const;
 
 /** The groups a list variable names that Google sign-in has. */
-const namedGroups = (list = ""): string[] =>
+export const namedGroups = (list = ""): string[] =>
   list
     .split(",")
     .map((value) => value.trim())
@@ -139,59 +139,133 @@ export function connectionsProblem(module: Uint8Array, expected: string): string
 }
 
 /**
- * One Node-API module for the app's utility process and the standalone Mac engine. The compiler
- * reads the settings from a file only this user can read, gone once it ends, so its arguments never
- * hold them. Its words can quote that file: they are hidden when the settings carry a client.
+ * Takes the sign-in settings out of `env` and gives all it held. Each packaging program does this
+ * to its own environment before anything else, so nothing it starts inherits them, and hands what
+ * it took only to the functions that need them.
  */
-export function buildConnections(file: string, env: NodeJS.ProcessEnv): void {
+export function takeConnections(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const given = { ...env };
+  for (const name of RELEASE_CONNECTION_VARIABLES) delete env[name];
+  return given;
+}
+
+/** What asks a build to stop. */
+const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
+/**
+ * One Node-API module for the app's utility process and the standalone Mac engine. The compiler
+ * reads the settings from its standard input, so neither its arguments nor a file holds them. What
+ * it writes on the way does: that stays in a folder of this build's own beside `file`, which only
+ * this user can read, and which goes however the build ends, a signal included. What a build killed
+ * outright leaves is therefore in a release's signing folder, which the next release removes. The
+ * compiler's words can quote the settings: they are hidden when those carry a client.
+ */
+export async function buildConnections(
+  file: string,
+  env: NodeJS.ProcessEnv,
+  xcrun = "/usr/bin/xcrun",
+): Promise<void> {
   const settings = releaseConnections(env);
   const { clientId, early } = JSON.parse(settings) as { clientId: string; early?: unknown };
   const hidden = clientId !== "" || early !== undefined;
   const headers = nodeHeaders();
-  const folder = mkdtempSync(join(tmpdir(), "connections-build-"));
-  const define = join(folder, "settings.h");
-  const args = [
-    "clang",
-    "-include",
-    define,
-    "-fobjc-arc",
-    "-Wall",
-    "-Werror",
-    "-O2",
-    "-arch",
-    "arm64",
-    "-arch",
-    "x86_64",
-    "-mmacosx-version-min=12.0",
-    "-bundle",
-    "-undefined",
-    "dynamic_lookup",
-    "-isystem",
-    headers,
-    "-framework",
-    "Foundation",
-    "-framework",
-    "Security",
-    "-framework",
-    "LocalAuthentication",
-    join(import.meta.dirname, "mac", "connections.m"),
-    "-o",
-    file,
-  ];
-  try {
-    writeFileSync(define, `#define CLAWTRATE_CONNECTIONS ${JSON.stringify(settings)}\n`, {
-      mode: 0o600,
-      flag: "wx",
+  const source = join(import.meta.dirname, "mac", "connections.m");
+  const folder = mkdtempSync(join(dirname(file), "connections-build-"));
+  let running: ChildProcess | undefined;
+  /** At once, as an exit waits for nothing: the tool with all it started, then the folder. */
+  const clean = () => {
+    try {
+      if (running?.pid) process.kill(-running.pid, "SIGKILL");
+    } catch {
+      // It has ended.
+    }
+    rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
+  };
+  // Looked at before this build listens itself. A `once` listener is gone by the time it is called.
+  const others = STOPS.filter((signal) => process.listenerCount(signal) > 0);
+  const stopped = (signal: (typeof STOPS)[number]) => {
+    clean();
+    forget();
+    // Whoever else listens decides how the process ends. With nobody, it ends as it would have.
+    if (!others.includes(signal)) process.kill(process.pid, signal);
+  };
+  const forget = () => {
+    for (const signal of STOPS) process.off(signal, stopped);
+    process.off("exit", clean);
+  };
+  const tool = (args: string[], input: string) =>
+    new Promise<void>((resolve, reject) => {
+      const child = spawn(xcrun, args, {
+        // A group of its own, so `clean` ends the compiler's own children too.
+        detached: true,
+        env: { ...process.env, TMPDIR: folder },
+        stdio: ["pipe", "ignore", hidden ? "ignore" : "pipe"],
+      });
+      running = child;
+      let words = "";
+      child.stderr?.setEncoding("utf8").on("data", (text: string) => (words += text));
+      // One that ended before it read everything says why by its exit.
+      child.stdin!.on("error", () => {}).end(input);
+      child.once("error", reject);
+      child.once("close", (status, signal) => {
+        running = undefined;
+        if (status === 0) return resolve();
+        reject(
+          new Error(
+            `connections.node could not be compiled (exit ${status ?? signal ?? "unknown"}).${
+              hidden
+                ? " To read the compiler's words, build without Google sign-in settings."
+                : `\n${words}`
+            }`,
+          ),
+        );
+      });
     });
-    execFileSync("/usr/bin/xcrun", args, hidden ? { stdio: "ignore" } : {});
-  } catch (error) {
-    if (!hidden) throw error;
-    const { status } = error as { status?: number | null };
-    throw new Error(
-      `connections.node could not be compiled (exit ${status ?? "unknown"}). To read the compiler's words, build without Google sign-in settings.`,
-      { cause: error },
-    );
+  for (const signal of STOPS) process.on(signal, stopped);
+  process.on("exit", clean);
+  try {
+    const slices: string[] = [];
+    // One at a time: the settings can be read from the input once.
+    for (const arch of CONNECTIONS_SLICES) {
+      const slice = join(folder, arch);
+      await tool(
+        [
+          "clang",
+          "-x",
+          "objective-c",
+          "-",
+          // It would write what it read beside its report of a crash.
+          "-fno-crash-diagnostics",
+          "-fobjc-arc",
+          "-Wall",
+          "-Werror",
+          "-O2",
+          "-arch",
+          arch,
+          "-mmacosx-version-min=12.0",
+          "-bundle",
+          "-undefined",
+          "dynamic_lookup",
+          "-isystem",
+          headers,
+          "-framework",
+          "Foundation",
+          "-framework",
+          "Security",
+          "-framework",
+          "LocalAuthentication",
+          "-o",
+          slice,
+        ],
+        `#define CLAWTRATE_CONNECTIONS ${JSON.stringify(settings)}\n#include ${JSON.stringify(source)}\n`,
+      );
+      slices.push(slice);
+    }
+    const universal = join(folder, "connections.node");
+    await tool(["lipo", "-create", ...slices, "-output", universal], "");
+    copyFileSync(universal, file);
   } finally {
-    rmSync(folder, { recursive: true, force: true });
+    clean();
+    forget();
   }
 }

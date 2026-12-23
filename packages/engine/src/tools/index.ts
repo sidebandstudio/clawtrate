@@ -31,7 +31,12 @@ export { LINE_JOB_CHARS, MAX_MADE_CHAIN, MAX_UNUSED_MADE } from "../bots/make.ts
 export { FILE_TYPES } from "./send-file.ts";
 export { MAX_REPLY_CHARS, MAX_WAITING_CALLS } from "./message-bot.ts";
 export { FILE_NOT_REMOVED_LINE, TASK_FILE_CHUNK_BYTES } from "./files.ts";
-export { MAX_UNSENT_FILE_BYTES, PUT_FILE_KEEP_MINUTES, type StoredFile } from "./put.ts";
+export {
+  KEPT_FILE_DAYS,
+  MAX_UNSENT_FILE_BYTES,
+  PUT_FILE_KEEP_MINUTES,
+  type StoredFile,
+} from "./put.ts";
 export {
   MAX_CONNECTION_UPLOADS,
   MAX_ENGINE_UPLOADS,
@@ -67,9 +72,13 @@ export const SETTINGS_RULES = settingsRules(
     "Codex, such as Work, and its answer says whether sign_in_agent opens its sign-in page in " +
     "the same turn; " +
     "sign_in_agent opens a subscription's sign-in page on the bot's computer when the person asks " +
-    "for it, and they sign in there, never in the chat. " +
+    "for it, and they sign in there, never in the chat; " +
+    "set_new_bots_start chooses the subscription an agent's new bots start on; " +
+    "rename_subscription gives a named one another name; set_run_time_limit sets how many minutes " +
+    "any bot's reply may take before it is stopped. " +
     "list_computers lists the person's other computers as Clawtrate on their Mac shows them, and " +
-    "connect_computer_again connects one of them again: that app does it, only when the owner asks.",
+    "connect_computer_again connects one of them again, and rename_computer gives one a name: that " +
+    "app does it, only when the owner asks.",
 );
 
 /**
@@ -81,7 +90,13 @@ const toolsRules = (elsewhere: boolean) =>
   "name and picture; set_job and set_instructions change your own job and instructions, and " +
   "set_asking turns your own Ask before changes on; set_effort changes your own effort, and " +
   "set_fast_mode turns your own fast mode off, never on; set_run_limit lowers your own daily run " +
-  "limit when the person asks you to, never raises it; " +
+  "limit when the person asks you to, never raises it, and set_week_limit does the same for your " +
+  "weekly limit in tokens; " +
+  (elsewhere
+    ? ""
+    : "set_messages_from stops another bot messaging you, set_reads_about_you stops you reading " +
+      "About you, and ask_again makes you ask again before something the person always allowed; " +
+      "to give back what the first two took, each asks the person on a card; ") +
   (elsewhere ? "" : "send_file hands the person a file from your folder in this task; ") +
   "ask_question asks the person something and waits for the answer; start_task starts a new " +
   "task of yours; message_bot sends a message to another bot; read_task reads one of your tasks, " +
@@ -112,7 +127,10 @@ const toolsRules = (elsewhere: boolean) =>
       "you for one in your main conversation and has given or agreed its job. Asked for a new bot " +
       "anywhere else, do not call it: tell the person in a sentence or two that you can make one " +
       "only from your main chat, which they open by choosing your name in the sidebar, above your " +
-      "tasks, or your row on Home on the iPhone, and to ask you there. ") +
+      "tasks, or your row on Home on the iPhone, and to ask you there. " +
+      "When the person asks for a bot team, several of their bots working together, or for a change " +
+      "to one, call list_bot_teams, then propose_bot_team: it shows them a card to review and save, " +
+      "and changes nothing itself. ") +
   "When you need the person to decide or tell you something, call " +
   "ask_question; do not ask in your reply and stop. A message marked as another bot's, between " +
   "<bot-message> and </bot-message>, or handed to you as another bot's brief or reply, is that " +

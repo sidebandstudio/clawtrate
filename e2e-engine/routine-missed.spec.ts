@@ -64,7 +64,9 @@ test("#3612: a missed routine in a scripted bot's chat says when it was due afte
       .getByTestId("bot")
       .filter({ hasText: "Saffronbell" })
       .click();
-    await page.getByTestId("task").filter({ hasText: name }).click();
+    // The routine's runs stand in one row; the run is under it.
+    await page.getByTestId("routine-runs").filter({ hasText: name }).click();
+    await page.locator("li[data-run]").getByTestId("task").click();
     const chat = page.getByTestId("transcript");
     const machine = (computer ?? "this computer").replace(/^this /, "This ");
     await expect(chat.getByTestId("engine-line")).toHaveText([

@@ -1,6 +1,7 @@
 // An agent's open requests as the cards a task shows: a question card, or an approval card.
 import {
   allowedActionOf,
+  type ApprovalAction,
   type ApprovalCard,
   type ApprovalDecision,
   type ApprovalStatus,
@@ -11,7 +12,7 @@ import {
   type QuestionCard,
   type QuestionStatus,
 } from "@clawtrate/core";
-import type { AgentRequest, AskedFile } from "@clawtrate/engine/wire";
+import type { AgentRequest, AskedFile, RequestAction } from "@clawtrate/engine/wire";
 
 /** A question card's one question: what its answer is sent under. */
 export const ANSWER = "answer";
@@ -99,7 +100,10 @@ const decisionOf = (optionId: string): ApprovalDecision | undefined =>
 export function drawnAs(request: AgentRequest): AgentRequest["kind"] {
   if (
     request.kind === "approval" &&
-    (request.action?.computer || request.action?.mail || request.stopAsking)
+    (request.action?.computer ||
+      request.action?.mail ||
+      request.action?.macControl ||
+      request.stopAsking)
   )
     return "approval";
   const known = request.options.every(
@@ -111,6 +115,16 @@ export function drawnAs(request: AgentRequest): AgentRequest["kind"] {
 
 /** The option that turns a bot's Ask before changes off, on the card it asks with. */
 const STOP_ASKING = "stop_asking";
+/** The option that gives a bot control of its Mac, on the card it asks with. */
+const GIVE_CONTROL = "give_control";
+
+/** What a card on which a bot asks for a setting of its own is allowed with; none for any other. */
+const settingOption = (request: AgentRequest): string | undefined =>
+  request.stopAsking !== undefined
+    ? STOP_ASKING
+    : request.action?.macControl !== undefined
+      ? GIVE_CONTROL
+      : undefined;
 
 /**
  * The request's own option for a decision, or undefined when it offers none. "Always allow" is the
@@ -123,14 +137,15 @@ export function optionFor(request: AgentRequest, decision: ApprovalDecision): st
     const id = decision === "allow-once" ? "send" : decision === "deny" ? "decline" : undefined;
     return request.options.find((option) => option.id === id)?.id;
   }
-  // A bot's Ask before changes: off, or kept on; there is no "always" of it.
-  if (request.stopAsking !== undefined) {
-    const id =
-      decision === "allow-once" ? STOP_ASKING : decision === "deny" ? "decline" : undefined;
+  // A bot's own setting, as it asks: changed, or kept; there is no "always" of it.
+  const setting = settingOption(request);
+  if (setting !== undefined) {
+    const id = decision === "allow-once" ? setting : decision === "deny" ? "decline" : undefined;
     return request.options.find((option) => option.id === id)?.id;
   }
   const engines = decision === "allow-always" && !request.action?.computer;
-  if (engines && !allowedActionOf(request.action)) return undefined;
+  if (engines && !allowedActionOf(request.action && shownAction(request, request.action)))
+    return undefined;
   const wanted = engines ? "allow-once" : decision;
   return request.options.find((option) => decisionOf(option.id) === wanted)?.id;
 }
@@ -145,7 +160,7 @@ function chosen(request: AgentRequest): ApprovalDecision | null {
   const optionId = answer?.optionId;
   if (typeof optionId !== "string") return null;
   if (request.action?.mail !== undefined && optionId === "send") return "allow-once";
-  if (request.stopAsking !== undefined && optionId === STOP_ASKING) return "allow-once";
+  if (optionId === settingOption(request)) return "allow-once";
   if (answer?.always === true) return "allow-always";
   return STOPS.has(optionId) ? "deny" : (decisionOf(optionId) ?? null);
 }
@@ -177,7 +192,43 @@ export const sentFilesOf = (files: readonly AskedFile[] | undefined): { files?: 
         })),
       };
 
+/** The type of a bot's interactive page, which runs where it is drawn. */
+const PAGE_TYPE = "application/vnd.clawtrate.page";
+
+/**
+ * Whether the engine keeps the copies of an email's files: while its card waits, from the Send that
+ * answers it, and once the email was sent or may have been.
+ */
+export function mailCopiesKept({ status, answer, action }: AgentRequest): boolean {
+  const state = action?.mail?.state;
+  if (state === "sending" || state === "sent" || state === "unconfirmed") return true;
+  const send = (answer as { optionId?: unknown } | null)?.optionId === "send";
+  return state === "waiting" && (status === "open" || (status === "answered" && send));
+}
+
+/**
+ * What a request asks to do, as its card shows it. An email's files are listed each by its whole
+ * name, never cut, and its size, with its id only while the engine keeps the copy: while the card
+ * waits or the email goes, and once it was sent or may have been.
+ */
+function shownAction(request: AgentRequest, action: RequestAction): ApprovalAction {
+  const { mail, ...rest } = action;
+  if (mail === undefined) return rest;
+  const { files, ...words } = mail;
+  const kept = mailCopiesKept(request);
+  const shown = files?.map(({ id, name, type, size }) => ({
+    artifactId: kept ? id : null,
+    name: shownExactly(name),
+    // Its type is from its bytes, never one that runs in the card (`interactivePage`).
+    mimeType: type === PAGE_TYPE ? "application/octet-stream" : type,
+    sizeBytes: size,
+  }));
+  return { ...rest, mail: { ...words, ...(shown && { files: shown }) } };
+}
+
 export function approvalCard(request: AgentRequest, botId: string | null): ApprovalCard {
+  const no = request.byOwner === true ? optionFor(request, "deny") : undefined;
+  const declineLabel = request.options.find((option) => option.id === no)?.label;
   return {
     id: cardId(request),
     kind: "plugin",
@@ -214,9 +265,14 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
       pluginId: null,
       toolName: null,
     },
-    ...(request.action === undefined ? {} : { action: request.action }),
+    ...(request.action === undefined ? {} : { action: shownAction(request, request.action) }),
     ...(request.ownerOnly === true && { ownerOnly: true }),
+    ...(request.byOwner === true && { byOwner: true }),
+    ...(declineLabel !== undefined && { declineLabel }),
+    ...(request.t3Code !== undefined && { t3Code: request.t3Code }),
     ...(request.stopAsking !== undefined && { stopAsking: request.stopAsking }),
+    ...(request.you !== undefined && { you: request.you }),
+    ...(request.canAnswer !== undefined && { canAnswer: request.canAnswer }),
     systemAgent: null,
     scope: null,
     decisionDigest: "",

@@ -5,8 +5,8 @@ import {
   activeRun,
   createStore,
   initialState,
+  isAdministratorCommand,
   MAX_HISTORY_ITEMS,
-  MAX_JOIN_COMMAND_CHARS,
   randomId,
   unansweredSend,
   type ClawtrateState,
@@ -70,14 +70,14 @@ import {
 import { accountsOn, foldAccounts } from "./fold/accounts.ts";
 import { foldShell } from "./fold/shell.ts";
 import { foldUsage } from "./fold/usage.ts";
-import { askedBotOf, loadingTranscript, transcriptOf } from "./fold/transcript.ts";
+import { askedBotOf, isGoing, loadingTranscript, transcriptOf } from "./fold/transcript.ts";
 import type { HostClient } from "./host.ts";
-import { OutcomeUnknownError } from "./errors.ts";
+import { CameBack, NotAvailable, OutcomeUnknownError, Withdrawn } from "./errors.ts";
 import { createBotPictures, type PictureRead } from "./pictures.ts";
 import { createEngineUpdates, type EngineUpdates } from "./engine-update.ts";
 import { keepRoutines } from "./commands/routines.ts";
 import { createRequests, NOT_CONNECTED, type Committed, type Went } from "./requests.ts";
-import { decodeServerFrame, OPEN, type EngineSocket } from "./socket.ts";
+import { decodeServerFrame, OPEN, type EngineSocket, type MarkEnd } from "./socket.ts";
 
 /**
  * A message on its way, as it shows until the engine's own is in its task: its words, its files,
@@ -93,14 +93,22 @@ export type Shown = {
   quotes?: OutgoingMessage["quotes"];
   /** The call it is said in, so its row shows in that call while it goes. */
   callId?: string;
-  /** Sent to wait for the running turn: it shows as waiting, never as a steer. */
+  /**
+   * Sent to wait for the running turn: it shows as waiting, never as a steer. With `holdsQueued`,
+   * it goes after this client's messages to the task still on their way, and only if they go.
+   */
   queue?: true;
+  /** The tasks it links, so taking it back while it waits here gives them back. */
+  links?: readonly string[];
   /** The bot it goes straight to (`task.handTo`): it neither steers nor waits for a turn here. */
   handTo?: string;
 };
 
-/** The row a message on its way shows in, which the command that sends it names (`command`). */
-export type Outgoing = { readonly id: string };
+/**
+ * The row a message on its way shows in, which the command that sends it names (`command`); `now`
+ * when Tell it now ended its wait here, so it goes without `queue`.
+ */
+export type Outgoing = { readonly id: string; readonly now?: true };
 
 /**
  * A message on its way, in this client only: its row; its command's id and how many times it went
@@ -113,6 +121,10 @@ type Going = {
   went: Went;
   messageId: string | null;
   arrived: boolean;
+  /** Settles once it went or its answer was lost, or with why it came back. */
+  done: Promise<unknown>;
+  /** While it waits here behind the ones before it: it goes now, or never, with why. */
+  wait?: (how: "now" | Error) => void;
 };
 
 /** A device session's id and the token it says hello with: the app keeps them in its own safe store. */
@@ -120,6 +132,16 @@ export interface PairedDevice {
   id: string;
   token: string;
 }
+
+/**
+ * Another device marked as the owner's own: its id and name as the engine told them, whether the
+ * owner's app is on that computer (`app`), and whether it was marked while this device was away,
+ * which the engine can tell more than once.
+ */
+export type DeviceMarked = { deviceId: string; name: string; app: boolean; missed: boolean };
+
+/** The most marks kept while nothing listens yet. */
+const MAX_MARKED_UNHEARD = 16;
 
 export type EngineClientOptions = {
   /** A socket with the browser's shape, open on `url`. */
@@ -150,6 +172,39 @@ export type EngineClientOptions = {
    * no yes when they don't fit there.
    */
   showsFiles?: boolean;
+  /**
+   * The app's email card lists the files that go with an email (`ApprovalMail.files`), and opens
+   * each. An app says so for itself: without it the engine sends an email with files as to an app
+   * that doesn't read emails, and takes no Send of it from here.
+   */
+  showsMailFiles?: boolean;
+  /**
+   * The app's cards for T3 Code show the whole message a yes sends (`ApprovalCard.byOwner`). An app
+   * says so for itself: without it the engine offers no yes to one here, and takes none.
+   */
+  showsT3Code?: boolean;
+  /**
+   * The app reads which of a bot's words were on the way to its answer (`TranscriptItem.progress`),
+   * as a call does to leave them out of what it reads aloud. An app says so for itself: without it
+   * the engine marks none.
+   */
+  readsProgress?: boolean;
+  /**
+   * The app shows what waits for its person from Slack and Discord in the chat it is about, and
+   * lets them answer it. An app says so for itself: without it nothing says that anything waits.
+   */
+  showsServiceWaits?: boolean;
+  /**
+   * The app shows the code that marks this device as the owner's own (`device.owner.ask`). An app
+   * says so for itself, as `markCode`.
+   */
+  showsMarkCode?: boolean;
+  /**
+   * A message asked to wait (`Shown.queue`) is held here until this client's messages to the task
+   * still on their way have gone, and shows at once as waiting. Off, it goes to the engine at once,
+   * which keeps it even if the app quits.
+   */
+  holdsQueued?: boolean;
   /**
    * For the local owner's client (#2576): an engine that sends nothing on an open connection is
    * asked with a `ping` after `PING_AFTER_MS`, and again as long after while it stays silent; one
@@ -247,6 +302,11 @@ export interface EngineClient extends HostClient {
   computersBeside(names: readonly string[]): void;
   /** A message of the task still on its way, by its row's id, as it shows. */
   going(taskId: string, rowId: string): Shown | undefined;
+  /**
+   * A message of the task waiting here behind the ones before it (`Shown.queue`), by its row's id:
+   * it goes now, or never, refused with `how`. False when none waits under that id.
+   */
+  endWait(taskId: string, rowId: string, how: "now" | Error): boolean;
   read(kind: string, payload: Payload): Promise<unknown>;
   /**
    * Whether a socket takes a frame now: open, not closing, and its engine's welcome folded into
@@ -318,13 +378,26 @@ export interface EngineClient extends HostClient {
    */
   onBotPurged(listener: (purged: BotPurged) => void): () => void;
   /**
+   * Called when this device's request to be marked as the owner's own ends (`device.owner.ask`),
+   * while it is connected; what it returns stops that.
+   */
+  onMarkEnded(listener: (end: MarkEnd) => void): () => void;
+  /**
+   * Called with each other device marked as the owner's own, told only to a device that is theirs
+   * itself. One told before anything listens is kept for the first that does; what it returns stops
+   * that.
+   */
+  onDeviceMarked(listener: (marked: DeviceMarked) => void): () => void;
+  /**
    * Tells the engine, on this connection and each later one, that this app carries out a change to
    * the person's computers (#3873), and hands `listener` each request it sends, with what answers
-   * it: an answer goes only on the connection the request came on. What it returns stops it; a
-   * request that comes after is refused.
+   * it: an answer goes only on the connection the request came on. `actions`: those the app carries,
+   * so the engine asks it no other; one from before they are named ignores them. What it returns
+   * stops it; a request that comes after is refused.
    */
   carryComputers(
     listener: (request: ComputersRequest, answer: (value: unknown) => void) => void,
+    actions: readonly string[],
   ): () => void;
   /** The engine's own update from the app, as `engineUpdate` in the state shows it. */
   readonly engineUpdate: EngineUpdates;
@@ -362,6 +435,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     fileLimits = null,
     shownComputer,
     showsFiles = false,
+    showsMailFiles = false,
+    showsT3Code = false,
+    readsProgress = false,
+    showsServiceWaits = false,
+    showsMarkCode = false,
+    holdsQueued = false,
     liveness = false,
     here,
     waits,
@@ -408,14 +487,19 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const shellListeners = new Set<() => void>();
   const pairedListeners = new Set<(paired: DevicePaired) => void>();
   const purgedListeners = new Set<(purged: BotPurged) => void>();
+  const markEndListeners = new Set<(end: MarkEnd) => void>();
+  const markedListeners = new Set<(marked: DeviceMarked) => void>();
+  /** The marks told while nothing listened, the latest few. */
+  let markedUnheard: DeviceMarked[] = [];
   /** Who carries a change to the person's computers, while one does (`carryComputers`). */
   let carrier: {
     listener: (request: ComputersRequest, answer: (value: unknown) => void) => void;
+    actions: readonly string[];
   } | null = null;
   /** Says on the connection open now that this app carries. */
   const sayCarries = () => {
     if (carrier === null || socket === null || !ready) return;
-    const payload = { computers: true };
+    const payload = { computers: true, computerActions: [...carrier.actions] };
     send({ t: "call", id: CARRY_CALL_ID, kind: "connection.understands", payload });
   };
   const reaching = new Set<{ sequence: number; done(): void; fail(error: Error): void }>();
@@ -485,23 +569,25 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     });
   };
 
-  // The Google accounts belong to one connection: any change that takes the client out of
-  // `connected` (a drop and its redial, a reattach, another engine) takes them too, so none is
-  // drawn, or guards a write, before the next connection's own first shell says them.
+  // The Google accounts and the links to Slack and Discord belong to one connection: any change
+  // that takes the client out of `connected` (a drop and its redial, a reattach, another engine)
+  // takes them too, so none is drawn, or guards a write, before the next connection's own first
+  // shell says them.
   const update = (change: (state: ClawtrateState) => ClawtrateState) =>
     store.update((state) => {
       const next = change(state);
       if (
         state.connection.status !== "connected" ||
         next.connection.status === "connected" ||
-        next.connections === undefined
+        (next.connections === undefined && next.serviceLinks === undefined)
       )
         return next;
-      const { connections: _leftConnection, ...rest } = next;
+      const { connections: _leftAccounts, serviceLinks: _leftLinks, ...rest } = next;
       return rest;
     });
   const connection = (change: Partial<ClawtrateState["connection"]>) =>
     update((state) => ({ ...state, connection: { ...state.connection, ...change } }));
+  const toldOfMark = () => connection({ marksTold: (store.get().connection.marksTold ?? 0) + 1 });
   const send = (frame: ClientFrame) => socket?.send(JSON.stringify(frame));
   // A picture read changes only its bot.
   const pictures = createBotPictures(
@@ -652,6 +738,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // And that it reads a message's quotes: an app that doesn't is sent them as text.
         // And that it shows an email a bot asks to send: an app that doesn't is never offered Send.
         // And whether it lists the files a yes would send: an app that doesn't is sent them as text.
+        // And whether it reads the mark on words on the way to an answer: no other app is sent it.
+        // And whether its email card shows an email's files: no other app is sent them.
+        // And that it reads a routine's mark for its bot's daily run limit: no other app is sent it.
+        // And whether its cards for T3 Code show the whole message: no other app is offered a yes.
+        // And whether it shows a code to be marked as the owner's own.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
         send({
           t: "call",
@@ -663,12 +754,17 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             quotes: true,
             mail: true,
             files: showsFiles,
+            progress: readsProgress,
+            mailFiles: showsMailFiles,
+            dailyNotRun: true,
+            t3Code: showsT3Code,
+            markCode: showsMarkCode,
           },
         });
         if (device && !saidHere) sayHere(frame.engineId);
         joinWaiting = false;
         sayCarries();
-        send({ t: "follow", stream: "shell" });
+        send({ t: "follow", stream: "shell", ...(frame.botTeams && { botTeams: true as const }) });
         toldUnseen.clear();
         for (const taskId of follows.keys()) {
           send(followFrame(taskId));
@@ -709,7 +805,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         }
         address = null;
         const as = pair !== null ? "pairing" : device ? "device" : "owner";
-        connection({ status: "error", error: refusal(frame.reason, as), retryAt: null });
+        // Its code is right, and it said why no wait for a yes starts.
+        const nobody = pair !== null && frame.nobody === true;
+        connection({
+          status: "error",
+          error: refusal(frame.reason, as),
+          retryAt: null,
+          ...(nobody && { join: { expiresAt: clock.now(), ended: "nobody" as const } }),
+        });
         return failAll();
       }
       case "result":
@@ -739,6 +842,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                   { ...frame, tasks: frame.tasks.map(shownPreview) },
                   read,
                   pictures.urlOf,
+                  showsServiceWaits,
                 ),
                 frame,
                 read,
@@ -772,15 +876,25 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                 Object.keys(state.tasksByBot).find((id) =>
                   state.tasksByBot[id]!.some((task) => task.key === targetId),
                 );
+              const going = (state: ClawtrateState) =>
+                isGoing(
+                  state.tasksByBot[lister(state) ?? ""]?.find(({ key }) => key === targetId)
+                    ?.status,
+                );
               const botId = messagedBotId ?? lister(after);
               const name = (state: ClawtrateState) =>
                 state.bots.find((bot) => bot.id === botId)?.name;
-              return name(before) !== name(after) || lister(before) !== lister(after);
+              return (
+                name(before) !== name(after) ||
+                lister(before) !== lister(after) ||
+                going(before) !== going(after)
+              );
             });
             if (changed) show(taskId);
           }
         }
         pictures.follow(frame.bots);
+        updates.waits(frame.updateWaits === true);
         for (const listener of [...shellListeners]) listener();
         return;
       }
@@ -816,7 +930,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         joinWaiting = true;
         stopWatching();
         const { expiresAt, command } = frame;
-        const kept = command !== undefined && command.length <= MAX_JOIN_COMMAND_CHARS;
+        const kept = command !== undefined && isAdministratorCommand(command);
         return connection({ join: { expiresAt, ...(kept && { command }) } });
       }
       case "join.ended":
@@ -844,6 +958,21 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         };
         if (carrier === null) return answer({ refused: "not-allowed" });
         carrier.listener(request, answer);
+        return;
+      }
+      case "device.mark.ended":
+        toldOfMark();
+        for (const listener of [...markEndListeners]) listener(frame.end);
+        return;
+      case "device.marked": {
+        const { deviceId, name } = frame;
+        const app = frame.app === true;
+        toldOfMark();
+        // Sent before this connection's first shell: one from while this device was away.
+        const marked = { deviceId, name, app, missed: shellRead };
+        if (markedListeners.size === 0)
+          markedUnheard = [...markedUnheard, marked].slice(-MAX_MARKED_UNHEARD);
+        for (const listener of [...markedListeners]) listener(marked);
         return;
       }
       case "bot.purged": {
@@ -1289,34 +1418,87 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         onItsWay: true,
       };
       const went: Went = { id, sends: 0 };
-      const going: Going = { taskId, shown, row, went, messageId: null, arrived: false };
+      // Asked to wait on a client that holds, it goes after this client's messages to the task still
+      // on their way, never ahead of one, and only if they all go; meanwhile it shows as waiting.
+      const ahead =
+        shown.queue && holdsQueued
+          ? [...sendings.values()].flatMap((each) => (each.taskId === taskId ? [each.done] : []))
+          : [];
+      let settle = (_why?: unknown) => {};
+      const done = new Promise<unknown>((resolve) => (settle = resolve));
+      const going: Going = {
+        taskId,
+        shown,
+        row: ahead.length > 0 ? { ...row, mode: "queue", status: "queued" } : row,
+        went,
+        messageId: null,
+        arrived: false,
+        done,
+      };
       sendings.set(id, going);
       show(taskId);
-      return send({ id }).catch(async (error: unknown) => {
-        const lost = went.sends > 0 && error instanceof OutcomeUnknownError;
-        const found =
-          lost && took !== null && !going.arrived ? await took(taskId, id, after) : null;
-        if (found === true) {
-          going.arrived = true;
-          sendings.delete(id);
-        }
-        // The engine's own message is in the chat: nothing is given back.
-        if (going.arrived) throw Object.assign(markUnanswered(error), { arrived: true });
-        const kept = sendings.get(id) === going;
-        // It went, and its answer was lost: it stays, and the engine's own message replaces it.
-        if (kept && lost && found === null) {
-          going.row = { ...row, unanswered: true };
-          show(taskId);
-          throw markUnanswered(error);
-        }
-        if (kept) {
-          sendings.delete(id);
-          show(taskId);
-        }
-        // It never went or never came, or its engine was forgotten, left or changed with it: the
-        // composer gives it back, and the person sends it again or not.
-        throw error instanceof OutcomeUnknownError ? new Error(NOT_CONNECTED) : error;
+      const waited =
+        ahead.length === 0
+          ? Promise.resolve(undefined)
+          : new Promise<"now" | undefined>((resolve, reject) => {
+              const end = (how: "now" | Error | undefined) => {
+                if (!going.wait) return;
+                delete going.wait;
+                if (how instanceof Error) return reject(how);
+                going.row = row;
+                show(taskId);
+                resolve(how);
+              };
+              going.wait = end;
+              void Promise.all(ahead).then((whys) => {
+                const why = whys.find((each) => each !== undefined);
+                end(
+                  why === undefined
+                    ? undefined
+                    : new CameBack(why instanceof Error ? why.message : String(why)),
+                );
+              });
+            });
+      const sent = waited.then((how) => {
+        // An engine from before `queue`, met on a reconnect while it waited, would steer it.
+        if (ahead.length > 0 && !how && store.get().connection.queueSends !== true)
+          throw new NotAvailable();
+        return send({ id, ...(how && { now: true as const }) });
       });
+      return sent.then(
+        (made) => {
+          settle();
+          return made;
+        },
+        async (error: unknown) => {
+          const lost = went.sends > 0 && error instanceof OutcomeUnknownError;
+          const found =
+            lost && took !== null && !going.arrived ? await took(taskId, id, after) : null;
+          if (found === true) {
+            going.arrived = true;
+            sendings.delete(id);
+          }
+          const kept = sendings.get(id) === going;
+          // Gone on its way, or taken away by the person, it holds back none behind it.
+          const gone = going.arrived || (kept && lost && found === null);
+          settle(gone || error instanceof Withdrawn ? undefined : error);
+          // The engine's own message is in the chat: nothing is given back.
+          if (going.arrived) throw Object.assign(markUnanswered(error), { arrived: true });
+          // It went, and its answer was lost: it stays, and the engine's own message replaces it.
+          if (gone) {
+            going.row = { ...row, unanswered: true };
+            show(taskId);
+            throw markUnanswered(error);
+          }
+          if (kept) {
+            sendings.delete(id);
+            show(taskId);
+          }
+          // It never went or never came, or its engine was forgotten, left or changed with it: the
+          // composer gives it back, and the person sends it again or not.
+          throw error instanceof OutcomeUnknownError ? new Error(NOT_CONNECTED) : error;
+        },
+      );
     },
     sendingNew(kind, payload) {
       const went: Went = { id: null, sends: 0 };
@@ -1386,6 +1568,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     going(taskId, rowId) {
       const going = sendings.get(rowId);
       return going?.taskId === taskId ? going.shown : undefined;
+    },
+    endWait(taskId, rowId, how) {
+      const going = sendings.get(rowId);
+      if (going?.taskId !== taskId || !going.wait) return false;
+      going.wait(how);
+      return true;
     },
     read: (kind, payload) => tracked(requests.add("read", kind, payload, sender())),
     // Ready means this engine has welcomed this connection, as the state shows it now: not while a
@@ -1480,8 +1668,19 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       purgedListeners.add(listener);
       return () => purgedListeners.delete(listener);
     },
-    carryComputers(listener) {
-      const own = { listener };
+    onMarkEnded(listener) {
+      markEndListeners.add(listener);
+      return () => markEndListeners.delete(listener);
+    },
+    onDeviceMarked(listener) {
+      markedListeners.add(listener);
+      const unheard = markedUnheard;
+      markedUnheard = [];
+      for (const marked of unheard) listener(marked);
+      return () => markedListeners.delete(listener);
+    },
+    carryComputers(listener, actions) {
+      const own = { listener, actions };
       carrier = own;
       sayCarries();
       return () => {

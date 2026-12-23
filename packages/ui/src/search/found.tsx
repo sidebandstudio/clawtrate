@@ -2,8 +2,9 @@
 // is, with the words searched for marked in it, until the record drops it or the reader leaves the
 // conversation. Nothing here touches the draft or focus.
 
-import { isTerminal, type Transcript, type TranscriptItem } from "@clawtrate/core";
+import type { Transcript } from "@clawtrate/core";
 import { createContext, useContext } from "react";
+import { flushSync } from "react-dom";
 import { findRanges, HighlightClass, highlights } from "../Find.tsx";
 import { markJump } from "../folds.ts";
 import { cutBlocks } from "../work/code-lines.ts";
@@ -12,16 +13,14 @@ import { itemOf } from "./rules.ts";
 
 /**
  * The element a search hit's item is drawn as, found by its id and never by its words: the message
- * itself (a bubble, a call's line, a note), or else the item of the record that holds the id, such
- * as a file delivery, by its own row, or the card another bot's message to this task is drawn as
+ * itself (a bubble, a call's line), or else the item of the record that holds the id, such as a file
+ * delivery, by its own row, or the card another bot's message to this task is drawn as
  * (`data-received`). Null when the chat draws none of them.
  */
 export function foundElement(
   scope: Element,
   transcript: Transcript | undefined,
   messageId: string,
-  /** Whether the chat draws a finished run's progress notes: Show commands or Show thinking on. */
-  notesDrawn = true,
 ): HTMLElement | null {
   const own = scope.querySelector<HTMLElement>(
     `.transcript [data-message="${CSS.escape(messageId)}"]`,
@@ -29,7 +28,6 @@ export function foundElement(
   if (own) return own;
   const item = itemOf(transcript, messageId);
   if (!item) return null;
-  if (item.progress && !notesDrawn && transcript) return noteStandIn(scope, transcript, item);
   const id = CSS.escape(item.id);
   return (
     scope.querySelector<HTMLElement>(`.transcript [data-item="${id}"]`) ??
@@ -38,53 +36,12 @@ export function foundElement(
 }
 
 /**
- * Where a hit on a bot's progress note lands when the chat doesn't draw it (#4453): its finished
- * run's reply, the first of its answer's messages the chat draws; with none, the line that says how
- * the run ended, else the person's message it answered. A run still going draws its notes in its
- * live row.
- */
-function noteStandIn(
-  scope: Element,
-  transcript: Transcript,
-  note: TranscriptItem,
-): HTMLElement | null {
-  const run =
-    note.runId === undefined ? undefined : transcript.runs.find((each) => each.id === note.runId);
-  if (run && !isTerminal(run.state)) return null;
-  const { items } = transcript;
-  // A message as a hit on it lands: its own element, else its row.
-  const drawn = (each: TranscriptItem) =>
-    foundElement(scope, transcript, each.messageId ?? each.id);
-  const at = items.indexOf(note);
-  // The run's messages after the note: by its run where the record names it, past a steer or an
-  // answer the person gave in it; else up to the person's next message. One the chat doesn't draw,
-  // such as one that only repeats a failed run's error, stands for nothing.
-  for (let i = at + 1; i < items.length; i++) {
-    const each = items[i]!;
-    if (each.role === "user" && note.runId === undefined) break;
-    if (each.role !== "assistant" || each.progress || each.runId !== note.runId) continue;
-    const reply = drawn(each);
-    if (reply) return reply;
-  }
-  const ended =
-    run && scope.querySelector<HTMLElement>(`.transcript [data-run="${CSS.escape(run.id)}"]`);
-  if (ended) return ended;
-  const asked = run
-    ? items.find((each) => each.id === run.anchorItemId)
-    : items.slice(0, at).findLast((each) => each.role === "user");
-  return asked ? drawn(asked) : null;
-}
-
-/**
  * What the ring is drawn round: a box holding every part of the item search matched. A message's
  * one bubble, when that is all it draws; a message with a quote, or with more than one box, as a
- * whole; a progress note in its run's list, as it is; for an item's row, its drawn body, the
- * innermost box it holds alone (a delivery's card). Null for a call's line, which keeps its own ring.
+ * whole; for an item's row, its drawn body, the innermost box it holds alone (a delivery's card). Null for a call's line, which keeps its own ring.
  */
 export function ringTarget(element: HTMLElement): HTMLElement | null {
   if (element.matches(".call-line")) return null;
-  // The ring keeps to a note's own room in the list, clear of the actions around it.
-  if (element.matches(".run-note")) return element;
   if (element.matches(".msg-unit")) {
     const bubbles = element.querySelectorAll<HTMLElement>(".bubble");
     const body = element.querySelector(".msg");
@@ -208,6 +165,8 @@ export function openForWords(item: HTMLElement, term: string): void {
   const line = item.querySelector(".peer-line-first");
   if (line && foundWords(item, term).some((words) => inFull(words, line))) return;
   item.open = true;
+  // Its words are drawn as a reply now, not when the browser says it opened: the landing measures them.
+  flushSync(() => item.dispatchEvent(new Event("toggle")));
   markJump(item);
   item.dataset.foundOpened = "";
   item.querySelector("summary")?.addEventListener("click", pressed);

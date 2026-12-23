@@ -1,7 +1,14 @@
 // The commands, reads and calls waiting for the engine's answer, each under its own id. The engine
 // decides a command id once, so one whose answer a drop cut off is sent again, once, under the same
 // id; a call writes outside the record, so it is never sent twice.
-import type { ConnectionState, RefusedLinkState } from "@clawtrate/core";
+import {
+  refusedWeekLimit,
+  type ConnectionState,
+  type KeyMissing,
+  type RefusedLinkState,
+  type WeekLimitRefused,
+} from "@clawtrate/core";
+import { KEY_GONE, KEY_UNREADABLE } from "@clawtrate/engine/key-words";
 import {
   ASK_END_KINDS,
   isConnectionRefusal,
@@ -25,7 +32,7 @@ export const ALREADY_WAITING = "That is already waiting for the engine's answer.
  * it `linkState` when that task is archived or gone; `kind` when the engine said what the refusal
  * is about (`RefusalKind` for a command or an Undo, or `AskEndKind` for a question);
  * `connectionId` with a Google sign-in's `already-connected`, the account row the engine already
- * keeps.
+ * keeps; `weekLimit` when it was new work, refused at its bot's weekly limit.
  */
 export class EngineRefusal extends Error {
   readonly reason: string;
@@ -34,6 +41,7 @@ export class EngineRefusal extends Error {
   readonly linkState: RefusedLinkState | undefined;
   readonly kind: RefusalKind | AskEndKind | undefined;
   readonly connectionId: string | undefined;
+  readonly weekLimit: WeekLimitRefused | undefined;
 
   constructor(
     reason: string,
@@ -41,6 +49,7 @@ export class EngineRefusal extends Error {
     linkState?: RefusedLinkState,
     kind?: RefusalKind | AskEndKind,
     connectionId?: string,
+    weekLimit?: WeekLimitRefused,
   ) {
     super(reason);
     this.name = "EngineRefusal";
@@ -49,18 +58,29 @@ export class EngineRefusal extends Error {
     this.linkState = taskId === undefined ? undefined : linkState;
     this.kind = kind;
     this.connectionId = kind === "already-connected" ? connectionId : undefined;
+    this.weekLimit = weekLimit;
   }
 }
 
 /** A result frame's `kind`, only one this client knows: a newer engine's other kinds are dropped. */
 const kindOf = (kind: unknown): RefusalKind | undefined =>
-  kind === "active-run" || kind === "undo-blocked" || kind === "group-unavailable"
+  kind === "active-run" ||
+  kind === "undo-blocked" ||
+  kind === "undo-unfinished" ||
+  kind === "group-unavailable"
     ? kind
     : undefined;
 
 /** What has become of a task a link is refused for, by the engine's own sentence for it. */
 export const linkStateOf = (reason: string): RefusedLinkState | undefined =>
   reason === LINK_ARCHIVED ? "archived" : reason === LINK_GONE ? "gone" : undefined;
+
+/** What a refusal says of the engine's own key, by the engine's own sentence; undefined for any other. */
+export function keyMissing(error: unknown): KeyMissing | undefined {
+  const reason = error instanceof EngineRefusal ? error.reason : undefined;
+  if (reason === KEY_GONE) return { kind: "no-key", why: "gone" };
+  return reason === KEY_UNREADABLE ? { kind: "no-key", why: "unreadable" } : undefined;
+}
 
 /** A request's id, and how many times it went out: what its caller knows of where it is. */
 export type Went = { id: string | null; sends: number };
@@ -80,6 +100,7 @@ type Support = Pick<
   | "briefRoutines"
   | "routineGuards"
   | "proposalReceipts"
+  | "botTeamProposals"
   | "botEdits"
   | "queueSends"
 >;
@@ -100,6 +121,9 @@ function canRepeat(
     now.routineGuards !== true
   )
     return false;
+  // A bot team saved from its card goes only where the card's receipt is written with it.
+  if (kind === "botTeam.create" || kind === "botTeam.update")
+    return payload.proposal === undefined || now.botTeamProposals === true;
   if (kind !== "checkin.create" && kind !== "checkin.update") return true;
   // A press on a proposal's card goes only where its receipt is written with it.
   if (payload.proposal !== undefined && now.proposalReceipts !== true) return false;
@@ -290,15 +314,24 @@ export function createRequests(prefix: string, support: () => Support = () => ({
             ? kindOf(frame.kind)
             : isConnectionRefusal(frame.kind) && entry.frame.kind.startsWith("connection.")
               ? frame.kind
-              : frame.kind === "undo-unfinished"
+              : frame.kind === "undo-unfinished" || frame.kind === "own-skill"
                 ? frame.kind
                 : ASK_END_KINDS.find((known) => known === frame.kind);
         const connectionId =
           frame.t === "answer" && typeof frame.connectionId === "string"
             ? frame.connectionId
             : undefined;
+        const weekLimit =
+          frame.t === "result" && frame.kind === "week-limit" ? refusedWeekLimit(frame) : null;
         return entry.reject(
-          new EngineRefusal(frame.reason, taskId, linkStateOf(frame.reason), kind, connectionId),
+          new EngineRefusal(
+            frame.reason,
+            taskId,
+            linkStateOf(frame.reason),
+            kind,
+            connectionId,
+            weekLimit ?? undefined,
+          ),
         );
       }
       if (frame.t === "answer") return entry.resolve(frame.value);

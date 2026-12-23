@@ -144,7 +144,7 @@ export function attemptLine(
       return `Clawtrate ${running} is running, not ${target}.${quitLine(attempt)} Check for updates to try again.`;
     return `Clawtrate ${running} is running. Clawtrate couldn't confirm that it restarted into ${target}.${quitLine(attempt)}`;
   }
-  return "Clawtrate couldn't read the running version.";
+  return `Clawtrate couldn't confirm that it restarted into ${versionLabel(attempt.target, attempt.track)}.`;
 }
 
 /** Use the frame handoff recorded in each outbox, including tasks outside the current view. */

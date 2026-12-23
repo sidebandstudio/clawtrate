@@ -5,8 +5,8 @@ name: iOS
 #   within 120 minutes. It runs when a pull request changes the iPhone app, this workflow,
 #   the engine code the phone runs, or a file the checks import from elsewhere
 #   (test/ci-ios-gate.test.ts checks that list).
-# - The 09:00 nightly and a run started by hand run every check: thirteen "engine-" jobs and "duo",
-#   each within 180 minutes. A run by hand can name checks to run together instead.
+# - The 09:00 nightly and a run started by hand run every check: thirteen "engine-" jobs and
+#   two "duo-" ones, each within 180 minutes. A run by hand can name checks to run together instead.
 #
 # Every check runs on Clawtrate's own engine, so no Simulator job installs OpenClaw. The nightly
 # does not gate merges: it keeps its failures in one open issue until a later run passes.
@@ -97,7 +97,13 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      # Setting up pnpm checks its signature with the registry, and a cut-off check stops the
+      # job before anything is built or opened. That step alone is tried once more (#4771).
+      - id: pnpm
+        uses: pnpm/action-setup@v6
+        continue-on-error: true
+      - if: steps.pnpm.outcome == 'failure'
+        uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 26
@@ -115,7 +121,7 @@ jobs:
           retention-days: 3
 
   # Each job boots and seeds its own device. A pull request runs PR_CHECKS, a
-  # named set shares one job, and full runs split ENGINE_JOBS and Duo across Macs.
+  # named set shares one job, and full runs split ENGINE_JOBS and DUO_JOBS across Macs.
   simulator:
     needs: [resolve, build]
     if: >-
@@ -127,7 +133,7 @@ jobs:
       # GitHub drops a job after it waits 15 minutes for a Mac.
       max-parallel: 5
       matrix:
-        job: ${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || '["engine-1", "engine-2", "engine-3", "engine-4", "engine-5", "engine-6", "engine-7", "engine-8", "engine-9", "engine-10", "engine-11", "engine-12", "engine-13", "duo"]')) }}
+        job: ${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || '["engine-1", "engine-2", "engine-3", "engine-4", "engine-5", "engine-6", "engine-7", "engine-8", "engine-9", "engine-10", "engine-11", "engine-12", "engine-13", "duo-1", "duo-2"]')) }}
     # A numbered job: about 1.25 times the longest seen on GitHub's runner, 143 minutes on a loaded
     # one. An engine job: about 95 minutes of checks by their medians, set-up and a slow runner's
     # pace on top. The pull request's job: about 1.25 times the 95 minutes it needs on GitHub's runner
@@ -141,7 +147,12 @@ jobs:
       EXPO_PUBLIC_CLAWTRATE_BRIEFS: ${{ contains(needs.resolve.outputs.check, 'F-724') && '1' || '' }}
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      # As in the build, setting up pnpm is tried once more, before the Simulator or the app.
+      - id: pnpm
+        uses: pnpm/action-setup@v6
+        continue-on-error: true
+      - if: steps.pnpm.outcome == 'failure'
+        uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 26
@@ -245,7 +256,7 @@ jobs:
             sampler.unref();
       - run: pnpm install --frozen-lockfile
       - name: Select iPhone Duo on iOS 27.1
-        if: matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)
+        if: startsWith(matrix.job, 'duo-') || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)
         run: |
           echo "CLAWTRATE_IOS_DEVICE_TYPE=iPhone Duo" >> "$GITHUB_ENV"
           echo "CLAWTRATE_IOS_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-1" >> "$GITHUB_ENV"
@@ -302,8 +313,6 @@ jobs:
         run: |
           if [ -n "$ONE_CHECK" ]; then
             pattern=$ONE_CHECK
-          elif [[ "${{ matrix.job }}" == duo ]]; then
-            pattern=$(node apps/mobile/simulator/jobs.ts duo)
           else
             pattern=$(node apps/mobile/simulator/jobs.ts ${{ matrix.job }})
           fi

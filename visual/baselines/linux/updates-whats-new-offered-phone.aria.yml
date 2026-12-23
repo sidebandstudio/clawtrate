@@ -16,13 +16,13 @@
   - group:
     - text: What's new in 0.2.0-beta.20261116.1
     - list:
-      - listitem: Settings shows what an update adds (#457)
-      - listitem: The download page lists what each beta added (#456)
-      - listitem: Conversations hide a bot's thinking unless you turn it on (#447)
+      - listitem: Settings shows what an update adds
+      - listitem: The download page lists what each beta added
+      - listitem: Conversations hide a bot's thinking unless you turn it on
   - group: What's new in 0.1.1-beta.20261115.4
   - group: Build details Beta
   - group: What's new in this build
   - status: Clawtrate 0.2.0-beta.20261116.1 is available.
   - group "Your computers":
     - heading "Your computers" [level=4]
-    - text: This Mac Engine 0.1.0
+    - button "This Mac": This Mac Engine 0.1.0

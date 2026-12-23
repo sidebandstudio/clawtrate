@@ -16,13 +16,14 @@ const setAside = (...folders: string[]) => [
   "project_root_markers=[]",
 ];
 
-/** `codex mcp list` and `codex exec`, stood in for, each call kept. */
+/** `codex mcp list`, `codex mcp get` and `codex exec`, stood in for, each call kept. */
 function programs() {
   const calls: ProgramCall[] = [];
   const start: StartProgram = (call) => {
     calls.push(call);
-    const listed = JSON.stringify([{ name: "mail", enabled: true }]);
-    const stdout = call.args.includes("list") ? listed : "Login failure\n";
+    let stdout = "Login failure\n";
+    if (call.args.includes("list")) stdout = JSON.stringify([{ name: "mail", enabled: true }]);
+    if (call.args.includes("get")) stdout = JSON.stringify({ name: "mail", disabled_tools: null });
     return { ended: Promise.resolve({ code: 0, stdout }), stop: () => {} };
   };
   return { calls, start };
@@ -62,18 +63,22 @@ describe("#4320: a bot on Codex with rules runs with the person's own Codex sett
     );
   });
 
-  it("#4320: the tool servers a rule is checked against are the person's own too", async () => {
+  it("#4320: the tool servers a rule is checked against, and the tools turned off there, are the person's own too", async () => {
     const { calls, start: startProgram } = programs();
     const start = vi.fn(() => {
       throw new Error("no such program");
     });
     const adapter = new CodexAdapter({ version: "0.0.0", start, startProgram });
     await adapter
-      .openSession({ ...base, rules: { deny: ["mcp__mail"] } })
+      .openSession({ ...base, rules: { deny: ["mcp__mail__send"] } })
       .catch((error: unknown) => error);
     expect(start).toHaveBeenCalledOnce();
-    // The person's own servers, then every one Codex has.
-    expect(calls).toHaveLength(2);
+    // The person's own servers, every one Codex has, then the settings of the one the rule is about.
+    expect(calls.map(({ args }) => args.slice(args.indexOf("mcp")))).toEqual([
+      ["mcp", "list", "--json"],
+      ["mcp", "list", "--json"],
+      ["mcp", "get", "mail", "--json"],
+    ]);
     for (const { args } of calls) expect(folderSettings(args)).toEqual(setAside("/bots/ada"));
   });
 

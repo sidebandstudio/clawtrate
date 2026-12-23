@@ -109,7 +109,7 @@ test("#4326: two bots going back and forth twice: the card opens every message b
   await expect.poll(() => e.waiting("run")).toBe(1);
   e.letGo("run");
   await expect(rows(page)).toHaveCount(6);
-  expect((await words(page)).slice(4)).toEqual(["hold the lock", `On it.\n\n${LET_GO}`]);
+  expect((await words(page)).slice(4)).toEqual(["hold the lock", `On it.\n${LET_GO}`]);
   expect(await scroller.evaluate((element) => element.scrollTop)).toBe(top);
   expect(await rows(page).nth(1).boundingBox()).toEqual(second);
   await expect(view(page).getByRole("status")).toHaveText("New message from June");

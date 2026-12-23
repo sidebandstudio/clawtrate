@@ -1,6 +1,5 @@
 // Where a finished run's calls are drawn when no history row holds them, with commands shown: on
-// the engine, whose rows never hold a call, before the message its record places after them, the
-// reply or one between two calls; on a gateway, whose row lost them, after its rows as before,
+// the engine, whose rows never hold a call, in the run's line (#4730); on a gateway, whose row lost them, after its rows as before,
 // since an absent call says nothing of where it was. The run is the engine client's fold of a turn
 // it saw happen. Every name and text is invented.
 
@@ -15,7 +14,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
-import { ActionScope, ItemFeed } from "../src/actions/feed.tsx";
+import { ActionScope, ItemFeed, RunLine } from "../src/actions/feed.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CardScope } from "../src/cards/TranscriptCards.tsx";
 
@@ -110,7 +109,7 @@ const said = (messageId: string, text: string, ordinal: number, callsBefore: num
 /** A turn that ran a command, then replied. */
 const replied = () => turn([ran("i1", COMMAND), said("b1", REPLY, 2, 1)]);
 
-/** History's rows drawn with the feed, on the engine or on a gateway. */
+/** History's rows drawn with the feed, then the run's line, on the engine or on a gateway. */
 function draw(transcript: Transcript, engine: boolean): string {
   on.machine = engine ? "this Mac" : undefined;
   const bridge = {
@@ -124,9 +123,10 @@ function draw(transcript: Transcript, engine: boolean): string {
     lost: false,
     readOnly: true,
     ctx: readingContextOf(transcript),
-    children: transcript.items.map((item) =>
-      createElement(ItemFeed, { key: item.id, itemId: item.id }),
-    ),
+    children: [
+      ...transcript.items.map((item) => createElement(ItemFeed, { key: item.id, itemId: item.id })),
+      ...transcript.runs.map((run) => createElement(RunLine, { key: `line-${run.id}`, run })),
+    ],
   });
   return renderToStaticMarkup(
     createElement(BridgeProvider, {
@@ -137,18 +137,21 @@ function draw(transcript: Transcript, engine: boolean): string {
 }
 
 describe("a finished run's calls that no row holds", () => {
-  it("are drawn before the reply on the engine", () => {
+  const LINE = `data-testid="run-line"`;
+
+  it("#4730: are in the run's line on the engine, none before the reply", () => {
     const html = draw(replied(), true);
-    expect(html.indexOf(COMMAND)).toBeGreaterThan(-1);
-    expect(html.indexOf(COMMAND)).toBeLessThan(html.indexOf(REPLY));
+    const order = [REPLY, LINE, COMMAND].map((words) => html.indexOf(words));
+    expect(order[0]).toBeGreaterThan(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
-  it("stay between the two messages the engine recorded them between", () => {
+  it("#4730: made between two messages, are in the run's line under both", () => {
     const html = draw(
       turn([said("b1", NARRATION, 2, 0), ran("i1", COMMAND), said("b2", REPLY, 3, 1)]),
       true,
     );
-    const order = [NARRATION, COMMAND, REPLY].map((words) => html.indexOf(words));
+    const order = [NARRATION, REPLY, LINE, COMMAND].map((words) => html.indexOf(words));
     expect(order[0]).toBeGreaterThan(-1);
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
@@ -160,5 +163,6 @@ describe("a finished run's calls that no row holds", () => {
     const html = draw({ ...engine, items }, false);
     expect(html.indexOf(REPLY)).toBeGreaterThan(-1);
     expect(html.indexOf(COMMAND)).toBeGreaterThan(html.indexOf(REPLY));
+    expect(html.indexOf(COMMAND)).toBeLessThan(html.indexOf(LINE));
   });
 });

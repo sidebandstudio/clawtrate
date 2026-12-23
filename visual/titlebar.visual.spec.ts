@@ -363,10 +363,10 @@ test.describe("1440 dark", () => {
     await expect(panel(page)).toContainText("2 updates newer than yours");
     // The newest lines of what the builds add, newest first, a few at most.
     await expect(panel(page).getByRole("listitem")).toHaveText([
-      "Settings shows what an update adds (#457)",
-      "The download page lists what each beta added (#456)",
-      "Conversations hide a bot's thinking unless you turn it on (#447)",
-      "iPhone Settings can show chats from Discord, Telegram and others (#441)",
+      "Settings shows what an update adds",
+      "The download page lists what each beta added",
+      "Conversations hide a bot's thinking unless you turn it on",
+      "iPhone Settings can show chats from Discord, Telegram and others",
     ]);
     await expect(panel(page).getByRole("button")).toHaveText(["Download"]);
     await settle(page);

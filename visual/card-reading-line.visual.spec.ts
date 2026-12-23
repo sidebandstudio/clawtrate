@@ -1,10 +1,11 @@
-// An open message card becomes an ordinary action when the result identifies another tool.
-// The approval below it is what the person is reading as the result arrives.
+// An open action becomes a message card when the engine records what the call sends to T3 Code.
+// The approval below it is what the person is reading as that record arrives.
 import { expect, test, type Page } from "@playwright/test";
 import { NOW, settle } from "./fixture.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
 
-async function finish(page: Page) {
+/** The engine's record of what the call sends, as it comes with the owner's yes. */
+async function recorded(page: Page) {
   await page.evaluate(() => {
     const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
     clawtrateFixture.setState((state) => {
@@ -14,20 +15,12 @@ async function finish(page: Page) {
         ...run,
         steps: run.steps.map((step) => ({
           ...step,
-          status: "done" as const,
-          endedAt: Date.now(),
-          result: { text: "Done", totalChars: 4 },
-          raw: {
-            ...step.raw!,
-            result: {
-              phase: "result",
-              name: step.toolName,
-              toolCallId: step.toolCallId,
-              result: {
-                content: [{ type: "text", text: "Done" }],
-                details: { mcpServer: "t3code", mcpTool: "t3_project_list_v2" },
-              },
-            },
+          t3: {
+            tool: "send" as const,
+            title: "Weekly check",
+            project: "0c2e6f0a-6f3c-4b0e-9a55-3f3f2a1d7c11",
+            sent: "Make the weekly check skip machines that are asleep.",
+            outcome: "unknown" as const,
           },
         })),
       }));
@@ -73,7 +66,7 @@ for (const motion of ["full", "reduced"] as const) {
       for (const height of [900, 1000, 1100]) {
         for (const distance of [95, 96, 300]) {
           for (const input of ["pointer", "keyboard"]) {
-            test(`#3576: the approval stays at the reading line when an open card becomes an action, ${distance}px from the end, ${height} high, ${input}, ${rate}x`, async ({
+            test(`#3576: the approval stays at the reading line when an open action becomes a T3 Code card, ${distance}px from the end, ${height} high, ${input}, ${rate}x`, async ({
               page,
             }) => {
               await page.setViewportSize({ width: 1440, height });
@@ -82,39 +75,34 @@ for (const motion of ["full", "reduced"] as const) {
               await page.goto(
                 `/?scene=t3-approval&commands=show${motion === "reduced" ? "&motion=reduce" : ""}`,
               );
-              const card = page.getByTestId("t3-card");
-              const summary = card.locator("summary");
+              const step = page.getByTestId("tool-call");
+              const summary = step.locator("summary");
               const title = page.getByTestId("approval-card").locator(".request-title");
               await expect(title).toBeVisible();
               await page.evaluate(() => document.fonts.ready);
               await settle(page);
               if (input === "keyboard") await summary.press("Enter");
               else await summary.click();
-              await expect(card).toHaveAttribute("open", "");
-              await settle(page);
+              await expect(step).toHaveAttribute("open", "");
               // The longer Raw view can still collapse past a reader 300 px from the end.
               if (distance === 300) {
-                const raw = card.getByRole("button", { name: "Raw" });
+                const raw = step.getByRole("tab", { name: "Raw" });
                 if (input === "keyboard") await raw.press("Enter");
                 else await raw.click();
-                await expect(card.getByRole("button", { name: "Copy arguments" })).toBeVisible();
-                await summary.evaluate((el: HTMLElement) => el.focus({ preventScroll: true }));
-                await settle(page);
+                await expect(raw).toHaveAttribute("aria-selected", "true");
               }
+              await summary.evaluate((el: HTMLElement) => el.focus({ preventScroll: true }));
+              await settle(page);
               const before = await placeApproval(page, distance);
               const cdp = await page.context().newCDPSession(page);
               await cdp.send("Emulation.setCPUThrottlingRate", { rate });
-              await finish(page);
-              const step = page.getByTestId("tool-call");
-              await expect(step).toHaveAttribute("open", "");
-              if (distance === 300)
-                await expect(step.getByRole("tab", { name: "Raw" })).toHaveAttribute(
-                  "aria-selected",
-                  "true",
-                );
+              await recorded(page);
+              const card = page.getByTestId("t3-card");
+              await expect(card).toHaveAttribute("open", "");
+              await expect(step).toHaveCount(0);
               await settle(page);
               expect(Math.abs((await title.boundingBox())!.y - before)).toBeLessThanOrEqual(1);
-              await expect(step.locator("summary")).toBeFocused();
+              await expect(card.locator("summary")).toBeFocused();
             });
           }
         }
@@ -122,3 +110,14 @@ for (const motion of ["full", "reduced"] as const) {
     }
   });
 }
+
+test("#48: a closed action that has focus hands it to the T3 Code card, which stays closed", async ({
+  page,
+}) => {
+  await page.goto("/?scene=t3-approval&commands=show");
+  await page.getByTestId("tool-call").locator("summary").focus();
+  await recorded(page);
+  const card = page.getByTestId("t3-card");
+  await expect(card.locator("summary")).toBeFocused();
+  await expect(card).not.toHaveAttribute("open", "");
+});

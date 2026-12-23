@@ -141,9 +141,18 @@ function changeOf(
   return { botId, taskId, checkInId, change: what, ...given };
 }
 
-/** Why the change would be refused now, by its command's own decider; it only reads. */
-const changeRefusal = (context: ToolContext, ...asked: Parameters<typeof changeOf>) =>
-  context.refusal("checkin.bot.change", changeOf(...asked));
+/** Keeps that the turn is given the routine's name, which what a change says may hold. */
+function names(context: ToolContext, checkInId: string): void {
+  if (context.record.view((state) => state.checkIn(checkInId))?.botId === context.botId)
+    context.turnReads?.given(context, { routines: [checkInId] });
+}
+
+/** Why the change would be refused now, by its command's own decider. */
+function changeRefusal(context: ToolContext, ...asked: Parameters<typeof changeOf>) {
+  const refused = context.refusal("checkin.bot.change", changeOf(...asked));
+  if (refused !== undefined) names(context, asked[1]);
+  return refused;
+}
 
 /** Commits the bot's change and gives its line, or a refusal the agent reads. */
 function change(
@@ -152,6 +161,7 @@ function change(
   what: RoutineChange,
   given: { schedule?: Schedule; text?: string } = {},
 ): Line {
+  names(context, checkInId);
   const result: CommitResult = context.commit(
     "checkin.bot.change",
     changeOf(context, checkInId, what, given),
@@ -224,10 +234,12 @@ export const listRoutines = defineTool({
     const place = (at: number, id: string, sequence: number) => `${at}.${sequence}.${id}`;
     const entries = [
       ...joined.map(({ at, checkIn }) => ({
+        id: checkIn.id,
         entry: entryOf(checkIn),
         next: place(from!.at, from!.id, at),
       })),
       ...listed.map((each) => ({
+        id: each.id,
         entry: entryOf(each),
         next: place(each.createdAt, each.id, head),
       })),
@@ -245,6 +257,7 @@ export const listRoutines = defineTool({
       if (result(kept).length <= MAX_TOOL_RESULT_CHARS) fits = kept;
       else over = kept;
     }
+    context.turnReads?.given(context, { routines: entries.slice(0, fits).map(({ id }) => id) });
     return result(fits);
   },
 });
@@ -256,6 +269,7 @@ export const pauseRoutine = defineTool({
     "is resumed. This task shows a line saying so, and the person can undo it. Returns what the " +
     "routine reads as after the change, or why it was refused.",
   input: { routine_id: ROUTINE_ID },
+  refusal: ({ routine_id }, context) => changeRefusal(context, context, routine_id, "paused"),
   run({ routine_id }, context) {
     const line = change(context, routine_id, "paused");
     const found = foundWords(readBack(context, routine_id));
@@ -360,6 +374,7 @@ export const removeRoutine = defineTool({
     "saying so, and for an hour the person can undo it, which puts it back as it was, with its " +
     "runs. Returns what was read back after the change, or why it was refused.",
   input: { routine_id: ROUTINE_ID },
+  refusal: ({ routine_id }, context) => changeRefusal(context, context, routine_id, "removed"),
   run({ routine_id }, context) {
     const line = change(context, routine_id, "removed");
     const found = foundWords(readBack(context, routine_id));

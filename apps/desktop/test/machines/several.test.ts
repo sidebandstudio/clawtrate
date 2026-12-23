@@ -6,6 +6,7 @@ import type { SecretBox } from "@clawtrate/core/node";
 import { startEngine } from "@clawtrate/engine";
 import {
   createEngineClient,
+  type EngineClient,
   engineLink,
   type EngineSocket,
   type PairedDevice,
@@ -27,6 +28,7 @@ import {
   type MachineStore,
 } from "../../src/host/machines.ts";
 import {
+  botHome,
   sealedComputerStore,
   withOtherComputer,
   type ComputerStore,
@@ -320,6 +322,37 @@ describe("several computers", () => {
     expect(NAMES.every((name) => kept.some((each) => each.name === name))).toBe(true);
   });
 
+  it("#4658: each connected computer's entry says its own engine's version, and none is said of one not connected", async () => {
+    const { runtime } = await four();
+    const clients = await connectedEach(runtime);
+    const said = Object.fromEntries(
+      runtime.client.state.botHomes!.map((home) => [home.name, home.engineVersion]),
+    );
+    for (const name of NAMES) {
+      expect(said[name]).toBeTruthy();
+      expect(said[name]).toBe(clients[name]!.state.connection.serverVersion);
+    }
+    const { state } = clients.box!;
+    const away = { ...state, connection: { ...state.connection, status: "reconnecting" as const } };
+    expect(botHome("box", "box", "ssh", false, state).engineVersion).toBe(said.box);
+    expect(botHome("box", "box", "ssh", false, away).engineVersion).toBeUndefined();
+  });
+
+  it("#4658: a computer's entry says where its own engine's update stands, and follows it", async () => {
+    const { runtime } = await four();
+    const clients = await connectedEach(runtime);
+    const said = (name: string) =>
+      runtime.client.state.botHomes!.find((home) => home.name === name)!.engineUpdate;
+    for (const name of NAMES) expect(said(name)).toBeUndefined();
+    clients.box!.engineUpdate.check();
+    await until(runtime.client.store, () => {
+      const phase = said("box")?.phase;
+      return phase !== undefined && phase !== "checking";
+    });
+    expect(said("box")).toEqual(clients.box!.state.engineUpdate);
+    for (const name of NAMES.filter((each) => each !== "box")) expect(said(name)).toBeUndefined();
+  });
+
   it("switches the current home among them, and back to this Mac", async () => {
     const { runtime } = await four();
     await connectedEach(runtime);
@@ -532,6 +565,41 @@ describe("several computers", () => {
     expect(clients.get(before.find((each) => each.kind === "code")!.id)).not.toBe(
       clients.get(before.findLast((each) => each.kind === "code")!.id),
     );
+  });
+
+  it("#4146: another device marked on any computer is said once, by the computer's name here", async () => {
+    const local = await thisMac();
+    const { box, transport } = await twoBoxes();
+    const runtime = await app(local, transport, keptFiles());
+    await addMachine(runtime, "box");
+    const homeId = idOf(runtime, "box");
+    const on = runtime.devicesOn()!;
+    expect(on.ssh).toEqual({ homeId, name: "box" });
+    const mark = async (client: EngineClient, deviceId: string) => {
+      const { code } = (await client.call("device.owner.ask", {})) as { code: string };
+      await box.owner.call("device.owner.set", { deviceId, ownerDevice: true, code });
+    };
+    const shown = () => runtime.client.state.deviceMarked;
+    await mark(on.client, on.self!);
+    // Its own mark is no news here, and another computer is in use when the next one comes.
+    await addMachine(runtime, "mini");
+    expect(shown()).toBeUndefined();
+    const { code } = (await box.owner.call("device.code.create", {})) as { code: string };
+    const laptop = createEngineClient({
+      open: (url) => new WebSocket(url) as unknown as EngineSocket,
+      pair: { code, name: "Laptop" },
+      onPaired() {},
+    });
+    onTestFinished(() => laptop.stop());
+    void laptop.connect({ url: `ws://127.0.0.1:${box.engine.port}/ws` });
+    await until(laptop.store, (state) => state.connection.status === "connected");
+    await mark(laptop, (await box.devices()).find(({ name }) => name === "Laptop")!.id);
+    const said = await until(runtime.client.store, (state) => state.deviceMarked);
+    expect(said).toMatchObject({ name: "Laptop", computer: "box", app: true });
+    const session = runtime.session({});
+    await session.apply({ type: "dismissDeviceMarked", id: said.id });
+    session.dispose();
+    expect(shown()).toBeUndefined();
   });
 
   it("a third that fails to connect leaves the working entries and the one in use", async () => {
@@ -3015,6 +3083,24 @@ describe("#4178: a name of the person's own for a computer", () => {
       ownName: "studio",
       called: undefined,
     });
+  });
+
+  it("#3873: a rename that is only for the name before it leaves one given since, of either kind", async () => {
+    const { runtime, boxId, studioId } = await two();
+    for (const [id, own] of [
+      [boxId, "box"],
+      [studioId, "studio"],
+    ] as const) {
+      await rename(runtime, id, "Den");
+      expect(await runtime.rename(id, null, "Attic")).toEqual({ state: "changed" });
+      expect(namesOf(runtime, id).name).toBe("Den");
+      const replaced = vi.fn<(called: string | null) => void>();
+      expect(await runtime.rename(id, null, "Den", replaced)).toEqual({ state: "renamed" });
+      expect(replaced.mock.calls).toEqual([["Den"]]);
+      expect(namesOf(runtime, id).name).toBe(own);
+      // Asked again, it is done already.
+      expect(await runtime.rename(id, null, "Den")).toEqual({ state: "renamed" });
+    }
   });
 
   it("#4178: it stays through a relaunch, and a cleared one stays cleared", async () => {

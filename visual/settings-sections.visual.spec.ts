@@ -310,19 +310,18 @@ test.describe("settings sections, how they move and where they open", () => {
     ]);
     await expect(body.getByRole("switch", { name: /^Show (thinking|commands)$/ })).toHaveCount(0);
 
-    // #4654: the notification rows are a page of their own, Notifications, as they were.
+    // #4654: the notification rows are a page of their own, Notifications: this Mac's, then each bot's.
     await settings.getByRole("button", { name: "Notifications", exact: true }).click();
     await expect(heading(page)).toHaveText("Notifications");
-    await expect(body.locator("h4.b-group")).toHaveCount(0);
-    const notifications = body.locator(".settings-card");
-    await expect(notifications).toHaveCount(1);
+    await expect(body.locator(".sp-group-head h4")).toHaveText(["This Mac", "Bots"]);
+    const notifications = body.locator(".sp-card").first();
     await expect(
       notifications.getByRole("switch", { name: "Notifications on this Mac" }),
     ).toBeVisible();
     await expect(notifications.getByRole("switch", { name: "Quiet hours" })).toBeVisible();
     await check(notifications, [
-      ["Notifications on this Mac", "System alerts for every bot and task."],
-      ["Quiet hours", "No notifications on this device between two times."],
+      ["Notifications on this Mac", "Get an alert when a bot needs you or finishes."],
+      ["Quiet hours", "Pause notifications during these hours."],
     ]);
 
     // Advanced: the two switches in Inside a run, then Credits and licenses in About Clawtrate

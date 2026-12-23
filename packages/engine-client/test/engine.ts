@@ -8,6 +8,7 @@ import {
 } from "@clawtrate/agents";
 import type {
   BridgeCommand,
+  BridgePolicy,
   BridgeResultFor,
   BridgeSession,
   ClawtrateState,
@@ -74,7 +75,7 @@ export function manualClock(): EngineClock & { advance(ms: number): void; step(m
  * `computer` the computer the engine says it runs on. `agents`, `env` and `setUp` replace the one
  * scripted `codex`, the agents' environment and the engine's installs and sign-ins. A bot deleted
  * for good goes to `trash`, a test's own; without it, its folder is deleted. `update` stands in for
- * the engine's own update program.
+ * the engine's own update program. Calls are on, whatever `CALLS` says.
  */
 export async function engine(
   turns: (readonly ScriptStep[])[],
@@ -93,6 +94,10 @@ export async function engine(
     update?: StartEngineOptions["update"];
     /** Google sign-in on a test's own stand-in (packages/engine/test/google-server.ts). */
     google?: StartEngineOptions["google"];
+    /** Slack and Discord through a test's own stand-in (packages/engine/test/chat-service-stand-in.ts). */
+    chat?: StartEngineOptions["chat"];
+    /** T3 Code as a test's own stand-in; without it, an engine with no `setUp` offers none. */
+    t3Code?: StartEngineOptions["t3Code"];
     remoteTurns?: boolean;
     workHome?: string;
   } = {},
@@ -106,6 +111,7 @@ export async function engine(
     ownerSecret: SECRET,
     agents: options.agents ?? new Map([["codex", agent]]),
     env: options.env ?? {},
+    calls: true,
     ...(options.setUp === undefined ? {} : { setUp: options.setUp }),
     ...(options.importFrom === undefined ? {} : { importFrom: options.importFrom }),
     clock,
@@ -115,6 +121,8 @@ export async function engine(
     ...(options.trash === undefined ? {} : { trash: options.trash }),
     ...(options.update === undefined ? {} : { update: options.update }),
     ...(options.google === undefined ? {} : { google: options.google }),
+    ...(options.chat && { chat: options.chat }),
+    ...(options.t3Code && { t3Code: options.t3Code }),
     ...(options.remoteTurns && { remoteTurns: true }),
     ...(options.workHome === undefined ? {} : { workHome: options.workHome }),
   });
@@ -221,9 +229,17 @@ export async function peer(
     reconnect?: boolean;
     fileLimits?: SendLimits;
     showsFiles?: boolean;
+    /** Whether its app shows the engine's cards for T3 Code whole; it does by default. */
+    showsT3Code?: boolean;
+    /** Whether the client asks for the mark on a bot's progress notes; it does by default. */
+    readsProgress?: boolean;
+    showsServiceWaits?: boolean;
+    holdsQueued?: boolean;
     liveness?: boolean;
     /** The host's starts for this viewer's window (`createStartRecovery`). */
     recovery?: StartRecovery;
+    /** What the host gives this viewer. */
+    policy?: BridgePolicy;
     /** Frames recorded as sent that never reach the engine. */
     withhold?: (frame: Record<string, unknown>) => boolean;
     /** Changes each frame the client is sent before it reaches it, as another engine would send it. */
@@ -243,6 +259,10 @@ export async function peer(
     ...(options.reconnect === undefined ? {} : { reconnect: options.reconnect }),
     ...(options.fileLimits === undefined ? {} : { fileLimits: options.fileLimits }),
     ...(options.showsFiles === undefined ? {} : { showsFiles: options.showsFiles }),
+    showsT3Code: options.showsT3Code ?? true,
+    readsProgress: options.readsProgress ?? true,
+    ...(options.showsServiceWaits && { showsServiceWaits: true }),
+    ...(options.holdsQueued && { holdsQueued: true }),
     ...(options.liveness === undefined ? {} : { liveness: options.liveness }),
     open(url) {
       const socket = new WebSocket(url === address ? destination : url);
@@ -265,7 +285,7 @@ export async function peer(
     },
   });
   onTestFinished(() => client.stop());
-  const session = createEngineSession(client, {}, clock, options.recovery);
+  const session = createEngineSession(client, options.policy, clock, options.recovery);
   await client.connect({ url: address });
   return {
     client,

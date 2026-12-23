@@ -195,9 +195,10 @@ test("#4314: the person's own message and a routine's message show no card; the 
     listedOn: state.connection.hello,
     stamp,
   }));
-  const ran = tasksOf(page, "Godwit").locator('[data-testid="task"][data-unread="true"]');
-  await expect(ran).toHaveCount(1);
-  await ran.click();
+  const runs = tasksOf(page, "Godwit").locator('[data-testid="routine-runs"][data-unread="true"]');
+  await expect(runs).toHaveCount(1);
+  await runs.click();
+  await tasksOf(page, "Godwit").locator("li[data-run]").getByTestId("task").click();
   const answer = reply(page, "are in.");
   await expect(answer).toBeVisible();
   await expect(transcript(page).locator(".exchange-text")).toContainText("morning tides");
@@ -228,7 +229,7 @@ test("#4314: another bot's message and the brief a bot starts a task with show n
   await expect(cards(reply(page, "changed."))).toHaveText([site.host]);
   await expect(cards(transcript(page))).toHaveCount(1);
 
-  // Another bot's message, whose words are drawn as text: no link in them, and no card.
+  // Another bot's message, drawn as a reply once its card is open: its link, and no card.
   await seedBot(own.url, "Knot");
   await newBot(page, "Dotterel");
   await call("message_bot", { bot: "Knot", message: `The ${link} changed.` });
@@ -238,12 +239,12 @@ test("#4314: another bot's message and the brief a bot starts a task with show n
   await expect(approval).toHaveAttribute("data-state", "allowed");
   const messaged = transcript(page).getByTestId("messaged-card");
   const summary = messaged.locator(":scope > summary");
-  await expect(summary).toHaveAccessibleName(`Messaged Knot: The ${link} changed. Replied.`);
+  await expect(summary).toHaveAccessibleName("Messaged Knot: The lock times changed. Replied.");
   await summary.click();
   await messaged.getByRole("button", { name: "Open this message in Knot's task" }).click();
   const received = transcript(page).getByTestId("received-card");
   await expect(received).toContainText("changed.");
-  await expect(received.getByRole("link")).toHaveCount(0);
+  await expect(received.getByRole("link", { name: "lock times" })).toHaveCount(1);
   await expect(cards(transcript(page))).toHaveCount(0);
   expect(site.seen).toEqual([]);
 });

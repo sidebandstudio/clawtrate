@@ -2,6 +2,8 @@
 // with the bots of one other computer's engine, paired by the setup link a phone uses. The host
 // holds the paired session and answers these; a window only says what was pressed.
 
+import type { JoinWait } from "./joining.ts";
+import type { KeyMissing } from "./phone-wifi.ts";
 import type { ConnectionState } from "./types.ts";
 
 /** The other computer the host remembers, on the connection the window draws. */
@@ -35,7 +37,8 @@ export type BackgroundEngine = {
   sharing?: boolean;
   /**
    * Stopped: whether this Mac has the service that starts it at login (`service install`'s launch
-   * agent), and the program's link on the person's `PATH`. Only that each file is there.
+   * agent), and the program's link on the person's `PATH`. Only that each file is there. Open: the
+   * link alone, and only while it is there.
    */
   service?: boolean;
   launcher?: boolean;
@@ -51,6 +54,11 @@ export type BackgroundEngine = {
     | "opened-without";
   /** The app is open on its bots (`on`), or on an engine of its own beside it (`beside`). */
   app: "on" | "beside";
+  /**
+   * The app gave it a code and waits for a yes on another device; `ended`, on an `unfinished` offer,
+   * how the last wait there ended.
+   */
+  join?: JoinWait;
 };
 
 /**
@@ -105,8 +113,11 @@ export const BACKGROUND_ENGINE_SAYS = {
 
 /** A pasted setup link, read before anything connects. */
 export type OtherComputerRead =
-  /** Where it leads; `here` when that is this computer's own address. */
-  | { kind: "read"; host: string; here: boolean }
+  /**
+   * Where it leads; `here` when that is this computer's own address, `there` when it is the address
+   * of the computer that made it on that computer itself.
+   */
+  | { kind: "read"; host: string; here: boolean; there?: true }
   /** A link only a newer Clawtrate reads. */
   | { kind: "newer" }
   | { kind: "invalid" };
@@ -119,8 +130,20 @@ export type OtherComputerAnswer =
   | { kind: "expired" }
   /** The engine refused the code, or the connection dropped once it went: it may be used up. */
   | { kind: "used" }
+  /**
+   * The code was right, and no yes came: how the wait ended. The code is used up, but for `nobody`,
+   * where none started.
+   */
+  | { kind: "not-let-in"; ended: NonNullable<JoinWait["ended"]> }
+  /** Its wait for a yes was cancelled here, or the app quit. The code is used up. */
+  | { kind: "cancelled" }
   /** Nothing answered at its address. */
   | { kind: "unreachable"; name: string }
+  /**
+   * A link a computer made for itself, and no engine the app reaches showed its key, or not at its
+   * address: the code went nowhere.
+   */
+  | { kind: "not-reached" }
   /** It didn't connect for another reason: the link's computer, and the reason when there is one. */
   | { kind: "failed"; name: string; reason?: string }
   /**
@@ -152,6 +175,7 @@ export type OtherComputerAnswer =
  */
 export type OtherComputerPhoneCode =
   | { kind: "made"; link: string; expiresAtMs: number; host?: string; codeId?: string }
+  | KeyMissing
   | { kind: "failed" }
   | { kind: "refused"; state: "no-phone" | "not-installed" | "not-running" | "bad-name" }
   | { kind: "refused"; state: "phone-code-failed"; at: "status" | "pair" };

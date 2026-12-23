@@ -3,18 +3,21 @@
 // or a setup code. Use ‹name› and Add set Clawtrate up there a step at a time; the host does it and
 // the page draws `connection.machine.run` alone, each result only as the desk's line for its state.
 // Once a run is done the app is on that machine, and the first run goes on there (`FirstRun`).
-import type { FoundMachine, GatewayBefore, MachineRun } from "@clawtrate/core";
+import type { FoundMachine, GatewayBefore, JoinWait, MachineRun } from "@clawtrate/core";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { BackgroundEngineCard } from "../BackgroundEngine.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { waitingJoin } from "../join-words.ts";
+import { JoinButtons, JoinWaiting } from "../JoinWait.tsx";
 import {
   AddedNote,
   isTailscaleHost,
   Line,
   THIS_WINDOW,
+  useEnterLink,
   useOpenOtherComputer,
   useSetupElsewhere,
   useTurnedAway,
@@ -311,11 +314,13 @@ function Step({
   at,
   title,
   line,
+  more,
 }: {
   n: number;
   at: "now" | "done" | "later";
   title?: ReactNode;
   line?: ReactNode;
+  more?: ReactNode;
 }) {
   return (
     <li className="fr-step" data-at={at}>
@@ -329,6 +334,7 @@ function Step({
           </p>
         )}
         {line && <p className="fr-line">{line}</p>}
+        {more}
       </div>
     </li>
   );
@@ -343,8 +349,20 @@ const textOf = (result: unknown, field: string): string | null => {
   return typeof value === "string" ? value : null;
 };
 
-/** Panel 2: the four steps, as the run is now. */
-export function RunSteps({ run, here }: { run: MachineRun; here: string }) {
+/** Panel 2: the four steps, as the run is now. `join`: its wait for a yes there, with its buttons. */
+export function RunSteps({
+  run,
+  here,
+  join,
+  onCancel = () => {},
+  onEnter = () => {},
+}: {
+  run: MachineRun;
+  here: string;
+  join?: JoinWait | undefined;
+  onCancel?: () => void;
+  onEnter?: (link?: string) => void;
+}) {
   const { name, results } = run;
   const index = Math.max(0, MACHINE_STEPS.indexOf(run.step as (typeof MACHINE_STEPS)[number]));
   const at = (step: number) =>
@@ -396,7 +414,21 @@ export function RunSteps({ run, here }: { run: MachineRun; here: string }) {
                   : W.keepRunningLine(name)
             }
           />
-          <Step n={4} at={at(3)} title={titles[3]![at(3)]} />
+          <Step
+            n={4}
+            at={at(3)}
+            title={titles[3]![at(3)]}
+            more={
+              join && (
+                <>
+                  <JoinWaiting join={join} computer={name} />
+                  <div className="fr-acts">
+                    <JoinButtons join={join} onCancel={onCancel} onEnter={onEnter} size="sm" />
+                  </div>
+                </>
+              )
+            }
+          />
         </ol>
       </li>
     </ul>
@@ -454,7 +486,11 @@ export function RunStopped({
   );
 }
 
-type View = { at: "list" } | { at: "add"; name: string } | { at: "run"; name: string };
+type View =
+  | { at: "list" }
+  | { at: "add"; name: string }
+  /** `seen`: it was under way here, so how a run of that name ended is how this one did. */
+  | { at: "run"; name: string; seen?: true };
 
 /**
  * Panels 1, 2, 4 and 5, until a run is done. `run` is the connection's; `here` is this computer
@@ -485,6 +521,7 @@ export function WhereBotsLive({
 }) {
   const bridge = useBridge();
   const openSetupCode = useOpenOtherComputer();
+  const enterLink = useEnterLink();
   // A Connect again is its computer's own page's: this one shows an Add's run only.
   const run = latest?.again ? null : latest;
   const elsewhere = useSetupElsewhere();
@@ -493,11 +530,19 @@ export function WhereBotsLive({
   // A run under way when the page opens is shown as it goes.
   const [view, setShown] = useState<View>(
     run?.status === "running" || (run?.status === "stopped" && run.name === left)
-      ? { at: "run", name: run.name }
+      ? { at: "run", name: run.name, seen: true }
       : adding
         ? { at: "add", name: opensWith }
         : { at: "list" },
   );
+  const its = view.at === "run" && run?.name === view.name ? run : null;
+  const cancelled = its?.status === "stopped" && its.results.connect?.state === "join-cancelled";
+  if (view.at === "run" && !view.seen && its?.status === "running")
+    setShown({ ...view, seen: true });
+  // One whose wait for a yes was cancelled is over with nothing to say: another can be chosen, with
+  // its name kept, whatever is added elsewhere since.
+  if (view.at === "run" && view.seen && cancelled)
+    setShown(adding ? { at: "add", name: view.name } : { at: "list" });
   const setView = (next: View) => (adding && next.at === "list" ? onClose() : setShown(next));
   // Keep the welcome in place by reusing the list's offset inside the dialog. On Windows the
   // dialog itself starts below the title row.
@@ -540,10 +585,10 @@ export function WhereBotsLive({
       () => {},
     );
   };
-  const mine = view.at === "run" && run?.name === view.name ? run : null;
+  const mine = cancelled ? null : its;
   // Kept, but not switched to, its bots not here yet: said here, and the sheet stays until they are.
   const unopened = mine?.status === "done" && mine.opened === false;
-  const { botHomes } = useClawtrateState();
+  const { botHomes, connection } = useClawtrateState();
   const home = unopened
     ? botHomes?.find((each) => each.kind === "ssh" && (each.ownName ?? each.name) === mine.name)
     : undefined;
@@ -620,7 +665,19 @@ export function WhereBotsLive({
                     {W.part}
                   </h2>
                 </div>
-                <RunSteps run={shown} here={here} />
+                <RunSteps
+                  run={shown}
+                  here={here}
+                  join={
+                    mine?.status === "running"
+                      ? waitingJoin(connection.machine?.setup?.join)
+                      : undefined
+                  }
+                  onCancel={() => void bridge.invoke({ type: "otherComputerCancel" })}
+                  onEnter={(link) =>
+                    enterLink("otherComputerCancel", link, undefined, adding ? onClose : undefined)
+                  }
+                />
                 {!unopened && <p className="fr-line wbl-fine">{W.leave}</p>}
                 <AddedNote home={home} name={unopened ? (home?.name ?? shown.name) : undefined} />
               </>

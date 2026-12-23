@@ -20,7 +20,7 @@
 // dialog that asked.
 
 import { sha256Hex, utf8Bytes } from "./bytes.ts";
-import { type GatewayStamp } from "./types.ts";
+import { type ClawtrateState, type GatewayStamp } from "./types.ts";
 /** Other bots named as using the same workspace folder; past it, counted. */
 export const MAX_SHARED_NAMES = 8;
 /** A name shown in the dialog; a longer one is cut for display, and confirmed by the bot's id. */
@@ -66,7 +66,46 @@ export type BotDeleteRead = BotDeleteReview & {
   listed: boolean;
   /** The gateway's default bot, Clawtrate's Main Bot: never deleted from Clawtrate. */
   main: boolean;
+  /**
+   * On an engine that keeps bot teams, those the bot leads now, and how many of each one's chats
+   * are its tasks and leave the app with it. Shown only: a delete isn't held to them.
+   */
+  leads?: { team: string; chats: number }[];
+  /** Deleted with its folder kept, `restoreBot` can put the bot back. Absent when it can't. */
+  restorable?: true;
+  /** With `restorable`: what Undo doesn't bring back, beside the bot's work. Absent: not known. */
+  ends?: BotEnds;
 };
+
+/** What a delete ends for good; null when this device isn't told whether the bot has it. */
+export type BotEnds = {
+  /** Its access to the person's connected accounts. */
+  accounts: boolean | null;
+  /** Its links to Slack and Discord, whoever made them. */
+  links: boolean | null;
+};
+
+/**
+ * What the bot has now that its delete ends. Its accounts are the engine owner's alone to see. An
+ * engine that sent them and no links offers none, since whoever sees the accounts may link a bot.
+ */
+export function endsWithBot(
+  { connections, serviceLinks }: Pick<ClawtrateState, "connections" | "serviceLinks">,
+  botId: string,
+): BotEnds {
+  return {
+    accounts:
+      connections?.accounts.some(({ bots }) =>
+        bots.some((bot) => bot.botId === botId && bot.stored),
+      ) ?? null,
+    // One in any other trouble is over already.
+    links:
+      serviceLinks?.links.some(
+        (link) =>
+          link.botId === botId && (link.trouble === null || link.trouble === "permission-missing"),
+      ) ?? (connections === undefined ? null : false),
+  };
+}
 
 export type DeletedPath = { path: string; method: "trash" | "missing" };
 export type FailedPath = { path: string; reason: string };
@@ -157,6 +196,14 @@ export type BotDeleteOutcome =
        */
       listedAs?: string;
     };
+
+/**
+ * How Undo of a delete went. `refused`: the bot stays deleted as it was, or, when the answer was
+ * lost, nothing says yet. `again`: it was never sent or never answered, so it may be tried again.
+ */
+export type BotRestoreOutcome =
+  | { kind: "restored" }
+  | { kind: "refused"; message: string; again: boolean };
 
 /** Whether an answer leaves something to clean up: a path not moved or task records not cleared. */
 export const partialCleanup = (outcome: BotDeleteOutcome): boolean =>

@@ -45,6 +45,7 @@ describe("an answer put together before the gateway named itself", () => {
       attempt: null,
       waiting: false,
       sending: false,
+      sent: false,
       refused: null,
     });
     expect(questions.get(unnamed).choices).toEqual({});

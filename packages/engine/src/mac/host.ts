@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 import {
   characters,
   macTime,
+  pause,
   type ComputerAction,
   type ComputerHost,
   type ComputerResult,
@@ -19,6 +20,7 @@ import {
   type Landing,
   type OutsideClawtrate,
 } from "./own-window.ts";
+import { inputUse, personWatch, type ReadInputUse } from "./person.ts";
 
 const target = { kind: "desktop", display_id: "primary" };
 // The keyboard can take a moment to move after a shortcut or a Return. Look again until it has.
@@ -48,8 +50,10 @@ type Picture = {
   /** One pixel of the picture in screen points, as the driver works it out. */
   across: number;
   down: number;
+  /** When it was asked for: anything later may not be in it. */
+  at: number;
 };
-type Input = Exclude<ComputerAction, { action: "check" | "screenshot" | "settings" }>;
+type Input = Exclude<ComputerAction, { action: "check" | "quiet" | "screenshot" | "settings" }>;
 
 function input(action: Input): [string, Record<string, unknown>] {
   switch (action.action) {
@@ -88,20 +92,6 @@ function input(action: Input): [string, Record<string, unknown>] {
 const inside = (p: Point, frame: Picture) =>
   p.x >= 0 && p.y >= 0 && p.x < frame.width && p.y < frame.height;
 const size = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n > 0;
-
-function pause(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const stop = () => {
-      clearTimeout(timer);
-      reject(signal.reason);
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", stop);
-      resolve();
-    }, ms);
-    signal.addEventListener("abort", stop, { once: true });
-  });
-}
 
 /** macOS takes these two before any app does. They always work, so a bot can reach another app. */
 const systemShortcut = (action: Input) =>
@@ -166,7 +156,10 @@ export function macComputer(
   open?: (permission: "recording" | "accessibility") => Promise<void>,
   viewer = false,
   keyboard?: ReturnType<typeof keyboardOf>,
+  /** A bot waits while the person uses the keyboard or mouse. Without it nothing waits. */
+  use?: ReadInputUse,
 ): ComputerHost {
+  const person = use && personWatch(use);
   let driver: Driver | undefined;
   let picture: Picture | undefined;
   let active: AbortController | undefined;
@@ -200,6 +193,7 @@ export function macComputer(
           !viewer &&
           action.action !== "check" &&
           action.action !== "settings" &&
+          action.action !== "quiet" &&
           action.action !== "screenshot";
         const status = await check(botInput);
         stop.throwIfAborted();
@@ -209,6 +203,12 @@ export function macComputer(
         }
         if (status !== "ready") close();
         if (action.action === "check" || status !== "ready") return { status };
+        if (action.action === "quiet") {
+          const quiet = !person || (await person.quiet(stop));
+          stop.throwIfAborted();
+          if (!quiet) return { status: "person" };
+          return { status: !picture || person?.since(picture.at) ? "stale" : "ready" };
+        }
         stop.throwIfAborted();
         const takeBack = !begun && action.action === "screenshot" ? keyboard?.held() : undefined;
         begun = true;
@@ -242,6 +242,8 @@ export function macComputer(
           return { status: now };
         }
         if (action.action === "screenshot") {
+          await person?.looked(stop);
+          const at = macTime();
           // The driver binds the capped PNG to the session and maps its pixels back on Retina.
           const { details, png } = await session.call(
             "get_desktop_state",
@@ -284,6 +286,7 @@ export function macComputer(
             scale,
             across: fullWidth / width / scale,
             down: fullHeight / height / scale,
+            at,
           };
           // The person may be writing in Clawtrate. Only the driver in front has the keyboard taken
           // back from it, never an app the person or the bot has gone to.
@@ -299,11 +302,12 @@ export function macComputer(
           return { status: now };
         };
         // Clawtrate's own windows are only for the person. Asking where this would land is the last
-        // thing awaited before each piece of input.
+        // thing awaited before each piece of input, right after whether the person is using the Mac.
         const refusal = async (where: Landing[]): Promise<ComputerResult | undefined> => {
           const end = Math.min(macTime() + FOCUS_MS, (until ?? Infinity) - REPLY_MS);
           let checked = true;
           for (;;) {
+            if (await person?.busy(stop)) return { status: "person" };
             let clear = true;
             for (const each of where) clear &&= await outside(each, stop).catch(() => false);
             stop.throwIfAborted();
@@ -334,25 +338,37 @@ export function macComputer(
             if (lineBreak(done.at(-1)!)) await pause(AFTER_RETURN_MS, stop);
             const lost = await recheck();
             if (lost) return partly(lost);
+          } else if (part.action === "type" && person && person.settling() > 0) {
+            await pause(person.settling(), stop);
+            const lost = await recheck();
+            if (lost) return lost;
           }
           const refused = await refusal(landings(part, picture));
           if (refused) return partly(refused);
           const [name, args] = input(part);
           sending = true;
+          person?.sending(part);
           const { details } = await session.call(name, { ...args, target }, stop);
+          const meanwhile = await person?.sent(stop);
           if (
             details.effect !== "confirmed" &&
             details.effect !== "unverifiable" &&
             details.effect !== "partial"
           )
             return partly({ status: "failed" });
+          // Some of this piece may never have arrived, so it doesn't count as typed for sure.
+          if (meanwhile === "dropped" && part.action === "type")
+            return partly({ status: "person" });
           sending = false;
           confirmed &&= details.effect === "confirmed";
           if (part.action === "type") done += part.text;
+          // The rest would mix with what the person types. After the last piece only the next waits.
+          if (meanwhile && index < parts.length - 1) return partly({ status: "person" });
         }
         return { status: confirmed ? "confirmed" : "sent" };
       } catch (error) {
         close();
+        if (sending) person?.over();
         if (error instanceof CaptureConfirmationRequired) return { status: "confirmation" };
         return partly({ status: "failed" });
       } finally {
@@ -429,6 +445,7 @@ export function appComputer(
     (permission) => openPermission(helpers, permission, accessible, open),
     false,
     keyboardOf(held, helper),
+    inputUse(helper),
   );
   return {
     perform: host.perform,

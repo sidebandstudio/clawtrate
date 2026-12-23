@@ -13,7 +13,9 @@ import { MAC_COMPUTER_LINK } from "./enabled.ts";
 import { linkedComputer } from "./linked.ts";
 
 /** The signed service can ask the existing app to act for a bot. No installer,
- * viewer or input lease is available on either end of this connection. */
+ * viewer or input lease is available on either end of this connection: with no app
+ * on this Mac the answer is "absent", for the person to install it, never "missing",
+ * which offers to. */
 export function packagedMac(
   platform: NodeJS.Platform,
   node: string,
@@ -47,7 +49,7 @@ export function packagedMac(
   const connection = macConnection(lib, ENGINE_TEAM_ID);
   async function inspect(signal: AbortSignal) {
     const status = await connection.inspect(signal);
-    return status === "missing" ? ("failed" as const) : status;
+    return status === "missing" ? ("absent" as const) : status;
   }
   const computerHost = botComputer(
     linkedComputer(async (signal) => ({ status: await inspect(signal) }), connection.open),

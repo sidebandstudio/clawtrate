@@ -7,6 +7,7 @@ import type {
   AllowedAction,
   Bot,
   BotRulesChange,
+  ClawtrateBridge,
   WorkspaceEntry,
   WorkspacePage,
 } from "@clawtrate/core";
@@ -32,7 +33,45 @@ import {
   withRule,
 } from "./rule-words.ts";
 
-export function RulesRow({ bot, onOpen }: { bot: Bot; onOpen: () => void }) {
+const folderStarts = new WeakMap<ClawtrateBridge, Set<(page: WorkspacePage) => void>>();
+
+/** Hear of each folder's first page this file reads on `bridge`, until the returned stop is called. */
+export function onFolderStart(
+  bridge: ClawtrateBridge,
+  heard: (page: WorkspacePage) => void,
+): () => void {
+  const set = folderStarts.get(bridge) ?? new Set();
+  folderStarts.set(bridge, set.add(heard));
+  return () => void set.delete(heard);
+}
+
+/**
+ * A folder's first page, read outside the Files tab. The engine client keeps one mark per page
+ * number for each window, so this read replaces the mark that the Files tab's Show more starts from
+ * when both first pages hold as many entries. The Files tab hears of the page, so its next Show
+ * more goes on from the names the mark now follows (`useWorkspaceFolder`).
+ */
+export function readFolderStart(
+  bridge: ClawtrateBridge,
+  botId: string,
+  path: string,
+): Promise<WorkspacePage> {
+  return bridge.invoke({ type: "listWorkspace", botId, path, offset: 0 }).then((page) => {
+    for (const heard of folderStarts.get(bridge) ?? []) heard(page);
+    return page;
+  });
+}
+
+export function RulesRow({
+  bot,
+  changed,
+  onOpen,
+}: {
+  bot: Bot;
+  /** Who last changed a rule, or what it may do without asking. */
+  changed: string | null;
+  onOpen: () => void;
+}) {
   return (
     <dl className="facts b-solo">
       <div>
@@ -40,6 +79,7 @@ export function RulesRow({ bot, onOpen }: { bot: Bot; onOpen: () => void }) {
           <span className="b-open-body">
             <span className="b-row-main">
               <span>{RULES_LABEL}</span>
+              {changed && <small>{changed}</small>}
             </span>
             <span className="b-open-value" data-testid="bot-rules-summary">
               <span>{rulesSummary(bot.rules)}</span>
@@ -59,6 +99,7 @@ export function BotRules({
   name,
   agent,
   admin,
+  changed,
   save,
   remove,
   onBack,
@@ -68,6 +109,8 @@ export function BotRules({
   /** The bot's agent program (`claude`, `codex`), for its statuses' words. */
   agent: string | null;
   admin: boolean;
+  /** Who last changed the rules, and what the bot may do without asking. */
+  changed: { rules: string | null; allowed: string | null };
   /** Writes the bot's rules whole, null for none; `said` is announced once they are. */
   save: (rules: BotRulesChange | null, said: string) => Promise<void>;
   /** Takes an action off what the bot does without asking. */
@@ -83,7 +126,7 @@ export function BotRules({
   const [picked, setPicked] = useState<readonly string[] | null>(null);
   useEffect(() => {
     let live = true;
-    bridge.invoke({ type: "listWorkspace", botId: bot.id, path: "", offset: 0 }).then(
+    readFolderStart(bridge, bot.id, "").then(
       (page: WorkspacePage) => live && setEntries(page.entries),
       () => live && setEntries([]),
     );
@@ -163,6 +206,8 @@ export function BotRules({
           ))}
         </ul>
       )}
+      {changed.rules && <p className="b-hint">{changed.rules}</p>}
+      {bot.allowed === undefined && changed.allowed && <p className="b-hint">{changed.allowed}</p>}
       {bot.allowed !== undefined && (
         <>
           <h4 className="b-group">{ALLOWED_LABEL}</h4>
@@ -175,6 +220,7 @@ export function BotRules({
             off={off}
             onRemove={(action) => run(() => remove(action))}
           />
+          {changed.allowed && <p className="b-hint">{changed.allowed}</p>}
         </>
       )}
       <h4 className="b-group">Add a rule</h4>

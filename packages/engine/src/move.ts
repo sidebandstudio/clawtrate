@@ -15,7 +15,9 @@
 // home removed meanwhile ends there.
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { checkAskFirst, checkRules } from "@clawtrate/agents";
 import { BOT_FOLDER } from "./bots/bot.ts";
 import { BotError, hashText, isDeviceName, PLAIN_NAME } from "./bots/files.ts";
 import {
@@ -31,10 +33,13 @@ import { WORKING, type BotRow } from "./bots/record.ts";
 import { addReferenceFile, readReferenceFile, referenceFiles } from "./bots/references.ts";
 import type { CheckIn } from "./checkins/state.ts";
 import { IMPORT_WORK_DECIDERS, newEntries, type Carry, type ChatEntry } from "./import/record.ts";
+import { staysAside } from "./library/rows.ts";
 import type { EngineRecord } from "./record.ts";
-import type { Decider, Payload, Projector } from "./types.ts";
+import type { Decider, NewEvent, Payload, Projector } from "./types.ts";
 import { compareVersions, VERSION_PATTERN } from "./version.ts";
-import { isOffered } from "./wire/frames.ts";
+import { isRunsADay } from "./turns/run-limit.ts";
+import { isWeekLimitAsked, weekLimitKept, type KeptWeekLimit } from "./turns/week-limit.ts";
+import { isOffered, PERMISSIONS } from "./wire/frames.ts";
 import { REPORT_ID_PREFIX } from "./worker.ts";
 
 // These words stay as they are: the home's go on the wire, where a machine of any version matches
@@ -62,6 +67,20 @@ export const FOLDER_STAYED =
 /** Why a move stops at once: the home's engine is from before moves. */
 export const MOVE_TOO_OLD =
   "The engine this computer joined is too old to take its bots. Update it, then move them again.";
+/** Why a bot with a weekly limit stays here: a home from before the limits would drop its limit. */
+export const MOVE_NO_WEEK_LIMIT =
+  "The engine this computer joined is too old for weekly limits, so that bot's limit can't go along. Update it, or remove the limit, then move the bot again.";
+/** The same for a bot that asks before each use of a tool: that home would not ask. */
+export const MOVE_NO_ASK_FIRST =
+  "The engine this computer joined is too old to ask before each use of a tool, as that bot does. Update it, then move the bot again.";
+/** The same for anything else that limits a bot (`MOVED_LIMITS`), and the home's refusal of one it can't take. */
+export const MOVE_NO_LIMITS =
+  "The engine this computer joined can't take that bot's permissions and rules, so the bot stays here. Update Clawtrate there, then move the bot again.";
+/** The home's refusal of a bot whose computer, `name`, doesn't name all of `MOVED_LIMITS`. */
+export const updateFirst = (name?: string): string =>
+  name === undefined
+    ? "Update Clawtrate on the computer that bot is on, then move it again."
+    : `Update Clawtrate on ${name}, then move the bot again.`;
 /** The home's refusal of one more bot than a person there allowed. */
 export const MOVE_TOO_MANY =
   "The engine this computer joined allowed fewer bots than that. Allow more there, then move them again.";
@@ -71,6 +90,12 @@ export const MOVE_CHANGED =
 /** A folder renames only within its disk. */
 export const OTHER_DISK =
   "That bot's folder is on another disk than this computer's bots for that engine, so it can't move.";
+/** Its own skill waits in its archive, where nothing would put it back once the bot has moved. */
+export const skillAside = (name: string): string =>
+  `That bot's own skill named ${name} is set aside for a shared one. Turn the shared one off for that bot and send it a message, then move it.`;
+/** The same, once nothing keeps it aside: it is back with the bot's next run, or its name is taken. */
+export const skillWaits = (name: string): string =>
+  `That bot's own skill named ${name} is still in its archive. If the bot has a newer skill named ${name}, rename or remove that one. Then send the bot a message, and move it.`;
 export const UNREADABLE = "Some of that bot couldn't be read, so it can't move.";
 export const fileTooLarge = (name: string): string =>
   `That bot's file ${name} is larger than 1 MB, so it can't move.`;
@@ -137,11 +162,46 @@ export interface MovingBot {
   permissions: string;
   usesProfile: boolean;
   rules: unknown;
-  /** Only "no bot may message it": a list names this engine's bots, which mean nothing there. */
+  /** The tools it asks about before each use, when it has any (`MOVE_NO_ASK_FIRST`). */
+  askFirst?: string[];
+  /**
+   * No bot may message it, also for one closed only to some: a list names this engine's bots, which
+   * mean nothing there.
+   */
   closedTo?: "all";
   /** Its runs a day, when it has a limit; an engine from before it has none to set. */
   runsADay?: number;
+  /**
+   * Its weekly limit, when it has one; `until` for one week only. An engine from before it has none
+   * to set, so a bot held to one doesn't go there (`MOVE_NO_WEEK_LIMIT`). It stays set on an agent
+   * that can't be held to it.
+   */
+  weekLimit?: { tokens: number; pause: boolean; until?: number };
+  /** It may only look at a Mac it is given (`bots/mac-level.ts`). */
+  macViewOnly?: true;
 }
+
+/**
+ * What limits a bot, all of it landed in the commit that makes the bot. The home's welcome names
+ * them, and so does a bot's part, whether the bot has them or not.
+ */
+export const MOVED_LIMITS = [
+  "permissions",
+  "rules",
+  "askFirst",
+  "closedTo",
+  "usesProfile",
+  "runsADay",
+  "weekLimit",
+  "macViewOnly",
+] as const;
+
+/** Whether the bot is limited so: what a new bot has not. A one-week limit that has ended is none. */
+const isLimited = (leaving: Leaving, limit: (typeof MOVED_LIMITS)[number]): boolean => {
+  if (limit === "weekLimit") return leaving.weekLimited;
+  const set = leaving.bot[limit];
+  return limit === "usesProfile" ? set === false : set != null && set !== "full";
+};
 
 export interface MovingTask {
   from: string;
@@ -175,6 +235,10 @@ export interface Leaving {
   routines: MovingRoutine[];
   /** Dropped here by an earlier try whose home never confirmed it arrived: nothing more to send. */
   dropped: boolean;
+  /** It has a weekly limit, and not one for a week that has ended. */
+  weekLimited: boolean;
+  /** Some of this engine's bots may not message it, and others may (`Moved.closedToAll`). */
+  closedToSome: boolean;
   /** The join it was dropped for, when it was: only that one finishes it. */
   joinKey: string | null;
   /** Its folder here; none once an earlier try moved it to where `work` runs it. */
@@ -208,6 +272,8 @@ export interface OwnBots {
 export interface Moved {
   from: string;
   botId: string;
+  /** Closed to some bots here, it takes messages from no bot there, as its home said. */
+  closedToAll?: true;
 }
 
 /** The entries of a task's conversation as the import writes them, in its order, or why not. */
@@ -332,8 +398,17 @@ function settingsOf(row: BotRow, botsRoot: string, here: boolean): MovingBot | s
     permissions: row.permissions,
     usesProfile: row.usesProfile,
     rules: row.rules,
-    ...(row.closedTo === "all" && { closedTo: "all" as const }),
+    ...(row.askFirst.length > 0 && { askFirst: row.askFirst }),
+    ...(row.closedTo !== null && { closedTo: "all" as const }),
     ...(row.runsADay !== null && { runsADay: row.runsADay }),
+    ...(row.weekLimit !== null && {
+      weekLimit: {
+        tokens: row.weekLimit.tokens,
+        pause: row.weekLimit.pause,
+        ...(row.weekLimit.until !== null && { until: row.weekLimit.until }),
+      },
+    }),
+    ...(row.macViewOnly && { macViewOnly: true as const }),
   };
 }
 
@@ -385,6 +460,13 @@ export function ownBots(options: {
     if (row.subscription !== row.agent) return OTHER_SIGN_IN;
     if (record.view((state) => state.botTurnRunning(botId))) return WORKING;
     const here = !dropped && !away;
+    const shared = record.libraryRows();
+    for (const [skillId, own] of here ? Object.entries(shared.owns(botId)) : []) {
+      const aside = own.entries.find((entry) => entry.copy === undefined);
+      if (aside === undefined) continue;
+      const stays = staysAside(own, aside, shared.copy(skillId, botId));
+      return (stays ? skillAside : skillWaits)(basename(aside.at));
+    }
     const bot = settingsOf(row, botsRoot, here);
     if (typeof bot === "string") return bot;
     const tasks = dropped ? [] : tasksOf(record, botId, now());
@@ -430,6 +512,8 @@ export function ownBots(options: {
       tasks,
       routines,
       dropped,
+      weekLimited: row.weekLimit !== null && now() < (row.weekLimit.until ?? Infinity),
+      closedToSome: Array.isArray(row.closedTo),
       joinKey: row.arrivalJoin,
       ...(here && { folder }),
       digest: digest.digest("hex"),
@@ -477,20 +561,21 @@ export function ownBots(options: {
         if (!existsSync(to)) return FOLDER_GONE;
         return void forget(to);
       }
+      // Gone to `to` already in a try that stopped before the drop was kept.
       const here = existsSync(from);
+      if (here === existsSync(to)) return here ? FOLDER_STAYED : FOLDER_GONE;
+      if (here) await closeBot(botId);
+      // Nothing waits from this look to the drop's commit: what the home has is all there is.
+      const found = look(botId);
+      if (typeof found === "string") return found;
+      if (found.digest !== digest) return MOVE_CHANGED;
       if (here) {
-        if (existsSync(to)) return FOLDER_STAYED;
-        await closeBot(botId);
-        // Nothing waits from this look to the drop's commit: what the home has is all there is.
-        const now = look(botId);
-        if (typeof now === "string") return now;
-        if (now.digest !== digest) return MOVE_CHANGED;
         try {
           renameSync(from, to);
         } catch {
           return FOLDER_STAYED;
         }
-      } else if (!existsSync(to)) return FOLDER_GONE;
+      }
       const { receipt } = record.commit({
         id: `move-drop:${randomUUID()}`,
         kind: "move.dropped",
@@ -537,7 +622,9 @@ export type Ask = (body: Payload) => Promise<unknown>;
  * The machine's side of a move, for each bot in turn: its parts to the home, each confirmed before
  * the next; its drop here; then its arrival there. `parent` is the folder `work` runs the home's
  * bots in, `joinKey` names this computer's join of that home, and `homeVersion` is that home's
- * version, as its welcome said it.
+ * version, as its welcome said it, and `weekLimits` whether it said a bot moved there keeps its
+ * weekly limit, `askFirst` whether it goes on asking before each use of a tool, and `limits` which of
+ * `MOVED_LIMITS` it arrives with.
  */
 export async function moveOut(
   own: OwnBots,
@@ -546,6 +633,9 @@ export async function moveOut(
   joinKey: string,
   botIds: readonly string[],
   homeVersion?: string,
+  weekLimits = false,
+  askFirst = false,
+  limits: readonly unknown[] = [],
 ): Promise<Moved[]> {
   const older =
     homeVersion !== undefined &&
@@ -558,6 +648,17 @@ export async function moveOut(
     // Only the engine it was dropped for holds what came of it: another would take it as removed.
     if (leaving.dropped && leaving.joinKey !== null && leaving.joinKey !== joinKey)
       throw new OtherJoin(leaving.joinKey ? MOVE_OTHER_JOIN : MOVE_UNKNOWN_JOIN);
+    // Refused before anything goes: the person updates that engine. Only one whose weekly limit
+    // alone keeps it here is told that removing the limit helps too.
+    if (!leaving.dropped) {
+      const missing = MOVED_LIMITS.filter(
+        (limit) => isLimited(leaving, limit) && !limits.includes(limit),
+      );
+      if (leaving.bot.askFirst !== undefined && !askFirst) throw new MoveRefused(MOVE_NO_ASK_FIRST);
+      if (missing.some((limit) => limit !== "weekLimit")) throw new MoveRefused(MOVE_NO_LIMITS);
+      if (leaving.weekLimited && !weekLimits) throw new MoveRefused(MOVE_NO_WEEK_LIMIT);
+      if (missing.length > 0) throw new MoveRefused(MOVE_NO_LIMITS);
+    }
     // A folder renames only within its disk: refused before anything goes.
     if (leaving.folder !== undefined && statSync(leaving.folder).dev !== statSync(parent).dev) {
       throw new MoveRefused(OTHER_DISK);
@@ -571,7 +672,7 @@ export async function moveOut(
       ...key,
       bot: unknown ? { agent: bot.agent } : bot,
       tasks,
-      ...(dropped && { dropped }),
+      ...(dropped ? { dropped } : { limits: MOVED_LIMITS }),
     }).catch((error: unknown) => {
       // A home from before 0.2.190 refuses a bot's part without its settings, in words of its
       // own, such as MOVE_NOT_TAKEN. A lost link and the home's allowing keep theirs.
@@ -618,9 +719,10 @@ export async function moveOut(
       if (refused !== undefined) throw new MoveRefused(refused);
     }
     const on = leaving.routines.filter((routine) => routine.on).map((routine) => routine.from);
-    await ask({ part: "arrived", ...key, on, ...(dropped && { dropped }) });
+    const there = await ask({ part: "arrived", ...key, on, ...(dropped && { dropped }) });
     own.finished(from);
-    moved.push({ from, botId });
+    const closed = leaving.closedToSome && isObject(there) && there.closedTo === "all";
+    moved.push({ from, botId, ...(closed && { closedToAll: true as const }) });
   }
   return moved;
 }
@@ -671,6 +773,78 @@ const settled = (record: EngineRecord, botId: string) =>
     if (look()) stop();
   });
 
+/** What limits a moved bot, as its row here keeps it. */
+type Limits = Pick<BotRow, (typeof MOVED_LIMITS)[number]>;
+
+/** What a bot brought over has before any of it: `import.bot` makes it so, but for its permissions. */
+const NO_LIMITS: Omit<Limits, "permissions"> = {
+  usesProfile: true,
+  rules: null,
+  askFirst: [],
+  closedTo: null,
+  runsADay: null,
+  weekLimit: null,
+  macViewOnly: false,
+};
+
+/**
+ * What limits a bot, as it was sent: undefined when any of it can't be taken as it is. A weekly
+ * limit comes on any agent, as one stays through a change of agent; none once a one-week limit has
+ * ended, and one that still holds ends with this engine's week.
+ */
+function landedLimits(sent: Members, at: number): Limits | undefined {
+  const { permissions, usesProfile, closedTo = null, runsADay = null, macViewOnly = false } = sent;
+  const known = PERMISSIONS.find((each) => each === permissions);
+  const rules = checkRules(sent.rules ?? null);
+  const askFirst = checkAskFirst(sent.askFirst ?? null);
+  const weekLimit = landedWeekLimit(sent.weekLimit ?? null, at);
+  if (
+    known === undefined ||
+    typeof usesProfile !== "boolean" ||
+    (closedTo !== null && closedTo !== "all") ||
+    (runsADay !== null && !isRunsADay(runsADay)) ||
+    typeof macViewOnly !== "boolean" ||
+    (rules !== null && "refused" in rules) ||
+    "refused" in askFirst ||
+    weekLimit === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    ...{ permissions: known, usesProfile, rules, askFirst },
+    ...{ closedTo, runsADay, weekLimit, macViewOnly },
+  };
+}
+
+function landedWeekLimit(limit: unknown, at: number): KeptWeekLimit | null | undefined {
+  if (limit === null) return null;
+  if (!isObject(limit)) return undefined;
+  const { until, ...rest } = limit;
+  if (until !== undefined && !isTime(until)) return undefined;
+  const asked = { ...rest, once: until !== undefined };
+  if (!isWeekLimitAsked(asked)) return undefined;
+  return until !== undefined && at >= until ? null : weekLimitKept(asked, at);
+}
+
+/** The events that make what limits the bot `botId` as `now` has it, where `was` differs. */
+function limitedTo(botId: string, was: Limits, now: Limits): NewEvent[] {
+  const { permissions, usesProfile, macViewOnly } = now;
+  const set = { permissions, uses_profile: usesProfile };
+  const level = macViewOnly ? "view" : "control";
+  const events: [(keyof Limits)[], string, Payload][] = [
+    [["permissions", "usesProfile"], "bot.set", { set }],
+    [["rules"], "bot.ruled", { rules: now.rules }],
+    [["askFirst"], "bot.asks-first", { askFirst: now.askFirst }],
+    [["closedTo"], "bot.closed", { closedTo: now.closedTo }],
+    [["runsADay"], "bot.limited", { runsADay: now.runsADay }],
+    [["weekLimit"], "bot.week-limited", { weekLimit: now.weekLimit }],
+    [["macViewOnly"], "computer.level.changed", { level }],
+  ];
+  return events
+    .filter(([keys]) => !keys.every((key) => isDeepStrictEqual(was[key], now[key])))
+    .map(([, kind, payload]) => ({ kind, payload: { botId, ...payload } }));
+}
+
 /**
  * The home's side: each part a machine sends, landed for the bot of that machine's own source
  * alone. A bot lands with no subscription chosen and its routines off, so it starts nothing here
@@ -681,6 +855,8 @@ const settled = (record: EngineRecord, botId: string) =>
 export function moveLander(options: {
   record: EngineRecord;
   botsRoot: string;
+  /** What a sentence calls a machine (`computerNames`). */
+  machineName?: (machineId: string) => string | undefined;
   now?: () => number;
 }): (
   machineId: string,
@@ -689,7 +865,7 @@ export function moveLander(options: {
   mayBring: (source: string) => boolean,
   once: (part: string) => boolean,
 ) => Promise<Payload> {
-  const { record, botsRoot, now = Date.now } = options;
+  const { record, botsRoot, machineName, now = Date.now } = options;
   /** Where each landing chat's next part goes on from, by its task here, as the import carries it. */
   const carries = new Map<string, Carry>();
   const commit = (kind: string, payload: Payload) =>
@@ -749,37 +925,36 @@ export function moveLander(options: {
         if (!fits || typeof agent !== "string" || !isOffered(agent) || !agents.includes(agent)) {
           break;
         }
-        onlyOnce();
         const found = record.view((state) => state.botOfSource(source));
-        if (found === undefined) {
-          // Dropped there once all of it landed here, so a person here removed it since: never
-          // made again, empty.
-          if (body.dropped === true) return { removed: true };
-          if (!mayBring(source)) throw new MoveRefused(MOVE_TOO_MANY);
-        }
-        const [botId] = taken("move.bot", { source, name, label, picture, agent }).receipt.made;
+        const before = found === undefined ? undefined : record.view((state) => state.bot(found));
+        const lands = before === undefined || isLanding(before);
+        const dropped = body.dropped === true;
+        // Its computer says which limits it knows: a bot is made only from a part that names all.
+        const { limits: named } = body;
+        const all = Array.isArray(named) && MOVED_LIMITS.every((limit) => named.includes(limit));
+        if (lands && !dropped && !all) throw new MoveRefused(updateFirst(machineName?.(machineId)));
+        onlyOnce();
+        // Dropped there once all of it landed here, so a person here removed it since: never made
+        // again, empty.
+        if (found === undefined && dropped) return { removed: true };
+        // Before anything of it is made or changed here.
+        if (lands && !mayBring(source)) throw new MoveRefused(MOVE_TOO_MANY);
+        // Dropped there, it has its settings already: those set here since stay.
+        const limits = Object.fromEntries(MOVED_LIMITS.map((limit) => [limit, bot[limit]]));
+        const made = { source, name, label, picture, agent, ...(!dropped && { limits }) };
+        const [botId] = taken("move.bot", made).receipt.made;
         const row = await settled(record, botId!);
         if (row?.status !== "ready") break;
         // Arrived, and moved on here by its owner since: a dropped try is only told it arrived, so
         // its machine can finish.
-        if (back(row) || (body.dropped === true && row.arrived)) {
+        if (back(row) || (dropped && row.arrived)) {
           return { botId: row.id, arrived: true };
         }
         landing(row);
         // The machine drops the bot only once its settings, chats and routines are all here.
-        if (body.dropped === true) return { botId: row.id };
-        const { model, effort, fast, permissions, usesProfile, rules, closedTo, runsADay } = bot;
-        taken("bot.update", {
-          botId: row.id,
-          model,
-          effort,
-          fast,
-          permissions,
-          usesProfile,
-          rules,
-          ...(closedTo === "all" && { closedTo }),
-          ...(runsADay !== undefined && { runsADay }),
-        });
+        if (dropped) return { botId: row.id };
+        const { model, effort, fast } = bot;
+        taken("bot.update", { botId: row.id, model, effort, fast });
         for (const task of tasks as unknown as MovingTask[]) {
           taken("import.task", {
             botId: row.id,
@@ -897,9 +1072,11 @@ export function moveLander(options: {
         const { on } = body;
         if (!Array.isArray(on) || on.length > MAX_ROUTINES || !on.every(isKey)) break;
         onlyOnce();
+        // Whether it takes messages from no bot, as it is set here now.
+        const said = row.closedTo === "all" ? { closedTo: row.closedTo } : {};
         // Again, after a try whose answer never reached the machine, or a dropped try's for a bot
         // moved on here by its owner since: nothing changes.
-        if (back(row) || (body.dropped === true && row.arrived)) return {};
+        if (back(row) || (body.dropped === true && row.arrived)) return said;
         taken("move.arrived", { botId: landing(row), machineId });
         for (const id of on) {
           const made = record.view((state) => state.checkInOfSource(`${source}:routine:${id}`));
@@ -908,7 +1085,7 @@ export function moveLander(options: {
             commit("checkin.enable", { checkInId: made.id });
           }
         }
-        return {};
+        return said;
       }
     }
     throw new MoveRefused(MOVE_NOT_TAKEN);
@@ -917,13 +1094,28 @@ export function moveLander(options: {
 
 /** The move's own commits, which no client may send. */
 export const MOVE_DECIDERS: Record<string, Decider> = {
-  /** The import's bot, made with no subscription chosen: it starts nothing until it arrives. */
+  /**
+   * The import's bot, made with no subscription chosen: it starts nothing until it arrives. What
+   * limits it comes with it, all of it or no bot is made: a tool it asks about, or a weekly limit,
+   * its agent can't be held to stays set, as after a change of agent. A try after a stopped one
+   * brings them as they are by then; with no `limits`, the bot's settings stay as they are.
+   */
   "move.bot"(state, command, newId) {
-    const decided = IMPORT_WORK_DECIDERS["import.bot"]!(state, command, newId);
-    if ("refused" in decided || decided.events.length === 0) return decided;
+    const { limits } = command.payload;
+    const now = isObject(limits) ? landedLimits(limits, command.at) : undefined;
+    if (limits !== undefined && now === undefined) return { refused: MOVE_NO_LIMITS };
+    const payload = { ...command.payload, permissions: now?.permissions };
+    const decided = IMPORT_WORK_DECIDERS["import.bot"]!(state, { ...command, payload }, newId);
+    if ("refused" in decided || now === undefined) return decided;
     const botId = decided.made![0]!;
+    if (decided.events.length === 0) {
+      const row = state.bot(botId);
+      if (row === undefined || !isLanding(row)) return decided;
+      return { ...decided, events: limitedTo(botId, row, now) };
+    }
     const unchosen = { kind: "bot.set", payload: { botId, set: {}, chosen: false } };
-    return { ...decided, events: [...decided.events, unchosen] };
+    const was = { ...NO_LIMITS, permissions: now.permissions };
+    return { ...decided, events: [...decided.events, unchosen, ...limitedTo(botId, was, now)] };
   },
 
   /** The bot works on the machine it came from, on that machine's own sign-in of its agent. */

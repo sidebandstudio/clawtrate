@@ -133,6 +133,18 @@ export const CREDITS_SECTIONS: readonly CreditGroup[] = [
     ],
   },
   {
+    title: "Pictures made for Clawtrate",
+    items: [
+      {
+        name: "Bot team banners",
+        url: "https://github.com/sidebandstudio/clawtrate/tree/main/packages/ui/src/assets",
+        license: "MIT",
+        credit:
+          "team-homes.webp, team-outreach.webp and team-release.webp were made for Clawtrate, painted by code from shapes and colors. They use no one else's pictures.",
+      },
+    ],
+  },
+  {
     title: "Contributors",
     items: [
       {
@@ -205,6 +217,16 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
       "packages/ui/src/setup/machine-icons.tsx (public/normal/code/server.svg, public/normal/gadgets/laptop.svg, public/normal/indicators/plus.svg (commit 0da26cdcd739))",
     ],
     text: "packages/ui/src/setup/machine-icons.tsx draws three of Rune Icons' outline icons (public/normal/code/server.svg, public/normal/gadgets/laptop.svg and public/normal/indicators/plus.svg at commit 0da26cdcd739), their paths unchanged and their stroke scaled to the app's. Rune Icons publishes its icons under the Apache License 2.0 (its LICENSE, Part 1). Built with Rune Icons by the Rune Icons Team (https://runeicons.com).",
+  },
+  {
+    name: "Lucide (ported code)",
+    category: "ported",
+    license: "ISC",
+    sourceUrl: "https://github.com/lucide-icons/lucide",
+    packages: [
+      "packages/ui/src/icons.tsx (icons/bell.svg, icons/audio-lines.svg, icons/blocks.svg, icons/refresh-ccw.svg, icons/shield-check.svg, icons/arrow-left.svg (0.503.0))",
+    ],
+    text: 'ISC License\n\nCopyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.\n\nPermission to use, copy, modify, and/or distribute this software for any\npurpose with or without fee is hereby granted, provided that the above\ncopyright notice and this permission notice appear in all copies.\n\nTHE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES\nWITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF\nMERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR\nANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES\nWHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN\nACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF\nOR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.',
   },
   {
     name: "T3 Code logo (T3 Code)",
@@ -310,6 +332,20 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
     license: "Trademark",
     sourceUrl: "https://developers.google.com/identity/branding-guidelines",
     text: "The Google, Gmail and Google Calendar marks belong to Google LLC. They appear unchanged in Settings › Connections, only to identify a Google account and what a permission on it is for.",
+  },
+  {
+    name: "Slack icon (Slack)",
+    category: "logos",
+    license: "Trademark",
+    sourceUrl: "https://slack.com/media-kit",
+    text: "The Slack name and icon belong to Slack Technologies, LLC. The icon appears unchanged in Settings › Connections, beside the name, only to say a bot is linked to Slack.",
+  },
+  {
+    name: "Discord symbol (Discord)",
+    category: "logos",
+    license: "Trademark",
+    sourceUrl: "https://discord.com/branding",
+    text: "The Discord name and symbol belong to Discord Inc. The symbol appears unchanged in Settings › Connections, beside the name, only to say a bot is linked to Discord.",
   },
   {
     name: "Figtree (@fontsource-variable/figtree 5.3.0)",

@@ -1,6 +1,7 @@
 // Calls with a task's bot, each as the engine's own command. Only an engine whose welcome says it
-// keeps calls (`ConnectionState.calls`) is sent one: on any other, each is refused with
-// `NotAvailable` before anything goes, as the engine would refuse a kind it doesn't know.
+// takes calls (`ConnectionState.calls`) is sent a start or what is said in one: on any other, both
+// are refused with `NotAvailable` before anything goes. The end of a call, what was heard of it and
+// its feedback go to any engine, since calls may have gone off while one was on.
 import { callSettleIdOf, type Payload } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
@@ -8,7 +9,7 @@ import { randomHex } from "../start-recovery.ts";
 import { ALREADY_WAITING, EngineRefusal } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
 
-/** The client, once its engine has said it keeps calls. */
+/** The client, once its engine has said it takes calls. */
 function calling(client: EngineClient): EngineClient {
   if (client.state.connection.calls !== true) throw new NotAvailable();
   return client;
@@ -82,12 +83,12 @@ async function start(viewer: Viewer, key: string, payload: Payload) {
   };
   const check = () => {
     if (viewer.call !== owned) return;
-    const { status, gatewayId, calls } = client.state.connection;
+    const { status, gatewayId } = client.state.connection;
     if (status !== "connected") {
       leaving = true;
       return;
     }
-    if (gatewayId !== engine || !calls) return forget();
+    if (gatewayId !== engine) return forget();
     const record = client.record(key);
     if (!id) {
       if (!lost || client.state.transcripts[key]?.behind) return;
@@ -142,11 +143,10 @@ export const CALL_COMMANDS = {
   },
   async endCall(command, viewer) {
     viewer.mine(command.key);
-    const client = calling(viewer.client);
     const { callId, incomplete } = command;
     const ending = viewer.call?.end(callId, incomplete);
     if (ending) return ending;
-    await client.command("call.end", { callId, ...(incomplete && { incomplete }) });
+    await viewer.client.command("call.end", { callId, ...(incomplete && { incomplete }) });
   },
   /**
    * What the person said, as the task's message said in the call: shown in the task at once while
@@ -155,10 +155,11 @@ export const CALL_COMMANDS = {
   async sendSpoken(command, { client, mine }) {
     const taskId = mine(command.key);
     calling(client);
-    const { callId, text } = command;
+    const { callId, text, pastWeekLimit } = command;
     const shown = { text, attachments: [], files: [], callId };
     const messageId = await client.sending(taskId, shown, async (outgoing) => {
-      const payload = { taskId, text, call: { id: callId } };
+      const past = pastWeekLimit && { pastWeekLimit };
+      const payload = { taskId, text, call: { id: callId }, ...past };
       const { made } = await client.command("message.send", payload, outgoing);
       return made[0]!;
     });
@@ -167,11 +168,11 @@ export const CALL_COMMANDS = {
   async heard(command, { client, mine }) {
     mine(command.key);
     const { callId, messageId, upTo } = command;
-    await calling(client).command("call.heard", { callId, messageId, upTo });
+    await client.command("call.heard", { callId, messageId, upTo });
   },
   async callFeedback(command, { client, mine }) {
     mine(command.key);
     const { callId, feedback } = command;
-    await calling(client).command("call.feedback", { callId, feedback });
+    await client.command("call.feedback", { callId, feedback });
   },
 } satisfies Handlers;

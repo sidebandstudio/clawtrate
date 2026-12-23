@@ -14,7 +14,9 @@ import {
   type ClawtrateState,
   type ConnectionState,
   type DiscoveryState,
+  type JoinWait,
   type KeptMachineEntry,
+  type KeyMissing,
   type MachineCheck,
   type MachineRun,
   type MachineWait,
@@ -24,6 +26,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import {
+  type ContextType,
   createContext,
   useCallback,
   useContext,
@@ -36,16 +39,19 @@ import {
   type ReactNode,
 } from "react";
 import { Creature } from "./Avatar.tsx";
-import { backgroundStopped } from "./background-engine.ts";
+import { backgroundShown, backgroundStopped } from "./background-engine.ts";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
+import { KEY_WORDS } from "./EngineKey.tsx";
 import { ENGINE_RESTARTING } from "./engine-update.ts";
-import { usePressOnAsk } from "./PhoneCodeSheet.tsx";
+import { PHONE_SHEET_WORDS, usePressOnAsk } from "./PhoneCodeSheet.tsx";
 import { clockTime, daysAgo, fullDate, machineName } from "./format.ts";
 import { ChevronIcon, CloseIcon, MachineIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
+import { JOIN_WORDS, waitingJoin } from "./join-words.ts";
+import { JoinButtons, JoinWaiting, OpenedLinkTaker } from "./JoinWait.tsx";
 import {
   MACHINE_WORDS,
   MACHINES_WORDS,
@@ -67,11 +73,14 @@ export const OTHER_WORDS = {
   remembered: (name: string) => `Bots on ${name}`,
   connect: "Connect",
   title: "Connect to another computer",
-  lede: "Paste the setup code from the computer your bots run on.",
+  lede: "Paste the setup code or link from the computer your bots run on.",
   field: "Setup code",
   paste: "Paste",
   leadsTo: (host: string) => `It leads to ${host}, over an encrypted connection.`,
   leadsHere: (host: string, here: string) => `It leads to ${host}, on ${here}.`,
+  /** A link that computer made for itself, and what it is called until it is known. */
+  leadsThere: "It leads to the computer that made it.",
+  thatComputer: "that computer",
   where: "Where do I get one?",
   openThere: "Clawtrate is open on that computer",
   openThereLine: "There: Settings, Computers, Connect a phone, then Copy code.",
@@ -123,6 +132,10 @@ export const OTHER_WORDS = {
     used: "This code couldn't be used. It may have been used already. Make a new one on that computer.",
     phone: "Clawtrate couldn't make a code.",
   },
+  /** A link another computer made for itself, which only a connection to that computer can use. */
+  notReached: "Clawtrate can't reach the computer that made this link.",
+  notReachedLine:
+    "The code in it wasn't sent. Connect to that computer over SSH first. While it waits for your yes, press Enter link and paste the link.",
   unreachable: (name: string, here: string) => `Could not reach ${name} from ${here}.`,
   /** The same, for a setup code that leads to this computer's own address. */
   unconfirmed: (address: string, here: string) =>
@@ -262,25 +275,37 @@ const isConnected = (answer: OtherComputerAnswer): answer is Connected =>
 
 /**
  * What a refused Connect says. `again`: the computer whose page the code was for; `busy`: what runs
- * meanwhile, when another window's setup does.
+ * meanwhile, when another window's setup does; `name`: what the sheet calls the link's computer.
  */
 export function connectProblem(
-  answer: Exclude<OtherComputerAnswer, Connected>,
+  answer: Exclude<OtherComputerAnswer, Connected | { kind: "cancelled" }>,
   here: string,
   again?: ConnectAgain,
   busy: string | null = null,
+  name = again?.name ?? "",
 ): SheetProblem {
   switch (answer.kind) {
     case "busy":
       return { line: busy ?? MACHINES_WORDS.busy };
     case "gone":
       return { line: MACHINES_WORDS.gone(again?.name ?? "") };
+    case "not-let-in": {
+      if (answer.ended !== "nobody")
+        return { line: JOIN_WORDS.ended[answer.ended], reason: JOIN_WORDS.codeUsed };
+      const { title, line } =
+        again?.thisMac || isOwnAddress(name)
+          ? JOIN_WORDS.nobody.here
+          : JOIN_WORDS.nobody.there(name, "connect again");
+      return { line: `${title}.`, reason: line };
+    }
     case "unreachable":
       return {
         line: isOwnAddress(answer.name)
           ? OTHER_WORDS.unconfirmed(answer.name, here)
           : OTHER_WORDS.unreachable(answer.name, here),
       };
+    case "not-reached":
+      return { line: OTHER_WORDS.notReached, reason: OTHER_WORDS.notReachedLine };
     case "added":
       return {
         line: OTHER_WORDS.added(answer.name),
@@ -717,8 +742,10 @@ export function useSetupElsewhere() {
 export function useBusyLine(): string | null {
   const { connection } = useClawtrateState();
   const elsewhere = useSetupElsewhere();
-  if (connection.machine?.setup === undefined) return null;
-  return elsewhere ? MACHINES_WORDS.setupElsewhere : MACHINES_WORDS.busy;
+  const setup = connection.machine?.setup;
+  if (setup === undefined) return null;
+  // One that no window pressed for, as this Mac's own card's, is in no other window.
+  return elsewhere && setup.by !== undefined ? MACHINES_WORDS.setupElsewhere : MACHINES_WORDS.busy;
 }
 
 /**
@@ -742,12 +769,14 @@ export function useTurnedAway() {
   };
 }
 
-/** Connect again of one computer over SSH, as its card draws it. */
-type Again = {
+/** Connect again of one computer, over SSH or by a setup code, as its card draws it. */
+export type Again = {
   /** Its run, a setup of it or Retry is under way. */
   connecting: boolean;
-  /** It is a Connect again that runs: Cancel ends it. */
+  /** It is a Connect again that Cancel ends (`useCancelAgain`): by a code, only while it waits. */
   cancels: boolean;
+  /** Its wait for a yes there, while it is in one. */
+  join: JoinWait | undefined;
   /** Why the latest one failed, in the words an add of it says. */
   failed: StopWords | null;
 };
@@ -766,6 +795,7 @@ export function againOf(
   return {
     connecting,
     cancels: runs && run.again === true,
+    join: runs && run.again ? waitingJoin(connection.machine?.setup?.join) : undefined,
     failed:
       entry === undefined || result === undefined
         ? null
@@ -812,12 +842,33 @@ export function AgainFailed({ words }: { words: StopWords }) {
   );
 }
 
-/** Ends the Connect again under way for `homeId`'s computer, or for the one in use. */
-export function useCancelAgain() {
+/**
+ * Connect again of the computer `homeId` by a setup code from this window: under way with its sheet
+ * open or closed, its wait for a yes there, and why the latest code failed.
+ */
+export function useCodeAgain(homeId: string | undefined): Again {
+  const { connection } = useClawtrateState();
+  const adding = useCodeAddUnderWay();
+  const failed = useCodeLeft(homeId);
+  const setup = connection.machine?.setup;
+  const connecting = homeId !== undefined && adding?.again?.homeId === homeId;
+  const join = connecting && setup?.by === THIS_WINDOW ? waitingJoin(setup.join) : undefined;
+  return { connecting, cancels: join !== undefined, join, failed };
+}
+
+/**
+ * Ends the Connect again under way for `homeId`'s computer, or for the one in use; `code`: by a
+ * setup code, whose wait for a yes it ends.
+ */
+export function useCancelAgain(code: boolean) {
   const bridge = useBridge();
   return (homeId?: string) =>
     void bridge
-      .invoke({ type: "machineConnectAgain", cancel: true, ...(homeId ? { homeId } : {}) })
+      .invoke(
+        code
+          ? { type: "otherComputerCancel" }
+          : { type: "machineConnectAgain", cancel: true, ...(homeId ? { homeId } : {}) },
+      )
       .catch(() => {});
 }
 
@@ -910,8 +961,11 @@ export function onSavedMachine({
     : id === botHomeId;
 }
 
-/** The listed computer a sheet's code is for, whose session there ended: its home's id and name. */
-export type ConnectAgain = { homeId: string; name: string };
+/**
+ * The listed computer a sheet's code is for, whose session there ended: its home's id and name, and
+ * whether it is this Mac's background engine.
+ */
+export type ConnectAgain = { homeId: string; name: string; thisMac?: true | undefined };
 
 /**
  * Opens the sheet from anywhere in the window, filled in with a link when one came. `onConnected`:
@@ -922,6 +976,21 @@ const SheetOpener = createContext<
   (link?: string, onConnected?: (answer: Connected) => void, again?: ConnectAgain) => void
 >(() => {});
 export const useOpenOtherComputer = () => useContext(SheetOpener);
+
+/**
+ * Enter link: ends the wait for a yes that `cancel` ends and, once it is over, opens the sheet for
+ * the link its command printed. No sheet when there was no wait any more, as one let in meanwhile.
+ * `link`: one that was opened, which the sheet opens with, whether or not the wait was over.
+ */
+const LinkEnterer = createContext<
+  (
+    cancel: "otherComputerCancel" | "backgroundEngineCancel",
+    link?: string,
+    again?: ConnectAgain,
+    onConnected?: (answer: Connected) => void,
+  ) => void
+>(() => {});
+export const useEnterLink = () => useContext(LinkEnterer);
 
 /**
  * A setup code's add this window started, until its answer comes: its text, name and answer. For a
@@ -962,6 +1031,9 @@ const HeldChatLink = createContext<{
 }>({ link: null, done: () => {} });
 export const useHeldChatLink = () => useContext(HeldChatLink);
 
+/** Held to come to the window, these do nothing in it. */
+const MODIFIERS = new Set(["Alt", "Control", "Meta", "Shift"]);
+
 /**
  * Holds the sheet for the window, and opens it for a setup link from another app. A chat link is
  * held for the sidebar (`useHeldChatLink`).
@@ -986,6 +1058,8 @@ export function OtherComputerSheetProvider({
   // The add stays under way when its sheet is closed: the sheet opened again shows it.
   const [adding, setAdding] = useState<CodeAdd | null>(null);
   const [left, setLeft] = useState<CodeLeft | null>(null);
+  // How an add's wait for a yes ended while its sheet was closed, for the next sheet to say.
+  const [missed, setMissed] = useState<SheetProblem | null>(null);
   const { botHomes } = useClawtrateState();
   // Once it is connected, nothing is left to say of its code.
   if (left !== null && botHomes?.some((home) => home.id === left.homeId && home.connected))
@@ -1005,24 +1079,34 @@ export function OtherComputerSheetProvider({
       };
       setAdding(held);
       setLeft(null);
-      const done = (failed: SheetProblem | null) => {
+      const done = (failed: SheetProblem | null, waited = false) => {
         setAdding((now) => (now === held ? null : now));
-        if (again && failed && !failed.added && !shown.current)
-          setLeft({ homeId: again.homeId, failed });
+        if (!failed || failed.added || shown.current) return;
+        if (again) setLeft({ homeId: again.homeId, failed });
+        else if (waited) setMissed(failed);
       };
       held.answer.then(
-        (answer) => done(isConnected(answer) ? null : connectProblem(answer, here, again)),
+        (answer) =>
+          done(
+            isConnected(answer) || answer.kind === "cancelled"
+              ? null
+              : connectProblem(answer, here, again, null, again?.name ?? name),
+            answer.kind === "not-let-in",
+          ),
         () => done({ line: OTHER_WORDS.failed(name) }),
       );
       return held;
     },
     [bridge, here],
   );
+  const taker = useRef<((link: string) => void) | null>(null);
   useEffect(
     () =>
       bridge.onChatLink?.((delivery) => {
-        if (delivery.status === "pair") setOpen({ link: delivery.link, at: delivery.id });
-        else setChatLink(delivery);
+        if (delivery.status !== "pair") return setChatLink(delivery);
+        // One a command printed has its engine's key: it is for the wait that shows the command.
+        if (taker.current && delivery.link.includes("&key=")) taker.current(delivery.link);
+        else setOpen({ link: delivery.link, at: delivery.id });
       }),
     [bridge],
   );
@@ -1031,6 +1115,36 @@ export function OtherComputerSheetProvider({
     [],
   );
   const held = useMemo(() => ({ link: chatLink, done }), [chatLink, done]);
+  // One that shows what waits gives way to anything the person does before it can.
+  const waitingId = chatLink?.status === "waiting" ? chatLink.id : null;
+  useEffect(() => {
+    if (waitingId === null) return;
+    const acted = (event: Event) => {
+      if (event instanceof KeyboardEvent && MODIFIERS.has(event.key)) return;
+      done(waitingId);
+    };
+    window.addEventListener("pointerdown", acted, true);
+    window.addEventListener("keydown", acted, true);
+    return () => {
+      window.removeEventListener("pointerdown", acted, true);
+      window.removeEventListener("keydown", acted, true);
+    };
+  }, [waitingId, done]);
+  const enter = useCallback<ContextType<typeof LinkEnterer>>(
+    (type, link, again, onConnected) =>
+      void bridge
+        .invoke(
+          type === "otherComputerCancel"
+            ? { type: "otherComputerCancel" }
+            : { type: "backgroundEngineCancel" },
+        )
+        .then(
+          (ended) =>
+            (ended || link) && setOpen({ link: link ?? "", at: Date.now(), onConnected, again }),
+          () => {},
+        ),
+    [bridge],
+  );
   return (
     <SheetOpener.Provider
       value={(link = "", onConnected, again) =>
@@ -1039,20 +1153,31 @@ export function OtherComputerSheetProvider({
     >
       <CodeAddUnderWay.Provider value={adding}>
         <CodeLeftOver.Provider value={left}>
-          <HeldChatLink.Provider value={held}>{children}</HeldChatLink.Provider>
+          <LinkEnterer.Provider value={enter}>
+            <HeldChatLink.Provider value={held}>
+              <OpenedLinkTaker.Provider value={taker}>{children}</OpenedLinkTaker.Provider>
+            </HeldChatLink.Provider>
+          </LinkEnterer.Provider>
         </CodeLeftOver.Provider>
       </CodeAddUnderWay.Provider>
       {open && (
-        <ConnectOtherSheet
-          key={open.at}
-          here={here}
-          initial={open.link}
-          adding={adding}
-          onAdd={add}
-          onConnected={open.onConnected}
-          again={open.again}
-          onClose={() => setOpen(null)}
-        />
+        <OpenedLinkTaker.Provider value={taker}>
+          <ConnectOtherSheet
+            key={open.at}
+            here={here}
+            initial={open.link}
+            adding={adding}
+            onAdd={add}
+            onConnected={open.onConnected}
+            again={open.again}
+            missed={open.again || open.link ? null : missed}
+            onClose={() => {
+              // One for a computer or a link of its own didn't say it: the next plain one does.
+              if (!open.again && !open.link) setMissed(null);
+              setOpen(null);
+            }}
+          />
+        </OpenedLinkTaker.Provider>
       )}
     </SheetOpener.Provider>
   );
@@ -1081,6 +1206,7 @@ export function ConnectOtherSheet({
   onAdd,
   onConnected,
   again,
+  missed = null,
   onClose,
 }: {
   here: string;
@@ -1090,9 +1216,12 @@ export function ConnectOtherSheet({
   /** Once its code connects, before it closes. */
   onConnected?: ((answer: Connected) => void) | undefined;
   again?: ConnectAgain | undefined;
+  /** What it opens saying. */
+  missed?: SheetProblem | null;
   onClose: () => void;
 }) {
   const bridge = useBridge();
+  const { connection } = useClawtrateState();
   const busyLine = useBusyLine();
   // Read when an answer comes: what runs then, not at the press.
   const why = useRef(busyLine);
@@ -1103,10 +1232,14 @@ export function ConnectOtherSheet({
   // What the host read, for the text it read: a read of older text is never shown.
   const [held, setRead] = useState<{ text: string; read: OtherComputerRead } | null>(null);
   const read = held?.text === text && text.trim() !== "" ? held.read : null;
-  const [problem, setProblem] = useState<SheetProblem | null>(null);
+  const [problem, setProblem] = useState<SheetProblem | null>(missed);
   // The add this sheet waits on: its own, or the one under way when it opened.
   const [mine, setMine] = useState<CodeAdd | null>(adding);
+  // A link opened while that add goes on, in the field once it is over, unless it connected.
+  const next = useRef(adding ? initial : "");
   const busy = mine !== null;
+  const setup = connection.machine?.setup;
+  const join = busy && setup?.by === THIS_WINDOW ? waitingJoin(setup.join) : undefined;
   const [where, setWhere] = useState(false);
   const fieldId = useId();
   // The link is read by the host as it is pasted or typed; nothing dials until Connect.
@@ -1128,8 +1261,13 @@ export function ConnectOtherSheet({
       (answer) => {
         if (!current) return;
         setMine(null);
+        const link = next.current;
+        next.current = "";
+        if (answer.kind === "cancelled" || (link && !isConnected(answer))) return setText(link);
         if (!isConnected(answer))
-          return setProblem(connectProblem(answer, here, again, why.current));
+          return setProblem(
+            connectProblem(answer, here, again, why.current, again?.name ?? mine.name),
+          );
         onConnected?.(answer);
         onClose();
       },
@@ -1156,7 +1294,7 @@ export function ConnectOtherSheet({
   const connect = () => {
     if (read?.kind !== "read" || busy || problem?.added) return;
     if (again && why.current !== null) return setProblem({ line: why.current });
-    const name = computerAt(read.host);
+    const name = read.there ? OTHER_WORDS.thatComputer : computerAt(read.host);
     setProblem(null);
     setMine(
       onAdd?.(text, name, again) ?? {
@@ -1188,10 +1326,16 @@ export function ConnectOtherSheet({
         problem={problem}
         addedHome={addedHome}
         busy={busy}
+        wait={join && { join, computer: again?.name ?? mine!.name }}
         where={where}
         fieldId={fieldId}
-        onText={(next) => {
-          setText(next);
+        onCancel={() => void bridge.invoke({ type: "otherComputerCancel" })}
+        onEnter={(link) => {
+          if (link) next.current = link;
+          void bridge.invoke({ type: "otherComputerCancel" });
+        }}
+        onText={(changed) => {
+          setText(changed);
           setProblem(null);
         }}
         onPaste={paste}
@@ -1203,6 +1347,25 @@ export function ConnectOtherSheet({
   );
 }
 
+function SheetHead({ onClose }: { onClose: () => void }) {
+  return (
+    <div className="other-sheet-head">
+      <h2 id="other-title" tabIndex={-1}>
+        {OTHER_WORDS.title}
+      </h2>
+      <button
+        type="button"
+        className="icon-button"
+        aria-label="Close"
+        title="Close"
+        onClick={onClose}
+      >
+        <CloseIcon />
+      </button>
+    </div>
+  );
+}
+
 /** The sheet's content for one state of it: what the tests and pictures draw. */
 export function ConnectOtherBody({
   here,
@@ -1211,8 +1374,11 @@ export function ConnectOtherBody({
   problem,
   addedHome,
   busy,
+  wait,
   where,
   fieldId,
+  onCancel = () => {},
+  onEnter = () => {},
   onText,
   onPaste,
   onConnect,
@@ -1226,8 +1392,12 @@ export function ConnectOtherBody({
   /** The bot home of `problem.added`. */
   addedHome?: BotHome | undefined;
   busy: boolean;
+  /** Its wait for a yes there: in place of the code's field, with Cancel. */
+  wait?: { join: JoinWait; computer: string } | undefined;
   where: boolean;
   fieldId: string;
+  onCancel?: () => void;
+  onEnter?: (link?: string) => void;
   onText: (text: string) => void;
   onPaste: () => void;
   onConnect: () => void;
@@ -1237,22 +1407,29 @@ export function ConnectOtherBody({
   const ready = read?.kind === "read" && !busy && !problem?.added;
   const shown =
     problem ?? (read && read.kind !== "read" ? { line: OTHER_WORDS.problems[read.kind] } : null);
+  // The field goes with the wait and comes back after it: the keyboard's place goes along.
+  const waiting = wait !== undefined;
+  const waits = useRef(waiting);
+  const title = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (waits.current === waiting) return;
+    waits.current = waiting;
+    (waiting ? title.current : document.getElementById(fieldId))?.focus();
+  }, [waiting, fieldId]);
+  if (wait)
+    return (
+      <div className="b-confirm other-sheet">
+        <SheetHead onClose={onClose} />
+        <JoinWaiting {...wait} title={title} />
+        <div className="b-actions other-sheet-foot">
+          {/* The code's field comes back either way, for the link. */}
+          <JoinButtons join={wait.join} onCancel={onCancel} onEnter={onEnter} />
+        </div>
+      </div>
+    );
   return (
     <div className="b-confirm other-sheet">
-      <div className="other-sheet-head">
-        <h2 id="other-title" tabIndex={-1}>
-          {OTHER_WORDS.title}
-        </h2>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label="Close"
-          title="Close"
-          onClick={onClose}
-        >
-          <CloseIcon />
-        </button>
-      </div>
+      <SheetHead onClose={onClose} />
       <p>{OTHER_WORDS.lede}</p>
       <div className="other-field">
         <input
@@ -1277,7 +1454,11 @@ export function ConnectOtherBody({
       </div>
       {read?.kind === "read" && !shown && (
         <p className="other-fine" data-testid="other-leads">
-          {read.here ? OTHER_WORDS.leadsHere(read.host, here) : OTHER_WORDS.leadsTo(read.host)}
+          {read.there
+            ? OTHER_WORDS.leadsThere
+            : read.here
+              ? OTHER_WORDS.leadsHere(read.host, here)
+              : OTHER_WORDS.leadsTo(read.host)}
         </p>
       )}
       <AddedNote
@@ -1650,17 +1831,17 @@ export function EndedCard({
   const bridge = useBridge();
   const { botHomeId, botHomes } = useClawtrateState();
   const replaced = botHomes?.some((home) => home.current && home.replaced) === true;
-  const codeFailed = useCodeLeft(ssh ? undefined : botHomeId);
+  const thisMac = botHomes?.find((home) => home.current)?.thisMac;
+  const codeAgain = useCodeAgain(ssh ? undefined : botHomeId);
   const open = useOpenOtherComputer();
-  const cancelAgain = useCancelAgain();
+  const enterLink = useEnterLink();
+  const cancelAgain = useCancelAgain(!ssh);
   const { busyLine, why, turnAway, clear } = useTurnedAway();
   const line = useCheckLine(connection, check);
   const entry =
     ssh && connection ? connection.machine?.list?.find((each) => each.current) : undefined;
-  const { connecting, cancels, failed } =
-    connection && ssh
-      ? againOf(connection, entry, other.here, tailscale)
-      : { connecting: false, cancels: false, failed: codeFailed };
+  const { connecting, cancels, join, failed } =
+    connection && ssh ? againOf(connection, entry, other.here, tailscale) : codeAgain;
   // Its check that ended is what failed: said once, with Connect again's own button.
   const checked = failed === null ? line : null;
   const waits = connecting && checked === null;
@@ -1677,7 +1858,7 @@ export function EndedCard({
   const pasteCode = () => {
     if (busyLine !== null) return turnAway();
     clear();
-    open("", undefined, botHomeId ? { homeId: botHomeId, name: other.name } : undefined);
+    open("", undefined, botHomeId ? { homeId: botHomeId, name: other.name, thisMac } : undefined);
   };
   const installs = failed?.button === "installAgain" && onInstall !== undefined;
   const label = installs
@@ -1722,9 +1903,10 @@ export function EndedCard({
           <CommandLine command={failed.code} label="Copy command" />
         </div>
       )}
+      {join && <JoinWaiting join={join} computer={other.name} />}
       {(again || checked !== null || cancels) && (!waits || cancels) && (
         <div className="settings-card-row other-actions">
-          {cancels && (
+          {cancels && ssh && (
             <button
               key={MACHINES_WORDS.cancel}
               type="button"
@@ -1733,6 +1915,19 @@ export function EndedCard({
             >
               {MACHINES_WORDS.cancel}
             </button>
+          )}
+          {join && botHomeId && (
+            <JoinButtons
+              join={join}
+              onCancel={ssh ? undefined : () => cancelAgain(undefined)}
+              onEnter={(link) =>
+                enterLink("otherComputerCancel", link, {
+                  homeId: botHomeId,
+                  name: other.name,
+                  thisMac,
+                })
+              }
+            />
           )}
           {!waits && (
             <button
@@ -1762,16 +1957,32 @@ export function EndedCard({
 /** A phone's code for the other computer, and where its sharing is turned off. */
 export function OtherPhone({
   other,
+  sharingOff = <p className="settings-note">{OTHER_WORDS.doneThere(other.name)}</p>,
   ask,
   onAsked,
 }: {
-  other: OtherComputer;
+  other: Pick<OtherComputer, "name">;
+  /** What says how its sharing is turned off. */
+  sharingOff?: ReactNode;
   /** Settings › Your iPhone's press (`usePressOnAsk`). */
   ask: number;
   onAsked: () => void;
 }) {
   const bridge = useBridge();
-  const [code, setCode] = useState<{ link: string } | "asking" | "failed" | null>(null);
+  const { connection, botHomes } = useClawtrateState();
+  const keyWords = KEY_WORDS[backgroundShown(connection, botHomes) ? "background" : "there"];
+  const [code, setCode] = useState<
+    { link: string; expiresAtMs: number } | "asking" | "failed" | "expired" | KeyMissing | null
+  >(null);
+  const made = typeof code === "object" && code !== null && "link" in code ? code : null;
+  const noKey = typeof code === "object" && code !== null && "why" in code ? code : null;
+  // A code past its time is no use: Make a code takes its place.
+  useEffect(() => {
+    if (made === null) return;
+    const left = Math.max(0, made.expiresAtMs - Date.now());
+    const timer = setTimeout(() => setCode("expired"), left);
+    return () => clearTimeout(timer);
+  }, [made]);
   // One ask at a time, from the button or Your iPhone, until it settles: state alone lags a render.
   const asking = useRef(false);
   const make = () => {
@@ -1783,20 +1994,24 @@ export function OtherPhone({
       setCode(next);
     };
     bridge.invoke({ type: "otherComputerPhoneCode" }).then(
-      (answer) => settled(answer.kind === "made" ? { link: answer.link } : "failed"),
+      (answer) => settled(answer.kind === "made" || answer.kind === "no-key" ? answer : "failed"),
       () => settled("failed"),
     );
   };
-  usePressOnAsk(ask, code === null || code === "failed", make, onAsked);
+  usePressOnAsk(ask, made === null && code !== "asking", make, onAsked);
   return (
     <>
       <div className="facts settings-card" data-testid="other-phone">
         <div className="settings-card-row">
           <span className="settings-card-text">
             <span className="settings-card-title">{OTHER_WORDS.phone}</span>
-            <small>{OTHER_WORDS.phoneLine(other.name)}</small>
+            {code === "expired" ? (
+              <small role="status">{PHONE_SHEET_WORDS.expired}</small>
+            ) : (
+              <small>{OTHER_WORDS.phoneLine(other.name)}</small>
+            )}
           </span>
-          {(code === null || code === "asking" || code === "failed") && (
+          {made === null && (
             <button
               type="button"
               className="button"
@@ -1808,18 +2023,18 @@ export function OtherPhone({
             </button>
           )}
         </div>
-        {typeof code === "object" && code !== null && (
+        {made && (
           <div className="other-code">
-            <CommandLine command={code.link} label={OTHER_WORDS.copyCode} />
+            <CommandLine command={made.link} label={OTHER_WORDS.copyCode} />
           </div>
         )}
-        {code === "failed" && (
+        {(code === "failed" || noKey) && (
           <p className="form-error" role="alert">
-            {OTHER_WORDS.problems.phone}
+            {noKey ? keyWords[noKey.why](other.name) : OTHER_WORDS.problems.phone}
           </p>
         )}
       </div>
-      <p className="settings-note">{OTHER_WORDS.doneThere(other.name)}</p>
+      {sharingOff}
     </>
   );
 }

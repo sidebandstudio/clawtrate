@@ -5,7 +5,13 @@
 // chats, goes back to the chats, and focus returns to where it was. Where there is no rail (the
 // connection screen) it is the same two panes over the whole window.
 
-import type { AccountsState, Bot, ConnectionState, HostInfo } from "@clawtrate/core";
+import type {
+  AccountsState,
+  Bot,
+  ChatServiceName,
+  ConnectionState,
+  HostInfo,
+} from "@clawtrate/core";
 import {
   useContext,
   useEffect,
@@ -19,22 +25,25 @@ import {
 import { createPortal, flushSync } from "react-dom";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { versionLabel } from "./version-label.ts";
-import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
-import { DICTATION_WORDS } from "./dictation.ts";
-import { useSpeechOn } from "./Dictation.tsx";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
 import { useProvidersSection } from "./bots/ProvidersSection.tsx";
 import { defaultModelName } from "./bots/ModelsSection.tsx";
 import { useOpenClawPages } from "./bots/OpenClawSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
+import { notYetOf } from "./background-engine.ts";
 import { useUsagePage } from "./settings/UsagePage.tsx";
-import { shownAccounts, useConnectionsSection } from "./connections/Connections.tsx";
+import { connectionsListed, useConnectionsSection } from "./connections/Connections.tsx";
+import type { AskedService } from "./connections/ServiceLinks.tsx";
+import { useT3Code } from "./connections/T3Code.tsx";
 import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
 import { AllowedSection } from "./bots/AllowedSection.tsx";
 import { ComputerUsePage, computerUseGone, computerUseShown } from "./settings/ComputerUsePage.tsx";
-import { QuietHoursRow } from "./bots/NotificationsRow.tsx";
+import { NotificationsPage } from "./settings/NotificationsPage.tsx";
+import { VoicePage } from "./settings/VoicePage.tsx";
+import { useLanguages } from "./speech-languages.ts";
+import { useSpokenReplies } from "./call-offered.ts";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { ALLOWED_LABEL } from "./bots/rule-words.ts";
 import { useLastVerified, useMachineChange } from "./machine-change.ts";
@@ -44,26 +53,32 @@ import { AppearanceModes, AppearanceSection } from "./appearance/AppearanceSecti
 import { CloseSettings } from "./settings-close.ts";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { CreditsPane } from "./CreditsPane.tsx";
+import { ABOUT_YOU } from "./memory/memory-groups.ts";
+import { AboutYouPage, useAboutYou } from "./settings/AboutYouPage.tsx";
 import { AdvancedPage } from "./settings/AdvancedPage.tsx";
 import { GeneralPage } from "./settings/GeneralPage.tsx";
+import { BotTeamsSection, type OpenTask } from "./settings/BotTeams.tsx";
 import { PageActionSlot, TitleRow } from "./settings/parts.tsx";
+import { skillsGone, skillsShown, useSkillsSection } from "./settings/SkillsPage.tsx";
 import { UpdatesPage } from "./settings/UpdatesPage.tsx";
 import {
-  BackIcon,
+  ArrowBackIcon,
+  AudioLinesIcon,
   BellIcon,
   BlocksIcon,
+  BookIcon,
+  ChatsIcon,
   ChevronIcon,
   CommandIcon,
   DevicesIcon,
   NodesIcon,
   PaletteIcon,
-  RefreshIcon,
-  ScreenIcon,
+  ScreenPointerIcon,
   SearchIcon,
   SettingsIcon,
   ShieldIcon,
   TrendIcon,
-  WaveIcon,
+  UpdatesIcon,
 } from "./icons.tsx";
 
 // The width below which a section replaces the list instead of sitting beside it (bots.css).
@@ -87,6 +102,7 @@ import {
   settingsGroupsOn,
   SETTINGS_SECTIONS,
   SettingsSlotsContext,
+  TEAMS_NAME,
   type SettingsSection,
 } from "./settings-meta.ts";
 export {
@@ -138,12 +154,16 @@ function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
       return <NodesIcon />;
     case "usage":
       return <TrendIcon />;
+    case "teams":
+      return <ChatsIcon />;
+    case "skills":
+      return <BookIcon />;
     case "gateway":
       return engine ? <DevicesIcon /> : <ShieldIcon />;
     case "allowed":
       return <ShieldIcon />;
     case "computer-use":
-      return <ScreenIcon />;
+      return <ScreenPointerIcon />;
     case "general":
       return <SettingsIcon />;
     case "appearance":
@@ -151,9 +171,9 @@ function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
     case "notifications":
       return <BellIcon />;
     case "voice":
-      return <WaveIcon />;
+      return <AudioLinesIcon />;
     case "updates":
-      return <RefreshIcon />;
+      return <UpdatesIcon />;
     // Not the gear: that is the Settings button's own mark (#3888).
     case "advanced":
       return <CommandIcon />;
@@ -161,10 +181,11 @@ function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
 }
 
 /** A page one level down: the section whose row opens it, and its heading. */
-export type SettingsPage = "models" | "credits";
+export type SettingsPage = "models" | "credits" | "about-you";
 export const SETTINGS_PAGES: Record<SettingsPage, [Section, string]> = {
   models: ["accounts", "Default model"],
   credits: ["advanced", "Credits and licenses"],
+  "about-you": ["general", ABOUT_YOU],
 };
 
 /** How the pane moves to what it shows next: a page slides in or back, a section cross-fades. */
@@ -241,59 +262,6 @@ function OpenRow({
 }
 
 /**
- * A row with a switch kept on this device, off by default, that changes what the conversation or
- * the lists show (conversation.md, 7.11). It applies at once; its explanation is behind its "i".
- */
-function SwitchRow({
-  id,
-  label,
-  line,
-  note,
-  on,
-  onToggle,
-}: {
-  id: string;
-  label: string;
-  /** One grey line under the name, on a card. */
-  line?: string;
-  note: string;
-  on: boolean;
-  onToggle: () => void;
-}) {
-  const name = (
-    <span>
-      <span id={`${id}-label`}>{label}</span>
-      <InfoTip id={`${id}-note`} about={label} />
-    </span>
-  );
-  return (
-    <>
-      <div className="b-row">
-        {line ? (
-          <span className="b-row-main">
-            {name}
-            <small>{line}</small>
-          </span>
-        ) : (
-          name
-        )}
-        <button
-          type="button"
-          className="b-switch"
-          role="switch"
-          aria-checked={on}
-          aria-labelledby={`${id}-label`}
-          aria-describedby={`${id}-note`}
-          data-testid={id}
-          onClick={onToggle}
-        />
-      </div>
-      <InfoCard id={`${id}-note`}>{note}</InfoCard>
-    </>
-  );
-}
-
-/**
  * Settings opened at a row: its control, in view. A control that can't take focus (switched off)
  * leaves focus on the page's title, the row still in view.
  */
@@ -301,30 +269,6 @@ export function focusAtRow(row: HTMLElement, title: HTMLElement | null): void {
   row.scrollIntoView?.({ block: "center" });
   row.focus();
   if (document.activeElement !== row) title?.focus({ preventScroll: true });
-}
-
-/** Dictate, on a host where it is the person's choice: off until they turn it on. */
-function DictateSwitch({ announce }: { announce: (text: string) => void }) {
-  const speech = useBridge().speech;
-  const on = useSpeechOn(speech);
-  const choice = speech?.choice;
-  const words = DICTATION_WORDS.choice;
-  // Said once the host has answered: what the switch then shows, not what was asked for.
-  useEffect(
-    () => choice?.subscribe(() => announce(choice.on() ? words.on : words.off)),
-    [choice, announce, words],
-  );
-  if (!choice) return null;
-  return (
-    <SwitchRow
-      id="dictate-switch"
-      label={words.name}
-      line={words.line}
-      note={words.note}
-      on={on}
-      onToggle={() => choice.set(!on)}
-    />
-  );
 }
 
 export function Settings({
@@ -336,11 +280,15 @@ export function Settings({
   initialSection,
   initialAccount = null,
   initialMachine = null,
+  initialService = null,
+  onServiceShown,
   initialRow = null,
   atOpenClaw = false,
   updateReading,
   onClose,
   onOpenBot = null,
+  onOpenTask = null,
+  onWatch = null,
 }: {
   connection: ConnectionState;
   info: HostInfo;
@@ -353,6 +301,13 @@ export function Settings({
   initialAccount?: string | null;
   /** With `initialSection` "gateway": the machine whose page it opens on. */
   initialMachine?: Machine["kind"] | null;
+  /**
+   * With `initialSection` "access": the service whose page it opens on; without a service, the way
+   * back from one came too late, and the list says so.
+   */
+  initialService?: AskedService | null;
+  /** Told the service whose page in Connections is on screen, and null for none. */
+  onServiceShown?: (service: ChatServiceName | null) => void;
   /** With `initialSection`: the row it opens at, by its test id, with focus on its control. */
   initialRow?: string | null;
   /** With `initialSection` "updates": open at its OpenClaw section, with focus on its heading. */
@@ -362,11 +317,16 @@ export function Settings({
   onClose: () => void;
   /** Closes Settings and opens a bot's own conversation; null when the shell isn't shown. */
   onOpenBot?: ((botId: string) => void) | null;
+  /** Closes Settings and opens one of a bot's tasks; null when the shell isn't shown. */
+  onOpenTask?: OpenTask | null;
+  /** Closes Settings and opens a bot's chat with its Computer tab; null where no chat is shown. */
+  onWatch?: ((botId: string, key: string) => void) | null;
 }) {
   const slots = useContext(SettingsSlotsContext);
   // Settings is two parts, the list and the section: in the shell they stand in different places.
   const navRef = useRef<HTMLElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
+  const openedAtRef = useRef(initialRow);
   const parts = () => [navRef.current, sectionRef.current];
   /** The first element in Settings that matches: the section's first, then the list's. */
   const find = (selector: string) =>
@@ -375,23 +335,53 @@ export function Settings({
     null;
   const holdsFocus = () => parts().some((part) => part?.contains(document.activeElement));
   const engine = connection.engine === true;
-  // Connections: the engine's owner alone has accounts, and the section once there is one.
-  const googleAccounts = useClawtrateState().connections?.accounts;
-  const accessShown = engine && shownAccounts(googleAccounts) !== null;
+  // Connections: for the engine's owner, with an account or a service there, or a way to add one;
+  // for anyone, with T3 Code there.
+  const known = useClawtrateState();
+  const { connections: google, serviceLinks } = known;
+  const t3Code = useT3Code(known);
+  /** Something of Google's, Slack's or Discord's is there. */
+  const accessOwn = connectionsListed(
+    engine,
+    connection.google,
+    google?.accounts,
+    serviceLinks?.offered,
+  );
   // A page is listed only where it has something in it: notifications and Dictate are the host's.
   const bridge = useBridge();
+  const replies = useSpokenReplies(connection);
+  // Asked for as Settings opens: Voice then has its Language row from the start.
+  useLanguages(bridge.speech?.languages);
+  // On this Mac's background bots, a line in Connections says why it has no accounts.
+  const { botHomes } = useClawtrateState();
+  const accessNotYet = engine && !accessOwn && notYetOf(connection, botHomes).google;
   const shown = {
-    access: accessShown,
-    computerUse: computerUseShown(useClawtrateState()),
+    access: accessOwn || t3Code.row !== null || accessNotYet,
+    computerUse: computerUseShown(useClawtrateState(), bridge),
+    teams: connection.botTeams === true,
+    skills: skillsShown(connection),
     notifications: bridge.notifications !== undefined,
-    voice: bridge.speech?.choice !== undefined,
+    voice: bridge.speech?.choice !== undefined || replies,
   };
   const [section, setSectionState] = useState<Section>(
     () => initialSection ?? (engine ? "usage" : "accounts"),
   );
+  // Opened for that line or for T3 Code alone, it goes with it, as when the engine started again
+  // and can use accounts, or T3 Code is off and gone.
+  const forLine = useRef(false);
+  useLayoutEffect(() => {
+    if (section !== "access" || shown.access) forLine.current = section === "access" && !accessOwn;
+    else if (forLine.current) setSectionState("accounts");
+  }, [section, shown.access, accessOwn]);
   // The bots now live where none can use a Mac: its page goes, and Settings shows its first one.
-  const computerUseLeft = computerUseGone(useClawtrateState());
+  const computerUseLeft = computerUseGone(useClawtrateState(), bridge);
   if (section === "computer-use" && computerUseLeft) setSectionState(engine ? "usage" : "accounts");
+  // The bots now live on an engine that keeps no shared skills.
+  if (section === "skills" && skillsGone(connection))
+    setSectionState(engine ? "usage" : "accounts");
+  // Or on one that keeps no bot teams, which each welcome says.
+  if (section === "teams" && connection.status === "connected" && connection.botTeams !== true)
+    setSectionState(engine ? "usage" : "accounts");
   const sectionName = (id: Section, name: string) => sectionNameOn(engine, id, name);
   const [page, setPageState] = useState<SettingsPage | null>(null);
   // On a phone the list comes first; a section replaces it.
@@ -414,7 +404,14 @@ export function Settings({
   const [phoneAsk, setPhoneAsk] = useState(0);
   // The subscription whose page Usage opened in Providers: its way back is to Usage.
   const [fromUsage, setFromUsage] = useState<{ account: string } | null>(null);
-  const setSection = (next: Section, phone = false, fromUsage: string | null = null) => {
+  // Updates' rows of computers: each opens Computers at that computer's page.
+  const [machineAsk, setMachineAsk] = useState<Pick<Machine, "kind" | "homeId"> | null>(null);
+  const setSection = (
+    next: Section,
+    phone = false,
+    fromUsage: string | null = null,
+    machine?: Pick<Machine, "kind" | "homeId">,
+  ) => {
     // Focus the mounted heading during navigation, before the next key can reach a control.
     flushSync(() => {
       setSectionState(next);
@@ -422,6 +419,7 @@ export function Settings({
       setPageState(null);
       setPane("section");
       if (phone) setPhoneAsk((n) => n + 1);
+      if (machine) setMachineAsk({ ...machine });
     });
     find("#b-section-title")?.focus();
   };
@@ -595,7 +593,7 @@ export function Settings({
         requestAnimationFrame(() => find('.b-nav-item[aria-current="page"]')?.focus());
       }}
     >
-      <BackIcon />
+      <ArrowBackIcon />
     </button>
   );
   const backToChats = (
@@ -607,7 +605,7 @@ export function Settings({
       title={slots ? "Back to chats (Esc)" : "Back (Esc)"}
       onClick={onClose}
     >
-      <BackIcon />
+      <ArrowBackIcon />
     </button>
   );
 
@@ -670,6 +668,7 @@ export function Settings({
     shown: sectionShown,
     away: fromUsage !== null,
     toNav,
+    announce,
     onOpenAccount: (account) => setSection("accounts", false, account),
   });
   const connections = useConnectionsSection({
@@ -677,7 +676,21 @@ export function Settings({
     back: toNav,
     announce,
     shown: sectionShown && section === "access",
+    asked: initialService,
+    onServiceShown,
+    notYet: accessNotYet,
+    t3Code,
   });
+  const skillsSection = useSkillsSection({
+    bots,
+    toNav,
+    announce,
+    shown: sectionShown && section === "skills",
+    onClose,
+  });
+  const [aboutYou, holdAboutYou] = useAboutYou(connection, section === "general" && page === null);
+  // Escape presses the Back on screen, so it waits too.
+  const [aboutYouBusy, setAboutYouBusy] = useState(false);
   const pageBack = (
     <button
       type="button"
@@ -685,8 +698,9 @@ export function Settings({
       data-variant="quiet"
       aria-label={`Back to ${sectionName(section, SETTINGS_SECTIONS.find(([id]) => id === section)?.[1] ?? ACCESS_WORDS.section)}`}
       onClick={closePage}
+      disabled={aboutYouBusy}
     >
-      <BackIcon />
+      <ArrowBackIcon />
     </button>
   );
   // On the engine this section is Machines: where the bots live, the other machines, and phones.
@@ -705,6 +719,7 @@ export function Settings({
     initialMachine,
     phoneAsk,
     onPhone: () => setSection("gateway", true),
+    machineAsk,
   });
 
   // This copy's version, beside Updates in the list and on its page. A Beta build numbered with
@@ -713,6 +728,23 @@ export function Settings({
   const sectionView = (): SectionView => {
     if (page !== null) {
       const title = SETTINGS_PAGES[page][1];
+      if (page === "about-you")
+        return {
+          title,
+          back: pageBack,
+          backTo: sectionName("general", "General"),
+          body: (
+            // Another engine's list is another person's, or none.
+            <AboutYouPage
+              key={connection.gatewayId}
+              connection={connection}
+              announce={announce}
+              onList={holdAboutYou}
+              onBusy={setAboutYouBusy}
+            />
+          ),
+          foot: null,
+        };
       const shown =
         page === "models" ? openClawPages.models : { body: <CreditsPane />, foot: null };
       return { title, back: pageBack, body: shown.body, foot: shown.foot };
@@ -748,44 +780,56 @@ export function Settings({
         return {
           title: "General",
           back: toNav,
-          body: <GeneralPage announce={announce} />,
+          body: (
+            <GeneralPage
+              announce={announce}
+              aboutYou={aboutYou}
+              onOpenAboutYou={() => openPage("about-you")}
+            />
+          ),
           foot: null,
         };
       case "notifications":
         return {
           title: "Notifications",
           back: toNav,
-          body: (
-            <div className="settings-cards settings-notifications">
-              <QuietHoursRow announce={announce} />
-            </div>
-          ),
+          body: <NotificationsPage bots={bots} connection={connection} announce={announce} />,
           foot: null,
         };
       case "voice":
         return {
           title: "Voice",
           back: toNav,
-          body: (
-            <div className="settings-cards settings-voice">
-              <div className="facts settings-card">
-                <DictateSwitch announce={announce} />
-              </div>
-            </div>
-          ),
+          body: <VoicePage announce={announce} openedAtRef={openedAtRef} />,
           foot: null,
         };
       case "appearance":
         return { title: "Appearance", back: toNav, body: <AppearanceSection />, foot: null };
       case "usage":
         return engine ? usagePage : usageSection;
+      case "teams":
+        return {
+          title: TEAMS_NAME,
+          back: toNav,
+          body: (
+            <BotTeamsSection
+              announce={announce}
+              openedAtRef={openedAtRef}
+              onOpenBot={onOpenBot}
+              onOpenTask={onOpenTask}
+            />
+          ),
+          foot: null,
+        };
+      case "skills":
+        return skillsSection;
       case "access":
         return connections;
       case "computer-use":
         return {
           title: COMPUTER_USE_TITLE,
           back: toNav,
-          body: <ComputerUsePage announce={announce} openBot={onOpenBot} />,
+          body: <ComputerUsePage announce={announce} openBot={onOpenBot} onWatch={onWatch} />,
           foot: null,
         };
       case "allowed":
@@ -800,7 +844,13 @@ export function Settings({
           title: "Updates",
           back: toNav,
           foot: null,
-          body: <UpdatesPage waitingMessages={waitingMessages} {...updateReading} />,
+          body: (
+            <UpdatesPage
+              waitingMessages={waitingMessages}
+              onOpenComputer={(machine) => setSection("gateway", false, null, machine)}
+              {...updateReading}
+            />
+          ),
         };
       case "gateway":
         return engine ? enginePane : { title: "Gateway", back: toNav, body: null, foot: null };
@@ -852,6 +902,13 @@ export function Settings({
       )}
     </div>
   );
+
+  // The entry of the page that opened shows whole, also where the list is longer than the window.
+  // Only as a page opens: a list the person scrolled stays where it is.
+  useLayoutEffect(() => {
+    const current = navRef.current?.querySelector('.b-nav-item[aria-current="page"]');
+    current?.scrollIntoView?.({ block: "nearest" });
+  }, [section]);
 
   // A one-pane window shows the list or the section: the shell is told which.
   const onPane = slots?.onPane;

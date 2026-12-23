@@ -195,6 +195,7 @@ test("#4094 #3888: a bot turns Ask before changes on from its chat, asks on a ca
     .getByTestId("bot-list")
     .getByRole("button", { name: /^Wren(,|$)/ })
     .click();
+  await transcript.getByTestId("run-line").first().locator(":scope > summary").click();
   await expect(transcript.getByTestId("tool-call").first()).toBeVisible();
 
   // Undo is the person's, and turns it off.

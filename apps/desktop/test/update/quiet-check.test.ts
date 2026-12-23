@@ -1,12 +1,44 @@
 // The checks the app makes by itself: at launch and every hour, out of sight, with nothing
 // downloaded unless background downloads are on, and never leaving an older download to install.
-import type { DesktopUpdateSnapshot } from "@clawtrate/core";
+import type { DesktopUpdateReply, DesktopUpdateSnapshot } from "@clawtrate/core";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createUpdatePreferenceStore } from "../../src/main/update/preferences.ts";
 import { DesktopUpdateService, QUIET_CHECK_EVERY_MS } from "../../src/main/update/service.ts";
 import { bytes, feedFor, feedServer, json, payload, tempDir, type FeedServer } from "./harness.ts";
+
+/**
+ * Folder clearing that a test can hold, as a slow clear would hold it: the next clear starts,
+ * says so and waits until the test lets it go. One told to fail then removes nothing. Every other
+ * clear runs as it would.
+ */
+const clearing = vi.hoisted(() => ({
+  next: null as null | { entered: () => void; released: Promise<void>; fails: boolean },
+}));
+vi.mock(import("../../src/main/private-update-directory.ts"), async (original) => {
+  const real = await original();
+  return {
+    ...real,
+    clearUpdateDirectory: async (root: string) => {
+      const hold = clearing.next;
+      clearing.next = null;
+      if (hold) {
+        hold.entered();
+        await hold.released;
+        if (hold.fails) throw new Error("EBUSY: the folder is in use");
+      }
+      return real.clearUpdateDirectory(root);
+    },
+  };
+});
+/** Holds the next folder clearing: `entered` once it has started, `release` lets it finish. */
+const holdNextClear = ({ fails = false } = {}) => {
+  const entered = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  clearing.next = { entered: entered.resolve, released: released.promise, fails };
+  return { entered: entered.promise, release: released.resolve };
+};
 
 let server: FeedServer;
 let dir: ReturnType<typeof tempDir>;
@@ -46,6 +78,7 @@ const followed = (store: Store): Store => ({
 });
 afterEach(async () => {
   vi.useRealTimers();
+  clearing.next = null;
   try {
     // The folder goes only once every write has landed: one that lands later would fail the
     // removal, or make the folder again after it.
@@ -259,4 +292,244 @@ it("never downloads unasked on a build that can't install what it would fetch", 
   await kept.checkQuietly();
   expect(state(kept)).toMatchObject({ kind: "offered", version: "1.1.0" });
   expect(requests()).toEqual(["/stable"]);
+});
+
+/** A Windows build as the update service sees it: its feed key, and an installer that accepts. */
+const windows = {
+  platform: "win32",
+  arch: "x64",
+  installer,
+  feeds: { stable: "", nightly: null },
+};
+const windowsFeed = (version: string, file = "/files/setup.exe") =>
+  json(
+    feedFor(
+      server.origin,
+      version,
+      { size: fixture.body.length, sha512: fixture.sha512 },
+      {
+        track: "stable",
+        files: {
+          "win-x64": {
+            url: server.origin + file,
+            size: fixture.body.length,
+            sha512: fixture.sha512,
+          },
+        },
+      },
+    ),
+  );
+const startWindows = (overrides: Partial<Parameters<typeof start>[0]> = {}) => {
+  server.route("/stable", windowsFeed("1.1.0"));
+  server.route("/files/setup.exe", bytes(fixture.body));
+  return start({
+    ...windows,
+    feeds: { stable: server.origin + "/stable", nightly: null },
+    ...overrides,
+  });
+};
+type Offered = Extract<DesktopUpdateSnapshot["state"], { kind: "offered" }>;
+
+it("#312: a Download pressed as the launch check's offer shows waits for older downloads to clear, then downloads it", async () => {
+  // The press comes in the very broadcast that first shows the offer, before anything else runs.
+  let press: Promise<DesktopUpdateReply> | undefined;
+  const service: DesktopUpdateService = await startWindows({
+    changed: (s) => {
+      snapshots.push(s);
+      if (!press && s.state.kind === "offered") press = service.download(s.state.offerId);
+    },
+  });
+  const hold = holdNextClear();
+  const quiet = service.checkQuietly();
+  await hold.entered;
+  // Download is on the screen while the older downloads are still being cleared.
+  const shown = state(service) as Offered;
+  expect(shown).toMatchObject({ kind: "offered", version: "1.1.0" });
+  expect(press).toBeDefined();
+  expect(requests()).toEqual(["/stable"]);
+  hold.release();
+  expect((await press!).outcome).toBe("accepted");
+  await quiet;
+  expect(state(service)).toMatchObject({ kind: "verified", offerId: shown.offerId });
+  expect(requests()).toEqual(["/stable", "/files/setup.exe"]);
+  expect(readdirSync(updates())).toEqual([shown.offerId]);
+});
+
+it("#312: a window that opens while the launch check clears older downloads can download its offer", async () => {
+  const service = await startWindows();
+  const hold = holdNextClear();
+  const quiet = service.checkQuietly();
+  await hold.entered;
+  // The window reads what the service holds as it opens, and the person presses at once.
+  const opened = service.get();
+  expect(opened.state).toMatchObject({ kind: "offered", version: "1.1.0" });
+  const { offerId } = opened.state as Offered;
+  const press = service.download(offerId);
+  hold.release();
+  expect((await press).outcome).toBe("accepted");
+  await quiet;
+  expect(state(service)).toMatchObject({ kind: "verified", offerId });
+  expect(requests()).toEqual(["/stable", "/files/setup.exe"]);
+});
+
+it("#312: a press for another offer while older downloads clear is stale and downloads nothing", async () => {
+  const service = await startWindows();
+  const hold = holdNextClear();
+  const quiet = service.checkQuietly();
+  await hold.entered;
+  const press = service.download("stable-an-older-offer");
+  hold.release();
+  expect((await press).outcome).toBe("stale");
+  await quiet;
+  expect(state(service)).toMatchObject({ kind: "offered", version: "1.1.0" });
+  expect(requests()).toEqual(["/stable"]);
+});
+
+it("#312: a track change while older downloads clear makes the held press stale", async () => {
+  const service = await startWindows({
+    feeds: { stable: server.origin + "/stable", nightly: server.origin + "/nightly" },
+  });
+  const hold = holdNextClear();
+  const quiet = service.checkQuietly();
+  await hold.entered;
+  const press = service.download((state(service) as Offered).offerId);
+  const chosen = service.chooseTrack("nightly");
+  hold.release();
+  expect((await press).outcome).toBe("stale");
+  expect((await chosen).outcome).toBe("accepted");
+  await quiet;
+  expect(service.get()).toMatchObject({
+    selectedTrack: "nightly",
+    state: { kind: "not-checked" },
+  });
+  expect(requests()).toEqual(["/stable"]);
+});
+
+it("#312: a press held as the app shuts down downloads nothing", async () => {
+  const service = await startWindows();
+  const hold = holdNextClear();
+  const quiet = service.checkQuietly();
+  await hold.entered;
+  const press = service.download((state(service) as Offered).offerId);
+  service.shutdown();
+  hold.release();
+  expect((await press).outcome).toBe("invalid");
+  await quiet;
+  expect(requests()).toEqual(["/stable"]);
+});
+
+it("#312: a held press says it couldn't save when the older download can't be cleared, and Check recovers", async () => {
+  const service = await startWindows();
+  await service.checkQuietly();
+  const old = (state(service) as Offered).offerId;
+  await service.download(old);
+  expect(state(service)).toMatchObject({ kind: "verified", version: "1.1.0" });
+  server.route("/stable", windowsFeed("1.2.0", "/files/setup-1.2.0.exe"));
+  server.route("/files/setup-1.2.0.exe", bytes(fixture.body));
+  snapshots.length = 0;
+  const hold = holdNextClear({ fails: true });
+  const quiet = service.checkQuietly();
+  await hold.entered;
+  const shown = state(service) as Offered;
+  expect(shown).toMatchObject({ kind: "offered", version: "1.2.0" });
+  const press = service.download(shown.offerId);
+  hold.release();
+  expect((await press).outcome).toBe("accepted");
+  await quiet;
+  // The older download is still in the folder, so the new one has nowhere to go.
+  expect(readdirSync(updates())).toEqual([old]);
+  expect(service.get()).toMatchObject({
+    preferenceIssue: "update-folder-unavailable",
+    state: {
+      kind: "failed",
+      stage: "download",
+      reason: "write-failed",
+      retry: "check",
+      lastOffer: { version: "1.2.0" },
+    },
+  });
+  // The failed clearing had recorded the issue before the download began, and it stayed.
+  expect(
+    snapshots.filter((s) => s.state.kind === "downloading").map((s) => s.preferenceIssue),
+  ).toEqual(["update-folder-unavailable"]);
+  const before = ["/stable", "/files/setup.exe", "/stable"];
+  expect(requests()).toEqual(before);
+  // Check clears the folder and offers the update again, and this time it downloads.
+  expect((await service.check("stable", service.get().revision)).outcome).toBe("accepted");
+  expect(service.get()).toMatchObject({
+    preferenceIssue: null,
+    state: { kind: "offered", version: "1.2.0" },
+  });
+  const { offerId } = state(service) as Offered;
+  expect((await service.download(offerId)).outcome).toBe("accepted");
+  expect(state(service)).toMatchObject({ kind: "verified", offerId, version: "1.2.0" });
+  expect(readdirSync(updates())).toEqual([offerId]);
+  expect(requests()).toEqual([...before, "/stable", "/files/setup-1.2.0.exe"]);
+});
+
+it("#312: a press on the offer the launch check just replaced is stale and downloads neither", async () => {
+  const service = await startWindows();
+  await service.checkQuietly();
+  const old = (state(service) as Offered).offerId;
+  server.route("/stable", windowsFeed("1.2.0"));
+  const hold = holdNextClear();
+  const quiet = service.checkQuietly();
+  await hold.entered;
+  expect(state(service)).toMatchObject({ kind: "offered", version: "1.2.0" });
+  const press = service.download(old);
+  hold.release();
+  expect((await press).outcome).toBe("stale");
+  await quiet;
+  expect(state(service)).toMatchObject({ kind: "offered", version: "1.2.0" });
+  expect(requests()).toEqual(["/stable", "/stable"]);
+});
+
+it("#312: a Check pressed while older downloads clear stays refused, and a held Download starts once", async () => {
+  const service = await startWindows();
+  const hold = holdNextClear();
+  const quiet = service.checkQuietly();
+  await hold.entered;
+  const { offerId } = state(service) as Offered;
+  // Two windows show the same offer, and both press.
+  const presses = [service.download(offerId), service.download(offerId)];
+  expect((await service.check("stable", service.get().revision)).outcome).toBe("busy");
+  await service.checkQuietly();
+  hold.release();
+  const outcomes = (await Promise.all(presses)).map((reply) => reply.outcome);
+  expect(outcomes).toEqual(["accepted", "busy"]);
+  await quiet;
+  expect(state(service)).toMatchObject({ kind: "verified", offerId });
+  expect(requests()).toEqual(["/stable", "/files/setup.exe"]);
+});
+
+it("#312: with background downloads on, a press while older downloads clear shows its download", async () => {
+  const service = await startWindows();
+  expect((await service.setBackgroundDownload(true)).outcome).toBe("accepted");
+  const downloading = () =>
+    snapshots.flatMap(({ state: s }) => (s.kind === "downloading" ? s : []));
+  let hold = holdNextClear();
+  let quiet = service.checkQuietly();
+  await hold.entered;
+  const { offerId } = state(service) as Offered;
+  const press = service.download(offerId);
+  hold.release();
+  expect((await press).outcome).toBe("accepted");
+  await quiet;
+  expect(state(service)).toMatchObject({ kind: "verified", offerId });
+  expect(downloading()).not.toEqual([]);
+  expect(downloading().filter((s) => s.background)).toEqual([]);
+  // A press on the offer that was just replaced doesn't stop the app's own download of the new one.
+  server.route("/stable", windowsFeed("1.2.0"));
+  snapshots.length = 0;
+  hold = holdNextClear();
+  quiet = service.checkQuietly();
+  await hold.entered;
+  const late = service.download(offerId);
+  hold.release();
+  expect((await late).outcome).not.toBe("accepted");
+  await quiet;
+  expect(state(service)).toMatchObject({ kind: "verified", version: "1.2.0" });
+  expect(downloading()).not.toEqual([]);
+  expect(downloading().filter((s) => !s.background)).toEqual([]);
+  expect(requests()).toEqual(["/stable", "/files/setup.exe", "/stable", "/files/setup.exe"]);
 });

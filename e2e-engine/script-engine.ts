@@ -355,8 +355,7 @@ function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
       }),
       { type: "say", pieces: [SAID.narrationLast] },
     ];
-  // A note before a Clawtrate tool, held open after it until the check calls `release`: the note is
-  // folded under the live row, then under the run's line.
+  // A note before a Clawtrate tool, held open after it until the check calls `release`.
   if (/\bcheck this task slowly\b/i.test(text))
     return [
       { type: "say", pieces: [SAID.readOwnFirst] },

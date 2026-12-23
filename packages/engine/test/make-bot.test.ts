@@ -535,6 +535,23 @@ describe("make_bot", () => {
     await e.finish();
   });
 
+  it.each(["view", "control"] as const)(
+    "#4657: gives the new bot its maker's level for this Mac: %s",
+    async (level) => {
+      const e = await engine();
+      e.commit("computer.level", { botId: "ada", level: "view" });
+      if (level === "control") e.commit("computer.level", { botId: "ada", level });
+      await e.finish();
+      const main = e.mainOf("ada");
+      await e.say(main);
+      expect((await e.call(main, "make_bot", { name: "Scout", job: "Finds flights." })).error).toBe(
+        false,
+      );
+      expect(e.record.view((state) => state.bot("scout")?.macViewOnly)).toBe(level === "view");
+      await e.finish();
+    },
+  );
+
   it("copies a subscription changed in the same write, which never waits", async () => {
     const e = await engine();
     const added = e.commit("subscription.add", {

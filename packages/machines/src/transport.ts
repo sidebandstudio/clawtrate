@@ -576,6 +576,7 @@ export type ConnectResult =
       readonly ended: Promise<Answer>;
       /** Ends the forward. */
       close(): Promise<void>;
+      /** Empty, as `expiresAt` is, when none was asked for. */
       readonly code: string;
       /** When the code ends, as an ISO 8601 time. */
       readonly expiresAt: string;
@@ -602,6 +603,7 @@ export type PhoneCodeStep = "status" | "pair";
  *   code to the person, for their phone, and keeps it nowhere**: the package keeps nothing, and
  *   puts it in no other field or error.
  * - `no-phone`: the engine has no address a phone can reach (Tailscale can't serve it); no code.
+ * - `no-key`: the engine's own key, which devices check, is `gone` or `unreadable`; no code.
  * - `not-installed`: the box has no engine's program at all (`sh` found none: exit 127).
  * - `not-running`: the engine is installed and does not answer on the box.
  * - `phone-code-failed`: with `at`.
@@ -619,8 +621,11 @@ export type PhoneCodeResult =
        * when the engine is too old to give one.
        */
       readonly codeId?: string;
+      /** The engine's own key's pin, for the phone to check; absent when the engine names none. */
+      readonly key?: string;
     }
   | { readonly state: "no-phone" }
+  | { readonly state: "no-key"; readonly why: "gone" | "unreadable" }
   | { readonly state: "not-installed" }
   | { readonly state: "not-running" }
   | { readonly state: "phone-code-failed"; readonly at: PhoneCodeStep }

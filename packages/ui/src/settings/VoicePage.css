@@ -1,0 +1,173 @@
+/* Settings › Voice (VoicePage.tsx), on the shared parts (parts.css). Colours are the theme's. */
+
+/* A small tag after the row's title while the feature is in testing. */
+.voice-tag {
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  color: var(--text-muted);
+  font-size: var(--text-xs, 12px);
+  font-weight: var(--weight-regular);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+/* An "i" opened inside the card, under its row. */
+.voice-page .sp-card > .info-tip-card {
+  margin: 0 22px 14px;
+  border-top: 0;
+}
+
+@media (max-width: 687px) {
+  .voice-page .sp-card > .info-tip-card {
+    margin-inline: 16px;
+  }
+}
+
+/* A select at a row's end, as wide as its choices, with the page's own chevron. */
+.voice-select {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  max-width: 100%;
+}
+
+.voice-select > select {
+  max-width: 100%;
+  height: 34px;
+  padding: 0 34px 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  appearance: none;
+  cursor: pointer;
+}
+
+.voice-select > svg {
+  position: absolute;
+  right: 11px;
+  color: var(--text-muted);
+  pointer-events: none;
+  transform: rotate(90deg);
+}
+
+/* The sample: a round button and the words it reads. */
+.voice-page .sp-card > .voice-sample {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 17px 22px;
+}
+
+.voice-sample > button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--bg);
+  cursor: pointer;
+}
+
+.voice-sample > button:hover {
+  opacity: 0.88;
+}
+
+.voice-sample > button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.voice-sample > p {
+  min-width: 0;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.voice-sample small {
+  display: block;
+  font-size: inherit;
+}
+
+.voice-page .sp-group > .b-field-error {
+  margin: 10px 2px 0;
+}
+
+.voice-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.voice-sheet-head > h2 {
+  margin: 0;
+}
+
+@media (max-width: 687px) {
+  .voice-page .sp-card > .voice-sample {
+    padding-inline: 16px;
+  }
+}
+
+/* The sheets that choose a speech service: wide enough for a row's line. */
+.b-dialog:has(> .speech-sheet) {
+  width: min(500px, calc(100vw - 32px));
+}
+
+.speech-sheet {
+  overflow-y: auto;
+}
+
+.speech-sheet .sp-group,
+.speech-sheet .sp-card + .sp-group {
+  margin-top: 19px;
+}
+
+.speech-sheet .sp-row {
+  gap: 12px;
+  min-height: 53px;
+  padding: 14px 18px;
+}
+
+.speech-sheet p.sp-group-foot {
+  margin: 10px 2px 0;
+  color: var(--text-faint);
+}
+
+.speech-sheet .b-actions {
+  margin-top: 23px;
+}
+
+.speech-sheet .b-field-error {
+  margin: 10px 0 0;
+  color: var(--danger);
+}
+
+.speech-sheet p.speech-billing {
+  display: flex;
+  gap: 10px;
+  margin: 14px 2px 0;
+}
+
+.speech-billing > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+}
+
+.speech-sheet .speech-disconnect {
+  margin-right: auto;
+  color: var(--danger);
+}

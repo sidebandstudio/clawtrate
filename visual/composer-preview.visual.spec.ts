@@ -596,6 +596,8 @@ test.describe("an attached picture's thumbnail", () => {
         mode: "auto",
         // The ids the host gave each file, in the order the files were chosen.
         attachmentIds: chosen.map((file) => byName.get(file.name)!.id),
+        // None is one the engine keeps with the draft already.
+        engineFiles: [],
       },
     ]);
     // The message carries the files as before: their names, in order.

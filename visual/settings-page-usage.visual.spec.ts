@@ -1,113 +1,11 @@
 // Settings › Usage on the engine (#4655): the figures, the chart by subscription or by bot, View
 // data, each plan's limits, and each bot's own trend. The fixture answers the engine's read with
-// made-up runs (apps/desktop/src/fixture/usage.ts); its subscriptions and limits are set here as the
-// engine's client folds them.
-import { test, type Page } from "@playwright/test";
-import type { ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
-import {
-  contextFor,
-  expect,
-  NOW,
-  openFixture,
-  OTTO_DISK,
-  picture,
-  settingsPage,
-  SIZES,
-  type Theme,
-} from "./fixture.ts";
-
-const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
-
-type Window = { label: string; usedPercent: number; resetAt: number };
-
-/**
- * The fixture as an engine's client has it, with two subscriptions and their limits: `extra`, more
- * windows of Claude Code's.
- */
-async function onEngine(page: Page, extra: Window[] = []) {
-  await page.evaluate(
-    ({ now, extra }) => {
-      const { clawtrateFixture } = window as unknown as {
-        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
-      };
-      const account = (id: string, plan: string): GatewayAccount => ({
-        id,
-        provider: id.split(":")[0]!,
-        label: "Default",
-        type: null,
-        status: "ok",
-        expiresAt: null,
-        kind: "subscription",
-        made: null,
-        keptBy: null,
-        logoutSupported: false,
-        plan,
-      });
-      const hour = 3_600_000;
-      clawtrateFixture.setState((state) => ({
-        ...state,
-        connection: { ...state.connection, engine: true, computer: "this Mac" },
-        accounts: {
-          ...state.accounts,
-          status: "ready",
-          error: null,
-          accounts: [account("codex:codex", "pro"), account("claude:claude", "max")],
-        },
-        usage: {
-          ...state.usage!,
-          limits: {
-            ...state.usage!.limits,
-            status: "ok",
-            updatedAt: now - 5 * 60_000,
-            providers: [
-              {
-                provider: "codex",
-                account: "codex:codex",
-                displayName: "Codex",
-                windows: [
-                  { label: "5h", usedPercent: 21, resetAt: now + 2 * hour + 19 * 60_000 },
-                  { label: "Week", usedPercent: 64, resetAt: now + 68 * hour },
-                ],
-                error: null,
-              },
-              {
-                provider: "claude",
-                account: "claude:claude",
-                displayName: "Claude Code",
-                windows: [
-                  { label: "5h", usedPercent: 42, resetAt: now + hour + 14 * 60_000 },
-                  { label: "Week", usedPercent: 28, resetAt: now + 127 * hour },
-                  ...extra,
-                ],
-                error: null,
-              },
-            ],
-          },
-        },
-      }));
-    },
-    { now: NOW.getTime(), extra },
-  );
-}
-
-/** Settings opened on Usage; `usage` names the fixture's answer to the engine's read. */
-async function openUsage(page: Page, theme: Theme = "dark", usage = "", extra: Window[] = []) {
-  await openFixture(page, `${ADMIN}${usage ? `&usage=${usage}` : ""}`, theme);
-  await onEngine(page, extra);
-  await page.keyboard.press("ControlOrMeta+,");
-  const settings = settingsPage(page);
-  await expect(settings.first()).toBeVisible();
-  const usagePage = page.getByTestId("settings-usage");
-  if (!(await usagePage.isVisible()))
-    await settings.getByRole("button", { name: "Usage", exact: true }).first().click();
-  await expect(usagePage).toBeVisible();
-  return usagePage;
-}
-
-/** The title row's heading: the page's, or a bot's own. */
-const heading = (page: Page) => page.locator("#b-section-title");
-/** Tall enough for the whole page's sections. */
-const WIDE = { ...SIZES[0]!, height: 1300 };
+// made-up runs (apps/desktop/src/fixture/usage.ts); its subscriptions and limits are set by
+// usage-helpers.ts as the engine's client folds them.
+import { test } from "@playwright/test";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
+import { contextFor, expect, NOW, picture, SIZES } from "./fixture.ts";
+import { heading, openUsage, WIDE } from "./usage-helpers.ts";
 
 for (const size of SIZES.filter(({ name }) => name === "phone").concat(WIDE)) {
   for (const theme of ["dark", "light"] as const) {
@@ -130,6 +28,30 @@ for (const size of SIZES.filter(({ name }) => name === "phone").concat(WIDE)) {
       });
     });
   }
+}
+
+for (const size of SIZES.filter(({ name }) => name === "phone").concat(SIZES[0]!)) {
+  test.describe(`Usage with nothing in it at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test(`#4654: Usage says nothing has been used yet before the first run, and to try another range or account after it (${size.name})`, async ({
+      page,
+    }) => {
+      const none = await openUsage(page, "dark", "historynone");
+      await expect(none.getByTestId("usage-empty")).toContainText("Nothing used yet");
+      await expect(none.getByTestId("usage-empty")).toContainText(
+        "What your bots use shows here after their first reply.",
+      );
+      await expect(none.getByTestId("usage-empty")).not.toContainText("Try a different");
+      await picture(page, `settings-page-usage-nothing-yet-dark-${size.name}.png`);
+
+      const empty = await openUsage(page, "dark", "historyempty");
+      await expect(empty.getByTestId("usage-empty")).toContainText("No recorded usage");
+      await expect(empty.getByTestId("usage-empty")).toContainText(
+        "Try a different account or date range.",
+      );
+    });
+  });
 }
 
 test.describe("Usage on the engine", () => {

@@ -31,6 +31,8 @@ export const PHONE_CODE_TIMEOUT_MS = 3 * 60_000;
 export const ENGINE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** A pairing code's id: a UUID, as the engine makes one for each code. */
 export const CODE_ID_PATTERN = ENGINE_ID_PATTERN;
+/** The engine's key's pin, as the engine writes it (`PIN_PATTERN` in `packages/engine`). */
+export const KEY_PATTERN = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
 /** A pairing code: 20 of the engine's code letters (A to Z and 2 to 7). */
 export const CODE_PATTERN = /^[A-Z2-7]{20}$/;
 /** When a code ends: an ISO 8601 time as `Date` writes it. */
@@ -44,11 +46,13 @@ export const EXPIRES_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
  * that when the forward dropped as well and that is seen first, the answer is `connect-failed` at
  * `forward`. Either way the forward is closed and no code is returned. A forward that ends before
  * `connected` is returned is never handed on, and the code made for it is dropped.
+ *
+ * `code: false`, for a caller that has a code: none is made.
  */
 export async function connect(
   transport: Transport,
   name: string,
-  options: { signal?: StopSignal; onCheck?: (link: string | null) => void } = {},
+  options: { signal?: StopSignal; onCheck?: (link: string | null) => void; code?: false } = {},
 ): Promise<ConnectResult> {
   const { signal, onCheck } = options;
   const box = boxNamed(transport, name);
@@ -93,6 +97,20 @@ export async function connect(
     // `ended`'s handler has its turn first: a forward that had already ended gets no code made.
     await null;
     if (dropped) return { state: "connect-failed", at: "forward" };
+    const connected = {
+      state: "connected",
+      socketPath: forward.socketPath,
+      enginePort,
+      ended: forward.ended,
+      close: () => forward.close(),
+      engineId,
+      version,
+    } as const;
+    if (options.code === false) {
+      stopIfAborted(signal);
+      handed = true;
+      return { ...connected, code: "", expiresAt: "" };
+    }
     // Raced against the forward's end. A pairing command left running when the forward ends is
     // stopped, its code dropped and its rejection handled here.
     const pairing = stopper(signal);
@@ -125,17 +143,7 @@ export async function connect(
     stopIfAborted(signal);
     // Nothing above waits after the race, so `dropped` is as it was read there.
     handed = true;
-    return {
-      state: "connected",
-      socketPath: forward.socketPath,
-      enginePort,
-      ended: forward.ended,
-      close: () => forward.close(),
-      code,
-      expiresAt,
-      engineId,
-      version,
-    };
+    return { ...connected, code, expiresAt };
   } finally {
     if (!handed) await forward.close();
   }
@@ -150,7 +158,8 @@ const HTTPS_PORT = 443;
  * kept from an earlier `pair --host`). The engine's refusals, as `pair --json` prints them
  * (`{ refused }`, exit 1), read here: `tunnel` (Tailscale is not there, not signed in, too slow or
  * refused the entry) and `no-address` (no host) are `no-phone`, as is a code for no host
- * (`host: null`); `no-engine` is `not-running`. Every other word (`busy`, `root`, `platform`,
+ * (`host: null`); `no-engine` is `not-running`; `key-gone` and `key-unreadable` are `no-key`, with
+ * `why`. Every other word (`busy`, `root`, `platform`,
  * `settings`, `failed` and the rest) is `phone-code-failed` at `pair`. The host the engine
  * gives is `<name>` or `<name>:<port>`, as its tunnel writes it: 443 when no port is given.
  * The code is returned in `made` alone; the caller shows it and keeps it nowhere. `made` carries
@@ -178,6 +187,8 @@ export async function phoneCode(
   if (answer.code !== 0) {
     if (said?.refused === "no-engine") return { state: "not-running" };
     if (said?.refused === "tunnel" || said?.refused === "no-address") return { state: "no-phone" };
+    if (said?.refused === "key-gone") return { state: "no-key", why: "gone" };
+    if (said?.refused === "key-unreadable") return { state: "no-key", why: "unreadable" };
     return { state: "phone-code-failed", at: "pair" };
   }
   if (said?.host === null) return { state: "no-phone" };
@@ -191,7 +202,18 @@ export async function phoneCode(
   if (said?.codeId !== undefined && !CODE_ID_PATTERN.test(codeId)) {
     return { state: "phone-code-failed", at: "pair" };
   }
-  return { state: "made", code, expiresAt, phone, ...(codeId !== "" && { codeId }) };
+  const key = typeof said?.key === "string" ? said.key : "";
+  if (said?.key !== undefined && !KEY_PATTERN.test(key)) {
+    return { state: "phone-code-failed", at: "pair" };
+  }
+  return {
+    state: "made",
+    code,
+    expiresAt,
+    phone,
+    ...(codeId !== "" && { codeId }),
+    ...(key !== "" && { key }),
+  };
 }
 
 /** `<name>` or `<name>:<port>`, as the engine's tunnel writes its host, checked by `phoneAddressOf`. */

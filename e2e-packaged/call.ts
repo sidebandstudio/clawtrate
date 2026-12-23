@@ -5,7 +5,7 @@ const callButton = (page: Page) => page.getByTestId("composer").getByTestId("cal
 const offered = (page: Page) =>
   page.evaluate(() => "call" in (window as unknown as { clawtrateHost: object }).clawtrateHost);
 
-/** A launch with no speech helper, as a development build: nothing of a call on any screen. */
+/** A launch while calls are off, or with no speech helper: nothing of a call on any screen. */
 export async function checkNoCall(page: Page) {
   await openBot(page);
   await expect(page.getByTestId("composer-input")).toBeVisible();
@@ -14,8 +14,8 @@ export async function checkNoCall(page: Page) {
 }
 
 /**
- * Only for a setup sandbox started with the in-memory helper, with no other switch: Call comes once
- * the launch's check has passed.
+ * Only for a setup sandbox started with the in-memory helper, with no other switch, in a build with
+ * calls (`CALLS`): Call comes once the launch's check has passed.
  */
 export async function checkCall(page: Page) {
   await openBot(page);

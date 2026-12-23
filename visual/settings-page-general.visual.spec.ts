@@ -1,5 +1,5 @@
-// Settings › General on the engine: the Conversation group with the reply limit, at 1440 (dark and
-// light) and at phone width.
+// Settings › General on the engine: the Conversation group with the reply limit, and what the bots
+// remember about the person, on its row and its page, at 1440 (dark and light) and at phone width.
 import { test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,
@@ -22,6 +22,21 @@ async function openGeneral(page: Page) {
   await expect(settings.locator("#b-section-title")).toHaveText("General");
   return settings;
 }
+
+/** The engine's answer about the person's profile, in place of the fixture's own. */
+const answer = (page: Page, given: "refused" | "unread" | "none") =>
+  page.evaluate((given) => {
+    type Host = { invoke(command: { type: string }): Promise<unknown> };
+    const host = (window as unknown as { clawtrateFixture: Host }).clawtrateFixture;
+    const invoke = host.invoke.bind(host);
+    host.invoke = async (command) => {
+      if (command.type !== "listProfileItems") return invoke(command);
+      if (given === "refused") throw new Error("Only the owner can see their profile.");
+      if (given === "none") return { items: [], unread: [] };
+      const file = { scope: "personal", file: "USER.md", reason: "The file is too large." };
+      return { items: [], unread: [file] };
+    };
+  }, given);
 
 for (const [size, theme] of [
   [WIDE, "dark"],
@@ -47,7 +62,61 @@ for (const [size, theme] of [
       await expect(row.locator(".sp-line")).toHaveText(
         "For every bot, whichever device started the reply.",
       );
+      await expect(settings.getByTestId("about-you-row")).toBeVisible();
       await picture(page, `settings-page-general-${theme}-${size.name}.png`);
+    });
+
+    test("#4658: About you says how much is kept, opens the list, and Back returns to its row", async ({
+      page,
+    }) => {
+      await openFixture(page, ENGINE, theme);
+      const settings = await openGeneral(page);
+      const row = settings
+        .getByRole("group", { name: "Personalization" })
+        .getByRole("button", { name: "About you 2 facts" });
+      await expect(row).toHaveAccessibleDescription("What your bots remember across chats.");
+      await row.click();
+      await expect(settings.locator("#b-section-title")).toHaveText("About you");
+      await expect(settings.locator("#b-section-title")).toBeFocused();
+      const about = settings.getByTestId("about-you-page");
+      await expect(about.getByText("Shared with every bot that uses your profile.")).toBeVisible();
+      await expect(about.getByRole("listitem").locator("small")).toHaveText([
+        "Pip in Plan the week · 3:10 PM",
+        /^You · /,
+      ]);
+      await picture(page, `settings-page-about-you-${theme}-${size.name}.png`);
+
+      await about.getByRole("button", { name: "Forget", exact: true }).first().click();
+      await expect(about.getByRole("listitem")).toHaveCount(1);
+      await settings.getByRole("button", { name: "Back to General" }).click();
+      const now = settings.getByRole("button", { name: "About you 1 fact" });
+      await expect(now).toBeFocused();
+    });
+
+    test("#4658: with nothing kept about you, the row says None yet and the page has Add", async ({
+      page,
+    }) => {
+      await openFixture(page, ENGINE, theme);
+      await answer(page, "none");
+      const settings = await openGeneral(page);
+      await settings.getByRole("button", { name: "About you None yet" }).click();
+      const about = settings.getByTestId("about-you-page");
+      await expect(about.getByText("Nothing saved yet.")).toBeVisible();
+      await expect(about.getByRole("button", { name: "Add something about you" })).toBeVisible();
+      await picture(page, `settings-page-about-you-none-${theme}-${size.name}.png`);
+    });
+
+    test("#4658: a list that can't be read shows no number, and the page says why", async ({
+      page,
+    }) => {
+      await openFixture(page, ENGINE, theme);
+      await answer(page, "unread");
+      const settings = await openGeneral(page);
+      await settings.getByRole("button", { name: "About you", exact: true }).click();
+      await expect(settings.getByTestId("about-you-page").getByRole("alert")).toHaveText(
+        "Couldn't read this. The file is too large. Try again",
+      );
+      await picture(page, `settings-page-about-you-unread-${theme}-${size.name}.png`);
     });
   });
 }
@@ -60,7 +129,7 @@ test.describe("settings page general, opened", () => {
   }) => {
     await openFixture(page, ENGINE, "dark");
     const settings = await openGeneral(page);
-    const card = settings.locator(".sp-card").first();
+    const card = settings.getByRole("group", { name: "Conversation" }).locator(".sp-card");
     const clear = async (inside: Locator) => {
       await expect(inside).toBeVisible();
       await expect(inside).toHaveCSS("border-top-width", "0px");
@@ -71,11 +140,79 @@ test.describe("settings page general, opened", () => {
     };
     await card.getByRole("button", { name: "About stopping a long reply" }).click();
     await clear(settings.locator("#turn-limit-note"));
+    await expect(settings.getByTestId("about-you-row")).toBeVisible();
     await picture(page, "settings-page-general-info-dark-1440.png");
     await page.keyboard.press("Escape");
     const field = settings.getByTestId("turn-limit");
     await field.fill("0");
     await field.press("Enter");
     await clear(card.getByRole("alert"));
+  });
+});
+
+test.describe("settings page general, about you", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("#4658: what is forgotten about you comes back with Undo, and a fact is added in place", async ({
+    page,
+  }) => {
+    await openFixture(page, ENGINE, "dark");
+    const settings = await openGeneral(page);
+    await settings.getByTestId("about-you-row").click();
+    const about = settings.getByTestId("about-you-page");
+    const first = about.getByRole("listitem").first();
+    const fact = (await first.locator("p").first().textContent())!;
+    await first.getByRole("button", { name: "Forget", exact: true }).click();
+    await expect(about.getByText(`Forgot “${fact}”`)).toBeVisible();
+    await picture(page, "settings-page-about-you-forgot-dark-1440.png");
+    await about.getByRole("button", { name: "Undo" }).click();
+    await expect(about.getByRole("listitem").filter({ hasText: fact })).toBeVisible();
+    await about.getByRole("button", { name: "Add something about you" }).click();
+    const editor = about.getByLabel("Memory text");
+    await expect(editor).toBeFocused();
+    await editor.fill("Moving to a new flat in May.");
+    await about.getByRole("button", { name: "Save memory" }).click();
+    await expect(about.getByRole("listitem")).toHaveCount(3);
+  });
+
+  test("#4658: Escape waits while a Forget is out, then goes back to General", async ({ page }) => {
+    await openFixture(page, ENGINE, "dark");
+    await page.evaluate(() => {
+      type Host = { invoke(command: { type: string }): Promise<unknown> };
+      const all = window as unknown as { clawtrateFixture: Host; answerForget: () => void };
+      const host = all.clawtrateFixture;
+      const invoke = host.invoke.bind(host);
+      const held = new Promise<void>((resolve) => (all.answerForget = resolve));
+      host.invoke = async (command) => {
+        if (command.type === "changeProfileItem") await held;
+        return invoke(command);
+      };
+    });
+    const settings = await openGeneral(page);
+    await settings.getByTestId("about-you-row").click();
+    const about = settings.getByTestId("about-you-page");
+    await about.getByRole("button", { name: "Forget", exact: true }).first().click();
+    const back = settings.getByRole("button", { name: "Back to General" });
+    await expect(back).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(about).toBeVisible();
+    await page.evaluate(() => (window as unknown as { answerForget: () => void }).answerForget());
+    await expect(about.getByRole("button", { name: "Undo" })).toBeVisible();
+    // Undo is in the page one render before Settings offers Back again, with no frame drawn
+    // between, so no one sees Undo while Back still waits. Press Escape once Back is offered.
+    await expect(back).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await expect(settings.locator("#b-section-title")).toHaveText("General");
+  });
+
+  test("#4658: General has no About you row where the engine refuses the list", async ({
+    page,
+  }) => {
+    await openFixture(page, ENGINE, "dark");
+    await answer(page, "refused");
+    const settings = await openGeneral(page);
+    await expect(settings.getByRole("group", { name: "Conversation" })).toBeVisible();
+    await expect(settings.getByRole("group", { name: "Personalization" })).toHaveCount(0);
+    await expect(settings.getByText("About you")).toHaveCount(0);
   });
 });

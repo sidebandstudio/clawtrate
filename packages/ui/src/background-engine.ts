@@ -2,7 +2,13 @@
 // of them show for what the host told the window (`connection.backgroundEngine`). The screens are
 // in `BackgroundEngine.tsx`; the host answers each press (`backgroundEngine*` commands).
 
-import { connectionEnded, type BackgroundEngine, type ConnectionState } from "@clawtrate/core";
+import {
+  connectionEnded,
+  type BackgroundEngine,
+  type BotHome,
+  type ConnectionState,
+} from "@clawtrate/core";
+import { JOIN_WORDS, waitingJoin } from "./join-words.ts";
 
 /** The engine's program as an install keeps it: the full path, which every Mac finds. */
 export const ENGINE_PROGRAM = "~/.local/bin/clawtrate-engine";
@@ -53,6 +59,16 @@ export const BACKGROUND_WORDS = {
   /** The rail's foot, once nothing starts or connects there. */
   notRunning: "Not running",
   notConnected: "Not connected",
+  /** What only an engine's owner may do, on bots nobody holds that for (section 4). */
+  googleNotYet: "Bots that run in the background can't use Google accounts yet.",
+  folderNotYet:
+    "Its folder has moved or changed, and bots that run in the background can't confirm it yet. Choose another subscription for the bots on it.",
+  sharingOffLine:
+    "To remove every phone and app at once, including this one, run this in Terminal:",
+  sharingOffCommand: `${ENGINE_PROGRAM} sharing off`,
+  noWayIn: "Phones can't reach this Mac yet. To let them in, run this in Terminal:",
+  tunnelOn: `${ENGINE_PROGRAM} tunnel on`,
+  lanOn: `${ENGINE_PROGRAM} lan on`,
 } as const;
 
 const W = BACKGROUND_WORDS;
@@ -155,7 +171,10 @@ function offerRow(engine: BackgroundEngine): BackgroundRow {
   if (offer === undefined) return row(W.connectLine, { send: "look", label: W.connect });
   if (offer === "sharing-off" || engine.sharing === false)
     return row(W.sharingOff, { send: "connect", sharing: true, label: W.turnOnSharing });
-  return row(CONNECTS[offer] ?? null, { send: "connect", sharing: false, label: W.connectAgain });
+  const again: BackgroundButton = { send: "connect", sharing: false, label: W.connectAgain };
+  const ended = engine.join?.ended;
+  if (ended === "nobody") return { ...row(null, again), ...JOIN_WORDS.nobody.here };
+  return row(ended === undefined ? (CONNECTS[offer] ?? null) : JOIN_WORDS.ended[ended], again);
 }
 
 /**
@@ -170,6 +189,17 @@ export function backgroundRow(
   { read, listed, app }: { read: boolean; listed: boolean; app: string },
 ): BackgroundRow | null {
   if (engine === undefined) return null;
+  // Drawn as `JoinWaiting` with Cancel, wherever the card is.
+  if (waitingJoin(engine.join) !== undefined)
+    return {
+      kind: "offer",
+      moving: false,
+      title: JOIN_WORDS.waiting,
+      line: null,
+      command: null,
+      main: null,
+      without: false,
+    };
   const on = engine.app === "on";
   if (engine.state !== "open")
     return on || engine.offer !== undefined || !listed ? stateRow(engine, on, app) : null;
@@ -188,6 +218,51 @@ export const botsOnScreen = (
   were: boolean,
   now: { ended: boolean; held: boolean; live: boolean; covered: boolean },
 ): boolean => !now.ended && now.held && (were || now.live || !now.covered);
+
+/** What a screen shows on this Mac's background bots for what the app can't do there (#4124). */
+export type NotYet = {
+  /** Connections: its bots can't use Google accounts. */
+  google: boolean;
+  /** A subscription's moved folder can't be confirmed. */
+  folder: boolean;
+  /** The command that turns sharing off, and the one that lets a phone in while none can. */
+  sharingOff: string | null;
+  letIn: string | null;
+};
+
+/** Whether the bots in use are this Mac's background engine's, alone or beside the app's own. */
+export const backgroundShown = (
+  { backgroundEngine: engine, otherComputer }: ConnectionState,
+  homes?: readonly BotHome[],
+): boolean =>
+  engine !== undefined &&
+  ((engine.app === "on" && !otherComputer?.current) ||
+    homes?.some((home) => home.current && home.thisMac) === true);
+
+const NOTHING: NotYet = { google: false, folder: false, sharingOff: null, letIn: null };
+
+/**
+ * Each follows what that engine says of itself or of this device, never a version, so it goes once
+ * the engine can. Nothing on any other engine, and nothing not known yet: today's words stand then.
+ * A command needs the program's link, and names no folder: the app joins only the default one.
+ */
+export function notYetOf(connection: ConnectionState, homes?: readonly BotHome[]): NotYet {
+  const { backgroundEngine: engine, scopes, lan, tunnel } = connection;
+  // Before its welcome, an engine has said no scopes.
+  if (engine === undefined || !backgroundShown(connection, homes) || scopes.length === 0)
+    return NOTHING;
+  if (scopes.includes("owner")) return NOTHING;
+  const terminal = engine.state === "open" && engine.launcher === true;
+  const shut = tunnel?.on === false && lan?.listening !== true;
+  // Wi-Fi that is on and doesn't listen isn't turned on by the command.
+  const way = tunnel?.available ? W.tunnelOn : lan?.on === false ? W.lanOn : null;
+  return {
+    google: connection.googleAccounts === false,
+    folder: true,
+    sharingOff: terminal ? W.sharingOffCommand : null,
+    letIn: terminal && connection.phoneCodes === true && shut ? way : null,
+  };
+}
 
 /**
  * What the rail's foot says while the app is on this Mac's background bots and nothing starts or

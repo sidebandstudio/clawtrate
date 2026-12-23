@@ -3,8 +3,10 @@
 // A bot's own lines (one it made, its own rename, a change it made to Settings or to a routine) are
 // notes with their buttons (`MadeLine`, `OwnRenameLine`, `RunsOnLine`, `AddedLine`,
 // `SubscriptionLine`, `SettingLine`, `AskingOffLine`, `RoutineLine`); a skill it learned is a tool row with Undo (`SkillLine`); a brief
-// it proposed is a card to turn on (`BriefProposal`).
-import type { EngineLine as Line, MissedRun } from "@clawtrate/core";
+// it proposed is a card to turn on (`BriefProposal`), and a bot team one to review (`TeamProposal`);
+// what others changed of the bot is a quiet line to press (`BotChangedLine`).
+import type { BotChangedPart, EngineLine as Line, MissedRun } from "@clawtrate/core";
+import { botChangedWords, thingsIn } from "./bots/changed-words.ts";
 import { OwnRenameLine } from "./bots/NameLine.tsx";
 import { MadeLine } from "./bots/NewBotLine.tsx";
 import {
@@ -14,13 +16,66 @@ import {
   SettingLine,
   SubscriptionLine,
 } from "./bots/SettingLine.tsx";
+import { type BotSettingsPart, requestBotSettings } from "./bots/settings-request.ts";
 import { SkillLine } from "./bots/SkillLine.tsx";
+import { TeamProposal } from "./bots/TeamProposal.tsx";
 import { BriefProposal } from "./brief/Proposal.tsx";
 import { useCardEnv, useMinuteClock } from "./cards/context.tsx";
-import { computerLabel } from "./format.ts";
+import { computerLabel, machineName } from "./format.ts";
+import { ChevronIcon } from "./icons.tsx";
 import { RoutineLine } from "./routines/RoutineLine.tsx";
 import { missedRunWords } from "./routines/schedule.ts";
-import { engineLineWords, freshStartWords } from "./engine-lines.ts";
+import { accountsEndedWords, engineLineWords, freshStartWords } from "./engine-lines.ts";
+
+/**
+ * What others changed of the bot since its owner was last told: pressing it opens what was changed,
+ * or the bot's Settings, where each change is named, when there are several or it is gone.
+ */
+function BotChangedLine({
+  line,
+  bot,
+}: {
+  line: Extract<Line, { kind: "bot-changed" }>;
+  bot: string;
+}) {
+  const now = useMinuteClock();
+  const open = () => {
+    const { runs } = line;
+    const [only] = [...line.changes, ...(runs?.changes ?? [])];
+    if (only === undefined || thingsIn(line) + (runs ? thingsIn(runs) : 0) !== 1)
+      return requestBotSettings(line.botId, "settings");
+    // Gone since: the list it was in says so.
+    const gone = only.removed === true;
+    const part = gone && only.what === "skill" ? "settings" : CHANGED_OPENS[only.what];
+    requestBotSettings(line.botId, part, gone ? undefined : only.name);
+  };
+  // The arrow stays beside the last word where the line wraps.
+  const words = botChangedWords(line, bot, now);
+  const last = words.lastIndexOf(" ") + 1;
+  return (
+    <p className="event-line engine-line" data-side="center" data-testid="engine-line">
+      <button type="button" className="engine-line-open" onClick={open}>
+        {words.slice(0, last)}
+        <span>
+          {words.slice(last)}
+          <ChevronIcon />
+        </span>
+      </button>
+    </p>
+  );
+}
+
+/** Where a changed thing is, in the bot's Settings. */
+const CHANGED_OPENS: Record<BotChangedPart["what"], BotSettingsPart> = {
+  instructions: "instructions",
+  job: "job",
+  memory: "memory",
+  skill: "skill",
+  file: "knowledge",
+  rules: "rules",
+  allowed: "rules",
+  asking: "ask-first",
+};
 
 export function MissedRunLine({ line }: { line: MissedRun }) {
   const { connection } = useCardEnv();
@@ -30,6 +85,23 @@ export function MissedRunLine({ line }: { line: MissedRun }) {
   return (
     <p className="event-line engine-line" data-side="center" data-testid="engine-line">
       {words}
+    </p>
+  );
+}
+
+/** Words that ended a bot's use of the owner's accounts here, naming where a device is marked. */
+function AccountsEndedLine({
+  line,
+  bot,
+}: {
+  line: Extract<Line, { kind: "accounts-ended" }>;
+  bot: string;
+}) {
+  const { connection } = useCardEnv();
+  const machine = machineName(connection);
+  return (
+    <p className="event-line engine-line" data-side="center" data-testid="engine-line">
+      {accountsEndedWords(line, bot, machine, connection.otherComputer?.here ?? machine)}
     </p>
   );
 }
@@ -52,17 +124,25 @@ export function EngineLine({
 }) {
   if (line.kind === "bot-made") return <MadeLine line={line} maker={bot} />;
   if (line.kind === "bot-renamed") return <OwnRenameLine line={line} />;
+  if (line.kind === "bot-changed") return <BotChangedLine line={line} bot={bot} />;
   if (line.kind === "skill-learned") return <SkillLine line={line} />;
   if (line.kind === "brief-proposed")
     return <BriefProposal line={line} bot={bot} messageId={messageId} />;
+  if (line.kind === "bot-team-proposed")
+    return <TeamProposal line={line} bot={bot} messageId={messageId} />;
   if (line.kind === "runs-on-changed")
     return botId === undefined ? null : <RunsOnLine line={line} bot={{ id: botId, name: bot }} />;
   if (line.kind === "subscription-added") return <AddedLine line={line} bot={bot} />;
   if (line.kind === "subscription-checked") return <SubscriptionLine line={line} bot={bot} />;
-  if (line.kind === "bot-setting-changed" || line.kind === "run-setting-changed")
+  if (
+    line.kind === "bot-setting-changed" ||
+    line.kind === "run-setting-changed" ||
+    line.kind === "mac-view-only"
+  )
     return <SettingLine line={line} bot={bot} />;
   if (line.kind === "asking-turned-off") return <AskingOffLine line={line} bot={bot} />;
   if (line.kind === "routine-changed") return <RoutineLine line={line} bot={bot} />;
+  if (line.kind === "accounts-ended") return <AccountsEndedLine line={line} bot={bot} />;
   // Where a conversation brought over ends: not a message, so it has no actions of its own.
   if (line.kind === "fresh-start") {
     const words = freshStartWords(line.product, line.at, bot);

@@ -1,3 +1,4 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -6,9 +7,73 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
+import type { Scope } from "../src/wire/frames.ts";
 
+/** No record kept who changed what of a bot before its migration (`BOT_CHANGES_MIGRATION`). */
+export const BEFORE_BOT_CHANGES =
+  "DROP TABLE bot_changes; ALTER TABLE turns DROP COLUMN files_before;";
+/** No message kept a bot's change to a setting beside its sentence before `SETTING_LINES_MIGRATION`. */
+export const BEFORE_SETTING_LINES = `${BEFORE_BOT_CHANGES}
+  DROP INDEX messages_by_change; ALTER TABLE messages DROP COLUMN change_json;`;
+/** No bot had tools it asks about before each use before `ASK_FIRST_MIGRATION`. */
+export const BEFORE_ASK_FIRST = `${BEFORE_SETTING_LINES}
+  ALTER TABLE bots DROP COLUMN ask_first_json;`;
+/** Before its migration (`T3_WATCH_MIGRATION`), no record kept what became of a T3 Code thread. */
+export const BEFORE_T3_WATCH = `${BEFORE_ASK_FIRST} DROP INDEX t3_calls_watched;
+  ALTER TABLE t3_calls DROP COLUMN watch;
+  ALTER TABLE t3_calls DROP COLUMN told_waiting;`;
+/** Every one-time routine that didn't run came at the weekly limit before `DAY_SKIPPED_MIGRATION`. */
+export const BEFORE_DAY_SKIPPED = `${BEFORE_T3_WATCH} ALTER TABLE check_ins DROP COLUMN skipped_daily;`;
+/** Before theirs (`MAIL_HISTORY_MIGRATION`), no entry of an access log knew its email's card. */
+export const BEFORE_MAIL_HISTORY = `${BEFORE_DAY_SKIPPED} DROP INDEX connection_log_by_press;
+  ALTER TABLE connection_log DROP COLUMN request_id;
+  ALTER TABLE connection_log DROP COLUMN pressed_by;
+  ALTER TABLE connection_log DROP COLUMN unconfirmed;`;
+/** Before theirs (`WORK_MIGRATION`), no message from Slack or Discord started real work. */
+export const BEFORE_CHAT_WORK = `${BEFORE_MAIL_HISTORY} DROP INDEX chat_events_by_message; DROP INDEX turns_under_way;
+  ALTER TABLE chat_links DROP COLUMN work; ALTER TABLE messages DROP COLUMN work;
+  ALTER TABLE tasks DROP COLUMN outside;`;
+/** Before its migration (`MAC_LEVEL_MIGRATION`), every bot that could use its Mac could control it. */
+export const BEFORE_MAC_LEVEL = `${BEFORE_CHAT_WORK}
+  ALTER TABLE bots DROP COLUMN mac_view_only; ALTER TABLE bots DROP COLUMN mac_level_change;`;
+/** No call to T3 Code was kept, nor its switch, before its migration (`T3_CODE_MIGRATION`). */
+export const BEFORE_T3_CODE = `${BEFORE_MAC_LEVEL}
+  DROP TABLE t3_calls; ALTER TABLE settings DROP COLUMN t3_code;`;
+/** No account's access log had a device's lines before their migration (`DEVICE_MARK_MIGRATION`). The table keeps what it allows. */
+export const BEFORE_DEVICE_MARKS = `${BEFORE_T3_CODE} DELETE FROM connection_log WHERE device_id IS NOT NULL;`;
+/** Before their migration (`CHAT_SIGNS_MIGRATION`), no record kept what a thread still shows. */
+export const BEFORE_CHAT_SIGNS = `${BEFORE_DEVICE_MARKS} DROP TABLE chat_signs;`;
+/** No file was kept for a taken-back message before its migration (`KEPT_FILES_MIGRATION`). */
+export const BEFORE_KEPT_FILES = `${BEFORE_CHAT_SIGNS} ALTER TABLE files DROP COLUMN kept_at;`;
+/**
+ * No try on an account that isn't connected was kept before `UNKNOWN_ACCOUNT_MIGRATION`, nor which
+ * carried words aren't known to be one person's, who named a task or which refusals came at once.
+ */
+export const BEFORE_UNKNOWN_ACCOUNTS = `${BEFORE_KEPT_FILES} DROP TABLE unknown_account_log;
+  ALTER TABLE messages DROP COLUMN unproven; ALTER TABLE handoffs DROP COLUMN unproven;
+  ALTER TABLE check_ins DROP COLUMN unproven; ALTER TABLE turns DROP COLUMN read_unproven;
+  ALTER TABLE tasks DROP COLUMN title_person;
+  ALTER TABLE connection_log DROP COLUMN at_once;`;
+/** No bot had a weekly limit before its migration (`WEEK_LIMIT_MIGRATION`). */
+export const BEFORE_WEEK_LIMIT = `${BEFORE_UNKNOWN_ACCOUNTS}
+  DROP INDEX run_use_by_bot; ALTER TABLE receipts DROP COLUMN refused_detail_json;
+  ALTER TABLE bots DROP COLUMN week_tokens; ALTER TABLE bots DROP COLUMN week_pause;
+  ALTER TABLE bots DROP COLUMN week_until; ALTER TABLE bots DROP COLUMN week_told_at;
+  ALTER TABLE bots DROP COLUMN week_told_tokens; ALTER TABLE bots DROP COLUMN week_uncounted_at;
+  ALTER TABLE bots DROP COLUMN week_skipped_at; ALTER TABLE bots DROP COLUMN week_skipped_tokens;
+  ALTER TABLE check_ins DROP COLUMN week_skipped_slot;`;
+/** No file was kept for an email's card before its migration (`CARD_FILES_MIGRATION`). */
+export const BEFORE_CARD_FILES = `${BEFORE_WEEK_LIMIT} ALTER TABLE files DROP COLUMN request_id;`;
+/** Before theirs (`CHAT_SERVICE_MIGRATION`), no record kept the channel service's rows. */
+export const BEFORE_CHAT_SERVICE = `${BEFORE_CARD_FILES} DROP TABLE chat_cards; DROP TABLE chat_posts;
+  DROP TABLE chat_offers; DROP TABLE chat_files; DROP TABLE chat_service_links;
+  ALTER TABLE chat_events DROP COLUMN others; ALTER TABLE chat_events DROP COLUMN audience;`;
+/** Before their migration (`CHAT_MIGRATION`), no record kept Slack or Discord chats. */
+export const BEFORE_CHATS = `${BEFORE_CHAT_SERVICE} DROP TABLE chat_events; DROP TABLE chat_threads; DROP TABLE chat_links;
+  DROP INDEX messages_by_service; ALTER TABLE messages DROP COLUMN via;
+  ALTER TABLE turns DROP COLUMN read_service; ALTER TABLE turns DROP COLUMN used_account;`;
 /** No bot team was kept before its migration (`BOT_TEAMS_MIGRATION`). */
-export const BEFORE_BOT_TEAMS = `
+export const BEFORE_BOT_TEAMS = `${BEFORE_CHATS}
   DROP TABLE bot_team_chats; DROP TABLE bot_team_members; DROP TABLE bot_teams;`;
 /** Before migration 99, no record kept when a waiting call was given its reply. */
 export const BEFORE_GIVEN_AT = `${BEFORE_BOT_TEAMS} ALTER TABLE handoffs DROP COLUMN given_at;`;
@@ -27,6 +92,38 @@ export function addPerson(db: DatabaseSync, id = "sam", role = "member", addedAt
     role,
     addedAt,
   );
+}
+/** A device the record holds as `person`'s or nobody's, and its token: a stand-in, served after. */
+export function addDevice(
+  record: EngineRecord,
+  db: DatabaseSync,
+  person: string | null,
+  scopes: Scope[],
+  ownerDevice = false,
+): string {
+  const token = randomBytes(32).toString("base64url");
+  const id = randomUUID();
+  const rows = record.deviceRows();
+  rows.setSharing(true);
+  rows.insert({
+    id,
+    name: "Phone",
+    scopes,
+    tokenHash: createHash("sha256").update(token).digest("hex"),
+    host: null,
+    createdAt: Date.now(),
+    lastSeenAt: Date.now(),
+    claimed: true,
+    pushAddress: null,
+    pushChoices: null,
+    pushKey: null,
+  });
+  db.prepare("UPDATE devices SET person_id = ?, owner_device = ? WHERE id = ?").run(
+    person,
+    ownerDevice ? 1 : 0,
+    id,
+  );
+  return token;
 }
 /**
  * Before migration 96, every hand-off had the turn whose call made it, and no message was handed
@@ -129,7 +226,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_BOT_TEAMS;
+export const BEFORE_LAST_MIGRATION = BEFORE_BOT_CHANGES;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;
@@ -374,6 +471,15 @@ function migratedSchema(): Buffer {
 
 /** Tables their own migration fills from rows an older record has too: none of it is lost. */
 const MADE_AGAIN: ReadonlySet<string> = new Set(["run_use"]);
+/**
+ * Columns an engine always writes, with what says there is nothing to tell: NULL there means the
+ * row is from before the column was kept, as a record taken back and brought up again reads it.
+ */
+const NOTHING_TOLD: Readonly<Record<string, string>> = {
+  "messages.unproven": "0",
+  "handoffs.unproven": "0",
+  "check_ins.unproven": "0",
+};
 
 /**
  * The record `raw` holds, made again as an engine whose last migration is `version` keeps it: its
@@ -382,7 +488,7 @@ const MADE_AGAIN: ReadonlySet<string> = new Set(["run_use"]);
  * added after `version` can't break it. Nothing a newer engine wrote is lost unseen: it throws
  * when a column or a table that schema doesn't have holds any value, so a check that imitates an
  * older engine sets every value that engine wrote itself. A column at its own default holds none:
- * nothing wrote it. `raw` is the closed record, opened alone.
+ * nothing wrote it; nor does one of `NOTHING_TOLD` that says so. `raw` is the closed record, opened alone.
  */
 export function recordAt(raw: DatabaseSync, version: number): void {
   const target = new DatabaseSync(":memory:");
@@ -421,7 +527,7 @@ export function recordAt(raw: DatabaseSync, version: number): void {
           raw
             .prepare(
               `SELECT 1 FROM "${table}" WHERE "${column}" IS NOT NULL
-                AND "${column}" IS NOT ${unset ?? "NULL"} LIMIT 1`,
+                AND "${column}" IS NOT ${unset ?? NOTHING_TOLD[`${table}.${column}`] ?? "NULL"} LIMIT 1`,
             )
             .get()
         )

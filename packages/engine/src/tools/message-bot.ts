@@ -18,12 +18,12 @@ import {
   type ToolContext,
 } from "./tool.ts";
 import {
+  AGENT_NAMES,
   isKnown,
   MAX_ASKED_BOT_CHARS,
   MAX_ASKED_CHARS,
   MAX_MESSAGE_FILES,
 } from "../wire/frames.ts";
-import { subscriptionNameOf } from "../wire/subscription-name.ts";
 
 /** The other bot's reply that `message_bot` returns is cut to this many characters. */
 export const MAX_REPLY_CHARS = 8000;
@@ -54,7 +54,7 @@ export function botNamed<
 /**
  * A card's words for a call of one of the engine's tools, from the bots' names in `bots`: a message
  * names the bot it will go to as it is called there, and a move to an agent's own subscription
- * names its plan; undefined leaves the adapter's own.
+ * names its program; undefined leaves the adapter's own.
  */
 export function engineCard(
   bots: readonly { readonly id: string; readonly name: string }[],
@@ -62,8 +62,7 @@ export function engineCard(
   input: Record<string, unknown>,
 ): string | undefined {
   if (tool === "set_bot_model" && isKnown(input.subscription)) {
-    const subscriptionName = subscriptionNameOf(input.subscription, null, "inside");
-    return engineToolPrompt(tool, input, { subscriptionName });
+    return engineToolPrompt(tool, input, { subscriptionName: AGENT_NAMES[input.subscription] });
   }
   const bot = tool === messageBot.name ? input.bot : undefined;
   const target = typeof bot === "string" ? botNamed(bots, bot) : undefined;

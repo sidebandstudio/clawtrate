@@ -1,16 +1,25 @@
 // A bot's page in Settings › Connections: a card for each Google account with what the bot may do
-// there, and under them removing all of its access. The switches, Send email, Remove and what each
+// there, under them removing all of its access, and then each place in Slack or Discord where it
+// answers, which opens that service's page. The switches, Send email, Remove and what each
 // of the account's other states says are the account page's own.
 
-import type { Bot, GoogleAbility, GoogleAccount } from "@clawtrate/core";
+import type { Bot, GoogleAbility, GoogleAccount, GoogleOffer } from "@clawtrate/core";
 import { useId, useLayoutEffect, useRef } from "react";
 import { Confirm } from "../bots/Dialog.tsx";
 import { ShieldIcon } from "../icons.tsx";
-import { SettingsCard, SettingsPage, SettingsRow } from "../settings/parts.tsx";
-import { AbilityRows, AccessEnd, landOnTab, type SendChoice } from "./AccountPage.tsx";
+import {
+  SettingsCard,
+  SettingsGroup,
+  SettingsOpenRow,
+  SettingsPage,
+  SettingsRow,
+} from "../settings/parts.tsx";
+import { AbilityRows, AccessEnd, useLanding, type SendChoice } from "./AccountPage.tsx";
 import { BY_WORDS, heldAccounts } from "./bot-words.ts";
 import { GoogleMark } from "./parts.tsx";
-import { ACCESS_WORDS, accountState, listed } from "./words.ts";
+import { PlaceName, type ServicePlace } from "./ServiceLinks.tsx";
+import { ServiceMark } from "./service-marks.tsx";
+import { ACCESS_WORDS, accountState, googleOff, googleOffWords, listed } from "./words.ts";
 
 export function BotPage({
   bot,
@@ -19,9 +28,13 @@ export function BotPage({
   answerOn,
   notRemoved,
   sendFor,
+  offer,
+  whoElse,
+  places,
   onToggle,
   onRemove,
   onRemoveAll,
+  onPlace,
 }: {
   bot: Bot;
   /** None while no engine has said which there are. */
@@ -32,15 +45,26 @@ export function BotPage({
   /** What Remove all left, or got no answer about, each account's in a sentence. */
   notRemoved: readonly { accountId: string; text: string }[];
   sendFor: (account: GoogleAccount) => SendChoice | null;
+  offer: GoogleOffer | undefined;
+  /** Who else can change the bot, over its switches; null for nobody. */
+  whoElse: string | null;
+  /** Where it answers in Slack or Discord. */
+  places: readonly ServicePlace[];
   onToggle: (account: GoogleAccount, ability: GoogleAbility, on: boolean) => void;
   onRemove: (account: GoogleAccount) => void;
   onRemoveAll: (accounts: readonly GoogleAccount[]) => void;
+  onPlace: (place: ServicePlace) => void;
 }) {
   const held = heldAccounts(accounts ?? [], bot.id);
   const left = notRemoved.filter((each) => held.some((account) => account.id === each.accountId));
   return (
     <SettingsPage>
       <div data-testid="connections-bot">
+        {whoElse && accounts?.some((account) => accountState(account, offer) === null) && (
+          <p className="cx-line cx-changers" data-testid="access-changers">
+            {whoElse}
+          </p>
+        )}
         {accounts?.map((account) => (
           <BotOnAccount
             key={account.id}
@@ -49,6 +73,7 @@ export function BotPage({
             busy={busy}
             answer={answerOn(account)}
             send={sendFor(account)}
+            offer={offer}
             onToggle={(ability, on) => onToggle(account, ability, on)}
             onRemove={() => onRemove(account)}
           />
@@ -59,6 +84,7 @@ export function BotPage({
               <RemoveAllRow
                 bot={bot}
                 many={held.length > 1}
+                googleOnly={places.length > 0}
                 busy={busy}
                 onPress={() => onRemoveAll(held)}
               />
@@ -75,7 +101,25 @@ export function BotPage({
             ))}
           </div>
         )}
-        {accounts?.length === 0 && <p className="cx-line">{BY_WORDS.noAccounts}</p>}
+        {places.length > 0 && (
+          <SettingsGroup>
+            <SettingsCard testId="bot-places">
+              {places.map((place) => (
+                <SettingsOpenRow
+                  key={place.key}
+                  icon={<ServiceMark service={place.service} size={20} />}
+                  tile
+                  title={<PlaceName service={place.service} workspace={place.workspace} />}
+                  line={place.workspace}
+                  onOpen={() => onPlace(place)}
+                />
+              ))}
+            </SettingsCard>
+          </SettingsGroup>
+        )}
+        {accounts?.length === 0 && places.length === 0 && (
+          <p className="cx-line">{BY_WORDS.noAccounts}</p>
+        )}
       </div>
     </SettingsPage>
   );
@@ -88,6 +132,7 @@ function BotOnAccount({
   busy,
   answer,
   send,
+  offer,
   onToggle,
   onRemove,
 }: {
@@ -96,11 +141,12 @@ function BotOnAccount({
   busy: boolean;
   answer: string | null;
   send: SendChoice | null;
+  offer: GoogleOffer | undefined;
   onToggle: (ability: GoogleAbility, on: boolean) => void;
   onRemove: () => void;
 }) {
   const id = useId();
-  const state = accountState(account);
+  const state = accountState(account, offer);
   return (
     <div
       className="cx-panel cx-bot-account"
@@ -118,7 +164,14 @@ function BotOnAccount({
         />
         {state === null ? (
           <div className="cx-permissions cx-bot-rows">
-            <AbilityRows account={account} bot={bot} busy={busy} send={send} onToggle={onToggle} />
+            <AbilityRows
+              account={account}
+              bot={bot}
+              busy={busy}
+              send={send}
+              offer={offer}
+              onToggle={onToggle}
+            />
           </div>
         ) : (
           state.title !== null && (
@@ -131,8 +184,20 @@ function BotOnAccount({
           {answer}
         </p>
       )}
+      {state === null && googleOff(account, offer) && (
+        <p className="cx-line" data-testid="access-off">
+          {googleOffWords}
+        </p>
+      )}
       {state === null ? (
-        <AccessEnd account={account} bot={bot} busy={busy} send={send} onRemove={onRemove} />
+        <AccessEnd
+          account={account}
+          bot={bot}
+          busy={busy}
+          send={send}
+          offer={offer}
+          onRemove={onRemove}
+        />
       ) : (
         state.title === null && (
           <p className="cx-line" data-testid="access-update">
@@ -148,22 +213,25 @@ function BotOnAccount({
 function RemoveAllRow({
   bot,
   many,
+  googleOnly,
   busy,
   onPress,
 }: {
   bot: Bot;
   many: boolean;
+  googleOnly: boolean;
   busy: boolean;
   onPress: () => void;
 }) {
   const id = useId();
   const ref = useRef<HTMLButtonElement>(null);
+  const land = useLanding();
   useLayoutEffect(() => {
     const button = ref.current;
     return () => {
-      if (button && document.activeElement === button) queueMicrotask(() => landOnTab(null));
+      if (button && document.activeElement === button) queueMicrotask(() => land(null));
     };
-  }, []);
+  }, [land]);
   return (
     <button
       ref={ref}
@@ -182,7 +250,7 @@ function RemoveAllRow({
       </span>
       <span className="sp-words">
         <span className="sp-title" id={`${id}-title`}>
-          {BY_WORDS.removeAll(bot.name)}
+          {BY_WORDS.removeAll(bot.name, googleOnly)}
         </span>
         <span className="sp-line" id={`${id}-line`}>
           {many ? BY_WORDS.removeAllLine : ACCESS_WORDS.removeLine}
@@ -195,12 +263,14 @@ function RemoveAllRow({
 /** The question before all of a bot's access is removed: it names each account. */
 export function RemoveAllConfirm({
   bot,
+  googleOnly,
   accounts,
   busy,
   onRemove,
   onCancel,
 }: {
   bot: string;
+  googleOnly: boolean;
   accounts: readonly GoogleAccount[];
   busy: boolean;
   onRemove: () => void;
@@ -208,7 +278,7 @@ export function RemoveAllConfirm({
 }) {
   return (
     <Confirm
-      title={BY_WORDS.removeAllTitle(bot)}
+      title={`${BY_WORDS.removeAll(bot, googleOnly)}?`}
       text={ACCESS_WORDS.removeBody(bot, listed(accounts.map((each) => each.address)))}
       action={ACCESS_WORDS.removeAction}
       busy={busy}

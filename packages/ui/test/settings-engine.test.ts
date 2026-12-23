@@ -6,6 +6,7 @@ import {
   initialState,
   type AccountsState,
   type Bot,
+  type BotHome,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
@@ -24,6 +25,8 @@ import type * as Notify from "../src/notify.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { settingEntries, settingRow } from "../src/search/SearchPalette.tsx";
 import { findIn } from "../src/search/match.ts";
+import { offersLanguage } from "../src/speech-languages.ts";
+import { settingsGroupsOn } from "../src/settings-meta.ts";
 import { focusAtRow, Settings, type SettingsSection } from "../src/Settings.tsx";
 
 // Drawn once on the server: a store's snapshot is its current one.
@@ -92,14 +95,17 @@ function draw(
   host = info,
   limits?: ProviderLimits,
   device: Partial<ClawtrateBridge> = {},
+  keeps: { botTeams?: boolean } = {},
+  homes?: BotHome[],
 ): string {
-  const connection = connectionOf(engine);
+  const connection = { ...connectionOf(engine), ...keeps };
   const accounts: AccountsState = { ...ready, accounts: list };
   const state: ClawtrateState = {
     ...initialState,
     connection,
     accounts,
     ...(limits && { usage: { ...initialState.usage!, limits } }),
+    ...(homes && { botHomes: homes }),
   };
   const bridge = {
     info: host,
@@ -241,6 +247,57 @@ describe("Settings on the engine", () => {
   it("Updates: the app's own updates alone, no OpenClaw", () => {
     expect(draw("updates", true)).not.toContain("OpenClaw");
     expect(groups(draw("updates", true))).toEqual(["Clawtrate on this device", "Your computers"]);
+  });
+
+  it("#4658: Updates lists each other computer with its engine's version, and each row opens its computer's page", () => {
+    const home = (id: string, change: Partial<BotHome>): BotHome => ({
+      id,
+      name: id,
+      kind: "code",
+      current: false,
+      connected: true,
+      gatewayId: `${id}-engine`,
+      bots: [],
+      tasksByBot: {},
+      ...change,
+    });
+    const rows = (homes: BotHome[]) =>
+      [
+        ...draw("updates", true, [CODEX], info, undefined, {}, {}, homes).matchAll(
+          /<(button|div)[^>]*data-testid="updates-(?:other-)?computer".*?<\/\1>/g,
+        ),
+      ].map(([html, tag]) => [tag, html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|")]);
+    const studio = home("studio", { current: true, engineVersion: "2026.10.6" });
+    const here = home("this Mac", { kind: "here", engineVersion: "1.0.0" });
+    expect(
+      rows([
+        here,
+        studio,
+        home("homelab", { kind: "ssh", engineVersion: "0.9.0" }),
+        // An engine from before it said its version.
+        home("shed", {}),
+        home("attic", { connected: false }),
+      ]),
+    ).toEqual([
+      ["button", "|studio|Engine 2026.10.6|"],
+      ["button", "|This Mac|Engine 1.0.0|"],
+      ["button", "|homelab|Engine 0.9.0|"],
+      ["button", "|shed|"],
+      ["button", "|attic|Offline|"],
+    ]);
+    // Two of one name, and this Mac's two sides, each as Computers names it.
+    expect(
+      rows([
+        home("a1b2", { name: "studio · A1B2", current: true }),
+        home("c3d4", { name: "studio · C3D4", engineVersion: "0.9.0" }),
+      ]).map(([, words]) => words),
+    ).toEqual(["|studio · A1B2|Engine 2026.10.6|", "|studio · C3D4|Engine 0.9.0|"]);
+    expect(
+      rows([
+        home("here", { name: "This Mac, while Clawtrate is open", kind: "here", current: true }),
+        home("background", { name: "This Mac", thisMac: true, engineVersion: "0.9.0" }),
+      ]).map(([, words]) => words),
+    ).toEqual(["|This Mac, while Clawtrate is open|Engine 2026.10.6|", "|This Mac|Engine 0.9.0|"]);
   });
 
   it("#4655: Usage: the plans' limits, and no figure of what bots used until it is read; no budgets", () => {
@@ -389,6 +446,27 @@ describe("Settings on the engine", () => {
   });
 });
 
+describe("#4322: Bot teams in Settings", () => {
+  const names = (engine: boolean, teams: boolean) =>
+    settingsGroupsOn(engine, { ...ALL_SHOWN, teams }).map(([group, entries]) => [
+      group,
+      entries.map(([id]) => id),
+    ]);
+
+  it("#4322: the page is listed in Bots between Usage and Skills, only on an engine that keeps teams", () => {
+    expect(names(true, true)).toContainEqual(["Bots", ["accounts", "usage", "teams", "skills"]]);
+    expect(names(true, false)).toContainEqual(["Bots", ["accounts", "usage", "skills"]]);
+    expect(names(false, true)).toContainEqual(["Bots", ["accounts", "usage"]]);
+  });
+
+  it("#4322: search offers Bot teams by its name, only where Settings lists it", () => {
+    const found = (teams: boolean) =>
+      settingEntries(true, { ...ALL_SHOWN, teams }).filter(([, name]) => findIn(name, "bot team"));
+    expect(found(true).map(([section]) => section)).toEqual(["teams"]);
+    expect(found(false)).toEqual([]);
+  });
+});
+
 describe("#3737: Settings in plain words", () => {
   it("#3737: General says when a reply stops", () => {
     for (const engine of [true, false]) {
@@ -475,7 +553,32 @@ describe("#3737: Settings in plain words", () => {
 });
 
 /** Every page that has something in it on some devices or engines, here with something in it. */
-const ALL_SHOWN = { access: true, computerUse: true, notifications: true, voice: true };
+const ALL_SHOWN = {
+  access: true,
+  computerUse: true,
+  teams: true,
+  skills: true,
+  notifications: true,
+  voice: true,
+  languages: true,
+};
+
+it.each(["about you", "memory about you", "remember"])(
+  "#4658: searching %s finds General, only where it has its About you row",
+  (query) => {
+    const found = (aboutYou: boolean) =>
+      settingEntries(true, ALL_SHOWN, aboutYou)
+        .filter(
+          ([, name, line, also = []]) =>
+            findIn(name, query) ||
+            (line !== null && findIn(line, query)) ||
+            also.some((word) => findIn(word, query)),
+        )
+        .map(([section]) => section);
+    expect(found(true)).toEqual(["general"]);
+    expect(found(false)).toEqual([]);
+  },
+);
 
 describe("#4654: what has moved is found by its old words", () => {
   const found = (engine: boolean, query: string) =>
@@ -491,6 +594,8 @@ describe("#4654: what has moved is found by its old words", () => {
   it.each([
     ["quiet hours", "notifications", "quiet-hours-switch"],
     ["dictate", "voice", "dictate-switch"],
+    ["microphone", "voice", "dictate-switch"],
+    ["language", "voice", "voice-language"],
     ["subscriptions", "accounts", null],
     ["your plan", "usage", null],
     ["app access", "access", null],
@@ -501,12 +606,109 @@ describe("#4654: what has moved is found by its old words", () => {
 
   it.each([
     ["notifications", "Notifications", 'data-testid="quiet-hours-switch"'],
-    ["voice", "Voice", 'id="dictate-switch"'],
+    ["voice", "Voice", 'data-testid="dictate-switch"'],
     ["gateway", "Computers", 'data-testid="settings-your-phone"'],
   ] as const)("#4654: search's row on %s is drawn on the page it opens", (section, title, row) => {
     const html = draw(section, true, [CODEX], info, undefined, macWith());
     expect(html).toContain(`<h3 id="b-section-title" tabindex="-1">${title}`);
     expect(html).toContain(row);
+  });
+
+  it("#4654: every heading and row a page draws on the engine is found by its own name, at that page", () => {
+    // A row's title, past the tags it starts with.
+    const titles = (html: string) =>
+      [...html.matchAll(/id="[^"]*-title">(?:<[a-z][^>]*>)*([^<]+)/g)].map(([, title]) => title!);
+    const plain = (text = "") =>
+      text.replaceAll("&amp;", "&").replaceAll("&quot;", '"').replaceAll("&lt;", "<").trim();
+    // What the page lists, not the page's own: the subscription and the computer drawn here.
+    const listed = new Set(["Codex", "This Mac"]);
+    const missing: string[] = [];
+    const walked: string[] = [];
+    for (const [section, title] of settingEntries(true, ALL_SHOWN)) {
+      const html = draw(section, true, [CODEX], info, LIMITS, macWith());
+      // The page from its title on, where it is the one drawn: not every page has its state here.
+      const at = html.indexOf(`<h3 id="b-section-title" tabindex="-1">${title}`);
+      if (at === -1) continue;
+      walked.push(section);
+      const page = html.slice(at);
+      for (const name of new Set([...groups(page), ...titles(page)].map(plain)))
+        if (!listed.has(name) && !found(true, name).some(([at]) => at === section))
+          missing.push(`${section}: ${name}`);
+    }
+    expect(missing).toEqual([]);
+    // Every page but Skills and Bot teams, which the engine drawn here keeps none of.
+    expect(walked).toEqual(
+      settingEntries(true, ALL_SHOWN)
+        .map(([section]) => section)
+        .filter((section) => section !== "skills" && section !== "teams"),
+    );
+  });
+
+  it("#4654: limit finds Plan limits under Usage, and sound finds Notifications", () => {
+    expect(found(true, "limit")).toContainEqual(["usage", null]);
+    expect(found(true, "sound")).toEqual([["notifications", null]]);
+  });
+
+  it("#4658: spoken replies, their speed and their sample are found at their rows, only where Voice has them", () => {
+    const at = (query: string, replies: boolean) =>
+      settingEntries(true, { ...ALL_SHOWN, replies })
+        .filter(([, , , also = []]) => also.some((word) => findIn(word, query)))
+        .map(([section]) => [section, settingRow(true, section, query)]);
+    for (const [query, row] of [
+      ["spoken replies", "voice-choice"],
+      ["sample", "voice-sample"],
+      ["speed", "voice-speed"],
+    ] as const) {
+      expect(at(query, true)).toEqual([["voice", row]]);
+      expect(at(query, false)).toEqual([]);
+    }
+    expect(found(true, "voice")).toEqual([["voice", null]]);
+  });
+
+  it("#4658: a speech key and its services find Voice only where it offers them", () => {
+    const at = (query: string, services: boolean) =>
+      settingEntries(true, { ...ALL_SHOWN, services })
+        .filter(([, , , also = []]) => also.some((word) => findIn(word, query)))
+        .map(([section]) => [section, settingRow(true, section, query) ?? null]);
+    for (const [query, row] of [
+      ["transcribe", "voice-transcribe"],
+      ["Transcribe with", "voice-transcribe"],
+      ["Privacy and billing", null],
+      ["Use your own API", "voice-own-api"],
+      ["API key", "voice-own-api"],
+      ["ElevenLabs", "voice-own-api"],
+    ] as const) {
+      expect(at(query, true), query).toEqual([["voice", row]]);
+      expect(at(query, false), query).toEqual([]);
+    }
+  });
+
+  it("#4658: with Dictation Off, Dictate's words lead to what turns it on again, whose switch isn't there", () => {
+    for (const query of ["dictate", "dictation", "microphone"]) {
+      expect(settingRow(true, "voice", query, true), query).toBe("voice-transcribe");
+      expect(settingRow(true, "voice", query, false), query).toBe("dictate-switch");
+    }
+    expect(settingRow(true, "voice", "language", true)).toBe("voice-language");
+    expect(settingRow(true, "notifications", "quiet hours", true)).toBe("quiet-hours-switch");
+  });
+
+  it("#4658: language finds Voice only where there is another one to pick", () => {
+    const at = (languages: boolean) =>
+      settingEntries(true, { ...ALL_SHOWN, languages })
+        .filter(([, , , also = []]) => also.some((word) => findIn(word, "language")))
+        .map(([section]) => section);
+    expect([at(true), at(false)]).toEqual([["voice"], []]);
+    for (const [read, offers] of [
+      [null, false],
+      [{ chosen: null, own: "en-US", here: ["en-US"] }, false],
+      [{ chosen: null, own: null, here: [] }, false],
+      [{ chosen: null, own: null, here: null }, false],
+      [{ chosen: null, own: "en-US", here: ["de-DE", "en-US"] }, true],
+      [{ chosen: null, own: null, here: ["en-US"] }, true],
+      [{ chosen: "nl-NL", own: "en-US", here: ["en-US"] }, true],
+      [{ chosen: "nl-NL", own: null, here: null }, true],
+    ] as const)
+      expect(offersLanguage(read), JSON.stringify(read)).toBe(offers);
   });
 
   it("#4654: Notifications and Voice are listed only where this device has them", () => {
@@ -552,6 +754,54 @@ describe("#4654: what has moved is found by its old words", () => {
     expect(at(false, [bot])).not.toContain("Computer use");
   });
 
+  it("#4654: every page in the list has an icon of its own, Computer use and Computers too", () => {
+    const html = draw("general", true, [CODEX], info, undefined, {
+      ...macWith(),
+      getState: () =>
+        ({
+          ...initialState,
+          connection: connectionOf(true),
+          connections: { accounts: [{ id: "g", email: "pip@example.com" }] },
+          accounts: ready,
+          bots: [{ id: "pip", name: "Pip", canUseMac: true }],
+        }) as unknown as ClawtrateState,
+    });
+    const icons = [...html.matchAll(/class="b-nav-item"[^>]*><svg[^>]*>(.*?)<\/svg>/g)];
+    expect(icons).toHaveLength(12);
+    expect(new Set(icons.map(([, drawn]) => drawn)).size).toBe(12);
+  });
+
+  it("#4657: with no bot yet, Computer use is listed in the Mac app on an engine that offers its Mac, and its page opens there", () => {
+    const at = (connection: Partial<ConnectionState>, device: Partial<ClawtrateBridge>) =>
+      draw("computer-use", true, [CODEX], info, undefined, {
+        ...device,
+        getState: () => ({
+          ...initialState,
+          accounts: ready,
+          bots: [],
+          connection: {
+            ...connectionOf(true),
+            scopes: ["read", "operate", "manage", "owner"],
+            macComputer: true,
+            ...connection,
+          },
+        }),
+      });
+    const macApp = { macPermissions: { read: async () => ({}), open: () => {} } };
+    const html = at({}, macApp);
+    expect(nav(html)).toContain("Computer use");
+    expect(html).toContain('data-testid="computer-use"');
+    // Not on Linux, in a browser, on another computer, nor where the engine offers no Mac.
+    const added = { name: "studio", host: "studio", current: true, here: "this Mac" };
+    for (const other of [
+      at({ macComputer: false }, {}),
+      at({}, {}),
+      at({ otherComputer: added } as Partial<ConnectionState>, macApp),
+      at({ macComputer: false }, macApp),
+    ])
+      expect(nav(other)).not.toContain("Computer use");
+  });
+
   it("#4654: searching quiet hours with notifications off leaves focus on the page's title, the switch in view", () => {
     // Notifications off: the quiet hours' switch is there, switched off.
     const html = draw("notifications", true, [CODEX], info, undefined, macWith(false));
@@ -591,6 +841,8 @@ describe("#4654: every way into Settings still lands on its page", () => {
   const PAGES: Array<[SettingsSection, string]> = [
     ["accounts", "Providers"],
     ["usage", "Usage"],
+    ["access", "Connections"],
+    ["teams", "Bot teams"],
     ["gateway", "Computers"],
     ["general", "General"],
     ["appearance", "Appearance"],
@@ -598,10 +850,30 @@ describe("#4654: every way into Settings still lands on its page", () => {
     ["allowed", "Allowed without asking"],
     ["updates", "Updates"],
     ["advanced", "Advanced"],
+    ["voice", "Voice"],
   ];
 
   it.each(PAGES)("#4654: opening Settings at %s shows %s", (section, title) => {
-    expect(draw(section, true)).toContain(`<h3 id="b-section-title" tabindex="-1">${title}`);
+    // Voice is a page only on a host that has it, as is what leads there; Bot teams only on an
+    // engine that keeps them; Connections only where there is something to connect, here Slack.
+    const slack = {
+      ...macWith(),
+      getState: () => ({
+        ...initialState,
+        connection: { ...connectionOf(true), botTeams: true },
+        accounts: { ...ready, accounts: [CODEX] },
+        serviceLinks: {
+          reviewed: 0,
+          offered: ["slack" as const],
+          reachable: true,
+          links: [],
+          cannotLink: [],
+          linking: null,
+        },
+      }),
+    };
+    const html = draw(section, true, [CODEX], info, undefined, slack, { botTeams: true });
+    expect(html).toContain(`<h3 id="b-section-title" tabindex="-1">${title}`);
   });
 
   it("#4654: every page the app opens Settings at is one of them", () => {
@@ -619,7 +891,15 @@ describe("#4654: every way into Settings still lands on its page", () => {
     };
     walk(new URL("../src/", import.meta.url));
     walk(new URL("../../../apps/desktop/src/", import.meta.url));
-    expect([...opened].sort()).toEqual(["accounts", "appearance", "gateway", "updates"]);
+    expect([...opened].sort()).toEqual([
+      "access",
+      "accounts",
+      "appearance",
+      "gateway",
+      "teams",
+      "updates",
+      "voice",
+    ]);
     for (const section of opened) expect(PAGES.map(([id]) => id)).toContain(section);
   });
 });

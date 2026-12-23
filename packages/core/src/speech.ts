@@ -1,6 +1,7 @@
 // Speech on the device: what a host offers the composer's Dictate (the bridge's `speech`). The
 // microphone and the recognizer are the device's own; the engine and the bot receive nothing from
-// it. A host with no on-device recognition offers no source, and the composer shows no microphone.
+// it. Where the person chose a speech service, the host sends that service the recording instead and
+// reports its words. A host with no on-device recognition offers no source, and the composer shows no microphone.
 // The scripted source below stands in for a real one in the tests and the fixture mode: no check
 // ever runs a real recognizer or asks the system for the microphone.
 
@@ -17,8 +18,63 @@ export type SpeechEvent =
   | { kind: "level"; level: number }
   /** The system refused the microphone or speech recognition: nothing was heard. */
   | { kind: "refused"; what: SpeechAccess }
-  /** Listening stopped on its own; `message` says why, in a sentence. */
-  | { kind: "failed"; message: string };
+  /**
+   * Listening stopped on its own; `message` says why, in a sentence. `language`: the device doesn't
+   * recognize the language the person chose, so another choice is the way on. `kept`: the recording
+   * is held for `again`. `key`: another key for the service may be the way on.
+   */
+  | {
+      kind: "failed";
+      message: string;
+      language?: true | undefined;
+      kept?: true | undefined;
+      key?: true | undefined;
+    }
+  /** A recording for a service is as long as it can be. The microphone goes off, as at `finish`. */
+  | { kind: "limit" }
+  /** The microphone is off, and the recording is on its way to the person's speech service. */
+  | { kind: "sending" };
+
+/** What Dictate and calls listen for, and what else they could. Languages are named by their tag. */
+export type SpeechLanguages = {
+  /** The person's choice, or null for the device's own language. */
+  chosen: string | null;
+  /** The one of `here` the device's own language is heard as, or null where it isn't recognized. */
+  own: string | null;
+  /** The languages recognized on the device now, or null when they couldn't be read. */
+  here: readonly string[] | null;
+};
+
+/** The speech services a person can use with an account of their own. One entry a service. */
+export const SPEECH_SERVICES = {
+  openai: { name: "OpenAI" },
+  elevenlabs: { name: "ElevenLabs" },
+} as const;
+export type SpeechServiceId = keyof typeof SPEECH_SERVICES;
+export const isSpeechService = (value: unknown): value is SpeechServiceId =>
+  typeof value === "string" && Object.hasOwn(SPEECH_SERVICES, value);
+
+/** The longest recording for a service: the microphone goes off then, and it is sent. */
+export const MAX_RECORDING_MS = 10 * 60_000;
+
+/** Said of a recording that waits: only the person's Discard, or its words in the box, end that. */
+export const RECORDING_KEPT = "Your recording is still here until you quit Clawtrate.";
+/** The same with another service chosen, or none: it goes to no other than the one it was made for. */
+export const recordingFor = (service: SpeechServiceId) =>
+  `This recording is for ${SPEECH_SERVICES[service].name}. To transcribe it, choose ${SPEECH_SERVICES[service].name} in Settings › Voice.`;
+
+/** What turns Dictate's speech into text: the device, a service the person said yes to, or nothing. */
+export type SpeechWith = "device" | "off" | SpeechServiceId;
+
+/** What a page is told of the services. Never a key, nor any part of one. */
+export type SpeechServices = {
+  /** A service here is also the person's yes to it: leaving it takes the yes back. */
+  dictation: SpeechWith;
+  /** The services this device can keep a key for: none where it has no secure storage. */
+  offered: readonly SpeechServiceId[];
+  /** Those it keeps a key for. */
+  keys: readonly SpeechServiceId[];
+};
 
 /**
  * One listening, from `listen` until one of its two ways out, called exactly once: `finish` when
@@ -35,6 +91,12 @@ export type SpeechListening = {
    * reported after it, and a permission answered after it starts nothing.
    */
   cancel(): void;
+  /**
+   * In place of `cancel`, when the person left: a recording for a service is held for `again`, and
+   * nothing is sent. With a service, `cancel` or `keep` may also follow `finish`, while the words
+   * are on their way.
+   */
+  keep?(): void;
 };
 
 export type SpeechSource = {
@@ -43,6 +105,13 @@ export type SpeechSource = {
    * Everything heard comes to `report`, until the listening is finished or cancelled.
    */
   listen(report: (event: SpeechEvent) => void): SpeechListening;
+  /**
+   * Send the held recording once more, to the service it was made for: only on a real press, and
+   * never by itself. Reported as a listening after its `finish`.
+   */
+  again?(report: (event: SpeechEvent) => void): SpeechListening;
+  /** Let the held recording go. */
+  drop?(): void;
   /** Native hide or minimize. Where present this replaces document visibility, which includes occlusion. */
   onWindowHidden?(listener: () => void): () => void;
   /** Open the system's privacy settings for what was refused. Absent where there are none. */
@@ -57,6 +126,36 @@ export type SpeechSource = {
     set(on: boolean): void;
     /** Heard after each answer to a press, also when the switch couldn't change. */
     subscribe(listener: () => void): () => void;
+  };
+  /**
+   * Where present, the person can choose the language Dictate and calls listen for (Settings ›
+   * Voice). The host keeps the choice, and takes only one its device recognizes. Its functions may
+   * be called unbound.
+   */
+  languages?: {
+    /** Read anew each time. */
+    read(): Promise<SpeechLanguages>;
+    /** Choose one, or null for the device's own; answers with what is kept then. */
+    choose(language: string | null): Promise<SpeechLanguages>;
+  };
+  /**
+   * Where present, the person can have a speech service turn Dictate's recordings into text, with
+   * their own account (Settings › Voice). The host keeps the keys and the choice. A change answers
+   * with a sentence when it couldn't be made whole. Its functions may be called unbound.
+   */
+  services?: {
+    /** Null until the host has said. */
+    now(): SpeechServices | null;
+    subscribe(listener: () => void): () => void;
+    /**
+     * The person's yes to a service, with its key, or null for the one already kept. Only a real
+     * press of the sheet's button counts; the host refuses any other.
+     */
+    use(service: SpeechServiceId, key: string | null): Promise<string | null>;
+    /** Leave a service, for the device or for no Dictate at all. The key stays. */
+    leave(dictation: "device" | "off"): Promise<string | null>;
+    /** Take every key and every yes away. Dictate goes back to the device. */
+    disconnect(): Promise<string | null>;
   };
 };
 
@@ -73,6 +172,8 @@ export type ScriptedSpeech = SpeechSource & {
   readonly finishes: number;
   /** How many times a listening was cancelled. */
   readonly cancels: number;
+  /** How many times a listening was ended with its recording kept, sent again, and let go. */
+  readonly kept: { keeps: number; agains: number; drops: number };
   /** Whether a listening may still report something. */
   readonly listening: boolean;
   /** Whether the microphone is on: the system said yes, and the listening hasn't ended. */
@@ -85,18 +186,25 @@ export type ScriptedSpeech = SpeechSource & {
  * A source that plays `script` to each listening. Timed (the default), each step waits its
  * `after` on the page's own timers, which a check's page clock drives; `stepped`, a step comes only
  * when `step()` is called. `finish` stops the script and plays what `onFinish` gives for the words
- * heard so far (by default nothing: no settled words come); `cancel` stops everything.
+ * heard so far (by default nothing: no settled words come); `cancel` stops everything. `onAgain`: a
+ * recording can be sent again, and this is what comes of it.
  */
 export function scriptedSpeech(
   script: readonly SpeechStep[],
   {
     stepped = false,
     onFinish = () => [],
-  }: { stepped?: boolean; onFinish?: (heard: string) => readonly SpeechStep[] } = {},
+    onAgain,
+  }: {
+    stepped?: boolean;
+    onFinish?: (heard: string) => readonly SpeechStep[];
+    onAgain?: () => readonly SpeechStep[];
+  } = {},
 ): ScriptedSpeech {
   let listens = 0;
   let finishes = 0;
   let cancels = 0;
+  const kept = { keeps: 0, agains: 0, drops: 0 };
   let microphoneOn = false;
   type Open = {
     report: (event: SpeechEvent) => void;
@@ -132,34 +240,56 @@ export function scriptedSpeech(
     }, open.steps[open.next]!.after);
   };
 
+  const open = (
+    report: (event: SpeechEvent) => void,
+    steps: readonly SpeechStep[],
+  ): SpeechListening => {
+    stopTimer();
+    microphoneOn = false;
+    const open: Open = { report, steps, next: 0, heard: "" };
+    current = open;
+    schedule();
+    const stop = () => {
+      if (current !== open) return;
+      current = null;
+      stopTimer();
+      microphoneOn = false;
+    };
+    return {
+      finish() {
+        finishes += 1;
+        if (current !== open) return;
+        stopTimer();
+        microphoneOn = false;
+        // Only what comes after the microphone is left to come.
+        open.steps = onFinish(open.heard).filter(
+          ({ event }) => event.kind !== "level" && event.kind !== "ready",
+        );
+        open.next = 0;
+        schedule();
+      },
+      cancel() {
+        cancels += 1;
+        stop();
+      },
+      keep() {
+        kept.keeps += 1;
+        stop();
+      },
+    };
+  };
   return {
     listen(report) {
       listens += 1;
-      stopTimer();
-      microphoneOn = false;
-      const open: Open = { report, steps: script, next: 0, heard: "" };
-      current = open;
-      schedule();
-      return {
-        finish() {
-          finishes += 1;
-          if (current !== open) return;
-          stopTimer();
-          microphoneOn = false;
-          // Only the settled words are left to come.
-          open.steps = onFinish(open.heard).filter((step) => step.event.kind === "words");
-          open.next = 0;
-          schedule();
-        },
-        cancel() {
-          cancels += 1;
-          if (current !== open) return;
-          current = null;
-          stopTimer();
-          microphoneOn = false;
-        },
-      };
+      return open(report, script);
     },
+    ...(onAgain && {
+      again(report: (event: SpeechEvent) => void) {
+        kept.agains += 1;
+        return open(report, onAgain());
+      },
+      drop: () => void (kept.drops += 1),
+    }),
     openSettings(what) {
       settingsOpened = what;
     },
@@ -173,6 +303,7 @@ export function scriptedSpeech(
     get cancels() {
       return cancels;
     },
+    kept,
     get listening() {
       return current !== null && current.next < current.steps.length;
     },

@@ -1,0 +1,53 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+      - button "Skills"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "tide-table":
+  - button "Back to Skills": Skills
+  - heading "tide-table" [level=3]
+  - group "On these bots":
+    - heading "On these bots" [level=4]
+    - text: Juniper
+    - switch "Juniper"
+    - text: Marlow
+    - switch "Marlow"
+    - text: Otto Clawtrate can't write to this bot's skills folder, so this skill isn't up to date there. The next run tries again.
+    - switch "Otto" [checked]
+    - text: Pip
+    - switch "Pip"
+    - text: Quartermaster of the Family Calendar and the Errands Clawtrate can't write to this bot's skills folder, so this skill isn't up to date there. The next run tries again.
+    - switch "Quartermaster of the Family Calendar and the Errands" [checked]
+    - paragraph: They follow one text. A change here reaches all of them.
+  - group "What it says":
+    - heading "What it says" [level=4]
+    - button "Edit tide-table": Edit
+    - paragraph: Reads the tide table of a harbor
+    - paragraph: Ask which harbor.
+  - button "Delete skill"
+  - status
+- status

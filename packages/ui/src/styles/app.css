@@ -97,6 +97,10 @@ textarea {
   stroke-linejoin: round;
 }
 
+.icon-24 {
+  stroke-width: 1.82;
+}
+
 /* Controls ---------------------------------------------------------------- */
 
 /* Every icon control is a circle with a fill, so it reads as a target. */
@@ -1148,7 +1152,33 @@ textarea {
   + .history-section
   > .turn[data-role="user"]:first-child,
 .history-section:has(> .turn[data-role="user"]:last-child) + .turn[data-role="user"] {
-  margin-top: var(--chat-continuation-gap, 4px);
+  margin-top: var(--own-gap);
+}
+
+/* Each thing a bot says is a message of its own: further from the one before than a paragraph is
+   from the next (#4730). An action it took next stays with the words before it. */
+.turn {
+  --own-gap: var(--chat-continuation-gap, 4px);
+}
+
+.turn[data-role="assistant"]:not(:has(> .action:first-child)) {
+  --own-gap: calc(var(--chat-continuation-gap, 4px) + 8px);
+}
+
+/* The person's message, after what the bot did before it (`followsCall`). */
+:is(.action, .thought, .run-line, .card, .messaged, .peer-line) + .turn[data-role="user"] {
+  margin-top: var(--chat-gap, var(--space-4));
+}
+
+/* And what the bot does after the person's message, as far from it: every card of the family, a
+   question's and an approval's among them (#4731). */
+.turn[data-role="user"] + :is(.action, .thought, .run-line, .card, .messaged, .peer-line),
+.history-section:has(> .turn[data-role="user"]:last-child)
+  + :is(.action, .thought, .run-line, .card, .messaged, .peer-line),
+.history-section:has(> .turn[data-role="user"]:last-child)
+  + .history-section
+  > :is(.action, .thought, .run-line, .card, .messaged, .peer-line):first-child {
+  margin-top: var(--chat-gap, var(--space-4));
 }
 
 .history-section:has(> .card:last-child)
@@ -1251,6 +1281,37 @@ textarea {
 .event-line[data-side="center"] {
   margin-right: auto;
   margin-left: auto;
+}
+
+/* A quiet line that opens what it says when pressed. */
+.engine-line-open {
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+
+.engine-line-open > span {
+  white-space: nowrap;
+}
+
+.engine-line-open .icon {
+  width: 12px;
+  height: 12px;
+  margin-left: 5px;
+  color: var(--text-faint);
+  vertical-align: -1px;
+}
+
+.engine-line-open:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* The shell's .jump-latest: a pill centred over the foot of the transcript,
@@ -3789,40 +3850,6 @@ button.thread-link:hover {
   container-type: inline-size;
 }
 
-/* General's, Notifications' and Voice's cards: a row's name is its title, with its grey line under
-   it; a field's error and the quiet hours' times sit inside the card under their row. */
-:is(.settings-general, .settings-notifications, .settings-voice)
-  .settings-card
-  > .b-row
-  > span:first-child,
-:is(.settings-general, .settings-notifications, .settings-voice)
-  .settings-card
-  button.b-open
-  > span:first-child {
-  font-size: var(--text-base);
-  font-weight: var(--weight-strong);
-  line-height: 1.3;
-}
-
-:is(.settings-general, .settings-notifications, .settings-voice) .settings-card small {
-  font-size: var(--text-sm);
-  font-weight: var(--weight-regular);
-  line-height: 1.4;
-  color: var(--text-muted);
-}
-
-/* As an "i"'s card in a card is inset. */
-:is(.settings-general, .settings-notifications, .settings-voice) .settings-card > .form-error {
-  display: block;
-  padding: 10px 12px;
-}
-
-:is(.settings-general, .settings-notifications, .settings-voice)
-  .settings-card
-  > .quiet-hours-times {
-  gap: 8px 20px;
-}
-
 /* "Details ›" and "Open ›": a quiet word with its chevron, never a pill. */
 .settings-card-open {
   display: inline-flex;
@@ -5058,6 +5085,11 @@ button.settings-card-open:hover {
 
 .task-list .task-more {
   font-size: var(--text-sm);
+}
+
+/* A routine's runs start under its name, past its clock. */
+.task-list > li[data-run] > .task {
+  padding-left: 33px;
 }
 
 .task-list .archived-group {

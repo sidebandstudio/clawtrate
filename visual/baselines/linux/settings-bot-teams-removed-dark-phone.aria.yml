@@ -1,0 +1,27 @@
+- status
+- region "Bot teams":
+  - button "Back to settings"
+  - heading "Bot teams" [level=3]
+  - button "Describe a team"
+  - button "New team"
+  - status:
+    - text: Bot team removed
+    - button "Undo"
+    - button "Dismiss notice"
+  - region "Release check":
+    - heading "Release check" [level=4]
+    - paragraph: 2 bots · Otto leads
+    - button "Open chat"
+  - group "How they work":
+    - heading "How they work" [level=4]
+    - button "Edit team"
+    - paragraph: Say whether this week's version is ready to go out.
+    - text: Otto Lead Decide, and say why. Marlow Read the notes for mistakes.
+  - group "Collaboration":
+    - heading "Collaboration" [level=4]
+    - text: Messages Each bot sends its replies to Otto only. Through the lead
+    - button "Ask a bot to change this team": Ask a bot to change this team Review a new goal, lead or role.
+  - paragraph: Each bot keeps its own permissions. Joining a team shares no logins or private chats.
+  - button "Remove team"
+  - status
+- status

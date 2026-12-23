@@ -15,7 +15,7 @@ import { createPortal } from "react-dom";
 import { LogoShapes } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
 import codexColor from "../assets/codex-color.svg";
-import { BackIcon, ChevronIcon } from "../icons.tsx";
+import { BackIcon, CheckIcon, ChevronIcon } from "../icons.tsx";
 import "../bots/bots.css";
 import "./parts.css";
 
@@ -105,11 +105,14 @@ export function PageAction({ children }: { children: ReactNode }) {
  */
 export function SettingsGroup({
   heading,
+  headingRef,
   action,
   foot,
   children,
 }: {
   heading?: ReactNode;
+  /** The heading, where the keyboard may be put once what it was on in the group has gone. */
+  headingRef?: Ref<HTMLHeadingElement> | undefined;
   /** A small control at the heading's right end. */
   action?: ReactNode;
   foot?: ReactNode;
@@ -125,7 +128,9 @@ export function SettingsGroup({
     >
       {named && (
         <div className="sp-group-head">
-          <h4 id={`${id}-heading`}>{heading}</h4>
+          <h4 id={`${id}-heading`} ref={headingRef} tabIndex={headingRef ? -1 : undefined}>
+            {heading}
+          </h4>
           {action}
         </div>
       )}
@@ -281,6 +286,36 @@ export function SettingsOpenRow({
   );
 }
 
+/** A row to pick from a list: the whole row is the button, and the one in use ends in a check. */
+export function SettingsChoiceRow({
+  icon,
+  title,
+  line,
+  chosen,
+  onChoose,
+  testId,
+}: Pick<RowLook, "icon" | "title" | "line" | "testId"> & {
+  chosen: boolean;
+  onChoose: () => void;
+}) {
+  const id = useId();
+  return (
+    <button
+      type="button"
+      className="sp-row"
+      aria-pressed={chosen}
+      data-testid={testId}
+      aria-labelledby={`${id}-title`}
+      aria-describedby={line ? `${id}-line` : undefined}
+      onClick={onChoose}
+    >
+      <RowIcon icon={icon} />
+      <RowWords id={id} title={title} line={line} />
+      {chosen && <CheckIcon className="sp-check" />}
+    </button>
+  );
+}
+
 /** A row with a switch at its right end, named by the row's title and described by its line. */
 export function SettingsSwitchRow({
   icon,
@@ -295,7 +330,10 @@ export function SettingsSwitchRow({
   disabled = false,
   busy = false,
   describedBy,
+  beside,
 }: RowLook & {
+  /** A small choice before the switch; under the row's words where the column is narrow. */
+  beside?: ReactNode;
   on: boolean;
   onToggle: () => void;
   disabled?: boolean | undefined;
@@ -309,6 +347,7 @@ export function SettingsSwitchRow({
     <div className="sp-row">
       <RowIcon icon={icon} tile={tile} agent={agent} />
       <RowWords id={id} title={title} line={line} info={info} />
+      {beside && <span className="sp-beside">{beside}</span>}
       <button
         type="button"
         className="b-switch"

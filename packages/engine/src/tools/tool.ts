@@ -17,9 +17,10 @@ import type {
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import type { FileStore } from "./files.ts";
 import type { OutgoingFile } from "./outgoing.ts";
-import type { FilesRefused } from "../wire/frames.ts";
+import type { FilesRefused, MemoryScope } from "../wire/frames.ts";
 import type { TurnSignIn } from "./sign-in.ts";
 import type { TurnReads } from "./turn-reads.ts";
+import type { T3CodeReach } from "./t3code.ts";
 
 /** What a tool may use. The bot and task are the token's; a tool never takes them from its input. */
 export interface ToolContext {
@@ -43,6 +44,8 @@ export interface ToolContext {
   readonly computers?: ComputerRequests;
   /** What a sentence calls the engine's computer now (`computerNames`), if known. */
   computerName?(): string | undefined;
+  /** How T3 Code is reached on the engine's computer (#49); absent where the engine reaches none. */
+  readonly t3Code?: T3CodeReach;
   /** Where the bots' folders are. */
   readonly botsRoot: string;
   /**
@@ -50,6 +53,8 @@ export interface ToolContext {
    * file of the folder here is read for it (`botFile`).
    */
   readonly elsewhere?: true;
+  /** The session is one for real work from a person's private chat (`tools/work.ts`). */
+  readonly work?: true;
   /**
    * The session's program was opened to ask before changes. It goes on as it was opened, whatever
    * the bot's setting says since: a change of that counts from the next run. "never": it can't be
@@ -58,7 +63,7 @@ export interface ToolContext {
   readonly asksChanges?: boolean | "never";
   /** The folder of the person's profile, in the engine's home. */
   readonly profile: string;
-  readonly files: Pick<FileStore, "hold" | "release">;
+  readonly files: Pick<FileStore, "hold" | "release" | "read">;
   /** The folder the person's files in this task are given to the bot from (`turns/files.ts`). */
   readonly taskFiles: string;
   /**
@@ -66,8 +71,15 @@ export interface ToolContext {
    * engine's own comes before a call.
    */
   readonly ownAsk?: true;
+  /**
+   * The call began with no access to the account it names (`google.ts`), and gets none however long
+   * it waits: `TurnReads.use` didn't look at it.
+   */
+  readonly noAccess?: true;
   /** The files the call would send, as they were when the person said yes to it (`asking.ts`). */
   readonly approved?: readonly OutgoingFile[];
+  /** Runs a write of the bot's memory (`MemoryPlace.saving`); absent where none is told. */
+  saving?(file: string, scope: MemoryScope, save: () => void): void;
   /** Removes the stored files no task holds. */
   sweepFiles(): void;
   /**
@@ -82,6 +94,8 @@ export interface ToolContext {
    * written; undefined when it would not be.
    */
   refusal(kind: string, payload: Payload): string | undefined;
+  /** Counts the call as one that waits, not one at work, until `work` ends (`MAX_CALLS_IN_FLIGHT`). */
+  waitsFor<T>(work: Promise<T>): Promise<T>;
   /** The first event from now on that `match` takes; undefined when the call ends first. */
   nextEvent(match: (event: StoredEvent) => boolean): Promise<StoredEvent | undefined>;
   /**
@@ -100,6 +114,8 @@ export interface ToolContext {
    * for is done, once more was waited for after it.
    */
   ruledOut?(): boolean;
+  /** For such a tool: whether the bot asks before each use of it, as `askPerson` does for others. */
+  ruleAsked?(): boolean;
   /**
    * A place among the calls waiting on another task's turn, and what gives it back; undefined
    * when `MAX_WAITING_CALLS` already wait.
@@ -128,6 +144,8 @@ export interface ToolContext {
   tellStarted?(taskId: string): void;
   /** The call's work item, when the call came with its ticket and the item's id is a short name. */
   readonly itemId?: string;
+  /** The call's work item is known: now (`itemId`), or by its receipt once the call is done. */
+  readonly itemKnown?: true;
   /**
    * Whether the running turn has only the original owner's own words (`turns/speaker.ts`).
    * Absent, or not known, it has not.
@@ -139,6 +157,8 @@ export interface ToolContext {
    * (`turns/speaker.ts`). Absent, or not known, they did not.
    */
   ownersWords?(turnId: string): readonly string[] | undefined;
+  /** The bot asks first, and this call had no card as `Tool.allowed` said it needs none. */
+  readonly unasked?: true;
   /** Whether the run still asks before changes after a card turned that off for the next one. */
   stillAsks?(turnId: string | undefined): boolean;
   /** Holds each turn to reading others' chats or using the owner's accounts (`turn-reads.ts`). */
@@ -291,7 +311,8 @@ export function askedBefore(
     if (handoff.tool === "start_task" && (handoff.replyBack || handoff.taskOnly)) continue;
     const ran = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
     if (ran === undefined) continue;
-    // Its own run stopped on a usage limit too. Nothing runs it again, so this turn asks again.
+    // Its own run stopped on a usage limit too. Outside a bot team's chat nothing runs it again, so
+    // this turn asks again.
     if (ran.status === "failed" && ran.failureKind === "usage-limit") continue;
     const asked = state.message(ran.messageId);
     const same =
@@ -444,17 +465,25 @@ export class ToolRefusal extends Error {
   readonly title: string | undefined;
   /** For a message to another bot, when it was refused for its files: why. */
   readonly files: FilesRefused | undefined;
+  /** As `ToolResult.placed`: a refused call that keeps what it did by its work item. */
+  readonly placed: ((itemId: string) => void) | undefined;
   constructor(
     message?: string,
     {
       title,
       files,
+      placed,
       ...options
-    }: ErrorOptions & { title?: string | undefined; files?: FilesRefused } = {},
+    }: ErrorOptions & {
+      title?: string | undefined;
+      files?: FilesRefused;
+      placed?: (itemId: string) => void;
+    } = {},
   ) {
     super(message, options);
     this.title = title;
     this.files = files;
+    this.placed = placed;
   }
 }
 
@@ -523,6 +552,11 @@ export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
    * can change while a card is up.
    */
   refusal?(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): string | undefined;
+  /**
+   * For a tool that asks first: whether what the person set already allows this very call, so nobody
+   * is asked about it. It only reads. `run` checks the same again, with `context.unasked` set.
+   */
+  allowed?(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): boolean;
   /**
    * For a tool that asks first: the files the call would send, read as they are now, or a refusal
    * with nobody asked. The card lists them, and `refusal` and `run` get them as `context.approved`.

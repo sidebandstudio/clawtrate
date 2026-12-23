@@ -1,5 +1,5 @@
 // A turn retried after a usage limit keeps what the turn before it made (#4233): a routine, a
-// file, a page, a brief and a card proposing one. Against a whole engine on a manual clock: the scripted agent calls the
+// file, a page, a brief, a card proposing one and a card proposing a bot team. Against a whole engine on a manual clock: the scripted agent calls the
 // engine's tools, stops on a usage limit, and the person has the run tried again at the reset. The
 // agent says what each tool told it, so a test reads those words from the chat.
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -41,7 +41,7 @@ const call = (tool: string, input: Record<string, unknown> = {}): ScriptStep[] =
 
 type Attempt = { taskId: string; turnId: string };
 
-/** An engine with one ready bot, Ada, whose turns play the steps each test gives. */
+/** An engine with the ready bots Ada and Bo, where Ada's turns play the steps each test gives. */
 async function engine(permissions: "ask" | "full" = "full") {
   const home = join(tempDir("engine-retry-keeps-"), "home");
   const clock = manualClock();
@@ -102,11 +102,12 @@ async function engine(permissions: "ask" | "full" = "full") {
   // Nothing waits for a card unless a test has Ada ask: what a call finds is the same either way.
   const ada = { name: "Ada", job: "", agent: "codex", permissions };
   const [botId] = await command("bot.create", ada);
+  await command("bot.create", { ...ada, name: "Bo" });
   await until(
     peer,
     (frame) =>
       frame.t === "shell" &&
-      (frame.bots as Frame[]).some((each) => each.id === botId && each.status === "ready"),
+      (frame.bots as Frame[]).filter((each) => each.status === "ready").length === 2,
   );
   peer.send({ t: "unfollow", stream: "shell" });
 
@@ -257,6 +258,11 @@ async function engine(permissions: "ask" | "full" = "full") {
       (await task(taskId)).messages.filter(
         (each) => (each.line as Frame | undefined)?.kind === "brief-proposed",
       ),
+    /** The cards proposing a bot team. */
+    teamCards: async (taskId: string) =>
+      (await task(taskId)).messages.filter(
+        (each) => (each.line as Frame | undefined)?.kind === "bot-team-proposed",
+      ),
     briefs: async (taskId: string) =>
       (await task(taskId)).messages.flatMap((each) => (each.brief ? [each.brief as Frame] : [])),
   };
@@ -267,6 +273,15 @@ type Engine = Awaited<ReturnType<typeof engine>>;
 const PLAN = { text: "Plan the day.", every_minutes: 24 * 60, name: "Morning plan" };
 const PAGE = { title: "Trail map", html: "<h1>Trail map</h1>" };
 const PROPOSAL = { days: [1, 2, 3, 4, 5], time: "08:00", time_zone: "America/New_York" };
+/** A bot team of the engine's two ready bots. */
+const TEAM = {
+  name: "Homes",
+  lead: "Ada",
+  bots: [
+    { bot: "Ada", role: "Plans the week" },
+    { bot: "Bo", role: "Reads the listings" },
+  ],
+};
 const brief = (title: string): ScriptStep[] => [
   ...call("start_brief"),
   ...call("publish_brief", { title, needs_you: [], today: [], overnight: [] }),
@@ -304,6 +319,11 @@ const MADE: {
     thing: "a card proposing a brief",
     steps: call("propose_brief", PROPOSAL),
     held: (e, taskId) => e.proposals(taskId),
+  },
+  {
+    thing: "a card proposing a bot team",
+    steps: call("propose_bot_team", TEAM),
+    held: (e, taskId) => e.teamCards(taskId),
   },
 ];
 
@@ -598,6 +618,24 @@ describe("a brief a retried turn published before (#4233)", () => {
     await e.retry(first, brief("Tuesday"));
     expect(await e.briefs(first.taskId)).toHaveLength(1);
   });
+});
+
+it("#4322: a bot team the person saved isn't proposed again by a retry, and the bot is told", async () => {
+  const e = await engine();
+  const steps = call("propose_bot_team", TEAM);
+  const first = await e.send(steps, { limit: MINUTE });
+  const [card] = await e.teamCards(first.taskId);
+  const { proposalId } = card!.line as Frame;
+  await e.command("botTeam.create", {
+    ...{ name: "Homes", leadBotId: e.botId },
+    members: [{ botId: e.botId }, { botId: "bo" }],
+    proposal: { messageId: card!.id, proposalId },
+  });
+  await e.retry(first, steps);
+  expect(await e.teamCards(first.taskId)).toHaveLength(1);
+  expect((await e.told(first.taskId)).at(-1)).toBe(
+    "The person has already saved the card in this chat. Don't propose it again.",
+  );
 });
 
 describe("a brief on a schedule a retried turn proposed before (#4233)", () => {

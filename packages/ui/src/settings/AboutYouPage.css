@@ -1,0 +1,99 @@
+/* Settings › General › About you: a bot's Memory list, laid out as Settings' own cards and rows. */
+.about-you-page .b-hint {
+  margin: 0 2px 12px;
+}
+
+/* A forgotten fact's Undo, as wide as the cards. */
+.about-you-page .rail-notice {
+  margin: 0 0 14px;
+}
+
+/* The facts on one card, a line between each two. The empty list, a form on its own, and why the
+   list couldn't be read each stand on one like it. */
+.about-you-page .memory-items,
+.about-you-page .m-empty,
+.about-you-page section > form.memory-item,
+.about-you-page p[role="alert"]:has(> .button) {
+  border-radius: var(--radius-lg);
+  background: var(--bg-bubble);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 3%, transparent);
+}
+
+.about-you-page .memory-items {
+  overflow: hidden;
+  margin-bottom: 14px;
+}
+
+.about-you-page .memory-items > li + li {
+  border-top: 1px solid var(--border);
+}
+
+.about-you-page .memory-item {
+  margin: 0;
+  padding: 17px 22px;
+}
+
+.about-you-page .m-empty {
+  padding: 5px 22px;
+}
+
+.about-you-page .memory-items .memory-item {
+  border-radius: 0;
+  background: transparent;
+}
+
+.about-you-page section > form.memory-item {
+  margin-bottom: 14px;
+}
+
+/* A fact's words, with Edit and Forget at the row's right end. */
+.about-you-page li.memory-item {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 14px;
+}
+
+.about-you-page li.memory-item > * {
+  grid-column: 1;
+  justify-self: start;
+}
+
+.about-you-page li.memory-item > .b-actions {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+
+/* Why the list couldn't be read, with Try again at the end. */
+.about-you-page p[role="alert"]:has(> .button) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin: 0 0 14px;
+  padding: 13px 22px;
+}
+
+.about-you-page p[role="alert"] > .button {
+  height: 30px;
+  padding: 0 12px;
+  font-size: var(--text-sm);
+}
+
+/* A narrower column: Edit and Forget go under the words. */
+@container sp-page (max-width: 600px) {
+  .about-you-page .memory-item,
+  .about-you-page p[role="alert"]:has(> .button) {
+    padding: 15px 18px;
+  }
+
+  .about-you-page .m-empty {
+    padding-inline: 18px;
+  }
+
+  .about-you-page li.memory-item > .b-actions {
+    grid-column: 1;
+    grid-row: auto;
+    margin-top: 8px;
+  }
+}

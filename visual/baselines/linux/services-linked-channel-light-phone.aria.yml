@@ -1,0 +1,28 @@
+- status
+- region "Connections":
+  - button "Back to settings"
+  - heading "Connections" [level=3]
+  - button "Activity"
+  - button "Add app"
+  - radiogroup "Show connections":
+    - radio "By app" [checked]
+    - radio "By bot"
+  - group "Connected apps":
+    - heading "Connected apps" [level=4]
+    - button "Google, desk@example.com No access": Google, desk@example.com desk@example.com No access
+    - button "Google, club@example.com No access": Google, club@example.com club@example.com · Waiting to confirm No access
+    - button "Slack, Harbour Press Otto has access":
+      - text: Slack, Harbour Press Harbour Press
+      - img "Otto has access"
+    - button "Discord, Riverside Rowing Pip has access":
+      - text: Discord, Riverside Rowing Riverside Rowing
+      - img "Pip has access"
+    - paragraph: Access to an account is separate for every bot. A new bot starts with none.
+  - dialog "Otto is linked":
+    - heading "Otto is linked" [level=2]
+    - paragraph: "Mention Clawtrate in #desk to ask Otto."
+    - button "Done"
+    - link "Open Slack":
+      - /url: https://slack.com/app_redirect?team=T0HARBOUR&channel=C0DESK
+  - status
+- status

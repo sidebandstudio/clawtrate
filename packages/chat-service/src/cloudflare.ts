@@ -2,7 +2,7 @@
 // ones the rest of the repository is checked with.
 
 export interface WorkerSocket {
-  send(text: string): void;
+  send(data: string | Uint8Array): void;
   close(code?: number, reason?: string): void;
   /** Kept with the socket while its object rests. */
   serializeAttachment(value: unknown): void;
@@ -17,12 +17,16 @@ export interface ObjectStorage {
     list(options: { prefix: string }): Iterable<[string, unknown]>;
   };
   setAlarm(time: number): Promise<void>;
+  /** Everything, the alarm too: an object with an empty store is gone once it rests. */
+  deleteAll(): Promise<void>;
 }
 export interface ObjectState {
   storage: ObjectStorage;
   waitUntil(work: Promise<unknown>): void;
   acceptWebSocket(socket: WorkerSocket): void;
   getWebSockets(): WorkerSocket[];
+  /** A `WebSocketRequestResponsePair`: that one message is answered while the object rests. */
+  setWebSocketAutoResponse(pair: unknown): void;
 }
 export interface ObjectNamespace {
   idFromName(name: string): unknown;

@@ -11,6 +11,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { answeredAs, answerFromBoth, watchAnswer } from "./answers.ts";
 import { dragFromSearch } from "./drag-from-search.ts";
+import { openRunActions } from "./run-actions.ts";
 import { seedBot, seedCommand, seedTask } from "./seed.ts";
 import { STEER_ME } from "../apps/desktop/src/engine/scripted-agents.ts";
 import { HANDED_OVER } from "./handed.ts";
@@ -548,26 +549,31 @@ test("F-017 F-020: a turn started on the engine shows its bot working, then not 
   }
 });
 
-test("#3704 #3888: a reply shows the answer, the live line says the latest progress note, and the notes leave with the actions, with no run line, also when the task is opened again", async ({
+test("#4730 #3888: what a bot says while it works are messages of their own, the live line names the work, and none of them fold into updates when the run ends, with no run line, also when the task is opened again", async ({
   page,
 }) => {
   await botWithTask(page, "Sandpiper", "Folder updates");
   await send(page, "Narrate as you go");
   const bubbles = transcript(page).locator('.msg[data-role="assistant"] .bubble');
-  await expect(page.getByTestId("status-line")).toContainText(SAID.narrationFirst);
-  await expect(bubbles).toHaveCount(0);
+  await expect(bubbles).toHaveText([SAID.narrationFirst]);
+  await expect(page.getByTestId("status-phrase")).toHaveText("Using the computer");
+  await expect(page.getByTestId("status-line")).not.toContainText(SAID.narrationFirst);
   own.release();
   await expect(page.getByTestId("status-line")).toHaveCount(0);
-  const answerOnly = async () => {
-    await expect(bubbles).toHaveText([SAID.narrationLast]);
+  const everyWord = async () => {
+    await expect(bubbles).toHaveText([
+      SAID.narrationFirst,
+      SAID.narrationMiddle,
+      SAID.narrationLast,
+    ]);
+    for (let n = 0; n < 3; n++) await expect(bubbles.nth(n)).toBeVisible();
+    await expect(transcript(page).getByText(/^\d+ updates$/)).toHaveCount(0);
     await expect(transcript(page).getByTestId("run-line")).toHaveCount(0);
-    await expect(transcript(page).locator(".run-note")).toHaveCount(0);
-    await expect(transcript(page).getByText(SAID.narrationMiddle, { exact: true })).toHaveCount(0);
   };
-  await answerOnly();
-  // Opened again in a new page load: the engine's record says which words were notes.
+  await everyWord();
+  // Opened again in a new page load, from the engine's record.
   await openTask(page, "Sandpiper", "Folder updates");
-  await answerOnly();
+  await everyWord();
 });
 
 test("#3704: with Show thinking on, progress notes show in place as the bot's words", async ({
@@ -596,16 +602,16 @@ test("#3704: a message sent while reading older messages scrolls the chat to sho
   await expect(transcript(page).getByText("Thanks, that helps", { exact: true })).toBeInViewport();
 });
 
-test("F-088: narration between a turn's actions is a bubble of its own, and the words before an action are beside it from the moment it starts, after the turn ends and when the task is opened again", async ({
+test("F-088: narration between a turn's actions is a bubble of its own, in order, and the actions are in the turn's line in order, while it runs, after it ends and when the task is opened again", async ({
   page,
 }) => {
   await botWithTask(page, "Wryneck", "Narrated");
   await showCommands(page);
   await send(page, "Narrate as you go");
-  /** The bot's bubbles and the action cards, in the order the conversation draws them. */
+  /** The bot's bubbles, then the turn's actions, in the order the conversation draws them (#4730). */
   const parts = () =>
     transcript(page)
-      .locator('.msg[data-role="assistant"] .bubble, details.card.action:not(.run-line details)')
+      .locator('.msg[data-role="assistant"] .bubble, details.card.action')
       .evaluateAll((nodes) =>
         nodes.map((node) =>
           node.matches("details")
@@ -613,9 +619,11 @@ test("F-088: narration between a turn's actions is a bubble of its own, and the 
             : node.textContent!.trim(),
         ),
       );
-  // While the action runs, the words written before it are beside it, never a reply after it.
+  // While the action runs, it is in the working line, under the words written before it.
   await expect.poll(parts).toEqual([SAID.narrationFirst, "[Running ls notes]"]);
   await expect(page.getByTestId("status-line")).toBeVisible();
+  await expect(transcript(page).locator("details.card.action")).toBeHidden();
+  await openRunActions(page);
   own.release();
   await expect(page.getByTestId("status-line")).toHaveCount(0);
   // Each narration is its own short bubble, in the order it was written, and each action its card.
@@ -624,17 +632,17 @@ test("F-088: narration between a turn's actions is a bubble of its own, and the 
     SAID.narrationMiddle,
     SAID.narrationLast,
   ]);
-  const cards = transcript(page).locator("details.card.action:not(.run-line details) > summary");
+  // The line the turn ends with is open, as the working line was.
+  const cards = page.getByTestId("run-line").locator("details.card.action > summary");
   await expect(cards).toHaveCount(2);
   await expect(cards.nth(0)).toHaveAccessibleName(/^Ran ls notes\b/);
   await expect(cards.nth(1)).toHaveAccessibleName(/^Edited scratch\.md\b/);
-  // Once the turn ends, each action stays between the words written before and after it (#2616).
   const ended = [
     SAID.narrationFirst,
-    "[Ran ls notes]",
     SAID.narrationMiddle,
-    "[Edited scratch.md]",
     SAID.narrationLast,
+    "[Ran ls notes]",
+    "[Edited scratch.md]",
   ];
   await expect.poll(parts).toEqual(ended);
   // Opened again in a new page load, where nothing was seen happen: the engine's record says.
@@ -642,7 +650,7 @@ test("F-088: narration between a turn's actions is a bubble of its own, and the 
   await expect.poll(parts).toEqual(ended);
 });
 
-test("F-082 F-087 F-091: with commands shown the status line says a running command is running commands and brings its card into view without opening it, and the turn ends with a run line counting its actions", async ({
+test("F-082 F-087 F-091: with commands shown the status line says a running command is running commands and opens to its card without opening it, and the turn ends with an open run line counting its actions", async ({
   page,
 }) => {
   await botWithTask(page, "Teal", "Bring it into view");
@@ -656,16 +664,19 @@ test("F-082 F-087 F-091: with commands shown the status line says a running comm
   const words = "Running commands";
   await expect(status.getByTestId("status-phrase")).toHaveText(words);
   await expect(status).toHaveAttribute("title", words);
-  await expect(status).toHaveAccessibleName(`Teal, working: ${words}. Show the action.`);
-  await transcript(page).evaluate((element) => (element.scrollTop = 0));
+  await expect(status).toHaveAccessibleName(`Teal, working: ${words}.`);
+  await expect(running).toBeHidden();
   await status.click();
-  await expect(running.locator(":scope > summary")).toBeFocused();
+  await expect(status).toHaveAttribute("aria-expanded", "true");
+  await expect(running).toBeVisible();
   await expect(running).not.toHaveAttribute("open", "");
   own.release();
   await expect(status).toHaveCount(0);
-  await expect(
-    page.getByTestId("run-line").last().locator(":scope > summary"),
-  ).toHaveAccessibleName(/^Worked( for \d+s)? · 2 actions$/);
+  const run = page.getByTestId("run-line").last();
+  await expect(run.locator(":scope > summary")).toHaveAccessibleName(
+    /^Worked( for \d+s)? · 2 actions$/,
+  );
+  await expect(run).toHaveAttribute("open", "");
 });
 
 test("tool calls open to their arguments, result and error", async ({ page }) => {
@@ -673,6 +684,7 @@ test("tool calls open to their arguments, result and error", async ({ page }) =>
   await showCommands(page);
   await send(page, "Two bubbles please");
   await expect(said(page, SAID.final)).toBeVisible();
+  await openRunActions(page);
   const read = transcript(page).locator('details.card.action[data-call="read"]');
   await expect(read.locator(":scope > summary")).toHaveAccessibleName(/^Ran cat AGENTS\.md, /);
   await read.locator(":scope > summary").click();
@@ -684,6 +696,7 @@ test("tool calls open to their arguments, result and error", async ({ page }) =>
 
   await send(page, "Look for my old notes");
   await expect(said(page, SAID.notes)).toBeVisible();
+  await openRunActions(page);
   const failed = transcript(page).locator('details.card.action[data-call="missing"]');
   await expect(failed.locator(":scope > summary")).toHaveAccessibleName(
     "Couldn't run cat, cat: missing/old-notes.md: No such file or directory, failed",
@@ -720,8 +733,9 @@ test("F-488 F-090: a turn of 42 actions shows all 42, live and after the page re
   await send(page, "Do many actions");
   await expect(said(page, SAID.done)).toBeVisible();
   const run = page.getByTestId("run-line").last();
-  const cards = transcript(page).locator("details.card.action:not(.run-line details)");
+  const cards = run.locator("details.card.action");
   const counted = async () => {
+    await openRunActions(page);
     await expect(run.locator(":scope > summary")).toHaveAccessibleName(
       /^Worked( for \d+s)? · 42 actions$/,
     );
@@ -751,6 +765,7 @@ test("F-092 F-294 #3888: with commands shown a step that fails shows its failure
   await expect(run.locator(":scope > summary")).toHaveAccessibleName(
     /^Worked( for \d+s)? · 1 action$/,
   );
+  await openRunActions(page);
   const failed = transcript(page).locator('details.card.action[data-status="failed"]');
   await expect(failed.locator(":scope > summary")).toHaveAccessibleName(
     /^Couldn't run cat, cat: missing\/old-notes\.md: No such file or directory, failed$/,
@@ -865,8 +880,6 @@ test("F-066 F-067 F-283: on a turn of a progress bubble and a final one, each bu
 }) => {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const { key } = await botWithTask(page, "Treecreeper", "React and copy");
-  // A progress note is a bubble of its own while thinking is shown (#3704).
-  await turnOn(page, "Show thinking");
   await send(page, "Two bubbles please");
   await expect(said(page, SAID.final)).toBeVisible();
   const viewer = await openViewer(own.url);
@@ -1582,8 +1595,8 @@ test("F-587: a task owns the work and returns the full result and file to Main o
   await whole();
   await card.getByRole("button", { name: `Open ${REPORT.title}` }).click();
   await expect(transcript(page).getByTestId("task-brief")).toContainText(REPORT.brief);
-  // With commands hidden its progress note leaves with its actions: no run line holds it (#3888).
-  await expect(said(page, REPORT.progress)).toHaveCount(0);
+  // What it said on the way stays in its own task (#4730).
+  await expect(said(page, REPORT.progress)).toHaveCount(1);
   await main();
   await whole();
   const [download] = await Promise.all([
@@ -1698,6 +1711,38 @@ test.describe("on an agent that steers", () => {
     ).toBeVisible();
     return key;
   }
+
+  test("#4730: the bot's answer stands between the person's two messages after its next command, while it works, after the run and when the task is opened again", async ({
+    page,
+  }) => {
+    const first = "Narrate as you go";
+    const second = "Only the short ones, please.";
+    await steeringTask(page, "Fieldfare", "Words stay");
+    await send(page, first);
+    const bubbles = transcript(page).locator(".msg .bubble");
+    await expect(bubbles).toHaveText([first, SAID.narrationFirst]);
+    await send(page, second);
+    await expect.poll(() => steering.steers.at(-1)).toBe(second);
+    await expect(bubbles).toHaveText([first, SAID.narrationFirst, second]);
+    // The working line is last, and says the work.
+    const status = page.getByTestId("status-line");
+    await expect(status.getByTestId("status-phrase")).toHaveText("Using the computer");
+    // Asked again until both can be measured: the sent message is drawn anew once it is recorded.
+    await expect
+      .poll(async () => {
+        const [line, last] = [await status.boundingBox(), await bubbles.last().boundingBox()];
+        return line !== null && last !== null && line.y > last.y;
+      })
+      .toBe(true);
+    steering.release();
+    await expect(status).toHaveCount(0);
+    const every = [first, SAID.narrationFirst, second, SAID.narrationMiddle, SAID.narrationLast];
+    await expect(bubbles).toHaveText(every);
+    await page.reload();
+    await botRow(page, "Fieldfare").click();
+    await taskRow(page, "Fieldfare", "Words stay").click();
+    await expect(bubbles).toHaveText(every);
+  });
 
   test("F-096: a steer answered: the reply under it, no caption, and no line", async ({ page }) => {
     await steeringTask(page, "Shoveler", "Steer answered");

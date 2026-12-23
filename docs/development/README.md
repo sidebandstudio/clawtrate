@@ -7,7 +7,7 @@ How to run Clawtrate from a checkout. [CONTRIBUTING.md](../../CONTRIBUTING.md) c
 - [The iOS app](ios.md): what building the iOS app needs, the Simulator build and its checks.
 - [Packaging](packaging.md): building the desktop app for macOS and Windows, signing, and the logo and icons.
 - [Desktop releases](releases.md) covers cutting, publishing and withdrawing a Mac beta, release candidates for Stable and Beta, signing checks and the owner's signed trial.
-- [The channel service](chat-service.md): the service between Slack or Discord and an engine, its settings and its tests. Nothing connects to it yet.
+- [The channel service](chat-service.md): the service between Slack or Discord and an engine, the listener for Discord's mentions, their settings and their tests. Nothing connects to it yet.
 - [The push sender](push-sender.md): running the service that takes the engine's notifications to APNs against a stand-in, its settings and its tests.
 
 ## Setup
@@ -39,11 +39,13 @@ This builds and starts the Electron app on its engine. The first run downloads t
 
 ### Checking Dictate on a Mac
 
-The packaged window check uses `--clawtrate-test-dictate` in a setup sandbox. An in-memory stand-in answers the app with sample words and failures, after the check turns Dictate on in Settings → General. A setup sandbox never starts the Mac speech helper or asks for microphone access, and without the flag it has no Dictate at all. A development build has no helper, so it has no Dictate either.
+The packaged window check uses `--clawtrate-test-dictate` in a setup sandbox. An in-memory stand-in answers the app with sample words and failures, after the check turns on Show microphone in Settings → Voice. A setup sandbox never starts the Mac speech helper or asks for microphone access, and without the flag it has no Dictate at all. A development build has no helper, so it has no Dictate either.
 
-On a person's own launch of a packaged Mac app, Dictate is off until they turn it on. Each press then starts the app's own helper, `Contents/Helpers/ClawtrateSpeech`: first `--probe`, then `--listen`. Packaging and the helper's own test on a Mac run `--probe`, which asks for nothing. Only a person tries `--listen`, with a real microphone; no check does.
+On a person's own launch of a packaged Mac app, Dictate is off until they turn it on. Each press then starts the app's own helper, `Contents/Helpers/ClawtrateSpeech`: first `--probe`, then `--listen`, or `--record` where a speech service turns the recording into text. Packaging and the helper's own test on a Mac run `--probe`, which asks for nothing. Only a person tries `--listen` or `--record`, with a real microphone; no check does. The checks of the requests answer them from a stand-in in the test, with a made-up key.
 
 ### Checking a call on a Mac
+
+Calls are [off](../decisions.md#calls-on-the-mac) for now: no build shows Call, and the packaged window check looks that none does. The rest of this section applies once `CALLS` in `packages/engine/src/calls/on.ts` is on.
 
 On a person's own launch of a packaged Mac app, the app's helper checks once, after the window is up and with no sound and no question from macOS, that the Mac recognizes the person's language on the device and has a voice. Call then shows beside the message box. If it can't, there is no Call. Each press of Call first runs `--call-probe`, then `--call-listen`, which asks macOS for access the first time.
 

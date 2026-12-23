@@ -284,28 +284,56 @@ Source: https://github.com/Runeicons/runeicons, commit 0da26cdcd739. Licence: Ap
 packages/ui/src/setup/machine-icons.tsx draws three of Rune Icons' outline icons (public/normal/code/server.svg, public/normal/gadgets/laptop.svg and public/normal/indicators/plus.svg at commit 0da26cdcd739), their paths unchanged and their stroke scaled to the app's. Rune Icons publishes its icons under the Apache License 2.0 (its LICENSE, Part 1). Built with Rune Icons by the Rune Icons Team (https://runeicons.com).
 ```
 
+### Lucide
+
+Source: https://github.com/lucide-icons/lucide, 0.503.0. Licence: ISC.
+
+| File in this repository     | Ported from                                                                                                                              |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/ui/src/icons.tsx` | `icons/bell.svg, icons/audio-lines.svg, icons/blocks.svg, icons/refresh-ccw.svg, icons/shield-check.svg, icons/arrow-left.svg (0.503.0)` |
+
+```text
+ISC License
+
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+```
+
 ## Third-party logos
 
-| Source                                                                                               | Marks                                                    | File in this repository                       | Licence                                                            |
-| ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------ |
-| Klaviyo wordmark (https://www.klaviyo.com/)                                                          | Klaviyo                                                  | `site/assets/logos/klaviyo.svg`               | Trademark                                                          |
-| Microsoft wordmark (https://commons.wikimedia.org/wiki/File:Microsoft_logo_(2012).svg)               | Microsoft                                                | `site/assets/logos/microsoft.svg`             | Trademark                                                          |
-| Zipline wordmark (https://www.zipline.com/)                                                          | Zipline                                                  | `site/assets/logos/zipline.svg`               | Trademark                                                          |
-| T3 Code logo (https://github.com/pingdotgg/t3code)                                                   | T3 Code                                                  | `packages/ui/src/cards/parts.tsx`             | MIT                                                                |
-| Lobe Icons (https://github.com/lobehub/lobe-icons)                                                   | OpenAI, xAI                                              | `packages/ui/src/bots/logos/ProviderLogo.tsx` | MIT                                                                |
-| GitHub Primer Octicons (https://primer.style/foundations/icons/copilot-24)                           | GitHub Copilot                                           | `packages/ui/src/bots/logos/ProviderLogo.tsx` | MIT                                                                |
-| Simple Icons (https://simpleicons.org)                                                               | Claude, MiniMax, OpenRouter, OpenCode, Ollama, LM Studio | `packages/ui/src/bots/logos/ProviderLogo.tsx` | CC0 1.0 (MiniMax under MiniMax's own terms, simple-icons PR 13982) |
-| Claude Code logo, from Rune Icons (https://github.com/Runeicons/runeicons)                           | Claude Code                                              | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
-| Codex logo, from Rune Icons (https://github.com/Runeicons/runeicons)                                 | Codex                                                    | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
-| Hermes logo, from Rune Icons (https://github.com/Runeicons/runeicons)                                | Hermes                                                   | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
-| Tailscale logo, from Rune Icons (https://github.com/Runeicons/runeicons)                             | Tailscale                                                | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
-| Anthropic logo, from Rune Icons (https://github.com/Runeicons/runeicons)                             | Anthropic                                                | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
-| OpenCode logo, from Simple Icons (https://simpleicons.org)                                           | OpenCode                                                 | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
-| Codex logo in colour, from Lobe Icons (https://github.com/lobehub/lobe-icons)                        | Codex                                                    | `packages/ui/src/assets/codex-color.svg`      | MIT                                                                |
-| Kiro logo, from Lobe Icons (https://github.com/lobehub/lobe-icons)                                   | Kiro                                                     | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
-| GitHub Copilot logo, from Lobe Icons (https://github.com/lobehub/lobe-icons)                         | GitHub Copilot                                           | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
-| OpenClaw logo (https://github.com/openclaw/openclaw)                                                 | OpenClaw                                                 | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
-| Google, Gmail and Google Calendar logos (https://developers.google.com/identity/branding-guidelines) | Google, Gmail, Google Calendar                           | `packages/ui/src/connections/logos`           | Trademark                                                          |
+| Source                                                                                               | Marks                                                    | File in this repository                         | Licence                                                            |
+| ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------ |
+| Klaviyo wordmark (https://www.klaviyo.com/)                                                          | Klaviyo                                                  | `site/assets/logos/klaviyo.svg`                 | Trademark                                                          |
+| Microsoft wordmark (https://commons.wikimedia.org/wiki/File:Microsoft_logo_(2012).svg)               | Microsoft                                                | `site/assets/logos/microsoft.svg`               | Trademark                                                          |
+| Zipline wordmark (https://www.zipline.com/)                                                          | Zipline                                                  | `site/assets/logos/zipline.svg`                 | Trademark                                                          |
+| T3 Code logo (https://github.com/pingdotgg/t3code)                                                   | T3 Code                                                  | `packages/ui/src/cards/parts.tsx`               | MIT                                                                |
+| Lobe Icons (https://github.com/lobehub/lobe-icons)                                                   | OpenAI, xAI                                              | `packages/ui/src/bots/logos/ProviderLogo.tsx`   | MIT                                                                |
+| GitHub Primer Octicons (https://primer.style/foundations/icons/copilot-24)                           | GitHub Copilot                                           | `packages/ui/src/bots/logos/ProviderLogo.tsx`   | MIT                                                                |
+| Simple Icons (https://simpleicons.org)                                                               | Claude, MiniMax, OpenRouter, OpenCode, Ollama, LM Studio | `packages/ui/src/bots/logos/ProviderLogo.tsx`   | CC0 1.0 (MiniMax under MiniMax's own terms, simple-icons PR 13982) |
+| Claude Code logo, from Rune Icons (https://github.com/Runeicons/runeicons)                           | Claude Code                                              | `packages/ui/src/agent-logos.ts`                | MIT                                                                |
+| Codex logo, from Rune Icons (https://github.com/Runeicons/runeicons)                                 | Codex                                                    | `packages/ui/src/agent-logos.ts`                | MIT                                                                |
+| Hermes logo, from Rune Icons (https://github.com/Runeicons/runeicons)                                | Hermes                                                   | `packages/ui/src/agent-logos.ts`                | MIT                                                                |
+| Tailscale logo, from Rune Icons (https://github.com/Runeicons/runeicons)                             | Tailscale                                                | `packages/ui/src/agent-logos.ts`                | CC0 1.0                                                            |
+| Anthropic logo, from Rune Icons (https://github.com/Runeicons/runeicons)                             | Anthropic                                                | `packages/ui/src/agent-logos.ts`                | CC0 1.0                                                            |
+| OpenCode logo, from Simple Icons (https://simpleicons.org)                                           | OpenCode                                                 | `packages/ui/src/agent-logos.ts`                | CC0 1.0                                                            |
+| Codex logo in colour, from Lobe Icons (https://github.com/lobehub/lobe-icons)                        | Codex                                                    | `packages/ui/src/assets/codex-color.svg`        | MIT                                                                |
+| Kiro logo, from Lobe Icons (https://github.com/lobehub/lobe-icons)                                   | Kiro                                                     | `packages/ui/src/agent-logos.ts`                | MIT                                                                |
+| GitHub Copilot logo, from Lobe Icons (https://github.com/lobehub/lobe-icons)                         | GitHub Copilot                                           | `packages/ui/src/agent-logos.ts`                | MIT                                                                |
+| OpenClaw logo (https://github.com/openclaw/openclaw)                                                 | OpenClaw                                                 | `packages/ui/src/agent-logos.ts`                | MIT                                                                |
+| Google, Gmail and Google Calendar logos (https://developers.google.com/identity/branding-guidelines) | Google, Gmail, Google Calendar                           | `packages/ui/src/connections/logos`             | Trademark                                                          |
+| Slack icon (https://slack.com/media-kit)                                                             | Slack                                                    | `packages/ui/src/connections/logos/slack.svg`   | Trademark                                                          |
+| Discord symbol (https://discord.com/branding)                                                        | Discord                                                  | `packages/ui/src/connections/logos/discord.svg` | Trademark                                                          |
 
 ### Klaviyo wordmark
 
@@ -568,6 +596,18 @@ SOFTWARE.
 Source: https://developers.google.com/identity/branding-guidelines (Google's own files from www.gstatic.com, unchanged: the "G" (googleg_gradient v1), Gmail and Calendar (2026, v2), listed in packages/ui/src/connections/logos/SOURCES.md).
 
 The Google, Gmail and Google Calendar marks belong to Google LLC. They appear unchanged in Settings › Connections, only to identify a Google account and what a permission on it is for.
+
+### Slack icon
+
+Source: https://slack.com/media-kit (Slack's own file SLA-Slack-icon-RGB.svg from its logo collection, unchanged, listed in packages/ui/src/connections/logos/SOURCES.md).
+
+The Slack name and icon belong to Slack Technologies, LLC. The icon appears unchanged in Settings › Connections, beside the name, only to say a bot is linked to Slack.
+
+### Discord symbol
+
+Source: https://discord.com/branding (Discord's own file Discord-Symbol-Blurple.svg from its branding page, unchanged, listed in packages/ui/src/connections/logos/SOURCES.md).
+
+The Discord name and symbol belong to Discord Inc. The symbol appears unchanged in Settings › Connections, beside the name, only to say a bot is linked to Discord.
 
 ## Embedded fonts and shipped runtime libraries
 

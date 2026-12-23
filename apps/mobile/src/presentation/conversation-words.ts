@@ -40,6 +40,8 @@ export const CONVERSATION_WORDS = {
   loadingEarlier: "Loading earlier messages…",
   jumpToLatest: "Jump to latest",
   noChat: "Pick a task or start one",
+  /** Where the computer shows what waits from Slack or Discord: its card isn't on the phone yet. */
+  serviceWaits: "This waits for your answer. Open Clawtrate on your computer.",
 } as const;
 
 /** A task with no messages yet, on a connection that reads. */

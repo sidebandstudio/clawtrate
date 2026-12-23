@@ -27,6 +27,10 @@ Clawtrate builds on open-source software, specifications, typefaces, and icon se
 - **[Expo and React Native community packages](https://github.com/expo/expo)** (MIT). Expo (650 Industries, Inc.) provides the iOS app runtime and native modules, alongside React Native WebView, react-native-svg (Software Mansion / Horcrux), and react-native-safe-area-context (Th3rd Wave / Janic Duplessis).
 - **[Core JavaScript utilities](https://github.com/websockets/ws)** (MIT / ISC). ws (Einar Otto Stangvik), Undici (Matteo Collina and Node.js Undici contributors), JSON5 (Aseem Kishore and contributors), Croner (Hexagon), toqr (Phil Pluckthun), and @ungap/structured-clone (Andrea Giammarchi).
 
+## Pictures made for Clawtrate
+
+- **[Bot team banners](https://github.com/sidebandstudio/clawtrate/tree/main/packages/ui/src/assets)** (MIT). team-homes.webp, team-outreach.webp and team-release.webp were made for Clawtrate, painted by code from shapes and colors. They use no one else's pictures.
+
 ## Contributors
 
 - **[Clawtrate contributors](https://github.com/sidebandstudio/clawtrate/graphs/contributors)** (MIT). Built by Ali Younes, Naman Rusia, Ali Tleis, and everyone who reports issues, reviews changes, or contributes code. Per-PR AI model and harness disclosures live in each pull request on GitHub.

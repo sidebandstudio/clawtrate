@@ -648,7 +648,6 @@ test("#3992: a PR leaves changes already on main out of the plan and uses its ac
   expect(selected).toContain("windows=false\n");
   expect(selected).toContain("visual=false\n");
   expect(selected).toContain("e2e-engine=false\n");
-  expect(selected).toContain(`pr-base=${base}\n`);
   const full = (values: string) => {
     expect(values).toContain("windows=true\n");
     expect(values).toContain("windows-package=true\n");
@@ -657,7 +656,6 @@ test("#3992: a PR leaves changes already on main out of the plan and uses its ac
     expect(values).toContain("visual=true\n");
     expect(values).toContain("e2e-engine=true\n");
     expect(values).toContain("engine=true\n");
-    expect(values).not.toContain("pr-base=");
   };
   full(plan({ ...pr, PR_HEAD: old }));
   full(plan({ ...pr, GITHUB_SHA: old }));

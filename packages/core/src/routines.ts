@@ -14,7 +14,7 @@
 
 import { cutText } from "./bounds.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
-import type { TranscriptItem } from "./types.ts";
+import type { TranscriptItem, WeekLimitRefused } from "./types.ts";
 
 /** Routines kept from `cron.list`; past it they are counted in `omitted`. */
 export const MAX_ROUTINES = 200;
@@ -47,7 +47,8 @@ export type BriefDelivery = { chat: true; phone: boolean };
  * Why an engine skipped a run (`lastStatus: "skipped"`): `missed`, the engine wasn't running when it
  * was due; `busy`, its last run hadn't finished; `too-soon`, a bot's own routine ran too recently;
  * `no-subscription`, its bot has no subscription chosen on this machine; `away`, the machine its
- * bot works on wasn't connected; `run-limit`, its bot had used its runs for the day.
+ * bot works on wasn't connected; `run-limit`, its bot had used its runs for the day;
+ * `week-limit`, its bot had used its tokens for the week.
  */
 export const ROUTINE_SKIPS = [
   "missed",
@@ -56,6 +57,7 @@ export const ROUTINE_SKIPS = [
   "no-subscription",
   "away",
   "run-limit",
+  "week-limit",
 ] as const;
 export type RoutineSkip = (typeof ROUTINE_SKIPS)[number];
 /**
@@ -129,6 +131,11 @@ export type Routine = {
   lastStatus: "ok" | "error" | "skipped" | null;
   /** On the engine, when its last run was skipped: why. Absent elsewhere and on a gateway. */
   lastSkip?: RoutineSkip;
+  /**
+   * On the engine: one-time, its time came at its bot's weekly limit, or its daily run limit
+   * (`run-limit`), and it hasn't run since. It is off and stays, and Run now runs it.
+   */
+  notRun?: "week-limit" | "run-limit";
   /** On the engine, when its last run failed: why, by kind. Absent elsewhere and on a gateway. */
   lastFailure?: RoutineFailure;
   /**
@@ -657,7 +664,8 @@ export type RoutineRunNow =
   | { status: "started"; runId: string | null }
   | { status: "already-running" }
   | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
-  | { status: "refused"; error: string }
+  /** `weekLimit`: refused because its bot has used its tokens for the week. */
+  | { status: "refused"; error: string; weekLimit?: WeekLimitRefused }
   | { status: "unknown"; error: string };
 
 export type RoutineRemove =

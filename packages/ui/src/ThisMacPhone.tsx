@@ -4,12 +4,13 @@
 // (panels 5 and 6). The host turns it on, makes the code and turns sharing off; the code is in
 // this sheet's state alone while it is open, and its pin only inside its link.
 
-import type { ConnectionState, HostInfo, PhoneWifiCode } from "@clawtrate/core";
+import type { ConnectionState, HostInfo, KeyMissing, PhoneWifiCode } from "@clawtrate/core";
 import { shownComputer } from "@clawtrate/engine/computer-name";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMachineChange } from "./machine-change.ts";
 import { useBridge } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
+import { KEY_WORDS, keyLine, MakeNewKey, ownsEngine } from "./EngineKey.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { machineName } from "./format.ts";
@@ -69,14 +70,7 @@ export function wifiOffered(
   info: Pick<HostInfo, "kind"> | null | undefined,
   connection: ConnectionState,
 ): boolean {
-  return (
-    info?.kind === "desktop" &&
-    connection.engine === true &&
-    connection.status === "connected" &&
-    connection.scopes.includes("owner") &&
-    connection.lan !== undefined &&
-    !connection.otherComputer?.current
-  );
+  return ownsEngine(info, connection) && connection.lan !== undefined;
 }
 
 /** This computer, as the code's line names it: its name as shown, else "this Mac". */
@@ -93,12 +87,14 @@ export type WifiScreen =
 
 /**
  * Why the Wi-Fi is on and doesn't listen, as the engine already says it to its owner: its port taken
- * by another program, or anything else. Null while it listens, while it is off, or with no reason.
+ * by another program, its key gone or unreadable, or anything else. Null while it listens, while it is off, or with no reason.
  */
 export function knownProblem(
   lan: ConnectionState["lan"],
 ): Exclude<PhoneWifiCode, { kind: "made" }> | null {
   if (!lan?.on || lan.listening || lan.reason === undefined) return null;
+  if (lan.reason === "no-certificate") return { kind: "no-key", why: "gone" };
+  if (lan.reason === "key-unreadable") return { kind: "no-key", why: "unreadable" };
   return lan.reason === "port-taken" && lan.port !== undefined
     ? { kind: "port-taken", port: lan.port }
     : { kind: "failed" };
@@ -112,6 +108,7 @@ export function problemLine(
   const words = WIFI_WORDS.problems;
   if (answer.kind === "port-taken") return words["port-taken"](answer.port, here);
   if (answer.kind === "no-network") return words["no-network"](here);
+  if (answer.kind === "no-key") return keyLine(answer);
   return words.failed;
 }
 
@@ -280,6 +277,7 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
   const bridge = useBridge();
   const [askingOff, setAskingOff] = useState(false);
   const [turning, setTurning] = useState(false);
+  const [askingKey, setAskingKey] = useState(false);
   const here = connection.computer ?? "this Mac";
   if (!connection.lan?.on) return null;
   const listening = connection.lan.listening;
@@ -318,19 +316,27 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
         {/* Two pills with a long title: under the text, left-aligned, at every width. */}
         {!listening && (
           <div className="settings-card-row other-actions phone-sharing-acts">
-            <button
-              type="button"
-              className="button"
-              aria-disabled={turning || undefined}
-              onClick={turnOn}
-            >
-              {WIFI_WORDS.tryAgain}
-            </button>
+            {problem?.kind === "no-key" ? (
+              <button type="button" className="button" onClick={() => setAskingKey(true)}>
+                {KEY_WORDS.make}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="button"
+                aria-disabled={turning || undefined}
+                onClick={turnOn}
+              >
+                {WIFI_WORDS.tryAgain}
+              </button>
+            )}
             {offButton}
           </div>
         )}
       </div>
       {askingOff && <TurnOffSharing here={here} onClose={() => setAskingOff(false)} />}
+      {/* The engine listens again by itself once it has one. */}
+      {askingKey && <MakeNewKey here={here} onClose={() => setAskingKey(false)} />}
     </>
   );
 }
@@ -369,7 +375,9 @@ export function ThisMacPhoneSheet({
       open.current = false;
     };
   }, []);
-  const [address, setAddress] = useState<"busy" | "failed" | null>(null);
+  const [address, setAddress] = useState<AddressState>(null);
+  /** Make a new key's question, open, with what to ask for again once there is one. */
+  const [newKey, setNewKey] = useState<{ then: () => void } | null>(null);
   /** A code for the secure address the person typed; the sheet stays on the Wi-Fi while it is made. */
   const askAddress = (text: string) => {
     const mine = ++asked.current;
@@ -378,7 +386,7 @@ export function ThisMacPhoneSheet({
       (answer) => {
         if (mine !== asked.current) return;
         setMaking(false);
-        if (answer.kind !== "made") return setAddress("failed");
+        if (answer.kind !== "made") return setAddress(answer.kind === "no-key" ? answer : "failed");
         setAddress(null);
         setScreen({ kind: "made", code: answer, host: new URL(text.trim()).host });
       },
@@ -441,9 +449,11 @@ export function ThisMacPhoneSheet({
           address={address}
           onTurnOn={() => ask({ kind: "turning" })}
           onAddress={askAddress}
+          onNewKey={(then) => setNewKey({ then })}
           onClose={onClose}
         />
       )}
+      {newKey && <MakeNewKey here={here} onMade={newKey.then} onClose={() => setNewKey(null)} />}
     </Dialog>
   );
 }
@@ -455,20 +465,23 @@ export function WifiOffer({
   address = null,
   onTurnOn,
   onAddress = () => {},
+  onNewKey = () => {},
   onClose,
 }: {
   screen: WifiScreen;
   here: string;
-  /** A code for a typed address being made, or one that couldn't be. */
-  address?: "busy" | "failed" | null;
+  address?: AddressState;
   onTurnOn: () => void;
   onAddress?: (text: string) => void;
+  /** Make a new key pressed; `then` asks again for what needed it. */
+  onNewKey?: (then: () => void) => void;
   onClose: () => void;
 }) {
   const info = useId();
   const [unfolded, setUnfolded] = useState(false);
   const [text, setText] = useState("");
   const turning = screen.kind === "turning";
+  const noKey = screen.kind === "problem" && screen.answer.kind === "no-key";
   return (
     <div className="b-confirm other-sheet phone-sheet" data-screen={screen.kind}>
       <PhoneSheetHead onClose={onClose} />
@@ -476,7 +489,7 @@ export function WifiOffer({
       <div className="facts settings-card" data-testid="wifi-row">
         <div className="settings-card-row">
           <span className="settings-card-text">
-            <span className="settings-card-title">
+            <span className="settings-card-title other-wrap">
               {WIFI_WORDS.row} <InfoTip id={info} about={WIFI_WORDS.row} />
             </span>
             <small>{WIFI_WORDS.rowLine(here)}</small>
@@ -488,14 +501,17 @@ export function WifiOffer({
             data-b-focus
             aria-disabled={turning || undefined}
             onClick={() => {
-              if (!turning) onTurnOn();
+              if (noKey) onNewKey(onTurnOn);
+              else if (!turning) onTurnOn();
             }}
           >
             {turning
               ? WIFI_WORDS.turningOn
-              : screen.kind === "problem"
-                ? WIFI_WORDS.tryAgain
-                : WIFI_WORDS.turnOn}
+              : noKey
+                ? KEY_WORDS.make
+                : screen.kind === "problem"
+                  ? WIFI_WORDS.tryAgain
+                  : WIFI_WORDS.turnOn}
           </button>
         </div>
       </div>
@@ -524,6 +540,7 @@ export function WifiOffer({
           state={address}
           onText={setText}
           onMake={() => onAddress(text)}
+          onNewKey={() => onNewKey(() => onAddress(text))}
         />
       )}
     </div>
@@ -533,6 +550,9 @@ export function WifiOffer({
 /** Whether a typed address is one to ask a code for: `https://` and something after it. */
 export const addressReady = (text: string) => /^https:\/\/\S+$/i.test(text.trim());
 
+/** A code for a typed address: being made, or why it couldn't be. */
+type AddressState = "busy" | "failed" | KeyMissing | null;
+
 /** Panel 4's typed address, unfolded, as it was: the field, Make a code and its rule. */
 export function AddressFields({
   here,
@@ -540,14 +560,18 @@ export function AddressFields({
   state,
   onText,
   onMake,
+  onNewKey,
 }: {
   here: string;
   text: string;
-  state: "busy" | "failed" | null;
+  state: AddressState;
   onText: (text: string) => void;
   onMake: () => void;
+  onNewKey: () => void;
 }) {
   const ready = addressReady(text) && state !== "busy";
+  const noKey = state !== null && typeof state === "object";
+  const press = noKey ? onNewKey : onMake;
   return (
     <div className="phone-address" data-testid="phone-address">
       <div className="other-field">
@@ -560,7 +584,7 @@ export function AddressFields({
           value={text}
           onChange={(event) => onText(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && ready) onMake();
+            if (event.key === "Enter" && ready) press();
           }}
         />
       </div>
@@ -570,20 +594,22 @@ export function AddressFields({
           className="button"
           aria-disabled={!ready || undefined}
           onClick={() => {
-            if (ready) onMake();
+            if (ready) press();
           }}
         >
           {state === "busy"
             ? WIFI_WORDS.making
-            : state === "failed"
-              ? WIFI_WORDS.tryAgain
-              : WIFI_WORDS.makeCode}
+            : noKey
+              ? KEY_WORDS.make
+              : state === "failed"
+                ? WIFI_WORDS.tryAgain
+                : WIFI_WORDS.makeCode}
         </button>
       </div>
       <p className="other-fine">{WIFI_WORDS.addressRule(here)}</p>
-      {state === "failed" && (
+      {(state === "failed" || noKey) && (
         <p className="phone-stop" role="alert" data-testid="phone-address-failed">
-          {WIFI_WORDS.addressFailed}
+          {noKey ? keyLine(state) : WIFI_WORDS.addressFailed}
         </p>
       )}
     </div>

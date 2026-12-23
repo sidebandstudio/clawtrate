@@ -16,8 +16,9 @@ import {
   existsSync,
   mkdirSync,
   openSync,
-  readdirSync,
   readFileSync,
+  readdirSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -40,15 +41,14 @@ import {
 } from "../src/index.ts";
 import { isPrivateIpv4, LAN_ADDRESS_LOOK_MS, privateAddresses } from "../src/lan/addresses.ts";
 import { BONJOUR_TYPE, type Bonjour, type BonjourService } from "../src/lan/bonjour.ts";
+import { KEY_GONE, KEY_UNREADABLE } from "../src/key-words.ts";
 import {
   certificateOf,
   LAN_CERT_FILE,
   LAN_FOLDER,
   LAN_KEY_FILE,
-  LAN_KEY_UNREADABLE,
-  LAN_NO_KEY_LINE,
+  engineKey,
   LAN_NOT_ON_WINDOWS,
-  LAN_NOT_PRIVATE_LINE,
   LAN_NOT_SAVED,
   PIN_CHARS,
   PIN_PATTERN,
@@ -65,7 +65,17 @@ import {
   type LanSetUp,
 } from "../src/lan/lan.ts";
 import type { ShellLan } from "../src/wire/frames.ts";
-import { connect, heldAfter, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { keyConnect } from "./key-session.ts";
+import {
+  connect,
+  freePort,
+  heldAfter,
+  manualClock,
+  owner,
+  SECRET,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 
 /** An IPv4 address from its parts. */
 const dotted = (...parts: number[]) => parts.join(".");
@@ -99,26 +109,6 @@ function standInBonjour(): Stand {
     },
   };
   return stand;
-}
-
-let nextPort = 20_000 + (process.pid % 10_000);
-/**
- * A port nothing listens on, another each time, and below every system's range of ports handed out
- * at random, as `DEFAULT_LAN_PORT` is. An engine lets its port go when it closes and takes it again
- * at its next start: one from that range could go to any server a test starts in between (#4261).
- */
-async function freePort(): Promise<number> {
-  for (;;) {
-    const port = nextPort++;
-    const server = createServer();
-    const free = await new Promise<boolean>((resolve) => {
-      server.once("error", () => resolve(false));
-      server.listen(port, "127.0.0.1", () => resolve(true));
-    });
-    if (!free) continue;
-    await new Promise((resolve) => server.close(resolve));
-    return port;
-  }
 }
 
 interface Started {
@@ -157,6 +147,8 @@ async function engineIn(
     env: {},
     clock,
     lan,
+    // The port it keeps for a paired device is one no other test's server is given meanwhile.
+    ...(!existsSync(home) && { port: await freePort() }),
     log: (line) => lines.push(line),
   });
   onTestFinished(() => engine.close());
@@ -213,9 +205,9 @@ const peerPin = (socket: TLSSocket): string =>
 async function lanConnect(
   port: number,
   pin: string,
-  options: { host?: string; origin?: string } = {},
+  options: { host?: string; origin?: string; path?: string } = {},
 ) {
-  const socket = new WebSocket(`wss://127.0.0.1:${port}/ws`, {
+  const socket = new WebSocket(`wss://127.0.0.1:${port}${options.path ?? "/ws"}`, {
     rejectUnauthorized: false,
     headers: { host: options.host ?? `127.0.0.1:${port}` },
     ...(options.origin === undefined ? {} : { origin: options.origin }),
@@ -338,15 +330,15 @@ describe("the engine's own key", () => {
     for (const text of ["", "not a key", other.export({ type: "pkcs8", format: "pem" })]) {
       writeFileSync(path, text);
       const { engine, me, lines } = await engineIn(home);
-      expect(lines).toContain(LAN_KEY_UNREADABLE);
-      expect(await shellLan(me)).toMatchObject({ on: true, listening: false, reason: "failed" });
-      expect(await ask(me, "lan.on")).toEqual({ refused: LAN_KEY_UNREADABLE });
+      expect(lines).toContain(KEY_UNREADABLE);
+      expect(await shellLan(me)).toMatchObject({ listening: false, reason: "key-unreadable" });
+      expect(await ask(me, "lan.on")).toEqual({ refused: KEY_UNREADABLE });
       expect(readFileSync(path, "utf8")).toBe(text);
       await engine.close();
     }
   });
 
-  it("#4530: a key that is gone is said at a start, and a new one is made only once a person turns it on", async () => {
+  it("#4530: a key that is gone is said at a start, and a new one is made only once a person asks for it", async () => {
     const home = join(tempDir("lan-"), "home");
     const first = await engineIn(home);
     const on = await turnOn(first.me);
@@ -355,8 +347,8 @@ describe("the engine's own key", () => {
     rmSync(path);
     // What a turn on cut short may have left beside it is never taken for the key.
     writeFileSync(`${path}.new`, "half a key");
-    const { engine, me, lines, stand } = await engineIn(home);
-    expect(lines).toContain(LAN_NO_KEY_LINE);
+    const { me, lines, stand } = await engineIn(home);
+    expect(lines).toContain(KEY_GONE);
     expect(existsSync(path)).toBe(false);
     expect(stand.published).toEqual([]);
     expect(await shellLan(me)).toMatchObject({
@@ -364,16 +356,15 @@ describe("the engine's own key", () => {
       listening: false,
       reason: "no-certificate",
     });
-    // Loopback and pairing as before.
-    const made = await ask(me, "device.code.create");
-    expect(made).toMatchObject({ value: { host: null } });
-    const device = await connect(engine.port);
-    device.send({
-      t: "hello",
-      protocol: ENGINE_PROTOCOL,
-      pair: { code: codeOf(made), name: "Phone" },
+    // The person here is served as before; no device is added that couldn't check the engine.
+    expect(await ask(me, "device.code.create", { host: "a.example" })).toEqual({
+      refused: KEY_GONE,
     });
-    expect(await device.next()).toMatchObject({ t: "welcome" });
+    expect(await ask(me, "lan.on")).toEqual({ refused: KEY_GONE });
+    expect(existsSync(path)).toBe(false);
+    // The local network was left on: it listens again as soon as there is a key.
+    expect(await ask(me, "key.renew")).toEqual({ value: { key: expect.any(String) } });
+    expect(await shellLan(me)).toMatchObject({ on: true, listening: true });
     const again = await turnOn(me);
     expect(again.port).toBe(on.port);
     expect(again.pin).not.toBe(on.pin);
@@ -429,7 +420,7 @@ describe("the engine's own key", () => {
     rmSync(key);
     mkdirSync(join(`${key}.new`, "held"), { recursive: true });
     const second = await engineIn(paired.home);
-    expect(await ask(second.me, "lan.on")).toEqual({ refused: LAN_NOT_SAVED });
+    expect(await ask(second.me, "key.renew")).toEqual({ refused: LAN_NOT_SAVED });
     expect(existsSync(key)).toBe(false);
   });
 
@@ -498,9 +489,12 @@ describe("the listener on the local network", () => {
       codeOf(await ask(me, "device.code.create")),
     );
     const { id } = (frame as { device: { id: string } }).device;
-    expect(await ask(me, "device.owner.set", { deviceId: id, ownerDevice: true })).toEqual({
+    device.send({ t: "call", id: "code", kind: "device.owner.ask", payload: {} });
+    const code = codeOf(await device.next());
+    expect(await ask(me, "device.owner.set", { deviceId: id, ownerDevice: true, code })).toEqual({
       value: null,
     });
+    expect(await device.next()).toEqual({ t: "device.mark.ended", end: "marked" });
     device.send({
       t: "call",
       id: "mark",
@@ -537,6 +531,7 @@ describe("the listener on the local network", () => {
         expiresAt: expect.any(Number),
         host: `127.0.0.1:${on.port}`,
         pin: on.pin,
+        key: on.pin,
       },
     });
     const { device, frame } = await pairOver(on.port, on.pin, codeOf(made));
@@ -595,6 +590,14 @@ describe("the listener on the local network", () => {
     await expect(lanConnect(on.port, other)).rejects.toThrow("pin");
     // The code was never sent: it is still good.
     expect((await pairOver(on.port, on.pin, code)).frame).toMatchObject({ t: "welcome" });
+  });
+
+  it("#4551: shows the engine's key itself, so it has no /key", async () => {
+    const { engine, me } = await engineIn(join(tempDir("lan-"), "home"));
+    const on = await turnOn(me);
+    await expect(lanConnect(on.port, on.pin, { path: "/key" })).rejects.toThrow("404");
+    // The same key is at /key on loopback.
+    await expect(keyConnect(engine.port, on.pin)).resolves.toBeDefined();
   });
 
   it("is not reached in plain text", async () => {
@@ -905,18 +908,16 @@ describe("the follow-ups", () => {
     expect(await lanUntil(second.me, (lan) => lan.listening)).toMatchObject({ port: on.port });
   });
 
-  it("#4530: a kept port tried again never makes a key that went away meanwhile", async () => {
-    const { home, free } = await keptAndHeld();
-    const { me, clock, lines } = await engineIn(home);
+  it("#4530: a kept port tried again listens with the key the engine started with, and makes none", async () => {
+    const { home, on, free } = await keptAndHeld();
+    const { me, clock } = await engineIn(home);
     expect(await shellLan(me)).toMatchObject({ listening: false, reason: "port-taken" });
     await free();
     const path = join(home, LAN_FOLDER, LAN_KEY_FILE);
     rmSync(path);
     clock.advance(LAN_ADDRESS_LOOK_MS);
-    expect(await lanUntil(me, (lan) => lan.reason === "no-certificate")).toMatchObject({
-      listening: false,
-    });
-    expect(lines).toContain(LAN_NO_KEY_LINE);
+    await lanUntil(me, (lan) => lan.listening);
+    expect(await turnOn(me)).toEqual(on);
     expect(existsSync(path)).toBe(false);
   });
 
@@ -936,7 +937,10 @@ describe("the follow-ups", () => {
         bindHost: "127.0.0.1",
         firstPort: await freePort(),
       },
-      home: tempDir("lan-"),
+      key: engineKey(tempDir("lan-"), {
+        keyKept: () => ({ had: false, pin: undefined }),
+        keepKey: () => {},
+      }),
       record: {
         lanKept: () => kept,
         keepLan: (on, port = kept.port) => void Object.assign(kept, { on, port }),
@@ -988,8 +992,53 @@ describe("the follow-ups", () => {
     rmSync(join(folder, LAN_KEY_FILE));
     symlinkSync(elsewhere, join(folder, LAN_KEY_FILE));
     const third = await engineIn(home);
-    expect(third.lines).toContain(LAN_NOT_PRIVATE_LINE);
-    expect(await shellLan(third.me)).toMatchObject({ listening: false, reason: "failed" });
+    expect(third.lines).toContain(KEY_UNREADABLE);
+    expect(await shellLan(third.me)).toMatchObject({ reason: "key-unreadable" });
+    // Asked for a new key, the engine sets the link aside, never what it leads to.
+    expect(await ask(third.me, "key.renew")).toHaveProperty("value.key");
+    expect(await shellLan(third.me)).toMatchObject({ listening: true });
+    expect(existsSync(elsewhere)).toBe(true);
+    await third.engine.close();
+
+    // A folder that is a link is set aside whole: a new key would go where it leads.
+    renameSync(folder, `${folder}-moved`);
+    symlinkSync(`${folder}-moved`, folder);
+    const fourth = await engineIn(home);
+    expect(fourth.lines).toContain(KEY_UNREADABLE);
+    expect(await shellLan(fourth.me)).toMatchObject({ listening: false, reason: "key-unreadable" });
+    expect(await ask(fourth.me, "key.renew")).toHaveProperty("value.key");
+    expect(await shellLan(fourth.me)).toMatchObject({ listening: true });
+    expect(existsSync(join(`${folder}-moved`, LAN_KEY_FILE))).toBe(true);
+  });
+
+  it("#4551: left on with its key gone, every code asked for says so, and a new key listens once its port is free", async () => {
+    const home = join(tempDir("lan-"), "home");
+    const first = await engineIn(home);
+    const on = await turnOn(first.me);
+    await first.engine.close();
+    rmSync(join(home, LAN_FOLDER, LAN_KEY_FILE));
+    const other = createServer();
+    await new Promise<void>((resolve) => other.listen(on.port, "127.0.0.1", resolve));
+    const { me, clock, lines } = await engineIn(home);
+    expect(await shellLan(me)).toMatchObject({ listening: false, reason: "no-certificate" });
+    for (const [kind, payload] of [
+      ["device.code.create", {}],
+      ["device.code.create", { lan: true }],
+      ["machine.code.create", {}],
+    ] as const)
+      expect(await ask(me, kind, payload)).toEqual({ refused: KEY_GONE });
+    const { key } = ((await ask(me, "key.renew")) as { value: { key: string } }).value;
+    // The key is no longer what is missing, and the port is tried again as after a start.
+    expect(await shellLan(me)).toMatchObject({ listening: false, reason: "port-taken" });
+    await new Promise((resolve) => other.close(resolve));
+    clock.advance(LAN_ADDRESS_LOOK_MS);
+    await lanUntil(me, (lan) => lan.listening);
+    expect(await turnOn(me)).toMatchObject({ port: on.port, pin: key });
+    // Asked again while it listens, nothing changes and nothing is said.
+    const said = [...lines];
+    expect(await ask(me, "key.renew")).toEqual({ value: { key } });
+    expect(await turnOn(me)).toMatchObject({ port: on.port, pin: key });
+    expect(lines).toEqual(said);
   });
 
   it("makes a code for it on purpose, and never one with no host when it is off", async () => {

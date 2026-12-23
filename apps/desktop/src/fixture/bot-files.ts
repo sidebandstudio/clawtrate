@@ -1161,6 +1161,22 @@ export function botFileScene(
   };
 }
 
+/**
+ * The made-up files of an email a bot asks to send (visual/mail-card-engine.visual.spec.ts), by the
+ * id the engine gives its own copy of each: their bytes as the host reads them.
+ */
+export const MAIL_FILE_TEXTS: Readonly<Record<string, { text: string; mimeType: string }>> = {
+  "mail-file-racks": {
+    text: "rack,used,free\nOne,71%,290 GB\nTwo,64%,360 GB\nThree,58%,420 GB\nFour,77%,230 GB\n",
+    mimeType: "text/csv",
+  },
+  "mail-file-notes": {
+    text: "Tuesday's cleanup\n\nOld logs on rack one were moved to the archive.\nRack four is next.\n",
+    mimeType: "text/plain",
+  },
+  "mail-file-photos": { text: "PK not a real archive", mimeType: "application/zip" },
+};
+
 /** The host's read of a file: the PDF's bytes and the route's; the notes the gateway no longer has. */
 export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
   const kind =
@@ -1195,7 +1211,8 @@ export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
   if (command.artifactId === LOG)
     return { status: "unsupported", message: "The gateway lists this file, but not its content." };
   const pane =
-    command.artifactId === SCANS
+    MAIL_FILE_TEXTS[command.artifactId] ??
+    (command.artifactId === SCANS
       ? { text: manyPagesPdf(LIMITS_PDF_PAGES), mimeType: "application/pdf" }
       : command.artifactId === NOTES_LONG
         ? { text: LIMITS_NOTES, mimeType: "text/plain" }
@@ -1203,7 +1220,7 @@ export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
           ? { text: PANE_REPORT, mimeType: "text/markdown" }
           : command.artifactId === SCRIPT
             ? { text: PANE_SCRIPT, mimeType: "text/x-python" }
-            : null;
+            : null);
   if (pane)
     return {
       status: "content",

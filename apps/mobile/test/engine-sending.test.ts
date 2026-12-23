@@ -3,8 +3,9 @@
 // (fixtures/engine-chat.ts): the bubble at once, replaced by the engine's message with no second
 // copy; a refusal gives the words, files and links back ahead of a newer draft; a lost answer gives
 // nothing back and sends nothing again, and a new task's says where to look; a steer, a queued
-// send and a held one in their places; and a closed task's row back when it opens again. The
-// "Sending" line is in status-line.test.ts. Every name and text is invented.
+// send and a held one in their places; and a closed task's row back when it opens again. A task
+// with no messages opens on its empty chat before its record comes. The "Sending" line is in
+// status-line.test.ts. Every name and text is invented.
 
 import { toBase64 } from "@clawtrate/core";
 import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
@@ -80,7 +81,10 @@ vi.mock("react-native-keyboard-controller", async () =>
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
-vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
+vi.mock("../src/components/Markdown.tsx", () => ({
+  Markdown: "Markdown",
+  QuestionText: ({ text }: { text: string }) => text,
+}));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
@@ -211,6 +215,21 @@ async function reconnected(chat: EngineChat) {
   await act(async () => chat.me.clock.advance(2 * RETRY_FIRST_MS));
   await settle(() => chat.me.client.state.connection.status === "connected");
 }
+
+describe("a task's chat as it opens on the engine", () => {
+  it("#3220: a task the engine lists with no messages opens on its empty chat, with no loading view before its record comes", async () => {
+    const chat = await engineChat([[]]);
+    await chat.session.apply({ type: "closeSession", key: chat.key });
+    chat.held.hold((frame) => frame.t === "task.snapshot");
+    const renderer = await drawOver(chat, chatScreen(chat), { createNodeMock });
+    await settle(() => chat.held.waiting().length === 1);
+    expect(all(renderer, "chat-loading")).toHaveLength(0);
+    expect(textOf(one(renderer, "chat-empty"))).toContain("Nothing here yet");
+    await act(() => chat.held.release());
+    await settle(() => chat.me.client.state.transcripts[chat.key]?.status === "ready");
+    expect(textOf(one(renderer, "chat-empty"))).toContain("Nothing here yet");
+  });
+});
 
 describe("your message on its way to the engine", () => {
   it.each(["its event first", "its answer first", "a reconnect's snapshot"] as const)(

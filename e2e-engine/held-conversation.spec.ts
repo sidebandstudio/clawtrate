@@ -14,6 +14,7 @@ import { RETRY_FIRST_MS } from "../packages/engine-client/src/index.ts";
 import { seedBot, seedCommand, seedTask } from "./seed.ts";
 import { openMain as viewMain, openViewer, type Viewer } from "./viewer.ts";
 import { settingsPage } from "./settings-page.ts";
+import { openRunActions } from "./run-actions.ts";
 
 let own: HeldEngine;
 test.beforeAll(async () => {
@@ -85,8 +86,11 @@ const READ_ONLY_COMMANDS = new Set([
   "readBotJob",
   "readExchange",
   "readStepRaw",
-  // Settings opens on Usage, which reads what the bots used.
+  // Settings reads what is kept about the person as it opens: General has a row for it.
+  "listProfileItems",
+  // Settings opens on Usage, which reads what the bots used, and each one's week for its limit.
   "readUsageHistory",
+  "readBotWeek",
   "readUsageLimits",
   "refreshAccounts",
 ]);
@@ -316,6 +320,7 @@ test.describe("on a read-only device", () => {
           await botRow(reader, "Merganser").click();
         }
         await expect(said(reader, "The coder has it.")).toHaveCount(1);
+        await openRunActions(reader);
         await expect(step).toHaveCount(1);
         // Made: the call returned, as the engine recorded it.
         await expect(step).toHaveAttribute("data-status", "made");

@@ -139,12 +139,14 @@ export function outgoingRow(
       : message.status === "held"
         ? `${W.held}. ${answersHere ? W.answerAbove : W.answerElsewhere}`
         : (row.caption ?? W.sending),
-    // On its way, the engine has never seen its id: Edit and Cancel would fail.
-    actions: message.onItsWay
-      ? []
-      : writes
-        ? row.actions
-        : row.actions.filter((a) => takesAway(a.command)),
+    // On its way, the engine has never seen its id: Edit and Cancel would fail. One still waiting
+    // here behind the last one (`queued`) is the engine client's to act on.
+    actions:
+      message.onItsWay && message.status !== "queued"
+        ? []
+        : writes
+          ? row.actions
+          : row.actions.filter((a) => takesAway(a.command)),
   };
 }
 

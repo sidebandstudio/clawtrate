@@ -11,7 +11,7 @@ const id = z.int().positive();
 const pixel = z.int().min(0).max(16383);
 const point = { x: pixel, y: pixel };
 const permission = z.enum(["accessibility", "recording"]);
-type Gesture = Exclude<ComputerAction, { action: "check" | "settings" | "screenshot" }>;
+type Gesture = Exclude<ComputerAction, { action: "check" | "quiet" | "settings" | "screenshot" }>;
 const gesture: z.ZodType<Gesture> = z.discriminatedUnion("action", [
   z.strictObject({ action: z.enum(["click", "double_click", "right_click", "move"]), ...point }),
   z.strictObject({ action: z.literal("drag"), ...point, to: z.strictObject(point) }),
@@ -33,15 +33,25 @@ const action: z.ZodType<ComputerAction> = z.union([
   shot,
   gesture,
   z.strictObject({ action: z.literal("check") }),
+  z.strictObject({ action: z.literal("quiet") }),
   z.strictObject({ action: z.literal("settings"), permission }),
 ]);
 const name = z.string().max(1024);
 const actor = z.union([
-  z.strictObject({ kind: z.literal("bot"), name }),
+  z.strictObject({ kind: z.literal("bot"), name, waiting: z.literal(true).optional() }),
   z
     .strictObject({ kind: z.enum(["watching", "controlling"]), name: name.optional() })
     .transform(({ kind, name }) => ({ kind, name })),
 ]);
+
+/**
+ * The app and an added Mac's engine are updated apart, and each ends the session on a message it
+ * doesn't know. An engine that knows `person` numbers its questions from here, which an app from
+ * before it takes as any other number. One from before it numbers them from 1, so an app answers it
+ * `person` never. An engine asks `quiet` and shows `waiting` only after `person`, which only an app
+ * that knows both has answered.
+ */
+export const KNOWS_PERSON_FROM = 1_000_000;
 
 // Each direction has a closed vocabulary. No paths, launch arguments, raw driver commands
 // or persisted frames cross the private stream.
@@ -82,6 +92,7 @@ const result = z.union([
       "capture-failed",
       "dialog",
       "own-window",
+      "person",
     ]),
     typed: z.strictObject({ count: z.int().min(0), unsure: z.literal(true).optional() }).optional(),
   }),

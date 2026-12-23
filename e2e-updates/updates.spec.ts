@@ -49,9 +49,9 @@ type TestApp = {
 const folderWait = PRIVATE_DIRECTORIES_TIMEOUT_MS + 5_000;
 
 /**
- * How long a downloaded file's check may take. On Windows each of its two read-backs is
- * a PowerShell run that compiles a C# helper. That check usually ends within 1.5 s on a
- * hosted runner, but sometimes stays at verifying past 5 s (#577).
+ * How long a downloaded file's check may take, and its one more read-back at Restart. On Windows
+ * each read-back is a PowerShell run that compiles a C# helper. The check, with two of them,
+ * usually ends within 1.5 s on a hosted runner, but sometimes stays at verifying past 5 s (#577).
  */
 const checkWait = 30_000;
 
@@ -1003,10 +1003,38 @@ if (hostedMac)
     });
   });
 
+/**
+ * Settings › Updates, by the keyboard. When Settings doesn't open, the error says what the window
+ * shows in its place, and whether a second press opens it (#4971).
+ */
 async function openUpdates(page: Page) {
-  await page.keyboard.press("ControlOrMeta+,");
-  if (!(await page.locator(".updates-section").isVisible()))
-    await page.getByRole("button", { name: "Updates", exact: true }).click();
+  const section = page.locator(".updates-section");
+  const entry = page.getByRole("button", { name: "Updates", exact: true });
+  const opens = async () => {
+    await page.keyboard.press("ControlOrMeta+,");
+    return section
+      .or(entry)
+      .first()
+      .waitFor({ timeout: 15_000 })
+      .then(
+        () => true,
+        () => false,
+      );
+  };
+  if (!(await opens())) {
+    const held = await page.evaluate(() => ({
+      focus: document.activeElement?.outerHTML.slice(0, 200),
+      focused: document.hasFocus(),
+      visibility: document.visibilityState,
+      sinceStart: Math.round(performance.now()),
+    }));
+    const shown = (await page.locator("body").ariaSnapshot()).slice(0, 4_000);
+    const again = await opens();
+    throw new Error(
+      `Settings didn't open. A second press ${again ? "opens" : "doesn't open"} it.\n${JSON.stringify(held)}\n${shown}`,
+    );
+  }
+  if (!(await section.isVisible())) await entry.click();
 }
 async function requestFile(page: Page) {
   await page.getByRole("button", { name: "Check for updates", exact: true }).click();
@@ -1056,22 +1084,23 @@ for (const mode of ["mac", "mac-unconfirmed", "manual"] as const) {
       writeFileSync(join(profile, "hold-launch"), "");
       await restart.click();
       await confirm.click();
-      async function locked(text: string) {
-        await expect(result).toContainText(text);
+      async function locked(text: string, wait?: { timeout: number }) {
+        await expect(result).toContainText(text, wait);
         await expect(result.getByRole("button")).toHaveCount(0);
         await expect(page.getByRole("radio", { name: "Beta" })).toBeDisabled();
         await expect(result).toBeFocused();
       }
       await locked("Preparing Clawtrate");
       rmSync(join(profile, "hold-inspect"));
-      await locked("Handing Clawtrate");
+      // The file is read back once more before it is handed over.
+      await locked("Handing Clawtrate", longWait(checkWait));
       rmSync(join(profile, "hold-launch"));
       if (mode === "mac") {
         await locked("Clawtrate handed the update to the macOS updater.");
         for (const [version, line] of [
           ["1.1.0", "Clawtrate 1.1.0 is running."],
           ["0.1.0", "Clawtrate 0.1.0 is running, not 1.1.0. Check for updates to try again."],
-          ["unreadable", "Clawtrate couldn't read the running version."],
+          ["unreadable", "Clawtrate couldn't confirm that it restarted into 1.1.0."],
           [
             "1.2.0",
             "Clawtrate 1.2.0 is running. Clawtrate couldn't confirm that it restarted into 1.1.0.",

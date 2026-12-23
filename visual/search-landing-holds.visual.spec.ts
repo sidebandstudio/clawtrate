@@ -24,10 +24,10 @@ const FOUND = "Leave the lantern by the ridge gate.";
 const NEWER = "The lantern is by the ridge gate now.";
 /** Said just above the picture. */
 const ABOVE = "Two things from the ridge.";
-/** An update of the bot's, folded away with the ones after it, and the answer under the fold. */
+/** The first of the bot's messages in a run, and the last one, its answer. */
 const MATCH = "The compass is in the shed.";
 const ANSWER = "That is all of it.";
-/** Far down the same fold when it is a tall one. */
+/** Far down the same run when it is a tall one. */
 const DEEPER = "The kettle is behind the paint.";
 const OTTO = "agent:otto:disk-space";
 
@@ -295,8 +295,8 @@ async function growAbove(page: Page) {
   await settle(page);
 }
 
-/** Otto's chat at its end, a closed fold in view there that opens to more than two views. */
-async function atEndWithFold(page: Page) {
+/** Otto's chat at its end, under a run of the bot's messages more than two views tall. */
+async function atEndOfTallRun(page: Page) {
   const wiped = "The tins on it are wiped and put back. ".repeat(8).trim();
   const shelves = Array.from({ length: 22 }, (_, n) => ({ bot: `Shelf ${n + 1}. ${wiped}` }));
   await open(
@@ -315,16 +315,12 @@ async function atEndWithFold(page: Page) {
   );
   await expect.poll(() => fromEnd(page)).toBeLessThan(1);
   await settle(page);
-  const fold = page.getByTestId("reply-updates");
-  await expect(fold).not.toHaveAttribute("open");
-  await expect(fold.locator("summary")).toBeInViewport({ ratio: 1 });
 }
 
-/** Finds the words, which opens the fold round them. */
-async function findInFold(page: Page, words: string) {
+/** Finds the words, up in that run. */
+async function findInRun(page: Page, words: string) {
   await openFind(page, words);
   await expect(finder(page).getByRole("status")).toHaveText("1 of 1");
-  await expect(page.getByTestId("reply-updates")).toHaveAttribute("open", "");
   await settle(page);
 }
 
@@ -367,7 +363,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await stays(page, FOUND, at);
     });
 
-    test("#4266: a message landed on in a fold that opens for it stays put while a picture above it loads", async ({
+    test("#4266: a message landed on among a bot's others stays put while a picture above it loads", async ({
       page,
     }) => {
       await open(page, [
@@ -380,7 +376,6 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         ...MARKERS,
       ]);
       await land(page);
-      await expect(page.getByTestId("reply-updates")).toHaveAttribute("open", "");
       await stillLoading(page, 1);
       const at = await top(page, FOUND);
       await load(page, 100);
@@ -483,7 +478,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       expect(await fromEnd(page)).toBeLessThan(1);
     });
 
-    test("#4294: a match Find opens a tall fold for, above a message landed on, stays in view", async ({
+    test("#4294: a match Find goes to in a tall run above a message landed on stays in view", async ({
       page,
     }) => {
       const updates = Array.from({ length: 16 }, (_, n) => ({ bot: `Shelf ${n + 1} is dusted.` }));
@@ -497,11 +492,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         ...MARKERS,
       ]);
       await land(page);
-      const fold = page.getByTestId("reply-updates");
-      await expect(fold).not.toHaveAttribute("open");
       await openFind(page, "compass");
       await expect(finder(page).getByRole("status")).toHaveText("1 of 1");
-      await expect(fold).toHaveAttribute("open", "");
       await settle(page);
       await expect(transcript(page).getByText(MATCH)).toBeInViewport({ ratio: 1 });
 
@@ -540,7 +532,6 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await openFind(page, words);
         const status = finder(page).getByRole("status");
         await expect(status).toHaveText(/^1 of /);
-        await expect(page.getByTestId("reply-updates")).toHaveAttribute("open", "");
         await settle(page);
         // Find stays open, on its first match.
         await land(page);
@@ -560,20 +551,20 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       ["at the top of", MATCH],
       ["deep in", DEEPER],
     ] as const) {
-      test(`#4410: a match ${where} a tall fold in view stays in view once Find opens it`, async ({
+      test(`#4410: a match ${where} a tall run stays in view once Find goes to it from the chat's end`, async ({
         page,
       }) => {
-        await atEndWithFold(page);
-        await findInFold(page, words);
+        await atEndOfTallRun(page);
+        await findInRun(page, words);
         await expect(transcript(page).getByText(words)).toBeInViewport({ ratio: 1 });
       });
     }
 
-    test("#4410: a reply that arrives while Find is on a match in a fold it opened leaves the match in place", async ({
+    test("#4410: a reply that arrives while Find is on a match far up leaves the match in place", async ({
       page,
     }) => {
-      await atEndWithFold(page);
-      await findInFold(page, MATCH);
+      await atEndOfTallRun(page);
+      await findInRun(page, MATCH);
       const at = await top(page, MATCH);
       await patch(page, { say: "The door is shut." });
       await expect(transcript(page).getByText("The door is shut.")).toBeAttached();
@@ -585,8 +576,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     test("#4410: a chat gone back to at its end after Find is closed follows new replies again", async ({
       page,
     }) => {
-      await atEndWithFold(page);
-      await findInFold(page, MATCH);
+      await atEndOfTallRun(page);
+      await findInRun(page, MATCH);
       await page.keyboard.press("Escape");
       await expect(finder(page)).toHaveCount(0);
       await transcript(page).evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
@@ -598,7 +589,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(page.getByTestId("jump-latest")).toHaveCount(0);
     });
 
-    test("#4410: a run that ends and folds the update Find is on leaves the chat following its end", async ({
+    test("#4410 #4730: a run that ends under the message Find is on leaves every message in view and the chat following its end", async ({
       page,
     }) => {
       await open(
@@ -619,13 +610,13 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(status).toHaveText("1 of 1");
       await settle(page);
       expect(await fromEnd(page)).toBeLessThan(1);
-      const fold = page.getByTestId("reply-updates");
-      await expect(fold).toHaveCount(0);
 
-      // Its updates fold away under the answer, and Find opens them again round its match.
+      // Its earlier messages stay as they are above the answer.
       const last = "The shed is locked again.";
       await endRun(page, [ANSWER, ANSWER, ANSWER, ANSWER, last].join("\n\n"));
-      await expect(fold).toHaveAttribute("open", "");
+      await expect(transcript(page).getByText(/^\d+ updates$/)).toHaveCount(0);
+      for (const words of [MATCH, "The door is open.", "The lamp is on."])
+        await expect(transcript(page).getByText(words)).toBeVisible();
       await expect(status).toHaveText("1 of 1");
       await settle(page);
       await expect.poll(() => fromEnd(page)).toBeLessThan(1);

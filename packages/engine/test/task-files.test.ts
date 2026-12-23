@@ -816,6 +816,7 @@ describe("a bot's folder", () => {
     expect(seen).toEqual(["alike/x\u0001", "alike/x\u0002", "alike/y"]);
   });
 
+  // Thousands of files: seconds alone, but past the usual limit in a full run on a busy machine.
   it("reads one folder at a time a connection, without holding the engine", async () => {
     const e = await engine();
     const { botId, folder } = await newBot(e);
@@ -837,7 +838,7 @@ describe("a bot's folder", () => {
       FOLDER_PAGE,
       FOLDER_PAGE,
     ]);
-  });
+  }, 60_000);
 });
 
 describe("a search of a bot's folder by file name", () => {
@@ -943,6 +944,7 @@ describe("a search of a bot's folder by file name", () => {
     });
   });
 
+  // Thousands of files: seconds alone, but past the usual limit in a full run on a busy machine.
   it("runs one at a time a connection, as a folder read does", async () => {
     const e = await engine();
     const { botId, folder } = await newBot(e);
@@ -954,5 +956,5 @@ describe("a search of a bot's folder by file name", () => {
     ]);
     expect(first).toEqual({ hits: [{ path: "many/4999.txt", name: "4999.txt" }], complete: true });
     expect(second).toEqual({ refused: STILL_READING });
-  });
+  }, 60_000);
 });

@@ -277,7 +277,14 @@ export function whatsNew(body: string | null | undefined): string[] {
 
 /** whats-new.json: the newest betas' lists, as the app reads them (update/whats-new.ts). */
 export function whatsNewFile(rows: readonly ReleaseRow[]): string {
-  const text = JSON.stringify({ format: WHATS_NEW_FORMAT, builds: betaNotes(rows) }, null, 2);
+  // The download page links the pull request. In the app each change is plain text.
+  const builds = betaNotes(rows).flatMap(({ version, items }) => {
+    const titles = items
+      .map((item) => item.replace(/(?:^| )\(#\d+\)$/, "").trimEnd())
+      .filter(isTitle);
+    return titles.length ? [{ version, items: titles }] : [];
+  });
+  const text = JSON.stringify({ format: WHATS_NEW_FORMAT, builds }, null, 2);
   // A title may name a template token. With the second "_" of each "__" written "\u005f"
   // it reads back the same and is not mistaken for a token left in the site. Only those:
   // each costs five bytes more, and the largest list must stay under the app's cap.

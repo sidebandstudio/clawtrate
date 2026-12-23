@@ -15,6 +15,7 @@ import type { Readable, Writable } from "node:stream";
 import { isatty } from "node:tty";
 import { parseArgs } from "node:util";
 import type { AgentAdapter } from "@clawtrate/agents";
+import type { ChatServiceConfig } from "./chat/service-config.ts";
 import { spawnSetUpProgram } from "./agents/setup.ts";
 import type { ImportFrom } from "./import/work.ts";
 import type { GoogleOptions } from "./connections/accounts.ts";
@@ -56,6 +57,7 @@ import { defaultWorkHome, runWorkCommand } from "./work.ts";
 import { UPDATE_KEYS } from "./update-keys.ts";
 import { DEFAULT_FEED, ENGINE_FEED, ENGINE_TEAM_ID, ENGINE_VERSION } from "./version.ts";
 import { ENGINE_PROTOCOL } from "./wire/frames.ts";
+import { administratorsGroup, sudoTerminal } from "./devices/sudo-check.ts";
 
 /** The owner's secret is refused past this many bytes. */
 export const MAX_SECRET_BYTES = 1024;
@@ -139,6 +141,8 @@ export interface RunEngineOptions {
   computer?: Computer;
   /** The notifications' sender; none sends nothing. */
   pushUrl?: string;
+  /** The service for Slack and Discord; none offers neither. */
+  chat?: ChatServiceConfig;
   /** What lets the engine listen on the local network once the owner's app turns it on. */
   lan?: LanSetUp;
   /** The person's Trash, where a bot deleted for good goes; without it, its folder is deleted. */
@@ -157,7 +161,7 @@ export interface RunningEngine {
 export async function runEngine(options: RunEngineOptions): Promise<RunningEngine> {
   const { home, secretFd } = parseEngineArgs(options.argv);
   const ownerSecret = await readSecret(secretFd);
-  const { agents, env, importFrom, stdin, computer, pushUrl, lan, trash, update } = options;
+  const { agents, env, importFrom, stdin, computer, pushUrl, chat, lan, trash, update } = options;
   const google = options.google?.(home);
   const engine = await startEngine({
     home,
@@ -168,6 +172,7 @@ export async function runEngine(options: RunEngineOptions): Promise<RunningEngin
     ...(importFrom === undefined ? {} : { importFrom }),
     ...(computer && { computer }),
     ...(pushUrl === undefined ? {} : { pushUrl }),
+    ...(chat && { chat }),
     ...(lan && { lan }),
     ...(trash && { trash }),
     ...(update && { update }),
@@ -257,6 +262,11 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
       stop: stop.signal,
       ...(ownProgramRoot() === undefined ? {} : { programRoot: ownProgramRoot()! }),
       ...(process.geteuid === undefined ? {} : { euid: process.geteuid() }),
+      // Marking a device from the administrator's Terminal: a Mac first.
+      ...(platform === "darwin" && {
+        markTerminal: sudoTerminal(),
+        markAdministrator: administratorsGroup(userInfo().username),
+      }),
     }).catch(fail);
     await closed.catch(fail);
   } else if (command === "pair") {
@@ -359,7 +369,8 @@ async function updateCommand(argv: readonly string[]): Promise<void> {
       uid: process.getuid?.() ?? -1,
       starter: systemStarter,
     },
-    ask: (home) => askControl(home, { request: "status" }, platform),
+    ask: (home, waiting) =>
+      askControl(home, { request: "status", ...(waiting && { waiting }) }, platform),
     stdout: process.stdout,
     // A closed terminal or Ctrl-C mid-switch is ignored until the switch has ended either way.
     critical: (on) => {

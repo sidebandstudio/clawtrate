@@ -17,4 +17,4 @@
   - status: Clawtrate 0.2.0 is available.
   - group "Your computers":
     - heading "Your computers" [level=4]
-    - text: This Mac Engine 0.1.0
+    - button "This Mac": This Mac Engine 0.1.0

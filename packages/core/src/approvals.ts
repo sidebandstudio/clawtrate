@@ -18,6 +18,7 @@ import {
 export { withRecords } from "./runs.ts";
 import { APPROVAL, MAX_SENT_DECISIONS } from "./state-bounds.ts";
 import type { AllowedAction, MessageFile } from "./types.ts";
+import { cutEnd, cutMiddle, shortAddress, webAddress } from "./web-address.ts";
 
 export type ApprovalKind = "exec" | "plugin" | "system-agent";
 export type ApprovalDecision = "allow-once" | "allow-always" | "deny";
@@ -103,11 +104,26 @@ export type ApprovalMail = {
     | "declined"
     | "refused";
   sentAt?: number;
+  /**
+   * The files that go with it, in order, each by its whole name and its size. One with an id opens
+   * as a file a bot handed over does: while the email waits or goes, and once it was sent or may
+   * have been. Once it ended any other way the engine keeps no copy, and each is its name and size.
+   */
+  files?: MessageFile[];
+  /** With `refused`: its account needs to sign in again. */
+  signInEnded?: true;
 };
 
 /** What an engine approval asks to do, as the engine recorded it from the agent's call. */
 export type ApprovalAction = {
   computer?: "consent" | "accessibility" | "recording";
+  /** With `consent`: the bot may only look at the Mac, and so may what is allowed here. */
+  macLevel?: "view";
+  /**
+   * A bot that may only look at its Mac asks to control it. `given` once the engine's record says
+   * it may: an answer alone doesn't.
+   */
+  macControl?: "asked" | "given";
   mail?: ApprovalMail;
   installClawtrate?: true;
   macAccess?: "checking" | "granted";
@@ -120,6 +136,8 @@ export type ApprovalAction = {
   reason?: string;
   /** It can be answered with "Always allow": the engine keeps this one exact action for the bot. */
   exact?: true;
+  /** Allowed, it closes the person's connected accounts, which the bot could use, for its chat. */
+  closesAccounts?: true;
 };
 
 /** A tool by its own name, as a person reads it: "Skill", "mail's send", "mail". */
@@ -135,6 +153,9 @@ export function toolWords(tool: string): string {
 const KNOWN_TOOLS: Readonly<Record<string, ToolUse>> = {
   WebSearch: { once: "search the web", always: "search the web", does: "searches the web" },
   WebFetch: { once: "open a web page", always: "open web pages", does: "opens web pages" },
+  Agent: { once: "start a helper", always: "start helpers", does: "starts helpers" },
+  // The same tool, by the name it had before.
+  Task: { once: "start a helper", always: "start helpers", does: "starts helpers" },
 };
 type ToolUse = { once: string; always: string; does: string };
 
@@ -231,8 +252,73 @@ const codeOf = (char: string): string =>
 export const fileName = (path: string): string => path.split(/[\\/]/u).pop() || path;
 
 /**
+ * A request's own words without the agent program's name for its tool, where the plain words say
+ * what the tool does: "https://example.com", not "WebFetch: https://example.com". Any other
+ * request's stay as they are.
+ */
+function askedOf(tool: string | undefined, prompt: string): string {
+  if (tool === undefined || !Object.hasOwn(KNOWN_TOOLS, tool)) return prompt;
+  if (prompt === tool) return started(toolUse(tool).once);
+  return prompt.startsWith(`${tool}: `) ? prompt.slice(tool.length + 2) : prompt;
+}
+
+/** What a request to open a web page, or to search the web, is for: it stands on the card's face. */
+export type WebAsk = {
+  /** The site the address leads to, its port with it; none for a search or what can't be read as one. */
+  site: string | null;
+  /** The whole address, or the search's words, with what would not show as its code. */
+  whole: string;
+  /** The same on one line, a long one with its middle cut: never in a site's name. */
+  short(max: number): string;
+};
+
+/** Characters of an address or a search on the card's face; Details has all of it. */
+export const WEB_ASK_CHARS = 160;
+
+/** The words for "Always allow" where the title names one site: it allows every one. */
+export const ALWAYS_ANY_SITE = "Always allow any site";
+
+/** What a web request asks for, or null for any other request and for one in other words. */
+export function webAsk(action: ApprovalAction | undefined, prompt: string): WebAsk | null {
+  if (action?.kind !== "tool") return null;
+  const { tool } = action;
+  if ((tool !== "WebFetch" && tool !== "WebSearch") || !prompt.startsWith(`${tool}: `)) return null;
+  const asked = askedOf(tool, prompt);
+  const address = tool === "WebFetch" ? webAddress(asked) : null;
+  if (address === null) {
+    const whole = shownExactly(asked);
+    return { site: null, whole, short: (max) => cutMiddle(oneLine(whole), max) };
+  }
+  const shown = { ...address, after: shownExactly(address.after) };
+  return {
+    site: address.site,
+    whole: `${shown.before}${shown.site}${shown.after}`,
+    short: (max) => shortAddress({ ...shown, after: oneLine(shown.after) }, max),
+  };
+}
+
+/** Lines of a command on the face of a card that waits; Details has all of it. */
+export const COMMAND_ASK_LINES = 3;
+/** The most characters of a command there: more than its lines hold at any width. */
+const COMMAND_ASK_CHARS = 480;
+
+/**
+ * The start of a command for the card's face, from its first line that isn't blank: its own lines as
+ * they are, and "…" where it is cut. `shown` is the text Details shows.
+ */
+export function commandStart(shown: string): string {
+  const lines = shown.trim().split(/\r?\n/u);
+  const start = lines.slice(0, COMMAND_ASK_LINES).join("\n");
+  const cut = cutEnd(start, COMMAND_ASK_CHARS);
+  return cut === start && lines.length > COMMAND_ASK_LINES ? `${start}…` : cut;
+}
+
+const oneLine = (text: string): string => text.replace(/\s+/gu, " ").trim();
+
+/**
  * An engine approval in plain words, and the call itself under them: the command, the files one a
- * line, or, where the action holds neither, the request's own words (`prompt`).
+ * line, or, where the action holds neither, the request's own words (`prompt`). A request to open a
+ * web page names the site it leads to.
  */
 export function approvalHeadline(
   action: ApprovalAction,
@@ -251,11 +337,14 @@ export function approvalHeadline(
             : `Change ${paths.length} files`;
       return { words, call: paths.length === 0 ? prompt : paths.join("\n") };
     }
-    case "tool":
+    case "tool": {
+      const web = webAsk(action, prompt);
+      if (web?.site) return { words: `Open ${web.site}`, call: web.whole };
       return {
         words: action.tool ? started(toolUse(action.tool).once) : "Use a tool",
-        call: prompt,
+        call: web?.whole ?? askedOf(action.tool, prompt),
       };
+    }
     case "access":
       return action.mail
         ? { words: "Send an email", call: prompt }
@@ -330,10 +419,30 @@ export type ApprovalCard = {
   /** On the engine, only a connection that holds `owner` may allow it; any other may only decline. */
   ownerOnly?: true;
   /**
+   * On the engine, only its owner may allow it, by their own app or a device they marked as theirs;
+   * `you` says whether this connection may.
+   */
+  byOwner?: true;
+  /** On such a card, what its no is called: "Not now", "Don't allow". */
+  declineLabel?: string;
+  /** On the card of a message to T3 Code: whether a yes sends it or starts a thread with it. */
+  t3Code?: "send" | "start";
+  /**
    * On the engine, the bot asks to turn its own Ask before changes off: only a connection that may
    * change bots may allow it. `changed` once a change to that setting made elsewhere closed it.
    */
   stopAsking?: "asked" | "changed";
+  /**
+   * On the engine, whether it takes a yes and a no from this connection, on an open email and an
+   * open card for the owner alone always, and on another request with a team. None from an engine
+   * that doesn't say.
+   */
+  you?: { answer: boolean; decline: boolean };
+  /**
+   * With `you.answer` false, who can say yes, the owner first (`you`, when this device is theirs).
+   * None when the engine can't say whether that is the person here.
+   */
+  canAnswer?: { name?: string; owner?: true; you?: true }[];
   systemAgent: SystemAgentApprovalDetail | null;
   /** The approval's `scope` (message send, payment, external post, standing grant), as sent. */
   scope: unknown;

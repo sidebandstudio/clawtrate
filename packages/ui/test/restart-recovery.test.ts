@@ -256,6 +256,13 @@ describe("a run a restart found at work", () => {
     }
   });
 
+  it.each(["exec", "plugin"])("#4320: one word for every card its run left open: %s", (kind) => {
+    const card = { status: "closed", kind, agentId: "otto", reason: "run-ended" } as ApprovalCard;
+    expect(resolvedView(card, [OTTO as never], OTTO as never, stopped(false)).sentence).toBe(
+      "The run ended before this was answered. The request was not done.",
+    );
+  });
+
   it("its agent took again: one quiet line, once it did, and none while it only waited; never a stop note", async () => {
     const drawn = async (run: Run) => {
       let renderer!: Renderer;
@@ -322,11 +329,11 @@ describe("a run's ending drawn on a server", () => {
     }
   });
 
-  it("#3888: a restart that stood at a progress note offers no Review work while thinking and commands are off, as the note isn't drawn", () => {
+  it("#4730: a restart that stood at a progress note offers Review work, as the note is always drawn", () => {
     const atNote = recovered({ outcome: "unknown", target: { kind: "reply", id: "u1/r1" } });
     const html = draw(atNote, true);
     expect(html).toContain("continue after the engine restarted.");
-    expect(html).not.toContain("Review work");
+    expect(html).toContain("Review work");
   });
 });
 

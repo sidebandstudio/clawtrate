@@ -17,6 +17,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
@@ -27,7 +28,11 @@ import { OUTPUT_VARIABLE, packageOutput } from "../packaging/output.ts";
 import { builderConfig } from "../packaging/config.ts";
 import { basename, dirname, join } from "node:path";
 import { inspect } from "node:util";
+import type * as ChildProcess from "node:child_process";
 import type * as Fs from "node:fs";
+import { gunzipSync } from "node:zlib";
+import type * as Haptics from "../packaging/haptics.ts";
+import { nodeHeaders } from "../packaging/haptics.ts";
 import {
   afterAll,
   afterEach,
@@ -51,7 +56,18 @@ vi.mock("node:fs", async (importOriginal) => {
     writeFileSync: vi.fn(actual.writeFileSync),
   };
 });
+// Node's headers are those beside the Node running the tests, but where a test gives others.
+vi.mock("../packaging/haptics.ts", async (original) => {
+  const actual = await original<typeof Haptics>();
+  return { ...actual, nodeHeaders: vi.fn(actual.nodeHeaders) };
+});
+// Every program is the real one, but in a test that answers them (`answered`).
+vi.mock("node:child_process", async (original) =>
+  (await import("./fixtures/launches.ts")).watched(await original<typeof ChildProcess>()),
+);
 const realFs = await vi.importActual<typeof Fs>("node:fs");
+const { spawnSync: realSpawnSync } =
+  await vi.importActual<typeof ChildProcess>("node:child_process");
 import {
   dispatchSite,
   buildEnvironment,
@@ -75,6 +91,7 @@ import {
   run,
   SECRET_NAMES,
   SECURITY,
+  SIGNERS_FILE,
   XCRUN,
   signingKeychain,
   stagedRelease,
@@ -83,6 +100,7 @@ import {
   withdraw,
   zipCheck,
   type Net,
+  type PackEngine,
   type Places,
   type Run,
   type RunResult,
@@ -90,6 +108,7 @@ import {
   type StartBuild,
 } from "../packaging/release-beta.ts";
 import {
+  compiledEngine,
   connectionsModule,
   enginePackageText,
   engineFeedText,
@@ -99,6 +118,10 @@ import {
   universalModule,
   type Packed,
 } from "./fixtures/engine-stand-in.ts";
+import { answered, holdsValue, SETTING_NAMES, SETTINGS } from "./fixtures/launches.ts";
+import { calls as compilerCalls, xcrun, type Compiler } from "./fixtures/xcrun.ts";
+import { tarballName } from "../packaging/engine-package.ts";
+import { readTarGz } from "../packaging/engine-tar.ts";
 import { signingPlan, signingProblems } from "../packaging/signing.ts";
 import {
   buildConnections,
@@ -177,7 +200,11 @@ let output: string[];
 beforeEach(() => {
   output = [];
   for (const stream of ["log", "error"] as const)
-    vi.spyOn(console, stream).mockImplementation((text) => void output.push(String(text)));
+    // An error as the console prints it: with its cause and what else it carries.
+    vi.spyOn(console, stream).mockImplementation(
+      (text) =>
+        void output.push(text instanceof Error ? inspect(text, { depth: null }) : String(text)),
+    );
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -605,7 +632,7 @@ describe("#3814: every slice of both Mac modules carries this release's sign-in 
   /** The stand-in engine's files, with `module` as each Mac tarball's connections.node. */
   const engineWith = async (module?: Buffer) => {
     const out = tempDir("clawtrate-engine-");
-    await standInEngine(TEAM)(vi.fn(), VERSION, out, {} as never);
+    await standInEngine(TEAM)(vi.fn(), VERSION, out, {} as never, {});
     if (module)
       for (const target of ["darwin-arm64", "darwin-x64"] as const)
         writeFileSync(
@@ -728,26 +755,28 @@ describe("#3814: every slice of both Mac modules carries this release's sign-in 
 
   it.skipIf(process.platform !== "darwin")(
     "finds the settings in both slices of a real build",
-    () => {
-      const file = join(tempDir("clawtrate-connections-"), "connections.node");
-      const earlyFile = join(tempDir("clawtrate-connections-"), "connections.node");
+    async () => {
+      // A release compiles in its state folder, whose path has a space.
+      const file = join(tempDir("clawtrate connections "), "connections.node");
+      const earlyFile = join(tempDir("clawtrate connections "), "connections.node");
       const early = {
         CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID: "early-client",
         CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_SECRET: "made-up-early",
         CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS: "calendar",
       };
-      // clang leaves an empty folder in TMPDIR for each architecture: here, the test's own.
-      vi.stubEnv("TMPDIR", tempDir("clawtrate-connections-tmp-"));
+      const temp = tempDir("clawtrate-connections-tmp-");
+      vi.stubEnv("TMPDIR", temp);
       try {
-        buildConnections(file, {
+        await buildConnections(file, {
           CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
           CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET: "made-up-secret",
           CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail,calendar",
         });
-        buildConnections(earlyFile, early);
+        await buildConnections(earlyFile, early);
       } finally {
         vi.unstubAllEnvs();
       }
+      expect(realFs.readdirSync(temp)).toEqual([]);
       const withEarly = realFs.readFileSync(earlyFile);
       expect(connectionsProblem(withEarly, releaseConnections(early))).toBeNull();
       expect(connectionsProblem(withEarly, off)).not.toBeNull();
@@ -765,13 +794,15 @@ describe("#3814: every slice of both Mac modules carries this release's sign-in 
 
 it.skipIf(process.platform !== "darwin")(
   "#4249: a failed compile names neither the settings nor the compiler's arguments",
-  () => {
-    vi.stubEnv("TMPDIR", tempDir("clawtrate-connections-tmp-"));
+  async () => {
+    const temp = tempDir("clawtrate-connections-tmp-");
+    const out = tempDir("clawtrate-connections-");
+    vi.stubEnv("TMPDIR", temp);
     let failure: unknown;
     try {
-      // A folder that isn't there: the compiler can't write its output.
-      buildConnections(join(tempDir("clawtrate-connections-"), "missing", "connections.node"), {
-        CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
+      // A trigraph: the compiler refuses the line that holds it, and quotes that line.
+      await buildConnections(join(out, "connections.node"), {
+        CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client??/",
         CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET: "made-up-secret",
         CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail",
       });
@@ -785,6 +816,7 @@ it.skipIf(process.platform !== "darwin")(
     const printed = inspect(failure, { depth: null });
     expect(printed).toContain("connections.node could not be compiled (exit 1).");
     expect(printed).not.toMatch(/made-up-secret|test-desktop-client|CLAWTRATE_CONNECTIONS/);
+    expect([...realFs.readdirSync(temp), ...realFs.readdirSync(out)]).toEqual([]);
   },
 );
 
@@ -1250,11 +1282,51 @@ describe("preparing a beta from start to finish, with stand-ins for every tool",
       }
   });
 
+  it.each([
+    ["is prepared", 0],
+    ["fails in the app's build", 1],
+  ])(
+    "#4249: of every program a release starts, only the app's packaging sees the sign-in settings, when it %s",
+    async (_, code) => {
+      for (const [name, value] of Object.entries(SETTINGS)) vi.stubEnv(name, value);
+      onTestFinished(() => void vi.unstubAllEnvs());
+      const module = universalConnections(connectionsModule(releaseConnections(SETTINGS)));
+      const build = code === 0 ? builds(place.appDir) : () => fail("no");
+      const { runner } = tools(build, {}, BUILT_ASAR, module);
+      // The run reads its own start time, for the lock.
+      const seen = answered((command, args, options) =>
+        command === "ps" ? undefined : runner(command, args, options),
+      );
+      const pack: PackEngine = async (run, version, out, session, given) => {
+        // The module holds what the engine's step is handed, and notarizing it sees none of it.
+        const own = universalConnections(connectionsModule(releaseConnections(given)));
+        const made = await standInEngine(TEAM)(run, version, out, session, given);
+        for (const target of ["darwin-arm64", "darwin-x64"] as const)
+          writeFileSync(
+            join(out, tarballName(version, target)),
+            tarballBytes(version, target, own),
+          );
+        await session.submit(["notarytool", "submit"], 10_000);
+        return made;
+      };
+      // Prepared, both modules read back as carrying the settings the release was given.
+      const ended = await main([], run, "darwin", place, pack);
+      expect(ended, output.join("\n")).toBe(code);
+      expect(seen.filter(({ sees }) => sees.length > 0)).toEqual([
+        { tool: `${basename(process.execPath)} candidate-build.ts`, sees: SETTING_NAMES },
+      ]);
+      expect(seen.map(({ tool }) => tool)).toEqual(
+        expect.arrayContaining(["ps -o", "git status", "xcrun clang", "xcrun notarytool"]),
+      );
+      expect(holdsValue(output.join("\n"))).toBe(false);
+    },
+  );
+
   it("builds nothing when the engine's feed is not this release's", async () => {
     const { runner, calls } = tools(builds(place.appDir));
     const other = standInEngine(TEAM);
-    const wrong: typeof other = async (run, version, out, session) => {
-      const made = await other(run, version, out, session);
+    const wrong: typeof other = async (run, version, out, session, given) => {
+      const made = await other(run, version, out, session, given);
       writeFileSync(join(out, "engine-feed.json"), engineFeedText("0.1.1-beta.20261120.1"));
       return made;
     };
@@ -2019,7 +2091,7 @@ describe("publishing", () => {
 
   it("publishes a draft whose every file GitHub reports by the prepared digest", async () => {
     const hub = github(dir);
-    await publish(hub.runner, VERSION, record, net, place.staging, null);
+    await publish(hub.runner, VERSION, record, net, place, null);
     expect(published(hub.calls)).toBe(true);
     expect(output).toContain(
       "GitHub has no earlier beta: this is the first, so there is no signer to match.",
@@ -2039,7 +2111,7 @@ describe("publishing", () => {
 
   it("checks both staged zips with the update helper's ZIP check before anything reaches GitHub", async () => {
     const hub = github(dir);
-    await publish(hub.runner, VERSION, record, net, place.staging, null);
+    await publish(hub.runner, VERSION, record, net, place, null);
     const checks = hub.calls.flatMap((call, index) =>
       basename(call[0]!) === "check-zip" ? [index] : [],
     );
@@ -2058,7 +2130,7 @@ describe("publishing", () => {
       }
       return hub.runner(command, args, options);
     };
-    expect(await stopped(() => publish(refusing, VERSION, record, net, place.staging, null))).toBe(
+    expect(await stopped(() => publish(refusing, VERSION, record, net, place, null))).toBe(
       `${ZIPS[1]} would be refused by the Mac updater's ZIP check: an archive comment. Nothing was published.`,
     );
     expect(hub.calls.some((call) => call[0] === "gh")).toBe(false);
@@ -2081,13 +2153,13 @@ describe("publishing", () => {
         return new Response(published);
       },
     };
-    await publish(hub.runner, VERSION, record, editing, place.staging, null);
+    await publish(hub.runner, VERSION, record, editing, place, null);
     expect(output).toContain(`The Beta feed offers ${VERSION}.`);
     expect(output).toContain(`The legacy Beta feed offers ${VERSION}.`);
   });
 
   /** The release's public files, and each feed address as `pages` says. */
-  const serving = (pages: Record<string, () => Response>) =>
+  const serving = (pages: Record<string, () => Promise<Response> | Response>) =>
     site({
       ...Object.fromEntries(
         releaseFiles(VERSION).map((name) => [
@@ -2138,9 +2210,7 @@ describe("publishing", () => {
     };
     const hub = github(dir, { earlier: [previous], teams: { 7: TEAM } });
     expect(
-      await stopped(() =>
-        publish(hub.runner, VERSION, record, serving(pages), place.staging, null),
-      ),
+      await stopped(() => publish(hub.runner, VERSION, record, serving(pages), place, null)),
     ).toBe(message);
     expect(hub.calls.some((call) => call[1] === "release")).toBe(false);
   });
@@ -2157,7 +2227,7 @@ describe("publishing", () => {
           ++reads > 2 ? new Response(readFileSync(join(dir, "feed.json"))) : missing();
         return serving({ [BETA_FEED_URL]: later, [LEGACY_BETA_FEED_URL]: later });
       })(),
-      place.staging,
+      place,
       null,
     );
     expect(output.slice(-2)).toEqual([
@@ -2175,7 +2245,7 @@ describe("publishing", () => {
         ++legacyReads === 1 ? new Response(readFileSync(join(dir, "feed.json"))) : olderFeed(),
     });
     expect(
-      await stopped(() => publish(github(dir).runner, VERSION, record, net, place.staging, null)),
+      await stopped(() => publish(github(dir).runner, VERSION, record, net, place, null)),
     ).toBe(
       `The site does not serve what ${BETA_FEED_URL} serves at ${LEGACY_BETA_FEED_URL} yet (it offers ${older}). Look at the Site workflow's run on main, then check it.`,
     );
@@ -2226,7 +2296,7 @@ describe("publishing", () => {
           VERSION,
           record,
           serve(readFileSync(join(dir, "feed.json"), "utf8")),
-          place.staging,
+          place,
           pin,
         ),
       ),
@@ -2260,13 +2330,11 @@ describe("publishing", () => {
     ] as const) {
       const before = github(dir, { earlier: [row], teams: { 7: TEAM } });
       expect(
-        await stopped(() =>
-          publish(before.runner, VERSION, record, serve(legacy), place.staging, pin),
-        ),
+        await stopped(() => publish(before.runner, VERSION, record, serve(legacy), place, pin)),
       ).toBe(message);
       expect(before.calls.some((call) => call[1] === "release")).toBe(false);
     }
-    await publish(hub(), VERSION, record, serve(pinnedFeed), place.staging, pin);
+    await publish(hub(), VERSION, record, serve(pinnedFeed), place, pin);
     expect(output.slice(-2)).toEqual([
       `The Beta feed offers ${VERSION}.`,
       `The legacy Beta feed offers ${pin}.`,
@@ -2281,7 +2349,7 @@ describe("publishing", () => {
         hub.releases.at(-1)!.body = "Clawtrate, with other instructions.";
       return result;
     };
-    expect(await stopped(() => publish(changing, VERSION, record, net, place.staging, null))).toBe(
+    expect(await stopped(() => publish(changing, VERSION, record, net, place, null))).toBe(
       "The draft's notes are not the checked notes. It was left a draft: delete it and publish again.",
     );
     expect(published(hub.calls)).toBe(false);
@@ -2290,9 +2358,104 @@ describe("publishing", () => {
   const DISPATCH = "gh workflow run site.yml --repo sidebandstudio/clawtrate --ref main";
   const dispatched = (calls: string[][]) => calls.filter((call) => call.join(" ") === DISPATCH);
 
+  it("#4738: only the failed public download repeats before the feed updates", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const hub = github(dir);
+    const name = ZIPS[1]!;
+    const bytes = readFileSync(join(dir, name));
+    const reads: string[] = [];
+    const get = net.get;
+    net.get = async (url, signal, follow) => {
+      if (follow) reads.push(url);
+      if (url === releaseFolder(TAG) + name) {
+        switch (reads.filter((read) => read === url).length) {
+          case 1:
+            return new Response(bytes, { status: 503 });
+          case 2:
+            return new Response(bytes.subarray(0, 2));
+          case 3:
+            return new Response(
+              new ReadableStream({
+                start: (stream) => stream.enqueue(bytes.subarray(0, 3)),
+                pull() {
+                  throw new Error("private redirect");
+                },
+              }),
+            );
+        }
+      }
+      return get(url, signal, follow);
+    };
+    const started = publish(hub.runner, VERSION, record, net, place, null);
+    await vi.advanceTimersByTimeAsync(105_000 - 1);
+    expect(dispatched(hub.calls)).toEqual([]);
+    expect(reads.filter((url) => url.endsWith(name))).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(1);
+    await started;
+    expect(reads).toEqual(
+      releaseFiles(VERSION).flatMap((file) => {
+        const url = releaseFolder(TAG) + file;
+        return file === name ? [url, url, url, url] : [url];
+      }),
+    );
+    expect(output).toContain(
+      `  ${name}: HTTP 503, ${bytes.length} of ${bytes.length} bytes, request failed.`,
+    );
+    expect(output).toContain(`  ${name}: HTTP 200, 2 of ${bytes.length} bytes, size differs.`);
+    expect(output).toContain(
+      `  ${name}: HTTP 200, 3 of ${bytes.length} bytes, download interrupted.`,
+    );
+    expect(output.join("\n")).not.toContain("private redirect");
+    expect(hub.releases).toHaveLength(1);
+    expect(hub.calls.filter((call) => call.includes("--draft=false"))).toHaveLength(1);
+    expect(dispatched(hub.calls)).toHaveLength(1);
+  });
+
+  it("#4738: a public file of the right length with the wrong digest never reaches the feed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const hub = github(dir);
+    const name = ZIPS[0]!;
+    const size = readFileSync(join(dir, name)).length;
+    const broken = serving({ [releaseFolder(TAG) + name]: () => new Response(Buffer.alloc(size)) });
+    const result = stopped(() => publish(hub.runner, VERSION, record, broken, place, null));
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(await result).toBe(
+      `The public ${name} is not the prepared file. Withdraw ${VERSION} and investigate.`,
+    );
+    expect(
+      output.filter(
+        (line) => line === `  ${name}: HTTP 200, ${size} of ${size} bytes, SHA-512 differs.`,
+      ),
+    ).toHaveLength(4);
+    expect(hub.releases).toHaveLength(1);
+    expect(hub.calls.filter((call) => call.includes("--draft=false"))).toHaveLength(1);
+    expect(dispatched(hub.calls)).toEqual([]);
+  });
+
+  it("#4738: time spent on a failed download counts against the two minutes for retries", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const hub = github(dir);
+    const name = ZIPS[0]!;
+    const read = vi.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 90_000));
+      throw new Error("private redirect");
+    });
+    const broken = serving({ [releaseFolder(TAG) + name]: read });
+    const result = stopped(() => publish(hub.runner, VERSION, record, broken, place, null));
+    await vi.advanceTimersByTimeAsync(90_000 + 120_000);
+    expect(await result).toContain(`The public ${name} is not the prepared file.`);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(output.filter((line) => line.includes("no HTTP response, 0 of"))).toHaveLength(2);
+    expect(output.join("\n")).not.toContain("private redirect");
+    expect(dispatched(hub.calls)).toEqual([]);
+  });
+
   it("starts the Site workflow on main once GitHub lists the release public, never before", async () => {
     const hub = github(dir);
-    await publish(hub.runner, VERSION, record, net, place.staging, null);
+    await publish(hub.runner, VERSION, record, net, place, null);
     const lines = hub.calls.map((call) => call.join(" "));
     const flip = lines.findIndex((line) => line.includes("--draft=false"));
     const readBack = lines.findIndex(
@@ -2309,22 +2472,20 @@ describe("publishing", () => {
     const ignored = github(dir);
     const stays: Run = (command, args, options) =>
       args.includes("--draft=false") ? ok() : ignored.runner(command, args, options);
-    await stopped(() => publish(stays, VERSION, record, net, place.staging, null));
+    await stopped(() => publish(stays, VERSION, record, net, place, null));
     expect(dispatched(ignored.calls)).toEqual([]);
 
     // A draft left unpublished, by a digest that does not match: nothing is dispatched.
     const mismatch = github(dir);
     mismatch.digests[ZIPS[0]!] = `sha256:${sha256("other bytes")}`;
-    await stopped(() => publish(mismatch.runner, VERSION, record, net, place.staging, null));
+    await stopped(() => publish(mismatch.runner, VERSION, record, net, place, null));
     expect(dispatched(mismatch.calls)).toEqual([]);
   });
 
   it("stops, naming the command to run by hand, when the Site workflow cannot be started", async () => {
     const hub = github(dir);
     hub.answers[DISPATCH] = fail("HTTP 403");
-    expect(
-      await stopped(() => publish(hub.runner, VERSION, record, net, place.staging, null)),
-    ).toBe(
+    expect(await stopped(() => publish(hub.runner, VERSION, record, net, place, null))).toBe(
       `Could not start the Site workflow. Start it on main (gh workflow run site.yml --repo sidebandstudio/clawtrate --ref main) signed in with Actions write access, which starting a workflow needs, then check ${BETA_FEED_URL}.`,
     );
   });
@@ -2355,7 +2516,7 @@ describe("publishing", () => {
 
   it("#4502: starts the site once GitHub takes requests again after its request limit, and repeats nothing else", async () => {
     const hub = github(dir);
-    await publish(refusing(hub.runner, 1, seconds), VERSION, record, net, place.staging, null);
+    await publish(refusing(hub.runner, 1, seconds), VERSION, record, net, place, null);
     expect(dispatched(hub.calls)).toHaveLength(2);
     const lines = hub.calls.map((call) => call.join(" "));
     expect(lines.filter((line) => line.startsWith("gh release create"))).toHaveLength(1);
@@ -2405,14 +2566,14 @@ describe("publishing", () => {
       }
       return refused.runner(command, args, options);
     };
-    await publish(publishing, VERSION, record, net, place.staging, null);
+    await publish(publishing, VERSION, record, net, place, null);
     expect(output).toContain(`Publishing reported a failure, but GitHub lists ${TAG} as public.`);
 
     // The command succeeds, but the release is still a draft.
     const ignored = github(dir);
     const stays: Run = (command, args, options) =>
       args.includes("--draft=false") ? ok() : ignored.runner(command, args, options);
-    expect(await stopped(() => publish(stays, VERSION, record, net, place.staging, null))).toBe(
+    expect(await stopped(() => publish(stays, VERSION, record, net, place, null))).toBe(
       `GitHub lists ${TAG} as a draft although it accepted publishing it. It was not published.`,
     );
 
@@ -2424,7 +2585,7 @@ describe("publishing", () => {
       if (flipped && args[0] === "api" && args[1]!.endsWith("/releases")) return fail("HTTP 503");
       return unread.runner(command, args, options);
     };
-    expect(await stopped(() => publish(blind, VERSION, record, net, place.staging, null))).toBe(
+    expect(await stopped(() => publish(blind, VERSION, record, net, place, null))).toBe(
       `GitHub accepted publishing ${TAG}, and the release could not be read back: whether it is public is unconfirmed. Check it on GitHub.`,
     );
   });
@@ -2432,9 +2593,7 @@ describe("publishing", () => {
   it("refuses when GitHub cannot compare the commit with main, before creating anything", async () => {
     const hub = github(dir);
     hub.answers["gh api repos/sidebandstudio/clawtrate/compare/"] = fail("Not Found");
-    expect(
-      await stopped(() => publish(hub.runner, VERSION, record, net, place.staging, null)),
-    ).toBe(
+    expect(await stopped(() => publish(hub.runner, VERSION, record, net, place, null))).toBe(
       `Could not compare ${COMMIT} with sidebandstudio/clawtrate's main on GitHub. Nothing was published.`,
     );
     expect(hub.calls.some((call) => call[1] === "release")).toBe(false);
@@ -2447,9 +2606,7 @@ describe("publishing", () => {
       // A fork or a stale origin/main would call it merged.
       hub.answers["git"] = ok();
       hub.answers["gh api repos/sidebandstudio/clawtrate/compare/"] = ok(`${status}\n`);
-      expect(
-        await stopped(() => publish(hub.runner, VERSION, record, net, place.staging, null)),
-      ).toBe(
+      expect(await stopped(() => publish(hub.runner, VERSION, record, net, place, null))).toBe(
         `${COMMIT} is not on sidebandstudio/clawtrate's main (${status}). Publish only a commit that has merged.`,
       );
       expect(hub.calls.some((call) => call[0] === "git")).toBe(false);
@@ -2461,9 +2618,9 @@ describe("publishing", () => {
     const hub = github(dir);
     hub.answers["gh api repos/sidebandstudio/clawtrate/compare/"] = ok("identical\n");
     hub.answers["gh release create"] = fail("stop here");
-    expect(
-      await stopped(() => publish(hub.runner, VERSION, record, net, place.staging, null)),
-    ).toContain("Creating the draft release failed.");
+    expect(await stopped(() => publish(hub.runner, VERSION, record, net, place, null))).toContain(
+      "Creating the draft release failed.",
+    );
   });
 
   /** GitHub, where the first `failing` reads of its releases after the upload fail. */
@@ -2486,7 +2643,7 @@ describe("publishing", () => {
   it("#4359: reads a new draft again when the first read of it fails, and creates and publishes it once", async () => {
     const hub = github(dir);
     const { runner, after, count } = unread(hub, 1);
-    await publish(runner, VERSION, record, net, place.staging, null);
+    await publish(runner, VERSION, record, net, place, null);
     const flip = after.findIndex((line) => line.startsWith("gh release edit"));
     expect(after.slice(0, flip).map((line) => line.startsWith(READ))).toEqual([true, true]);
     expect(count("gh release create")).toBe(1);
@@ -2497,7 +2654,7 @@ describe("publishing", () => {
   it("#4359: stops after four failed reads of a new draft, and leaves it a draft", async () => {
     const hub = github(dir);
     const { runner, after, count } = unread(hub, Infinity);
-    expect(await stopped(() => publish(runner, VERSION, record, net, place.staging, null))).toBe(
+    expect(await stopped(() => publish(runner, VERSION, record, net, place, null))).toBe(
       `Could not read the draft ${TAG} back from GitHub. It was left a draft: delete it and publish again.`,
     );
     expect(after.map((line) => line.startsWith(READ))).toEqual([true, true, true, true]);
@@ -2523,7 +2680,7 @@ describe("publishing", () => {
         if (args[0] === "release" && args[1] === "create") change(hub.releases.at(-1)!);
         return result;
       };
-      await stopped(() => publish(changing, VERSION, record, net, place.staging, null));
+      await stopped(() => publish(changing, VERSION, record, net, place, null));
       expect(after.map((line) => line.startsWith(READ))).toEqual([true, true]);
       expect(count("gh release create")).toBe(1);
       expect(count("gh release edit")).toBe(0);
@@ -2533,9 +2690,7 @@ describe("publishing", () => {
   it("leaves the draft unpublished when GitHub's digest of a file is not the prepared one", async () => {
     const hub = github(dir);
     hub.digests[ZIPS[1]!] = `sha256:${sha256("same size, other bytes")}`;
-    expect(
-      await stopped(() => publish(hub.runner, VERSION, record, net, place.staging, null)),
-    ).toBe(
+    expect(await stopped(() => publish(hub.runner, VERSION, record, net, place, null))).toBe(
       `GitHub's digest of the draft's ${ZIPS[1]} is not the prepared file's. It was left a draft: delete it and publish again.`,
     );
     expect(published(hub.calls)).toBe(false);
@@ -2544,9 +2699,9 @@ describe("publishing", () => {
   it("leaves the draft unpublished when GitHub reports no digest", async () => {
     const hub = github(dir);
     hub.digests[ZIPS[0]!] = "";
-    expect(
-      await stopped(() => publish(hub.runner, VERSION, record, net, place.staging, null)),
-    ).toContain(`GitHub reports no digest for the draft's ${ZIPS[0]}.`);
+    expect(await stopped(() => publish(hub.runner, VERSION, record, net, place, null))).toContain(
+      `GitHub reports no digest for the draft's ${ZIPS[0]}.`,
+    );
     expect(published(hub.calls)).toBe(false);
   });
 
@@ -2558,9 +2713,9 @@ describe("publishing", () => {
       if (args[0] === "release" && args[1] === "create") hub.releases.at(-1)!.assets.pop();
       return result;
     };
-    expect(
-      await stopped(() => publish(dropping, VERSION, record, net, place.staging, null)),
-    ).toContain(`The draft holds ${releaseFiles(VERSION).slice(0, -1).sort().join(", ")}, not`);
+    expect(await stopped(() => publish(dropping, VERSION, record, net, place, null))).toContain(
+      `The draft holds ${releaseFiles(VERSION).slice(0, -1).sort().join(", ")}, not`,
+    );
     expect(published(hub.calls)).toBe(false);
   });
 
@@ -2591,9 +2746,7 @@ describe("publishing", () => {
         earlier: [{ ...earlier("v0.1.1-beta.20261119.1"), assets }],
         teams: { 7: TEAM, 8: TEAM },
       });
-      expect(
-        await stopped(() => publish(hub.runner, VERSION, record, net, place.staging, null)),
-      ).toBe(
+      expect(await stopped(() => publish(hub.runner, VERSION, record, net, place, null))).toBe(
         "v0.1.1-beta.20261119.1 has no single uploaded latest-mac.json, so its signer is unknown. Nothing was published.",
       );
       expect(hub.calls.some((call) => call[1] === "release")).toBe(false);
@@ -2606,9 +2759,7 @@ describe("publishing", () => {
         earlier: [earlier("v0.1.1-beta.20261119.1", draft)],
         teams: { 7: "OTHERTEAM1" },
       });
-      expect(
-        await stopped(() => publish(hub.runner, VERSION, record, net, place.staging, null)),
-      ).toBe(
+      expect(await stopped(() => publish(hub.runner, VERSION, record, net, place, null))).toBe(
         `v0.1.1-beta.20261119.1 is signed by team OTHERTEAM1, this beta by ${TEAM}. Nothing was published.`,
       );
       expect(hub.calls.some((call) => call[1] === "release")).toBe(false);
@@ -2617,20 +2768,20 @@ describe("publishing", () => {
 
   it("refuses when an earlier beta's team cannot be read, rather than treat it as the first", async () => {
     const hub = github(dir, { earlier: [earlier("v0.1.1-beta.20261119.1")], teams: {} });
-    expect(
-      await stopped(() => publish(hub.runner, VERSION, record, net, place.staging, null)),
-    ).toBe("Could not read the team of v0.1.1-beta.20261119.1 from GitHub. Nothing was published.");
+    expect(await stopped(() => publish(hub.runner, VERSION, record, net, place, null))).toBe(
+      "Could not read the team of v0.1.1-beta.20261119.1 from GitHub. Nothing was published.",
+    );
     const offline = github(dir);
     offline.answers["gh api repos/sidebandstudio/clawtrate/releases"] = fail("HTTP 503");
-    expect(
-      await stopped(() => publish(offline.runner, VERSION, record, net, place.staging, null)),
-    ).toBe("Could not read the repository's releases from GitHub.");
+    expect(await stopped(() => publish(offline.runner, VERSION, record, net, place, null))).toBe(
+      "Could not read the repository's releases from GitHub.",
+    );
   });
 
   it("takes a Stable release, neither a prerelease nor a draft, for no earlier beta", async () => {
     const stable = { ...earlier("v0.1.9"), prerelease: false, assets: [] };
     const hub = github(dir, { earlier: [stable] });
-    await publish(hub.runner, VERSION, record, net, place.staging, null);
+    await publish(hub.runner, VERSION, record, net, place, null);
     expect(output).toContain(
       "GitHub has no earlier beta: this is the first, so there is no signer to match.",
     );
@@ -2639,7 +2790,7 @@ describe("publishing", () => {
   it("takes a Stable release saved as a draft for no earlier beta", async () => {
     const stable = { ...earlier("v0.1.9", true), prerelease: false, assets: [] };
     const hub = github(dir, { earlier: [stable] });
-    await publish(hub.runner, VERSION, record, net, place.staging, null);
+    await publish(hub.runner, VERSION, record, net, place, null);
     expect(output).toContain(
       "GitHub has no earlier beta: this is the first, so there is no signer to match.",
     );
@@ -2647,9 +2798,248 @@ describe("publishing", () => {
 
   it("accepts the signer of every earlier beta when it is this one", async () => {
     const hub = github(dir, { earlier: [earlier("v0.1.1-beta.20261119.1")], teams: { 7: TEAM } });
-    await publish(hub.runner, VERSION, record, net, place.staging, null);
+    await publish(hub.runner, VERSION, record, net, place, null);
     expect(output).toContain(`Signed by team ${TEAM}, as every earlier beta (1).`);
   });
+
+  /** The latest-mac.json GitHub serves for an earlier beta signed by `team`. */
+  const latestMac = (team = TEAM) => JSON.stringify({ teamIdentifier: team });
+  const digestOf = (text: string) => `sha256:${sha256(text)}`;
+  const download = "gh api -H Accept: application/octet-stream";
+  /** Earlier betas `v0.1.<first>` on, each with one latest-mac.json listed by id and digest. */
+  const listed = (count: number, first = 1): ReleaseRow[] =>
+    Array.from({ length: count }, (_, index) => ({
+      ...earlier(`v0.1.${first + index}`),
+      assets: [
+        {
+          id: 1000 + first + index,
+          name: "latest-mac.json",
+          state: "uploaded",
+          digest: digestOf(latestMac()),
+          browser_download_url: "unused",
+        },
+      ],
+    }));
+  const teams = (rows: readonly ReleaseRow[], team = TEAM) =>
+    Object.fromEntries(rows.flatMap((row) => row.assets.map((asset) => [asset.id!, team])));
+  /** The ids of the files the last publish read, in order. */
+  let reads: number[] = [];
+  /** Publishes with `rows` as GitHub's earlier betas, and gives the ids of the files it read. */
+  async function signersRead(rows: ReleaseRow[], answers: Record<number, RunResult> = {}) {
+    const hub = github(dir, { earlier: rows, teams: teams(rows) });
+    for (const [id, answer] of Object.entries(answers))
+      hub.answers[`${download} repos/sidebandstudio/clawtrate/releases/assets/${id}`] = answer;
+    try {
+      await publish(hub.runner, VERSION, record, net, place, null);
+    } finally {
+      reads = hub.calls
+        .filter((call) => call.join(" ").startsWith(download))
+        .map((call) => Number(call.at(-1)!.split("/").at(-1)));
+    }
+    return reads;
+  }
+  const memory = () => join(place.state, SIGNERS_FILE);
+  /** The memory and any temporary file beside it. */
+  const memoryFiles = () =>
+    readdirSync(place.state).filter((name) => name.startsWith(SIGNERS_FILE));
+
+  it("#4772: publishing takes its state folder from the caller, never the real one by default", () => {
+    // Publishing reads and writes the signers it remembers in the state folder it is given:
+    // with no default, no test can reach this Mac's own release state.
+    expect(publish.length).toBe(5);
+    // @ts-expect-error The state folder must be passed.
+    const unused = () => publish(github(dir).runner, VERSION, record, net);
+    expect(unused).toBeTypeOf("function");
+  });
+
+  it("#4772: of 462 earlier betas, reads all once, then none, then only a new one", async () => {
+    const rows = listed(462);
+    expect(await signersRead(rows)).toHaveLength(462);
+    expect(output).toContain(
+      `Reading every earlier beta's latest-mac.json from GitHub: no signer remembered in ${memory()} can be used (there are none yet).`,
+    );
+    expect(output.join("\n")).toContain(
+      `Read latest-mac.json from GitHub this time for 462 of the 462 earlier betas.\nSigned by team ${TEAM}, as every earlier beta (462).`,
+    );
+    // In the state folder it was given, readable by this user only, with no temporary file left.
+    expect(statSync(memory()).mode & 0o777).toBe(0o600);
+    expect(memoryFiles()).toEqual([SIGNERS_FILE]);
+    output.length = 0;
+    expect(await signersRead(rows)).toEqual([]);
+    expect(output.join("\n")).not.toContain("Reading every earlier beta's");
+    expect(output.join("\n")).toContain(
+      `Read latest-mac.json from GitHub this time for 0 of the 462 earlier betas.\nSigned by team ${TEAM}, as every earlier beta (462).`,
+    );
+    expect(await signersRead([...rows, ...listed(1, 463)])).toEqual([1463]);
+    expect(output.join("\n")).toContain(
+      `Read latest-mac.json from GitHub this time for 1 of the 463 earlier betas.\nSigned by team ${TEAM}, as every earlier beta (463).`,
+    );
+  });
+
+  it("#4772: reads a file again under another digest or id, and one without a digest every time", async () => {
+    const [a, b, c] = listed(3);
+    const bare = { ...c!, assets: [{ ...c!.assets[0]!, digest: null }] };
+    expect(await signersRead([a!, b!, bare])).toEqual([1001, 1002, 1003]);
+    expect(await signersRead([a!, b!, bare])).toEqual([1003]);
+    // The same team in other bytes, so GitHub's digest differs; and another upload's id.
+    const changed = `${latestMac()}\n`;
+    const redigested = { ...a!, assets: [{ ...a!.assets[0]!, digest: digestOf(changed) }] };
+    const reuploaded = { ...b!, assets: [{ ...b!.assets[0]!, id: 2002 }] };
+    const now = [redigested, reuploaded, bare];
+    expect(await signersRead(now, { 1001: ok(changed) })).toEqual([1001, 2002, 1003]);
+    expect(await signersRead(now, { 1001: ok(changed) })).toEqual([1003]);
+  });
+
+  it("#4772: stops on a file whose bytes are not the ones GitHub's digest names, and remembers none of it", async () => {
+    const rows = listed(2);
+    expect(await signersRead(rows.slice(0, 1))).toEqual([1001]);
+    const before = readFileSync(memory(), "utf8");
+    // The right team, but not the file GitHub lists.
+    expect(await stopped(() => signersRead(rows, { 1002: ok(`${latestMac()} `) }))).toBe(
+      "Could not read the team of v0.1.2 from GitHub. Nothing was published.",
+    );
+    expect(reads).toEqual([1002]);
+    expect(readFileSync(memory(), "utf8")).toBe(before);
+    expect(await signersRead(rows)).toEqual([1002]);
+  });
+
+  const good = (id: number) => ({ id, digest: digestOf(latestMac()), team: TEAM });
+  const remember = (...signers: unknown[]) =>
+    writeFileSync(memory(), JSON.stringify({ signers }), { mode: 0o600 });
+
+  it("#4772: a remembered team that isn't this beta's is read again, and stops the release only when the file names it too", async () => {
+    remember({ ...good(1001), team: "OTHERTEAM1" });
+    expect(await signersRead(listed(1))).toEqual([1001]);
+    expect(JSON.parse(readFileSync(memory(), "utf8"))).toEqual({ signers: [good(1001)] });
+
+    const other = latestMac("OTHERTEAM1");
+    const [row] = listed(1);
+    const rows = [{ ...row!, assets: [{ ...row!.assets[0]!, digest: digestOf(other) }] }];
+    remember({ id: 1001, digest: digestOf(other), team: "OTHERTEAM1" });
+    expect(await stopped(() => signersRead(rows, { 1001: ok(other) }))).toBe(
+      `v0.1.1 is signed by team OTHERTEAM1, this beta by ${TEAM}. Nothing was published.`,
+    );
+    expect(reads).toEqual([1001]);
+  });
+
+  it("#4772: a read that failed stops the release, whatever it printed", async () => {
+    const failed = { ...ok(latestMac()), status: 1 };
+    expect(await stopped(() => signersRead(listed(1), { 1001: failed }))).toBe(
+      "Could not read the team of v0.1.1 from GitHub. Nothing was published.",
+    );
+  });
+
+  it("#4772: makes the state folder when it is missing, and forgets a file GitHub no longer lists", async () => {
+    rmSync(place.state, { recursive: true });
+    const rows = listed(2);
+    expect(await signersRead(rows)).toEqual([1001, 1002]);
+    expect(statSync(place.state).mode & 0o777).toBe(0o700);
+    expect(await signersRead(rows.slice(0, 1))).toEqual([]);
+    expect(JSON.parse(readFileSync(memory(), "utf8"))).toEqual({ signers: [good(1001)] });
+  });
+  it.each<[string, () => void, string]>([
+    ["missing", () => {}, "there are none yet"],
+    ["not JSON", () => writeFileSync(memory(), "{", { mode: 0o600 }), "it is not JSON"],
+    [
+      "another shape",
+      () => writeFileSync(memory(), JSON.stringify([good(1001)]), { mode: 0o600 }),
+      "it holds no list of signers",
+    ],
+    ...(
+      [
+        ["holding a bad digest", { ...good(1002), digest: "sha256:00" }],
+        ["holding a bad id", { ...good(1002), id: 0 }],
+        ["holding a bad team", { ...good(1002), team: "team" }],
+        ["holding one id twice", good(1001)],
+        ["holding an empty entry", null],
+      ] as const
+    ).map(([name, bad]): [string, () => void, string] => [
+      name,
+      () => remember(good(1001), bad),
+      "one of its entries is not an asset id, a digest and a team",
+    ]),
+    [
+      "readable by others",
+      () => {
+        writeFileSync(memory(), JSON.stringify({ signers: [good(1001)] }));
+        chmodSync(memory(), 0o644);
+      },
+      "it is not a plain file of yours that only you can read",
+    ],
+    [
+      "a link",
+      () => {
+        const target = join(place.root, "elsewhere.json");
+        writeFileSync(target, JSON.stringify({ signers: [good(1001), good(1002)] }), {
+          mode: 0o600,
+        });
+        symlinkSync(target, memory());
+      },
+      "it could not be opened",
+    ],
+  ])(
+    "#4772: with the memory %s, reads every earlier beta, passes and writes it anew",
+    async (_case, damage, reason) => {
+      damage();
+      const rows = listed(2);
+      expect(await signersRead(rows)).toEqual([1001, 1002]);
+      expect(output).toContain(
+        `Reading every earlier beta's latest-mac.json from GitHub: no signer remembered in ${memory()} can be used (${reason}).`,
+      );
+      expect(output.join("\n")).toContain(
+        `Read latest-mac.json from GitHub this time for 2 of the 2 earlier betas.\nSigned by team ${TEAM}, as every earlier beta (2).`,
+      );
+      expect(JSON.parse(readFileSync(memory(), "utf8"))).toEqual({
+        signers: [good(1001), good(1002)],
+      });
+      expect(await signersRead(rows)).toEqual([]);
+    },
+  );
+
+  it("#4772: a memory that cannot be written is said once, and the release goes on", async () => {
+    mkdirSync(memory());
+    const rows = listed(2);
+    expect(await signersRead(rows)).toEqual([1001, 1002]);
+    const said = output.filter((line) => line.startsWith("Could not remember"));
+    expect(said).toHaveLength(1);
+    expect(
+      said[0]!.startsWith(`Could not remember the earlier betas' signers in ${memory()} (`),
+    ).toBe(true);
+    expect(said[0]!.endsWith("): the next release reads them all again.")).toBe(true);
+    expect(memoryFiles()).toEqual([SIGNERS_FILE]);
+    expect(await signersRead(rows)).toEqual([1001, 1002]);
+  });
+
+  it.each<[string, () => void]>([
+    ["is a file", () => writeFileSync(place.state, "")],
+    ["is a link to itself", () => symlinkSync(place.state, place.state)],
+  ])("#4772: a state folder that %s is said once, and the release goes on", async (_case, make) => {
+    rmSync(place.state, { recursive: true });
+    make();
+    expect(await signersRead(listed(2))).toEqual([1001, 1002]);
+    expect(output.filter((line) => line.startsWith("Could not remember"))).toHaveLength(1);
+    expect(output).toContain(`Signed by team ${TEAM}, as every earlier beta (2).`);
+  });
+
+  it.each<[string, (asset: ReleaseRow["assets"][number]) => ReleaseRow["assets"]]>([
+    ["lost its latest-mac.json", () => []],
+    ["two latest-mac.json", (asset) => [asset, { ...asset, id: 1999 }]],
+    ["a latest-mac.json not fully uploaded", (asset) => [{ ...asset, state: "starter" }]],
+  ])(
+    "#4772: a remembered beta that has since %s still stops the release",
+    async (_case, change) => {
+      const rows = listed(2);
+      expect(await signersRead(rows)).toEqual([1001, 1002]);
+      const [first, second] = rows;
+      expect(
+        await stopped(() =>
+          signersRead([first!, { ...second!, assets: change(second!.assets[0]!) }]),
+        ),
+      ).toBe(
+        "v0.1.2 has no single uploaded latest-mac.json, so its signer is unknown. Nothing was published.",
+      );
+    },
+  );
 });
 
 describe("withdrawing", () => {
@@ -3117,17 +3507,36 @@ describe("withdrawing", () => {
   });
 });
 
-describe("stopping a release while it builds", () => {
-  /** A process's presence, by pid. */
-  const alive = (pid: number) => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  };
+/** A process's presence, by pid. */
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
+/**
+ * `runner` for a release run as its own program, in lines: every tool answers for a good release.
+ * The vault's values are in the file `secrets`, and the keychain search list in the file `list`.
+ */
+const toolsProgram = (secrets: string, list: string): string[] => [
+  `const secrets = JSON.parse(readFileSync(${JSON.stringify(secrets)}, "utf8"));`,
+  `const ok = (stdout = "", stderr = "") => ({ status: 0, stdout, stderr });`,
+  `const list = ${JSON.stringify(list)};`,
+  `const runner = (command, args) => {`,
+  `  if (command === "fleet") return ok(secrets[args[2]] + "\\n");`,
+  `  if (command === SECURITY && args[0] === "list-keychains" && args.length === 3) return ok(JSON.parse(readFileSync(list, "utf8")).map((path) => '"' + path + '"\\n').join(""));`,
+  `  if (command === SECURITY && args[0] === "list-keychains" && args[3] === "-s") { writeFileSync(list, JSON.stringify(args.slice(4))); return ok(); }`,
+  `  if (command === SECURITY && args[0] === "show-keychain-info") return ok("", "lock-on-sleep timeout=3600s");`,
+  `  if (command === SECURITY && args[0] === "find-identity") return ok('  1) ${IDENTITY} "Developer ID Application: Example (${TEAM})"\\n');`,
+  `  if (command === "git" && args[0] === "rev-parse") return ok("${COMMIT}\\n");`,
+  `  return ok();`,
+  `};`,
+];
+
+describe("stopping a release while it builds", () => {
   it.each(["desktop build", "engine notarization"])(
     "stops the %s and cleans up on SIGTERM",
     async (stage) => {
@@ -3158,18 +3567,7 @@ describe("stopping a release while it builds", () => {
           `import { prepare, startBuild, SECURITY } from ${JSON.stringify(join(import.meta.dirname, "../packaging/release-beta.ts"))};`,
           `import { macProgram, notarizePrograms } from ${JSON.stringify(join(import.meta.dirname, "../packaging/engine-sign.ts"))};`,
           `import { standInEngine } from ${JSON.stringify(join(import.meta.dirname, "fixtures/engine-stand-in.ts"))};`,
-          `const secrets = JSON.parse(readFileSync(${JSON.stringify(secrets)}, "utf8"));`,
-          `const ok = (stdout = "", stderr = "") => ({ status: 0, stdout, stderr });`,
-          `const list = ${JSON.stringify(list)};`,
-          `const runner = (command, args) => {`,
-          `  if (command === "fleet") return ok(secrets[args[2]] + "\\n");`,
-          `  if (command === SECURITY && args[0] === "list-keychains" && args.length === 3) return ok(JSON.parse(readFileSync(list, "utf8")).map((path) => '"' + path + '"\\n').join(""));`,
-          `  if (command === SECURITY && args[0] === "list-keychains" && args[3] === "-s") { writeFileSync(list, JSON.stringify(args.slice(4))); return ok(); }`,
-          `  if (command === SECURITY && args[0] === "show-keychain-info") return ok("", "lock-on-sleep timeout=3600s");`,
-          `  if (command === SECURITY && args[0] === "find-identity") return ok('  1) ${IDENTITY} "Developer ID Application: Example (${TEAM})"\\n');`,
-          `  if (command === "git" && args[0] === "rev-parse") return ok("${COMMIT}\\n");`,
-          `  return ok();`,
-          `};`,
+          ...toolsProgram(secrets, list),
           `const build = (command, args, options) => {`,
           `  const notary = args[0] === "notarytool" && args[1] === "submit" && args.includes("--wait");`,
           `  if (notary !== ${notarizing}) throw new Error("wrong build stage");`,
@@ -3232,6 +3630,428 @@ describe("stopping a release while it builds", () => {
         for (const pid of started) if (alive(pid)) process.kill(pid, "SIGKILL");
         rmSync(place.root, { recursive: true, force: true });
       }
+    },
+    60_000,
+  );
+});
+
+describe("a release given the early groups without a client", () => {
+  const GROUPS = "CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS";
+  const CLIENT = {
+    CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID: SETTINGS.CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID,
+    CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_SECRET:
+      SETTINGS.CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_SECRET,
+  };
+  const [ID, SECRET] = Object.keys(CLIENT) as [string, string];
+  /** The same client, as the vault holds it. */
+  const PAIR = {
+    GOOGLE_CLAWTRATE_EARLY_CLIENT_ID: CLIENT.CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID,
+    GOOGLE_CLAWTRATE_EARLY_CLIENT_SECRET: CLIENT.CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_SECRET,
+  };
+  const ASKED = [...SECRET_NAMES, ...Object.keys(PAIR)];
+  /** The two programs the client is for, with what each sees. */
+  const COMPILER = {
+    tool: expect.stringMatching(/^xcrun-\w+\.cjs clang$/),
+    sees: [ID, SECRET],
+  };
+  const APP_BUILD = {
+    tool: `${basename(process.execPath)} candidate-build.ts`,
+    sees: [ID, SECRET, GROUPS],
+  };
+  const OFF = '{"clientId":"","groups":[]}';
+  const EARLY =
+    '{"clientId":"","groups":[],"early":{"clientId":"early-client","clientSecret":"made-up-early","groups":["calendar"]}}';
+
+  let place: ReturnType<typeof places>;
+  /** Every temporary folder of the builds, and what the test keeps for itself. */
+  let temp: string;
+  let kept: string;
+  beforeEach(() => {
+    place = places();
+    temp = tempDir("clawtrate-early-tmp-");
+    kept = tempDir("clawtrate-early-kept-");
+    vi.stubEnv("TMPDIR", temp);
+    for (const name of SETTING_NAMES) vi.stubEnv(name, undefined);
+    vi.mocked(nodeHeaders).mockReturnValue("/headers");
+    // Node's headers for a program of its own, as beside a real Node.
+    mkdirSync(join(kept, "include/node"), { recursive: true });
+    writeFileSync(join(kept, "include/node/node_api.h"), "");
+  });
+  afterEach(() => {
+    vi.mocked(nodeHeaders).mockReset();
+    vi.unstubAllEnvs();
+    rmSync(place.root, { recursive: true, force: true });
+  });
+
+  /**
+   * In place of candidate-build.ts: a program that compiles the app's module from its environment, in
+   * the build's output as electron-builder does. A copy of it is kept as `module`.
+   */
+  function appBuild(compiler: Compiler): { script: string; module: string } {
+    const script = join(kept, "app.mts");
+    const module = join(kept, "app-connections.node");
+    writeFileSync(
+      script,
+      `import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { buildConnections, takeConnections } from ${JSON.stringify(join(import.meta.dirname, "../packaging/connections.ts"))};
+process.execPath = ${JSON.stringify(join(kept, "bin/node"))};
+writeFileSync(${JSON.stringify(join(kept, "app-pid"))}, String(process.pid));
+const helpers = join(process.env.${OUTPUT_VARIABLE}, "Helpers");
+mkdirSync(helpers, { recursive: true });
+const file = join(helpers, "connections.node");
+await buildConnections(file, takeConnections(process.env), ${JSON.stringify(xcrun(kept, compiler))});
+copyFileSync(file, ${JSON.stringify(module)});
+`,
+    );
+    return { script, module };
+  }
+
+  /**
+   * `pnpm release:beta` from its entry to its end, given `env`, with a vault that holds `held`. Both
+   * modules are compiled by buildConnections from what their step is handed, the compiler alone a
+   * stand-in. Every other program is answered.
+   */
+  async function release(
+    env: Record<string, string>,
+    held: Record<string, string> = { ...SECRETS, ...PAIR },
+    engine: Compiler = "ends",
+    app: Compiler = "ends",
+  ) {
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+    const { runner } = tools(builds(place.appDir));
+    const { script, module } = appBuild(app);
+    const asked: string[] = [];
+    const seen = answered((command, args, options) => {
+      // The run reads its own start time, for the lock.
+      if (command === "ps" || command.startsWith(kept)) return undefined;
+      if (command === "fleet") {
+        asked.push(args[2]!);
+        return vault(held)(command, args);
+      }
+      const answer = runner(command, args, options);
+      if (args[0]?.endsWith("candidate-build.ts")) {
+        const ran = realSpawnSync(process.execPath, [script], {
+          env: options!.env!,
+          encoding: "utf8",
+        });
+        output.push(ran.stdout + ran.stderr);
+        return ran.status === 0 ? answer : fail(ran.stderr);
+      }
+      if (command === "ditto" && args[0] === "-x")
+        copyFileSync(module, join(args.at(-1)!, "Clawtrate.app/Contents/Helpers/connections.node"));
+      return answer;
+    });
+    const packing = compiledEngine(TEAM, xcrun(kept, engine));
+    const ended = await main([], run, "darwin", place, packing);
+    return { ended, asked, seen, module };
+  }
+
+  /** What each slice carries of the two Mac engines' modules, as staged, and of the app's. */
+  const carried = (app: string) =>
+    [
+      ...(["darwin-arm64", "darwin-x64"] as const).map((target) => {
+        const files = readTarGz(
+          readFileSync(join(place.staging, VERSION, tarballName(VERSION, target))),
+        );
+        return files.find((file) => file.path.endsWith("/lib/connections.node"))!.data;
+      }),
+      readFileSync(app),
+    ].map((module) =>
+      fatSlices(module)!.map(({ arch, bytes }) => [arch, ...carriedConnections(bytes)]),
+    );
+  const everySlice = (settings: string) =>
+    Array.from({ length: 3 }, () => [
+      ["arm64", settings],
+      ["x86_64", settings],
+    ]);
+
+  /** Every file in the release's own folders that holds a value, a packed one read unpacked. */
+  const holders = () =>
+    [place.root, temp]
+      .flatMap((folder) =>
+        readdirSync(folder, { recursive: true, encoding: "utf8" }).map((name) =>
+          join(folder, name),
+        ),
+      )
+      .filter((file) => {
+        if (!statSync(file).isFile()) return false;
+        const bytes = readFileSync(file);
+        const packed = bytes.length > 2 && bytes.readUInt16BE(0) === 0x1f8b;
+        return holdsValue((packed ? gunzipSync(bytes) : bytes).toString("latin1"));
+      });
+
+  it("#4941: the vault's early client and those groups are in both Mac modules, and nothing else it starts, prints or leaves holds the client", async () => {
+    const { ended, asked, seen, module } = await release({ [GROUPS]: "calendar" });
+    expect(ended, output.join("\n")).toBe(0);
+    expect(asked).toEqual(ASKED);
+    expect(carried(module)).toEqual(everySlice(EARLY));
+    // In its environment, arguments or input. The engine's compiler reads it, once for each slice.
+    expect(seen.filter(({ sees }) => sees.length > 0)).toEqual([COMPILER, COMPILER, APP_BUILD]);
+    expect(seen.map(({ tool }) => tool)).toEqual(
+      expect.arrayContaining([
+        ...["git status", "gh api", "security -i", "xcrun clang", "check-zip"].map((tool) =>
+          expect.stringContaining(tool),
+        ),
+        ...["xcrun notarytool", "ditto -x", "codesign --verify"],
+      ]),
+    );
+    const compiled = compilerCalls(kept);
+    expect(compiled.map(({ args }) => args[0])).toEqual([
+      ...["clang", "clang", "lipo"],
+      ...["clang", "clang", "lipo"],
+    ]);
+    for (const { args, named } of compiled) {
+      expect(holdsValue(args.join(" "))).toBe(false);
+      expect(named).toEqual([]);
+    }
+    for (const name of SETTING_NAMES) expect(process.env).not.toHaveProperty(name);
+    expect(holdsValue(output.join("\n"))).toBe(false);
+    // Only a module may carry it. The engines' are in their tarballs. The app's would be in both
+    // zips, which are stand-ins here, so what the app's build compiled was read above.
+    expect(holders().sort()).toEqual(
+      [ENGINE_FILES[0]!, ENGINE_FILES[1]!].map((name) => join(place.staging, VERSION, name)).sort(),
+    );
+    expect(readdirSync(temp)).toEqual([]);
+  });
+
+  it.each<[string, Compiler, Compiler]>([
+    ["engine", "fails", "ends"],
+    ["app", "ends", "fails"],
+  ])(
+    "#4941: when the %s's module doesn't compile, no file and no printed word holds the vault's early client",
+    async (_, engine, app) => {
+      const { ended, seen } = await release({ [GROUPS]: "calendar" }, undefined, engine, app);
+      expect(ended).toBe(1);
+      expect(output.join("\n")).toContain("connections.node could not be compiled (exit 1).");
+      expect(seen.filter(({ sees }) => sees.length > 0)).toEqual(
+        app === "fails" ? [COMPILER, COMPILER, APP_BUILD] : [COMPILER],
+      );
+      expect(holdsValue(output.join("\n"))).toBe(false);
+      expect(holders()).toEqual([]);
+      expect(readdirSync(temp)).toEqual([]);
+    },
+  );
+
+  it.each<[string, Record<string, string>, string]>([
+    ["no early groups, and carries the default", {}, OFF],
+    ["blank early groups, and carries the default", { [GROUPS]: " " }, OFF],
+    ["an early client of its own, and carries that", { [GROUPS]: "calendar", ...CLIENT }, EARLY],
+  ])(
+    "#4941: the vault isn't asked for the early client by a release given %s",
+    async (_, env, settings) => {
+      const other = Object.fromEntries(Object.keys(PAIR).map((name) => [name, "from-the-vault"]));
+      const { ended, asked, module } = await release(env, { ...SECRETS, ...other });
+      expect(ended, output.join("\n")).toBe(0);
+      expect(asked).toEqual(SECRET_NAMES);
+      expect(carried(module)).toEqual(everySlice(settings));
+    },
+  );
+
+  it.each(["calender", " , ", "gmail,drive", "mail,calender", "Calendar"])(
+    "#4941: early groups that aren't mail, calendar or both (%j) stop the release before the vault is asked",
+    async (groups) => {
+      const { ended, asked, seen } = await release({ [GROUPS]: groups });
+      expect(ended).toBe(1);
+      expect(output).toEqual([
+        `${GROUPS} has to name mail, calendar or both, and nothing else. Nothing was built.`,
+      ]);
+      expect(asked).toEqual([]);
+      expect(seen.map(({ tool }) => tool)).toEqual(["ps -o"]);
+    },
+  );
+
+  it.each<[string, Record<string, string>, string[]]>([
+    ["the early client", { ...SECRETS }, Object.keys(PAIR)],
+    [
+      "a blank early id",
+      { ...SECRETS, ...PAIR, GOOGLE_CLAWTRATE_EARLY_CLIENT_ID: " " },
+      ["GOOGLE_CLAWTRATE_EARLY_CLIENT_ID"],
+    ],
+    [
+      "a signing value and the early client secret",
+      {
+        ...SECRETS,
+        ...PAIR,
+        APPLE_CLAWTRATE_NOTARY_ISSUER_ID: "",
+        GOOGLE_CLAWTRATE_EARLY_CLIENT_SECRET: "",
+      },
+      ["APPLE_CLAWTRATE_NOTARY_ISSUER_ID", "GOOGLE_CLAWTRATE_EARLY_CLIENT_SECRET"],
+    ],
+  ])(
+    "#4941: a vault that lacks %s stops the release before it builds, naming all it lacks at once and no value",
+    async (_, held, missing) => {
+      const { ended, asked, seen } = await release({ [GROUPS]: "calendar" }, held);
+      expect(ended).toBe(1);
+      expect(asked).toEqual(ASKED);
+      expect(output).toEqual([
+        `The vault has no value for ${missing.join(", ")}. Add ${missing.length > 1 ? "them" : "it"} and run again. Nothing was built.`,
+      ]);
+      expect([...new Set(seen.map(({ tool }) => tool))]).toEqual(["ps -o", "fleet secret"]);
+    },
+  );
+
+  it.each([
+    ["GOOGLE_CLAWTRATE_EARLY_CLIENT_ID", "early-client\nmade-up-early"],
+    ["GOOGLE_CLAWTRATE_EARLY_CLIENT_SECRET", "made-up early"],
+    ["GOOGLE_CLAWTRATE_EARLY_CLIENT_SECRET", "made-up\0early"],
+  ])(
+    "#4941: %s with a space or line break in the vault stops the release before it builds, naming no value (%j)",
+    async (name, value) => {
+      const held = { ...SECRETS, ...PAIR, [name]: value };
+      const { ended, seen } = await release({ [GROUPS]: "calendar" }, held);
+      expect(ended).toBe(1);
+      expect(output).toEqual([`${name} has a space or line break. Nothing was built.`]);
+      expect([...new Set(seen.map(({ tool }) => tool))]).toEqual(["ps -o", "fleet secret"]);
+    },
+  );
+
+  it("#4941: beside the groups, an early id or its client secret alone is refused as before, and the vault isn't asked", async () => {
+    for (const [given, missing] of [
+      [ID, SECRET],
+      [SECRET, ID],
+    ] as const) {
+      output = [];
+      const { ended, asked } = await release({
+        [GROUPS]: "calendar",
+        [missing]: "",
+        [given]: "made-up-value",
+      });
+      expect(ended).toBe(1);
+      expect(output).toEqual([
+        `${missing} is missing: ${given} is set, and Google sign-in needs both. Nothing was built.`,
+      ]);
+      expect(asked).toEqual([]);
+    }
+  });
+
+  it("#4941: what the caller handed over stays as it was once the vault is read", async () => {
+    const given = { PATH: "/usr/bin", [GROUPS]: "calendar" };
+    const asked: string[] = [];
+    const runner: Run = (command, args) => {
+      if (command === "fleet") asked.push(args[2]!);
+      return command === "fleet"
+        ? vault({ ...SECRETS, ...PAIR })(command, args)
+        : ok(" M README.md\n");
+    };
+    expect(
+      await stopped(() => preparing(runner, NOW, place, undefined, standInEngine(TEAM), given)),
+    ).toContain("Commit or remove local changes first");
+    expect(asked).toEqual(ASKED);
+    expect(given).toEqual({ PATH: "/usr/bin", [GROUPS]: "calendar" });
+  });
+
+  it("#4941: publishing and withdrawing never ask the vault, also with the early groups set", async () => {
+    const { runner } = tools(builds(place.appDir));
+    await prepare(runner, NOW, place);
+    const record = sha256(readFileSync(join(place.staging, VERSION, "release.json")));
+    for (const argv of [
+      ["--publish", VERSION, record],
+      ["--withdraw", "0.1.0-beta.20261101.1"],
+    ]) {
+      const started: string[] = [];
+      const noted: Run = (command, args, options) => {
+        started.push(command);
+        return runner(command, args, options);
+      };
+      vi.stubEnv(GROUPS, "calendar");
+      // Both reach GitHub, where the stand-in's answer ends them.
+      expect(await main(argv, noted, "darwin", place)).toBe(1);
+      expect(started).toContain("gh");
+      expect(started).not.toContain("fleet");
+    }
+  });
+
+  /** A release as a program of its own, once the compiler of `step`'s module has read the client. */
+  async function compiling(step: "engine" | "app") {
+    const list = join(place.root, "search-list");
+    const secrets = join(kept, "secrets.json");
+    writeFileSync(list, JSON.stringify(SEARCH_LIST));
+    writeFileSync(secrets, JSON.stringify({ ...SECRETS, ...PAIR }));
+    const compiler = xcrun(kept, step === "engine" ? "hangs" : "ends");
+    const { script: app } = appBuild("hangs");
+    const script = join(kept, "release.mts");
+    const { staging, appDir, state } = place;
+    writeFileSync(
+      script,
+      [
+        `import { readFileSync, writeFileSync } from "node:fs";`,
+        `import { main, prepare, startBuild, SECURITY } from ${JSON.stringify(join(import.meta.dirname, "../packaging/release-beta.ts"))};`,
+        `import { compiledEngine } from ${JSON.stringify(join(import.meta.dirname, "fixtures/engine-stand-in.ts"))};`,
+        ...toolsProgram(secrets, list),
+        `const node = process.execPath;`,
+        `process.execPath = ${JSON.stringify(join(kept, "bin/node"))};`,
+        `const places = ${JSON.stringify({ staging, appDir, state })};`,
+        `const pack = compiledEngine(${JSON.stringify(TEAM)}, ${JSON.stringify(compiler)});`,
+        // The entry runs a stand-in for the app's build to its end, so a build to stop is given here.
+        `const build = (command, args, options) => args[0] === "notarytool" ? { done: Promise.resolve(ok()), stop: async () => {} } : startBuild(node, [${JSON.stringify(app)}], options);`,
+        step === "engine"
+          ? `await main([], runner, "darwin", places, pack);`
+          : `await prepare(runner, new Date(), places, build, pack);`,
+      ].join("\n"),
+    );
+    const program = spawn(process.execPath, [script], {
+      env: { ...process.env, [GROUPS]: "calendar" },
+    });
+    let said = "";
+    for (const stream of [program.stdout, program.stderr])
+      stream.setEncoding("utf8").on("data", (text: string) => (said += text));
+    const ended = new Promise<unknown[]>((resolve) =>
+      program.once("close", (...how) => resolve(how)),
+    );
+    /** The app's build where it is the one that compiles, then the compiler and its child. */
+    let started: number[] = [];
+    onTestFinished(() => {
+      program.kill("SIGKILL");
+      for (const pid of started) if (alive(pid)) process.kill(pid, "SIGKILL");
+    });
+    await vi.waitFor(() => expect(existsSync(join(kept, "pids")), said).toBe(true), 20_000);
+    started = [...(step === "app" ? ["app-pid"] : []), "pids"].flatMap((name) =>
+      readFileSync(join(kept, name), "utf8").split(" ").map(Number),
+    );
+    // Its pieces hold the client, in the release's signing folder and nowhere else.
+    await vi.waitFor(() => expect(holders()).not.toEqual([]), 10_000);
+    const signing = join(place.state, "clawtrate-signing-");
+    expect(holders().filter((file) => !file.startsWith(signing))).toEqual([]);
+    expect(readdirSync(temp)).toEqual([]);
+    return { program, ended, started, said: () => said };
+  }
+
+  it.each<["engine" | "app", "SIGTERM" | "SIGINT"]>([
+    ["engine", "SIGTERM"],
+    ["engine", "SIGINT"],
+    ["app", "SIGINT"],
+  ])(
+    "#4941: stopped while the %s's module compiles, by %s, no file and no printed word holds the vault's early client",
+    async (step, signal) => {
+      const { program, ended, started, said } = await compiling(step);
+      program.kill(signal);
+      expect(await ended, said()).toEqual([130, null]);
+      expect(holders()).toEqual([]);
+      expect(readdirSync(temp)).toEqual([]);
+      expect(holdsValue(said())).toBe(false);
+      await vi.waitFor(() => expect(started.filter(alive)).toEqual([]));
+      expect(lockFiles(place.state)).toEqual([]);
+    },
+    60_000,
+  );
+
+  it.each(["engine", "app"] as const)(
+    "#4941: killed outright while the %s's module compiles, a release leaves the vault's early client only in its signing folder, and the next one removes that",
+    async (step) => {
+      const { program, ended, started } = await compiling(step);
+      // All at once, as when the power goes: nothing gets to clean up.
+      program.kill("SIGKILL");
+      for (const pid of started) process.kill(pid, "SIGKILL");
+      expect(await ended).toEqual([null, "SIGKILL"]);
+      await vi.waitFor(() => expect(started.filter(alive)).toEqual([]));
+      expect(holders()).not.toEqual([]);
+      // It clears first, so also one that the vault then refuses does.
+      const next = await release({}, {});
+      expect(next.ended).toBe(1);
+      expect(output.join("\n")).toContain("which an interrupted release");
+      expect(holders()).toEqual([]);
+      expect(readdirSync(place.state)).toEqual([LOCKS_FOLDER]);
     },
     60_000,
   );

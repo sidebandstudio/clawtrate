@@ -1,0 +1,69 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Real estate, Pip leads. Who can see this?": Real estate
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Real estate" [level=1]
+    - text: Today 5:00 PM
+    - group "You":
+      - paragraph: Is 14 Willow Lane worth a tour?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group: Pip asked Otto and Marlow
+    - article "Marlow":
+      - heading "Marlow 5:01 PM" [level=2]:
+        - text: Marlow
+        - time: 5:01 PM
+      - paragraph: Marlow reached its plan's limit before it answered. If it answers later, the answer comes here.
+    - article "Otto":
+      - heading "Otto 5:02 PM 9 actions by Otto. Open in Otto" [level=2]:
+        - text: Otto
+        - time: 5:02 PM
+        - button "9 actions by Otto. Open in Otto": 9 actions
+      - paragraph:
+        - strong: $608,000 to $624,000 is a fair range.
+        - text: The asking price of $620,000 is near its top.
+      - paragraph: "Three homes on the same street sold since August: $598,000, $611,000 and $627,000. The last one has a second bathroom."
+    - article "Pip":
+      - heading "Pip 5:02 PM" [level=2]:
+        - text: Pip
+        - time: 5:02 PM
+      - group "Pip":
+        - paragraph: The price is fair, near the top of its range. I don't have a time for the tour yet.
+      - toolbar "Actions for Pip's message":
+        - button "Add a reaction to Pip's message"
+        - button "Reply in a thread to Pip's message"
+        - button "More for Pip's message"
+    - text: Today 5:27 PM
+    - article "Marlow":
+      - heading "Marlow 5:27 PM 6 actions by Marlow. Open in Marlow Late, to what Pip asked at 5:00 PM" [level=2]:
+        - text: Marlow
+        - time: 5:27 PM
+        - button "6 actions by Marlow. Open in Marlow": 6 actions
+        - text: Late, to what Pip asked at 5:00 PM
+      - paragraph:
+        - strong: Thursday at 5:30 PM or Saturday at 10:00 AM.
+        - text: Both are open for a tour of 30 minutes.
+      - paragraph: Friday is taken all day.
+    - article "Pip":
+      - heading "Pip 5:27 PM" [level=2]:
+        - text: Pip
+        - time: 5:27 PM
+      - group "Pip":
+        - paragraph: "Now there's a time: take Saturday at 10:00 AM. The price is as I said."
+      - toolbar "Actions for Pip's message":
+        - button "Add a reaction to Pip's message"
+        - button "Reply in a thread to Pip's message"
+        - button "More for Pip's message"
+      - text: Also answered
+      - button "Go to Otto's answer": Otto
+      - button "Go to Marlow's answer": Marlow
+    - status
+  - button "Attach files"
+  - textbox "Message Pip"
+  - button "Send to Pip" [disabled]
+  - status: Pip has answered.
+- status

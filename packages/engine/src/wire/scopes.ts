@@ -37,6 +37,9 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.rename.undo": "manage",
   "bot.runs-on.undo": "manage",
   "bot.run-setting.undo": "manage",
+  // Any bot's change from its chat to one of the settings `setting-changes.ts` lists, undone from its
+  // line: the server holds it to that setting's own command's right too.
+  "setting.undo": "manage",
   "bot.make.undo": "manage",
   "bot.update": "manage",
   // Where a bot works, and on what there: as `bot.update` changes what it runs on.
@@ -50,6 +53,9 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "botTeam.update": "manage",
   "botTeam.remove": "manage",
   "botTeam.restore": "manage",
+  // Its chat is a task of its lead's, opened and stopped as any task is.
+  "botTeam.chat": "operate",
+  "botTeam.stop": "operate",
   "import.start": "manage",
   "import.stop": "manage",
   "import.undo.task": "manage",
@@ -78,6 +84,8 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "grant.set": "owner",
   "grant.remove": "owner",
   "settings.set": "manage",
+  // Their name on the cards of a shared engine: never set by anyone else.
+  "owner.name.set": "owner",
   // Settles an import.start whose answer never came, by its own id: see `import.started`.
   "import.settle": "manage",
 };
@@ -88,10 +96,15 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.file": "read",
   // A bot's memory items in every scope, the person's profile among them, with who saved each.
   "bot.memory": "read",
+  // The person's profile alone, with who saved each item.
+  "profile.memory": "read",
   // One item a bot replaced in a turn: what it was, what it is, and what it reads now.
   "bot.memory.change": "read",
   // What a bot has of what a person gave it, and the text of one file it was given (#3857).
   "bot.references": "read",
+  // Who last changed each part of what a bot goes by, and who else may, to the owner alone.
+  "bot.changes": "read",
+  "bots.changers": "read",
   "bot.reference": "read",
   // How the files an answer read stand now, for those named alone (#3867).
   "bot.references.check": "read",
@@ -126,11 +139,17 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "usage.buckets": "read",
   // A bot's runs today, against its limit.
   "bot.runs": "read",
+  // A bot's tokens this week, against its weekly limit.
+  "bot.week": "read",
   // The bot teams, and what deleting one bot for good would take from them.
   "botTeams.list": "read",
+  "botTeam.entries": "read",
+  "botTeam.asked": "read",
   "bot.teams": "read",
   // Why a bot may not answer, from the record and the last look at each program: Get help.
   "help.check": "read",
+  // Whether T3 Code is on this computer, never where: what the row in Connections is there for.
+  "t3code.look": "read",
   "connection.log": "owner",
   "devices.list": "manage",
   "machines.list": "manage",
@@ -149,6 +168,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   // The skills bots share: the list, one skill's files and text, and who changed or switched it.
   "library.skills": "read",
   "library.skill": "read",
+  "library.files": "read",
   "library.history": "read",
   // Each bot's own skills, none of them a copy of a shared one.
   "library.own": "read",
@@ -159,11 +179,22 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
 // A paired manager gets only the listed Mac operations, only on a host that offers them.
 const MAC_CALLS = {
   "computer.set": "owner",
+  // What a bot may do on this Mac, and its own change of that, put back.
+  "computer.level": "owner",
+  "computer.level.undo": "owner",
   "computer.settings": "owner",
   "computer.view": "owner",
   "computer.control": "owner",
   "computer.input": "owner",
 } as const;
+
+/** Those of a host that offers no view of its screen. */
+const MAC_ACCESS_CALLS: ReadonlySet<string> = new Set([
+  "computer.set",
+  "computer.level",
+  "computer.level.undo",
+  "computer.settings",
+]);
 
 /**
  * The scope each call kind needs: a request answered at once that changes something outside the
@@ -184,7 +215,25 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "connection.disconnect": "owner",
   "connection.forget": "owner",
   "connection.refresh": "owner",
+  // Slack and Discord (`chat/service.ts`), which also asks whose device it is: the original owner's
+  // or an Owner's, and for a link that is there, the person's who made it.
+  "serviceLinks.start": "manage",
+  "serviceLinks.channel": "manage",
+  "serviceLinks.finish": "manage",
+  "serviceLinks.confirm": "manage",
+  "serviceLinks.cancel": "manage",
+  "serviceLinks.bot": "manage",
+  "serviceLinks.use": "manage",
+  "serviceLinks.unlink": "manage",
+  "serviceLinks.retry": "manage",
+  "serviceLinks.waiting": "manage",
+  "serviceLinks.run": "manage",
+  "serviceLinks.post": "manage",
+  "serviceLinks.dismiss": "manage",
+  "serviceLinks.again": "manage",
   ...MAC_CALLS,
+  // The menu bar's Stop computer use, from Settings: never a paired manager's.
+  "computer.stop": "owner",
   "bot.file.write": "manage",
   // One memory item changed or removed, saved as the person's.
   "bot.memory.item": "manage",
@@ -194,6 +243,9 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.memory.revert": "manage",
   // One memory item added, saved as the person's.
   "bot.memory.add": "manage",
+  // One item of the person's profile changed or removed, or added, with no bot named.
+  "profile.memory.item": "manage",
+  "profile.memory.add": "manage",
   // A file of the person's given to a bot to use, or taken out of its files again (#3857).
   "bot.reference.add": "manage",
   "bot.reference.remove": "manage",
@@ -210,6 +262,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "library.switch": "manage",
   "library.delete": "manage",
   "library.restore": "manage",
+  "library.undo": "manage",
   // A change a bot made to its own job, instructions or Ask before changes, put back as it was.
   "bot.setting.undo": "manage",
   "task.name.again": "operate",
@@ -218,10 +271,12 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "agent.ask": "operate",
   "agent.ask.stop": "operate",
   "agent.ask.subscriptions": "operate",
-  // A person's file, a piece at a time, for a message to carry; and one put and not sent, removed.
+  // A person's file, a piece at a time, for a message to carry; and one put and not sent, kept for
+  // its message or removed.
   "file.put.begin": "operate",
   "file.put.piece": "operate",
   "file.put.end": "operate",
+  "file.keep": "operate",
   "file.drop": "operate",
   "agents.look": "read",
   // Usage opened: each signed-in program whose plan's limits were last read a while ago is asked.
@@ -245,6 +300,11 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "device.here": "read",
   "device.rename": "manage",
   "device.owner.set": "owner",
+  // The calling device asks to be marked as the owner's own; only the owner can mark it.
+  "device.owner.ask": "read",
+  // The calling device's own mark, and no other's: read, or taken back.
+  "device.owner.get": "read",
+  "device.owner.drop": "operate",
   // A work code lets a machine run bots: made only on a connection with `manage`, never by the
   // control socket, which any program of this user on this computer can open.
   "machine.code.create": "manage",
@@ -266,6 +326,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // alone, as for the tunnel, never a paired device away from it.
   "lan.on": "owner",
   "lan.off": "owner",
+  // It makes a new key for the engine, which no device paired before knows: as for the network.
+  "key.renew": "owner",
   // The engine's own update from its signed feed, which names nothing else: a paired app, a phone
   // among them, may ask for it, as it may install an agent's program. Only the update itself runs
   // anything, and it stops the bots' running turns only when asked to (`now`). Only while the
@@ -295,8 +357,7 @@ export function callScope(
   virtualScreen = false,
 ): Scope | undefined {
   if (virtualScreen && kind === "computer.view") return "manage";
-  if (macComputer === "access" && (kind === "computer.set" || kind === "computer.settings"))
-    return "manage";
+  if (macComputer === "access" && MAC_ACCESS_CALLS.has(kind)) return "manage";
   if (macComputer === true && Object.hasOwn(MAC_CALLS, kind)) return "manage";
   return Object.hasOwn(CALL_SCOPES, kind) ? CALL_SCOPES[kind] : undefined;
 }

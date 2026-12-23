@@ -7,7 +7,7 @@ import { BotError } from "./files.ts";
 import type { BotRow } from "./record.ts";
 
 const EDIT_SHAPE =
-  "A bot's edit is { rules, closedTo, allowed }: what to add and remove, of a list not also given whole.";
+  "A bot's edit is { rules, askFirst, closedTo, allowed }: what to add and remove, of a list not also given whole.";
 
 /** `value` as an object of `keys` alone. */
 function fields(value: unknown, keys: readonly string[]): Record<string, unknown> {
@@ -40,7 +40,7 @@ const edited = (list: readonly unknown[], { add, remove }: Record<string, unknow
 export function withEdit(row: BotRow | undefined, payload: Payload): Payload {
   if (!("edit" in payload)) return payload;
   const { edit: given, ...rest } = payload;
-  const edit = fields(given, ["rules", "closedTo", "allowed"]);
+  const edit = fields(given, ["rules", "askFirst", "closedTo", "allowed"]);
   if (Object.keys(edit).some((key) => key in rest)) throw new BotError("invalid", EDIT_SHAPE);
   if (row === undefined) return rest;
   if (edit.rules !== undefined) {
@@ -52,6 +52,8 @@ export function withEdit(row: BotRow | undefined, payload: Payload): Payload {
       ...(writeOnly !== undefined && { writeOnly }),
     };
   }
+  if (edit.askFirst !== undefined)
+    rest.askFirst = edited(row.askFirst, fields(edit.askFirst, ["add", "remove"]));
   if (edit.closedTo !== undefined) {
     const change = fields(edit.closedTo, ["add", "remove"]);
     const list = edited(row.closedTo === "all" ? [] : (row.closedTo ?? []), change);

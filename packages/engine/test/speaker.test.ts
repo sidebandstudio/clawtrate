@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { ENGINE_PROTOCOL, type EngineRecord } from "../src/index.ts";
+import { COMPUTERS_WORDS, notOwnersLine } from "../src/tools/computers.ts";
 import {
   ownerOnly,
   ownersWords,
@@ -14,7 +15,7 @@ import {
   type Speaker,
 } from "../src/turns/speaker.ts";
 import { BEFORE_SPEAKERS, recordPath, testRecord } from "./helpers.ts";
-import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
+import { connect, markOwn, owner, serve, type Frame, type Peer } from "./socket.ts";
 
 const OWNERS: From = { allowed: "owner", owner: true };
 const PHONES: From = { allowed: "manage", owner: false };
@@ -126,11 +127,7 @@ describe("#3617: who a message is from", () => {
       allowed: "manage",
     });
     // Marked as the owner's, it is theirs, and still never holds `owner`.
-    const marked = await send(me, "call", "device.owner.set", {
-      deviceId: phone.id,
-      ownerDevice: true,
-    });
-    expect(marked).toMatchObject({ ok: true });
+    await markOwn(me, phone.peer, phone.id);
     expect(await sent(phone.peer, "From the owner's phone")).toEqual({
       person: localPerson(e.path),
       allowed: "manage",
@@ -519,7 +516,7 @@ describe("#3617: who the engine's own words are from", () => {
     const ada = e.running("ada", PHONES);
     const bot = { botId: "ada", taskId: ada.taskId, checkInId };
     const changed = e.commit("checkin.bot.change", { ...bot, change: "message", text: "Plan" });
-    expect(kept()).toEqual({ person: null, allowed: "manage" });
+    expect(kept()).toEqual({ person: null, allowed: "manage", unproven: true });
 
     // The phone's Undo puts back the owner's words as the owner's, not as the phone's.
     const line = changed.events.find((event) => event.kind === "message.sent")!;
@@ -551,7 +548,9 @@ describe("#3617: who the engine's own words are from", () => {
     const line = changed.events.find((event) => event.kind === "message.sent")!;
     e.commit("checkin.line.undo", { messageId: String(line.payload.messageId) }, OWNERS);
     expect(e.record().view((state) => state.checkIn(checkInId)?.text)).toBe("Plan the day");
-    expect(kept()).toEqual({ person: localPerson(e.path), allowed: "owner" });
+    // Nothing kept says whose the words were, so not all of it is known to be theirs.
+    const person = localPerson(e.path);
+    expect(kept()).toEqual({ person, allowed: "owner", unproven: true });
   });
 
   it("#3617: a change of a routine's time with the same text sent along keeps who wrote its words", () => {
@@ -588,7 +587,7 @@ describe("#3617: who the engine's own words are from", () => {
     expect(kept()).toEqual({ person: localPerson(e.path), allowed: "owner" });
     // One thing fewer is another brief.
     e.commit("checkin.update", { checkInId, reads: [{ kind: "tasks" }] }, PHONES);
-    expect(kept()).toEqual({ person: null, allowed: "manage" });
+    expect(kept()).toEqual({ person: null, allowed: "manage", unproven: true });
   });
 
   it("#3617: a person's change of only a routine's name or schedule keeps who wrote its words", () => {
@@ -611,10 +610,14 @@ describe("#3617: who the engine's own words are from", () => {
     e.commit("checkin.update", { checkInId, name: "Again" }, OWNERS);
     const schedule = { kind: "once", at: 259_200_000 };
     e.commit("checkin.update", { checkInId, schedule }, OWNERS);
-    expect(kept()).toEqual({ person: null, allowed: "manage" });
-    // The owner's own words make it the owner's.
+    expect(kept()).toEqual({ person: null, allowed: "manage", unproven: true });
+    // The owner's own words make it the owner's, and all of it theirs once they gave its name with
+    // them.
+    const person = localPerson(e.path);
     e.commit("checkin.update", { checkInId, text: "Check the tides" }, OWNERS);
-    expect(kept()).toEqual({ person: localPerson(e.path), allowed: "owner" });
+    expect(kept()).toEqual({ person, allowed: "owner", unproven: true });
+    e.commit("checkin.update", { checkInId, name: "Tides", text: "Check the tides twice" }, OWNERS);
+    expect(kept()).toEqual({ person, allowed: "owner" });
   });
   it("#3617: a routine keeps who made it or last changed its words, and its runs carry them, never as the owner's", () => {
     const e = bots();
@@ -644,9 +647,9 @@ describe("#3617: who the engine's own words are from", () => {
 
     // A phone's change of only its name keeps who wrote its words; of its words, the phone's then.
     e.commit("checkin.update", { checkInId, name: "Early" }, PHONES);
-    expect(kept()).toEqual({ person, allowed: "owner" });
+    expect(kept()).toEqual({ person, allowed: "owner", unproven: true });
     e.commit("checkin.update", { checkInId, text: "Plan the week" }, PHONES);
-    expect(kept()).toEqual({ person: null, allowed: "manage" });
+    expect(kept()).toEqual({ person: null, allowed: "manage", unproven: true });
 
     // One the bot schedules carries its turn's words.
     const ada = e.running("ada", { ...PHONES, allowed: "operate" });
@@ -776,5 +779,102 @@ describe("#3873: words the owner wrote themselves", () => {
     const replies = [String(late.payload.messageId)];
     e.commit("turn.hand", { turnId: next.turnId, told: [], replies });
     expect(e.words(next.turnId)).toEqual([next.messageId]);
+  });
+
+  const MARK = COMPUTERS_WORDS.notTheOwner("Studio", false);
+  const ASK = COMPUTERS_WORDS.notAsked;
+  /** What a call in the turn is told, once it is refused for whose words the turn has. */
+  const told = (e: ReturnType<typeof written>, turnId?: string) => {
+    if (turnId !== undefined) expect(e.words(turnId)).toBeUndefined();
+    const computerName = () => "Studio";
+    return notOwnersLine({ record: e.record(), computerName, ...(turnId && { turnId }) });
+  };
+
+  it("#4146: a message from a device nobody marked is told how to mark it, whether it starts a person's run or joins it", () => {
+    const e = written();
+    expect(told(e, e.running("bo", PHONES).turnId)).toBe(MARK);
+    const own = e.running("ada", OWNERS);
+    e.commit("message.send", { taskId: own.taskId, text: "Also this" }, PHONES);
+    expect(told(e, own.turnId)).toBe(MARK);
+  });
+
+  it("#4146: a routine's run is told to ask the person, also once a device nobody marked joins it", () => {
+    const e = written();
+    const schedule = { kind: "once", at: 86_400_000 };
+    const routine = { botId: "ada", name: "Morning", text: "Plan the day", schedule };
+    const checkInId = e.commit("checkin.create", routine, OWNERS).receipt.made[0]!;
+    const run = e.begun(e.commit("checkin.run", { checkInId }, OWNERS));
+    expect(told(e, run.turnId)).toBe(ASK);
+    e.commit("message.send", { taskId: run.taskId, text: "Also this" }, PHONES);
+    expect(told(e, run.turnId)).toBe(ASK);
+  });
+
+  it("#4146: the run of a check-in a bot scheduled is told to ask the person", () => {
+    const e = written();
+    const { taskId } = e.running("ada", OWNERS);
+    const schedule = { kind: "once", at: 86_400_000 };
+    const made = e
+      .commit("checkin.schedule", {
+        ...{ botId: "ada", taskId, text: "Check again", schedule, target: "new-task" },
+      })
+      .events.find((event) => event.kind === "checkin.created")!;
+    const checkInId = (made.payload.checkIn as { id: string }).id;
+    expect(told(e, e.begun(e.commit("checkin.run", { checkInId })).turnId)).toBe(ASK);
+  });
+
+  it.each(["message_bot", "start_task"])(
+    "#4146: a run another bot began with %s is told to ask the person",
+    (tool) => {
+      const e = written();
+      expect(told(e, e.handedOn(tool).bo.turnId)).toBe(ASK);
+    },
+  );
+
+  it("#4146: a run the bot's own message to a task it started began is told to ask the person", () => {
+    const e = written();
+    const { taskId, turnId } = e.running("ada", OWNERS);
+    const startedBy = { botId: "ada", taskId, turnId, tool: "start_task" };
+    const first = e.begun(e.commit("task.start", { botId: "ada", text: "Help", startedBy }));
+    e.commit("turn.end", { turnId: first.turnId, status: "finished" });
+    const more = { botId: "ada", taskId: first.taskId, text: "And this", from: { taskId, turnId } };
+    expect(told(e, e.begun(e.commit("task.write", more)).turnId)).toBe(ASK);
+  });
+
+  it("#4146: another bot's reply is told to ask the person, whether it starts a run or is sent into the owner's", () => {
+    const e = written();
+    const { ada, bo } = e.handedOn("message_bot", { replyBack: true });
+    e.commit("turn.end", { turnId: ada.turnId, status: "finished" });
+    expect(told(e, e.begun(e.reply(bo.turnId), ada.taskId).turnId)).toBe(ASK);
+
+    const other = written();
+    const asked = other.handedOn("message_bot", { replyBack: true });
+    other.commit("turn.end", { turnId: asked.ada.turnId, status: "finished" });
+    const { taskId } = asked.ada;
+    const own = other.begun(other.commit("message.send", { taskId, text: "And?" }, OWNERS));
+    const { payload } = other
+      .reply(asked.bo.turnId)
+      .events.find((event) => event.kind === "message.sent" && event.taskId === taskId)!;
+    other.commit("queued.send-now", { messageId: payload.messageId }, OWNERS);
+    expect(told(other, own.turnId)).toBe(ASK);
+  });
+
+  it.each(["slack", "discord"])(
+    "#4146: a message from %s is never told to mark a device",
+    (via) => {
+      const e = written();
+      const person = localPerson(e.path);
+      const sent = e.commit("chat.message", {
+        ...{ botId: "ada", person, text: "Look", via, waits: false },
+      });
+      expect(told(e, e.begun(sent).turnId)).toBe(ASK);
+    },
+  );
+
+  it("#4146: a call with no run under way is never told to mark a device", () => {
+    const e = written();
+    expect(told(e)).toBe(ASK);
+    const { turnId } = e.running("ada", OWNERS);
+    e.commit("turn.end", { turnId, status: "finished" });
+    expect(told(e, turnId)).toBe(ASK);
   });
 });

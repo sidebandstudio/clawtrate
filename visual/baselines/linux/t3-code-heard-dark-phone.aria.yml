@@ -1,0 +1,9 @@
+- group:
+  - text: Message from T3 Code · The T3 Code thread “Weekly check” is done. Working
+  - list:
+    - listitem:
+      - text: T3 Code sent
+      - time: 5:38 PM
+      - paragraph: The T3 Code thread “Weekly check” is done.
+      - paragraph: "Its last message:"
+      - paragraph: The weekly check now skips machines that are asleep, and a test covers it.

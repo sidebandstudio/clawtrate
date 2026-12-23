@@ -1,0 +1,10 @@
+- listitem:
+  - heading "Needs you" [level=2]
+  - text: "3"
+  - list "Needs you":
+    - listitem:
+      - 'button "Approval: https://example.com/garden/beans Allowing lets Otto open example.com. From Otto · Rotate the logs on every machine in the rack before the disks fill up again. Opens the task to answer."'
+    - listitem:
+      - 'button "Approval: https://plants.example.com/guides/when-to-plant?bed=north&soil=…ht=morning&water=twice+a+week&page=2 Allowing lets Otto open plants.example.com. From Otto · Disk almost full on the media box. Opens the task to answer."'
+    - listitem:
+      - 'button "Approval: Change shopping.txt Allowing changes shopping.txt. From Otto · Weekly backup check. Opens the task to answer."'

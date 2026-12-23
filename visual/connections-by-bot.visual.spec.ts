@@ -112,6 +112,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         page,
       }) => {
         await byBot(page, "reconnect", theme);
+        // Its access went with the account's sign-in.
         await expect(row(page, "Pip")).toContainText("No access");
         const shown = await bot(page, "Pip");
         await expect(card(page, "desk@example.com").getByTestId("access-notice")).toContainText(
@@ -438,7 +439,7 @@ test("#4249: a bot whose access was turned off as its setup changed can have it 
   const desk = card(page, "desk@example.com");
   const gmail = desk.getByRole("switch", { name: "Read Gmail", exact: true });
   const line = desk.getByText(
-    "Turned off when Marlow's setup changed. Turn it on to allow it again.",
+    "Turned off when Marlow's setup changed. Once it's on, Marlow reads without asking each time.",
   );
   // On the one ability it was allowed there, and no other.
   await expect(line).toHaveCount(1);

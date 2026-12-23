@@ -1,0 +1,37 @@
+- status
+- region "Google":
+  - button "Back to Connections": Connections
+  - heading "Google" [level=3]
+  - button "Manage Google"
+  - text: club@example.com Google account
+  - button "Switch, club@example.com": Switch
+  - group "Permissions":
+    - heading "Permissions" [level=4]
+    - tablist "Bot":
+      - tab "main" [selected]
+      - tab "Juniper"
+      - tab "Marlow"
+      - tab "Otto"
+      - tab "The allotment society's newsletter helper"
+      - tab "Quartermaster of the Family Calendar and Errands"
+    - tabpanel "main":
+      - text: Read Gmail This account doesn't give this permission.
+      - button "Add permission, Read Gmail": Add permission
+      - text: Save drafts
+      - button "About Save drafts"
+      - text: This account doesn't give this permission.
+      - button "Add permission, Save drafts": Add permission
+      - text: Read calendar Reads events without asking each time.
+      - switch "Read calendar"
+      - text: Send email Not available yet. Off
+      - paragraph: Everything here starts off. Choose only what main needs.
+  - dialog "Add Gmail to club@example.com?":
+    - heading "Add Gmail to club@example.com?" [level=2]
+    - button "Close"
+    - paragraph: Google may ask about Calendar again. What's connected stays as it is.
+    - status
+    - paragraph: Mail or events a bot uses may go to its AI provider. No Clawtrate server can read your Google data or gets your Google sign-in.
+    - button "Cancel"
+    - button "Continue with Google"
+  - status
+- status

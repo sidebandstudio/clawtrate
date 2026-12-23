@@ -17,19 +17,25 @@ import {
   BOT_TEAM_NAME_REFUSED,
   BOT_TEAM_NAME_TAKEN,
   BOT_TEAM_NOT_KEPT,
-  BOT_TEAM_OPEN_REFUSED,
+  BOT_TEAM_ROUTE_REFUSED,
   BOT_TEAM_ROLE_REFUSED,
   BOT_TEAM_TOO_FEW,
   BOT_TEAM_TOO_MANY,
   BOT_TEAM_UNNAMED,
+  BOT_TEAMS_FULL,
   botTeamClosed,
 } from "../src/bots/teams.ts";
-import { botEffectHandlers, type EngineRecord } from "../src/index.ts";
+import { botEffectHandlers, ENGINE_PROTOCOL, type EngineRecord } from "../src/index.ts";
 import { BOT_TEAMS_MIGRATION } from "../src/schema.ts";
-import type { BotTeam, BotTeamLeft } from "../src/wire/frames.ts";
+import {
+  BOT_TEAMS_MAX,
+  decodeClientFrame,
+  type BotTeam,
+  type BotTeamLeft,
+} from "../src/wire/frames.ts";
 import { commandScope, readScope } from "../src/wire/scopes.ts";
 import { openTestRecord, recordAt, recordPath, testRecord } from "./helpers.ts";
-import { owner, serve, type Frame, type Peer } from "./socket.ts";
+import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 type Given = Record<string, unknown>;
 
@@ -159,7 +165,7 @@ describe("a bot team", () => {
     ).toBe(BOT_TEAM_ROLE_REFUSED);
     expect(refused({ leadBotId: "otto" })).toBe(BOT_TEAM_LEAD_REFUSED);
     expect(refused({ leadBotId: undefined })).toBe(BOT_TEAM_LEAD_REFUSED);
-    expect(refused({ route: "open" })).toBe(BOT_TEAM_OPEN_REFUSED);
+    expect(refused({ route: "all" })).toBe(BOT_TEAM_ROUTE_REFUSED);
     expect(s.teams()).toEqual([]);
     expect(refused({ members: members(...all.slice(0, 6)) })).toBeNull();
     expect(refused({ name: "HOMES" })).toBe(BOT_TEAM_NAME_TAKEN);
@@ -223,6 +229,22 @@ describe("a bot team", () => {
     expect(kept).toEqual([{ team_id: other }]);
     s.clock.now += BOT_TEAM_KEEP_MS;
     expect(s.send("botTeam.restore", { teamId: other }).error).toBe(BOT_TEAM_NOT_KEPT);
+  });
+});
+
+describe("as many bot teams as an app shows", () => {
+  it("#4746: the engine makes and puts back none past them, whichever app counted", async () => {
+    const s = await setUp();
+    const gone = s.homes({ name: "Gone" });
+    s.ok("botTeam.remove", { teamId: gone });
+    for (let at = 1; at <= BOT_TEAMS_MAX; at += 1) s.homes({ name: `Homes ${at}` });
+    const more = { name: "One more", leadBotId: "pip", members: members("pip", "june") };
+    expect(s.send("botTeam.create", more).error).toBe(BOT_TEAMS_FULL);
+    expect(s.send("botTeam.restore", { teamId: gone }).error).toBe(BOT_TEAMS_FULL);
+    expect(s.teams()).toHaveLength(BOT_TEAMS_MAX);
+    s.ok("botTeam.remove", { teamId: s.teams()[0]!.id });
+    s.ok("botTeam.restore", { teamId: gone });
+    expect(s.send("botTeam.create", more).error).toBe(BOT_TEAMS_FULL);
   });
 });
 
@@ -406,6 +428,32 @@ describe("a bot of a bot team", () => {
   });
 });
 
+describe("the chat a person goes on with", () => {
+  it("#4322: it is the team's newest, not archived, with the lead and bots the team has now", async () => {
+    const s = await setUp();
+    const teamId = s.homes();
+    const chatId = () => s.record().shell().botTeams?.[0]?.chatId;
+    expect(chatId()).toBeNull();
+    const older = s.ok("botTeam.chat", { teamId });
+    const newer = s.ok("botTeam.chat", { teamId });
+    expect(chatId()).toBe(newer);
+    s.ok("task.archive", { taskId: newer });
+    expect(chatId()).toBe(older);
+
+    // A new name, goal or role leaves the chat; another bot or lead asks for a new one.
+    const change = (more: Given) =>
+      s.ok("botTeam.update", { teamId, revision: s.teams()[0]!.revision, ...more });
+    change({ name: "Flats", goal: "Rent one." });
+    expect(chatId()).toBe(older);
+    change({ members: members("pip", "june", "otto") });
+    expect(chatId()).toBeNull();
+    change({ members: members("june", "pip") });
+    expect(chatId()).toBe(older);
+    change({ leadBotId: "june" });
+    expect(chatId()).toBeNull();
+  });
+});
+
 describe("the bot teams on the wire", () => {
   /** What the peer is sent up to its answer to `frame`, which comes last. */
   async function until(peer: Peer, frame: Frame, answers: string): Promise<Frame[]> {
@@ -443,7 +491,51 @@ describe("the bot teams on the wire", () => {
     // Every change of the record sends the shell again: the same one, further on.
     expect(later.length).toBeGreaterThan(0);
     for (const frame of later) expect(frame).toEqual({ ...first, sequence: frame.sequence });
-    expect(older.texts.join()).not.toMatch(/botTeam|Homes/);
+    // The welcome alone says that this engine keeps teams.
+    expect(older.texts.slice(1).join()).not.toMatch(/botTeam|Homes/);
+  });
+
+  it("#4322: an app that asks is sent the teams with its shell, each with its chat, and again after a change", async () => {
+    const s = await setUp();
+    const { port } = await serve(s.record());
+    const peer = await connect(port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    // The welcome says this engine keeps teams, so an app knows it may ask.
+    expect(await peer.next()).toMatchObject({ t: "welcome", botTeams: {} });
+    peer.send({ t: "follow", stream: "shell", botTeams: true });
+    const first = (await until(peer, { t: "ping" }, "pong"))[0]!;
+    expect(first).toMatchObject({ t: "shell", botTeams: [] });
+
+    const teamId = s.homes();
+    const chat = s.ok("botTeam.chat", { teamId });
+    await new Promise((done) => setImmediate(done));
+    const shell = (await until(peer, { t: "ping" }, "pong")).findLast(
+      (frame) => frame.t === "shell",
+    )!;
+    expect(shell.botTeams).toEqual([{ ...s.teams()[0], chatId: chat }]);
+    const chatIn = (frame: Frame) => (frame.tasks as Frame[]).find(({ id }) => id === chat)!;
+    const { teamChat, ...task } = chatIn(shell);
+    expect(teamChat).toEqual({ teamId, route: "lead", botIds: ["pip", "june"], atWork: false });
+    // To an app that didn't ask, the chat is a task like any other.
+    const older = await owner(port, null);
+    older.send({ t: "follow", stream: "shell" });
+    const seen = (await until(older, { t: "ping" }, "pong")).find(({ t }) => t === "shell")!;
+    expect(chatIn(seen)).toEqual(task);
+
+    // The shell lists no removed bot, so the team says who it was.
+    await s.settled("bot.remove", { botId: "june" });
+    expect(s.record().shell().botTeams?.[0]?.members[1]).toEqual({
+      ...{ botId: "june", role: "Reads the listings" },
+      ...{ removed: true, removedName: "June" },
+    });
+  });
+
+  it("#4322: a follow names the teams with `true` or not at all", () => {
+    const follow = { t: "follow", stream: "shell" };
+    const decoded = (frame: Frame) => decodeClientFrame(JSON.stringify(frame));
+    expect(decoded({ ...follow, botTeams: true })).toEqual({ ...follow, botTeams: true });
+    expect(decoded(follow)).toEqual(follow);
+    expect(() => decoded({ ...follow, botTeams: false })).toThrow();
   });
 
   it("#4322: a team made over the socket is in the next list", async () => {

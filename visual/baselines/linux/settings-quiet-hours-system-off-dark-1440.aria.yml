@@ -29,18 +29,35 @@
 - separator "Sidebar width"
 - region "Notifications":
   - heading "Notifications" [level=3]
-  - text: Notifications on this Mac
-  - button "About Notifications on this Mac"
-  - text: System alerts for every bot and task.
-  - switch "Notifications on this Mac" [checked]
-  - text: Quiet hours
-  - button "About Quiet hours"
-  - text: No notifications on this device between two times.
-  - switch "Quiet hours" [checked]
-  - group "Quiet hours":
-    - text: From
-    - textbox "From": 22:00
-    - text: To
-    - textbox "To": 08:00
+  - group "This Mac":
+    - heading "This Mac" [level=4]
+    - text: Notifications on this Mac
+    - button "About Notifications on this Mac"
+    - text: Get an alert when a bot needs you or finishes.
+    - switch "Notifications on this Mac" [checked]
+    - text: Quiet hours
+    - button "About Quiet hours"
+    - text: Pause notifications during these hours.
+    - switch "Quiet hours" [checked]
+    - group "Quiet hours":
+      - text: From
+      - textbox "From": 22:00
+      - text: Until
+      - textbox "Until": 08:00
+  - group "Bots":
+    - heading "Bots" [level=4]
+    - text: Juniper
+    - switch "Juniper" [checked]
+    - text: Marlow
+    - switch "Marlow" [checked]
+    - text: Otto
+    - switch "Otto" [checked]
+    - text: Pip
+    - switch "Pip" [checked]
+    - text: Quartermaster of the Family Calendar and Errands
+    - switch "Quartermaster of the Family Calendar and Errands" [checked]
+  - group "Your iPhone":
+    - heading "Your iPhone" [level=4]
+    - text: Phone notifications Set on the iPhone, in Clawtrate's Settings.
   - status: Quiet hours on
 - status

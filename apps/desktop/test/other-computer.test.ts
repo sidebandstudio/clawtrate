@@ -22,10 +22,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
-import {
-  answerOtherComputerCommand,
-  pastedSetupLink,
-} from "../src/main/other-computer-commands.ts";
+import { answerOtherComputerCommand, givenSetupLink } from "../src/main/other-computer-commands.ts";
 import {
   deviceNameOf,
   ENGINE_CODE_MS,
@@ -313,9 +310,9 @@ describe("bots on another computer", () => {
     session.dispose();
   });
 
-  it("#4325: tells the other computer's engine it lists the files a bot asks to send, as it pairs and once it is kept", async () => {
+  it("#4325 #4730 #4176: tells the other computer's engine it lists the files a bot asks to send, reads the mark on its notes and shows an email's files, as it pairs and once it is kept", async () => {
     const other = await otherComputer();
-    /** What each socket dialled there said of listing files, in the order dialled. */
+    /** What each socket dialled there said of the files and of the mark, in the order dialled. */
     const said: unknown[] = [];
     const { runtime, dialled } = await app(
       await thisMac(),
@@ -326,7 +323,8 @@ describe("bots on another computer", () => {
         const send = socket.send.bind(socket);
         socket.send = (data: string) => {
           const { kind, payload } = JSON.parse(data);
-          if (kind === "connection.understands") said[index - 1] = payload.files;
+          if (kind === "connection.understands")
+            said[index - 1] = [payload.files, payload.progress, payload.mailFiles, payload.t3Code];
           send(data);
         };
         return socket as unknown as EngineSocket;
@@ -335,7 +333,10 @@ describe("bots on another computer", () => {
     expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
     await connectedTo(runtime, "studio");
     expect(dialled).toHaveLength(2);
-    expect(said).toEqual([true, true]);
+    expect(said).toEqual([
+      [true, true, true, true],
+      [true, true, true, true],
+    ]);
   });
 
   it("F-782: keeps a window's starts whose answer never came on its outer record, through each switch: read only on their own engine", async () => {
@@ -1009,6 +1010,8 @@ describe("bots on another computer", () => {
     expect(made.link).toMatch(
       new RegExp(`^clawtrate://pair\\?host=127\\.0\\.0\\.1%3A${other.engine.port}&code=`),
     );
+    // #4551: it names that engine's key.
+    expect(made.link).toMatch(/&key=[\w-]{43}$/);
     // A phone pairs with it there.
     const phone = await app(
       await thisMac(),
@@ -1069,17 +1072,26 @@ describe("bots on another computer", () => {
     // Paste gets a setup link from the clipboard, written again, and nothing else: the host as
     // written, the code in the engine's case.
     expect(
-      pastedSetupLink(`  CLAWTRATE://pair?code=abcdefghijklmnopqrst&host=Studio.example.net `),
+      givenSetupLink(`  CLAWTRATE://pair?code=abcdefghijklmnopqrst&host=Studio.example.net `),
     ).toBe("clawtrate://pair?host=Studio.example.net&code=ABCDEFGHIJKLMNOPQRST");
+    // The key stays with a link a computer made for itself, which it tells apart, and with no other.
+    const key = "k".repeat(43);
+    for (const [host, kept] of [
+      ["127.0.0.1:4790", `&key=${key}`],
+      ["studio.example.net", ""],
+    ] as const) {
+      const link = engineLink(host, "ABCDEFGHIJKLMNOPQRST");
+      expect(givenSetupLink(`${link}&key=${key}`)).toBe(`${link}${kept}`);
+    }
     for (const other of [
       "my password",
       "ws://studio.example.net/ws",
       "clawtrate://pair?host=x",
       "",
     ])
-      expect(pastedSetupLink(other), other).toBeNull();
+      expect(givenSetupLink(other), other).toBeNull();
     // Of one for a newer Clawtrate (#4364), the start alone, never what follows it.
-    expect(pastedSetupLink(" CLAWTRATE://enroll?secret=x\n")).toBe("clawtrate://enroll?");
+    expect(givenSetupLink(" CLAWTRATE://enroll?secret=x\n")).toBe("clawtrate://enroll?");
     expect(deviceNameOf("Studio-Mac.local")).toBe("Studio-Mac");
     expect(deviceNameOf("\n")).toBe("Clawtrate Desktop");
   });

@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { findClaude, queryOptions } from "../../src/claude/launch.ts";
+import { findClaude, instructionsAbove, queryOptions } from "../../src/claude/launch.ts";
 import { OwnSettings } from "../../src/settings-files.ts";
+import { tempDir } from "../../../../test/temp-dir.ts";
 import {
   ClaudeAdapter,
   KEYCHAIN_LIST_MAX_CHARS,
@@ -104,6 +105,82 @@ describe("how Claude Code is started", () => {
       ).toThrow(`does not offer the "${mode}" permission mode`);
     }
     expect(new ClaudeAdapter().capabilities().permissionModes).toEqual(["full-access", "ask"]);
+  });
+
+  it("#4187: a session held to both asks every time and starts with nothing of the person's but the bot's folder; one that only asks every time keeps their settings", () => {
+    const toolServer = { url: "http://127.0.0.1:1/mcp", bearerToken: "made-up" };
+    const input = {
+      ...INPUT,
+      permissionMode: "ask",
+      asksEveryTime: true,
+      filesFolder: "/tmp/claude-files",
+      toolServer,
+    } as const;
+    const cwd = tempDir("claude-kept-");
+    mkdirSync(join(cwd, ".claude", "skills", "menus"), { recursive: true });
+    writeFileSync(join(cwd, ".claude", "skills", "menus", "SKILL.md"), "Plan a menu.");
+    const kept = queryOptions({ ...input, cwd, ownFolderOnly: true }, "/bin/claude", callbacks);
+    expect(kept).toMatchObject({
+      permissionMode: "default",
+      settingSources: ["project", "local"],
+      verbatimPrompts: true,
+      strictMcpConfig: true,
+      skills: ["menus"],
+      env: {
+        CLAUDE_CODE_DISABLE_CRON: "1",
+        CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+        CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
+        CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+        CLAUDE_CODE_AUTO_CONNECT_IDE: "0",
+        ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+      },
+    });
+    expect(Object.keys(kept.mcpServers!)).toEqual(["clawtrate"]);
+    expect(kept.settings).toEqual({
+      fastMode: false,
+      disableAllHooks: true,
+      autoMemoryEnabled: false,
+      disableClaudeAiConnectors: true,
+      claudeMdExcludes: instructionsAbove(cwd),
+      permissions: {
+        blockReadsOutsideWorkingDirectories: true,
+        blockReadsExemptPaths: ["/tmp/claude-files"],
+      },
+    });
+    const asking = queryOptions(input, "/bin/claude", callbacks);
+    expect(asking.settingSources).toEqual(["user", "project", "local"]);
+    expect(asking.settings).toEqual({ fastMode: false, disableAllHooks: true });
+    expect(asking).not.toHaveProperty("verbatimPrompts");
+    expect(asking).not.toHaveProperty("strictMcpConfig");
+    expect(asking).not.toHaveProperty("skills");
+    expect(Object.keys(asking.env!).toSorted()).toEqual([
+      "CLAUDE_CODE_DISABLE_CRON",
+      "CLAUDE_CODE_STARTUP_FAILURE_RESULTS",
+      "HOME",
+      "PATH",
+    ]);
+  });
+
+  it("#4187: names the instructions of every folder above the bot's, by its path and by where it leads, and none in it", () => {
+    const root = realpathSync(tempDir("claude-above-"));
+    const bot = join(root, "bots (2)", "ada");
+    mkdirSync(bot, { recursive: true });
+    symlinkSync(join(root, "bots (2)"), join(root, "linked"));
+    const above = instructionsAbove(join(root, "linked", "ada"));
+    for (const at of ["", root, `${root}/linked`, `${root}/bots \\(2\\)`]) {
+      expect(above).toEqual(
+        expect.arrayContaining([
+          `${at}/CLAUDE.md`,
+          `${at}/CLAUDE.local.md`,
+          `${at}/.claude/CLAUDE.md`,
+          `${at}/AGENTS.md`,
+          `${at}/.claude/AGENTS.md`,
+          `${at}/.claude/rules/**`,
+        ]),
+      );
+    }
+    expect(above.filter((pattern) => pattern.includes("/ada"))).toEqual([]);
+    expect(new Set(above).size).toBe(above.length);
   });
 
   it("fails to open with no claude found, and never starts a query", async () => {

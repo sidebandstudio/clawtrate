@@ -8,12 +8,30 @@ export const COMPUTER_USE: boolean = true;
 export const FRAME_MS = 1200;
 export const macTime = () => Number(process.hrtime.bigint() / 1_000_000n);
 
+/** Rejects with the signal's reason once it aborts. */
+export function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", stop, { once: true });
+  });
+}
+
 export type Point = { x: number; y: number };
 
 /** A Mac host accepts only these operations on its own primary display. */
 export type ComputerAction =
   | { action: "check" }
   | { action: "settings"; permission: "accessibility" | "recording" }
+  /** After `person`: asks again whether the person has stopped. Nothing is sent. */
+  | { action: "quiet" }
   | { action: "screenshot" }
   | { action: "key"; key: string; modifiers: string[] }
   | { action: "type"; text: string }
@@ -39,11 +57,20 @@ type ComputerStatus =
   | { status: "capture-failed" | "confirmation" | "dialog" }
   /** The input would have landed in Clawtrate, so it wasn't sent. The session stays open. */
   | { status: "own-window" }
+  /**
+   * The person uses the keyboard or mouse, so it wasn't sent. `quiet` answers this until they have
+   * stopped for 3 seconds. Then `stale`, or `ready` when all they did was before the last picture.
+   */
+  | { status: "person" }
   | { status: "picture"; png: string; width: number; height: number }
   | { status: "locked" | "display" | "accessibility" | "recording" | "failed" | "stale" }
   /** Clawtrate is on this Mac more than once, or only outside Applications: none is used. */
   | { status: "copies" }
   | { status: "outside" }
+  /** Clawtrate isn't on this Mac, and its engine installs nothing (`mac/packaged.ts`). */
+  | { status: "absent" }
+  /** Clawtrate on this Mac is from before bots could use a Mac through it. */
+  | { status: "old" }
   /** Clawtrate on this Mac never answered: macOS may still be asking whether to open it. */
   | { status: "unopened" };
 
@@ -59,17 +86,29 @@ export interface ComputerSession {
 }
 
 /** Sent only to the Mac hosting this session. The Stop action belongs to that session alone. */
-export type ComputerActivity = (
-  | { kind: "bot"; name: string }
-  | { kind: "watching" | "controlling"; name: string | undefined }
-) & { stop(): void };
+export type ComputerActivity =
+  /** `waiting`: while the person uses the Mac. */
+  (
+    | { kind: "bot"; name: string; waiting?: true | undefined }
+    | { kind: "watching" | "controlling"; name: string | undefined }
+  ) & { stop(): void };
 
 export interface ComputerHost extends ComputerSession {
   /** Standalone Mac only. Inspection neither launches an app nor asks for a Mac grant. */
   installation?: {
     inspect(
       signal: AbortSignal,
-    ): Promise<"ready" | "missing" | "copies" | "outside" | "locked" | "display" | "failed">;
+    ): Promise<
+      | "ready"
+      | "missing"
+      | "absent"
+      | "old"
+      | "copies"
+      | "outside"
+      | "locked"
+      | "display"
+      | "failed"
+    >;
     install?(signal: AbortSignal): Promise<void>;
   };
   /** A windowless host can stop use at the Mac, even between pictures. */

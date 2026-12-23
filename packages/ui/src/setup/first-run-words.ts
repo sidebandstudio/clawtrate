@@ -109,8 +109,8 @@ export const FIRST_RUN_WORDS = {
   /** Above a named subscription's Sign in: the page signs in whichever account the browser has. */
   signInWithAccount: (name: string) => `Sign in with the account for ${name}.`,
   /** Another of the agent's subscriptions is signing in, by the name Settings gives it. */
-  signingInFor: (name: string, subscription: string) =>
-    `${name} is already signing in for ${subscription}. Finish that first.`,
+  signingInFor: (subscription: string) =>
+    `${subscription} is already signing in. Finish that first.`,
   waitingFor: (name: string) => `Waiting for ${name}`,
   signInDidnt: "Sign-in didn't finish.",
   signInDidntLine: (name: string) =>

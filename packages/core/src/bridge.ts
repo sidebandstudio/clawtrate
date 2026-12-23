@@ -2,6 +2,7 @@
 // the renderer. The host owns the gateway connection; the renderer receives state
 // snapshots and sends commands. Transport is IPC in Electron and a WebSocket on the web.
 
+import { CHAT_SERVICES, type ChatServiceName } from "./chat-service.ts";
 import type { HelpSubject } from "./diagnostics-bot.ts";
 import type { StatePatch } from "./state-patch.ts";
 import type { LateChoice } from "./late-questions.ts";
@@ -40,6 +41,7 @@ import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   type AttachmentInfo,
   type AttachmentStore,
+  validateAttachmentMeta,
 } from "./attachments.ts";
 import { MAX_MESSAGE_CHARS } from "./send-size.ts";
 import type { CheckoutDiff, FileRead, TaskFileList, WorkspacePage } from "./files.ts";
@@ -101,6 +103,7 @@ import {
 import { MAX_SSH_NAME_CHARS, type FoundMachine, type MachineResult } from "./ssh-machines.ts";
 import {
   MAX_PHONE_ADDRESS_CHARS,
+  type EngineKeyRenewal,
   type PhoneAddressCode,
   type PhoneRemoval,
   type PhoneWifiCode,
@@ -109,10 +112,24 @@ import {
 } from "./phone-wifi.ts";
 import {
   isDeviceName,
+  isMarkCode,
   type DevicesStamp,
+  type OwnMark,
+  type OwnMarkCode,
+  type OwnMarkEnd,
   type PairedDeviceChange,
   type PairedDevicesRead,
 } from "./paired-devices.ts";
+import {
+  BOT_TEAM_GOAL_MAX_CHARS,
+  BOT_TEAM_MAX_BOTS,
+  BOT_TEAM_NAME_MAX_CHARS,
+  BOT_TEAM_ROLE_MAX_CHARS,
+  type BotTeamPress,
+  type BotTeamSettings,
+  type TeamAskedRead,
+  type TeamEntriesRead,
+} from "./bot-teams.ts";
 import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
 import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
 import type { JoinAnswer } from "./joining.ts";
@@ -142,8 +159,13 @@ import {
 import type {
   AgentAskEnd,
   AskableSubscriptions,
+  BotChange,
+  BotChanger,
   BotClosedTo,
   BotRuns,
+  BotWeek,
+  WeekLimitAsked,
+  WeekLimitRefused,
   AgentInstallEnd,
   AgentSignInStart,
   AllowedAction,
@@ -153,6 +175,7 @@ import type {
   ImportResult,
   ClawtrateState,
   GatewayStamp,
+  MacLevel,
   PhoneStamp,
   HelloStamp,
   ImportStamp,
@@ -168,8 +191,12 @@ import type {
   GoogleSignIn,
   GoogleSignInAsk,
   GoogleSignInCancel,
+  ServiceLinkChannel,
+  ServiceWaitCard,
+  ServiceWaitDecision,
+  T3CodeLook,
 } from "./types.ts";
-import { GOOGLE_ABILITIES, GOOGLE_GROUPS } from "./types.ts";
+import { GOOGLE_ABILITIES, GOOGLE_GROUPS, WEEK_TOKENS_MAX, WEEK_TOKENS_MIN } from "./types.ts";
 import {
   MAX_SETUP_CODE_TEXT_CHARS,
   type SetupCodeAnswer,
@@ -258,6 +285,7 @@ import {
   type BotDeleteOutcome,
   type BotDeleteRead,
   type BotDeleteReview,
+  type BotRestoreOutcome,
 } from "./bot-delete.ts";
 import {
   COPY_ITEMS,
@@ -315,6 +343,11 @@ export type BridgeCommand =
   | { type: "otherComputerRead"; text: string }
   // `homeId`: the listed computer whose page the code was pasted on, connected again where it is.
   | { type: "otherComputerConnect"; text: string; by?: string; homeId?: string }
+  /**
+   * Ends the wait for a yes of the setup under way (`MachineState.setup`), of either kind: whether
+   * there was one, once that setup is over.
+   */
+  | { type: "otherComputerCancel" }
   | { type: "otherComputerUse"; computer: "this" | "other" }
   | { type: "otherComputerForget"; homeId?: string }
   /**
@@ -330,9 +363,12 @@ export type BridgeCommand =
    * the desktop host alone, each for the person's press: look at it now; connect to it again
    * (`sharing`: the button said it turns its sharing on); open Clawtrate without it; and remove it
    * from this app while the app is open on it. `drawn`: what the screen showed when it was pressed.
-   * `backgroundEngineCheck` is a screen's own look as it opens, which only tells what it finds.
+   * `backgroundEngineCheck` is a screen's own look as it opens, which only tells what it finds, and
+   * `backgroundEngineCancel` ends its wait for a yes (`BackgroundEngine.join`), and answers as
+   * `otherComputerCancel` does.
    */
   | { type: "backgroundEngineCheck" }
+  | { type: "backgroundEngineCancel" }
   | { type: "backgroundEngineLook" }
   | { type: "backgroundEngineConnect"; drawn: BackgroundEngineDrawn; sharing: boolean }
   | { type: "backgroundEngineWithout"; drawn: BackgroundEngineDrawn }
@@ -350,6 +386,8 @@ export type BridgeCommand =
   | { type: "phoneAddressCode"; address: string }
   | { type: "phoneRemove"; deviceId: string }
   | { type: "sharingOff" }
+  /** A new key for this computer's own engine, where the one devices check is gone or can't be read. */
+  | { type: "engineKeyRenew" }
   /**
    * Bots on a machine reached over SSH (`ssh-machines.ts`), answered by the desktop host on its
    * engine: list the person's machines, add one by its SSH name (its progress is in
@@ -371,12 +409,32 @@ export type BridgeCommand =
   | { type: "machineVerify"; homeId?: string }
   /**
    * The devices let in to the engine in use (`paired-devices.ts`), answered by the desktop host on
-   * that engine: read the list, then rename or remove one device of it, carrying where the list
-   * was read.
+   * that engine: read the list, then rename or remove one device of it, or say whether it is the
+   * owner's own, carrying where the list was read.
    */
   | { type: "pairedDevices" }
   | { type: "pairedDeviceRename"; stamp: DevicesStamp; deviceId: string; name: string }
   | { type: "pairedDeviceRemove"; stamp: DevicesStamp; deviceId: string }
+  // `code`: what that device shows, for `mine: true`, which the engine takes only with it.
+  | {
+      type: "pairedDeviceMark";
+      stamp: DevicesStamp;
+      deviceId: string;
+      mine: boolean;
+      code?: string;
+    }
+  /**
+   * This device's own mark on the engine in use: read it, make a code to be marked with, wait for
+   * how that code's request ended, open this Mac's Terminal with its line, or take the mark back.
+   * The Terminal is asked for by the computer's id: the host has the line, and takes none.
+   */
+  | { type: "ownMark" }
+  | { type: "ownMarkCode" }
+  | { type: "ownMarkEnd"; id: string }
+  | { type: "ownMarkTerminal"; homeId: string }
+  | { type: "ownMarkDrop" }
+  /** The notice of another device marked as the owner's own was said (`deviceMarked`). */
+  | { type: "dismissDeviceMarked"; id: string }
   /**
    * The computers that run the engine in use's bots (`work-machines.ts`): make a code for another
    * to join, or remove one.
@@ -452,6 +510,12 @@ export type BridgeCommand =
       text: string;
       mode: "auto" | "queue";
       attachmentIds: string[];
+      /**
+       * On an engine, from a composer that keeps files with its draft: those of `attachmentIds` the
+       * engine holds, by its ids, and what each is. With it, none included, a refusal says what
+       * became of the files (`refusedFiles`).
+       */
+      engineFiles?: AttachmentInfo[];
       /** The gateway's id of the message this one replies to (F-067). */
       replyToId?: string;
       quotes?: ReplyQuote[];
@@ -471,6 +535,11 @@ export type BridgeCommand =
        * goes straight to, from this task, instead of to the task's own bot. Only words and links.
        */
       handTo?: string;
+      /**
+       * Sent once though its bot has used its tokens for the week (`refusedWeekLimit`), as each
+       * command below that has it: a send of its own, never the refused one's `sendId` again.
+       */
+      pastWeekLimit?: true;
     }
   /**
    * Answer, or skip, a question whose wait is over (`late-questions.ts`): one ordinary message,
@@ -490,6 +559,13 @@ export type BridgeCommand =
   | { type: "setReaction"; key: string; messageId: string; emoji: string; remove: boolean }
   /** The "Turn time limit", in minutes, for every run this client starts (F-100). */
   | { type: "setTurnLimit"; minutes: number }
+  /**
+   * What the engine says of T3 Code on its computer, for its row under Connections: whether it is
+   * there, and why this connection may not turn it on or off for the bots.
+   */
+  | { type: "lookT3Code"; stamp: HelloStamp }
+  /** Turns T3 Code on or off for every bot of the engine, its owner alone. One press, one write. */
+  | { type: "setT3Code"; on: boolean; stamp: HelloStamp }
   /** Clawtrate's guides in the bots' `AGENTS.md`, read now (guides.ts). */
   | { type: "readBotGuides" }
   /**
@@ -546,7 +622,7 @@ export type BridgeCommand =
   /** Hang up the task's call; `incomplete` when it was cut mid-sentence. */
   | { type: "endCall"; key: string; callId: string; incomplete?: true }
   /** Send what the person said on the call as the task's message, said in that call. */
-  | { type: "sendSpoken"; key: string; callId: string; text: string }
+  | { type: "sendSpoken"; key: string; callId: string; text: string; pastWeekLimit?: true }
   /**
    * How much of a bot's reply spoken on the call the person heard before its playback was cut: a
    * place in its text, in UTF-16 units.
@@ -555,8 +631,14 @@ export type BridgeCommand =
   /** Good call or Bad call, or null to take it back. */
   | { type: "callFeedback"; key: string; callId: string; feedback: "good" | "bad" | null }
   /** Send a held message's words and files again as a new message (Try again on a failed turn). */
-  | { type: "sendAgain"; key: string; messageId: string }
-  | { type: "retryNotRun" | "dismissNotRun"; key: string; runId: string; stamp?: GatewayStamp }
+  | { type: "sendAgain"; key: string; messageId: string; pastWeekLimit?: true }
+  | {
+      type: "retryNotRun" | "dismissNotRun";
+      key: string;
+      runId: string;
+      stamp?: GatewayStamp;
+      pastWeekLimit?: true;
+    }
   | {
       type: "changeNotRunComputerUse";
       key: string;
@@ -574,6 +656,7 @@ export type BridgeCommand =
       label: string | null;
       /** As for `sendMessage`. */
       linkKeys?: string[];
+      pastWeekLimit?: true;
     }
   | { type: "stopRun"; key: string; runId: string }
   /**
@@ -647,6 +730,19 @@ export type BridgeCommand =
       before?: ExchangePlace;
       startedKey?: string;
     }
+  /**
+   * What the bots asked from `key`, a bot team's open chat, said and asked for there, each from its
+   * own task, paged as `readExchange` is. With `startedKey`, only that task's.
+   */
+  | {
+      type: "readTeamEntries";
+      key: string;
+      stamp: GatewayStamp;
+      before?: ExchangePlace;
+      startedKey?: string;
+    }
+  /** Where each bot asked from that chat stands. */
+  | { type: "readTeamAsked"; key: string; stamp: GatewayStamp }
   /** One of a task's files, by the path its list gave, from the reader its place allows. */
   | { type: "readTaskFile"; key: string; path: string }
   | { type: "listMemory"; botId: string }
@@ -673,6 +769,12 @@ export type BridgeCommand =
       from?: ReferenceOrigin;
       stamp: GatewayStamp;
     }
+  /** On the engine: the person's profile alone, no bot named: refused where it isn't theirs. */
+  | { type: "listProfileItems" }
+  /** On the engine: one item of the person's profile changed, or removed for null. */
+  | { type: "changeProfileItem"; id: string; text: string | null; stamp: GatewayStamp }
+  /** On the engine: one item added to the person's profile. */
+  | { type: "addProfileItem"; text: string; stamp: GatewayStamp }
   /** On the engine: what the bot has of the references a person gave it (#3857). */
   | { type: "listBotReferences"; botId: string }
   /**
@@ -856,7 +958,13 @@ export type BridgeCommand =
       listedOn: number;
       stamp: GatewayStamp;
     }
-  | { type: "runRoutineNow"; id: string; listedOn: number; stamp: GatewayStamp }
+  | {
+      type: "runRoutineNow";
+      id: string;
+      listedOn: number;
+      stamp: GatewayStamp;
+      pastWeekLimit?: true;
+    }
   | { type: "removeRoutine"; id: string; ifChange?: string; listedOn: number; stamp: GatewayStamp }
   /**
    * Undo of a delete: puts back a routine the engine still keeps (`RoutineRemove.restorable`).
@@ -1119,6 +1227,7 @@ export type BridgeCommand =
       stamp: GatewayStamp;
       /** An ask's own message id (#1750), the same for every press of that ask or offer. */
       id?: string;
+      pastWeekLimit?: true;
     }
   /** Undo of a bot the Main Bot made (`bot-requests.ts`): only that bot, only while unwritten to. */
   | { type: "undoNewBot"; run: string; stamp: GatewayStamp }
@@ -1221,6 +1330,8 @@ export type BridgeCommand =
       stamp: GatewayStamp;
     }
   | { type: "setBotComputer"; botId: string; on: boolean; stamp: GatewayStamp }
+  /** What the bot may do on the engine's Mac (`Bot.macLevel`); refused by an engine without it. */
+  | { type: "setBotMacLevel"; botId: string; level: MacLevel; stamp: GatewayStamp }
   /** On the engine: whether the person's profile goes into the bot's turns. */
   | { type: "setBotUsesProfile"; botId: string; on: boolean; stamp: GatewayStamp }
   /** The bot's fast mode switch: `agents.entries.<bot>.fastModeDefault` alone (`fast-mode.ts`). */
@@ -1246,6 +1357,10 @@ export type BridgeCommand =
   | { type: "setBotRunLimit"; botId: string; runsADay: number | null; stamp: GatewayStamp }
   /** On the engine: the bot's runs today, counted now. */
   | { type: "readBotRuns"; botId: string; stamp: GatewayStamp }
+  /** On the engine: how many tokens the bot may use in a week; null for no limit. */
+  | { type: "setBotWeekLimit"; botId: string; limit: WeekLimitAsked | null; stamp: GatewayStamp }
+  /** On the engine: the bot's tokens this week, counted now. */
+  | { type: "readBotWeek"; botId: string; stamp: GatewayStamp }
   /**
    * On the engine: which other bots may not message the bot; null opens it to every bot. `seen` is
    * what the screen showed, as `setBotRules` has it.
@@ -1299,18 +1414,37 @@ export type BridgeCommand =
    */
   | { type: "undoBotSetting"; botId: string; changeId: string; stamp: GatewayStamp }
   /**
-   * On the engine: undo a change the bot made to how hard it thinks, its fast mode or its daily
-   * run limit, its line's `changeId` (`run-setting-changed`, or an item's `limitLowered`): what was
+   * On the engine: undo a bot's own change to View only, its `mac-view-only` line's `changeId`: it
+   * may control the Mac again, with the access it had then. Refused once the level changed again;
+   * `refusedUndoUnfinished` when it failed and pressing it again may work.
+   */
+  | { type: "undoMacLevel"; botId: string; changeId: string; stamp: GatewayStamp }
+  /**
+   * On the engine: undo a change the bot made to how hard it thinks, its fast mode or one of its
+   * limits, its line's `changeId` (`run-setting-changed`, or an item's `limitLowered`): what was
    * there before is put back. Refused once the
    * setting changed again, even back to what this change set, or for an effort its model no
    * longer offers.
    */
   | { type: "undoRunSetting"; botId: string; changeId: string; stamp: GatewayStamp }
   /**
+   * On the engine: undo a bot's change to one of the person's settings, its line's
+   * `settingChange.changeId`: what was there before is put back. Refused once the setting changed
+   * again, whoever changed it.
+   */
+  | { type: "undoSetting"; changeId: string; stamp: GatewayStamp }
+  /**
    * On the engine: undo a bot's own change to its routine, its `routine-changed` line's message
    * `messageId`. Refused once the routine changed again, or a removed one is no longer kept.
    */
   | { type: "undoRoutineChange"; messageId: string; stamp: GatewayStamp }
+  /**
+   * On the engine, to its owner: who last changed each part of what the bot goes by. Empty to
+   * anyone else and with no team; an engine from before refuses it.
+   */
+  | { type: "readBotChanges"; botId: string }
+  /** On the engine, to its owner: who else may change a bot. Empty or refused as that is. */
+  | { type: "listBotChangers" }
   /** On the engine: the bot's own skills, from its folder, and its agent's, as last reported. */
   | { type: "listBotSkills"; botId: string }
   /** On the engine: one of the bot's own skills, its description and instructions apart. */
@@ -1342,6 +1476,71 @@ export type BridgeCommand =
   /** On the engine: one of the bot's own skills archived; `restoreBotSkill` puts it back. */
   | { type: "removeBotSkill"; botId: string; name: string; stamp: GatewayStamp }
   | { type: "restoreBotSkill"; botId: string; archived: string; stamp: GatewayStamp }
+  /** On an engine with shared skills (`connection.library`): those, and each bot's own. */
+  | { type: "listSharedSkills" }
+  /** One shared skill's text, as its current version has it. */
+  | { type: "readSharedSkill"; skillId: string }
+  /** Every file of a skill, to show what differs (`connection.libraryOwn`). */
+  | { type: "readSkillFiles"; of: SkillPlace }
+  /**
+   * Shares a skill and turns it on for `botIds`: one written here, or the bot `from`'s own, which
+   * stays on for it. Refused (`own-skill`) when one of them has its own skill of that name, unless
+   * `archiveOwn` says that goes to its bot's archive (`connection.libraryOwn`).
+   */
+  | {
+      type: "shareSkill";
+      name: string;
+      from: { botId: string } | { description: string; text: string };
+      botIds: string[];
+      archiveOwn?: true;
+      stamp: GatewayStamp;
+    }
+  /** A shared skill's description and instructions; refused once it changed since `versionId`. */
+  | {
+      type: "saveSharedSkill";
+      skillId: string;
+      versionId: string;
+      description: string;
+      text: string;
+      stamp: GatewayStamp;
+    }
+  /**
+   * Turns a shared skill on or off for one bot, refused as `shareSkill` is. On with `archiveOwn`
+   * for a bot that changed its copy, it follows the shared one again.
+   */
+  | {
+      type: "switchSharedSkill";
+      skillId: string;
+      botId: string;
+      on: boolean;
+      archiveOwn?: true;
+      stamp: GatewayStamp;
+    }
+  /**
+   * Makes the copy a bot changed for itself the shared skill, every file of it: refused once that
+   * copy is no longer the one with `hash`, or the skill changed since `versionId`.
+   */
+  | {
+      type: "shareBotsChange";
+      skillId: string;
+      versionId: string;
+      botId: string;
+      hash: string;
+      stamp: GatewayStamp;
+    }
+  /**
+   * Undoes a switch on with `archiveOwn` (`botId`), a `shareBotsChange` by the version it made
+   * (`versionId`), or with neither a whole share of a bot's own skill.
+   */
+  | {
+      type: "undoSharedSkill";
+      skillId: string;
+      what: { botId: string } | { versionId: string } | "share";
+      stamp: GatewayStamp;
+    }
+  /** Takes a shared skill off every bot; `restoreSharedSkill` brings it back on for them. */
+  | { type: "deleteSharedSkill"; skillId: string; stamp: GatewayStamp }
+  | { type: "restoreSharedSkill"; skillId: string; stamp: GatewayStamp }
   | { type: "dismissBotName"; botId: string; run: string; stamp: GatewayStamp }
   /**
    * On the engine: put back an item the bot forgot in its turn `turnId`, from its archive, where it
@@ -1473,6 +1672,11 @@ export type BridgeCommand =
       base: SidebarPrefs | null;
       stamp?: GatewayStamp;
     }
+  /**
+   * Stop computer use, as the menu bar of the engine's Mac does it, for the bot of this task. It
+   * stops nothing once another bot has the Mac.
+   */
+  | { type: "stopMac"; key: string; stamp: GatewayStamp }
   | { type: "viewMac"; key: string; full: boolean; view?: string; stamp: HelloStamp }
   | { type: "controlMac"; take: boolean; remote?: MacTarget; stamp: HelloStamp }
   | { type: "inputMac"; remote: MacTarget; frameId: string; input: MacInput; stamp: HelloStamp }
@@ -1587,10 +1791,126 @@ export type BridgeCommand =
     }
   /** The person's answer to that question, once, from the page that asked it. */
   | { type: "googleRemovalAnswer"; id: string; yes: boolean }
-  /** An account's attempts since `since`, newest first, without its attempts to send email. */
-  | { type: "readGoogleActivity"; connectionId: string; since: number; stamp: HelloStamp }
-  /** Each attempt to send email from an account since `since`, with its outcome, newest first. */
-  | { type: "readGoogleSendActivity"; connectionId: string; since: number; stamp: HelloStamp }
+  /**
+   * An account's attempts since `since`, newest first, without its attempts to send email. With
+   * null for the account, those on one that isn't connected.
+   */
+  | { type: "readGoogleActivity"; connectionId: string | null; since: number; stamp: HelloStamp }
+  /** Each attempt to send email since `since`, with its outcome, newest first; the account as above. */
+  | {
+      type: "readGoogleSendActivity";
+      connectionId: string | null;
+      since: number;
+      stamp: HelloStamp;
+    }
+  /**
+   * An Owner starts linking a bot to Slack or Discord: the service opens in the browser. One at a
+   * time: what comes back is read from `serviceLinks.linking`.
+   */
+  | { type: "startServiceLink"; service: ChatServiceName; stamp: HelloStamp }
+  /**
+   * Starts linking a channel in Slack, for the person's own conversation there (`linkId`): the
+   * engine waits for them to mention the app in it. Where the channel service can't do that yet,
+   * Slack opens in the browser, as `startServiceLink` opens it.
+   */
+  | { type: "linkServiceChannel"; linkId: string; stamp: HelloStamp }
+  /** Ends the linking under way, wherever it is. Nothing is linked and nothing else changes. */
+  | { type: "cancelServiceLink"; stamp: HelloStamp }
+  /**
+   * Links the bot to the place the service verified for `request`, as the person saw it at
+   * `reviewed`. `replaces`: the person's own link that still stands in that place, which this one
+   * takes over from; null where none does, also after one that ended.
+   */
+  | {
+      type: "confirmServiceLink";
+      request: string;
+      placeId: string;
+      botId: string;
+      replaces: string | null;
+      reviewed: number;
+      stamp: HelloStamp;
+    }
+  /** The person who made a link moves it to another bot, after confirming the move. */
+  | {
+      type: "changeServiceLinkBot";
+      linkId: string;
+      botId: string;
+      reviewed: number;
+      stamp: HelloStamp;
+    }
+  /** The person who made a link lets its bot use there what it can use in Clawtrate, or stops it. */
+  | {
+      type: "setServiceLinkUse";
+      linkId: string;
+      on: boolean;
+      reviewed: number;
+      stamp: HelloStamp;
+    }
+  /**
+   * The person who linked a public Slack channel lets the bot read it, or stops it at once. Slack
+   * asks for its permission in the browser first; `on: false` gives that up too.
+   */
+  | {
+      type: "setServiceLinkRead";
+      linkId: string;
+      on: boolean;
+      reviewed: number;
+      stamp: HelloStamp;
+    }
+  /** The public channels Clawtrate was added to there, while the link's Read channel is on. */
+  | { type: "readServiceChannels"; linkId: string; stamp: HelloStamp }
+  /** The person who linked a channel moves the link to another; Read channel starts off there. */
+  | {
+      type: "changeServiceLinkPlace";
+      linkId: string;
+      placeId: string;
+      reviewed: number;
+      stamp: HelloStamp;
+    }
+  /** Has the engine and the channel service try to reach each other again now. */
+  | { type: "retryServiceLinks"; stamp: HelloStamp }
+  /** The person who made a link ends it: new messages and replies that wait stop. */
+  | { type: "unlinkService"; linkId: string; reviewed: number; stamp: HelloStamp }
+  /** What waits for the person from Slack and Discord in a task, and what became of it. */
+  | { type: "readServiceWaits"; key: string; stamp: HelloStamp }
+  /**
+   * What the person chose on one of them. `digest` names the exact reply a Post was pressed under;
+   * null for every other choice, which names only the one it is about.
+   */
+  | {
+      type: "decideServiceWait";
+      seq: number;
+      decision: ServiceWaitDecision;
+      digest: string | null;
+      stamp: HelloStamp;
+    }
+  // The bot teams of an engine that keeps them (`ConnectionState.botTeams`), read from the state.
+  /**
+   * Makes a bot team, and answers with its id. `proposal`: the card it was reviewed on, which keeps
+   * its receipt and is saved once; so for `updateBotTeam`.
+   */
+  | {
+      type: "createBotTeam";
+      team: BotTeamSettings;
+      proposal?: BotTeamPress;
+      stamp: GatewayStamp;
+    }
+  /** Changes one as it was read at `revision`: refused after any other change to it. */
+  | {
+      type: "updateBotTeam";
+      teamId: string;
+      revision: number;
+      team: BotTeamSettings;
+      proposal?: BotTeamPress;
+      stamp: GatewayStamp;
+    }
+  /** Removes one, kept for an hour for `restoreBotTeam`. Its bots and chats stay. */
+  | { type: "removeBotTeam"; teamId: string; stamp: GatewayStamp }
+  | { type: "restoreBotTeam"; teamId: string; stamp: GatewayStamp }
+  /** The chat to go on with, a task of its lead's: made when the team has none. */
+  | { type: "openBotTeamChat"; teamId: string; stamp: GatewayStamp }
+  /** Stops every bot at work in the team's chat `key` (`Task.teamChat`), its lead's run too. */
+  | { type: "stopBotTeam"; key: string }
   /** Set or remove a warning budget, kept with the gateway. */
   | { type: "changeBudget"; change: BudgetChange }
   /** Count the budgets and read the providers' limits again now. */
@@ -1700,6 +2020,8 @@ export type BridgeCommand =
     }
   /** Finish removing a bot whose cleanup the gateway left unfinished, on the gateway of `stamp`. */
   | { type: "finishBotDelete"; botId: string; stamp: GatewayStamp }
+  /** Undo of a delete that kept the bot's folder (`BotDeleteRead.restorable`): the bot is back. */
+  | { type: "restoreBot"; botId: string; stamp: GatewayStamp }
   // Duplicating a bot (`bot-copy.ts`). The read is `operator.read`; the writes need admin.
   /** What Duplicate lists of a bot, read now. */
   | { type: "readBotCopy"; botId: string }
@@ -1759,6 +2081,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setupCancelCode: SetupCodeAnswer;
   otherComputerRead: OtherComputerRead;
   otherComputerConnect: OtherComputerAnswer;
+  otherComputerCancel: boolean;
   otherComputerUse: void;
   otherComputerForget: MachineResult;
   otherComputerRename: MachineResult;
@@ -1766,6 +2089,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   retryBotHome: void;
   otherComputerPhoneCode: OtherComputerPhoneCode;
   backgroundEngineCheck: void;
+  backgroundEngineCancel: boolean;
   backgroundEngineLook: BackgroundEngineAnswer;
   backgroundEngineConnect: BackgroundEngineAnswer;
   backgroundEngineWithout: BackgroundEngineAnswer;
@@ -1773,6 +2097,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   phoneWifiCode: PhoneWifiCode;
   phoneWifiOn: WifiOn;
   phoneAddressCode: PhoneAddressCode;
+  engineKeyRenew: EngineKeyRenewal;
   phoneRemove: PhoneRemoval;
   sharingOff: SharingOff;
   machinesFound: FoundMachine[];
@@ -1786,6 +2111,14 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   pairedDevices: PairedDevicesRead;
   pairedDeviceRename: PairedDeviceChange;
   pairedDeviceRemove: PairedDeviceChange;
+  pairedDeviceMark: PairedDeviceChange;
+  ownMark: OwnMark;
+  ownMarkCode: OwnMarkCode;
+  ownMarkEnd: OwnMarkEnd;
+  /** Whether Terminal opened with it. */
+  ownMarkTerminal: boolean;
+  ownMarkDrop: PairedDeviceChange;
+  dismissDeviceMarked: void;
   workCode: WorkCode;
   workMachineRemove: WorkMachineRemoval;
   moveBots: MoveStart;
@@ -1809,6 +2142,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   answerLateQuestion: { messageId: string };
   setReaction: void;
   setTurnLimit: void;
+  lookT3Code: T3CodeLook;
+  setT3Code: void;
   readBotGuides: BotGuidesAnswer;
   undoSkillChange: { undone: boolean };
   setShowChannelChats: void;
@@ -1850,12 +2185,17 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   listTaskFiles: TaskFileList;
   listHandedFiles: HandedFileList;
   readExchange: ExchangeRead;
+  readTeamEntries: TeamEntriesRead;
+  readTeamAsked: TeamAskedRead;
   readTaskFile: FileRead;
   listMemory: MemoryList;
   listMemoryItems: MemoryItems;
   readTurnContext: TurnContext;
   changeMemoryItem: void;
   addMemoryItem: void;
+  listProfileItems: MemoryItems;
+  changeProfileItem: void;
+  addProfileItem: void;
   readMemory: MemoryDocument;
   writeMemory: void;
   listWorkspace: WorkspacePage;
@@ -1982,6 +2322,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   putBackModel: void;
   setBotEffort: void;
   setBotComputer: void;
+  setBotMacLevel: void;
   setBotUsesProfile: void;
   setBotRules: void;
   removeAllowedAction: void;
@@ -1989,6 +2330,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setBotPermissions: void;
   setBotRunLimit: void;
   readBotRuns: BotRuns;
+  setBotWeekLimit: void;
+  readBotWeek: BotWeek;
   setBotClosedTo: void;
   allowBotModel: void;
   undoModelAllowed: void;
@@ -2000,8 +2343,12 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   undoRunsOn: void;
   undoSubscriptionAdd: void;
   undoBotSetting: void;
+  undoMacLevel: void;
   undoRunSetting: void;
+  undoSetting: void;
   undoRoutineChange: void;
+  readBotChanges: BotChange[];
+  listBotChangers: BotChanger[];
   listBotSkills: BotSkills;
   readBotSkill: BotSkillRead;
   addBotSkill: void;
@@ -2013,6 +2360,16 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   saveBotSkill: void;
   removeBotSkill: { archived: string };
   restoreBotSkill: void;
+  listSharedSkills: SkillLibrary;
+  readSharedSkill: SharedSkillRead;
+  readSkillFiles: SkillFiles;
+  shareSkill: { skillId: string; versionId: string };
+  saveSharedSkill: { versionId: string };
+  switchSharedSkill: void;
+  shareBotsChange: { versionId: string };
+  undoSharedSkill: void;
+  deleteSharedSkill: void;
+  restoreSharedSkill: void;
   dismissBotName: void;
   renameBot: void;
   setBotLabel: { label: string | null; confirmed: boolean };
@@ -2045,6 +2402,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   deleteTask: void;
   listArchived: ArchivedList;
   changeSidebar: void;
+  /** False when that bot no longer had the Mac, so nothing was stopped. */
+  stopMac: boolean;
   viewMac: MacView;
   controlMac: boolean;
   /** `own-window`: it would have landed in Clawtrate, so it wasn't sent. Control stays. */
@@ -2079,6 +2438,26 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   googleRemovalAnswer: GoogleRemoval;
   readGoogleActivity: GoogleActivity[];
   readGoogleSendActivity: GoogleSendActivity[];
+  startServiceLink: void;
+  linkServiceChannel: void;
+  cancelServiceLink: void;
+  confirmServiceLink: void;
+  changeServiceLinkBot: void;
+  setServiceLinkUse: void;
+  setServiceLinkRead: void;
+  readServiceChannels: ServiceLinkChannel[];
+  changeServiceLinkPlace: void;
+  retryServiceLinks: void;
+  unlinkService: void;
+  readServiceWaits: ServiceWaitCard[];
+  decideServiceWait: void;
+  createBotTeam: { teamId: string };
+  updateBotTeam: void;
+  removeBotTeam: void;
+  restoreBotTeam: void;
+  /** `botId`: whose task it is, who leads the team now, whoever the window showed. */
+  openBotTeamChat: { key: string; botId: string };
+  stopBotTeam: void;
   readUsageLimits: ProviderLimits;
   readWorkCounts: WorkCounts;
   /** Null from an engine that doesn't keep it. */
@@ -2113,6 +2492,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readBotDelete: BotDeleteRead;
   deleteBot: BotDeleteOutcome;
   finishBotDelete: BotDeleteOutcome;
+  restoreBot: BotRestoreOutcome;
   readBotCopy: BotCopySource;
   duplicateBot: BotCopyOutcome;
   checkBotCopy: CopyPlan;
@@ -2270,7 +2650,8 @@ export type ClawtrateBridge = {
     open(permission: MacPermission): void;
   };
   /**
-   * Speech turned into text on this device, for the composer's Dictate (`speech.ts`). Absent where
+   * Speech turned into text for the composer's Dictate (`speech.ts`), on this device or by the
+   * speech service the person added a key for. Absent where
    * the host has no on-device recognition: the composer then shows no microphone.
    */
   speech?: SpeechSource;
@@ -2392,10 +2773,14 @@ export type BridgeServerMessage =
        * of a bot's own setting or skill that failed and may work next time (`refusedUndoUnfinished`).
        */
       kind?: RefusedKind;
+      /** New work refused at its bot's weekly limit (`refusedWeekLimit`). */
+      weekLimit?: WeekLimitRefused;
       /** A send that went, whose answer never came (`unansweredSend`). */
       unanswered?: true;
       /** With `unanswered`: a new task's first message, sent after its task was made (`newTaskMade`). */
       taskMade?: true;
+      /** What became of a refused message's files (`refusedFiles`). */
+      files?: RefusedFiles;
     };
 
 /**
@@ -2457,8 +2842,40 @@ export function refusedUndoUnfinished(error: unknown): boolean {
   );
 }
 
+/**
+ * A shared skill not turned on for a bot because the bot has its own of that name. Said by the
+ * error's own field, never by its words.
+ */
+export function refusedOwnSkill(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { kind?: unknown }).kind === "own-skill"
+  );
+}
+
+/**
+ * New work refused because its bot has used its tokens for the week: whose limit, how many, until
+ * when, and whether this person may change it. Said by the error's own field, never by its words;
+ * null for any other error, and for one whose fields don't say all of it.
+ */
+export function refusedWeekLimit(error: unknown): WeekLimitRefused | null {
+  if (typeof error !== "object" || error === null) return null;
+  const said = (error as { weekLimit?: unknown }).weekLimit;
+  if (typeof said !== "object" || said === null) return null;
+  const { botId, botName, tokens, resetsAt, mayChange } = said as Record<string, unknown>;
+  return typeof botId === "string" &&
+    BOT_ID_PATTERN.test(botId) &&
+    typeof botName === "string" &&
+    typeof tokens === "number" &&
+    typeof resetsAt === "number" &&
+    typeof mayChange === "boolean"
+    ? { botId, botName, tokens, resetsAt, mayChange }
+    : null;
+}
+
 /** What a refusal is about, as a field that crosses a host with it. */
-export type RefusedKind = "active-run" | "undo-blocked" | "undo-unfinished";
+export type RefusedKind = "active-run" | "undo-blocked" | "undo-unfinished" | "own-skill";
 
 /**
  * A message the engine-client sent and never had an answer for: it is in its task, or still on its
@@ -2483,17 +2900,53 @@ export function newTaskMade(error: unknown): boolean {
   return unansweredSend(error) && (error as { taskMade?: unknown }).taskMade === true;
 }
 
+/** What became of a refused message's files, for the draft they go back to. */
+export type RefusedFiles = {
+  /** The files the engine keeps with the draft now: the id the send named, and the file there. */
+  kept: { id: string; file: AttachmentInfo }[];
+  /** The files nothing is left of: `sent` when another message of the task took it. */
+  missing: { id: string; why: "gone" | "sent" }[];
+};
+
+/**
+ * What became of the files of a message that was refused, when the host says so (on an engine, for
+ * a composer that keeps files with its draft); null for any other error.
+ */
+export function refusedFiles(error: unknown): RefusedFiles | null {
+  const files =
+    typeof error === "object" && error !== null ? (error as { files?: unknown }).files : null;
+  if (typeof files !== "object" || files === null) return null;
+  const { kept, missing } = files as Partial<RefusedFiles>;
+  try {
+    return {
+      kept: attachmentList(kept, ({ id: named, file }) => ({
+        id: id(named, "attachment id"),
+        file: attachmentInfoOf(file),
+      })),
+      missing: attachmentList(missing, ({ id: named, why }) => ({
+        id: id(named, "attachment id"),
+        why: why === "sent" ? "sent" : "gone",
+      })),
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * A refusal's task and, with it, its link state, whether it is an archive refused for a working
- * task, an Undo something is in the way of or one that may work next time, and whether it is an
- * unanswered send (and of a task made), as fields to copy onto what crosses a host.
+ * task, an Undo something is in the way of or one that may work next time, whether it is an
+ * unanswered send (and of a task made) or new work refused at a weekly limit, and what became of a
+ * refused message's files, as fields to copy onto what crosses a host.
  */
 export function refusalFields(error: unknown): {
   taskId?: string;
   linkState?: RefusedLinkState;
   kind?: RefusedKind;
+  weekLimit?: WeekLimitRefused;
   unanswered?: true;
   taskMade?: true;
+  files?: RefusedFiles;
 } {
   const unanswered = !unansweredSend(error)
     ? {}
@@ -2506,8 +2959,17 @@ export function refusalFields(error: unknown): {
       ? "undo-blocked"
       : refusedUndoUnfinished(error)
         ? "undo-unfinished"
-        : null;
-  const others = kind === null ? unanswered : { kind, ...unanswered };
+        : refusedOwnSkill(error)
+          ? "own-skill"
+          : null;
+  const files = refusedFiles(error);
+  const weekLimit = refusedWeekLimit(error);
+  const others = {
+    ...(kind !== null && { kind }),
+    ...(weekLimit !== null && { weekLimit }),
+    ...unanswered,
+    ...(files !== null && { files }),
+  };
   const taskId = refusedTaskId(error);
   if (taskId === null) return others;
   const linkState = refusedLinkState(error);
@@ -2525,14 +2987,17 @@ export type CrossedRefusal = {
     taskId?: string;
     linkState?: RefusedLinkState;
     kind?: RefusedKind;
+    weekLimit?: WeekLimitRefused;
     unanswered?: true;
     taskMade?: true;
+    files?: RefusedFiles;
   };
 };
 
 /**
- * On such a host: a refusal that names its task, an archive refused for a working task, or an
- * unanswered send, as a value; any other error thrown as it is.
+ * On such a host: a refusal that names its task, an archive refused for a working task, new work
+ * refused at a weekly limit, an unanswered send, or one that says what became of its files, as a
+ * value; any other error thrown as it is.
  */
 export function crossedRefusal(error: unknown): CrossedRefusal {
   const fields = refusalFields(error);
@@ -2542,7 +3007,8 @@ export function crossedRefusal(error: unknown): CrossedRefusal {
 
 /**
  * A bridge error as it arrives: its words, the task it is for (and why) when one is named, whether
- * it is an unanswered send (and of a task made), and what its refusal is about (`RefusedKind`).
+ * it is an unanswered send (and of a task made), what its refusal is about (`RefusedKind`), what
+ * became of a message's files (`refusedFiles`), and the weekly limit it was refused at.
  */
 export function bridgeError(
   error: string,
@@ -2551,8 +3017,18 @@ export function bridgeError(
   unanswered?: unknown,
   taskMade?: unknown,
   kind?: unknown,
+  files?: unknown,
+  weekLimit?: unknown,
 ): Error {
-  const fields = refusalFields({ taskId, linkState, unanswered, taskMade, kind });
+  const fields = refusalFields({
+    taskId,
+    linkState,
+    unanswered,
+    taskMade,
+    kind,
+    files,
+    weekLimit,
+  });
   return Object.keys(fields).length === 0
     ? new Error(error)
     : Object.assign(new Error(error), fields);
@@ -2704,6 +3180,8 @@ const MAX_FILE_PATH_CHARS = 4096;
 /** The engine's own bounds on a skill: its name, description and file (`skill-edits.ts`). */
 const MAX_SKILL_DESCRIPTION_CHARS = 1024;
 const MAX_SKILL_FILE_BYTES = 1024 * 1024;
+/** Bots one share may name at once. */
+const MAX_BOTS_SHARED_WITH = 200;
 
 /** The longest file a person gives a bot to use (#3857), as the engine takes it. */
 export const MAX_REFERENCE_BYTES = 1024 * 1024;
@@ -2732,10 +3210,44 @@ const originOf = (value: unknown): { from?: ReferenceOrigin } => {
   throw new Error("invalid reference origin");
 };
 
+/** Whether a skill can have this name. */
+export const isSkillName = (value: string): boolean =>
+  /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(value);
+
 const skillName = (value: unknown): string => {
-  if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(value))
-    throw new Error("invalid skill name");
+  if (typeof value !== "string" || !isSkillName(value)) throw new Error("invalid skill name");
   return value;
+};
+
+/** Whose skill is shared: a bot's own, or one written here. */
+const sharedFrom = (value: unknown): { botId: string } | { description: string; text: string } => {
+  const from = record(value, "skill to share");
+  return from.botId === undefined
+    ? { description: skillDescription(from.description), text: skillFileText(from.text) }
+    : { botId: botId(from.botId) };
+};
+
+const skillPlace = (value: unknown): SkillPlace => {
+  const of = record(value, "skill");
+  if (of.skillId === undefined) return { botId: botId(of.botId), name: skillName(of.name) };
+  const skillId = id(of.skillId, "skill");
+  return of.botId === undefined
+    ? { skillId, versionId: id(of.versionId, "version") }
+    : { skillId, botId: botId(of.botId) };
+};
+
+const undoneChange = (value: unknown): { botId: string } | { versionId: string } | "share" => {
+  if (value === "share") return value;
+  const what = record(value, "undo");
+  return what.botId === undefined
+    ? { versionId: id(what.versionId, "version") }
+    : { botId: botId(what.botId) };
+};
+
+const archiveOwn = (value: unknown): { archiveOwn?: true } => {
+  if (value === undefined) return {};
+  if (value !== true) throw new Error("invalid archiveOwn");
+  return { archiveOwn: value };
 };
 
 const skillDescription = (value: unknown): string => {
@@ -2775,13 +3287,15 @@ function count(value: unknown, max: number, what: string): number {
 
 /** A bot's rules as `setBotRules` gives them: what the engine takes, which checks each name. */
 /**
- * A bot's skills on the engine. `own`: its own, from its folder; `editable` for one in its
- * `skills/`, which Settings can save and remove. `agent`: its agent program's skills, as the agent
+ * A bot's skills on the engine. `own`: those in its folder; `editable` for one in its `skills/`,
+ * which Settings can save and remove, and `shared` for its copy of a shared one. `agent`: its agent program's skills, as the agent
  * last reported them, or null before it has reported any.
  */
 export type BotSkills = {
-  own: { name: string; editable: boolean }[];
+  own: { name: string; editable: boolean; shared?: true }[];
   agent: { name: string; description: string | null }[] | null;
+  /** The shared skills the bot's last run didn't bring it, each with why. */
+  left?: { name: string; why: string }[];
 };
 
 /**
@@ -2794,6 +3308,74 @@ export type BotSkillRead = {
   text: string;
   hash: string;
   editable: boolean;
+};
+
+/** How a shared skill stands with one bot. */
+export type SkillStanding = {
+  botId: string;
+  on: boolean;
+  /** Its folder has the current version; until then it follows it from its next run. */
+  current: boolean;
+  /** It changed the skill for itself; null when the engine doesn't know. */
+  changed: boolean | null;
+  /** Why the bot's last run didn't bring it, as the engine says it (#4860). */
+  left?: string;
+};
+
+/** A skill several bots follow. `hash` is alike for skills alike in every file. */
+export type SharedSkill = {
+  id: string;
+  name: string;
+  description: string;
+  versionId: string;
+  hash: string;
+  files: { path: string; executable: boolean }[];
+  /** The bots it is on for, or whose folder still has it. */
+  bots: SkillStanding[];
+};
+
+/**
+ * A bot's own skill, no copy of a shared one. `editable` for one in its `skills/`, which can be
+ * shared and changed here. `description` and `hash` are null when the engine couldn't read them.
+ */
+export type OwnSkill = {
+  botId: string;
+  name: string;
+  editable: boolean;
+  description: string | null;
+  hash: string | null;
+};
+
+/** A shared skill deleted while its text is still kept, and the bots it was on for. */
+export type DeletedSkill = { id: string; name: string; wasOn: string[] };
+
+export type SkillLibrary = { shared: SharedSkill[]; own: OwnSkill[]; deleted: DeletedSkill[] };
+
+/** A shared skill's description and instructions apart, and the version a save names. */
+export type SharedSkillRead = { versionId: string; description: string; text: string };
+
+/** A skill's files: a shared one's version, a bot's copy of it, or a bot's own by its name. */
+export type SkillPlace =
+  | { skillId: string; versionId: string }
+  | { skillId: string; botId: string }
+  | { botId: string; name: string };
+
+/** A skill whole, `SKILL.md` in the parts a person reads. `hash` is alike for skills alike in all. */
+export type SkillFiles = {
+  hash: string | null;
+  /**
+   * Null for a `SKILL.md` that can't be shown. `rest` is its front matter's lines beside the
+   * description, `head` all that stands before the instructions, as it is written.
+   */
+  main: {
+    description: string;
+    text: string;
+    rest: string;
+    head: string;
+    executable: boolean;
+  } | null;
+  /** The other files; `text` is null for one that can't be shown. */
+  files: { path: string; hash: string; executable: boolean; text: string | null }[];
 };
 
 export type BotRulesChange = { deny: string[]; writeOnly?: string[] };
@@ -2827,10 +3409,60 @@ function botId(value: unknown): string {
   return value;
 }
 
+/** A bot team as New team and Edit team send it. What each part may be is the engine's to refuse. */
+function botTeamSettings(value: unknown): BotTeamSettings {
+  const { name, goal, example, leadBotId, route, members } = record(value, "team");
+  if (!Array.isArray(members) || members.length > BOT_TEAM_MAX_BOTS)
+    throw new Error("invalid team");
+  return {
+    name: shortText(name, BOT_TEAM_NAME_MAX_CHARS * 2, "team name"),
+    goal: shortText(goal, BOT_TEAM_GOAL_MAX_CHARS * 2, "goal"),
+    example: shortText(example, BOT_TEAM_GOAL_MAX_CHARS * 2, "example task"),
+    leadBotId: botId(leadBotId),
+    route: oneOf(route, ["lead", "open"] as const, "route"),
+    members: members.map((each) => {
+      const member = record(each, "team");
+      return {
+        botId: botId(member.botId),
+        role: shortText(member.role, BOT_TEAM_ROLE_MAX_CHARS * 2, "role"),
+      };
+    }),
+  };
+}
+
+/** The card a bot team was reviewed on, for a command that names one. */
+function botTeamPress(value: unknown): { proposal?: BotTeamPress } {
+  if (value === undefined) return {};
+  const { messageId, proposalId, ...rest } = record(value, "proposal");
+  if (Object.keys(rest).length > 0) throw new Error("invalid proposal");
+  return {
+    proposal: {
+      messageId: id(messageId, "proposal message"),
+      proposalId: id(proposalId, "proposal"),
+    },
+  };
+}
+
 /** The most runs a day a bot's limit can be, as the engine holds it. */
 export const MAX_RUNS_A_DAY = 1000;
 export const isRunsADay = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= MAX_RUNS_A_DAY;
+
+/** A number of tokens a bot's weekly limit can be, as the engine takes it. */
+export const isWeekTokens = (value: unknown): value is number =>
+  Number.isSafeInteger(value) &&
+  (value as number) >= WEEK_TOKENS_MIN &&
+  (value as number) <= WEEK_TOKENS_MAX;
+
+const pastWeekLimitOf = (value: unknown): { pastWeekLimit?: true } =>
+  value === true ? { pastWeekLimit: true } : {};
+
+function weekLimitOf(value: unknown): WeekLimitAsked {
+  const { tokens, pause, once } = (value ?? {}) as Partial<WeekLimitAsked>;
+  if (!isWeekTokens(tokens) || typeof pause !== "boolean" || typeof once !== "boolean")
+    throw new Error("invalid weekly limit");
+  return { tokens, pause, once };
+}
 
 /** A bot's `closedTo` as a command gives it; the engine checks the ids are other bots'. */
 function closedTo(value: unknown): BotClosedTo | null {
@@ -3067,6 +3699,23 @@ function sidebarChange(value: unknown): SidebarChange {
   }
 }
 
+/** What a file is, as a window or a kept draft names it. Throws on anything else. */
+export function attachmentInfoOf(value: unknown): AttachmentInfo {
+  const file = record(value, "attachment");
+  return {
+    id: id(file.id, "attachment id"),
+    ...validateAttachmentMeta(file.fileName, file.mimeType),
+    sizeBytes: count(file.sizeBytes, Number.MAX_SAFE_INTEGER, "file size"),
+  };
+}
+
+/** Each of a message's files, as many as it may carry. */
+function attachmentList<T>(value: unknown, each: (file: Record<string, unknown>) => T): T[] {
+  if (!Array.isArray(value) || value.length > MAX_ATTACHMENTS_PER_MESSAGE)
+    throw new Error("invalid attachments");
+  return value.map((file: unknown) => each(record(file, "attachment")));
+}
+
 function replyQuotes(value: unknown): ReplyQuote[] {
   if (!Array.isArray(value) || value.length > MAX_QUOTES) throw new Error("invalid quotes");
   return value.map((entry: unknown) => {
@@ -3271,6 +3920,8 @@ function drawnOf(value: unknown): BackgroundEngineDrawn {
     app: oneOf(app, ["on", "beside"] as const, "app"),
   };
 }
+
+const SERVICE_WAIT_DECISIONS = ["answer", "post", "again", "dismiss"] as const;
 
 function oneOf<T extends string>(value: unknown, options: readonly T[], what: string): T {
   if (!options.includes(value as T)) throw new Error(`invalid ${what}`);
@@ -3683,6 +4334,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         id: id(command.id, "routine id"),
         listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
         stamp: gatewayStampOf(command.stamp),
+        ...pastWeekLimitOf(command.pastWeekLimit),
       };
     case "readRoutine":
       return {
@@ -4007,6 +4659,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         effort: id(command.effort, "effort"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "setBotMacLevel":
+      if (command.level !== "control" && command.level !== "view")
+        throw new Error("invalid Mac level");
+      return {
+        type: "setBotMacLevel",
+        botId: botId(command.botId),
+        level: command.level,
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "setBotComputer":
     case "setBotUsesProfile":
     case "setBotFastMode":
@@ -4065,6 +4726,19 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "setBotWeekLimit":
+      return {
+        type: "setBotWeekLimit",
+        botId: botId(command.botId),
+        limit: command.limit === null ? null : weekLimitOf(command.limit),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "readBotWeek":
+      return {
+        type: "readBotWeek",
+        botId: botId(command.botId),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "setBotClosedTo":
       return {
         type: "setBotClosedTo",
@@ -4107,10 +4781,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "undoLearnedSkill":
     case "undoBotSetting":
+    case "undoMacLevel":
     case "undoRunSetting":
       return {
         type: command.type,
         botId: botId(command.botId),
+        changeId: id(command.changeId, "change"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "undoSetting":
+      return {
+        type: "undoSetting",
         changeId: id(command.changeId, "change"),
         stamp: gatewayStampOf(command.stamp),
       };
@@ -4133,6 +4814,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         messageId: id(command.messageId, "message"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "readBotChanges":
+      return { type: command.type, botId: botId(command.botId) };
+    case "listBotChangers":
+      return { type: command.type };
     case "listBotSkills":
       return { type: command.type, botId: botId(command.botId) };
     case "readBotSkill":
@@ -4201,6 +4886,66 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         botId: botId(command.botId),
         archived: skillName(command.archived),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "listSharedSkills":
+      return { type: command.type };
+    case "readSharedSkill":
+      return { type: command.type, skillId: id(command.skillId, "skill") };
+    case "readSkillFiles":
+      return { type: command.type, of: skillPlace(command.of) };
+    case "shareSkill":
+      if (!Array.isArray(command.botIds) || command.botIds.length > MAX_BOTS_SHARED_WITH)
+        throw new Error("invalid bots");
+      return {
+        type: command.type,
+        name: skillName(command.name),
+        from: sharedFrom(command.from),
+        botIds: command.botIds.map(botId),
+        ...archiveOwn(command.archiveOwn),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "saveSharedSkill":
+      return {
+        type: command.type,
+        skillId: id(command.skillId, "skill"),
+        versionId: id(command.versionId, "version"),
+        description: skillDescription(command.description),
+        text: skillFileText(command.text),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "switchSharedSkill":
+      return {
+        type: command.type,
+        skillId: id(command.skillId, "skill"),
+        botId: botId(command.botId),
+        on: flag(command.on),
+        ...archiveOwn(command.archiveOwn),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "shareBotsChange":
+      if (typeof command.hash !== "string" || !/^[a-f0-9]{64}$/i.test(command.hash))
+        throw new Error("invalid skill revision");
+      return {
+        type: command.type,
+        skillId: id(command.skillId, "skill"),
+        versionId: id(command.versionId, "version"),
+        botId: botId(command.botId),
+        hash: command.hash,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "deleteSharedSkill":
+    case "restoreSharedSkill":
+      return {
+        type: command.type,
+        skillId: id(command.skillId, "skill"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "undoSharedSkill":
+      return {
+        type: command.type,
+        skillId: id(command.skillId, "skill"),
+        what: undoneChange(command.what),
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoBotName":
@@ -4365,6 +5110,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         text: messageText(command.text),
         stamp: gatewayStampOf(command.stamp),
         ...(command.id === undefined ? {} : { id: id(command.id, "message id") }),
+        ...pastWeekLimitOf(command.pastWeekLimit),
       };
     case "readBotJob":
       return { type: "readBotJob", botId: botId(command.botId) };
@@ -4554,8 +5300,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "phoneWifiCode":
     case "phoneWifiOn":
     case "sharingOff":
+    case "engineKeyRenew":
+    case "otherComputerCancel":
       return { type: command.type };
     case "backgroundEngineCheck":
+    case "backgroundEngineCancel":
     case "backgroundEngineLook":
       return { type: command.type };
     case "backgroundEngineConnect":
@@ -4609,6 +5358,26 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: devicesStampOf(command.stamp),
         deviceId: deviceIdOf(command.deviceId),
       };
+    case "pairedDeviceMark":
+      if (typeof command.mine !== "boolean") throw new Error("Invalid choice.");
+      if (command.code !== undefined && (!command.mine || !isMarkCode(command.code)))
+        throw new Error("Invalid code.");
+      return {
+        type: "pairedDeviceMark",
+        stamp: devicesStampOf(command.stamp),
+        deviceId: deviceIdOf(command.deviceId),
+        mine: command.mine,
+        ...(command.code !== undefined && { code: command.code }),
+      };
+    case "ownMark":
+    case "ownMarkCode":
+    case "ownMarkDrop":
+      return { type: command.type };
+    case "ownMarkEnd":
+    case "dismissDeviceMarked":
+      return { type: command.type, id: id(command.id, "mark") };
+    case "ownMarkTerminal":
+      return { type: "ownMarkTerminal", homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
     case "moveBots": {
       const { botIds } = command;
       if (
@@ -4674,6 +5443,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         text: messageText(command.text),
         mode: command.mode === "queue" ? "queue" : "auto",
         attachmentIds: ids as string[],
+        ...(command.engineFiles !== undefined && {
+          engineFiles: attachmentList(command.engineFiles, attachmentInfoOf),
+        }),
         ...(command.replyToId !== undefined
           ? { replyToId: id(command.replyToId, "message id") }
           : {}),
@@ -4681,6 +5453,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.sendId !== undefined && { sendId: id(command.sendId, "send id") }),
         ...linkKeysOf(command.linkKeys),
         ...(command.handTo !== undefined && { handTo: id(command.handTo, "bot id") }),
+        ...pastWeekLimitOf(command.pastWeekLimit),
       };
     }
     case "answerLateQuestion": {
@@ -4721,6 +5494,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (typeof command.minutes !== "number" || !Number.isInteger(command.minutes))
         throw new Error("invalid turn limit");
       return { type: "setTurnLimit", minutes: command.minutes };
+    case "lookT3Code":
+      only(command, ["type", "stamp"]);
+      return { type: command.type, stamp: phoneStampOf(command.stamp) };
+    case "setT3Code":
+      only(command, ["type", "on", "stamp"]);
+      return { type: command.type, on: flag(command.on), stamp: phoneStampOf(command.stamp) };
     case "readBotGuides":
       return { type: "readBotGuides" };
     case "undoSkillChange":
@@ -4805,6 +5584,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         runId: id(command.runId, "run id"),
         ...(command.stamp !== undefined ? { stamp: gatewayStampOf(command.stamp) } : {}),
+        ...pastWeekLimitOf(command.pastWeekLimit),
       };
     case "retryMessage":
     case "deleteMessage":
@@ -4818,6 +5598,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         messageId: id(command.messageId, "message id"),
         ...(command.type === "takeBackMessage" &&
           command.replyQuotes === true && { replyQuotes: true as const }),
+        ...(command.type === "sendAgain" && pastWeekLimitOf(command.pastWeekLimit)),
       };
     case "unlinkThread":
       return {
@@ -4855,6 +5636,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         callId: id(command.callId, "call id"),
         text: messageText(command.text),
+        ...pastWeekLimitOf(command.pastWeekLimit),
       };
     case "heard":
       return {
@@ -4892,6 +5674,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         text: messageText(command.text),
         label: label ?? null,
         ...linkKeysOf(command.linkKeys),
+        ...pastWeekLimitOf(command.pastWeekLimit),
       };
     }
     case "stopRun":
@@ -4985,6 +5768,22 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         attachmentIds: ids.map((each) => id(each, "attachment id")),
       };
     }
+    case "readTeamEntries": {
+      const { before, startedKey } = command;
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        stamp: gatewayStampOf(command.stamp),
+        ...(before === undefined ? {} : { before: exchangePlace(before) }),
+        ...(startedKey === undefined ? {} : { startedKey: sessionKey(startedKey) }),
+      };
+    }
+    case "readTeamAsked":
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "readRunRaw":
       return {
         type: "readRunRaw",
@@ -5071,17 +5870,27 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "listMemoryItems":
     case "readTurnContext":
       return { type: command.type, botId: botId(command.botId) };
-    case "changeMemoryItem": {
+    case "listProfileItems":
+      return { type: command.type };
+    case "changeMemoryItem":
+    case "changeProfileItem": {
       const { text } = command;
       if (text !== null && (typeof text !== "string" || utf8Length(text) > MAX_MEMORY_BYTES))
         throw new Error("The memory exceeds the edit limit.");
-      return {
-        type: "changeMemoryItem",
-        botId: botId(command.botId),
+      const change = {
         id: id(command.id, "memory id"),
         text,
         stamp: gatewayStampOf(command.stamp),
       };
+      return command.type === "changeProfileItem"
+        ? { type: command.type, ...change }
+        : { type: command.type, botId: botId(command.botId), ...change };
+    }
+    case "addProfileItem": {
+      const { text } = command;
+      if (typeof text !== "string" || utf8Length(text) > MAX_MEMORY_BYTES)
+        throw new Error("The memory exceeds the edit limit.");
+      return { type: command.type, text, stamp: gatewayStampOf(command.stamp) };
     }
     case "addMemoryItem": {
       const { scope, text, taskId } = command;
@@ -5269,6 +6078,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
       };
+    case "stopMac":
+      return {
+        type: "stopMac",
+        key: sessionKey(command.key),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "viewMac":
       if (typeof command.full !== "boolean") throw new Error("invalid view");
       return {
@@ -5455,6 +6270,32 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: phoneStampOf(command.stamp),
       };
     }
+    case "createBotTeam":
+      return {
+        type: command.type,
+        team: botTeamSettings(command.team),
+        ...botTeamPress(command.proposal),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "updateBotTeam":
+      return {
+        type: command.type,
+        teamId: id(command.teamId, "team"),
+        revision: count(command.revision, Number.MAX_SAFE_INTEGER, "revision"),
+        team: botTeamSettings(command.team),
+        ...botTeamPress(command.proposal),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "stopBotTeam":
+      return { type: command.type, key: sessionKey(command.key) };
+    case "removeBotTeam":
+    case "restoreBotTeam":
+    case "openBotTeamChat":
+      return {
+        type: command.type,
+        teamId: id(command.teamId, "team"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "removeGoogleAccess": {
       // Refused, never dropped: one that names an ability, a mode or anything else is not this one.
       const fields = ["type", "connectionId", "botId", "reviewed", "stamp"];
@@ -5498,10 +6339,100 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "readGoogleSendActivity":
       return {
         type: command.type,
-        connectionId: id(command.connectionId, "account"),
+        connectionId: command.connectionId === null ? null : id(command.connectionId, "account"),
         since: count(command.since, Number.MAX_SAFE_INTEGER, "since"),
         stamp: phoneStampOf(command.stamp),
       };
+    case "startServiceLink":
+      only(command, ["type", "service", "stamp"]);
+      return {
+        type: command.type,
+        service: oneOf(command.service, CHAT_SERVICES, "service"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "cancelServiceLink":
+      only(command, ["type", "stamp"]);
+      return { type: command.type, stamp: phoneStampOf(command.stamp) };
+    case "confirmServiceLink": {
+      only(command, ["type", "request", "placeId", "botId", "replaces", "reviewed", "stamp"]);
+      return {
+        type: command.type,
+        request: id(command.request, "request"),
+        placeId: id(command.placeId, "place"),
+        botId: botId(command.botId),
+        replaces: command.replaces === null ? null : id(command.replaces, "link"),
+        reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    }
+    case "changeServiceLinkBot":
+      only(command, ["type", "linkId", "botId", "reviewed", "stamp"]);
+      return {
+        type: command.type,
+        linkId: id(command.linkId, "link"),
+        botId: botId(command.botId),
+        reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "setServiceLinkUse":
+    case "setServiceLinkRead":
+      only(command, ["type", "linkId", "on", "reviewed", "stamp"]);
+      if (typeof command.on !== "boolean") throw new Error("invalid link");
+      return {
+        type: command.type,
+        linkId: id(command.linkId, "link"),
+        on: command.on,
+        reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "linkServiceChannel":
+    case "readServiceChannels":
+      only(command, ["type", "linkId", "stamp"]);
+      return {
+        type: command.type,
+        linkId: id(command.linkId, "link"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "changeServiceLinkPlace":
+      only(command, ["type", "linkId", "placeId", "reviewed", "stamp"]);
+      return {
+        type: command.type,
+        linkId: id(command.linkId, "link"),
+        placeId: id(command.placeId, "place"),
+        reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "retryServiceLinks":
+      only(command, ["type", "stamp"]);
+      return { type: command.type, stamp: phoneStampOf(command.stamp) };
+    case "unlinkService":
+      only(command, ["type", "linkId", "reviewed", "stamp"]);
+      return {
+        type: command.type,
+        linkId: id(command.linkId, "link"),
+        reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "readServiceWaits":
+      only(command, ["type", "key", "stamp"]);
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "decideServiceWait": {
+      only(command, ["type", "seq", "decision", "digest", "stamp"]);
+      const decision = oneOf(command.decision, SERVICE_WAIT_DECISIONS, "decision");
+      // A Post names what it was pressed under, and nothing else does.
+      if ((decision === "post") !== (command.digest !== null)) throw new Error("invalid digest");
+      return {
+        type: command.type,
+        seq: count(command.seq, Number.MAX_SAFE_INTEGER, "message"),
+        decision,
+        digest: command.digest === null ? null : id(command.digest, "digest"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    }
     case "changeBudget":
       return { type: "changeBudget", change: budgetChange(command.change) };
     case "refreshUsage":
@@ -5611,8 +6542,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         typed: shortText(command.typed, MAX_SHOWN_NAME_CHARS, "typed text"),
       };
     case "finishBotDelete":
+    case "restoreBot":
       return {
-        type: "finishBotDelete",
+        type: command.type,
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
       };
@@ -5731,6 +6663,22 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
   }
 }
 
+/** The page where Slack or Discord is allowed. The browser comes back with `request` and a code. */
+export type ServicePage = {
+  url: string;
+  request: string;
+  service: ChatServiceName;
+  /** The id of the engine that began it, where the question that follows stands. */
+  engine: string;
+  /**
+   * Where the engine last said it stands: `waiting` for the browser, also while the engine can't be
+   * reached; `on`, past that; `over`, with nothing linked, or another in its place.
+   */
+  stands(): "waiting" | "on" | "over";
+  /** Goes to the engine that began it, from the device that did. */
+  finish(code: string): Promise<void>;
+};
+
 export type BridgePolicy = {
   /** Files viewers added for their next message. */
   attachments?: AttachmentStore;
@@ -5742,6 +6690,11 @@ export type BridgePolicy = {
   maxResultChars?: number;
   /** Tasks one viewer may hold open: `MAX_VIEWER_OPEN_TASKS` unless the host sets fewer. */
   maxOpenTasks?: number;
+  /**
+   * Opens the page in the person's browser, and takes the browser's way back. A host that can't
+   * gives none, and starts no linking.
+   */
+  openService?: (page: ServicePage) => void | Promise<void>;
 };
 
 /**
@@ -5756,6 +6709,11 @@ export type BridgeSession = {
   openTasks(): ReadonlySet<string>;
   /** This viewer's pane in `state.computer.panes`, once it showed the Computer tab: the only one its snapshots carry. */
   computerViewer(): string | null;
+  /**
+   * The window is put away (#4760): nobody reads what it holds open, so a reply there is left
+   * unread, until it is back. A session that can't say so leaves it as it is.
+   */
+  away?(on: boolean): void;
   dispose(): void;
 };
 

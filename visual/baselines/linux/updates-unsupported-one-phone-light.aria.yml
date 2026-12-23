@@ -8,4 +8,4 @@
   - status: This build can't check for updates on this system. Clawtrate can't install updates on this system.
   - group "Your computers":
     - heading "Your computers" [level=4]
-    - text: This Mac Engine 0.1.0
+    - button "This Mac": This Mac Engine 0.1.0

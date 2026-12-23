@@ -127,14 +127,25 @@ export interface ConnectionView {
    * `reviewed`, and `reviewed` no later than the record. Other tasks' events change nothing.
    */
   connectionCurrent(connectionId: string, reviewed: number): boolean;
-  /** Read at the moment of use. A sign-in alone is never a grant. */
-  grantUse(connectionId: string, botId: string, capability: ConnectionCapability): GrantUse;
+  /**
+   * Read at the moment of use. A sign-in alone is never a grant. With no grant it is "off" and says
+   * nothing of the account; `began`, for a call that began under one, says what became of the
+   * account, as its grants go with it.
+   */
+  grantUse(
+    connectionId: string,
+    botId: string,
+    capability: ConnectionCapability,
+    began?: boolean,
+  ): GrantUse;
   /**
    * Which grant this is: the sequence that set it, or null with none. A grant turned off and on
    * again, or set again after the account was reconnected, is another grant.
    */
   grantSince(connectionId: string, botId: string, capability: ConnectionCapability): number | null;
   connection(id: string): ShellConnection | undefined;
+  /** Every bot's Send that is not Off, on every account. */
+  sendGrants(): { connectionId: string; botId: string }[];
   connectionReport(id: string): number | undefined;
   connectionBySubject(key: string): { id: string; reported: number } | undefined;
   connectionFor(address: string): { id: string; reported: number } | undefined;
@@ -160,6 +171,8 @@ export function shellConnections(db: DatabaseSync, id?: string): ShellConnection
     });
   }
   if (accounts.size === 0) return [];
+  if (db.prepare("SELECT 1 FROM people WHERE removed_at IS NULL LIMIT 1").get())
+    for (const account of accounts.values()) account.readsAsk = true;
   const filter = id === undefined ? "" : " WHERE g.connection_id = ?";
   // As `grantUse` judges it: a grant set before the bot's last relevant change no longer applies.
   for (const row of db
@@ -205,7 +218,13 @@ export const connectionView = (db: DatabaseSync): ConnectionView => ({
       .get(connectionId, reviewed) !== undefined,
   // The bot's half of the owner's window: a grant set before the bot's last relevant change is
   // stale. The account's revision moves with every grant edit on it, so it cannot judge one grant.
-  grantUse: (connectionId, botId, capability) => {
+  grantUse: (connectionId, botId, capability, began = false) => {
+    const grant = db
+      .prepare(`SELECT g.mode, g.since >= MAX(b.bot_sequence, b.grant_since) AS current
+      FROM connection_grants g JOIN bots b ON b.id = g.bot_id
+      WHERE g.connection_id = ? AND g.bot_id = ? AND g.capability = ?`)
+      .get(connectionId, botId, capability);
+    if (!grant && !began) return "off";
     const account = db
       .prepare("SELECT state, scopes_json, subject_key FROM connections WHERE id = ?")
       .get(connectionId);
@@ -213,11 +232,6 @@ export const connectionView = (db: DatabaseSync): ConnectionView => ({
     if (account.subject_key === null) return "unconfirmed";
     const scopes = JSON.parse(String(account.scopes_json)) as ConnectionScope[];
     if (!scopes.includes(required[capability])) return "missing-scope";
-    const grant = db
-      .prepare(`SELECT g.mode, g.since >= MAX(b.bot_sequence, b.grant_since) AS current
-      FROM connection_grants g JOIN bots b ON b.id = g.bot_id
-      WHERE g.connection_id = ? AND g.bot_id = ? AND g.capability = ?`)
-      .get(connectionId, botId, capability);
     if (!grant) return "off";
     if (grant.current !== 1) return "stale";
     return grant.mode === "allow" ? "allow" : "ask";
@@ -231,6 +245,12 @@ export const connectionView = (db: DatabaseSync): ConnectionView => ({
     return row ? Number(row.since) : null;
   },
   connection: (id) => shellConnections(db, id)[0],
+  sendGrants: () =>
+    db
+      .prepare(`SELECT connection_id, bot_id FROM connection_grants WHERE capability = 'send'
+      ORDER BY connection_id, bot_id`)
+      .all()
+      .map((row) => ({ connectionId: String(row.connection_id), botId: String(row.bot_id) })),
   connectionReport: (id) => {
     const row = db.prepare("SELECT reported FROM connections WHERE id = ?").get(id);
     return row && Number(row.reported);
@@ -264,8 +284,17 @@ const MAIL_NEXT: Readonly<Partial<Record<MailState, readonly MailState[]>>> = {
   sending: ["sent", "not-sent", "unconfirmed", "voided", "refused"],
 };
 
-/** The event that records what became of an email: its request, with the email's new state. */
-export function mailChanged(request: AgentRequest, mail: MailSend, next: MailState, at: number) {
+/**
+ * The event that records what became of an email: its request, with the email's new state.
+ * `signInEnded`: it was refused as its account needs to sign in again.
+ */
+export function mailChanged(
+  request: AgentRequest,
+  mail: MailSend,
+  next: MailState,
+  at: number,
+  signInEnded = false,
+) {
   return {
     kind: "request.changed",
     taskId: request.taskId,
@@ -279,7 +308,12 @@ export function mailChanged(request: AgentRequest, mail: MailSend, next: MailSta
       status: request.status === "open" ? "dismissed" : "answered",
       action: {
         ...request.action,
-        mail: { ...mail, state: next, ...(next === "sent" && { sentAt: at }) },
+        mail: {
+          ...mail,
+          state: next,
+          ...(next === "sent" && { sentAt: at }),
+          ...(signInEnded && { signInEnded: true as const }),
+        },
       },
     },
   };
@@ -313,11 +347,11 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
       ("revokePending" in payload ? 1 : 0) +
       ("closes" in payload ? 1 : 0);
     if (
-      // A pending revocation is recorded only as the account stops: needing a reconnect, with the
-      // emails still waiting on it to close in the same transaction.
+      // A pending revocation is recorded only as the account stops: needing a reconnect. The emails
+      // still waiting on an account that needs one close in the same transaction.
       ("revokePending" in payload &&
         (revokePending !== true || status !== "needs-reconnect" || id === undefined)) ||
-      ("closes" in payload && revokePending !== true) ||
+      ("closes" in payload && (status !== "needs-reconnect" || id === undefined)) ||
       // The engine supplies the whole set of waiting cards. Its size must never block removal.
       !Array.isArray(closes) ||
       closes.some(
@@ -373,7 +407,7 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
         const request = state.request(turnId, requestId);
         const mail = request?.action?.mail;
         return request?.status === "open" && mail?.state === "waiting"
-          ? [mailChanged(request, mail, "refused", at)]
+          ? [mailChanged(request, mail, "refused", at, revokePending !== true)]
           : [];
       },
     );
@@ -410,9 +444,10 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
   /**
    * The engine's own record of what became of an email a bot asked to send; never a client's
    * command. `sent` needs Gmail's receipt, the sent message's id, which the record does not keep.
+   * Only `refused` may say that the account's sign-in ended.
    */
   "mail.state"(state, { payload, at }) {
-    const { turnId, requestId, state: next, receipt } = payload;
+    const { turnId, requestId, state: next, receipt, signInEnded } = payload;
     const request =
       typeof turnId === "string" && typeof requestId === "string"
         ? state.request(turnId, requestId)
@@ -422,10 +457,12 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
       !request ||
       !mail ||
       !(MAIL_NEXT[mail.state] ?? []).includes(next as MailState) ||
-      (next === "sent") !== (typeof receipt === "string" && receipt !== "")
+      (next === "sent") !== (typeof receipt === "string" && receipt !== "") ||
+      (signInEnded !== undefined && (signInEnded !== true || next !== "refused"))
     )
       return { refused: "That email can't change that way." };
-    return { events: [mailChanged(request, mail, next as MailState, at)], effects: [] };
+    const changed = mailChanged(request, mail, next as MailState, at, signInEnded === true);
+    return { events: [changed], effects: [] };
   },
 
   /**
@@ -443,7 +480,8 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
    * At start, before any app is let in: an email the record holds as sending had its call end with
    * the process before Gmail's answer was recorded. It may have gone, so it is never sent again:
    * it ends as not confirmed. A card still waiting lost its call with the process, so nothing is
-   * left to send it: it closes unanswered, as when its call ends, and takes no Send.
+   * left to send it: it closes unanswered, as when its call ends, and takes no Send. In the same
+   * commit the access log's entries follow their cards (`settleSends`).
    */
   "mail.restarted"(state, { at }) {
     const events = state.sendingMail().map((request) => {
@@ -453,6 +491,30 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
     for (const request of state.unansweredMail())
       events.push(mailChanged(request, request.action!.mail!, "waiting", at));
     return { events, effects: [] };
+  },
+
+  // The engine's own, never a client's command: a device marked as the owner's own turns Send off
+  // for every bot on every account, closing the emails that wait, in the transaction that marks it
+  // (`EngineRecord.markDevice`). One no longer marked changes no grant.
+  "device.mark"(state, { payload, at }) {
+    const { deviceId, ownerDevice } = payload;
+    if (
+      Object.keys(payload).length !== 2 ||
+      typeof deviceId !== "string" ||
+      typeof ownerDevice !== "boolean"
+    )
+      return { refused: "Invalid mark." };
+    if (!ownerDevice) return { events: [], effects: [] };
+    return {
+      events: state.sendGrants().flatMap(({ connectionId, botId }) => [
+        {
+          kind: "grant.changed",
+          payload: { connectionId, botId, capability: "send", mode: "off" },
+        },
+        ...closedMail(state, connectionId, botId, at),
+      ]),
+      effects: [],
+    };
   },
 
   "grant.set"(state, { payload, at }) {

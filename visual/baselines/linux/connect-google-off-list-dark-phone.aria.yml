@@ -1,0 +1,15 @@
+- status
+- region "Connections":
+  - button "Back to settings"
+  - heading "Connections" [level=3]
+  - button "Activity"
+  - radiogroup "Show connections":
+    - radio "By app" [checked]
+    - radio "By bot"
+  - group "Connected apps":
+    - heading "Connected apps" [level=4]
+    - button "Google, desk@example.com": Google, desk@example.com desk@example.com · Google is off in this version. Bots can't use this account.
+    - button "Google, club@example.com": Google, club@example.com club@example.com · Google is off in this version. Bots can't use this account.
+    - paragraph: Access to an account is separate for every bot. A new bot starts with none.
+  - status
+- status

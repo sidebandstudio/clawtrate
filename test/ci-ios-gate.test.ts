@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { plan } from "../.github/scripts/ci-plan.ts";
-import { ENGINE_JOBS, PR_CHECKS } from "../apps/mobile/simulator/jobs.ts";
+import { DUO_JOBS, ENGINE_JOBS, PR_CHECKS } from "../apps/mobile/simulator/jobs.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
 
 const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") as {
@@ -24,6 +24,7 @@ type Step = {
   run?: string;
   env?: Record<string, string>;
   with?: Record<string, unknown>;
+  "continue-on-error"?: boolean;
 };
 type Job = { env?: Record<string, string>; steps: Step[]; "timeout-minutes"?: number | string };
 type Input = { description: string; type: string; default: unknown };
@@ -257,9 +258,9 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
       "if: inputs.check",
       "CHECK: ${{ inputs.check }}",
       "if: github.event_name != 'pull_request' && !needs.resolve.outputs.check",
-      `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || '["engine-1", "engine-2", "engine-3", "engine-4", "engine-5", "engine-6", "engine-7", "engine-8", "engine-9", "engine-10", "engine-11", "engine-12", "engine-13", "duo"]')) }}`,
+      `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || '["engine-1", "engine-2", "engine-3", "engine-4", "engine-5", "engine-6", "engine-7", "engine-8", "engine-9", "engine-10", "engine-11", "engine-12", "engine-13", "duo-1", "duo-2"]')) }}`,
       "EXPO_PUBLIC_CLAWTRATE_BRIEFS: ${{ contains(needs.resolve.outputs.check, 'F-724') && '1' || '' }}",
-      "if: matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)",
+      "if: startsWith(matrix.job, 'duo-') || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)",
       "if: needs.resolve.outputs.check",
       "CHECK: ${{ needs.resolve.outputs.check }}",
       "ONE_CHECK: ${{ steps.one.outputs.pattern }}",
@@ -278,7 +279,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     const engine = ENGINE_JOBS.map((_, i) => `engine-${i + 1}`);
     expect(JSON.parse(named!)).toEqual(["check"]);
     expect(JSON.parse(pullRequest!)).toEqual(["pr"]);
-    expect(JSON.parse(otherwise!)).toEqual([...engine, "duo"]);
+    expect(JSON.parse(otherwise!)).toEqual([...engine, ...DUO_JOBS.map((_, i) => `duo-${i + 1}`)]);
     expect(PR_CHECKS.length).toBeGreaterThan(0);
     // The pull request's job within two hours; every other within three.
     expect(simulator["timeout-minutes"]).toBe("${{ matrix.job == 'pr' && 120 || 180 }}");
@@ -357,7 +358,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     expect(steps[one - 2]!.run).toBe("pnpm install --frozen-lockfile");
     expect(steps[one - 1]).toEqual({
       name: "Select iPhone Duo on iOS 27.1",
-      if: "matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)",
+      if: "startsWith(matrix.job, 'duo-') || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)",
       run: [
         'echo "CLAWTRATE_IOS_DEVICE_TYPE=iPhone Duo" >> "$GITHUB_ENV"',
         'echo "CLAWTRATE_IOS_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-1" >> "$GITHUB_ENV"',
@@ -449,5 +450,35 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
         },
       },
     ]);
+  });
+});
+
+describe("the iOS workflow's set-up", () => {
+  it("#4771: tries setting up pnpm once more when the first try fails, and no other step", () => {
+    const setUp = (job: Job) =>
+      job.steps.flatMap((step, at) => (step.uses?.startsWith("pnpm/action-setup@") ? [at] : []));
+    for (const [name, job] of Object.entries(workflow.jobs)) {
+      if (name !== "build" && name !== "simulator") {
+        expect(setUp(job), name).toEqual([]);
+        continue;
+      }
+      // Straight after the checkout, before anything is built, booted or opened.
+      expect(setUp(job), name).toEqual([1, 2]);
+      expect(job.steps[0]!.uses, name).toBe("actions/checkout@v7");
+      expect(job.steps[1], name).toEqual({
+        id: "pnpm",
+        uses: "pnpm/action-setup@v6",
+        "continue-on-error": true,
+      });
+      // The second try only after a failed first, with nothing changed; its failure stops the job.
+      expect(job.steps[2], name).toEqual({
+        if: "steps.pnpm.outcome == 'failure'",
+        uses: "pnpm/action-setup@v6",
+      });
+      expect(
+        job.steps.filter((step) => /steps\.pnpm\b/.test(step.if ?? "")),
+        name,
+      ).toHaveLength(1);
+    }
   });
 });

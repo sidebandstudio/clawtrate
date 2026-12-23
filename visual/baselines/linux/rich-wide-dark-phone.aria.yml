@@ -13,7 +13,24 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
-    - group: 3 updates
+    - group "Otto":
+      - paragraph: I’ll check the trail notes for closures.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - group "Otto":
+      - paragraph: Both footbridges are closed for repairs. I’ll compare the detour with the ridge.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - group "Otto":
+      - paragraph: I found the elevation profile. I’ll mark the climb.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - group "Otto":
       - heading "Release checklist" [level=2]
       - table:

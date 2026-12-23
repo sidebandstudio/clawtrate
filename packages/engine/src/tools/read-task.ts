@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { guardMarks } from "@clawtrate/agents";
 import { withQuotes } from "../turns/quotes.ts";
+import { chatNoteText } from "../turns/chat-note.ts";
 import { linkRefusal, replyWords } from "../turns/commands.ts";
 import { LINK_GONE } from "../wire/frames.ts";
 import type { Message, StateView } from "../types.ts";
@@ -45,6 +46,9 @@ function piece(message: Message, offset: number, room: number) {
   };
 }
 
+const NO_OTHER_TASK =
+  "From Slack or Discord you can read only this task. The person can ask you in Clawtrate for more.";
+
 export const readTask = defineTool({
   name: "read_task",
   description:
@@ -82,6 +86,7 @@ export const readTask = defineTool({
   run({ task_id: asked, before, message_id, offset }, context) {
     const { botId, taskId } = context;
     const id = asked ?? taskId;
+    if (context.work && id !== taskId) return refuse(NO_OTHER_TASK);
     const task = context.record.view((state) => state.task(id));
     if (context.elsewhere && task?.botId !== botId)
       return refuse("On another computer, a bot can read only its own tasks.");
@@ -116,7 +121,13 @@ export const readTask = defineTool({
       ? { messages: [one], earlier: false }
       : context.record.givenMessages(id, READ_TASK_MESSAGES, before);
     if (read === undefined) return refuse(NOT_A_MARK);
-    context.turnReads?.read(context, [id]);
+    // With each check-in's name, as `whose` gives it.
+    const routines = context.record.view((state) =>
+      read.messages.flatMap(({ checkInId, fromBot }) =>
+        checkInId !== null && fromBot === task.botId && state.checkIn(checkInId) ? [checkInId] : [],
+      ),
+    );
+    context.turnReads?.read(context, { chats: [id], routines });
     const { earlier } = read;
     const bots = context.record.view((state) => state.bots());
     const whose = (message: Message) => {
@@ -127,6 +138,10 @@ export const readTask = defineTool({
         return { role: message.role, to_bot: { id, name, task_id } };
       }
       if (message.fromBot === null) return { role: message.role };
+      // The engine's word that a bot's run didn't finish, none of that bot's.
+      if (message.unfinished !== undefined) return { role: "system" };
+      // The engine's word on a T3 Code thread, with what was said there.
+      if (message.t3Code !== undefined) return { role: "t3-code" };
       // A bot's own check-in, never the person's words.
       if (message.checkInId !== null && message.fromBot === task.botId) {
         const id = message.checkInId;
@@ -139,6 +154,15 @@ export const readTask = defineTool({
     // Only a reply already given to this task can be expanded, and only from its bound first turn.
     const messages = read.messages.map((message) => {
       const { fromTask } = message;
+      // What was said in the bot team's open chat it was asked from, as this bot was given it.
+      if (message.chatGiven !== undefined && task.botId === botId) {
+        const { elsewhere = false } = context;
+        const text = context.record.view((state) =>
+          // Whether it may read the task was held before (`turn-reads.ts`).
+          chatNoteText(state, message.id, { timeZone: "UTC", elsewhere, asks: true }),
+        );
+        return text === undefined ? message : { ...message, text };
+      }
       if (!context.elsewhere) return message;
       // A message the bot sent itself from another of its tasks is whole: never a cut reply.
       const written = context.record.view((state) => ownWritten(state, message));

@@ -5,6 +5,7 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <libproc.h>
 #import "own-window-rule.h"
+#import "sharing-sessions.h"
 
 static NSString *programOf(pid_t pid) {
     char path[PROC_PIDPATHINFO_MAXSIZE];
@@ -154,13 +155,33 @@ static BOOL driverInFront(void) {
     return app && [program hasPrefix:app] && [program.lastPathComponent isEqualToString:@"cua-driver"];
 }
 
+// How often each kind of press and the scroll were used so far, how often the pointer moved, and the
+// seconds since any input, by a person or a program. macOS keeps these for the whole login. Never a
+// key, a place or an app.
+static void inputUse(void) {
+    const CGEventSourceStateID all = kCGEventSourceStateCombinedSessionState;
+    const CGEventType kinds[] = {kCGEventKeyDown, kCGEventLeftMouseDown, kCGEventRightMouseDown,
+        kCGEventOtherMouseDown, kCGEventScrollWheel};
+    // With a button held, macOS counts a move as a drag of that button.
+    const CGEventType moves[] = {kCGEventMouseMoved, kCGEventLeftMouseDragged,
+        kCGEventRightMouseDragged, kCGEventOtherMouseDragged};
+    uint32_t moved = 0;
+    for (size_t i = 0; i < sizeof(kinds) / sizeof(*kinds); i++)
+        printf("%u ", CGEventSourceCounterForEventType(all, kinds[i]));
+    for (size_t i = 0; i < sizeof(moves) / sizeof(*moves); i++)
+        moved += CGEventSourceCounterForEventType(all, moves[i]);
+    printf("%u %.3f ", moved, CGEventSourceSecondsSinceLastEventType(all, kCGAnyInputEventType));
+}
+
 // `k` asks about a key. `p` and a point in screen points ask about a press. `f` asks whether the
-// driver is in front. NO for anything else.
+// driver is in front. `u` asks how much the keyboard and mouse were used, and how many screen
+// sharing sessions are open. NO for anything else.
 static BOOL answerInput(int command) {
     double x, y;
     if (command == 'k') puts(keyFocus());
     else if (command == 'p') puts(scanf("%lf %lf%*c", &x, &y) == 2 ? pressAt(x, y) : "unknown");
     else if (command == 'f') puts(driverInFront() ? "driver" : "other");
+    else if (command == 'u') { inputUse(); sharingSessions(); }
     else return NO;
     fflush(stdout);
     return YES;

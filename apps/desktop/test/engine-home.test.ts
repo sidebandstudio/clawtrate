@@ -275,6 +275,20 @@ describe("what the engine gets of the person's computer", () => {
       }
   });
 
+  it("#4187: gives the build's channel service to a person's own launch, and to no other", () => {
+    const chat = { origin: "https://chat.example.com" };
+    for (const [kind, given] of [
+      ["production", { chat }],
+      ["sandbox", {}],
+    ] as const) {
+      const real = fakes();
+      const plain = real.realEngineOptions();
+      real.realEngineOptions.mockImplementation(() => ({ ...plain, chat }));
+      const from = fromThisComputer(engineReachesHome(kind), {}, programs, real, "darwin");
+      expect({ ...("chat" in from && { chat: from.chat }) }).toEqual(given);
+    }
+  });
+
   it("is the person's home to import from, installs and sign-ins there, their tunnel program, their work home and the local network, for a person's own launch", () => {
     const real = fakes();
     const env = { HOME: "/the-person" };

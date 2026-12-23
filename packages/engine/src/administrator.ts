@@ -4,7 +4,8 @@
 // owns that nobody else may write in, and writes the code there alone, in one line with its address
 // and what was asked. Node.js can't say who opened the control socket, but a name the engine takes
 // needs a folder only root can make, and only root can put the socket inside it or take it away.
-// `pair` removes both at once; nothing is written in the person's home.
+// `pair` removes both at once; nothing is written in the person's home. `pair --mine` opens the
+// same kind of folder to say, there alone, which device the administrator says is theirs.
 import { randomBytes } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, rmSync, statSync, type Stats } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
@@ -28,6 +29,8 @@ export const CHALLENGE_MS = 30_000;
 const MAX_CHALLENGES = 4;
 /** `pair` has this long to read its code. */
 const TAKE_MS = 5000;
+/** `pair --mine`'s socket is open this long at most: the administrator reads and answers there. */
+export const MARK_TERMINAL_MS = 5 * 60_000;
 
 /** A challenge as the engine makes one. */
 const CHALLENGE = /^[0-9a-f]{32}$/;
@@ -59,6 +62,8 @@ export interface MadeCode {
   port: number;
   engineId: string;
   pin?: string;
+  /** The engine's own key, as a device checks it. */
+  key?: string;
 }
 
 /** The code in `line`; undefined unless it has exactly the engine's form and is for what was `asked`. */
@@ -72,7 +77,7 @@ function madeCode(line: string, asked: CodeFor): MadeCode | undefined {
   }
   if (typeof read !== "object" || read === null) return undefined;
   const { asked: heard, ...made } = read as Record<string, unknown>;
-  const { code, codeId, expiresAt, host, port, engineId, pin, ...more } = made;
+  const { code, codeId, expiresAt, host, port, engineId, pin, key, ...more } = made;
   const whole = (value: unknown, most: number) =>
     Number.isInteger(value) && (value as number) >= 1 && (value as number) <= most;
   const right =
@@ -90,7 +95,8 @@ function madeCode(line: string, asked: CodeFor): MadeCode | undefined {
     whole(port, 65_535) &&
     typeof engineId === "string" &&
     ID.test(engineId) &&
-    (!("pin" in made) || (typeof pin === "string" && PIN_PATTERN.test(pin)));
+    (!("pin" in made) || (typeof pin === "string" && PIN_PATTERN.test(pin))) &&
+    (!("key" in made) || (typeof key === "string" && PIN_PATTERN.test(key)));
   return right ? (made as unknown as MadeCode) : undefined;
 }
 
@@ -100,7 +106,66 @@ export interface Terminal {
   gone: AbortSignal;
   /** Writes `made` there with what was `asked`, and says whether `pair` read it. */
   give(made: MadeCode, asked: object): Promise<boolean>;
+  /** One line from the engine to `pair --mine`. */
+  say(said: object): void;
+  /** The next line `pair --mine` sent; undefined once it closed, sent too long a line, or `ms` passed. */
+  hear(ms: number): Promise<string | undefined>;
   close(): void;
+  /** Ends the talk once what was said has gone, and cuts it if `pair` hasn't closed soon after. */
+  done(): void;
+}
+
+/** One side of the talk between the engine and `pair --mine`, a line of JSON at a time. */
+export interface Talk {
+  /** False when it had closed already, and nothing was sent. */
+  say(said: object): boolean;
+  hear(ms: number): Promise<string | undefined>;
+}
+
+/**
+ * The lines `socket` sends, each shorter than `LINE_CHARS`: a longer one cuts it. What it said is
+ * kept in order until it is heard, also once it has closed; a line it never ended is dropped.
+ */
+function talkOn(socket: Socket, clock: Clock): Talk {
+  socket.setEncoding("utf8");
+  let partial = "";
+  const lines: string[] = [];
+  let wake = (): void => {};
+  let closed = false;
+  socket.on("data", (chunk: string) => {
+    partial += chunk;
+    for (let end = partial.indexOf("\n"); end !== -1; end = partial.indexOf("\n")) {
+      lines.push(partial.slice(0, end));
+      partial = partial.slice(end + 1);
+    }
+    if (partial.length >= LINE_CHARS || lines.some((line) => line.length >= LINE_CHARS))
+      socket.destroy();
+    wake();
+  });
+  socket.once("close", () => {
+    closed = true;
+    wake();
+  });
+  return {
+    say(said) {
+      if (!closed) socket.write(`${JSON.stringify(said)}\n`);
+      return !closed;
+    },
+    async hear(ms) {
+      if (lines.length === 0 && !closed) {
+        await new Promise<void>((resolve) => {
+          const cancel = clock.after(ms, () => resolve());
+          wake = () => {
+            cancel();
+            resolve();
+          };
+        });
+        wake = () => {};
+      }
+      const line = lines.shift();
+      return line === undefined || line.length >= LINE_CHARS ? undefined : line;
+    },
+  };
 }
 
 /** How the engine looks at `pair`'s folder; the real `node:fs`, but for tests. */
@@ -182,9 +247,10 @@ export function administratorTerminals(
         socket.destroy();
         return undefined;
       }
-      // Read, though `pair` sends nothing, to see it close.
-      socket.resume();
+      // Read, though `pair` sends nothing but for `--mine`, to see it close.
+      const talk = talkOn(socket, clock);
       return {
+        ...talk,
         gone: gone.signal,
         async give(made, asked) {
           let written = false;
@@ -199,6 +265,10 @@ export function administratorTerminals(
           return written && socket.readableEnded;
         },
         close: () => void socket.destroy(),
+        done() {
+          socket.end();
+          clock.after(TAKE_MS, () => socket.destroy());
+        },
       };
     },
   };
@@ -217,31 +287,27 @@ export interface CodeSocket {
 }
 
 /**
- * Makes `pair`'s folder for `challenge` and opens its socket, for `CHALLENGE_MS` at most. The
- * challenge names the folder, which is made new: none is opened for one that isn't as the engine
- * makes it, nor where anything has that name, a link included. Undefined then.
+ * Makes `pair`'s folder for `challenge` and opens its socket in it, for `ms` at most; `close`, safe
+ * to call again, removes both and cuts who is connected. The challenge names the folder, which is
+ * made new: none is opened for one that isn't as the engine makes it, nor where anything has that
+ * name, a link included. Undefined then.
  */
-export function openCodeSocket(
+function rootSocket(
   challenge: unknown,
   clock: Clock,
-  folder = ROOT_TERMINAL.folder,
-): CodeSocket | undefined {
+  folder: string,
+  ms: number,
+  connected: (socket: Socket) => void,
+): { close: () => void } | undefined {
   if (typeof challenge !== "string" || !CHALLENGE.test(challenge)) return undefined;
   const dir = terminalDir(folder, challenge);
   const path = join(dir, SOCKET);
-  /** What each connection has sent, up to one character more than a line may have. */
-  const sent = new Map<Socket, string>();
+  const sockets = new Set<Socket>();
   const server = createServer((socket) => {
-    sent.set(socket, "");
+    sockets.add(socket);
     socket.on("error", () => {});
-    socket.on("data", (chunk: Buffer) => {
-      const text = (sent.get(socket)! + chunk.toString("latin1")).slice(0, LINE_CHARS + 1);
-      sent.set(socket, text);
-      if (text.length > LINE_CHARS) socket.destroy();
-    });
-    socket.once("close", () => {
-      if (sent.get(socket) === "") sent.delete(socket);
-    });
+    socket.once("close", () => sockets.delete(socket));
+    connected(socket);
   });
   server.on("error", () => {});
   let made = false;
@@ -252,7 +318,7 @@ export function openCodeSocket(
     if (!open) return;
     open = false;
     cancel();
-    for (const socket of sent.keys()) socket.destroy();
+    for (const socket of sockets) socket.destroy();
     server.close();
     if (made) rmSync(dir, { recursive: true, force: true });
   };
@@ -271,13 +337,85 @@ export function openCodeSocket(
     close();
     return undefined;
   }
-  cancel = clock.after(CHALLENGE_MS, close);
+  cancel = clock.after(ms, close);
+  return { close };
+}
+
+/**
+ * Makes `pair`'s folder for `challenge` and opens its socket, for `CHALLENGE_MS` at most. Undefined
+ * where `rootSocket` makes none.
+ */
+export function openCodeSocket(
+  challenge: unknown,
+  clock: Clock,
+  folder = ROOT_TERMINAL.folder,
+): CodeSocket | undefined {
+  /** What each connection has sent, up to one character more than a line may have. */
+  const sent = new Map<Socket, string>();
+  const opened = rootSocket(challenge, clock, folder, CHALLENGE_MS, (socket) => {
+    sent.set(socket, "");
+    socket.on("data", (chunk: Buffer) => {
+      const text = (sent.get(socket)! + chunk.toString("latin1")).slice(0, LINE_CHARS + 1);
+      sent.set(socket, text);
+      if (text.length > LINE_CHARS) socket.destroy();
+    });
+    socket.once("close", () => {
+      if (sent.get(socket) === "") sent.delete(socket);
+    });
+  });
+  if (opened === undefined) return undefined;
   return {
     take(asked) {
       const [line, ...more] = [...sent.values()].filter((text) => text !== "");
       if (line === undefined || line.length > LINE_CHARS || more.length > 0) return undefined;
       return madeCode(line, asked);
     },
-    close,
+    close: opened.close,
+  };
+}
+
+/** `pair --mine`'s socket, open for one talk with the engine. */
+export interface MarkSocket {
+  /**
+   * The one connection there, once the engine said it is connected, waiting up to `ms` for it to
+   * show; undefined when none came, or once a second has. Any program can connect, so a second ends
+   * the talk for both.
+   */
+  one(ms: number): Promise<Talk | undefined>;
+  close(): void;
+}
+
+/** Makes `pair --mine`'s folder for `challenge` and opens its socket, for `MARK_TERMINAL_MS` at most. */
+export function openMarkSocket(
+  challenge: unknown,
+  clock: Clock,
+  folder = ROOT_TERMINAL.folder,
+): MarkSocket | undefined {
+  const talks: Talk[] = [];
+  const sockets: Socket[] = [];
+  let spoiled = false;
+  let came = (): void => {};
+  const opened = rootSocket(challenge, clock, folder, MARK_TERMINAL_MS, (socket) => {
+    sockets.push(socket);
+    talks.push(talkOn(socket, clock));
+    came();
+    if (sockets.length < 2) return;
+    spoiled = true;
+    for (const each of sockets) each.destroy();
+  });
+  if (opened === undefined) return undefined;
+  return {
+    async one(ms) {
+      if (talks.length === 0)
+        await new Promise<void>((resolve) => {
+          const cancel = clock.after(ms, resolve);
+          came = () => {
+            cancel();
+            resolve();
+          };
+        });
+      return spoiled || talks.length !== 1 ? undefined : talks[0];
+    },
+    close: opened.close,
   };
 }

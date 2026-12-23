@@ -1,0 +1,15 @@
+- status
+- region "Connections":
+  - button "Back to settings"
+  - heading "Connections" [level=3]
+  - button "Activity"
+  - button "Add app"
+  - heading "No connections yet" [level=4]
+  - paragraph: Connect an account to choose what bots can do.
+  - button "Add an app"
+  - dialog "Add an app":
+    - heading "Add an app" [level=2]
+    - button "Close"
+    - button "Google Connect": Google Gmail and Google Calendar Connect
+  - status
+- status

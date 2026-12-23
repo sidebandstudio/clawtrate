@@ -1,6 +1,8 @@
 // Settings › Connections › Activity: today's attempts on every account, newest first, for all
 // bots or one, sending email among them, without anything a bot read or wrote. Each account is
-// read as the page opens; one that can't be read is named, and the others show.
+// read as the page opens; one that can't be read is named, and the others show. A bot's try on an
+// account that isn't connected is listed too, without what the bot called it. Someone's refused press
+// on an email's Send is theirs, never the bot's.
 
 import type { Bot, GoogleAccount, GoogleActivity, GoogleSendActivity } from "@clawtrate/core";
 import { useEffect, useState } from "react";
@@ -8,7 +10,7 @@ import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { useMinuteClock } from "../cards/context.tsx";
 import { clockTime } from "../format.ts";
-import { ChevronIcon } from "../icons.tsx";
+import { ChevronIcon, PersonIcon } from "../icons.tsx";
 import {
   RowState,
   SettingsCard,
@@ -16,13 +18,15 @@ import {
   SettingsPage,
   SettingsRow,
 } from "../settings/parts.tsx";
-import { ACCESS_WORDS, attemptName, outcomeWord, startOfDay, todays } from "./words.ts";
+import { ACCESS_WORDS, attemptWords, startOfDay, todays } from "./words.ts";
 
 type Attempt = GoogleActivity | GoogleSendActivity;
 /** One account's read: under way, failed, or its attempts. */
 type Read = { status: "reading" } | { status: "failed" } | { status: "read"; rows: Attempt[] };
 /** An attempt with the account it was on. */
 type Row = Attempt & { accountId: string; address: string };
+/** Stands for every account that isn't connected, where an account's id does for one. */
+const UNKNOWN = "not-connected";
 
 /** The choice at the page's right: all bots, or one. */
 export function ActivityFilter({
@@ -60,20 +64,26 @@ export function ActivityPage({
   shown,
 }: {
   bots: readonly Bot[];
-  accounts: readonly GoogleAccount[];
+  /** Undefined before the engine has said them, as on a reconnect. */
+  accounts: readonly GoogleAccount[] | undefined;
   filter: string | null;
   shown: boolean;
 }) {
   const bridge = useBridge();
-  const { gatewayId, target, hello } = useClawtrateState().connection;
+  const { gatewayId, target, hello, unknownAccounts } = useClawtrateState().connection;
   const [reads, setReads] = useState<Readonly<Record<string, Read>>>({});
   const [tries, setTries] = useState(0);
   // Read again only when the accounts listed change, not each time a grant on one does.
-  const ids = accounts.map((each) => each.id).join("\n");
+  const places = accounts && [
+    ...accounts.map(({ id, address }) => ({ id, address })),
+    // An engine from before keeps no such tries.
+    ...(unknownAccounts ? [{ id: UNKNOWN, address: ACCESS_WORDS.notConnected }] : []),
+  ];
+  const ids = places?.map((each) => each.id).join("\n");
   useEffect(() => {
-    if (!shown || ids === "") return;
+    if (!shown || ids === undefined) return;
     let current = true;
-    const each = ids.split("\n");
+    const each = ids === "" ? [] : ids.split("\n");
     // A read that failed is under way again; one that worked shows until its new answer comes.
     setReads((was) =>
       Object.fromEntries(
@@ -84,7 +94,8 @@ export function ActivityPage({
     // 25 hours long.
     const since = startOfDay(Date.now());
     const stamp = { gatewayId, target, hello };
-    for (const connectionId of each)
+    for (const id of each) {
+      const connectionId = id === UNKNOWN ? null : id;
       Promise.all([
         bridge.invoke({ type: "readGoogleActivity", connectionId, since, stamp }),
         bridge.invoke({ type: "readGoogleSendActivity", connectionId, since, stamp }),
@@ -94,8 +105,9 @@ export function ActivityPage({
           (): Read => ({ status: "failed" }),
         )
         .then((read) => {
-          if (current) setReads((was) => ({ ...was, [connectionId]: read }));
+          if (current) setReads((was) => ({ ...was, [id]: read }));
         });
+    }
     return () => {
       current = false;
     };
@@ -103,13 +115,12 @@ export function ActivityPage({
 
   // Today as it is now on this device: an attempt from before midnight goes as the day turns.
   const now = useMinuteClock();
-  const failed = accounts.filter((each) => reads[each.id]?.status === "failed");
-  // No account listed, as on a reconnect: nothing can be said yet.
+  const failed = places?.filter((each) => reads[each.id]?.status === "failed") ?? [];
+  // Before the accounts are listed nothing can be said yet.
   const reading =
-    accounts.length === 0 ||
-    accounts.some((each) => (reads[each.id]?.status ?? "reading") === "reading");
+    !places || places.some((each) => (reads[each.id]?.status ?? "reading") === "reading");
   const rows = todays(
-    accounts.flatMap((account): Row[] => {
+    (places ?? []).flatMap((account): Row[] => {
       const read = reads[account.id];
       return read?.status === "read"
         ? read.rows.map((row) => ({ ...row, accountId: account.id, address: account.address }))
@@ -126,7 +137,11 @@ export function ActivityPage({
           {failed.length > 0 && (
             <div className="cx-bar">
               <span className="cx-line" data-testid="activity-failed">
-                {ACCESS_WORDS.readFailed(failed.map((each) => each.address))}
+                {ACCESS_WORDS.readFailed(
+                  failed.map((each) =>
+                    each.id === UNKNOWN ? ACCESS_WORDS.notConnectedIn : each.address,
+                  ),
+                )}
               </span>
               <button
                 type="button"
@@ -145,19 +160,23 @@ export function ActivityPage({
               {rows.map((row) => {
                 const who = bots.find((each) => each.id === row.botId);
                 const named = row.botName !== null && who ? who : null;
-                const outcome = outcomeWord(row.outcome);
+                const { title, outcome, advice } = attemptWords(row);
+                const pressed = row.ability === "send" && row.pressedBy !== undefined;
+                const place = `${row.address} · ${clockTime(row.at)}`;
                 return (
                   <li key={`${row.accountId}:${row.id}`}>
                     <SettingsRow
                       icon={
-                        named ? (
+                        pressed ? (
+                          <PersonIcon />
+                        ) : named ? (
                           <Avatar bot={named} className="cx-avatar" />
                         ) : (
                           <span className="cx-avatar cx-gone" />
                         )
                       }
-                      title={`${row.botName ?? ACCESS_WORDS.removedBot} · ${attemptName(row.ability)}`}
-                      line={`${row.address} · ${clockTime(row.at)}`}
+                      title={title}
+                      line={advice ? `${place}. ${advice}` : place}
                     >
                       <RowState tone={outcome.tone}>{outcome.word}</RowState>
                     </SettingsRow>

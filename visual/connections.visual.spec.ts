@@ -67,7 +67,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(row(page, "club@example.com")).toContainText("No access");
         await expect(
           list.getByText(
-            "Access is separate for every bot and account. A new bot starts with everything off.",
+            "Access to an account is separate for every bot. A new bot starts with none.",
           ),
         ).toBeVisible();
         await expect(page.getByRole("button", { name: "Activity", exact: true })).toBeVisible();
@@ -152,7 +152,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         const calendar = shown.getByRole("switch", { name: "Read calendar", exact: true });
         await expect(calendar).toHaveAttribute("aria-checked", "false");
         await expect(
-          shown.getByText("Turned off when Otto's setup changed. Turn it on to allow it again."),
+          shown.getByText(
+            "Turned off when Otto's setup changed. Once it's on, Otto reads without asking each time.",
+          ),
         ).toBeVisible();
         await picture(page, name("renew"));
         await calendar.click();
@@ -235,6 +237,23 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(empty).toContainText("Allowed and refused actions will appear here.");
         await picture(page, name("activity-empty"));
       });
+
+      test("#4177: Activity says an email may have gone and what to do, and whose press was refused", async ({
+        page,
+      }) => {
+        await connections(page, "pressed", theme);
+        await page.getByRole("button", { name: "Activity", exact: true }).click();
+        const rows = page.getByTestId("access-today").getByRole("listitem");
+        await expect(rows).toHaveCount(4);
+        await expect(rows.first()).toContainText("Kitchen iPad · Send Pip's email");
+        await expect(rows.first()).toContainText("Refused");
+        await expect(rows.nth(1)).toContainText("Pip · Send email");
+        await expect(rows.nth(1)).toContainText("Not confirmed");
+        await expect(rows.nth(1)).toContainText(
+          "Gmail didn't say whether it went, so check Sent in Gmail before sending it again.",
+        );
+        await picture(page, name("activity-sends"));
+      });
     });
   }
 }
@@ -284,7 +303,7 @@ test.describe("Connections at phone width, with a long bot name", () => {
     await expect(switches[0]!).toBeDisabled();
     await expect(switches[1]!).toBeDisabled();
     await expect(switches[2]!).toBeEnabled();
-    await expect(shown.getByText("Connected without this permission.")).toHaveCount(2);
+    await expect(shown.getByText("This account doesn't give this permission.")).toHaveCount(2);
     expect(await places()).toEqual(before);
 
     // By the keyboard, the one that can be turned on.
@@ -564,6 +583,18 @@ test("#4249: sending on Ask shows as Ask, says who approves, and today's emails 
   const rows = page.getByTestId("access-today").getByRole("listitem");
   await expect(rows).toHaveCount(3);
   await expect(rows.first()).toContainText("Pip · Send email");
+  await expect(rows.first()).toContainText("Refused");
+});
+
+test("#4249: Activity lists a bot's try on an account that isn't connected, without what the bot called it", async ({
+  page,
+}) => {
+  await connections(page, "guessed");
+  await page.getByRole("button", { name: "Activity", exact: true }).click();
+  const rows = page.getByTestId("access-today").getByRole("listitem");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toContainText("Pip · Read Gmail");
+  await expect(rows.first()).toContainText("An account that isn't connected · ");
   await expect(rows.first()).toContainText("Refused");
 });
 

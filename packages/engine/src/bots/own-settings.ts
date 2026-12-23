@@ -11,6 +11,7 @@ import { isBotFileWrite, readBotFile, writeBotFile } from "./index.ts";
 import { BOT_DECIDERS } from "./record.ts";
 import { LINE_JOB_CHARS } from "./make.ts";
 import type { EngineRecord } from "../record.ts";
+import type { From } from "../turns/speaker.ts";
 import type { Command, Decider, NewEvent, Payload, Projector, Reader } from "../types.ts";
 import { SETTING_UNDO_UNFINISHED } from "../wire/frames.ts";
 
@@ -376,6 +377,7 @@ export function undoSetting(
   botId: string,
   changeId: string,
   at: number,
+  from?: From,
 ): void {
   const kept = record.readers()["bot.setting.change"]?.({ changeId });
   if (kept === undefined || !("value" in kept)) {
@@ -385,8 +387,10 @@ export function undoSetting(
   if (change.botId !== botId) throw new BotError("invalid", asMessage(SETTING_NOTHING_TO_UNDO));
   const payload: Payload = { changeId, messageId: change.messageId };
   // Each its own id: a refused one, kept under its id, never answers a later Undo.
-  const commit = (kind: string, given: Payload) =>
-    record.commit({ id: `${kind}:${changeId}:${randomUUID()}`, kind, payload: given, at });
+  const commit = (kind: string, given: Payload) => {
+    const id = `${kind}:${changeId}:${randomUUID()}`;
+    return record.commit({ id, kind, payload: given, at, ...(from && { from }) });
+  };
   if (change.setting === "asking") {
     Object.assign(payload, { before: change.before, after: change.after });
   } else {

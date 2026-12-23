@@ -1,0 +1,212 @@
+// What a request is for, on the iPhone's card. To open a web page or to search the web (#4904): the
+// card names the site and shows the address, whole in Details, and keeps it once answered. To run a
+// command (#4918): the card shows its start while it waits. The card is the engine client's own fold
+// of a made-up request.
+import { initialState } from "@clawtrate/core";
+import { createElement } from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AgentRequest, RequestAction } from "../../../packages/engine/src/wire/frames.ts";
+import { approvalCard } from "../../../packages/engine-client/src/fold/cards.ts";
+import { ApprovalCard } from "../src/components/ApprovalCard.tsx";
+import type * as MobileRuntime from "../src/runtime.ts";
+import { ThemeContext, themeFor } from "../src/theme/index.ts";
+
+const { runtime } = vi.hoisted(() => ({ runtime: vi.fn() }));
+vi.mock("react-native", async () => {
+  const { createElement, forwardRef } = await import("react");
+  const motion = (await import("./animated-native.ts")).animatedNative();
+  return {
+    ...motion,
+    View: "View",
+    Text: "Text",
+    Pressable: forwardRef<unknown, object>((props, ref) =>
+      createElement("Pressable", { ...props, ref }),
+    ),
+    useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }),
+    AccessibilityInfo: {
+      ...motion.AccessibilityInfo,
+      announceForAccessibilityWithOptions: () => {},
+      addEventListener: () => ({ remove: () => {} }),
+      isReduceMotionEnabled: async () => false,
+    },
+  };
+});
+vi.mock("expo-haptics", () => ({
+  notificationAsync: async () => {},
+  NotificationFeedbackType: { Success: "success", Warning: "warning" },
+}));
+vi.mock("../src/host/index.ts", () => ({}));
+// Only the question card, whose frame these cards share, draws Markdown.
+vi.mock("../src/components/Markdown.tsx", () => ({}));
+vi.mock("../src/runtime.ts", async (load) => ({
+  ...(await load<typeof MobileRuntime>()),
+  useRuntime: runtime,
+}));
+
+const BOT = { id: "wren", name: "Wren" } as Parameters<typeof ApprovalCard>[0]["bot"];
+
+let view: ReactTestRenderer | undefined;
+afterEach(async () => {
+  await act(async () => view?.unmount());
+  view = undefined;
+});
+
+/** The card for a request of a tool or for another action, and the text of a part by its test id. */
+async function drawn(
+  asks: string | RequestAction,
+  prompt: string,
+  answered = false,
+  redact = (text: string) => text,
+) {
+  const request: AgentRequest = {
+    id: "a1",
+    turnId: "turn-1",
+    taskId: "t1",
+    kind: "approval",
+    prompt,
+    action: typeof asks === "string" ? { kind: "tool", tool: asks, exact: true } : asks,
+    options: [
+      { id: "allow_once", label: "Allow" },
+      { id: "decline", label: "Decline" },
+    ],
+    status: answered ? "answered" : "open",
+    answer: answered ? { optionId: "allow_once" } : null,
+    createdAt: 1,
+  };
+  const connection = {
+    ...initialState.connection,
+    status: "connected" as const,
+    engine: true as const,
+    canApprove: true,
+    canManage: true,
+  };
+  runtime.mockReturnValue({
+    client: { store: { get: () => ({ ...initialState, connection }) } },
+    send: async () => {},
+    redact,
+  });
+  await act(async () => {
+    view = create(
+      createElement(
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(ApprovalCard, {
+          card: approvalCard(request, "wren"),
+          bot: BOT,
+          taskKey: "t1",
+          opened: { gatewayId: "engine-1", target: 1 },
+          enabled: true,
+          connection,
+        }),
+      ),
+    );
+  });
+  const named = (id: string) =>
+    view!.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+  return {
+    text: (id: string) => named(id).map((node) => [node.props.children].flat().join(""))[0],
+    /** The lines the system says it drew of a part. */
+    laidOut: (id: string, lines: string[]) =>
+      act(async () =>
+        named(id)[0]!.props.onTextLayout?.({
+          nativeEvent: { lines: lines.map((text) => ({ text })) },
+        }),
+      ),
+    most: (id: string) => named(id)[0]?.props.numberOfLines,
+    label: (id: string) => named(id)[0]?.props.accessibilityLabel,
+    details: () =>
+      act(async () => named("approval-details")[0]!.props.onPress({ nativeEvent: {} })),
+  };
+}
+
+describe("#4904: a web request on iPhone", () => {
+  const LONG = `https://example.com/${"a".repeat(400)}/end`;
+  const CUT = /^https:\/\/example\.com\/a+…a+\/end$/u;
+
+  it("#4904: the card names the site and shows the address, a long one whole in Details", async () => {
+    const card = await drawn("WebFetch", `WebFetch: ${LONG}`);
+    expect(card.text("approval-title")).toBe("Open example.com");
+    expect(card.text("approval-asked")).toMatch(CUT);
+    expect(card.text("approval-call")).toBeUndefined();
+    await card.details();
+    expect(card.text("approval-call")).toBe(LONG);
+  });
+
+  it("#4918: a credential this phone holds is hidden before a long address is cut", async () => {
+    const key = "made-up-key-".repeat(20);
+    const hide = (text: string) => text.replaceAll(key, "[hidden]");
+    const address = `https://example.com/${"a".repeat(200)}?key=${key}`;
+    const card = await drawn("WebFetch", `WebFetch: ${address}`, false, hide);
+    expect(card.text("approval-asked")).toMatch(/^https:\/\/example\.com\/a+…a+\?key=\[hidden\]$/u);
+  });
+
+  it("#4904: beside one site's name, Always allow says it allows any", async () => {
+    const page = await drawn("WebFetch", "WebFetch: https://example.com");
+    expect(page.label("approval-always")).toBe("Always allow any site");
+    const search = await drawn("WebSearch", "WebSearch: tall beans");
+    expect(search.label("approval-always")).toBe("Always allow");
+  });
+
+  it("#4904: once answered it keeps the address", async () => {
+    expect((await drawn("WebFetch", `WebFetch: ${LONG}`, true)).text("approval-call")).toMatch(CUT);
+  });
+
+  it("#4904: a search shows its words, and any other tool's call stays behind Details", async () => {
+    const search = await drawn("WebSearch", "WebSearch: tall beans");
+    expect(search.text("approval-title")).toBe("Search the web");
+    expect(search.text("approval-asked")).toBe("tall beans");
+    const skill = await drawn("Skill", "Skill: water");
+    expect(skill.text("approval-asked")).toBeUndefined();
+    await skill.details();
+    expect(skill.text("approval-call")).toBe("Skill: water");
+  });
+});
+
+describe("#4918: a command on iPhone", () => {
+  const runs = (command: string, reason?: string): RequestAction => ({
+    kind: "command",
+    command,
+    ...(reason && { reason }),
+  });
+
+  it("#4918: the card shows the command over the bot's description, three lines at most, and all of it in Details", async () => {
+    const command = `sort -u ${"beds.csv ".repeat(200)}`.trim();
+    const card = await drawn(runs(command, "Sorts the beds."), command);
+    expect(card.text("approval-title")).toBe("Run a command");
+    expect(card.text("approval-asked")).toMatch(/^sort -u beds\.csv [^…]*…$/u);
+    expect(card.most("approval-asked")).toBe(3);
+    expect(card.text("approval-reason")).toBe("Sorts the beds.");
+    expect(card.text("approval-call")).toBeUndefined();
+    await card.details();
+    expect(card.text("approval-call")).toBe(command);
+    expect(card.most("approval-call")).toBeUndefined();
+  });
+
+  it("#4918: a cut that falls at a line break gets its mark, and a command that fits none", async () => {
+    const card = await drawn(runs("sort beds.csv\nuniq\nwc"), "Count the beds");
+    await card.laidOut("approval-asked", ["sort ", "beds.csv\n", "uniq\n"]);
+    expect(card.text("approval-asked")).toBe("sort beds.csv\nuniq…");
+    const short = await drawn(runs("sort beds.csv\nuniq\nwc"), "Count the beds");
+    await short.laidOut("approval-asked", ["sort beds.csv\n", "uniq\n", "wc"]);
+    expect(short.text("approval-asked")).toBe("sort beds.csv\nuniq\nwc");
+  });
+
+  it("#4918: a credential this phone holds is hidden and a character that doesn't show is its code, on the card and in Details", async () => {
+    const hide = (text: string) => text.replaceAll("made-up-key", "•••");
+    const command = "water --key made-up-key \u202Eall";
+    const card = await drawn(runs(command), command, false, hide);
+    expect(card.text("approval-asked")).toBe("water --key ••• [U+202E]all");
+    await card.details();
+    expect(card.text("approval-call")).toBe("water --key ••• [U+202E]all");
+  });
+
+  it("#4918: once answered the card is as it was, and a file change shows no command", async () => {
+    const command = "sort beds.csv\nuniq \u202Eall";
+    const answered = await drawn(runs(command), "Count the beds", true);
+    expect(answered.text("approval-asked")).toBeUndefined();
+    expect(answered.text("approval-call")).toBe(command);
+    const change = await drawn({ kind: "file_change", paths: ["beds.csv"] }, "Write: beds.csv");
+    expect(change.text("approval-asked")).toBeUndefined();
+  });
+});

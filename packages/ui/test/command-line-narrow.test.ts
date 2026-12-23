@@ -161,6 +161,7 @@ describe("the engine's own tool rows", () => {
       "Connecting a computer again",
       "Connected a computer again",
     ],
+    ["rename_computer", "rename a computer", "Renaming a computer", "Renamed a computer"],
     ["save_gmail_draft", "save a draft", "Saving a draft", "Saved a draft"],
     ["future_tool", "use a tool", "Using a tool", "Used a tool"],
   ] as const;

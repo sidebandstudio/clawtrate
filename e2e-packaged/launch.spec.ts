@@ -2,15 +2,19 @@
 // of its own, and makes a bot and a task there.
 import type { DesktopUpdates } from "../packages/core/src/desktop-updates.ts";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
+import { CHAT_LINK_SCHEME } from "../packages/core/src/chat-link.ts";
 import { chromium, expect, test, type Browser, type Page, type Request } from "@playwright/test";
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import {
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
@@ -26,6 +30,7 @@ import { applicationMenu, type MenuShortcut } from "../apps/desktop/src/main/app
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
+import { CALLS } from "../packages/engine/src/calls/on.ts";
 import { checkCall, checkNoCall } from "./call.ts";
 import { checkDictate, checkKeptDictate } from "./dictate.ts";
 import { debuggingPort } from "./desktop-driver.ts";
@@ -59,9 +64,9 @@ const APP_EXIT = process.env.CLAWTRATE_PACKAGED_EXIT ?? "";
 const WINDOWS = process.platform === "win32";
 
 type Hello = { state: ClawtrateState };
-/** The window's own state, as its page has it from the main process. */
-const hello = () =>
-  page.evaluate(() =>
+/** A window's own state, as its page has it from the main process: the run's app's by default. */
+const hello = (on: Page = page) =>
+  on.evaluate(() =>
     (window as unknown as { clawtrateHost: { hello(): Promise<Hello> } }).clawtrateHost.hello(),
   );
 
@@ -81,12 +86,12 @@ function windowsProcessesAgain(): ReturnType<typeof windowsProcesses> {
 }
 
 /** The app's direct children, as the system reports them: PID and full command line. */
-function helpers(): { pid: number; command: string }[] {
-  if (WINDOWS) return windowsProcessesAgain().filter(({ ppid }) => ppid === APP_PID);
+function helpers(parent = APP_PID): { pid: number; command: string }[] {
+  if (WINDOWS) return windowsProcessesAgain().filter(({ ppid }) => ppid === parent);
   const out = execFileSync("ps", ["-axww", "-o", "pid=,ppid=,command="], { encoding: "utf8" });
   return out.split("\n").flatMap((line) => {
     const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
-    return match && Number(match[2]) === APP_PID
+    return match && Number(match[2]) === parent
       ? [{ pid: Number(match[1]), command: match[3]! }]
       : [];
   });
@@ -300,8 +305,8 @@ test("#4067: the packaged window reads its preloaded interface font once", async
   }
 });
 
-const send = (command: object) =>
-  page.evaluate(
+const send = (command: object, on: Page = page) =>
+  on.evaluate(
     (sent) =>
       (
         window as unknown as { clawtrateHost: { send(command: object): Promise<unknown> } }
@@ -310,19 +315,22 @@ const send = (command: object) =>
   );
 
 // The launch check runs the scripted agent. Make each bot over the window's own bridge.
-async function createBot(name: string) {
-  const { gatewayId, target } = (await hello()).state.connection;
-  const { botId } = (await send({
-    type: "createBot",
-    name,
-    avatar: null,
-    account: null,
-    provider: "codex",
-    model: "gpt-5",
-    effort: null,
-    job: "Keeps the launch check company.",
-    stamp: { gatewayId, target },
-  })) as { botId: string };
+async function createBot(name: string, on: Page = page) {
+  const { gatewayId, target } = (await hello(on)).state.connection;
+  const { botId } = (await send(
+    {
+      type: "createBot",
+      name,
+      avatar: null,
+      account: null,
+      provider: "codex",
+      model: "gpt-5",
+      effort: null,
+      job: "Keeps the launch check company.",
+      stamp: { gatewayId, target },
+    },
+    on,
+  )) as { botId: string };
   return botId;
 }
 
@@ -670,6 +678,97 @@ test("hands a second launch to the running app instead of starting another", asy
   expect(browser.contexts().flatMap((context) => context.pages())).toHaveLength(1);
 });
 
+test("#103: the system opens Clawtrate's links with this app, by the command the app reads", () => {
+  if (!WINDOWS) {
+    // macOS reads the scheme from the bundle and hands each link over as `open-url`.
+    const types = execFileSync(
+      "plutil",
+      ["-extract", "CFBundleURLTypes", "json", "-o", "-", join(APP, "Contents", "Info.plist")],
+      { encoding: "utf8" },
+    );
+    expect(JSON.parse(types)).toEqual([
+      {
+        CFBundleURLName: "Clawtrate link",
+        CFBundleTypeRole: "Editor",
+        CFBundleURLSchemes: [CHAT_LINK_SCHEME],
+      },
+    ]);
+    return;
+  }
+  // Only the installer registers it (installer.nsh); a folder that was never installed has none.
+  test.skip(
+    !existsSync(join(APP, "Uninstall Clawtrate.exe")),
+    "the app in win-unpacked was never installed",
+  );
+  const key = `HKCU\\Software\\Classes\\${CHAT_LINK_SCHEME}`;
+  /** A string value under the key, or null when it isn't there. */
+  const value = (path: string, name: string | null): string | null => {
+    const read = spawnSync("reg", ["query", path, ...(name === null ? ["/ve"] : ["/v", name])], {
+      encoding: "utf8",
+    });
+    if (read.status !== 0) return null;
+    return /\sREG_SZ(?: {4}(.*?))?\r?$/m.exec(read.stdout)?.[1] ?? "";
+  };
+  expect(value(key, null)).toBe("URL:Clawtrate link");
+  expect(value(key, "URL Protocol")).toBe("");
+  const command = value(`${key}\\shell\\open\\command`, null);
+  // The app, quoted, then `--` and the link: what `linkArgument` reads (src/main/links.ts).
+  const parts = /^"([^"]+)" -- "%1"$/.exec(command ?? "");
+  expect(parts, `the registered command: ${command}`).not.toBeNull();
+  expect(realpathSync.native(parts![1]!).toLowerCase()).toBe(
+    realpathSync.native(packagedExecutable(APP)).toLowerCase(),
+  );
+});
+
+test("#4760: closing and reopening the window keeps the chat and the unsent words", async () => {
+  test.skip(process.platform !== "darwin", "Mac only: elsewhere closing the window quits");
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Juniper(,|$)/ })
+    .click();
+  const transcript = page.getByTestId("transcript");
+  await expect(transcript.getByText("Hello from the scripted bot.", { exact: true })).toBeVisible();
+  const composer = page.getByTestId("composer-input");
+  await composer.fill("Words not sent yet");
+  const loadedAt = () => page.evaluate(() => performance.timeOrigin);
+  const before = await loadedAt();
+  // File › Close Window, as the person chooses it: the native menu, through System Events. A
+  // question from macOS about permission ends the check at the time limit instead of holding it.
+  execFileSync(
+    "/usr/bin/osascript",
+    [
+      "-e",
+      `tell application "System Events" to tell (first application process whose unix id is ${APP_PID})
+      set frontmost to true
+      click menu item "Close Window" of menu "File" of menu bar 1
+    end tell`,
+    ],
+    { timeout: 12_000 },
+  );
+  await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden");
+  expect(() => process.kill(APP_PID, 0), "the app still runs").not.toThrow();
+  // Opening Clawtrate again, as a second launch does.
+  const place = launchPlace(process.env.CLAWTRATE_PACKAGED_PLACE!);
+  const again = spawn(
+    packagedExecutable(APP),
+    [`--user-data-dir=${USER_DATA}`, `--clawtrate-setup-sandbox=${SANDBOX}`],
+    { cwd: place.cwd, env: place.env, stdio: "ignore" },
+  );
+  const code = await Promise.race([
+    new Promise<number | null>((resolve) => again.once("exit", resolve)),
+    sleep(15_000).then(() => "running" as const),
+  ]);
+  if (code === "running") again.kill();
+  expect(code, "the second launch's exit code").toBe(0);
+  await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("visible");
+  expect(browser.contexts().flatMap((context) => context.pages())).toHaveLength(1);
+  expect(await loadedAt(), "the same page, never loaded again").toBe(before);
+  await expect(transcript.getByText("Hello from the scripted bot.", { exact: true })).toBeVisible();
+  await expect(composer).toHaveValue("Words not sent yet");
+  // The box empty again for the tests after this one.
+  await composer.fill("");
+});
+
 test("runs its renderer in the operating system's sandbox", () => {
   expect(Number.isInteger(APP_PID) && APP_PID > 1).toBe(true);
   if (WINDOWS) {
@@ -884,6 +983,153 @@ test("F-393: checking spelling asks for no dictionary", async () => {
   ).toEqual([]);
 });
 
+test("#311: the Windows app quit and opened again keeps its engine, bot, tasks and chat, and answers", async () => {
+  // Two processes in turn on one data folder of this test's own, each quit by the close message
+  // Windows sends at sign-out and checked gone with every helper before the next starts. The
+  // run's app keeps running alongside.
+  test.skip(!WINDOWS, "the Keychain check's launches reopen a profile on macOS");
+  test.setTimeout(240_000);
+  const dir = realpathSync.native(
+    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "reopen-")),
+  );
+  // Names of this test's own, so nothing another test made can stand in for them.
+  const nonce = randomBytes(4).toString("hex");
+  const name = `Rowan ${nonce}`;
+  const label = `Reopen check ${nonce}`;
+  const before = `Say hello before the quit ${nonce}`;
+  const after = `Say hello after reopening ${nonce}`;
+  const reply = "Hello from the scripted bot.";
+  type Engine = { pid: number; command: string };
+  const engines = (pid: number): Engine[] =>
+    helpers(pid).filter(({ command }) =>
+      /\s--utility-sub-type=node\.mojom\.NodeService(\s|$)/.test(command),
+    );
+  /** An engine still running, by PID and command line together, whatever its command line names. */
+  const running = (engine: Engine) =>
+    windowsProcessesAgain().filter(
+      ({ pid, command }) => pid === engine.pid && command === engine.command,
+    );
+  /** What the engine keeps: its identity, its bots, and the bot's tasks with the main one marked. */
+  const kept = async (shown: Page, botId: string) => {
+    const { state } = await hello(shown);
+    return {
+      gatewayId: state.connection.gatewayId,
+      bots: state.bots.map((bot) => `${bot.id} ${bot.name}`).sort(),
+      tasks: (state.tasksByBot[botId] ?? [])
+        .map((task) => `${task.key}${task.isMain ? " main" : ""}`)
+        .sort(),
+      label: state.tasksByBot[botId]?.find((task) => task.title === label)?.key ?? null,
+    };
+  };
+  // A reopened folder's engine may take longer than the default wait to answer again.
+  const connected = async (shown: Page) => {
+    await expect
+      .poll(
+        async () => {
+          const { connection } = (await hello(shown)).state;
+          return connection.status === "connected" && connection.gatewayId !== null;
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(true);
+  };
+  // Set in each launch's check, which has run by the time its withCopy returns.
+  let first!: { engine: Engine; botId: string } & Awaited<ReturnType<typeof kept>>;
+  let second!: Engine;
+
+  await withCopy(
+    dir,
+    [],
+    () => {},
+    async (shown, pid) => {
+      await connected(shown);
+      const engine = engines(pid);
+      expect(engine, "the first process's engine").toHaveLength(1);
+      const botId = await createBot(name, shown);
+      const bot = shown
+        .getByTestId("bot-list")
+        .getByRole("button", { name: new RegExp(`^${name}(,|$)`) });
+      await expect(bot).toBeVisible({ timeout: 20_000 });
+      await bot.click();
+      const composer = shown.getByTestId("composer-input");
+      await composer.fill(before);
+      await composer.press("Enter");
+      const transcript = shown.getByTestId("transcript");
+      await expect(transcript.getByText(reply, { exact: true })).toHaveCount(1, {
+        timeout: 30_000,
+      });
+      // The turn over before anything is saved and quit: a new bot's main task starts idle.
+      await expect
+        .poll(
+          async () =>
+            (await hello(shown)).state.tasksByBot[botId]?.find((task) => task.isMain)?.status,
+        )
+        .toBe("done");
+      const { key } = (await send({ type: "newTask", botId, label }, shown)) as { key: string };
+      // The bot's main task, which the turn was in, and the new one, both listed before the quit.
+      await expect
+        .poll(async () =>
+          (await kept(shown, botId)).tasks
+            .map((task) => (task === key ? "new" : task.endsWith(" main") ? "main" : task))
+            .sort(),
+        )
+        .toEqual(["main", "new"]);
+      first = { engine: engine[0]!, botId, ...(await kept(shown, botId)) };
+      expect(first.label, "the new task, by its label").toBe(key);
+      expect(first.bots).toContain(`${botId} ${name}`);
+    },
+  );
+  // withCopy saw the first process exit 0 within 15 seconds of the close message and every
+  // process naming the folder gone within 10 seconds after. Its engine is gone too.
+  expect(running(first.engine), "the first process's engine, still running").toEqual([]);
+
+  await withCopy(
+    dir,
+    [],
+    () => {},
+    async (shown, pid) => {
+      // A new process with a new engine: the first and its engine are gone, checked above. Windows
+      // can give either PID out again, so the PIDs alone prove nothing.
+      await connected(shown);
+      const engine = engines(pid);
+      expect(engine, "the new process's own engine").toHaveLength(1);
+      second = engine[0]!;
+      // The same engine, read from the folder: its identity, every bot and the bot's tasks.
+      expect((await hello(shown)).state.connection.gatewayId, "the engine's identity").toBe(
+        first.gatewayId,
+      );
+      await expect
+        .poll(async () => kept(shown, first.botId), { timeout: 20_000 })
+        .toEqual({
+          gatewayId: first.gatewayId,
+          bots: first.bots,
+          tasks: first.tasks,
+          label: first.label,
+        });
+      // The chat as it was, then one more whole turn on it.
+      await shown
+        .getByTestId("bot-list")
+        .getByRole("button", { name: new RegExp(`^${name}(,|$)`) })
+        .click();
+      const transcript = shown.getByTestId("transcript");
+      await expect(transcript.getByText(before, { exact: true })).toHaveCount(1, {
+        timeout: 30_000,
+      });
+      await expect(transcript.getByText(reply, { exact: true })).toHaveCount(1);
+      const composer = shown.getByTestId("composer-input");
+      await composer.fill(after);
+      await composer.press("Enter");
+      await expect(transcript.getByText(reply, { exact: true })).toHaveCount(2, {
+        timeout: 30_000,
+      });
+      await expect(transcript.getByText(after, { exact: true })).toHaveCount(1);
+      await expect(transcript.getByText(before, { exact: true })).toHaveCount(1);
+      await expect(shown.getByTestId("task").filter({ hasText: label })).toBeVisible();
+    },
+  );
+  expect(running(second), "the second process's engine, still running").toEqual([]);
+});
+
 test("#3636: Dictate in a packaged Mac window keeps the draft on refusal, failure and cover", async () => {
   test.skip(process.platform !== "darwin", "Mac only");
   const dir = realpathSync.native(
@@ -905,11 +1151,11 @@ test("#3636: Dictate left On is offered again after a relaunch, with no visit to
   );
 });
 
-test("#3665: a packaged Mac window with the speech helper shows Call with no switch once its check passes, and only a press starts it", async () => {
+test("#3665: a packaged Mac window shows no Call while calls are off; with them on and the speech helper, it does once its check passes, and only a press starts one", async () => {
   test.skip(process.platform !== "darwin", "Mac only");
   for (const [flags, check] of [
     [[], checkNoCall],
-    [["--clawtrate-test-call"], checkCall],
+    [["--clawtrate-test-call"], CALLS ? checkCall : checkNoCall],
   ] as const) {
     const dir = realpathSync.native(
       mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "call-")),
@@ -918,26 +1164,33 @@ test("#3665: a packaged Mac window with the speech helper shows Call with no swi
   }
 });
 
-/** Another launch, in its own sandbox, recorded and reaped even if the check fails. */
+/**
+ * Another launch, in its own sandbox, recorded and reaped even if the check fails. `check` gets
+ * the copy's window and its PID.
+ */
 async function withCopy(
   dir: string,
   copyFlags: string[],
   prepare: (data: string) => void,
-  check: (page: Page) => Promise<void>,
+  check: (page: Page, pid: number) => Promise<void>,
 ) {
   // macOS keeps a sandboxed app's data in its sandbox's folder, so the copy gets
   // a sandbox of its own, as the Keychain check's launches do. Windows reads no
   // sandbox and keeps its data in the folder the launch names, so the copy names
-  // a new one and passes the run's sandbox, as the second launch does.
+  // one under `dir` and passes the run's sandbox, as the second launch does. A
+  // later copy in the same `dir` opens the data the one before it left.
   let data = join(dir, "data");
   let sandbox = SANDBOX;
-  if (WINDOWS) mkdirSync(data);
+  if (WINDOWS) mkdirSync(data, { recursive: true });
   else {
     const own = writeSandbox({ instance: INSTANCE, parent: dir });
     data = realpathSync.native(own.appData);
     sandbox = own.file;
   }
   prepare(data);
+  // Chromium leaves its port file at a quit, and a folder opened again would name the copy
+  // before's port until this one writes its own: only a file this copy writes is read.
+  rmSync(join(data, "DevToolsActivePort"), { force: true });
   const place = launchPlace(dir);
   let copy: ChildProcess;
   if (WINDOWS) {
@@ -983,7 +1236,7 @@ async function withCopy(
     const shown = view.contexts().flatMap((context) => context.pages())[0]!;
     // The copy is on an engine of its own, in its own data folder.
     await expect(shown.getByTestId("bot-list")).toBeVisible({ timeout: 30_000 });
-    await check(shown);
+    await check(shown, copy.pid!);
     // Windows refuses the close message until the window is shown.
     if (WINDOWS)
       await expect.poll(() => mainWindowTitle(copy.pid!), { timeout: 20_000 }).toBe("Clawtrate");

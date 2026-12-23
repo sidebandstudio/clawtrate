@@ -13,7 +13,7 @@ export function sandboxSpeech(
 ): StartHelper | undefined {
   if (platform !== "darwin" || launch !== "sandbox" || !enabled) return undefined;
   let presses = 0;
-  return (mode) => {
+  return (mode, language) => {
     const stdin = new PassThrough();
     const stdout = new PassThrough();
     const child = Object.assign(new EventEmitter(), {
@@ -26,9 +26,15 @@ export function sandboxSpeech(
     });
     queueMicrotask(() => {
       if (stdout.destroyed) return;
+      // German is on the list, and gone by the time it is listened for.
+      if (mode === "--languages") {
+        stdout.end('{"own":"en-US","languages":["de-DE","en-US"]}\n');
+        child.emit("close", 0);
+        return;
+      }
       if (mode === "--probe") {
         stdout.end(
-          '{"locale":"en","onDevice":true,"input":true,"microphone":"not-determined","speech":"not-determined"}\n',
+          `{"locale":"${language ?? "en"}","onDevice":${language !== "de-DE"},"input":true,"microphone":"not-determined","speech":"not-determined"}\n`,
         );
         child.emit("close", 0);
         return;

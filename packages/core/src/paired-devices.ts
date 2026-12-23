@@ -1,5 +1,5 @@
 // Settings › Machines › the machine in use › Paired devices: the devices let in to that machine's
-// engine, renamed or removed one at a time. The desktop host answers these for the app's own page
+// engine, renamed, removed, or said to be the owner's own, one at a time. The desktop host answers these for the app's own page
 // only, on the engine it is connected to then; a window only says what was pressed and when it
 // read the list.
 
@@ -15,12 +15,23 @@ export type ListedDevice = {
   lastSeenAt: number;
   /** Whether it is connected now. */
   connected: boolean;
+  /** The owner said it is theirs. Only their app on the engine's own computer is told. */
+  mine?: true;
+  /** They may say so, there: with a `team`, it then does more than approve their bots' emails. */
+  mayMark?: "alone" | "team";
+  /** Beside `mayMark`: an iPhone, whose app can't send an email yet. */
+  iphone?: true;
+  /**
+   * Beside `iphone`: whether its app has said it can show the code to be marked. Absent from an
+   * engine that doesn't tell.
+   */
+  markCode?: boolean;
 };
 
 /**
  * Which list a press was made on: the engine's identity, the host's target, the connection's
  * generation (its welcome's count, `hello`) and the host's own number for that read of the list. A
- * rename or remove carries it back, and the host sends nothing unless it is still the latest list
+ * change of a device carries it back, and the host sends nothing unless it is still the latest list
  * read, on that same connection.
  */
 export type DevicesStamp = { gatewayId: string; target: number; hello: number; list: number };
@@ -36,14 +47,14 @@ export type PairedDevicesRead =
   | { kind: "failed"; notAllowed?: true };
 
 /**
- * Why a rename or remove changed nothing, as a kind and never the engine's words: that device is
- * no longer paired, the name can't be used, this app's session can't manage devices there, or
- * anything else (refused, or never sent).
+ * Why a change of a device changed nothing, as a kind and never the engine's words: that device is
+ * no longer paired, the name can't be used, no device is waiting with that code, this app's session
+ * can't manage devices there, or anything else (refused, or never sent).
  */
-export type DeviceRefusal = "gone" | "name" | "not-allowed" | "other";
+export type DeviceRefusal = "gone" | "name" | "code" | "not-allowed" | "other";
 
 /**
- * What became of a rename or remove: done; not sent, as the list it was pressed on is no longer
+ * What became of a change of a device: done; not sent, as the list it was pressed on is no longer
  * the one in use (a reconnect, another machine, or a device not on it); refused or never sent,
  * and why; or sent, with its answer lost, so what happened is not known.
  */
@@ -52,6 +63,69 @@ export type PairedDeviceChange =
   | { kind: "stale" }
   | { kind: "failed"; reason: DeviceRefusal }
   | { kind: "unknown" };
+
+/** A code a device is shown to be marked with: eight letters and digits of base32. */
+const MARK_CODE = /^[A-Z2-7]{8}$/;
+
+/** A code as a person types it, in capitals and without the space or dash in it. */
+export const markCodeOf = (typed: string): string => typed.replace(/[\s-]/g, "").toUpperCase();
+
+export const isMarkCode = (value: unknown): value is string =>
+  typeof value === "string" && MARK_CODE.test(value);
+
+/**
+ * Whether this device is marked as the owner's own on the engine in use, as that engine said, and
+ * if not, whether it can be: with a code typed in the administrator's Terminal there (`terminal`),
+ * or on the owner's app there (`app`). `unconfirmable`: that computer can't tell who its owner is.
+ * `not-administrator`: its bots' account isn't an administrator, which the Terminal there asks for.
+ * `none`: not offered, or not known.
+ */
+export type OwnMark =
+  | { kind: "mine" }
+  | { kind: "offered"; by: "terminal" | "app" }
+  | { kind: "unconfirmable" | "not-administrator" }
+  | { kind: "none" };
+
+/**
+ * The code made to mark this device, and where it is typed. `command` is the line the app built for
+ * it, null when it has none; `opens`, that the app can open this Mac's own Terminal with it.
+ */
+export type OwnMarkCode =
+  | {
+      kind: "made";
+      id: string;
+      code: string;
+      expiresAt: number;
+      by: "terminal" | "app";
+      /** Beside `terminal`: the owner's app is open there, and takes the code too. */
+      app?: true;
+      /** What this device is called there, as that computer's Paired devices list it. */
+      name?: string;
+      /** The line is run in Terminal on this computer; else in Terminal there. */
+      command: { line: string; reaches: boolean } | null;
+      opens: boolean;
+    }
+  | { kind: "failed" };
+
+/**
+ * How a request ended: as the engine says it, or `lost` with the connection it was made on, when
+ * nothing more is heard of it.
+ */
+export type OwnMarkEnd =
+  | "marked"
+  | "declined"
+  | "failed"
+  | "gone"
+  | "expired"
+  | "wrong"
+  | "replaced"
+  | "lost";
+
+/**
+ * Another device marked as the owner's own, to say once: `computer` is where, as the app names it.
+ * `app`: the owner's app is on that computer, where a mark is taken back.
+ */
+export type MarkedNotice = { id: string; name: string; computer: string; app: boolean };
 
 /** A control, line or paragraph break, or a format character other than a joiner. */
 const NOT_ONE_LINE = /[\p{Cc}\p{Zl}\p{Zp}]|(?!\u200d)\p{Cf}/u;

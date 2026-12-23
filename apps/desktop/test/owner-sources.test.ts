@@ -29,7 +29,21 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/computer-requests.ts:carryComputers>carrying":
     "one entry for each engine client the app holds, gone with that client",
   // Static: built once from constants, never grown.
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.list.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.list.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.connect-again.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.connect-again.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.rename.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.rename.may":
+    "static, the fields a request may have",
   "packages/core/src/claude-code.ts:CLAUDE_PLANS": "static, the plan names Claude Code reports",
+  "packages/core/src/bridge.ts:SERVICE_WAIT_DECISIONS":
+    "static, the answers to what waits from Slack and Discord",
   "packages/core/src/starter-bots.ts:STARTER_BOTS":
     "static, the four starter bots first setup offers",
   "packages/core/src/des.ts:IP": "static, DES's initial permutation",
@@ -66,9 +80,25 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bot-names.ts:NAME_WRITES": "static, the tools that write the name line",
   "packages/core/src/approvals.ts:JOINING_SCRIPTS": "static, the scripts whose letters join",
   "packages/core/src/send-marker.ts:ABORT_WORDS": "static, the gateway's 43 stop words",
+  "packages/core/src/open-chat.ts:OPEN": "static, the states a bot asked in a team's chat works in",
+  "packages/core/src/open-chat.ts:URGENT": "static, the states of a bot, which counts first",
+  "packages/core/src/open-chat.ts:SILENT":
+    "static, the states a bot asked in a team's chat ends in with no answer",
+  "packages/core/src/open-chat.ts:closingsOf>haltedAt":
+    "one drawing of a team's chat, one for each bot its retained Stops name",
+  "packages/core/src/open-chat.ts:openChat>from":
+    "one drawing of a team's chat, MAX_INTER_SESSION entries",
+  "packages/core/src/open-chat.ts:openChat>index":
+    "one drawing of a team's chat, MAX_HISTORY_ITEMS entries",
+  "packages/core/src/open-chat.ts:openChat>stepAt":
+    "one drawing of a team's chat, two for each retained step",
+  "packages/core/src/open-chat.ts:openChat>starts":
+    "one drawing of a team's chat, one for each retained run",
   "packages/core/src/openclaw-update.ts:UPDATE_PHASES": "static, the gateway's eight update phases",
   "apps/desktop/src/main/mac-install.ts:RESULTS": "static, the helper's eight result lines",
   "apps/desktop/src/main/mac-install.ts:HELPER_STEPS": "static, the helper's eleven step names",
+  "apps/desktop/src/main/own-mark-commands.ts:KINDS":
+    "static, the five commands about this device's own mark",
   "packages/core/src/setup.ts:INSTALL_OPENCLAW_VERSIONS":
     "static, the OpenClaw versions setup installs or has installed",
   "packages/core/src/origins.ts:OTHER_TOOL_VIA":
@@ -93,6 +123,8 @@ const ALLOWED: Record<string, string> = {
     "one call's paths, at most `MAX_STEP_PATHS`, returned to the caller",
   "packages/core/src/mapping.ts:NOT_FILES": "static, six block types that are never a file",
   "packages/core/src/mapping.ts:KNOWN_FILES": "static, three block types that hand a file over",
+  "packages/core/src/no-reply.ts:roundsHeld":
+    "weak: one entry for each version of a chat's runs, gone with it",
   "packages/core/src/not-run.ts:PREFIXES":
     "static, three patterns the gateway puts before a reason",
   "packages/core/src/pictures.ts:SIGNATURES.image/png": "static, one byte signature",
@@ -107,7 +139,6 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/handed-files.ts:KINDS":
     "static, the three kinds of artifact the task's file list keeps (file, audio, video)",
   "packages/core/src/approvals.ts:DECISIONS": "static, three decisions",
-  "packages/core/src/actions.ts:T3_CODE_TOOLS": "static, T3 Code's seven tool names",
   "packages/core/src/runs.ts:TERMINAL_RUN_STATES": "static, the terminal run states",
   "packages/core/src/runs.ts:TIMEOUT_PHASES": "static, five phases",
   "packages/core/src/runs.ts:HARD_TIMEOUT_PHASES": "static, three phases",
@@ -125,6 +156,9 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/machines.ts:PLACEMENT_PARTS": "static, the five parts of a bot's placement",
   "packages/core/src/bot-copy.ts:COPY_ITEMS": "static, the four items Duplicate can copy",
   "packages/core/src/bot-copy.ts:COPY_ROWS": "static, the eleven rows of a copy",
+  "packages/core/src/chat-service.ts:CHAT_SERVICES": "static, the two services a bot can answer in",
+  "packages/core/src/cards.ts:T3_WATCHES":
+    "static, the six words the engine has for a T3 Code thread",
   "packages/core/src/bridge.ts:COPY_STATUSES": "static, the five words a copy's row can have",
   "packages/core/src/bridge.ts:THERMAL_STATES": "static, the five thermal states a Mac reports",
   "packages/core/src/bot-file.ts:PICTURE_TYPES": "static, the four picture types a file can carry",
@@ -176,6 +210,10 @@ const ALLOWED: Record<string, string> = {
     "at most `MAX_NOTICES_HELD` task keys with a timer and their notice each, until the timer fires or the task's status changes",
   "apps/desktop/src/main/call-listen.ts:listenCall>answers":
     "the pauses and resumes a call's helper has not answered yet: one it doesn't answer within `QUIET_MS` ends the listening, and all go with it",
+  "apps/desktop/src/main/dictate-record.ts:record>recording.samples":
+    "one recording's sound, at most `MAX_RECORDING_BYTES` (ten minutes), gone with that recording",
+  "apps/desktop/src/main/speech-request.ts:TOO_FAST":
+    "static, the services' codes for a pace that is too fast",
   "apps/desktop/src/main/notifications.ts:startNotifications>off":
     "at most `MAX_NOTIFICATIONS_OFF` bot ids of at most `MAX_NOTIFY_BOT_ID_CHARS` plus a 33-character home prefix, further switches refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>tasks":
@@ -185,7 +223,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/notifications.ts:startNotifications>waiting":
     "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast; one whose request no longer waits is dropped",
   "apps/desktop/src/main/notifications.ts:startNotifications>ending":
-    "at most `MAX_REQUESTS_KEPT` notifications marked to close once made, the oldest let go first; each goes when made and closed, failed or closed, a home's when that home goes, and all at stop",
+    "at most `MAX_REQUESTS_KEPT` notifications marked to close once made, the oldest let go first; each goes when made and closed, failed or closed, a home's when that home goes; kept through stop",
   "apps/desktop/src/main/notifications.ts:startNotifications>late":
     "on macOS, the ids of questions' and approvals' notifications closed lately, each dropped after its `LATE_LOOKS` looks, one every `LATE_LOOK_MS`",
   "apps/desktop/src/main/notifications.ts:startNotifications>notifiers":
@@ -393,6 +431,8 @@ const ALLOWED: Record<string, string> = {
   // Scripted stand-ins for a call's speech (call-speech.ts): made by a check, never by a host.
   "packages/core/src/call-speech.ts:scriptedVoice>spoken":
     "a check's record; one text for each reply one scripted voice was asked to read, dropped with it",
+  "packages/core/src/call-speech.ts:scriptedVoice>given":
+    "a check's record; the voice and speed each of those replies was asked for in, dropped with it",
   "packages/core/src/call-speech.ts:listen>mine.timers":
     "one listening's pending timers; each leaves as it fires and all are cleared when it ends",
 };
