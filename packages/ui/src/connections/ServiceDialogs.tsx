@@ -1,6 +1,6 @@
 // The cards over a Slack or Discord page: each step of linking as the engine says it stands,
-// choosing which bot answers, the question before a move, and "…". Each takes the keyboard when it
-// opens and gives it back when it closes; Escape is Cancel.
+// choosing which bot answers, the question before a move or before a switch goes on, and "…". Each
+// takes the keyboard when it opens and gives it back when it closes; Escape is Cancel.
 
 import type {
   Bot,
@@ -34,13 +34,14 @@ import {
 } from "./service-words.ts";
 
 /**
- * A card over the page: the service's mark, a title, one grey line, what it holds, what an action
- * on it was refused with, and its buttons.
+ * A card over the page: the service's mark, a title, one grey line or a few (`lines`), what it
+ * holds, what an action on it was refused with, and its buttons.
  */
 function Card({
   service,
   title,
   line,
+  lines,
   children,
   answer,
   actions,
@@ -51,6 +52,7 @@ function Card({
   service: ChatServiceName;
   title: string;
   line?: string | undefined;
+  lines?: readonly string[];
   answer?: string | null;
   children?: ReactNode;
   actions: ReactNode;
@@ -63,7 +65,7 @@ function Card({
     <Dialog
       kind="confirm"
       labelledBy={`${id}-title`}
-      describedBy={line ? `${id}-line` : undefined}
+      describedBy={line || lines ? `${id}-line` : undefined}
       onClose={onClose}
       testId={testId}
       fallbackFocus={fallbackFocus}
@@ -76,11 +78,23 @@ function Card({
           </h2>
         </header>
         {line && <p id={`${id}-line`}>{line}</p>}
+        {lines && <Means id={`${id}-line`} lines={lines} />}
         {children}
         {answer && <p role="alert">{answer}</p>}
         <div className="b-actions">{actions}</div>
       </div>
     </Dialog>
+  );
+}
+
+/** What a switch means, a sentence to a line. */
+export function Means({ id, lines }: { id?: string; lines: readonly string[] }) {
+  return (
+    <ul className="cx-means" id={id}>
+      {lines.map((each) => (
+        <li key={each}>{each}</li>
+      ))}
+    </ul>
   );
 }
 
@@ -324,6 +338,8 @@ export function LinkingDialog({
   // A place has one bot for each person: linking it again takes over from the one there.
   const replaces = confirm ? ownLinkAt(state, confirm) : undefined;
   const from = replaces && botNamed(bots, replaces.botId);
+  // One that ended stands there no more: only its bot is offered again.
+  const stands = replaces?.trouble === null || replaces?.trouble === "permission-missing";
   const moving =
     replaces !== undefined && replaces.trouble === null && replaces.botId !== chosen?.id;
   const time = confirm?.chosenAt != null ? timeOf(confirm.chosenAt) : null;
@@ -390,7 +406,7 @@ export function LinkingDialog({
             data-variant="primary"
             data-link=""
             disabled={busy || making || !chosen || !confirm}
-            onClick={() => chosen && onConfirm(chosen.id, replaces?.id ?? null)}
+            onClick={() => chosen && onConfirm(chosen.id, stands ? replaces!.id : null)}
           >
             {making ? SERVICE_WORDS.linking : action}
           </button>
@@ -425,7 +441,8 @@ export const ownLinkAt = (state: ServiceLinksState, at: ServiceLinkPlace) =>
       each.workspaceId === at.workspaceId &&
       each.placeId === at.placeId &&
       each.by === null &&
-      each.trouble !== "cleanup",
+      each.trouble !== "cleanup" &&
+      each.trouble !== "unrevoked",
   );
 
 const botNamed = (bots: readonly Bot[], id: string) =>
@@ -524,6 +541,55 @@ export function MoveConfirm({
             onClick={onMove}
           >
             {busy ? SERVICE_WORDS.moving : SERVICE_WORDS.move}
+          </button>
+        </>
+      }
+    />
+  );
+}
+
+/** The question before a switch goes on, with everything that turning it on means. */
+export function TurnOnConfirm({
+  service,
+  title,
+  lines,
+  busy,
+  onTurnOn,
+  onCancel,
+}: {
+  service: ChatServiceName;
+  title: string;
+  lines: readonly string[];
+  busy: boolean;
+  onTurnOn: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <Card
+      service={service}
+      title={title}
+      lines={lines}
+      onClose={busy ? () => {} : onCancel}
+      testId="link-turn-on"
+      actions={
+        <>
+          <button
+            type="button"
+            className="button"
+            data-variant="quiet"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            {SERVICE_WORDS.cancel}
+          </button>
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            disabled={busy}
+            onClick={onTurnOn}
+          >
+            {SERVICE_WORDS.turnOn}
           </button>
         </>
       }

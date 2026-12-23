@@ -67,7 +67,9 @@ export const SERVICE_WORDS = {
   readName: "Read channel",
   readLine: (place: string) =>
     `The last messages in ${place}, only when you ask something that needs them.`,
-  /** What the switch means, and what Slack will ask, each its own line. */
+  /** Before Slack's own page opens. */
+  askRead: (bot: string, place: string) => `Let ${bot} read ${place}?`,
+  /** What Slack will ask, and what the switch means: in the question, and behind the "i". */
   readMeans: (place: string) => [
     `Slack will ask to let Clawtrate view every public channel it was added to, with its messages. Your bot reads only ${place}.`,
     "Once it has read the channel, accounts stay closed for the rest of that chat.",
@@ -86,18 +88,23 @@ export const SERVICE_WORDS = {
   placeLine: (from: string) =>
     `Anything not answered yet in ${from} stops. Read channel starts off in the new channel.`,
   placeMoved: (bot: string, to: string) => `${bot} now answers in ${to}`,
-  ownTools: (bot: string) => `Let ${bot} use what it can use in Clawtrate`,
-  /** What the switch means, each its own line. */
+  ownTools: (bot: string) => `Let ${bot} use its tools and accounts`,
+  useLine: "It asks on your own device before a change, a command, a web address or an email.",
+  askUse: (bot: string, service: ChatServiceName) =>
+    `Let ${bot} use its tools and accounts from ${SERVICE_NAMES[service]}?`,
+  /** First in that question, which stands without the row: the row's line and `useMeans`' first in one. */
+  askFirst:
+    "It asks on your own device before a change, a command, a web address or an email, and the first time a request uses a connected account.",
+  turnOn: "Turn on",
+  /** What else the switch means, behind the "i" beside the row's own line. */
   useMeans: {
     slack: [
-      "It asks on your own device before a change, a command, a web address or an email.",
       "The first use of a connected account in a request asks too.",
       "After a command, a web page, a forwarded message or someone else's file, accounts stay closed for the rest of that chat.",
       "Settings, other bots, saved logins and the computer's screen are never used from there.",
       "Whoever runs your Slack workspace may be able to read this chat.",
     ],
     discord: [
-      "It asks on your own device before a change, a command, a web address or an email.",
       "The first use of a connected account in a request asks too.",
       "After a command, a web page, a forwarded message or someone else's file, accounts stay closed for the rest of that chat.",
       "Settings, other bots, saved logins and the computer's screen are never used from there.",
@@ -105,13 +112,16 @@ export const SERVICE_WORDS = {
   },
   useCodex: "Not possible with Codex yet.",
   ownToolsOn: (bot: string, service: ChatServiceName) =>
-    `${bot} can use what it can use in Clawtrate, from ${SERVICE_NAMES[service]} too`,
+    `${bot} can use its tools and accounts from ${SERVICE_NAMES[service]}`,
   ownToolsOff: (bot: string, service: ChatServiceName) =>
     `${bot} only answers from its own files in ${SERVICE_NAMES[service]}`,
   onlyYouSlack: "Only you, in your direct messages with Clawtrate",
   changeBot: "Change bot",
   change: "Change",
   unlink: "Unlink",
+  /** In its place where the link is over already, so nothing is left to unlink. */
+  takeOff: "Take off the list",
+  takenOff: "Taken off the list",
   cancel: "Cancel",
   done: "Done",
   link: "Link",
@@ -131,12 +141,19 @@ export const SERVICE_WORDS = {
       `Clawtrate is missing a permission in ${SERVICE_NAMES[service]}, so ${bot} can't answer there.`,
     "place-gone": (service: ChatServiceName, bot: string) =>
       `This place is gone in ${SERVICE_NAMES[service]}, so ${bot} no longer answers there.`,
+    moved: (_service: ChatServiceName, bot: string) =>
+      `You linked this place from another computer, so ${bot} no longer answers there.`,
+    ended: (_service: ChatServiceName, bot: string) =>
+      `This link ended, so ${bot} no longer answers there. Link it again to go on.`,
+    unrevoked: (service: ChatServiceName) =>
+      `Unlinked, but ${SERVICE_NAMES[service]} didn't confirm that Clawtrate's sign-in there ended. Remove Clawtrate in ${SERVICE_NAMES[service]} to be sure.`,
   },
-  /** The button that repairs it, beside Unlink. A place that's gone can only be unlinked. */
+  /** The button that repairs it, beside Unlink or `takeOff`. Any other can only be taken away. */
   repair: {
     "app-removed": (service: ChatServiceName) => `Add to ${SERVICE_NAMES[service]}`,
     "sign-in-ended": () => "Sign in again",
     "permission-missing": (service: ChatServiceName) => `Allow in ${SERVICE_NAMES[service]}`,
+    ended: (service: ChatServiceName) => `Add to ${SERVICE_NAMES[service]}`,
   },
   /** The same on the list, in a few words. */
   needs: {
@@ -144,6 +161,9 @@ export const SERVICE_WORDS = {
     "sign-in-ended": "Needs to sign in again",
     "permission-missing": "Needs a permission",
     "place-gone": "A place is gone",
+    moved: "Linked from another computer",
+    ended: "Link ended",
+    unrevoked: "Remove it in Slack",
     unreachable: "Can't be reached",
   },
   unreachable: (service: ChatServiceName) => `${SERVICE_NAMES[service]} can't reach your bots`,
@@ -212,8 +232,16 @@ export const SERVICE_WORDS = {
   removedBot: "A removed bot",
 } as const;
 
+/** Everything the switch means, in the question before it goes on. */
+export const askUseMeans = (service: ChatServiceName): string[] => [
+  SERVICE_WORDS.askFirst,
+  ...SERVICE_WORDS.useMeans[service].slice(1),
+];
+
 /** Where a page's links are: the workspace or server by name, or the person's own Discord messages. */
-export function workspaceTitle(link: ServiceLinkPlace): string {
+export function workspaceTitle(
+  link: Pick<ServiceLinkPlace, "service" | "workspace" | "direct">,
+): string {
   if (link.workspace !== null) return link.workspace;
   return link.service === "discord" && link.direct
     ? SERVICE_WORDS.directDiscord

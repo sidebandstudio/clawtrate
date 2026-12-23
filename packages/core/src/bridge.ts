@@ -1602,7 +1602,8 @@ export type BridgeCommand =
   | { type: "cancelServiceLink"; stamp: HelloStamp }
   /**
    * Links the bot to the place the service verified for `request`, as the person saw it at
-   * `reviewed`. `replaces`: the person's own link in that place, which this one takes over from.
+   * `reviewed`. `replaces`: the person's own link that still stands in that place, which this one
+   * takes over from; null where none does, also after one that ended.
    */
   | {
       type: "confirmServiceLink";

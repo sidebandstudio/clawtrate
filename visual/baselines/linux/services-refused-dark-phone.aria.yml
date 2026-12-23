@@ -11,8 +11,6 @@
     - heading "Connected apps" [level=4]
     - button "Google, desk@example.com No access": Google, desk@example.com desk@example.com No access
     - button "Google, club@example.com No access": Google, club@example.com club@example.com · Waiting to confirm No access
-    - button "Slack": Slack Ask a bot from your Slack direct messages.
-    - button "Discord": Discord Ask a bot privately from Discord.
     - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
   - dialog "Link main to your Slack messages in Harbour Press?":
     - heading "Link main to your Slack messages in Harbour Press?" [level=2]
