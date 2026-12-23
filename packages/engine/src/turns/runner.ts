@@ -67,7 +67,14 @@ import {
 } from "../worker.ts";
 import { checkInText, fromBotText, fromOwnTaskText } from "../tools/record.ts";
 import { ownWritten } from "../tools/written.ts";
-import { givenInstructions, madeOn } from "./made-on.ts";
+import {
+  changedText,
+  engineGave,
+  givenAfter,
+  givenText,
+  madeOn,
+  type GivenText,
+} from "./made-on.ts";
 import { refusedAccess } from "../tools/google.ts";
 import { briefRunText, freezeBrief, handedBrief, type RunIds } from "../briefs/state.ts";
 import { worksElsewhere } from "../bots/bot.ts";
@@ -289,6 +296,13 @@ export interface BotSetup {
   readonly instructions: string;
   /** That text in its labelled parts, when the resolver gives them. */
   readonly parts?: readonly ContextPart[];
+  /**
+   * On Codex, the bot's `AGENTS.md` where its program loads it itself, not in that text: it does
+   * so only as a conversation begins, so the engine reads it too, to tell one of a change.
+   */
+  readonly loadedInstructions?: string;
+  /** The parts of its own text not known now (`givenText`): a file there could not be read. */
+  readonly unread?: readonly string[];
   /** The engine's rules, which follow it. */
   readonly rules?: string;
   /** Values no event may show. */
@@ -458,11 +472,13 @@ export interface TurnRunner {
    * What the bot gets when its next turn starts in the task, built as a turn builds it, with the
    * setup it runs on: the text its session opens with, in parts, and the note ahead of the turn's
    * message. Starts nothing and records nothing. Undefined when the task or its bot is gone.
-   * `title`: what stands for the task's title, when it has none yet.
+   * `title`: what stands for the task's title, when it has none yet. `profile` false: for one who
+   * may not see the person's profile, which the note's memory then leaves out.
    */
   preview(
     taskId: string,
     title?: string,
+    profile?: boolean,
   ): Promise<{ bot: BotSetup; parts: readonly ContextPart[]; note: string } | undefined>;
 }
 
@@ -707,9 +723,9 @@ interface Held {
    * own: its limits are kept nowhere here, and its usage marks none here.
    */
   readonly machine: string | undefined;
-  /** The bot's instructions where the engine gives them for its program (`givenInstructions`). */
-  readonly instructions: ReturnType<typeof givenInstructions>;
-  /** The hash of those its conversation has: older ones until a turn that told of new ones answers. */
+  /** The bot's own text as a conversation on Codex has it (`givenText`). */
+  readonly text: GivenText | undefined;
+  /** The hashes of that its conversation has: older ones until a turn that told of new ones answers. */
   given?: string | undefined;
   /**
    * Steers and answers given to its machine and not yet confirmed: while any is, the session goes
@@ -800,8 +816,8 @@ interface Running {
   answered: boolean;
   /** What the session knows once the agent has taken this turn and its note. */
   told?: Told;
-  /** Its note has the bot's changed instructions: its conversation has them once it answers. */
-  tellsInstructions?: boolean;
+  /** Its note has what changed of the bot's own text: its conversation has it once it answers. */
+  tellsText?: boolean;
   whenStarted: Promise<void>;
   markStarted: () => void;
   stopRequested: boolean;
@@ -1395,7 +1411,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // As before its session opened: a Stop, a steer or its machine's going finds it so.
     delete turn.session;
     delete turn.told;
-    delete turn.tellsInstructions;
+    delete turn.tellsText;
     turn.started = false;
     turn.sending = false;
     const { markStarted, markEnded } = turn;
@@ -1474,9 +1490,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     );
   };
 
-  /** The conversation has the bot's instructions as they are now: kept, so no later turn tells them. */
+  /** The conversation has the bot's own text as it is now: kept, so no later turn tells it. */
   const keepGiven = (turn: Running, held: Held): void => {
-    held.given = held.instructions?.hash;
+    held.given = held.text && givenAfter(held.given, held.text);
     commitAs(turn.taskId, `${turn.prefix}:instructions`, "turn.session", {
       taskId: turn.taskId,
       agentSessionId: held.sessionId,
@@ -1491,7 +1507,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (turn.answered || turn.session === undefined) return;
     turn.answered = true;
     sayCarried(turn.taskId, turn.session);
-    if (turn.tellsInstructions) keepGiven(turn, turn.session);
+    if (turn.tellsText) keepGiven(turn, turn.session);
     if (turn.session.machine !== undefined) return;
     const subscriptionId = turn.session.subscription;
     // Read first, so a turn on a subscription in use writes nothing more.
@@ -1794,7 +1810,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (again && event.model === undefined) return;
     held.sessionId = id;
     // Another conversation than the one it asked for began with the start text of now.
-    if (!again) held.given = held.instructions?.hash;
+    if (!again) held.given = held.text?.hash;
     const isNew = !again && (held.gone || held.moved || (held.fresh && held.carries));
     // Kept before the conversation is the task's: a restart never goes on with it unaware.
     if (isNew && held.carries && !held.tookHistory) {
@@ -2185,17 +2201,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }));
     const subscription = bot.subscription ?? bot.agent;
     const earlier = adapter.capabilities().canResumeAfterRestart ? saved.id : null;
-    const instructions = givenInstructions(bot, machine);
+    const text = givenText(bot, machine);
     // A conversation made under one home cannot be carried on under another, nor in another folder,
     // nor one given its instructions by the engine as one whose program loads them.
     const moved =
       earlier !== null &&
       (saved.subscription !== madeOn(subscription, machine) ||
-        (saved.given === null) !== (instructions === undefined) ||
+        (machine === undefined && engineGave(saved.given) !== (text?.gives === true)) ||
         !conversationGoesOn(bot.home !== undefined, saved.made, openedIn));
     const resume = moved ? null : earlier;
-    const given = resume === null ? instructions?.hash : (saved.given ?? undefined);
-    return { saved, subscription, moved, resume, instructions, given };
+    const given = resume === null ? text?.hash : (saved.given ?? undefined);
+    return { saved, subscription, moved, resume, text, given };
   };
 
   /** The models the bot's subscription's program last listed, or null. */
@@ -2235,7 +2251,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // What was read before the wait may be of a folder replaced and confirmed meanwhile.
     checkHome(turn, bot);
     const openedIn = confirmedHome(bot);
-    const { saved, subscription, moved, resume, instructions, given } = carriedOn(
+    const { saved, subscription, moved, resume, text, given } = carriedOn(
       task,
       bot,
       adapter,
@@ -2369,7 +2385,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           subscription,
           account,
           machine,
-          instructions,
+          text,
           given,
           unconfirmed: 0,
           moved,
@@ -2697,14 +2713,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const command = record.view((state) => isCommand(state, message, task.botId));
       const elsewhere = worksElsewhere(held.machine);
       const onlyAnswers = message.via !== undefined && work === undefined;
-      const changed = held.given === held.instructions?.hash ? undefined : held.instructions?.text;
+      const changed = changedText(held.given, held.text);
       const note =
         command || onlyAnswers
           ? undefined
           : situation?.note(task, held.told, held.machine, undefined, changed, work !== undefined);
       if (note !== undefined) {
         turn.told = note.told;
-        turn.tellsInstructions = changed !== undefined;
+        turn.tellsText = changed !== undefined;
       }
       // A message another bot's agent sent says whose it is, even once that bot is gone; a run of
       // a check-in the bot scheduled is its own words from before.
@@ -3073,7 +3089,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         ? String(effect.payload.taskId)
         : undefined,
     closeBot,
-    async preview(taskId, title) {
+    async preview(taskId, title, profile = true) {
       const { task: found, messages } = record.snapshot(taskId);
       if (found === undefined) return undefined;
       const task = title === undefined ? found : { ...found, title };
@@ -3093,8 +3109,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           : carriedOn(task, bot, adapter, confirmedHome(bot), machine);
       const told =
         "resume" in goesOn ? (goesOn.resume === null ? start.told : undefined) : goesOn.told;
-      const { given, instructions } = goesOn;
-      const changed = given === instructions?.hash ? undefined : instructions?.text;
+      const changed = changedText(goesOn.given, goesOn.text, profile);
       const note = situation!.note(task, told, machine, title, changed);
       return { bot, parts: start.parts, note: note.context };
     },
