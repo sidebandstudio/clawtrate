@@ -1,9 +1,11 @@
 // A bot's words on the way to its answer are marked progress notes in the record, by the same
 // rule that picks a hand-off's answer (`TaskAnswer`), so a reload reads them as they were drawn.
 import { randomUUID } from "node:crypto";
-import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
+import { CodexAdapter, ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { createTurnRunner, Live, openRecord, type BotSetup } from "../src/index.ts";
+import { TaskAnswer } from "../src/turns/task-result.ts";
+import { normalize, playCodex } from "../../agents/test/codex/replay.ts";
 import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
@@ -14,14 +16,19 @@ const say = (text: string, more: Partial<Extract<ScriptStep, { type: "say" }>> =
 const work = (id: string, kind: "command" | "thinking" = "command") =>
   ({ type: "work", id, kind, title: id, status: "completed" }) as const;
 
-async function played(steps: readonly ScriptStep[]) {
+async function played(
+  steps: readonly ScriptStep[],
+  agent: AgentAdapter = new ScriptedAgent({ turns: [steps] }),
+  /** Told each event's kind as it is recorded, with a way to send the person's words. */
+  during?: (kind: string, send: (text: string) => void) => void,
+) {
   const path = recordPath();
   const record = testRecord(path, { newId: randomUUID });
   const clock = manualClock();
   clock.advance(10_000);
   const runner = createTurnRunner({
     record,
-    agents: new Map([[BOT.agent, new ScriptedAgent({ turns: [steps] })]]),
+    agents: new Map([[BOT.agent, agent]]),
     resolveBot: async () => BOT,
     live: new Live(),
     clock,
@@ -30,9 +37,12 @@ async function played(steps: readonly ScriptStep[]) {
   onTestFinished(() => runner.close());
   const taskId = taskIdOf(createTask(record));
   const kinds: string[] = [];
+  const send = (text: string) =>
+    record.commit({ id: randomUUID(), kind: "message.send", payload: { taskId, text }, at: 6000 });
   const ended = new Promise<void>((resolve) => {
     record.subscribe((event) => {
       kinds.push(event.kind);
+      during?.(event.kind, send);
       if (event.kind === "turn.ended") resolve();
     });
   });
@@ -104,5 +114,129 @@ describe("progress notes", () => {
     const turn = await played([say("I'll write the report."), work("write")]);
     expect(turn.words).toEqual([{ text: "I'll write the report.", progress: undefined }]);
     expect(turn.kinds.filter((kind) => kind === "message.progress")).toHaveLength(2);
+  });
+
+  it("#4745: words said again right after themselves, as Codex says them while a command runs and as it ends, show once and are the answer", async () => {
+    const turn = await played([
+      { ...work("tests"), status: "running" },
+      // Said while the command runs: the item carries the command's id.
+      say("The tests pass.", { id: "tests", phase: "commentary" }),
+      work("tests"),
+      { type: "say", pieces: ["The tests ", "pass."], phase: "final_answer" },
+    ]);
+    expect(turn.words).toEqual([{ text: "The tests pass.", progress: undefined }]);
+    expect(turn.reloaded()).toEqual(turn.words);
+  });
+
+  it("#4745: the same words twice stay twice with an action or other words between them, and words that only begin the same are kept whole", async () => {
+    const acted = await played([say("Done."), work("look"), say("Done.")]);
+    expect(acted.words.map(({ text }) => text)).toEqual(["Done.", "Done."]);
+    const between = await played([say("Done."), say("Really."), say("Done.")]);
+    expect(between.words.map(({ text }) => text)).toEqual(["Done.", "Really.", "Done."]);
+    const more = await played([
+      say("Done."),
+      { type: "say", pieces: ["Done", ". And the report is sent."] },
+    ]);
+    expect(more.words.map(({ text }) => text)).toEqual(["Done.", "Done. And the report is sent."]);
+  });
+
+  it("#4745: a last message that is only the start of the one before it stays when the run finishes", async () => {
+    const turn = await played([
+      say("Done. The tests pass.", { phase: "commentary" }),
+      say("Done.", { phase: "final_answer" }),
+    ]);
+    expect(turn.words).toEqual([
+      { text: "Done. The tests pass.", progress: true },
+      { text: "Done.", progress: undefined },
+    ]);
+    expect(turn.reloaded()).toEqual(turn.words);
+  });
+
+  const cut = (outcome: "stopped" | "failed"): ScriptStep[] => [
+    say("The tests pass.", { phase: "commentary" }),
+    { type: "say", pieces: ["The tests ", "pass"], unfinished: true },
+    outcome === "stopped"
+      ? { type: "end", outcome }
+      : { type: "end", outcome, failure: { kind: "other", message: "It ended." } },
+  ];
+
+  it("#4745: words held back while they repeat the last are left out when the run is stopped first", async () => {
+    const turn = await played(cut("stopped"));
+    expect(turn.words).toEqual([{ text: "The tests pass.", progress: true }]);
+    expect(turn.reloaded()).toEqual(turn.words);
+  });
+
+  it("#4745: words held back while they repeat the last are left out when the run fails first", async () => {
+    const turn = await played(cut("failed"));
+    expect(turn.words).toEqual([{ text: "The tests pass.", progress: true }]);
+    expect(turn.reloaded()).toEqual(turn.words);
+  });
+
+  it("#4745: words that repeat the last after a person's message are kept, though the run stops first", async () => {
+    let resume = () => {};
+    const paused = new Promise<void>((resolve) => (resume = resolve));
+    const agent = new ScriptedAgent({
+      capabilities: { canSteer: true },
+      clock: { sleep: () => paused },
+      turns: [
+        [
+          say("The tests pass."),
+          { type: "pause", ms: 1 },
+          { type: "say", pieces: ["The tests ", "pass"], unfinished: true },
+          { type: "end", outcome: "stopped" },
+        ],
+      ],
+    });
+    let asked = false;
+    const turn = await played([], agent, (kind, send) => {
+      if (kind === "bot.message" && !asked) {
+        asked = true;
+        send("Are they all green?");
+      }
+      if (kind === "message.handed") resume();
+    });
+    expect(turn.words.map(({ text }) => text)).toEqual(["The tests pass.", "The tests pass"]);
+    expect(agent.steered).toEqual(["Are they all green?"]);
+  });
+
+  it("#4745: words a run said again are its answer once, as a hand-off's answer", () => {
+    const answer = new TaskAnswer();
+    answer.act("tests");
+    expect(
+      answer.add("a", {
+        type: "message",
+        turnId: "t",
+        id: "a",
+        text: "Ok.",
+        streaming: false,
+        phase: "commentary",
+      }),
+    ).toBe(true);
+    answer.act("tests");
+    expect(answer.said).toBe("Ok.");
+    expect(answer.repeated("final_answer")).toEqual(["a"]);
+    expect(answer.ids).toEqual(["a"]);
+    expect(answer.end()).toEqual([]);
+    answer.heard();
+    expect(answer.said).toBeUndefined();
+  });
+
+  it("#4745: Codex's sentence said while a command runs and again as the turn ends, played from its recording, shows once", async () => {
+    // What the engine gives Codex is its own: only the order of the frames is the recording's.
+    const loose = (frame: unknown) => {
+      const { method } = frame as { method?: string };
+      return method === "thread/start" || method === "turn/start"
+        ? { ...(frame as object), params: {} }
+        : normalize(frame);
+    };
+    const codex = playCodex("said_twice", { normalize: loose });
+    const agent: AgentAdapter = {
+      kind: "codex",
+      capabilities: () => new CodexAdapter({ version: "1.2.3" }).capabilities(),
+      openSession: (input) => codex.open(input),
+    };
+    const turn = await played([], agent);
+    codex.player.finish();
+    expect(turn.words).toEqual([{ text: "The tests pass.", progress: undefined }]);
   });
 });

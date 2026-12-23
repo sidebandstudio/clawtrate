@@ -1515,7 +1515,11 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     const reply = "w".repeat(256 * 1024);
     const replies = KEPT_A_TURN / reply.length + 2;
     const program = scripted(
-      Array.from({ length: replies }, () => ({ type: "say", pieces: [reply] }) as const),
+      // Each its own: the same words right after themselves are written once.
+      Array.from(
+        { length: replies },
+        (_, at) => ({ type: "say", pieces: [`${at} ${reply}`] }) as const,
+      ),
     );
     let closed = false;
     const agent: AgentAdapter = {
