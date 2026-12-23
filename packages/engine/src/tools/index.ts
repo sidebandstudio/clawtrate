@@ -112,7 +112,10 @@ const toolsRules = (elsewhere: boolean) =>
       "you for one in your main conversation and has given or agreed its job. Asked for a new bot " +
       "anywhere else, do not call it: tell the person in a sentence or two that you can make one " +
       "only from your main chat, which they open by choosing your name in the sidebar, above your " +
-      "tasks, or your row on Home on the iPhone, and to ask you there. ") +
+      "tasks, or your row on Home on the iPhone, and to ask you there. " +
+      "When the person asks for a bot team, several of their bots working together, or for a change " +
+      "to one, call list_bot_teams, then propose_bot_team: it shows them a card to review and save, " +
+      "and changes nothing itself. ") +
   "When you need the person to decide or tell you something, call " +
   "ask_question; do not ask in your reply and stop. A message marked as another bot's, between " +
   "<bot-message> and </bot-message>, or handed to you as another bot's brief or reply, is that " +

@@ -2,7 +2,7 @@
 // mapping.ts and runs.ts; nothing outside core needs to know the wire shapes.
 
 import type { ChatServiceName } from "./chat-service.ts";
-import type { BotTeam } from "./bot-teams.ts";
+import type { BotTeam, BotTeamReceipt, ProposedBotTeam } from "./bot-teams.ts";
 import type { ReplyQuote } from "./quotes.ts";
 import type { HelpState } from "./diagnostics.ts";
 import type { NewBotLine } from "./bot-requests.ts";
@@ -213,6 +213,12 @@ export type ConnectionState = {
   botEdits?: boolean;
   /** The engine keeps bot teams (its welcome's `botTeams`). False on an engine from before. */
   botTeams?: boolean;
+  /**
+   * The engine takes the proposal a bot team was saved from, and writes its receipt with the save
+   * (its welcome's `botTeams.proposals`). False on an engine from before, which would make the team
+   * and leave the card without one: the card offers no Review there.
+   */
+  botTeamProposals?: boolean;
   /**
    * A message can be sent to wait for the running turn even when that turn would take it (its
    * welcome's `queueSends`). False on an engine from before, which steers such a message.
@@ -1587,6 +1593,20 @@ export type EngineLine =
       timeZone: string;
       phone: boolean | null;
       receipt: ProposalReceipt | null;
+    }
+  /**
+   * `bot-team-proposed`: the task's bot proposed the bot team `team`, or with `teamId` that change
+   * to the one it read at `revision`. No team changed; a person saves it from its card. `receipt`:
+   * what that save wrote, kept by the engine in the same write; null until then.
+   */
+  | {
+      kind: "bot-team-proposed";
+      botId: string;
+      proposalId: string;
+      teamId: string | null;
+      revision: number | null;
+      team: ProposedBotTeam;
+      receipt: BotTeamReceipt | null;
     }
   /**
    * `runs-on-changed`: the task's bot moved the bot `botId` (named `bot` then) from `from` to `to`

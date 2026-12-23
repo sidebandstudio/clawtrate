@@ -46,6 +46,7 @@ import { computerTool } from "./computer.ts";
 import type { GoogleUse } from "../connections/accounts.ts";
 import { googleTools, refusedAccess } from "./google.ts";
 import { askQuestion } from "./ask-question.ts";
+import { listBotTeams, proposeBotTeam } from "./bot-teams.ts";
 import { cutResult } from "./limits.ts";
 import { asksFirst, askPerson, NotAllowed } from "./asking.ts";
 import { DECLINE } from "../turns/commands.ts";
@@ -117,6 +118,8 @@ export const TOOLS: readonly Tool[] = [
   scheduleCheckIn,
   ...ROUTINE_TOOLS,
   makeBot,
+  listBotTeams,
+  proposeBotTeam,
   startBrief,
   publishBrief,
   proposeBrief,
@@ -135,14 +138,16 @@ export const TOOLS: readonly Tool[] = [
 
 /**
  * A session on another machine: only its own model, none of this engine's subscriptions or
- * sign-ins, no make_bot, whose bot would work here with this engine's reach, no send_file, which
- * can't take a file from its folder there (`botFile`), and its own memory without the person's
- * profile.
+ * sign-ins, no make_bot, whose bot would work here with this engine's reach, nothing of the bot
+ * teams, whose list names every bot and its job, no send_file, which can't take a file from its
+ * folder there (`botFile`), and its own memory without the person's profile.
  */
 const TOOLS_ELSEWHERE: readonly Tool[] = [
   ...TOOLS.filter(
     (tool) =>
       tool !== makeBot &&
+      tool !== listBotTeams &&
+      tool !== proposeBotTeam &&
       tool !== sendFile &&
       tool !== signInAgent &&
       !(COMPUTERS_TOOLS as readonly Tool[]).includes(tool) &&

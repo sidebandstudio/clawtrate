@@ -466,3 +466,159 @@
 .sp-team-role + .b-hint {
   margin-top: 14px;
 }
+
+/* Review team, a bot's suggestion on one page, and the page behind its Edit members: the title
+   and the fields start at one edge, and the buttons sit at the end. */
+.b-dialog:has(.sp-team-sheet[data-review]) {
+  max-height: calc(100dvh - 40px);
+}
+
+.sp-team-sheet[data-review] {
+  --edge: 22px;
+}
+
+.sp-team-sheet[data-review] .b-head {
+  grid-template-columns: minmax(0, 1fr) auto;
+  height: 64px;
+  padding: 3px 16px 0 var(--edge);
+}
+
+.sp-team-sheet[data-review] .b-head h2 {
+  grid-column: 1;
+  font-size: 19px;
+  font-weight: var(--weight-strong);
+  line-height: 1.22;
+  letter-spacing: -0.35px;
+  text-align: left;
+}
+
+.sp-team-sheet[data-review] .b-head .b-close {
+  grid-column: 2;
+}
+
+.sp-team-sheet[data-review] .b-body {
+  padding: 0 var(--edge) var(--edge);
+}
+
+.sp-team-by {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  margin: 0;
+  padding-top: 10px;
+  font-size: 13.5px;
+  color: var(--text-muted);
+}
+
+.sp-team-by > .avatar {
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+
+.sp-team-by > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sp-team-sheet[data-review] .b-field,
+.sp-team-sheet[data-review] .sp-team-lead {
+  display: grid;
+  gap: 7px;
+  margin-top: 15px;
+}
+
+.sp-team-sheet[data-review] .b-body[data-step="bots"] > .b-field:first-child {
+  margin-top: 0;
+}
+
+.sp-team-sheet[data-review] .b-field > span,
+.sp-team-sheet[data-review] .sp-team-lead > span {
+  min-width: 0;
+  padding: 0;
+  font-size: var(--text-md);
+  line-height: 1.4;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.sp-team-sheet[data-review] .b-field > textarea {
+  height: auto;
+  min-height: 65px;
+  margin-top: 14px;
+  padding: 10px 13px;
+  border-radius: 12px;
+  line-height: 1.5;
+}
+
+.sp-team-sheet[data-review] .b-field > input {
+  height: 42px;
+  padding: 0 13px;
+  border-radius: 12px;
+}
+
+.sp-team-sheet[data-review] .b-select {
+  min-height: 41px;
+  padding-left: 13px;
+  border-radius: 12px;
+}
+
+.sp-team-sheet[data-review] .b-select span {
+  font-size: var(--text-base);
+}
+
+.sp-team-sheet[data-review] .sp-team-role {
+  margin-top: 12px;
+}
+
+.sp-team-sheet[data-review] .sp-team-role > textarea {
+  min-height: 56px;
+  padding-block: 9px;
+  font-size: var(--text-md);
+  line-height: 1.35;
+}
+
+.sp-team-sheet[data-review] .sp-team-role + .b-hint {
+  margin-top: 10px;
+}
+
+.sp-team-sheet[data-review] .b-foot {
+  padding: 12px calc(var(--edge) - 1px) 27px;
+}
+
+.sp-team-sheet[data-review] .b-create-pair {
+  justify-content: flex-end;
+}
+
+.sp-team-sheet[data-review] .b-create-pair > .button {
+  flex: none;
+  height: 36px;
+  padding-inline: 15px;
+}
+
+/* A finger needs the full height, and Safari zooms into a field whose words are under 16 px. */
+[data-input="touch"] .sp-team-sheet[data-review] :is(.b-field > input, .b-select),
+[data-input="touch"] .sp-team-sheet[data-review] .b-create-pair > .button {
+  height: auto;
+  min-height: var(--tap-min);
+}
+
+[data-input="touch"] .sp-team-sheet[data-review] .b-field > .input {
+  font-size: 16px;
+}
+
+@media (max-width: 687px) {
+  .sp-team-sheet[data-review] {
+    --edge: 16px;
+  }
+
+  .sp-team-sheet[data-review] .b-head {
+    height: 60px;
+    padding: 5px 12px 0 17px;
+  }
+
+  .sp-team-sheet[data-review] .b-foot {
+    padding-bottom: 22px;
+  }
+}

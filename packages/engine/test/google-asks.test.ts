@@ -758,6 +758,8 @@ it("#4249: each tool is known to hand over names or words of the record, or not 
     ...["set_effort", "set_fast_mode", "set_run_limit", "list_subscriptions", "set_bot_model"],
     ...["add_subscription", "refresh_models", "sign_in_agent"],
     ...["list_computers", "connect_computer_again"],
+    // Of bots and bot teams it gives what they are set to, as a bot's own instructions are.
+    ...["list_bot_teams", "propose_bot_team"],
   ];
   expect(TOOLS.map(({ name }) => name).sort()).toEqual([...kept, ...answered, ...none].sort());
 });

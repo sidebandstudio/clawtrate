@@ -322,6 +322,8 @@ import {
   MAX_BOT_TEAMS,
   type BotTeam,
   type BotTeamMember,
+  type BotTeamReceipt,
+  type ProposedBotTeam,
 } from "./bot-teams.ts";
 
 // Field caps, in JSON characters --------------------------------------------------
@@ -1144,6 +1146,32 @@ const engineLine = union<EngineLine, "kind">("kind")({
       timeZone: PROPOSED_ZONE,
     }),
   }),
+  "bot-team-proposed": object<Extract<EngineLine, { kind: "bot-team-proposed" }>>()({
+    kind: ENUM,
+    botId: BRIEF_ID,
+    proposalId: BRIEF_ID,
+    teamId: BRIEF_ID,
+    revision: NUMBER,
+    team: object<ProposedBotTeam>()({
+      name: text(BOT_TEAM_NAME_MAX_CHARS * 2 + 2),
+      goal: text(BOT_TEAM_GOAL_MAX_CHARS * 2 + 2),
+      example: text(BOT_TEAM_GOAL_MAX_CHARS * 2 + 2),
+      leadBotId: BRIEF_ID,
+      members: list(
+        BOT_TEAM_MAX_BOTS,
+        object<ProposedBotTeam["members"][number]>()({
+          botId: BRIEF_ID,
+          name: LINE_NAME,
+          role: text(BOT_TEAM_ROLE_MAX_CHARS * 2 + 2),
+        }),
+      ),
+    }),
+    receipt: object<BotTeamReceipt>()({
+      did: ENUM,
+      teamId: BRIEF_ID,
+      name: text(BOT_TEAM_NAME_MAX_CHARS * 2 + 2),
+    }),
+  }),
   "runs-on-changed": object<Extract<EngineLine, { kind: "runs-on-changed" }>>()({
     kind: ENUM,
     botId: ID,
@@ -1478,6 +1506,7 @@ const connection = object<ConnectionState>()({
   replyQuotes: FLAG,
   pushKinds: FLAG,
   botTeams: FLAG,
+  botTeamProposals: FLAG,
   routineRestore: FLAG,
   routineGuards: FLAG,
   macComputer: FLAG,

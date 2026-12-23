@@ -1,0 +1,91 @@
+/* A bot team a bot proposed (TeamProposal.tsx): a card in the card family's look, with a row for
+   each bot, and one line once it is saved. The Lead mark is the Bot teams page's own. */
+
+.team-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.team-card-head > .icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 3px;
+  color: var(--text-muted);
+}
+
+.team-card .team-card-goal {
+  margin: 6px 0 0;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.team-card-bots {
+  display: grid;
+  gap: 12px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-card-bots > li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  font-size: var(--text-base);
+  line-height: 1.4;
+}
+
+.team-card-bots > li > :is(.avatar, .sp-team-gone) {
+  flex: none;
+  width: 31px;
+  height: 31px;
+  margin-top: 2px;
+}
+
+.team-card-bots > li > span:last-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.team-card-bots b {
+  font-weight: var(--weight-medium);
+}
+
+.team-card-role {
+  display: block;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.team-card-saved {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.team-card-saved > .icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+
+.team-card-saved > p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-base);
+  overflow-wrap: anywhere;
+}
+
+.team-card-earlier {
+  margin: var(--space-3) 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}

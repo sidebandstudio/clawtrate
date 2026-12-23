@@ -803,15 +803,20 @@ export function Composer({
     const names = files.length ? files.map((file) => file.name) : missingFiles;
     writeDraftList(namesKey, hasDraft ? names : []);
   }, [namesKey, hasDraft, files, missingFiles]);
-  const appendDraft = useCallback<AddDraft>(
-    (words, keys) => {
-      const next = text && words ? `${text}\n\n${words}` : text || words;
+  const putDraft = useCallback(
+    (next: string) => {
       caretAt.current = next.length;
       setText(next);
-      setTaskKeys((current) => [...new Set([...current, ...keys])]);
       focusRef.current?.focus();
     },
-    [text, setText, setTaskKeys, focusRef],
+    [setText, focusRef],
+  );
+  const appendDraft = useCallback<AddDraft>(
+    (words, keys) => {
+      setTaskKeys((current) => [...new Set([...current, ...keys])]);
+      putDraft(text && words ? `${text}\n\n${words}` : text || words);
+    },
+    [text, setTaskKeys, putDraft],
   );
   useImperativeHandle(addDraft, () => appendDraft, [appendDraft]);
   const [linkArrivals, setLinkArrivals] = useState(0);
@@ -953,15 +958,16 @@ export function Composer({
   }, [speech, dictation, putWords]);
   // What holds this draft: also a linked task the list no longer shows, and a passage kept until the
   // task's session is known.
-  const untouched =
-    text === "" &&
-    !holdsContent({ text, files, tokens, quotes, linked: taskKeys }) &&
+  const textAlone =
+    !holdsContent({ text: "", files, tokens, quotes, linked: taskKeys }) &&
     !quotesKeptAt(gatewayId, taskKey) &&
     !listening;
   useEffect(() => {
     const words = takeLinkWords(gatewayId, taskKey);
-    if (words && (untouched || !words.onlyEmpty)) appendDraft(words.text, []);
-  }, [linkArrivals, gatewayId, taskKey, appendDraft, untouched]);
+    if (!words) return;
+    if (textAlone && (text === "" || words.over?.includes(text))) putDraft(words.text);
+    else if (!words.onlyEmpty) appendDraft(words.text, []);
+  }, [linkArrivals, gatewayId, taskKey, text, putDraft, appendDraft, textAlone]);
   // Focus is on Done while the bar is up, and back in the field after it.
   const wasListening = useRef(false);
   useLayoutEffect(() => {

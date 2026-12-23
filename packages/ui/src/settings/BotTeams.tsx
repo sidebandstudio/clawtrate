@@ -1,6 +1,7 @@
 // Settings' Bot teams page (#4322): the teams the engine keeps, one shown at a time, with who leads
 // and what each bot does there; New team and Edit team, Remove team with its Undo, and the team's
-// chat, a task of its lead.
+// chat, a task of its lead. Describe a team and Ask a bot to change this team only open a chat with
+// the start of a sentence: a bot proposes it there, on a card (`bots/TeamProposal.tsx`).
 import {
   BOT_TEAM_GOAL_MAX_CHARS,
   BOT_TEAM_MAX_BOTS,
@@ -10,19 +11,32 @@ import {
   BOT_TEAM_WORDS,
   botTeamCountProblem,
   botTeamNameProblem,
+  botMainConversationKey,
   botTeamRows,
   type Bot,
   type BotTeam,
   type BotTeamRow,
   type BotTeamSettings,
+  type ProposedBotTeam,
+  type Task,
 } from "@clawtrate/core";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { Select } from "../bots/parts.tsx";
 import {
+  BackIcon,
   CheckIcon,
+  ChatIcon,
   ChatsIcon,
   CloseIcon,
   EditIcon,
@@ -32,12 +46,21 @@ import {
   SparkIcon,
   TryIcon,
 } from "../icons.tsx";
+import { addLinkWords } from "../link-words.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
+import { CoveredBot } from "../settings-close.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import homes from "../assets/team-homes.webp";
 import outreach from "../assets/team-outreach.webp";
 import release from "../assets/team-release.webp";
-import { PageAction, SettingsCard, SettingsGroup, SettingsPage, SettingsRow } from "./parts.tsx";
+import {
+  PageAction,
+  SettingsCard,
+  SettingsGroup,
+  SettingsOpenRow,
+  SettingsPage,
+  SettingsRow,
+} from "./parts.tsx";
 import "./bot-teams.css";
 
 /** The page's words; the ones the engine refuses with are `BOT_TEAM_WORDS`. */
@@ -49,6 +72,9 @@ export const TEAM_PAGE_WORDS = {
   leadHint: "The lead coordinates the work and replies to you.",
   pick: `Choose ${BOT_TEAM_MIN_BOTS} to ${BOT_TEAM_MAX_BOTS} bots`,
   removed: "Bot team removed",
+  // Left open, for the person to finish: nothing is sent.
+  describe: "Set up a bot team to ",
+  change: (team: string) => `Change the bot team ${team} so that `,
   counted: (count: number, lead: string | null) =>
     `${count} ${count === 1 ? "bot" : "bots"} · ${lead === null ? "Needs a lead" : `${lead} leads`}`,
   messages: (lead: string) => `Each bot sends its replies to ${lead} only.`,
@@ -72,6 +98,32 @@ const sceneOf = (team: BotTeam) =>
 /** Opens a task of a bot, with `words` put in its message box after whatever is there. */
 export type OpenTask = (botId: string, key: string, words?: string) => void;
 
+/**
+ * The bot a person asks for a bot team: the one whose chat was open last, else the one with the
+ * newest chat, else the first. Only one that works on the engine's computer can propose a team.
+ */
+export function botToAsk(
+  bots: readonly Bot[],
+  tasksByBot: Readonly<Record<string, readonly Task[] | undefined>>,
+  covered: string | null,
+): Bot | undefined {
+  const here = bots.filter((bot) => bot.worksOn === undefined);
+  const last = (bot: Bot) =>
+    Math.max(
+      0,
+      ...(tasksByBot[bot.id] ?? [])
+        .filter((task) => !task.startedBy && !task.startedByBot && !task.routine)
+        .map((task) => (task.activityAt === undefined ? task.updatedAt : task.activityAt) ?? 0),
+    );
+  return (
+    here.find((bot) => bot.id === covered) ??
+    here.reduce<Bot | undefined>(
+      (best, bot) => (best === undefined || last(bot) > last(best) ? bot : best),
+      undefined,
+    )
+  );
+}
+
 type Sheet = { team: BotTeam | null; step: Step };
 type Step = "bots" | "roles";
 
@@ -80,16 +132,26 @@ const NO_TEAMS: readonly BotTeam[] = [];
 
 export function BotTeamsSection({
   announce,
+  openedAtRef,
+  onOpenBot = null,
   onOpenTask,
 }: {
   announce: (text: string) => void;
+  /** What Settings was opened at: a team's id, from the card a bot proposed it on. */
+  openedAtRef?: RefObject<string | null>;
+  onOpenBot?: ((botId: string) => void) | null;
   onOpenTask: OpenTask | null;
 }) {
   const bridge = useBridge();
   // Undefined until the engine has said which teams it keeps: nothing says there are none.
-  const { botTeams, bots, connection } = useClawtrateState();
+  const { botTeams, bots, connection, tasksByBot } = useClawtrateState();
   const teams = botTeams ?? NO_TEAMS;
   const [chosen, setChosen] = useState<string | null>(null);
+  useEffect(() => {
+    if (!openedAtRef?.current) return;
+    setChosen(openedAtRef.current);
+    openedAtRef.current = null;
+  }, [openedAtRef]);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [busy, setBusy] = useState(false);
   const notices = useActionRunner(announce);
@@ -154,7 +216,28 @@ export function BotTeamsSection({
       onOpenTask?.(botId, key, words);
     });
 
-  const { canManage } = connection;
+  const { canManage, gatewayId } = connection;
+  const asked = botToAsk(bots, tasksByBot, useContext(CoveredBot));
+  const asks =
+    canManage &&
+    connection.canOperate &&
+    connection.botTeamProposals === true &&
+    onOpenBot !== null &&
+    gatewayId !== null &&
+    asked !== undefined;
+  /**
+   * That bot's chat, with words to finish in a message box that holds nothing, or only such words
+   * of this page, unchanged: they may name another team. Nothing is sent.
+   */
+  const ask = (text: string) => {
+    const taskKey = botMainConversationKey(asked!.id, tasksByBot[asked!.id]);
+    const over = [
+      TEAM_PAGE_WORDS.describe,
+      ...(botTeams ?? []).map(({ name }) => TEAM_PAGE_WORDS.change(name)),
+    ];
+    addLinkWords({ gatewayId: gatewayId!, taskKey, text, onlyEmpty: true, over });
+    onOpenBot!(asked!.id);
+  };
   const chats = onOpenTask !== null && connection.canOperate;
   const removeTeam = canManage && team !== null && (
     <button
@@ -171,6 +254,18 @@ export function BotTeamsSection({
     <SettingsPage>
       {canManage && botTeams && (
         <PageAction>
+          {asks && (
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              data-testid="describe-team"
+              onClick={() => ask(TEAM_PAGE_WORDS.describe)}
+            >
+              <SparkIcon />
+              Describe a team
+            </button>
+          )}
           <button
             type="button"
             className="button"
@@ -301,21 +396,34 @@ export function BotTeamsSection({
                 </SettingsCard>
               )}
             </SettingsGroup>
-            {lead !== null && (
+            {(lead !== null || asks) && (
               <SettingsGroup heading="Collaboration">
                 <SettingsCard>
-                  <SettingsRow
-                    icon={<MessageIcon />}
-                    title="Messages"
-                    line={
-                      <>
-                        {TEAM_PAGE_WORDS.messages(lead.name)}
-                        {lead.bot?.permissions === "ask" && (
-                          <span className="sp-team-why">{TEAM_PAGE_WORDS.leadAsks(lead.name)}</span>
-                        )}
-                      </>
-                    }
-                  />
+                  {lead !== null && (
+                    <SettingsRow
+                      icon={<MessageIcon />}
+                      title="Messages"
+                      line={
+                        <>
+                          {TEAM_PAGE_WORDS.messages(lead.name)}
+                          {lead.bot?.permissions === "ask" && (
+                            <span className="sp-team-why">
+                              {TEAM_PAGE_WORDS.leadAsks(lead.name)}
+                            </span>
+                          )}
+                        </>
+                      }
+                    />
+                  )}
+                  {asks && (
+                    <SettingsOpenRow
+                      icon={<ChatIcon />}
+                      title="Ask a bot to change this team"
+                      line="Review a new goal, lead or role."
+                      testId="ask-team-change"
+                      onOpen={() => ask(TEAM_PAGE_WORDS.change(team.name))}
+                    />
+                  )}
                 </SettingsCard>
               </SettingsGroup>
             )}
@@ -379,30 +487,48 @@ function TeamBot({ row, lead }: { row: BotTeamRow; lead: BotTeamRow | null }) {
 /** A role is one line: a new line typed or pasted becomes a space. */
 const oneLine = (text: string) => text.replace(/\s*[\r\n]+\s*/g, " ");
 
-/** New team and Edit team: the name, goal and bots, then who leads and what each does. */
-function BotTeamSheet({
+/** What a bot suggested a team be, for `BotTeamSheet` to review. */
+export type SuggestedTeam = {
+  team: ProposedBotTeam;
+  /** Whose suggestion it is, in words, and the bot. */
+  by: string;
+  bot: Bot | undefined;
+  /** That the team it changes was removed, in words: nothing can be saved. */
+  gone: string | null;
+};
+
+/**
+ * New team and Edit team: the name, goal and bots, then who leads and what each does. With
+ * `suggested` it is Review team instead: all of a bot's suggestion on one page, filled in, with the
+ * first page behind its Edit members.
+ */
+export function BotTeamSheet({
   team,
+  suggested,
   step: first,
   teams,
   bots,
   onClose,
   onSave,
 }: Sheet & {
+  suggested?: SuggestedTeam;
   teams: readonly BotTeam[];
   bots: readonly Bot[];
   onClose: () => void;
   onSave: (settings: BotTeamSettings) => Promise<void>;
 }) {
   const id = useId();
+  const review = suggested !== undefined;
+  const start = suggested?.team ?? team;
   const [step, setStep] = useState(first);
-  const [name, setName] = useState(team?.name ?? "");
-  const [goal, setGoal] = useState(team?.goal ?? "");
-  const [example, setExample] = useState(team?.example ?? "");
+  const [name, setName] = useState(start?.name ?? "");
+  const [goal, setGoal] = useState(start?.goal ?? "");
+  const [example, setExample] = useState(start?.example ?? "");
   const [roles, setRoles] = useState<Record<string, string>>(() =>
-    Object.fromEntries((team?.members ?? []).map((member) => [member.botId, member.role])),
+    Object.fromEntries((start?.members ?? []).map((member) => [member.botId, member.role])),
   );
-  // Whom the sheet offers: the bots there are now, and any of the team's that were removed, before
-  // or while the sheet is open, who stay on it unless the person leaves them out.
+  // Whom the sheet offers: the bots there are now, and any of the team's or the suggestion's that
+  // were removed, before or while the sheet is open, who stay on it unless the person leaves them out.
   const kept = team === null ? null : (teams.find((each) => each.id === team.id) ?? team);
   const removed = kept === null ? [] : botTeamRows(kept, bots).filter((row) => row.bot === null);
   const offered = [
@@ -414,29 +540,38 @@ function BotTeamSheet({
       line: TEAM_PAGE_WORDS.botRemoved(row.name),
     })),
   ];
+  for (const { botId, name } of suggested?.team.members ?? [])
+    if (!offered.some((each) => each.id === botId))
+      offered.push({ id: botId, name, bot: null, line: TEAM_PAGE_WORDS.botRemoved(name) });
   const [picked, setPicked] = useState<string[]>(() =>
-    team === null ? [] : team.members.map((member) => member.botId),
+    (start?.members ?? []).map((member) => member.botId),
   );
   const members = picked.flatMap((botId) => offered.find((each) => each.id === botId) ?? []);
   const mayLead = members.filter((each) => each.bot !== null);
-  // Who led and was removed is asked for again; a lead left out of the team gives way to its first.
-  const [leadId, setLeadId] = useState<string | null>(team?.leadBotId ?? null);
-  const leadGone =
-    team !== null && (leadId === null || removed.some((row) => row.botId === leadId));
+  // Who led and was removed is asked for again, and so is a suggested lead the person took out; else
+  // a lead left out of the team gives way to its first.
+  const [leadId, setLeadId] = useState<string | null>(start?.leadBotId ?? null);
+  const leadGone = review
+    ? !mayLead.some((each) => each.id === leadId)
+    : team !== null && (leadId === null || removed.some((row) => row.botId === leadId));
   const lead =
     mayLead.find((each) => each.id === leadId) ?? (leadGone ? null : (mayLead[0] ?? null));
 
   const [error, setError] = useState<{ at: "name" | "bots" | "save"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const gone = suggested?.gone ?? null;
   const sheet = useRef<HTMLFormElement>(null);
-  // The step's first field takes the keyboard, once it is drawn.
+  // The step's first field takes the keyboard, once it is drawn. Back on Review team it is the
+  // button the person left by, unless a lead has to be chosen.
   const drawn = useRef(step);
   useLayoutEffect(() => {
     if (drawn.current === step) return;
     drawn.current = step;
-    sheet.current?.querySelector<HTMLElement>(step === "bots" ? ".input" : ".b-select")?.focus();
+    const at =
+      step === "bots" ? ".input" : review && !leadGone ? "[data-edit-members]" : ".b-select";
+    sheet.current?.querySelector<HTMLElement>(at)?.focus();
     sheet.current?.querySelector(".b-body")?.scrollTo?.({ top: 0 });
-  }, [step]);
+  }, [step, review, leadGone]);
   const refuse = (at: "name" | "bots" | "save", text: string) => {
     setError({ at, text });
     if (at === "name") sheet.current?.querySelector<HTMLElement>(".input")?.focus();
@@ -446,18 +581,28 @@ function BotTeamSheet({
     setPicked(next);
     if (error?.at === "bots") setError(null);
   };
+  const nameProblem = () => botTeamNameProblem(name, teams, team?.id ?? null);
   const next = () => {
-    const named = botTeamNameProblem(name, teams, team?.id ?? null);
+    const named = nameProblem();
     if (named !== null) return refuse("name", named);
     const count = botTeamCountProblem(members.length);
     if (count !== null) return refuse("bots", count);
     setError(null);
+    // A bot taken out leaves with its part.
+    if (review)
+      setRoles(
+        Object.fromEntries(Object.entries(roles).filter(([botId]) => picked.includes(botId))),
+      );
     setStep("roles");
   };
   const save = async () => {
-    if (busy) return;
-    if (lead === null)
+    if (busy || gone !== null) return;
+    const named = review ? nameProblem() : null;
+    if (named !== null) return refuse("name", named);
+    if (lead === null) {
+      if (review) sheet.current?.querySelector<HTMLElement>(".b-select")?.focus();
       return refuse("save", leadGone ? BOT_TEAM_WORDS.leadGone : BOT_TEAM_WORDS.chooseLead);
+    }
     setBusy(true);
     setError(null);
     try {
@@ -483,6 +628,44 @@ function BotTeamSheet({
         {error.text}
       </p>
     );
+  const nameAndGoal = (
+    <>
+      <label className="b-field">
+        <span>Team name</span>
+        <input
+          className="input"
+          // Review team is read from its title: no field takes the keyboard first.
+          data-b-focus={review ? undefined : ""}
+          value={name}
+          maxLength={BOT_TEAM_NAME_MAX_CHARS}
+          placeholder="e.g. Real estate"
+          autoComplete="off"
+          onKeyDown={(event) => {
+            // Return in the name saves nothing: only the button does.
+            if (review && step === "roles" && event.key === "Enter") event.preventDefault();
+          }}
+          aria-invalid={error?.at === "name" || undefined}
+          aria-describedby={error?.at === "name" ? `${id}-name-error` : undefined}
+          onChange={(event) => {
+            setName(event.target.value);
+            if (error?.at === "name") setError(null);
+          }}
+        />
+        {problem("name")}
+      </label>
+      <label className="b-field">
+        <span>Shared goal</span>
+        <textarea
+          className="input b-job"
+          rows={2}
+          value={goal}
+          maxLength={BOT_TEAM_GOAL_MAX_CHARS}
+          placeholder="What should the team deliver?"
+          onChange={(event) => setGoal(event.target.value)}
+        />
+      </label>
+    </>
+  );
   const all = offered.length <= BOT_TEAM_MAX_BOTS;
   const full = members.length === offered.length;
   return (
@@ -495,16 +678,24 @@ function BotTeamSheet({
       <form
         ref={sheet}
         className="b-sheet sp-team-sheet"
+        data-review={review || undefined}
         aria-busy={busy}
         onSubmit={(event) => {
           event.preventDefault();
+          if (gone !== null) return;
           if (step === "bots") next();
           else void save();
         }}
       >
         <header className="b-head">
           <h2 id={`${id}-title`} tabIndex={-1}>
-            {step === "roles" ? "Set roles" : team === null ? "New team" : "Edit team"}
+            {step === "bots"
+              ? team === null
+                ? "New team"
+                : "Edit team"
+              : review
+                ? "Review team"
+                : "Set roles"}
           </h2>
           <button
             type="button"
@@ -520,35 +711,7 @@ function BotTeamSheet({
         <div className="b-body" key={step} data-step={step}>
           {step === "bots" ? (
             <>
-              <label className="b-field">
-                <span>Team name</span>
-                <input
-                  className="input"
-                  data-b-focus=""
-                  value={name}
-                  maxLength={BOT_TEAM_NAME_MAX_CHARS}
-                  placeholder="e.g. Real estate"
-                  autoComplete="off"
-                  aria-invalid={error?.at === "name" || undefined}
-                  aria-describedby={error?.at === "name" ? `${id}-name-error` : undefined}
-                  onChange={(event) => {
-                    setName(event.target.value);
-                    if (error?.at === "name") setError(null);
-                  }}
-                />
-                {problem("name")}
-              </label>
-              <label className="b-field">
-                <span>Shared goal</span>
-                <textarea
-                  className="input b-job"
-                  rows={2}
-                  value={goal}
-                  maxLength={BOT_TEAM_GOAL_MAX_CHARS}
-                  placeholder="What should the team deliver?"
-                  onChange={(event) => setGoal(event.target.value)}
-                />
-              </label>
+              {nameAndGoal}
               <div
                 className="sp-team-pick"
                 role="group"
@@ -615,10 +778,22 @@ function BotTeamSheet({
             </>
           ) : (
             <>
-              <p className="b-hint">{TEAM_PAGE_WORDS.leadHint}</p>
+              {suggested ? (
+                <>
+                  <p className="sp-team-by">
+                    {suggested.bot && <Avatar bot={suggested.bot} />}
+                    <span>{suggested.by}</span>
+                  </p>
+                  {nameAndGoal}
+                </>
+              ) : (
+                <p className="b-hint">{TEAM_PAGE_WORDS.leadHint}</p>
+              )}
               <div className="sp-team-lead">
+                {review && <span aria-hidden="true">Lead bot</span>}
                 <Select
                   label="Lead bot"
+                  labelShown={!review}
                   value={lead?.id ?? ""}
                   none={leadGone ? BOT_TEAM_WORDS.leadGone : ""}
                   choices={mayLead.map((each) => ({ value: each.id, label: each.name }))}
@@ -636,7 +811,7 @@ function BotTeamSheet({
                 <label key={each.id} className="b-field sp-team-role">
                   <span>
                     {each.bot ? <Avatar bot={each.bot} /> : <span className="sp-team-gone" />}
-                    {each.name}
+                    {review && each.bot === null ? each.line : each.name}
                   </span>
                   <textarea
                     className="input b-job"
@@ -655,27 +830,62 @@ function BotTeamSheet({
           )}
         </div>
         <footer className="b-foot">
-          {problem("save")}
+          {gone === null ? (
+            problem("save")
+          ) : (
+            <p className="b-field-error" role="alert">
+              {gone}
+            </p>
+          )}
           <div className="b-create-pair">
+            {review ? (
+              step === "roles" &&
+              gone === null && (
+                <button
+                  type="button"
+                  className="button"
+                  data-edit-members=""
+                  disabled={busy}
+                  onClick={() => {
+                    setError(null);
+                    setStep("bots");
+                  }}
+                >
+                  <BackIcon />
+                  Edit members
+                </button>
+              )
+            ) : (
+              <button
+                type="button"
+                className="button"
+                disabled={busy}
+                onClick={() => (step === "roles" ? setStep("bots") : onClose())}
+              >
+                {step === "roles" ? "Back" : "Cancel"}
+              </button>
+            )}
             <button
-              type="button"
-              className="button"
-              disabled={busy}
-              onClick={() => (step === "roles" ? setStep("bots") : onClose())}
-            >
-              {step === "roles" ? "Back" : "Cancel"}
-            </button>
-            <button
-              type="submit"
+              // Nothing to save on a team that was removed: the same button, with the keyboard, closes.
+              type={gone === null ? "submit" : "button"}
               className="button"
               data-variant="primary"
               disabled={busy}
               onClick={(event) => {
+                if (gone !== null) return onClose();
                 // The second press of a double one: it was for Set roles, never for what took its place.
                 if (event.detail > 1) event.preventDefault();
               }}
             >
-              {step === "bots" ? "Set roles" : team === null ? "Create team" : "Save changes"}
+              {gone !== null
+                ? "Close"
+                : step === "bots"
+                  ? review
+                    ? "Done"
+                    : "Set roles"
+                  : team === null
+                    ? "Create team"
+                    : "Save changes"}
             </button>
           </div>
         </footer>
