@@ -9,7 +9,7 @@ import {
   type ChatServiceFile,
 } from "@clawtrate/core/chat-service";
 import { createPublicKey, verify } from "node:crypto";
-import { stable, type ChatPlace } from "./chat.ts";
+import { stable, stableWorkspace, type ChatPlace } from "./chat.ts";
 import type { ReplyToken } from "./service-out.ts";
 
 type Fields = Record<string, unknown>;
@@ -82,7 +82,9 @@ function whatOf(frame: Fields): Delivered["what"] | undefined {
 /** The delivery, or undefined for one that isn't as the service and the engine agreed. */
 export function deliveredOf(delivery: ChatDelivery): Delivered | undefined {
   const frame = delivery as unknown as Fields;
-  const { audience, eventId, linkId, sentAt, service, threadId } = frame;
+  const { audience, eventId, linkId, service, threadId } = frame;
+  // Slack's times have parts of a millisecond.
+  const sentAt = typeof frame.sentAt === "number" ? Math.floor(frame.sentAt) : undefined;
   const { installationId, placeId, senderId, workspaceId } = frame;
   const what = whatOf(frame);
   const reply = fields(frame.reply);
@@ -100,7 +102,7 @@ export function deliveredOf(delivery: ChatDelivery): Delivered | undefined {
     !stable(installationId) ||
     !stable(placeId) ||
     !stable(senderId) ||
-    !stable(workspaceId) ||
+    !stableWorkspace(service, workspaceId) ||
     !Number.isSafeInteger(sentAt) ||
     (frame.reply !== undefined &&
       !(

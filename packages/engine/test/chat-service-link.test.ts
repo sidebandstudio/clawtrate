@@ -3,6 +3,7 @@
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
+import { stableWorkspace } from "../src/chat/chat.ts";
 import type { ShellServiceLinks } from "../src/wire/frames.ts";
 import {
   CHANNEL,
@@ -97,37 +98,28 @@ it("#4187: the place is the one the person used the app in, and stays that one",
   const engine = await chatEngine(service);
   const { request } = await start(engine);
   await engine.call("finish", { request, code: "good" });
-  service.frame({ t: "place", request, place: CHANNEL, name: "#boats", at: Date.now() });
-  await soon(() =>
-    expect(engine.links()?.linking).toMatchObject({ step: "confirm", place: "#boats" }),
-  );
-  // The service names the first again after each cut: no other place yet.
-  service.frame({ t: "place", request, place: CHANNEL, name: "#boats", at: Date.now() });
+  const at = Date.now() - 60_000;
+  service.mention(request, CHANNEL, at + 0.25);
+  // The service gives the place no name, and Slack's time has parts of a millisecond.
+  const first = { step: "confirm", placeId: "C1", place: null, chosenAt: at };
+  await soon(() => expect(engine.links()?.linking).toMatchObject(first));
+  // The service says the first again after each cut: no other place yet.
+  service.cut();
+  await soon(() => expect(engine.links()?.reachable).toBe(false));
+  engine.clock.advance(2_000);
+  await soon(() => expect(engine.links()?.reachable).toBe(true));
   await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(engine.links()?.linking).toMatchObject({ laterIgnored: false });
+  expect(engine.links()?.linking).toMatchObject({ ...first, laterIgnored: false });
   // It says that there was a later one, and never which place that is.
-  service.frame({
-    t: "place",
-    request,
-    place: CHANNEL,
-    name: "#boats",
-    at: Date.now(),
-    later: true,
-  });
-  await soon(() =>
-    expect(engine.links()?.linking).toMatchObject({
-      step: "confirm",
-      place: "#boats",
-      laterIgnored: true,
-    }),
-  );
+  service.mention(request, { ...CHANNEL, placeId: "C2" });
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ ...first, laterIgnored: true }));
   await expect(
     engine.call("confirm", { request, placeId: "C2", botId: "maple", replaces: null }),
   ).rejects.toThrow("can't be finished");
   await engine.call("confirm", { request, placeId: "C1", botId: "maple", replaces: null });
   await soon(() =>
     expect(engine.links()?.links).toMatchObject([
-      { placeId: "C1", place: "#boats", audience: "shared", use: null },
+      { placeId: "C1", place: null, audience: "shared", use: null },
     ]),
   );
 });
@@ -137,19 +129,37 @@ it("#4187: a later mention made while the engine was away is said too", async ()
   const engine = await chatEngine(service);
   const { request } = await start(engine);
   await engine.call("finish", { request, code: "good" });
-  service.frame({ t: "place", request, place: CHANNEL, name: "#boats", at: 1, later: true });
+  service.cut();
+  service.mention(request, CHANNEL);
+  service.mention(request, { ...CHANNEL, placeId: "C2" });
+  await soon(() => expect(engine.links()?.reachable).toBe(false));
+  engine.clock.advance(2_000);
   await soon(() =>
-    expect(engine.links()?.linking).toMatchObject({ place: "#boats", laterIgnored: true }),
+    expect(engine.links()?.linking).toMatchObject({ placeId: "C1", laterIgnored: true }),
   );
 });
 
 it("#4187: a link in the same place is replaced only when the person saw it there", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);
-  const first = await engine.link();
-  await expect(engine.link(DIRECT.placeId, "cedar")).rejects.toThrow();
+  const first = await engine.link(CHANNEL.placeId);
+  await expect(engine.link(CHANNEL.placeId, "cedar")).rejects.toThrow("has changed");
   await engine.call("cancel");
   expect(engine.links()?.links).toMatchObject([{ id: first, botId: "maple" }]);
+  // Seen there, it goes, though the service says that it is over before it says yes to the new one.
+  const second = await engine.link(CHANNEL.placeId, "cedar", first);
+  await soon(() =>
+    expect(engine.links()?.links).toMatchObject([{ id: second, botId: "cedar", trouble: null }]),
+  );
+  expect([...service.links.keys()]).toEqual([second]);
+  expect(service.ended.size).toBe(0);
+});
+
+it("#4187: only a conversation on Discord is in no workspace", () => {
+  expect(stableWorkspace("discord", "@me")).toBe(true);
+  for (const id of ["@everyone", "@me ", "", null])
+    expect(stableWorkspace("discord", id)).toBe(false);
+  expect(stableWorkspace("slack", "@me")).toBe(false);
 });
 
 it("#4187: another bot answers in the place from the next message on, under its own name", async () => {
@@ -221,6 +231,19 @@ it("#4187: a linking is shown and finished on the device it began on, and the li
   expect(mine.links()?.linking).toBeNull();
 });
 
+it("#4187: of two phones of one person each is shown only the linking it began", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const phones = [await phone(engine), await phone(engine)] as const;
+  for (const [mine, other] of [phones, [phones[1], phones[0]]] as const) {
+    expect((await mine.ask("call", "serviceLinks.start", { service: "slack" })).ok).toBe(true);
+    // Each frame comes in order, so with an answer all that was sent before it is there.
+    for (const each of phones) await each.ask("call", "serviceLinks.retry");
+    expect(mine.links()?.linking).toMatchObject({ step: "browser" });
+    expect(other.links()?.linking?.step).not.toBe("browser");
+  }
+});
+
 it("#4187: a second start on another device ends the first, which says so where it began", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);
@@ -273,6 +296,8 @@ it("#4187: another Owner sees whose a link is, and can't change or end it", asyn
   db.close();
   const engine = await chatEngine(service, { home: first.home });
   await soon(() => expect(engine.links()?.links).toMatchObject([{ id: linkId, by: "sam" }]));
+  // A private conversation goes by its person's own id, which is nobody else's to see.
+  expect(engine.links()?.links[0]).not.toHaveProperty("placeId");
   await expect(engine.call("unlink", { linkId })).rejects.toThrow("has changed");
   await expect(engine.call("bot", { linkId, botId: "cedar", was: "maple" })).rejects.toThrow(
     "has changed",

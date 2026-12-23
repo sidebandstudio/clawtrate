@@ -12,7 +12,7 @@
 // the team (`people`). A message from the service is theirs, but holding someone's chat account
 // proves little, so it is allowed `operate` at most, the original owner's own too. Linking and
 // approving are done in Clawtrate alone, by the same person.
-import type { ChatServiceFile } from "@clawtrate/core/chat-service";
+import { CHAT_FILE_MAX_BYTES, type ChatServiceFile } from "@clawtrate/core/chat-service";
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { localPerson } from "../connections/record.ts";
@@ -46,6 +46,8 @@ export const LINK_OPEN_MAX = 5;
 export const PERSON_OPEN_MAX = 20;
 /** At most this many messages of a link in any hour, however soon each is settled. */
 export const LINK_HOUR_MAX = 60;
+/** At most this many bytes of a link's files in any day. */
+export const LINK_DAY_BYTES = 1024 ** 3;
 
 /**
  * A message whose reply has not been handed over. Only these can still end. In the words of the
@@ -197,6 +199,9 @@ interface Live {
 
 const STABLE_ID = /^[\w.:-]{1,128}$/;
 export const stable = (id: unknown): id is string => typeof id === "string" && STABLE_ID.test(id);
+/** A person's own conversation on Discord is in no server, for which Discord itself says "@me". */
+export const stableWorkspace = (service: ChatService, id: unknown): id is string =>
+  stable(id) || (service === "discord" && id === "@me");
 
 const toLink = (row: Record<string, unknown>): ChatLink => ({
   id: String(row.id),
@@ -359,7 +364,8 @@ export class Chat {
       !this.#on() ||
       !this.linkable(botId) ||
       from.allowed === "operate" ||
-      ![place.installationId, place.workspaceId, place.placeId, place.senderId].every(stable) ||
+      ![place.installationId, place.placeId, place.senderId].every(stable) ||
+      !stableWorkspace(place.service, place.workspaceId) ||
       (place.threadId !== null && !stable(place.threadId))
     )
       return undefined;
@@ -512,13 +518,10 @@ export class Chat {
          WHERE e.state <> 'settled' AND l.person_id = ?`,
       )
       .get(link.id, link.personId)!;
-    const lately = db
-      .prepare("SELECT count(*) AS n FROM chat_events WHERE link_id = ? AND received_at > ?")
-      .get(link.id, now - 60 * 60_000)!;
     if (
       Number(open.persons) >= PERSON_OPEN_MAX ||
       Number(open.links) >= LINK_OPEN_MAX ||
-      Number(lately.n) >= LINK_HOUR_MAX
+      this.hourFull(link.id)
     )
       return { result: "full" };
     const waits = sentAt === undefined || now - sentAt > LATE_MS;
@@ -583,6 +586,32 @@ export class Chat {
     if (waits) this.#tell("start", kept.messageId);
     if (later) this.#bring(kept.seq);
     return { result: waits ? "waiting" : "running", seq: kept.seq };
+  }
+
+  /** Whether a link has had all it may in an hour: its messages, and each "new chat" typed there. */
+  hourFull(linkId: string): boolean {
+    const after = this.#options.clock.now() - 60 * 60_000;
+    const { n } = this.#db
+      .prepare(
+        `SELECT (SELECT count(*) FROM chat_events WHERE link_id = ? AND received_at > ?) +
+           (SELECT count(*) FROM chat_offers WHERE link_id = ? AND at > ? AND seq IS NULL) AS n`,
+      )
+      .get(linkId, after, linkId, after)!;
+    return Number(n) >= LINK_HOUR_MAX;
+  }
+
+  /** How many bytes of files a message may still bring, after those its link had in a day. */
+  #room(link: ChatLink, seq: number): number {
+    const had = this.#db
+      .prepare(
+        `SELECT files FROM chat_files JOIN chat_events USING (seq)
+         WHERE link_id = ? AND seq < ? AND received_at > ?`,
+      )
+      .all(link.id, seq, this.#options.clock.now() - 24 * 60 * 60_000)
+      .flatMap((row) => JSON.parse(String(row.files)) as ChatServiceFile[])
+      // A larger one was never asked for.
+      .filter(({ size }) => size <= CHAT_FILE_MAX_BYTES[link.service]);
+    return LINK_DAY_BYTES - had.reduce((sum, { size }) => sum + size, 0);
   }
 
   /**
@@ -706,7 +735,8 @@ export class Chat {
     const { link, messageId } = waiting;
     const { taskId } = this.#state.message(messageId)!;
     const { files } = this.#options;
-    const from = { linkId: link.id, service: link.service, taskId };
+    const room = this.#room(link, seq);
+    const from = { linkId: link.id, service: link.service, taskId, room };
     const { ids, missing } =
       files === undefined || held.files.length === 0
         ? { ids: [], missing: held.files.map(({ name }) => name) }
@@ -758,13 +788,18 @@ export class Chat {
     return state !== "asking";
   }
 
-  /** The linked person's Stop in the thread: what runs there ends, as a turn stopped here does. */
+  /**
+   * The linked person's Stop in the thread: what runs there ends, as a turn stopped here does, and
+   * so does what only waits for its files. Whoever else reads there changes nothing about it.
+   */
   stop(place: ChatPlace, linkId: string): void {
     const link = this.#linkOf(linkId);
-    if (link === undefined || !linked(link, place)) return;
+    if (link === undefined || !linked(link, { ...place, audience: link.audience })) return;
     for (const row of this.#db
       .prepare(
-        "SELECT seq FROM chat_events WHERE link_id = ? AND state = 'running' AND thread_id IS ?",
+        `SELECT seq FROM chat_events LEFT JOIN chat_files USING (seq)
+         WHERE link_id = ? AND thread_id IS ?
+           AND (state = 'running' OR (state = 'waiting' AND begun = 1))`,
       )
       .all(linkId, place.threadId))
       this.#end(Number(row.seq));
@@ -940,7 +975,7 @@ export class Chat {
          JOIN chat_links l ON l.id = e.link_id
          JOIN bots b ON b.id = l.bot_id AND b.status = 'ready'
          JOIN messages m ON m.id = e.message_id
-         JOIN tasks t ON t.id = m.task_id AND t.archived_at IS NULL
+         JOIN tasks t ON t.id = m.task_id AND t.archived_at IS NULL AND t.bot_id = l.bot_id
          WHERE e.seq = ? AND ${where}`,
       )
       .get(seq);

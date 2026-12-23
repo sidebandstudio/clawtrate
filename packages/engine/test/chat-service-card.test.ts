@@ -158,7 +158,7 @@ it("#4187: while its person isn't in the channel, one line where they chat alone
   const said = service.posted.find(({ what }) => what.as === "post");
   expect(said).toMatchObject({
     linkId: alone,
-    what: { text: "Cedar has an answer for #boats. It waits for you in Clawtrate." },
+    what: { text: "Cedar has an answer for a channel here. It waits for you in Clawtrate." },
   });
   expect(await engine.waiting()).toMatchObject([{ linkId, reply: { text: "The light is on." } }]);
 });

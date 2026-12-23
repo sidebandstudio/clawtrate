@@ -85,11 +85,8 @@ it("#4187: a sign-in Slack never confirmed as ended is said until its person tak
 
   // Told while the engine was off, and again at each connection.
   await engine.close();
+  service.revoking.push(DIRECT.workspaceId, DIRECT.workspaceId);
   const again = await chatEngine(service, { home: engine.home });
-  await soon(() => expect(again.links()?.reachable).toBe(true));
-  expect(again.links()?.links).toEqual([]);
-  service.frame(unrevoked);
-  service.frame(unrevoked);
   await soon(() =>
     expect(again.links()?.links).toMatchObject([{ id: direct, trouble: "unrevoked" }]),
   );
@@ -105,7 +102,7 @@ it("#4187: a new link in the workspace takes the place of a sign-in that never e
   await engine.call("unlink", { linkId: await engine.link() });
   await soon(() => expect(service.links.size).toBe(0));
   await soon(() => expect(engine.links()?.links).toEqual([]));
-  service.frame({ t: "unrevoked", service: "slack", workspaceId: DIRECT.workspaceId });
+  service.unrevoked(DIRECT.workspaceId);
   await soon(() => expect(engine.links()?.links).toMatchObject([{ trouble: "unrevoked" }]));
   const linkId = await engine.link(CHANNEL.placeId);
   expect(engine.links()?.links).toMatchObject([{ id: linkId, trouble: null }]);
@@ -121,6 +118,9 @@ it("#4187: the key is made once, for its user alone, and one that others can rea
   expect(readFileSync(path, "utf8")).toBe(kept);
   chmodSync(path, 0o644);
   expect(() => chatKey(home)).toThrow();
+  // Windows has no such mode: Node says there that all may read and write it.
+  chmodSync(path, 0o666);
+  expect(chatKey(home, "win32").engineId).toBe(first.engineId);
   chmodSync(path, 0o600);
   writeFileSync(path, "not a key");
   expect(() => chatKey(home)).toThrow();
@@ -214,9 +214,8 @@ it("#4187: both sides end what the other no longer has, and the person sees why"
   const engine = await chatEngine(service);
   const linkId = await engine.link();
   service.cut();
-  service.links.clear();
+  service.end(linkId, "app-removed");
   service.links.set("someone-elses", DIRECT);
-  service.ended.push({ linkId, why: "app-removed" });
   engine.clock.advance(2_000);
   await soon(() =>
     expect(engine.links()?.links).toMatchObject([{ id: linkId, trouble: "app-removed" }]),
@@ -227,6 +226,7 @@ it("#4187: both sides end what the other no longer has, and the person sees why"
     ),
   );
   await soon(() => expect(service.gots.at(-1)).toMatchObject({ linkId, result: "gone" }));
+  expect(service.ended.size).toBe(0);
   // It stays on the list until its person takes it off.
   await engine.call("unlink", { linkId });
   await soon(() => expect(engine.links()?.links).toEqual([]));
@@ -239,6 +239,55 @@ it("#4187: both sides end what the other no longer has, and the person sees why"
   await soon(() => expect(engine.links()?.links).toMatchObject([{ id: next, trouble: "ended" }]));
 });
 
+it("#4187: the service has the engine's word of an end, also when that was its last link", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const over = () =>
+    soon(() => {
+      expect(service.ended.size).toBe(0);
+      expect(engine.links()?.reachable).toBe(false);
+    });
+  const first = await engine.link();
+  service.end(first, "app-removed");
+  await over();
+  expect(engine.links()?.links).toMatchObject([{ id: first, trouble: "app-removed" }]);
+  // And of one it was told as it signed in.
+  const second = await engine.link();
+  service.cut();
+  service.end(second, "sign-in-ended");
+  await soon(() => expect(engine.links()?.reachable).toBe(false));
+  engine.clock.advance(2_000);
+  await over();
+  expect(engine.links()?.links).toMatchObject([{ id: second, trouble: "sign-in-ended" }]);
+});
+
+it("#4187: an end that is told again still says why, until its person takes it off", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const kept = await engine.link(CHANNEL.placeId);
+  const linkId = await engine.link();
+  service.end(linkId, "app-removed");
+  const both = [
+    { id: kept, trouble: null },
+    { id: linkId, trouble: "app-removed" },
+  ];
+  await soon(() => expect(engine.links()?.links).toMatchObject(both));
+  await soon(() => expect(service.ended.size).toBe(0));
+  // As when the engine's word of it was lost.
+  for (const signedIn of [2, 3]) {
+    service.ended.set(linkId, "app-removed");
+    service.cut();
+    await soon(() => expect(engine.links()?.reachable).toBe(false));
+    engine.clock.advance(2_000);
+    await soon(() => expect(service.signedIn).toHaveLength(signedIn));
+    await soon(() => expect(service.ended.size).toBe(0));
+    expect(await service.got(service.deliver(kept, { eventId: `Ev-${signedIn}` }))).toBe("running");
+    expect(engine.links()?.links).toMatchObject(both);
+  }
+  await engine.call("unlink", { linkId });
+  await soon(() => expect(engine.links()?.links).toMatchObject([{ id: kept }]));
+});
+
 it("#4187: what the person was told won't run is stopped, and nothing of it is posted", async () => {
   const service = await chatService();
   const engine = await chatEngine(service, {
@@ -248,11 +297,13 @@ it("#4187: what the person was told won't run is stopped, and nothing of it is p
     ],
   });
   const linkId = await engine.link();
+  // The engine's word of the first comes after the service gave up on it.
+  service.slow = true;
   const first = service.deliver(linkId, { threadId: "100.1" });
   expect(await service.got(first)).toBe("running");
+  service.slow = false;
   const second = service.deliver(linkId, { threadId: "100.2" });
   expect(await service.got(second)).toBe("running");
-  service.frame({ t: "late", linkId, eventId: first });
   await soon(() => expect(service.texts()).toHaveLength(1));
   const ends = await Promise.all(engine.tasks().map(({ id }) => engine.snapshot(id)));
   expect(ends.map(({ turns }) => turns[0]!.status).sort()).toEqual(["finished", "stopped"]);

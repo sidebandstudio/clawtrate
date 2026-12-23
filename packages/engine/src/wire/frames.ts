@@ -227,8 +227,10 @@ export interface ServiceLinkPlace {
 }
 
 /** One bot linked to one place, or a link that ended, until its person takes it off the list. */
-export interface ServiceLink extends ServiceLinkPlace {
+export interface ServiceLink extends Omit<ServiceLinkPlace, "placeId"> {
   id: string;
+  /** Only on this connection's person's own: of a private conversation it is the person's id. */
+  placeId?: string;
   botId: string;
   /** Null when it is this connection's person's, else the name of who linked it. */
   by: string | null;

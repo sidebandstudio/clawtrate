@@ -35,6 +35,7 @@ import {
   Chat,
   EVENTS_KEPT_MS,
   stable,
+  stableWorkspace,
   type ChatLink,
   type ChatNotice,
   type ChatPlace,
@@ -142,9 +143,15 @@ const isPlace = (value: unknown, service: ChatService): value is ChatServicePlac
   return (
     rest.service === service &&
     (audience === "private" || audience === "shared") &&
-    [installationId, placeId, senderId, rest.workspaceId].every(stable)
+    [installationId, placeId, senderId].every(stable) &&
+    stableWorkspace(service, rest.workspaceId)
   );
 };
+/** How the event of a link's end is named: what the service forgets that end by. */
+const CHAT_ENDED = "ended-";
+/** A card's line about its files, whole; the service cuts a longer one. */
+const NOTE_MAX = 500;
+
 /** A name the service gave, on one line; null for none. */
 const named = (value: unknown): string | null =>
   (typeof value === "string" &&
@@ -208,7 +215,7 @@ export class ChatServices {
       clock,
       uploads,
       bytes,
-      reach: () => this.#socket.within(CHAT_HOLD_MS),
+      reach: (ms) => this.#socket.within(ms),
     });
     this.#out = new ChatOut({
       db,
@@ -219,6 +226,14 @@ export class ChatServices {
       alone: (seq) => this.#alone(seq),
       failed: (linkId, why) => {
         if (why === "permission-missing" || isChatEnded(why)) this.#over(linkId, why);
+      },
+      went: (linkId) => {
+        const { changes } = this.#db
+          .prepare(
+            "UPDATE chat_service_links SET trouble = NULL WHERE id = ? AND trouble = 'permission-missing'",
+          )
+          .run(linkId);
+        if (changes > 0) this.#options.changed();
       },
     });
     this.chat = new Chat({
@@ -273,13 +288,15 @@ export class ChatServices {
     // First, as once nothing is left here the engine leaves when each of these is answered.
     const known = new Set(this.#held());
     for (const id of links) if (!known.has(id)) this.#end(id);
-    for (const each of ended as unknown[]) {
+    const over = (ended as unknown[]).flatMap((each) => {
       const { linkId, why } = (each ?? {}) as Payload;
-      if (!stable(linkId) || !isChatEnded(why)) continue;
-      this.#over(linkId, why);
-      // It is told until the engine says it has it.
-      this.#socket.got({ t: "got", linkId, eventId: "ended", result: "gone" });
-    }
+      return stable(linkId) && isChatEnded(why) ? [{ linkId, why }] : [];
+    });
+    // Each is told until the engine says it has it. That goes first: with its last link over the
+    // engine leaves.
+    for (const { linkId } of over)
+      this.#socket.got({ t: "got", linkId, eventId: `${CHAT_ENDED}${linkId}`, result: "gone" });
+    for (const { linkId, why } of over) this.#over(linkId, why);
     const there = new Set(links);
     for (const id of this.#held()) if (!there.has(id)) this.#over(id, "ended");
     this.#settle();
@@ -288,11 +305,13 @@ export class ChatServices {
   /** The service no longer has the link, or it can't be used there. */
   #over(linkId: string, why: NonNullable<ServiceLink["trouble"]>): void {
     const held = why === "permission-missing" ? 1 : 0;
-    // One unlinked here has nothing more to say.
+    // One unlinked here has nothing more to say. One that ended before says why until it is taken
+    // off, however often it is told.
     if (held === 0)
       this.#db
         .prepare(
-          "DELETE FROM chat_service_links WHERE id = ? AND id NOT IN (SELECT id FROM chat_links)",
+          `DELETE FROM chat_service_links
+           WHERE id = ? AND (held = 1 OR trouble IS NULL) AND id NOT IN (SELECT id FROM chat_links)`,
         )
         .run(linkId);
     this.#db
@@ -419,12 +438,13 @@ export class ChatServices {
         : given;
     const result = checked === undefined ? "refused" : this.#take(checked);
     this.#socket.got({ t: "got", linkId, eventId, result });
+    // After that word of it, as with its last link over the engine leaves.
+    if (checked?.what.kind === "removed") this.#over(linkId, checked.what.why);
   }
 
   #take({ eventId, linkId, place, reply, sentAt, what }: Delivered): ChatGot["result"] {
     switch (what.kind) {
       case "removed":
-        this.#over(linkId, what.why);
         return "gone";
       case "stop":
         this.chat.stop(place, linkId);
@@ -507,6 +527,8 @@ export class ChatServices {
     if (link === undefined) return this.#held().includes(linkId) ? "refused" : "gone";
     const to = { linkId, threadId: place.threadId, ...(reply && { reply: reply.token }) };
     const line = `New chat. What should ${this.#nameOf(link.botId)} do?`;
+    const had = this.#db.prepare("SELECT 1 FROM chat_offers WHERE card = ?").get(eventId);
+    if (had === undefined && this.chat.hourFull(linkId)) return "full";
     // Kept by the event, so one handed over twice counts once.
     if (this.#offer(eventId, to, line, null)) {
       this.chat.newChat(linkId, place.threadId);
@@ -603,13 +625,18 @@ export class ChatServices {
       db.prepare("INSERT INTO chat_cards (seq) VALUES (?)").run(seq);
       const reply = this.#tokens.get(seq)?.token;
       const to = { linkId: link.id, threadId, ...(reply !== undefined && { reply }) };
-      // Never a part of the words: what is pressed is exactly what is posted. And in a place that is
-      // the person's own, a card can't say who else would read it.
-      if (link.audience !== "shared" || text.length > CHAT_PART_MAX[link.service]) {
+      const card = cardOf(link.service, { digest, files, text });
+      // Never a part of the words, or of what goes with them: what is pressed is exactly what is
+      // posted. And in a place that is the person's own, a card can't say who else would read it.
+      if (
+        link.audience !== "shared" ||
+        text.length > CHAT_PART_MAX[link.service] ||
+        (card.note ?? "").length > NOTE_MAX
+      ) {
         this.#say(to, "waiting");
         continue;
       }
-      void this.#send(to, cardOf(link.service, { digest, files, text })).then((sent) => {
+      void this.#send(to, card).then((sent) => {
         // Settled meanwhile, its sign is gone already.
         if (this.#closed || !this.#signs.has(seq)) return;
         const failed = sent !== "unsent" && sent.outcome === "failed";
@@ -678,7 +705,7 @@ export class ChatServices {
   }
 
   /** The person isn't in the place to see their card: one line where they chat alone, if they do. */
-  #elsewhere({ botId, name, personId, service, workspaceId }: ChatLink): boolean {
+  #elsewhere({ botId, id, personId, service, workspaceId }: ChatLink): boolean {
     const own = this.chat
       .links()
       .find(
@@ -690,7 +717,9 @@ export class ChatServices {
       );
     // At Discord a private answer only ever follows what the person sent.
     if (own === undefined || service !== "slack") return false;
-    const text = `${this.#nameOf(botId)} has an answer for ${name}. It waits for you in Clawtrate.`;
+    const row = this.#db.prepare("SELECT place FROM chat_service_links WHERE id = ?").get(id);
+    const place = named(row?.place) ?? "a channel here";
+    const text = `${this.#nameOf(botId)} has an answer for ${place}. It waits for you in Clawtrate.`;
     void this.#send({ linkId: own.id, threadId: "" }, { as: "post", text });
     return true;
   }
@@ -859,7 +888,7 @@ export class ChatServices {
       if (attempt.request !== request || !isPlace(place, attempt.service)) continue;
       const first = attempt.places.find((each) => each.at !== null);
       if (first === undefined) {
-        const when = Number.isSafeInteger(at) ? at : this.#options.clock.now();
+        const when = Number.isFinite(at) ? Math.floor(at) : this.#options.clock.now();
         attempt.places.unshift({ place, name: text(name), at: when });
         // One seen only after the engine was away can say it already.
         attempt.later = later === true;
@@ -953,7 +982,9 @@ export class ChatServices {
           if (typeof result === "string" || !result.ok || this.#attempts.get(personId) !== attempt)
             return resolve(result);
           const to: ChatPlace = { ...place, threadId: null };
-          const made = this.chat.link(from, botId, to, title, there?.id, linkId);
+          // The service may have said by now that the one before is over.
+          const before = this.chat.links().find(({ id }) => id === there?.id)?.id;
+          const made = this.chat.link(from, botId, to, title, before, linkId);
           this.#faces.set(linkId, face.name);
           resolve(made !== undefined || result);
         },
@@ -1111,16 +1142,19 @@ export class ChatServices {
         if (link === undefined && !mine) return [];
         const making = this.#attempts.get(personId)?.step.step === "linking";
         if (link === undefined && trouble === null && making) return [];
-        const place = {
+        const at = {
           service: row.service as ChatService,
           workspaceId: String(row.workspace_id),
           placeId: String(row.place_id),
           audience: row.audience as ServiceLink["audience"],
         };
+        const { placeId, ...place } = this.#shownPlace(at, named(row.workspace), named(row.place));
         return [
           {
             id,
-            ...this.#shownPlace(place, named(row.workspace), named(row.place)),
+            ...place,
+            // Of a private conversation it is that person's own id.
+            ...(mine && { placeId }),
             botId: link?.botId ?? String(row.bot_id),
             by: mine ? null : this.#personName(String(row.person_id)),
             linkedAt: link?.linkedAt ?? Number(row.linked_at),
@@ -1209,6 +1243,5 @@ function noteOf(service: ChatService, files: readonly TaskFile[]): string {
     stay.length > 0 ? staysLine(stay) : "",
   ]
     .filter(Boolean)
-    .join(" ")
-    .slice(0, 500);
+    .join(" ");
 }

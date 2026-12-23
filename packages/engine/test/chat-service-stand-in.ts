@@ -1,8 +1,13 @@
-// A small stand-in of the channel service (#4187), true to `@clawtrate/core/chat-service`: it signs
-// an engine in, links, delivers and posts. A test can have it cut, repeat, delay, reorder and lie.
+// A small stand-in of the channel service (#4187), true to `@clawtrate/core/chat-service` and to
+// what the service itself does: the ids it uses, what it says again and until when, and what it
+// refuses. It signs an engine in, links, delivers and posts. A test can have it cut, repeat, delay,
+// reorder and lie, and then says so.
 // And an engine to stand it before: a whole one, on a scripted agent and a clock a test can move.
 import {
+  CHAT_FILE_MAX_BYTES,
   CHAT_FRAME_MAX_BYTES,
+  CHAT_PART_MAX,
+  CHAT_SEND_MAX_AGE_MS,
   chatEngineId,
   chatFileText,
   chatEnginePath,
@@ -15,6 +20,7 @@ import {
   type ChatGot,
   type ChatSend,
   type ChatSendOutcome,
+  type ChatServiceName,
   type ChatServicePlace,
 } from "@clawtrate/core/chat-service";
 import {
@@ -50,17 +56,18 @@ export const DIRECT: ChatServicePlace = {
 };
 export const CHANNEL: ChatServicePlace = { ...DIRECT, placeId: "C1", audience: "shared" };
 
-/** A person's own conversation on Discord goes by their own id, and by the server it began in. */
+/** A person's own conversation on Discord goes by their own id, and is in no server. */
 export const DISCORD_DIRECT: ChatServicePlace = {
   service: "discord",
   installationId: "discord:100000000000000001",
-  workspaceId: "200000000000000002",
+  workspaceId: "@me",
   placeId: "100000000000000001",
   senderId: "100000000000000001",
   audience: "private",
 };
 export const DISCORD_CHANNEL: ChatServicePlace = {
   ...DISCORD_DIRECT,
+  workspaceId: "200000000000000002",
   placeId: "300000000000000003",
   audience: "shared",
 };
@@ -104,6 +111,15 @@ export function discord() {
 
 type Refusal = { refused: Extract<ChatAnswer, { ok: false }>["why"] };
 type Fields<T> = T extends unknown ? Partial<Omit<T, "t" | "linkId">> : never;
+type Later = { place: ChatServicePlace; at: number; later?: true };
+/** A link being made, from the browser's return to the link. */
+interface Request {
+  service: ChatServiceName;
+  finished?: true;
+  shared?: Later;
+}
+/** How the event of a link's end is named. */
+const ENDED = "ended-";
 
 export async function chatService() {
   const http = createServer((request, response) => {
@@ -114,6 +130,16 @@ export async function chatService() {
   const origin = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
   let events = 0;
   let requests = 0;
+  const asked = new Map<string, Request>();
+  /** Each delivery whose `got` hasn't come, and each that has: one may come twice. */
+  const open = new Set<string>();
+  const taken = new Set<string>();
+  /** The files a delivery named, by link: no other is ever given. */
+  const named = new Set<string>();
+  /** The Slack cards that can still be changed: an offer it keeps, and any that was pressed. */
+  const kept = new Set<string>();
+  const seen = (request: string, shared: Later) =>
+    s.frame({ t: "place", request, name: "", ...shared });
   const s = {
     origin,
     /** Says no to every connection, as while it is away. */
@@ -127,7 +153,12 @@ export async function chatService() {
     socket: undefined as WebSocket | undefined,
     links: new Map<string, ChatServicePlace>(),
     faces: new Map<string, string>(),
-    ended: [] as { linkId: string; why: ChatEnded }[],
+    /** Each end the engine hasn't said it has, told at every sign-in until then. */
+    ended: new Map<string, ChatEnded>(),
+    /** Each workspace whose sign-in Slack never confirmed as ended, told at every sign-in too. */
+    revoking: [] as string[],
+    /** Gives up on each delivery at once, so that every word of one comes too late. */
+    slow: false,
     calls: [] as ChatCall[],
     gots: [] as ChatGot[],
     /** Each send in the order it came, and the ones it passed on: a `sendId` once, for ever. */
@@ -140,20 +171,50 @@ export async function chatService() {
     }),
     /** Refuses a call, or holds it until the promise ends. */
     calling: (_call: ChatCall): Refusal | undefined | Promise<undefined> => undefined,
-    /** The places a finished sign-in may link. */
-    places: [{ place: DIRECT, name: "" }] as { place: ChatServicePlace; name: string }[],
     frame: (frame: unknown) => s.socket?.send(JSON.stringify(frame)),
     cut: () => s.socket?.terminate(),
+    /** The person used the app in a place: the first is the request's, a later one is only said. */
+    mention(request: string, place: ChatServicePlace, at = Date.now() + 0.25): void {
+      const one = asked.get(request);
+      if (one?.finished !== true) return;
+      if (one.shared === undefined) one.shared = { place, at };
+      else if (one.shared.later || one.shared.place.placeId === place.placeId) return;
+      else one.shared.later = true;
+      seen(request, one.shared);
+    },
+    /** The link is over there: said now, and at each sign-in until the engine has it. */
+    end(linkId: string, why: ChatEnded): void {
+      const place = s.links.get(linkId);
+      if (place === undefined) return;
+      s.links.delete(linkId);
+      s.ended.set(linkId, why);
+      const at = Date.now();
+      const eventId = `${ENDED}${at}`;
+      const removed = { kind: "removed", why, linkId, eventId, sentAt: at, threadId: "" };
+      s.frame({ t: "event", ...place, ...removed });
+    },
+    unrevoked(workspaceId: string): void {
+      s.revoking.push(workspaceId);
+      s.frame({ t: "unrevoked", service: "slack", workspaceId });
+    },
     /** Hands the engine one thing that happened in the link's place, and gives its event's id. */
     deliver(linkId: string, over: Fields<ChatDelivery> = {}): string {
       const eventId = (over.eventId as string | undefined) ?? `Ev${++events}`;
       const place = s.links.get(linkId) ?? DIRECT;
+      if (!s.slow) open.add(`${linkId} ${eventId}`);
+      if ("files" in over) for (const { id } of over.files ?? []) named.add(`${linkId} ${id}`);
+      if ("card" in over) kept.add(String(over.card));
+      // What is asked about one message at Slack is answered at an address of its own.
+      const token = `https://slack.example/answers/${eventId}`;
+      const own = place.service === "slack" && "kind" in over && over.kind === "ask";
       s.frame({
         t: "event",
         ...place,
+        ...(own && { audience: "private", reply: { token, until: Date.now() + 30 * 60_000 } }),
         linkId,
         eventId,
-        sentAt: Date.now(),
+        // Slack's times have parts of a millisecond.
+        sentAt: Date.now() + (place.service === "slack" ? 0.25 : 0),
         threadId: `100.${events}`,
         kind: "message",
         text: "Is the light on?",
@@ -202,11 +263,13 @@ export async function chatService() {
     const refused = await s.filing(method);
     if (refused !== undefined) return void response.writeHead(refused).end();
     if (method === "GET") {
-      const bytes = s.files.get(fileId ?? "");
+      const bytes = named.has(`${linkId} ${fileId}`) ? s.files.get(fileId ?? "") : undefined;
       return void response.writeHead(bytes === undefined ? 404 : 200).end(bytes);
     }
     const text = Buffer.concat(pieces).toString();
     if (Buffer.byteLength(text) !== Number(of("size"))) return void response.writeHead(400).end();
+    if (Buffer.byteLength(text) > CHAT_FILE_MAX_BYTES[s.links.get(linkId)!.service])
+      return void response.writeHead(413).end();
     const id = `F-out-${s.handed.length + 1}`;
     const send = of("send") === "" ? undefined : (JSON.parse(of("send")) as ChatFileSend);
     s.handed.push({
@@ -219,50 +282,102 @@ export async function chatService() {
     response.end(JSON.stringify(send ? { outcome: "posted" } : { id }));
   };
 
+  /** Why it takes a send no further, whatever Slack or Discord would do. */
+  const failure = ({ at, linkId, reply, what }: ChatSend): string | undefined => {
+    if (!(Math.abs(Date.now() - at) <= CHAT_SEND_MAX_AGE_MS)) return "too-late";
+    const place = s.links.get(linkId);
+    if (place === undefined) return "not-linked";
+    const slack = place.service === "slack";
+    if (slack && reply !== undefined && !reply.startsWith("https://slack.example/answers/"))
+      return "too-late";
+    switch (what.as) {
+      case "post":
+      case "card":
+        if (what.as === "post" && what.text.trim() === "") return "refused";
+        return what.text.length > CHAT_PART_MAX[place.service] ? "too-long" : undefined;
+      case "files":
+        return what.files.every((id) => s.handed.some((each) => each.id === id))
+          ? undefined
+          : "refused";
+      case "offer":
+        if (slack && what.text.length > 500) return "refused";
+        kept.add(what.card);
+        return undefined;
+      case "card-gone":
+        // Slack lets only a press change what one person alone sees.
+        return slack && !kept.delete(what.card) ? "too-late" : undefined;
+      default:
+        return undefined;
+    }
+  };
+
   const answer = async (socket: WebSocket, call: ChatCall): Promise<void> => {
     s.calls.push(call);
     const { id } = call;
     const say = (value: unknown) =>
       socket.readyState === socket.OPEN &&
       socket.send(JSON.stringify({ t: "answer", id, ok: true, value }));
+    const refuse = (why: Refusal["refused"]) =>
+      socket.send(JSON.stringify({ t: "answer", id, ok: false, why }));
     const refused = await s.calling(call);
-    if (refused)
-      return socket.send(JSON.stringify({ t: "answer", id, ok: false, why: refused.refused }));
+    if (refused) return refuse(refused.refused);
     switch (call.kind) {
       case "start": {
         const request = `${s.signedIn.at(-1)}.r${++requests}`;
+        asked.set(request, { service: call.service });
         return void say({ request, url: `${origin}/link/${request}`, until: Date.now() + 600_000 });
       }
-      case "finish":
-        if (call.code !== "good")
-          return socket.send(JSON.stringify({ t: "answer", id, ok: false, why: "refused" }));
-        return void say({ workspace: "Harbour", person: "", places: s.places });
+      case "finish": {
+        const request = asked.get(call.request);
+        if (request === undefined) return refuse("expired");
+        if (request.finished) return refuse("used");
+        if (call.code !== "good") return refuse("refused");
+        request.finished = true;
+        // The person's own conversation alone, and no name of any place. Discord names the person.
+        return void say(
+          request.service === "slack"
+            ? { workspace: "Harbour", person: "", places: [{ place: DIRECT, name: "" }] }
+            : { workspace: "", person: "Ana", places: [{ place: DISCORD_DIRECT, name: "" }] },
+        );
+      }
       case "link": {
-        const place = [...s.places.map((each) => each.place), CHANNEL, DISCORD_CHANNEL].find(
-          (each) => each.placeId === call.placeId,
-        )!;
-        // The person's place goes to its newer link.
+        const request = asked.get(call.request);
+        const own = request?.service === "slack" ? DIRECT : DISCORD_DIRECT;
+        const place = [own, request?.shared?.place].find((one) => one?.placeId === call.placeId);
+        if (request === undefined) return refuse("expired");
+        if (!request.finished || place === undefined) return refuse("refused");
+        if (s.links.has(call.linkId)) return refuse("used");
+        // The person's place goes to its newer link, and the engine of the older one hears of it
+        // before this is answered.
         for (const [linkId, each] of s.links)
-          if (each.placeId === place.placeId) s.links.delete(linkId);
+          if (each.placeId === place.placeId && each.senderId === place.senderId)
+            s.end(linkId, "moved");
+        asked.delete(call.request);
         s.links.set(call.linkId, place);
         s.faces.set(call.linkId, call.face.name);
         return void say(null);
       }
       case "face":
+        if (!s.links.has(call.linkId)) return refuse("refused");
         s.faces.set(call.linkId, call.face.name);
         return void say(null);
       case "end":
         s.links.delete(call.linkId);
         return void say(null);
       case "cancel":
+        asked.delete(call.request);
         return void say(null);
       case "send": {
         s.sends.push(call);
         const before = s.consumed.get(call.sendId);
         if (before) return void say(before);
         s.consumed.set(call.sendId, { outcome: "uncertain" });
-        if (!s.links.has(call.linkId))
-          return void say({ outcome: "failed", why: "not-linked" } satisfies ChatSendOutcome);
+        const why = failure(call);
+        if (why !== undefined) {
+          const failed = { outcome: "failed", why } as ChatSendOutcome;
+          s.consumed.set(call.sendId, failed);
+          return void say(failed);
+        }
         const sent = await s.sending(call);
         if (sent === "lost" || sent === "silent") {
           s.posted.push(call);
@@ -273,6 +388,16 @@ export async function chatService() {
         return void say(sent);
       }
     }
+  };
+
+  /** An end is told until the engine names one. Its word of a delivery given up on is too late. */
+  const heard = (got: ChatGot): void => {
+    s.gots.push(got);
+    const { eventId, linkId, result } = got;
+    if (eventId.startsWith(ENDED)) return void s.ended.delete(linkId);
+    const name = `${linkId} ${eventId}`;
+    if (open.delete(name)) taken.add(name);
+    else if (result !== "duplicate" && !taken.has(name)) s.frame({ t: "late", linkId, eventId });
   };
 
   http.on("upgrade", (request, tcp, head) => {
@@ -286,7 +411,7 @@ export async function chatService() {
       socket.on("message", (data) => {
         const frame = JSON.parse(String(data)) as Record<string, unknown>;
         if (engineId !== undefined) {
-          if (frame.t === "got") return void s.gots.push(frame as unknown as ChatGot);
+          if (frame.t === "got") return heard(frame as unknown as ChatGot);
           return void answer(socket, frame as unknown as ChatCall);
         }
         const key = String(frame.key);
@@ -300,10 +425,12 @@ export async function chatService() {
         engineId = chatEngineId(key)!;
         s.signedIn.push(engineId);
         s.socket = socket;
-        const { ended } = s;
-        s.ended = [];
+        const ended = [...s.ended].map(([linkId, why]) => ({ linkId, why }));
         const links = [...s.links.keys()];
         socket.send(JSON.stringify({ t: "ready", engineId, links, ended, ...s.ready }));
+        for (const [request, { shared }] of asked) if (shared) seen(request, shared);
+        for (const workspaceId of s.revoking)
+          s.frame({ t: "unrevoked", service: "slack", workspaceId });
       });
     });
   });
@@ -483,10 +610,8 @@ export async function chatEngine(
       const { request } = await call<{ request: string; url: string }>("start", {
         service: place?.service ?? "slack",
       });
-      if (place?.service === "discord") service.places = [{ place: DISCORD_DIRECT, name: "" }];
       await call("finish", { request, code: "good" });
-      if (place?.audience === "shared")
-        service.frame({ t: "place", request, place, name: "#boats", at: Date.now() });
+      if (place?.audience === "shared") service.mention(request, place);
       await soon(() => expect(f.links()?.linking).toMatchObject({ step: "confirm", placeId }));
       const made = await call<{ linkId: string }>("confirm", { request, placeId, botId, replaces });
       return made.linkId;

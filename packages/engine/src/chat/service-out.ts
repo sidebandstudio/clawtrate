@@ -66,6 +66,8 @@ export interface ChatOutOptions {
   alone: (seq: number) => boolean;
   /** A send surely failed for a reason that is the link's. */
   failed: (linkId: string, why: string) => void;
+  /** A post is there, so the link can post. */
+  went: (linkId: string) => void;
 }
 
 /** One post of a reply: some of its words, or files. */
@@ -238,6 +240,7 @@ export class ChatOut {
       if (sent === "unsent") break;
       put(sendId, sent.outcome, sent.outcome === "failed" ? sent.why : null);
       if (sent.outcome === "failed") this.#options.failed(linkId, sent.why);
+      if (sent.outcome === "posted") this.#options.went(linkId);
       // Nothing goes after a gap: what follows is for the person to send.
       if (sent.outcome !== "posted") break;
     }

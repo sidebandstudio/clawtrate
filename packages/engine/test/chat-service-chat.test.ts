@@ -72,6 +72,125 @@ it("#4187: a restart while a file is on its way gets it again, and the message s
   expect(second.tasks()).toHaveLength(1);
 });
 
+it("#4187: all the files of a message have ten minutes together, and then it goes on without them", async () => {
+  const service = await chatService();
+  service.filing = () => new Promise<undefined>(() => {});
+  const seen: string[] = [];
+  const engine = await chatEngine(service, { answer: (given) => (seen.push(given), "Yes.") });
+  const linkId = await engine.link();
+  const files = ["one", "two", "three"].map((id) => ({ ...NOTES, id, name: `${id}.txt` }));
+  expect(await service.got(service.deliver(linkId, { files }))).toBe("running");
+  engine.clock.advance(9 * 60_000);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(seen).toEqual([]);
+  engine.clock.advance(60_000);
+  await soon(() => expect(seen).toHaveLength(1));
+  expect(seen[0]).toContain("Clawtrate couldn't get one.txt, two.txt, three.txt from Slack.");
+});
+
+it("#4187: a link's files are a gibibyte in a day at most, and a message past that goes on without its own", async () => {
+  const service = await chatService();
+  service.files.set("F1", "Nine boats.");
+  const seen: string[] = [];
+  const engine = await chatEngine(service, { answer: (given) => (seen.push(given), "Yes.") });
+  const linkId = await engine.link();
+  const large = (count: number) =>
+    Array.from({ length: count }, (_, n) => ({
+      ...NOTES,
+      id: `L${n}`,
+      name: `${n}.zip`,
+      size: 32 * 1024 * 1024,
+    }));
+  service.filing = () => new Promise<undefined>(() => {});
+  // The last one is too large for any message, so it counts for nothing.
+  const sent = [large(10), large(10), large(10), large(2), [{ ...large(1)[0]!, size: 1024 ** 3 }]];
+  for (const files of sent)
+    expect(await service.got(service.deliver(linkId, { files }))).toBe("running");
+  /** To the engine so long a step was a sleep, so it signs in again. */
+  const later = async (ms: number, signedIn: number) => {
+    engine.clock.advance(ms);
+    await soon(() => expect(service.signedIn).toHaveLength(signedIn));
+    await soon(() => expect(engine.links()?.reachable).toBe(true));
+  };
+  await later(10 * 60_000, 2);
+  await soon(() => expect(seen).toHaveLength(5));
+  let requests = 0;
+  service.filing = () => {
+    requests++;
+    return undefined;
+  };
+  service.deliver(linkId, { files: [NOTES], sentAt: engine.clock.now() });
+  await soon(() => expect(seen).toHaveLength(6));
+  expect(seen[5]).toContain("Clawtrate couldn't get notes.txt from Slack.");
+  expect(requests).toBe(0);
+  await later(25 * 60 * 60_000, 3);
+  service.deliver(linkId, { files: [NOTES], sentAt: engine.clock.now() });
+  await soon(() => expect(seen).toHaveLength(7));
+  expect(seen[6]).not.toContain("couldn't get");
+  expect(requests).toBe(1);
+});
+
+it("#4187: Stop also ends a message that waits for its files, and what waits behind it", async () => {
+  const service = await chatService();
+  service.files.set("F1", "Nine boats.");
+  let release = (): void => {};
+  const held = new Promise<undefined>((resolve) => (release = () => resolve(undefined)));
+  service.filing = () => held;
+  const seen: string[] = [];
+  const engine = await chatEngine(service, { answer: (given) => (seen.push(given), "Yes.") });
+  const linkId = await engine.link();
+  service.deliver(linkId, { threadId: "100.1", text: "First", files: [NOTES] });
+  service.deliver(linkId, { threadId: "100.1", text: "Second" });
+  const other = service.deliver(linkId, { threadId: "100.2", text: "Third", files: [NOTES] });
+  expect(await service.got(other)).toBe("running");
+  service.deliver(linkId, { threadId: "100.1", kind: "stop" });
+  await soon(() =>
+    expect(service.posted).toMatchObject([
+      { threadId: "100.1", what: { as: "status", status: "done" } },
+      { threadId: "100.1", what: { as: "status", status: "done" } },
+    ]),
+  );
+  release();
+  await soon(() => expect(service.texts()).toEqual(["Yes."]));
+  expect(seen).toHaveLength(1);
+  expect(seen[0]).toContain("Third");
+});
+
+it("#4187: Stop counts where someone from another company reads along too", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service, {
+    answer: () => [
+      { type: "pause", ms: 60_000 },
+      { type: "say", pieces: ["Late."] },
+    ],
+  });
+  const linkId = await engine.link();
+  const shared = { threadId: "100.1", audience: "shared" } as const;
+  expect(await service.got(service.deliver(linkId, shared))).toBe("running");
+  service.deliver(linkId, { ...shared, kind: "stop" });
+  await soon(() => expect(service.posted.at(-1)?.what).toEqual({ as: "status", status: "done" }));
+  const [task] = engine.tasks();
+  await soon(async () =>
+    expect((await engine.snapshot(task!.id)).turns).toMatchObject([{ status: "stopped" }]),
+  );
+});
+
+it('#4187: each "new chat" counts as one of the sixty messages a link may have in an hour', async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const linkId = await engine.link();
+  const typed = (over: object = {}) =>
+    service.got(service.deliver(linkId, { text: "new chat", ...over }));
+  expect(await typed({ eventId: "Ev-first" })).toBe("duplicate");
+  for (let n = 2; n <= 60; n++) expect(await typed()).toBe("duplicate");
+  expect(await typed()).toBe("full");
+  expect(await service.got(service.deliver(linkId))).toBe("full");
+  // One it had is still that one.
+  service.gots.length = 0;
+  expect(await typed({ eventId: "Ev-first" })).toBe("duplicate");
+  await soon(() => expect(service.texts()).toHaveLength(60));
+});
+
 it("#4187: each thread is a chat of its own, and a new one in a thread leaves the other alone", async () => {
   const service = await chatService();
   const engine = await chatEngine(service, { answer: () => "Yes." });

@@ -2366,8 +2366,10 @@ export interface ServiceLinkPlace {
 }
 
 /** One bot linked to one place at a service, by one person. */
-export interface ServiceLink extends ServiceLinkPlace {
+export interface ServiceLink extends Omit<ServiceLinkPlace, "placeId"> {
   id: string;
+  /** Only on this person's own links: of a private conversation it is the person's own id. */
+  placeId?: string;
   botId: string;
   /** Who linked it: null for the person this device is, else the name of another Owner. */
   by: string | null;

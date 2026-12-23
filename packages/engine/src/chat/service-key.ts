@@ -45,8 +45,9 @@ function keyOf(privateKey: KeyObject): ChatKey {
 /**
  * The home's key, made the first time it is needed. One that is a link, not only this user's or
  * can't be read is an error, never replaced: another key would be another engine to the service.
+ * Windows has no such mode, and Node says there that all may read every file.
  */
-export function chatKey(home: string): ChatKey {
+export function chatKey(home: string, platform: NodeJS.Platform = process.platform): ChatKey {
   const path = join(home, CHAT_KEY_FILE);
   const found = lstatSync(path, { throwIfNoEntry: false });
   if (found === undefined) {
@@ -67,7 +68,7 @@ export function chatKey(home: string): ChatKey {
     }
     return keyOf(privateKey);
   }
-  if (!found.isFile() || (found.mode & 0o077) !== 0)
+  if (!found.isFile() || (platform !== "win32" && (found.mode & 0o077) !== 0))
     throw new Error("The chat service's key can't be used: its file isn't this user's alone.");
   return keyOf(createPrivateKey(readFileSync(path)));
 }

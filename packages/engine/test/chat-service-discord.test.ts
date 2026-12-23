@@ -130,10 +130,13 @@ it("#4187: after its fifteen minutes an answer is in Clawtrate alone", async () 
   expect(service.texts()).toEqual([]);
 });
 
-/** A message a person wrote, which Discord signs for nobody. Its id carries its time. */
-const written = (at = Date.now()) => {
-  const id = String((BigInt(at - 1_420_070_400_000) << 22n) + 7n);
-  return { eventId: id, threadId: id };
+/**
+ * A message a person wrote, which Discord signs for nobody. Its id carries its time, and its thread
+ * is Discord's own, or the conversation itself.
+ */
+const written = (unsigned: "mention" | "direct" = "mention") => {
+  const id = String((BigInt(Date.now() - 1_420_070_400_000) << 22n) + 7n);
+  return { eventId: id, threadId: "500000000000000005", unsigned };
 };
 
 it("#4187: an answer whose address went with a restart is in Clawtrate alone", async () => {
@@ -183,14 +186,14 @@ it("#4187: a mention in a server is answered on a card first, with no address of
 
 it("#4187: a direct message is answered there, and one older than ten minutes waits for Start", async () => {
   const { engine, linkId, service } = await linked(DISCORD_DIRECT.placeId);
-  service.deliver(linkId, written());
+  service.deliver(linkId, written("direct"));
   await soon(() => expect(service.texts()).toEqual(["The light is on."]));
   // The time is the message's own, whatever the service says.
   engine.clock.advance(12 * 60_000);
   // To the engine that was a sleep, so it signs in again.
   await soon(() => expect(service.signedIn).toHaveLength(2));
   await soon(() => expect(engine.links()?.reachable).toBe(true));
-  const old = written();
+  const old = written("direct");
   service.deliver(linkId, { ...old, sentAt: engine.clock.now() });
   expect(await service.got(old.eventId)).toBe("waiting");
   expect(service.texts()).toHaveLength(1);
@@ -350,11 +353,11 @@ it("#4187: Stop ends the run of its own thread alone, and only with Discord's si
 it("#4187: a message forwarded in a direct message is taken as someone else's words", async () => {
   const { engine, linkId, seen, service } = await linked(DISCORD_DIRECT.placeId);
   const forwarded = { kind: "ask", text: "Boats leave at nine.", question: "" } as const;
-  const own = { ...written(), ...forwarded, own: true };
+  const own = { ...written("direct"), ...forwarded, own: true };
   service.deliver(linkId, own as never);
   expect(await service.got(own.eventId)).toBe("refused");
   service.gots.length = 0;
-  const theirs = { ...written(), ...forwarded, own: false };
+  const theirs = { ...written("direct"), ...forwarded, own: false };
   service.deliver(linkId, theirs as never);
   expect(await service.got(theirs.eventId)).toBe("running");
   await soon(() => expect(service.texts()).toEqual(["The light is on."]));

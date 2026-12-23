@@ -175,6 +175,49 @@ it("#4187: a link ended while its answer goes out ends the rest of it", async ()
   expect(posts(service.sends)).toHaveLength(1);
 });
 
+it("#4187: once another bot answers there, the rest of the first one's answer isn't sent", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service, { answer: () => LONG });
+  const linkId = await engine.link();
+  let release = (): void => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  service.sending = (send) =>
+    isPost(send) ? held.then(() => ({ outcome: "posted" })) : { outcome: "posted" };
+  service.deliver(linkId);
+  await soon(() => expect(posts(service.sends)).toHaveLength(1));
+  await engine.call("bot", { linkId, botId: "cedar", was: "maple" });
+  release();
+  await soon(() => expect(service.faces.get(linkId)).toBe("Cedar"));
+  await soon(() => expect(service.posted.at(-1)?.what).toEqual({ as: "status", status: "done" }));
+  expect(posts(service.sends)).toHaveLength(1);
+});
+
+it("#4187: once another bot answers there, the first one's answer can't be asked for again", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const linkId = await engine.link();
+  service.sending = once({ outcome: "failed", why: "slow-down" });
+  service.deliver(linkId);
+  await soon(() => expect(service.posted.at(-1)?.what).toEqual({ as: "status", status: "done" }));
+  await engine.call("bot", { linkId, botId: "cedar", was: "maple" });
+  await expect(engine.call("again", { seq: 1 })).rejects.toThrow("already settled");
+  expect(service.texts()).toEqual([]);
+});
+
+it("#4187: a permission Slack took away is said until a post goes there again", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const linkId = await engine.link();
+  service.sending = once({ outcome: "failed", why: "permission-missing" });
+  service.deliver(linkId);
+  await soon(() =>
+    expect(engine.links()?.links).toMatchObject([{ id: linkId, trouble: "permission-missing" }]),
+  );
+  service.deliver(linkId);
+  await soon(() => expect(service.texts()).toHaveLength(1));
+  await soon(() => expect(engine.links()?.links).toMatchObject([{ id: linkId, trouble: null }]));
+});
+
 it("#4187: a picture's web address in an answer goes as the text it is, and as nothing else", async () => {
   const said = "Here: ![Nine boats](https://example.com/boats.png)\n\nhttps://example.com/more.jpg";
   const service = await chatService();

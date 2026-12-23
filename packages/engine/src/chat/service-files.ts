@@ -17,8 +17,10 @@ import { MAX_PUT_PIECE_BYTES, type ChatService, type TaskFile } from "../wire/fr
 import { stable } from "./chat.ts";
 import type { ChatKey } from "./service-key.ts";
 
-/** One file, either way, takes at most this long. */
-export const CHAT_FILE_MS = 5 * 60_000;
+/** One of a bot's files takes at most this long to hand over. */
+const CHAT_FILE_MS = 5 * 60_000;
+/** All the files of one message take at most this long to come: the service has them no longer. */
+export const CHAT_FILES_MS = 10 * 60_000;
 /** A file that didn't come is asked for once more, after this long. */
 const AGAIN_MS = 3_000;
 
@@ -55,8 +57,8 @@ export interface ChatFilesOptions {
   uploads: Pick<Uploads, "callers">;
   /** The bytes of a file in a task. */
   bytes: (taskId: string, fileId: string) => Uint8Array | undefined;
-  /** Resolves once the service can be reached, or false after a while. */
-  reach: () => Promise<boolean>;
+  /** Resolves once the service can be reached, or false when it can't within `ms`. */
+  reach: (ms: number) => Promise<boolean>;
 }
 
 /** What came of a hand-over: `unsent` surely never left. */
@@ -89,31 +91,44 @@ export class ChatFiles {
       method,
       headers,
       redirect: "error",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(CHAT_FILE_MS)]),
+      signal,
       ...(body && { body: body as Uint8Array<ArrayBuffer> }),
     });
   }
 
-  /** Brings the person's files into the task, in order; `missing` names those that didn't come. */
+  /**
+   * Brings the person's files into the task, in order, and no more than `room` bytes of them;
+   * `missing` names those that didn't come.
+   */
   async take(
-    { linkId, service, taskId }: { linkId: string; service: ChatService; taskId: string },
+    from: { linkId: string; service: ChatService; taskId: string; room: number },
     files: readonly ChatServiceFile[],
-    signal: AbortSignal,
+    closing: AbortSignal,
   ): Promise<{ ids: string[]; missing: string[] }> {
+    const { linkId, service, taskId } = from;
+    let { room } = from;
+    const { clock, reach } = this.#options;
+    const until = clock.now() + CHAT_FILES_MS;
+    const over = new AbortController();
+    const stop = clock.after(CHAT_FILES_MS, () => over.abort());
+    const signal = AbortSignal.any([closing, over.signal]);
     const ids: string[] = [];
     const missing: string[] = [];
     for (const file of files) {
       const name = nameOf(file);
       let id: string | undefined;
-      if (file.size <= CHAT_FILE_MAX_BYTES[service])
+      if (file.size <= CHAT_FILE_MAX_BYTES[service] && file.size <= room) {
+        room -= file.size;
         for (let tries = 0; id === undefined && tries < 2 && !signal.aborted; tries++) {
           if (tries > 0) await this.#pause(AGAIN_MS);
-          if (await this.#options.reach())
+          if (await reach(until - clock.now()))
             id = await this.#one(linkId, taskId, { ...file, name }, signal).catch(() => undefined);
         }
+      }
       if (id === undefined) missing.push(name);
       else ids.push(id);
     }
+    stop();
     return { ids, missing };
   }
 
@@ -178,7 +193,7 @@ export class ChatFiles {
     };
     let value: unknown;
     try {
-      const { signal } = new AbortController();
+      const signal = AbortSignal.timeout(CHAT_FILE_MS);
       const response = await this.#request("POST", chatFilePath(linkId), signal, given, bytes);
       if (response.status !== 200) {
         await response.body?.cancel();

@@ -663,7 +663,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const whoseLinks = (connection: Connection): string => {
     if (options.serviceLinks === undefined) return "";
     const from = fromOf(connection.scopes ?? [], connection.deviceId);
-    return from === undefined ? "" : `${from.allowed} ${from.owner} ${from.person ?? ""}`;
+    // A linking is shown on the device it began on alone.
+    return from === undefined
+      ? ""
+      : `${from.allowed} ${from.owner} ${from.person ?? ""} ${from.device ?? ""}`;
   };
   const shellKey = (connection: Connection): string =>
     `${seesAccounts(connection)}|${lan !== undefined && seesLan(connection)}|${seesMachines(connection)}|${letsIn(connection)}|${whoseLinks(connection)}|${[...connection.kinds].sort().join(",")}`;

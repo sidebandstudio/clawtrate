@@ -110,6 +110,23 @@ it("#4187: a card names the files that go with the answer, and they go once it i
   expect(service.handed).toMatchObject([{ name: "plan.txt" }]);
 });
 
+it("#4187: an answer with more files than a card can name is shown in Clawtrate alone", async () => {
+  const names = ["a", "b", "c"].map((letter) => `${letter.repeat(180)}.txt`);
+  const { engine, linkId, service } = await handing(
+    Object.fromEntries(names.map((name) => [name, "Nine boats."])),
+    CHANNEL.placeId,
+  );
+  service.deliver(linkId, { threadId: "100.1" });
+  await soon(() =>
+    expect(service.posted.at(-1)?.what).toEqual({ as: "status", status: "waiting" }),
+  );
+  expect(service.cards()).toEqual([]);
+  const [waits] = await engine.waiting();
+  expect(waits!.reply!.files.map(({ name }) => name).sort()).toEqual(names);
+  await engine.call("post", { seq: waits!.seq, digest: waits!.reply!.digest });
+  expect(service.handed).toHaveLength(3);
+});
+
 it("#4187: a file that isn't taken posts nothing twice, and goes when the person asks again", async () => {
   const { engine, linkId, service } = await handing({ "plan.txt": "Nine boats." });
   service.filing = () => 503;
