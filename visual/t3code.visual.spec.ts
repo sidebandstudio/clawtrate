@@ -1,7 +1,8 @@
 // T3 Code in Settings › Connections and its owner's cards, dark, at 1440 and at phone width: its row
 // with the switch, beside other rows and alone, on a device that may not turn it, and how it is
 // added where it isn't there (apps/desktop/src/fixture/t3code.ts); and the cards that ask before a
-// bot reaches it, on the owner's device and on another. How the card in the chat looks is in
+// bot reaches it, on the owner's device and on another; and the card in the chat once the engine
+// asks what became of the thread, with the message that says so. How that card looks before is in
 // cards.visual.spec.ts.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, Transcript } from "../packages/core/src/index.ts";
@@ -161,6 +162,41 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Install T3 Code on studio and turn on its t3 command in its Settings, under About.",
       );
       await picture(dialog, `t3-code-add-dark-${size.name}.png`);
+    });
+
+    for (const [scene, word] of [
+      ["t3-working", "Working"],
+      ["t3-waiting", "Waiting for you"],
+      ["t3-finished", "Finished"],
+      ["t3-run-failed", "Failed"],
+      ["t3-run-stopped", "Stopped"],
+      ["t3-expired", "Sent"],
+    ] as const)
+      test(`#49: the card of a thread the engine asks about, ${scene}: one word, folded and open`, async ({
+        page,
+      }) => {
+        await openFixture(page, `scene=${scene}`);
+        const card = page.getByTestId("t3-card");
+        await expect(card.locator("summary .state")).toHaveText(word);
+        await expect(card.locator("button, a")).toHaveCount(0);
+        await picture(card, `t3-code-${scene}-folded-dark-${size.name}.png`);
+        await card.locator("summary").click();
+        await picture(card, `t3-code-${scene}-dark-${size.name}.png`);
+      });
+
+    test("#49: the news of a thread is a message from T3 Code, with its own mark", async ({
+      page,
+    }) => {
+      await openFixture(page, "scene=t3-heard");
+      const line = page.getByTestId("received-card");
+      await expect(line.locator("summary")).toContainText("Message from");
+      await expect(line.locator(".peer-line-who")).toHaveText("T3 Code");
+      await expect(line.locator("summary .agent-mark svg")).toBeVisible();
+      await expect(line.locator("summary .avatar")).toHaveCount(0);
+      await picture(line, `t3-code-heard-folded-dark-${size.name}.png`);
+      await line.locator("summary").click();
+      await expect(line).toContainText("a test covers it.");
+      await picture(line, `t3-code-heard-dark-${size.name}.png`);
     });
 
     for (const [name, asks, may] of [

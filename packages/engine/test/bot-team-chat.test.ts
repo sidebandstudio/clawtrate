@@ -357,6 +357,26 @@ describe("Stop in a bot team's chat", () => {
     expect(late.map(({ text }) => text)).toEqual(["Two flats", "Booked"]);
   });
 
+  it("#49: news of a T3 Code thread that waits is kept for the next run", () => {
+    const e = homes();
+    const chat = e.chat();
+    e.commit("settings.set", { t3Code: true });
+    const lead = e.says(chat);
+    const call = { id: "sent-1", ...lead, tool: "send", threadId: "thread-a", sent: "Hi." };
+    e.commit("t3.call", { ...call, project: "project-1" });
+    e.commit("t3.call", { id: "sent-1", outcome: "sent" });
+    const text = "The T3 Code thread is done.";
+    e.commit("t3.heard", { ids: ["sent-1"], heard: "finished", text });
+    expect(e.turns(chat).map(({ status }) => status)).toEqual(["running", "queued"]);
+    e.commit("botTeam.stop", { taskId: chat });
+    e.ends(lead, "stopped");
+    expect(e.atWork()).toEqual([]);
+    expect(e.messages(chat).filter(({ t3Code }) => t3Code)).toMatchObject([{ text }]);
+    const next = e.says(chat);
+    const late = e.record().view((state) => state.lateReplies(next.turnId));
+    expect(late.map((each) => each.text)).toEqual([text]);
+  });
+
   it("#4322: takes back a retry, and leaves what the person started by themselves", () => {
     const e = homes();
     const chat = e.chat();

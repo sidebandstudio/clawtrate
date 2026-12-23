@@ -285,6 +285,8 @@ export type Step = {
     outcome: "unknown" | "sent" | "queued" | "answered" | "refused" | "failed";
     /** Why nothing was sent, or why it isn't known. */
     reason?: string;
+    /** What T3 Code last said of the thread since, once it got there (`T3Call.watch`). */
+    watch?: "working" | "waiting" | "finished" | "failed" | "stopped" | "expired";
   };
   /**
    * On the engine, a call its own tool handler took, as its record says (`WorkItem.engineTool`):

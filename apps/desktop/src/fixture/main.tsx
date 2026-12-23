@@ -100,7 +100,7 @@ function seedPreferences() {
   }
   // A card scene opens its own task unless the address names one.
   const card = isCardScene(params.get("scene"))
-    ? params.get("scene")!.startsWith("received")
+    ? params.get("scene")!.startsWith("received") || params.get("scene") === "t3-heard"
       ? CARD_TASKS.marlow
       : CARD_TASKS.otto
     : null;

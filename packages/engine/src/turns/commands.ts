@@ -302,6 +302,8 @@ export function sendToTask(
     via?: ChatService;
     /** The engine's word that a run asked for didn't finish. */
     unfinished?: Message["unfinished"];
+    /** The engine's word on a T3 Code thread (`t3code/heard.ts`). */
+    t3Code?: Message["t3Code"];
     /** The number of the link's switch it may start real work under (`chat/work.ts`). */
     work?: number;
     /** It holds someone else's words. */
@@ -1307,7 +1309,8 @@ function repliedTo(state: StateView, task: Task, id: unknown): MessageReply | nu
   const files = message.file === null ? message.files : [message.file];
   const words = message.text.trim() || files.map((file) => file.name).join(", ");
   const by = writerOf(state, task, message);
-  const from = by === null ? null : (state.bot(by)?.name ?? null);
+  const bot = by === null ? null : (state.bot(by)?.name ?? null);
+  const from = message.t3Code === undefined ? bot : "T3 Code";
   return { messageId: message.id, text: cleanText(words, REPLY_PREVIEW_CHARS), from };
 }
 

@@ -37,6 +37,8 @@ export const WORK_MIGRATION = 111;
 export const MAIL_HISTORY_MIGRATION = 112;
 /** Which limit a one-time routine that didn't run came at (`checkins/state.ts`). Its number is here alone. */
 export const DAY_SKIPPED_MIGRATION = 113;
+/** What becomes of a T3 Code thread a bot wrote to (`t3code/heard.ts`). Its number is given here alone. */
+export const T3_WATCH_MIGRATION = 114;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2225,6 +2227,18 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // The time of a one-time routine that didn't run (`week_skipped_slot`) came at its bot's daily
     // run limit, 1, rather than its weekly one. Null for one from before, which came at the weekly.
     sql: "ALTER TABLE check_ins ADD COLUMN skipped_daily INTEGER;",
+  },
+  {
+    version: T3_WATCH_MIGRATION,
+    // What the engine last heard of the thread a call went to: `working` or `waiting` while it asks
+    // T3 Code, then how it ended, `expired` once it stopped after a day, or `ended` once it asks no
+    // more for another reason; null for a call that never got there, or from before. `told_waiting` is 1 once the bot heard that the thread waits.
+    sql: `
+      ALTER TABLE t3_calls ADD COLUMN watch TEXT CHECK (watch IN ('working', 'waiting',
+        'finished', 'failed', 'stopped', 'expired', 'ended'));
+      ALTER TABLE t3_calls ADD COLUMN told_waiting INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX t3_calls_watched ON t3_calls (at) WHERE watch IN ('working', 'waiting');
+    `,
   },
 ];
 

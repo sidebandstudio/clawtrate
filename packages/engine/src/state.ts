@@ -241,7 +241,14 @@ function keptLine(
   row: Row,
 ): Pick<
   Message,
-  "line" | "limitLowered" | "weekLowered" | "unfinished" | "weekLine" | "chatGiven" | "chatStopped"
+  | "line"
+  | "limitLowered"
+  | "weekLowered"
+  | "unfinished"
+  | "t3Code"
+  | "weekLine"
+  | "chatGiven"
+  | "chatStopped"
 > {
   if (row.line_json == null) return { line: lineOf(row) };
   const line = JSON.parse(String(row.line_json)) as
@@ -250,6 +257,7 @@ function keptLine(
         | Message["limitLowered"]
         | Message["weekLowered"]
         | Message["unfinished"]
+        | Message["t3Code"]
         | Message["weekLine"]
         | Message["chatStopped"]
       >
@@ -263,6 +271,7 @@ function keptLine(
   }
   if (line.kind === "team-chat-stopped") return { line: null, chatStopped: line };
   if (line.kind === "run-unfinished") return { line: null, unfinished: line };
+  if (line.kind === "t3-thread") return { line: null, t3Code: line };
   if (
     line.kind === "week-limit-reached" ||
     line.kind === "week-uncounted" ||
@@ -775,6 +784,7 @@ export const PROJECTORS: Record<string, Projector> = {
       event.payload.limitLowered ??
       event.payload.weekLowered ??
       event.payload.unfinished ??
+      event.payload.t3Code ??
       event.payload.chatStopped ??
       event.payload.routineSkipped ??
       weekLine ??
@@ -834,10 +844,13 @@ export const PROJECTORS: Record<string, Projector> = {
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);
     const { startsTurn } = event.payload;
-    // A late message from another bot is news in its task, and so is its bot's limit reached.
+    // A late message from another bot, or of a T3 Code thread, is news in its task, and so is its
+    // bot's limit reached.
     // Returned answers of this bot follow the same read rule as its other answers, based on who
     // follows the task.
-    const late = typeof event.payload.fromTask === "string" && typeof startsTurn !== "string";
+    const late =
+      (typeof event.payload.fromTask === "string" || event.payload.t3Code != null) &&
+      typeof startsTurn !== "string";
     if (weekLine !== undefined) keepWeekTold(db, weekLine, event.occurredAt);
     if (
       (late && event.payload.role === "person") ||

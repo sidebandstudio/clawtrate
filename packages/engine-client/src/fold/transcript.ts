@@ -666,7 +666,8 @@ type Named = { id: string; name: string };
  * another bot: one whose item's `sender` is `bot` (`senderOf`), so a routine's never is. Who sent
  * it is the message's own `fromBot`, never the task's `startedBy` or where the message sits, and it
  * is named as `bots` names that bot. The task it came from is its own `fromTask` on a reply that
- * came back, else `startedBy`'s only when that names the same bot.
+ * came back, else `startedBy`'s only when that names the same bot. The engine's word on a T3 Code
+ * thread is from T3 Code, and no bot's.
  */
 function incomingOf(
   message: Message,
@@ -674,6 +675,17 @@ function incomingOf(
   botNames: ReadonlyMap<string, string>,
 ): InterSessionMessage | null {
   if (senderOf(message) !== "bot" || task === null) return null;
+  if (message.t3Code !== undefined)
+    return {
+      itemId: message.id,
+      text: message.text,
+      sourceSessionKey: null,
+      sourceTool: null,
+      senderLabel: "T3 Code",
+      senderAgentId: null,
+      timestamp: message.createdAt,
+      t3Code: true,
+    };
   const from =
     message.fromTask ?? (task.startedBy?.botId === message.fromBot ? task.startedBy.taskId : null);
   return {

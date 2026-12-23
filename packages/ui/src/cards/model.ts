@@ -803,9 +803,21 @@ export const T3_KEYS: Record<T3CodeCard["state"], MessagedKey> = {
   sent: "sent",
   queued: "sent",
   answered: "sent",
+  working: "working",
+  waiting: "recipient-waiting",
+  finished: "finished",
+  failed: "recipient-failed",
+  stopped: "recipient-stopped",
+  expired: "sent",
   "not-sent": "refused",
   unknown: "delivery-unknown",
 };
+
+/** Its state word: a thread that waits for the person, failed or was stopped has a bot's task's. */
+export const t3Word = ({ state }: T3CodeCard): string =>
+  state === "waiting" || state === "failed" || state === "stopped"
+    ? STARTED_STATES[state][1]
+    : MESSAGED_STATES[T3_KEYS[state]][1];
 
 function senderStopped(run: Pick<Run, "state"> | undefined): boolean {
   return run?.state === "stopped" || run?.state === "stopping" || run?.state === "cancelled";
@@ -909,7 +921,7 @@ export function t3Sent({ call, textCut }: T3CodeCard, raw?: StepRaw | null): Sen
 }
 type SentText = { text: string; cut: boolean };
 
-export function t3Note({ call, state }: T3CodeCard): string {
+export function t3Note({ call, state }: T3CodeCard, bot: string): string {
   switch (state) {
     case "sending":
       return "T3 Code hasn't answered yet.";
@@ -921,6 +933,18 @@ export function t3Note({ call, state }: T3CodeCard): string {
       return "T3 Code got it. It starts once the thread finishes what it's doing.";
     case "answered":
       return "T3 Code took it as the answer it was waiting for.";
+    case "working":
+      return `T3 Code is working on it. ${bot} hears when it's done.`;
+    case "waiting":
+      return "That thread is waiting for your answer in T3 Code.";
+    case "finished":
+      return "That thread is done.";
+    case "failed":
+      return "T3 Code got it, and its run in that thread failed.";
+    case "stopped":
+      return "T3 Code got it, and its run in that thread was stopped.";
+    case "expired":
+      return "Clawtrate stopped checking on this after a day. See how it went in T3 Code.";
     case "not-sent":
       return call.reason ?? "Nothing was sent.";
     case "unknown":
