@@ -36,7 +36,7 @@ import {
   type ReactNode,
 } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   DEVICE_SWITCHES,
   SETTINGS_WORDS,
@@ -73,6 +73,7 @@ const native = vi.hoisted(() => ({
       (options: { title: string; options: string[] }, choose: (index: number) => void) => void
     >(),
   openURL: vi.fn(async (_url: string) => {}),
+  window: { width: 390, height: 844, fontScale: 1 },
   app: {
     currentState: "active",
     addEventListener: vi.fn(() => ({ remove: () => {} })),
@@ -89,7 +90,7 @@ vi.mock("react-native", async () => {
     Image: "Image",
     Keyboard: { dismiss: () => {} },
     Settings: native.settings,
-    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
+    useWindowDimensions: () => native.window,
     Text: "Text",
     ScrollView: "ScrollView",
     Pressable: "Pressable",
@@ -2635,6 +2636,60 @@ describe("Providers in iPhone Settings on the engine", () => {
     expect(renderer.root.findAll((node) => node.props.testID === "providers-sign-in-kiro")).toEqual(
       [],
     );
+  });
+
+  it("#4924: at the largest text size, a Providers sign-in command sits whole above a Copy as wide as it", () => {
+    const signedOut = {
+      ...extra,
+      accounts: {
+        ...accounts,
+        accounts: [account("opencode:opencode", { status: "missing" })],
+        bindings: [],
+      },
+      engineAgents: [
+        { agent: "opencode", state: "not-signed-in", signInCommand: "opencode auth login" },
+      ] as EngineAgent[],
+    };
+    const flat = (style: unknown): Record<string, unknown> =>
+      Object.assign({}, ...[style].flat(9).filter(Boolean));
+    onTestFinished(() => void (native.window.fontScale = 1));
+    const drawn = (fontScale: number) => {
+      native.window.fontScale = fontScale;
+      const { renderer } = settings(
+        vi.fn(async () => undefined),
+        connected,
+        null,
+        () => {},
+        undefined,
+        true,
+        {},
+        signedOut,
+      );
+      press(renderer, "providers-open");
+      const command = renderer.root.find(
+        (node) => (node.type as unknown) === "Text" && textOf(node) === "opencode auth login",
+      );
+      const copy = renderer.root.find(
+        (node) =>
+          (node.type as unknown) === "Pressable" && node.props.testID === "providers-copy-opencode",
+      );
+      const box = command.parent!.parent!;
+      expect(box.findAll((node) => node === command || node === copy)).toEqual([command, copy]);
+      expect(command.props.selectable).toBe(true);
+      return {
+        box: flat(box.props.style),
+        command: flat(command.props.style),
+        copy: flat(copy.props.style({ pressed: false })),
+      };
+    };
+    const large = drawn(3.12);
+    expect(large.box).toMatchObject({ flexDirection: "column", alignItems: "stretch" });
+    expect(large.command.flex).toBeUndefined();
+    expect(large.copy.alignSelf).toBe("stretch");
+    const usual = drawn(1);
+    expect(usual.box).toMatchObject({ flexDirection: "row", alignItems: "center" });
+    expect(usual.command.flex).toBe(1);
+    expect(usual.copy.alignSelf).toBe("flex-start");
   });
 
   it("#3064: a signed-out named subscription keeps the computer referral, since the command signs in another folder", () => {
