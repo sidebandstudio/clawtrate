@@ -590,6 +590,7 @@
             <div class="rail-fold">
               <ol class="rail-tasks">
                 <li><a href="#where-settings-live">Where settings live</a></li>
+                <li><a href="#ask-a-bot-to-change">Ask a bot to change settings</a></li>
                 <li><a href="#weekly-limit">Set a bot’s weekly limit</a></li>
                 <li><a href="#share-a-skill">Share a skill</a></li>
                 <li><a href="#dictate-language">Dictate in another language</a></li>
@@ -1504,8 +1505,8 @@
               >
             </h3>
             <p>
-              Open <b>Settings</b> → <b>Computers</b> → <b>Add a computer</b>. Enter the name you
-              use with ssh, or choose <b>Have a setup code?</b> if that computer made one. Check the
+              Open <b>Settings</b> → <b>Computers</b> → <b>Add computer</b>. Enter the name you use
+              with ssh, or choose <b>Have a setup code?</b> if that computer made one. Check the
               computer and account in the setup screen, then follow the steps to start the engine
               there. Set up the agent program on that machine. A bot there uses that machine’s
               programs, files and sign-in.
@@ -1515,6 +1516,11 @@
               and each bot’s row names its computer. A computer that is offline stays in the list
               with <b>Retry</b>. When you make a bot with more than one computer, choose where it
               lives under <b>Machine</b> on the <b>Runs on</b> step.
+            </p>
+            <p>
+              When you remove a computer added over SSH, its bots stop, and the bots and their files
+              stay on that computer. A computer added with a code only leaves your list, and its
+              bots keep working.
             </p>
           </section>
           <section class="sec" id="mark-as-yours" aria-labelledby="mark-as-yours-title">
@@ -1904,7 +1910,9 @@
             <p>
               The bot uses the same keyboard and mouse as you, so it makes way for you. It stops
               when you type, click or move the mouse, and goes on once you’ve stopped. What you type
-              just as it stops can land in the app the bot is using.
+              just as it stops can land in the app the bot is using. When the bot notices a macOS
+              Screen Sharing session start or end, it pauses for about 10 seconds, longer if it
+              keeps happening.
             </p>
             <p>
               If you keep using the Mac, the bot ends its run and asks you to tell it when it can go
@@ -2222,20 +2230,76 @@
                 default, alongside <b>Neutral</b>.
               </li>
             </ul>
+          </section>
+          <section class="sec" id="ask-a-bot-to-change" aria-labelledby="ask-a-bot-to-change-title">
+            <h3 id="ask-a-bot-to-change-title">
+              Ask a bot to change settings<a
+                class="mark"
+                href="#ask-a-bot-to-change"
+                aria-label="Link to Ask a bot to change settings"
+                >#</a
+              >
+            </h3>
             <p>
-              You can also ask a bot to choose which subscription new Claude Code or Codex bots
-              start on, to rename a subscription you added or to set how long a reply may run. The
-              chat shows the change in one line. On a computer, that line has <b>Undo</b>. If your
-              own message didn’t start the run, as in a routine, a card asks you first. A bot that
-              asks before changes always shows the card.
+              Ask in your own words, such as “Call mini-2 Office.” A line in the chat says what
+              changed. On a computer, that line has <b>Undo</b> when the table below allows it.
+              Where the table says <b>Sometimes</b>, a card asks first if the bot asks before
+              changes or if your own message didn’t start the run, as in a routine.
             </p>
+            <div class="table">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">What you can ask for</th>
+                    <th scope="col">A card asks first</th>
+                    <th scope="col">Undo</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>
+                      Choose which subscription new Claude Code or Codex bots start on, rename a
+                      subscription you added, or set how long a reply may run
+                    </td>
+                    <td>Sometimes</td>
+                    <td>Yes</td>
+                  </tr>
+                  <tr>
+                    <td>Rename one of your other computers</td>
+                    <td>If the bot asks before changes</td>
+                    <td>Yes</td>
+                  </tr>
+                  <tr>
+                    <td>Add a computer that your Mac has found</td>
+                    <td>If the bot asks before changes, or if your message didn’t name it</td>
+                    <td>No</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      Have the bot stop taking messages from your other bots, stop reading
+                      <b>About you</b>, or ask again before something you always allowed
+                    </td>
+                    <td>Only in a routine</td>
+                    <td>Yes</td>
+                  </tr>
+                  <tr>
+                    <td>Let the bot take messages or read <b>About you</b> again</td>
+                    <td>Always</td>
+                    <td>Yes</td>
+                  </tr>
+                  <tr>
+                    <td>Remove one of your other computers</td>
+                    <td>Always</td>
+                    <td>No</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
             <p>
-              A bot can also give up some of its own access when you ask. It can stop taking
-              messages from one of your other bots or from all of them, stop reading
-              <b>About you</b>, or ask again before something you always allowed. When you ask in a
-              message, it happens without a card. In a routine, a card asks you first. The chat
-              shows the change in one line, and on a computer that line has <b>Undo</b>. If you ask
-              the bot to take messages or read <b>About you</b> again, a card always asks you first.
+              A bot changes your list of computers only when you ask in your own message, from the
+              computer the bot lives on or <a href="#mark-as-yours">a device marked as yours</a>.
+              Keep Clawtrate open on your Mac to carry out the change. Only a bot on that Mac can
+              add or remove a computer. A bot on another computer can still rename one.
             </p>
           </section>
           <section class="sec" id="weekly-limit" aria-labelledby="weekly-limit-title">
