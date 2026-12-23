@@ -145,6 +145,8 @@ async function ran(
     taskId,
     scripted,
     shown: record.snapshot(taskId),
+    /** What the task's next turn is shown to start with. */
+    preview: (await runner.preview(taskId))?.parts.map((part) => part.text).join(""),
     /** The chat's rows as an app that follows the task hears of them. */
     live: rowsOf(said.map((event) => event.payload as Frame)),
     /** The tasks Bo was given. */
@@ -328,6 +330,20 @@ describe("#4320: rules about Clawtrate's own tools", () => {
       expect(e.scripted.opened[0]?.rules?.deny).toEqual([...deny]);
     },
   );
+
+  it("#4320: what a bot's next turn is shown to start with names the tools the run is told it asks about, and none its rules turn off", async () => {
+    const e = await ran("claude", [SEND], [DONE], [], [SEND, MESSAGE_BOT], { askFirst: true });
+    expect(e.scripted.opened).toHaveLength(1);
+    const asks = "The person is asked before each use of message_bot:";
+    expect(e.scripted.opened[0]?.instructions).toContain(asks);
+    expect(e.preview).toContain(asks);
+    const none = await ran("claude", [SEND], [DONE], [], [SEND], { askFirst: true });
+    expect(none.scripted.opened).toHaveLength(1);
+    for (const text of [none.scripted.opened[0]?.instructions, none.preview]) {
+      expect(text).toContain("message_bot");
+      expect(text).not.toContain("The person is asked before each use of");
+    }
+  });
 
   it.each(["claude", "codex"] as const)(
     "#4320: a whole server a bot on %s can't be held to ask about counts with one of its tools turned off, and not with all of it",

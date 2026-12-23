@@ -531,9 +531,10 @@ function toolLine(pattern: string, deny: readonly string[]): Omit<ToolLine, "pat
 }
 
 /**
- * The bot's Ask first list as lines, in the order it was set; the routines' tools are one. What its
- * rules turn off isn't in it: the engine goes by them first, and the page shows a tool once. One a
- * program held to `held` can't be asked about says so in `asks`, and shows whenever it stops the bot.
+ * The bot's Ask first list as lines, in the order it was set. What its rules turn off isn't in it:
+ * the engine goes by them first. The routines' tools are one line, there while any of them is left,
+ * and it takes them all off the list. One a program held to `held` can't be asked about says so in
+ * `asks`.
  */
 export function askRows(
   askFirst: readonly string[],
@@ -542,14 +543,12 @@ export function askRows(
 ): ToolLine[] {
   const rows = new Map<string, ToolLine>();
   for (const pattern of askFirst) {
-    const own = ownOf(pattern);
-    const asks = held.includes(askKind(pattern));
     if (covers(deny, pattern)) continue;
-    if (asks && own && deny.some((each) => ownOf(each) === own)) continue;
     const line = toolLine(pattern, deny);
-    const row = rows.get(line.key);
-    if (row) row.patterns.push(pattern);
-    else rows.set(line.key, { ...line, patterns: [pattern], asks });
+    if (rows.has(line.key)) continue;
+    const own = ownOf(pattern);
+    const patterns = own ? askFirst.filter((each) => ownOf(each) === own) : [pattern];
+    rows.set(line.key, { ...line, patterns, asks: held.includes(askKind(pattern)) });
   }
   return [...rows.values()];
 }

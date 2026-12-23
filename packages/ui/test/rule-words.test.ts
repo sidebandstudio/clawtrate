@@ -450,8 +450,10 @@ describe("#4320: the tools a bot asks about first", () => {
   it("#4320: a tool another device left on both lists shows once, as turned off", () => {
     const both = ["mcp__mail__send", own("message_bot"), ...ROUTINES.map(own)];
     expect(titles(both, both)).toEqual([]);
+    // With one of the routines' tools off, the others still ask.
     expect(titles(both, ["mcp__mail", own("pause_routine")])).toEqual([
       ["Message another bot", "Starts a task with that bot."],
+      ["Change routines", "Makes, changes, pauses, resumes or removes one."],
     ]);
     expect(titles(["mcp__mail"], ["mcp__mail__send"])).toEqual([
       ["Use mail", "mail's other tools, new ones too."],
@@ -543,7 +545,11 @@ describe("#4320: the tools a bot asks about first", () => {
       "Change routines",
     ]);
     const kiro = { tools: [], connected: false, held: [] };
-    // One of the routines' tools turned off leaves the others to stop it.
+    // One of the routines' tools turned off leaves the others, to be asked about or to stop it.
+    expect(said("codex", codex, ["mcp__mail__send", own("pause_routine")])).toEqual([
+      ["Message another bot", null],
+      ["Change routines", null],
+    ]);
     expect(said("kiro", kiro, ["mcp__mail", own("pause_routine")])).toEqual([
       ["Message another bot", stops("Kiro")],
       ["Change routines", stops("Kiro")],
@@ -568,7 +574,10 @@ describe("#4320: the tools a bot asks about first", () => {
     expect(pageSummary({ rules: set(["shell"]), askFirst: deny })).toBe(
       "1 rule, enforced · 1 ask first",
     );
-    expect(askRows(deny)).toMatchObject([{ title: "Change routines", patterns: deny }]);
+    // Each of them taken off, one its rules turn off included, and no row with all of them off.
+    for (const off of [[], [own("pause_routine")]])
+      expect(askRows(deny, off)).toMatchObject([{ title: "Change routines", patterns: deny }]);
+    expect(askRows(deny, deny)).toEqual([]);
   });
 
   it("#4320: the chat names a blocked tool of Clawtrate's own as the Rules page does", () => {
