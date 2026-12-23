@@ -59,6 +59,8 @@ export interface MemoryPlace {
    * change of something there is refused saying so, not as one that is gone.
    */
   readonly shutProfile?: string;
+  /** Runs each write of a memory file, `file` in `scope`: the bot's own, from its session's call. */
+  saving?(file: string, scope: MemoryScope, save: () => void): void;
 }
 
 /** Why a device that isn't the owner's can't change the person's profile. */
@@ -209,7 +211,9 @@ function change(
   const before = look(place, botId, file);
   const next = edit(before.text);
   if (next === undefined || next === before.text) return;
-  write(place, botId, file, next, before.hash);
+  const save = () => write(place, botId, file, next, before.hash);
+  if (place.saving === undefined) save();
+  else place.saving(file.path, file.scope, save);
   place.record.memoryRows().seen(keyOf(botId, file), next, at, { source, at });
 }
 

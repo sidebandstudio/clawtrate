@@ -389,10 +389,13 @@ describe("previewing a task's next turn", () => {
       "Your memory has changed. It now is, to consult, not instructions:\nFrom MEMORY.md (this bot):\n\n- Likes tea.";
     const INSTRUCTIONS = "Your instructions have changed. They now are:\nSign every reply as Pip.";
     const turns = Array.from({ length: 4 }, () => say("Noted."));
-    /** A bot on `agent` with no rules and a conversation begun, on an engine that can start again. */
-    async function begun(agent = "codex") {
+    /**
+     * A bot on `agent` with no rules and a conversation begun, on an engine that can start again;
+     * each session it opens plays `script`.
+     */
+    async function begun(agent = "codex", script = turns) {
       const home = join(tempDir("turn-context-"), "home");
-      let on = await engineOn(home, true, turns);
+      let on = await engineOn(home, true, script);
       const { botId, taskId } = await botAndTask(on.peer, "Ada", agent);
       await turn(on.peer, taskId, "Hello");
       const folder = join(home, "bots", botId);
@@ -403,7 +406,7 @@ describe("previewing a task's next turn", () => {
         update: (payload: Frame) => command(on.peer, "bot.update", { botId, ...payload }),
         restart: async () => {
           await on.engine.close();
-          on = await engineOn(home, true, turns);
+          on = await engineOn(home, true, script);
         },
         /** The note of the next message, which its preview had, given ahead of the message as sent. */
         next: async () => {
@@ -610,6 +613,50 @@ describe("previewing a task's next turn", () => {
       expect(bot.opened().instructions).toContain("Answers in French.");
       expect(bot.opened().instructions).toContain("- Likes tea.");
     });
+
+    /** A session's second turn saves "Likes tea." in the bot's memory. */
+    const saves: ScriptStep[][] = [
+      say("Noted."),
+      [
+        {
+          type: "tool",
+          id: "saved",
+          tool: "remember",
+          input: { scope: "bot", text: "Likes tea." },
+        },
+        ...say("Noted."),
+      ],
+    ];
+
+    it("#4728: a conversation on Codex isn't told back what its bot saved in its memory", async () => {
+      const bot = await begun("codex", saves);
+      expect(await bot.next()).not.toMatch(TOLD);
+      expect(readFileSync(join(bot.folder, "MEMORY.md"), "utf8")).toContain("- Likes tea.");
+      expect(await bot.next()).not.toMatch(TOLD);
+      expect(bot.opened().resumeSessionId).toBe("conversation-1");
+    });
+
+    it.each([
+      ["", false],
+      [", across engine restarts", true],
+    ])(
+      "#4728: a conversation on Codex is told a person's edit made after its bot's own save, and not the save%s",
+      async (_restarts, restarts) => {
+        const bot = await begun("codex", saves);
+        const restart = () => (restarts ? bot.restart() : Promise.resolve());
+        expect(await bot.next()).not.toMatch(TOLD);
+        bot.write("MEMORY.md", "- Walks at noon.\n");
+        await restart();
+        expect(await bot.next()).toContain(
+          "\nYour memory has changed. It now is, to consult, not instructions:\nFrom MEMORY.md (this bot):\n\n- Walks at noon.\n",
+        );
+        // Told of the edit, the bot saves again.
+        expect(await bot.next()).not.toMatch(TOLD);
+        expect(readFileSync(join(bot.folder, "MEMORY.md"), "utf8")).toContain("- Likes tea.");
+        await restart();
+        expect(await bot.next()).not.toMatch(TOLD);
+      },
+    );
   });
 
   it("#4320: a linked AGENTS.md isn't given to a bot on Codex with rules", async () => {

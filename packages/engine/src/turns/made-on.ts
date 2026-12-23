@@ -132,6 +132,27 @@ export function givenAfter(given: string | undefined, now: GivenText): string {
 }
 
 /**
+ * The hashes a conversation that had `given` has once its bot saved the part `part` of its memory,
+ * as `before` and `after` the save have it: the part as saved, only where it had the part as it
+ * was. Every other part, and one it had not, is still told (`changedText`).
+ */
+export function givenSaved(
+  given: string | undefined,
+  part: string,
+  before: GivenText | undefined,
+  after: GivenText | undefined,
+): string | undefined {
+  const hashes = hashesOf(given);
+  const at = PARTS.indexOf(part);
+  const was = before?.parts[part];
+  const now = after?.parts[part];
+  if (given === undefined || was === undefined || now === undefined || hashes[at] !== hashOf(was))
+    return given;
+  hashes[at] = hashOf(now);
+  return kept(engineGave(given), hashes);
+}
+
+/**
  * What changed of the bot's own text since its conversation was given what `given` hashes: each
  * kind as it is now. A part it has no hash of counts as changed unless it is "" now; one not known
  * now is told nothing, and its hash is kept. Undefined when there is nothing to tell or keep.
