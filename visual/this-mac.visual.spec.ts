@@ -60,7 +60,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await onEngine(page);
       await page.getByRole("button", { name: "Get started" }).click();
       const made = page.getByTestId("new-bot");
-      await made.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
+      await made.getByRole("radio", { name: /^Codex/ }).click();
       await made.getByRole("button", { name: "Create bot" }).click();
       const step = page.getByTestId("bot-computer");
       await expect(step.getByRole("radio", { name: /This Mac/ })).toHaveAttribute(

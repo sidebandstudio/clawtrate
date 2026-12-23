@@ -1185,7 +1185,12 @@ export function SearchPalette({
 
     const engineHere = state.connection.engine === true;
     const settingRows: Row[] = settingEntries(engineHere, {
-      access: connectionsListed(engineHere, state.connection.google, state.connections?.accounts),
+      access: connectionsListed(
+        engineHere,
+        state.connection.google,
+        state.connections?.accounts,
+        state.serviceLinks?.offered,
+      ),
       computerUse,
       skills: state.connection.library === true,
       notifications: bridge.notifications !== undefined,
@@ -1492,6 +1497,7 @@ export function SearchPalette({
     state.connection.google,
     state.connection.library,
     state.connections?.accounts,
+    state.serviceLinks?.offered,
     computerUse,
     bridge.notifications,
     bridge.speech?.choice,

@@ -2,7 +2,7 @@
 // page with its bots and its text, what a bot that has its own of that name is told, and a new
 // skill. The skills are made up (apps/desktop/src/fixture/skills.ts); the fixture shares, turns on
 // and refuses as the engine does.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,
   expect,
@@ -66,6 +66,12 @@ for (const size of SIZES.filter((each) => each.phone).concat(WIDE)) {
         await expect(shared.getByRole("button", { name: /^trip-costs/u })).toContainText(
           "Marlow changed its own",
         );
+        const colour = (part: Locator) => part.evaluate((each) => getComputedStyle(each).color);
+        const title = await colour(shared.locator(".sp-title").first());
+        expect(
+          await colour(shared.getByText("Marlow changed its own")),
+          "what asks for a look isn't muted",
+        ).toBe(title);
         await expect(
           skills.getByRole("button", { name: /^packing-list/u }),
           "the same one on two bots is one row",
@@ -75,6 +81,43 @@ for (const size of SIZES.filter((each) => each.phone).concat(WIDE)) {
         await expect(skills.getByRole("button", { name: /^backup-check/u })).toBeVisible();
         await expect(skills.getByRole("button", { name: /^proofread/u })).toHaveCount(0);
       });
+
+      if (size.phone)
+        test("#4321: whose a skill is stands beside its name, or whole on a line of its own", async ({
+          page,
+        }) => {
+          const skills = await openSkills(page, theme);
+          await page.evaluate(() => {
+            (window as unknown as Shown).clawtrateFixture.setState((state) => ({
+              ...state,
+              bots: state.bots.map((bot) =>
+                bot.id === "quartermaster"
+                  ? { ...bot, name: "Quartermaster of the Family Calendar and the Errands" }
+                  : bot,
+              ),
+            }));
+          });
+          /** The name and whose it is in a row: the owner beside it, and all of it in sight. */
+          const placed = (row: string) =>
+            skills.getByRole("button", { name: new RegExp(`^${row}`, "u") }).evaluate((button) => {
+              const [name, whose] = [".sp-title", ".sk-whose"].map((part) =>
+                button.querySelector<HTMLElement>(part)!,
+              );
+              const [title, owner] = [name!, whose!].map((each) => each.getBoundingClientRect());
+              return {
+                beside: owner!.top < title!.bottom,
+                whole:
+                  whose!.scrollWidth <= whose!.clientWidth &&
+                  owner!.right <= button.getBoundingClientRect().right,
+              };
+            });
+          await expect(skills.getByRole("button", { name: /^birthday-list/u })).toContainText(
+            "Quartermaster of the Family Calendar and the Errands's own",
+          );
+          expect(await placed("birthday-list")).toEqual({ beside: false, whole: true });
+          expect(await placed("backup-check")).toEqual({ beside: true, whole: true });
+          await picture(page, name("long-name"));
+        });
 
       test("#4321: a skill's page shows its bots and what it says, and an edit says whom it reaches", async ({
         page,

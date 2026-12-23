@@ -7,6 +7,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CALLS } from "../../../packages/engine/src/calls/on.ts";
 import { APP_ID } from "../src/main/identity.ts";
 import { checkUniversal } from "./mac-slices.ts";
 
@@ -15,7 +16,7 @@ export const SPEECH_ID = `${APP_ID}.speech`;
 
 /** What macOS shows a person when it asks for each, word for word: in the app's and the helper's Info.plist. */
 export const USAGE_STRINGS = {
-  NSMicrophoneUsageDescription: "Clawtrate listens only while you call or dictate to a bot.",
+  NSMicrophoneUsageDescription: `Clawtrate listens only while you ${CALLS ? "call or dictate" : "dictate"} to a bot.`,
   NSSpeechRecognitionUsageDescription: "Clawtrate turns what you say into text on this Mac.",
 } as const;
 

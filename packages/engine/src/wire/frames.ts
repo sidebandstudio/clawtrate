@@ -45,7 +45,7 @@ export interface Task {
   agentSessionId: string | null;
   /** The subscription that conversation was made under: it resumes only under that one. */
   agentSubscription: string | null;
-  /** Where the title came from: first-message, person or agent; null until it has one. */
+  /** Where the title came from: first-message, person, agent or routine; null until it has one. */
   titleSource: string | null;
   pinned: boolean;
   unread: boolean;
@@ -1535,6 +1535,26 @@ export interface AgentRequest {
    * finds them in `prompt`, or is offered no yes when they don't fit there.
    */
   files?: AskedFile[];
+  /**
+   * On an open email: whether the engine takes its Send from this connection, and whether it takes
+   * a no or a skip. As it was when this was sent.
+   */
+  you?: { answer: boolean; decline: boolean };
+  /**
+   * With `you.answer` false: who can send it, the owner. None on a device that is nobody's: that
+   * may be the person who can.
+   */
+  canAnswer?: PersonShown[];
+}
+
+/** Someone of a team as a connection is told of them. */
+export interface PersonShown {
+  /** None for the original owner until they gave one. */
+  name?: string;
+  /** The original owner. */
+  owner?: true;
+  /** The person this connection's device belongs to. */
+  you?: true;
 }
 
 /** Why a message to another bot didn't go, when it was for the files it carries. */
@@ -2458,6 +2478,25 @@ export interface ShellTask extends Task {
    * `OPEN_REQUESTS_MAX`: a request it doesn't list may still be open.
    */
   openRequests?: ShellOpenRequest[];
+  /**
+   * When its last message came that is no routine's run's, neither the routine's message nor what
+   * its bot wrote in that run; null for a task that holds nothing else. Absent from an engine
+   * before it.
+   */
+  activityAt?: number | null;
+  /** The routine one of whose runs made it. Absent on a task a routine keeps all its runs in. */
+  routine?: ShellRoutine;
+}
+
+/** The routine a run's task belongs to, also once the routine is deleted. */
+export interface ShellRoutine {
+  /** Its check-in's id. */
+  id: string;
+  /** Its name now; the task's own title once a deleted one is gone for good. */
+  name: string;
+  /** When the run began. */
+  at: number;
+  deleted?: true;
 }
 
 /** The most open requests a task's `openRequests` lists; past it the list is left out. */
@@ -3140,7 +3179,7 @@ export type RefusalKind =
   | "active-run"
   | "undo-blocked"
   | "undo-unfinished"
-  // A bot has its own skill of a shared one's name, and can have only one.
+  // A bot has its own skill of a shared one's name: asked again with `archiveOwn`, it gives way.
   | "own-skill"
   | ConnectionRefusal;
 export function isConnectionRefusal(kind: unknown): kind is ConnectionRefusal {
@@ -3175,8 +3214,9 @@ export type ServerFrame =
       /** Create receipts can be read and updates and removals honour ifChange. */
       routineGuards?: true;
       /**
-       * It keeps calls: `call.start`, `call.end`, `call.heard` and `call.feedback`, and `call` on
-       * `message.send`. An app offers a call only after this welcome.
+       * A call can be started here (`call.start`) and said in (`call` on `message.send`). An app
+       * offers a call only after this welcome. An engine with calls off leaves it out, refuses a
+       * start, and still takes `call.end`, `call.heard` and `call.feedback` for one from before.
        */
       calls?: true;
       /**
@@ -3221,6 +3261,11 @@ export type ServerFrame =
       skillInventory?: true;
       /** This connection may read the skills bots share (`library.*`), and change them with `manage`. */
       library?: true;
+      /**
+       * It also takes `archiveOwn`, `library.undo`, `library.files` and an edit from a bot's copy.
+       * An app offers what needs them only after this.
+       */
+      libraryOwn?: true;
       /** A paired manager can approve and revoke this Mac's computer use. */
       macComputer?: true;
       /** The Mac accepts grants but has no remote screen or input. */
@@ -3321,6 +3366,8 @@ export type ServerFrame =
       earlier: boolean;
       /** The calls of the messages it carries, and any call on; absent from an engine before calls. */
       calls?: Call[];
+      /** The connection was sent every event before it: the older messages it holds are as they were. */
+      upToDate?: true;
     }
   | ({ t: "task.live" } & LivePiece)
   /**

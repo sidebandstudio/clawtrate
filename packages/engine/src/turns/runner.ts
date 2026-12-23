@@ -35,7 +35,6 @@ import {
   homeChangedLine,
   subscriptionName,
 } from "../subscriptions/record.ts";
-import { subscriptionNameOf } from "../wire/subscription-name.ts";
 import {
   guardMark,
   ROUTINE_REPLY_NOTE,
@@ -1440,13 +1439,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const confirmedHome = (bot: BotSetup) =>
     confirmedOn(bot.subscription ?? bot.agent, bot.home !== undefined);
 
-  /** What Settings calls the subscription `bot` runs on, at a sentence's start. */
+  /** What the subscription `bot` runs on is called (`subscriptionName`). */
   const runsOnName = (bot: BotSetup): string =>
     record.view((state) => {
       const found = state.subscription(bot.subscription ?? bot.agent);
-      return found === undefined
-        ? subscriptionNameOf(bot.agent, null, "start")
-        : subscriptionName(state, found, "start");
+      return found === undefined ? (agentNames[bot.agent] ?? bot.agent) : subscriptionName(found);
     });
 
   const checkHome = (turn: Running, bot: BotSetup): void => {

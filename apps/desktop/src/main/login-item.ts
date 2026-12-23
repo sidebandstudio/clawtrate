@@ -1,12 +1,12 @@
 // Bots on this Mac keep using it after a restart (#4123): once bots live on this Mac's own engine,
 // Clawtrate adds itself to the login items, through macOS's own service, and opened at login it
-// starts as it is after its last window closes (`menu-bar.ts`), with no window and no Dock icon.
+// starts in the menu bar alone (`menu-bar.ts`), with no window and no Dock icon until one opens.
 // macOS's Login Items setting turns it off. Clawtrate adds itself once, and keeps that it did, so
 // a person who removed it there keeps it removed.
 
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { ClawtrateState } from "@clawtrate/core";
-import { staysOnLastClose } from "./menu-bar.ts";
+import { worksWithoutWindow } from "./menu-bar.ts";
 
 /** The login item as macOS keeps it, and the way to add it (`app.setLoginItemSettings`). */
 export type LoginItems = {
@@ -23,7 +23,7 @@ const isAdded = (status: ReturnType<LoginItems["status"]>): boolean =>
 
 /** Bots live on this Mac's own engine: it is the app's, it isn't another computer's, and it lists a bot. */
 export function botsHere(state: Pick<ClawtrateState, "connection" | "bots" | "tasksByBot"> | null) {
-  return state !== null && staysOnLastClose("darwin", state) && state.bots.length > 0;
+  return state !== null && worksWithoutWindow("darwin", state) && state.bots.length > 0;
 }
 
 /**
@@ -80,12 +80,13 @@ export const afterLoginStart = (
 export const UPDATE_RELAUNCH_MS = 10 * 60_000;
 
 /**
- * A quit for an update with no window open (#4317): the time, kept as a file in the data folder, so
- * the new version comes back as the app was, in the menu bar alone. Not kept, it opens its window.
+ * A quit for an update with no window open (#4317): the time, and `dock` when the app had its Dock
+ * icon, kept as a file in the data folder, so the new version comes back as the app was. Not kept,
+ * it opens its window.
  */
-export function closedForUpdate(path: string, now = Date.now()): void {
+export function closedForUpdate(path: string, dock: boolean, now = Date.now()): void {
   try {
-    writeFileSync(path, String(now), { mode: 0o600 });
+    writeFileSync(path, dock ? `${now} dock` : String(now), { mode: 0o600 });
   } catch {
     // The new version opens its window, as after Restart to Update.
   }
@@ -94,16 +95,19 @@ export function closedForUpdate(path: string, now = Date.now()): void {
 /**
  * Whether this launch is the one that follows `closedForUpdate`: read once, and only within
  * `UPDATE_RELAUNCH_MS` of that quit, so a launch of the person's own later still opens the window.
+ * Null when it isn't; else where the app was: in the Dock too, or in the menu bar alone.
  */
-export function cameBackClosed(path: string, now = Date.now()): boolean {
-  let at: number;
+export function cameBackClosed(path: string, now = Date.now()): "dock" | "menu bar" | null {
+  let kept: string[];
   try {
-    at = Number(readFileSync(path, "utf8"));
+    kept = readFileSync(path, "utf8").split(" ");
     rmSync(path, { force: true });
   } catch {
-    return false;
+    return null;
   }
-  return now >= at && now - at < UPDATE_RELAUNCH_MS;
+  const at = Number(kept[0]);
+  if (!(now >= at && now - at < UPDATE_RELAUNCH_MS)) return null;
+  return kept[1] === "dock" ? "dock" : "menu bar";
 }
 
 /** Kept as a file in the data folder, there once Clawtrate added itself. */

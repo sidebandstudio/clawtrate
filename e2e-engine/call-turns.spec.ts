@@ -84,6 +84,8 @@ async function callEngine(
     ownerSecret: SECRET,
     agents: new Map(AGENTS.map((kind) => [kind, adapter])),
     env: { PATH: path },
+    // No build has calls yet (`CALLS`).
+    calls: true,
   });
   stops.push(() => engine.close());
   const open = (url: string) => new WebSocket(url) as unknown as EngineSocket;

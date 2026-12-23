@@ -20,7 +20,7 @@ import { FolderNote } from "../import/BringParts.tsx";
 import { foundByProduct, type ChosenNote, type Found } from "../import/run.ts";
 import { BRING_WORDS as B, foundWords } from "../import/words.ts";
 import { useBridge } from "../bridge.tsx";
-import { subscriptionName } from "../bots/runs-on-words.ts";
+import { providerName } from "../bots/runs-on-words.ts";
 import { ChevronIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { CommandText } from "../CommandText.tsx";
@@ -198,9 +198,7 @@ export function failedLine(
   const other = accounts.find(
     (each) => each.provider === agent && each.subscription === start.subscription,
   );
-  return other === undefined
-    ? start.line
-    : W.signingInFor(AGENT_FACTS[agent].name, subscriptionName(other, accounts, "inside"));
+  return other === undefined ? start.line : W.signingInFor(providerName(other, accounts));
 }
 
 /** The message of a sign-in's call that failed: the engine's refusal, in its words. */

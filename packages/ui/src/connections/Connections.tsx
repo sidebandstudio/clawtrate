@@ -5,6 +5,7 @@
 
 import type {
   Bot,
+  ChatServiceName,
   GoogleAbility,
   GoogleAccount,
   GoogleOffer,
@@ -39,6 +40,7 @@ import type { Said } from "./connect-parts.tsx";
 import { canDisconnect, canSignIn, CONNECT_WORDS, removalEnded } from "./connect-words.ts";
 import { GoogleMark } from "./parts.tsx";
 import { SendAskOffered } from "./SendRow.tsx";
+import { useServiceLinks, type ServiceApp } from "./ServiceLinks.tsx";
 import { GetStarted, SetUpTaskDialog } from "./SetUpTask.tsx";
 import { turnOn } from "./task-access.ts";
 import {
@@ -87,12 +89,20 @@ type Scope = { accountId: string; botId?: string };
 /** No accounts: one list, the same every time, so nothing that reads it starts again. */
 const NO_ACCOUNTS: readonly GoogleAccount[] = [];
 
-/** Connections is listed: the engine's owner has an account there, or this app can connect one. */
+/**
+ * Connections is listed: the engine's owner has an account there, or this app can connect one, or
+ * the engine offers a service to link.
+ */
 export const connectionsListed = (
   engine: boolean,
   google: GoogleOffer | undefined,
   accounts: readonly GoogleAccount[] | undefined,
-): boolean => engine && (shownAccounts(accounts) !== null || (google?.groups.length ?? 0) > 0);
+  services: readonly ChatServiceName[] | undefined,
+): boolean =>
+  engine &&
+  (shownAccounts(accounts) !== null ||
+    (google?.groups.length ?? 0) > 0 ||
+    (services?.length ?? 0) > 0);
 
 /**
  * What is open stays while no account is listed: adding an app, or a sign-in, which says how it
@@ -133,6 +143,7 @@ export function useConnectionsSection({
   const sendOffered = useContext(SendAskOffered);
 
   const [page, setPage] = useState<Page>({ page: "list" });
+  const services = useServiceLinks({ bots, announce, shown });
   // The account a page was opened on stays its account while it is listed; while it isn't, the
   // page shows another, and comes back to it when it is listed again.
   const account =
@@ -158,6 +169,9 @@ export function useConnectionsSection({
   // Only its owner on this computer is told what the engine offers for Google.
   const offer = state.connection.google;
   const connects = offer !== undefined && offer.groups.length > 0;
+  const offersServices = services.apps.length > 0;
+  /** Add app has something to add: a Google account, or a service to link. */
+  const adds = connects || offersServices;
   // A refusal, the answer of an account's last write when it went wrong (a write that worked is
   // said through Settings' announcer): kept by account, with the bot it was for, and drawn once,
   // on that account's page, while that bot is shown. It goes only when a new write for that
@@ -573,6 +587,13 @@ export function useConnectionsSection({
     setCame({ accountId: id, text, tone: "ok" });
     announce(text);
   };
+  /** A service's page, from Add an app. */
+  const openService = (app: ServiceApp) => {
+    setOver(null);
+    app.open();
+    // After the card gave the keyboard back to what opened it.
+    requestAnimationFrame(() => document.querySelector<HTMLElement>("#b-section-title")?.focus());
+  };
   const removalCame = (accountId: string, kind: GoogleRemoval["kind"]) => {
     setOver(null);
     const words = removalEnded(kind);
@@ -637,6 +658,8 @@ export function useConnectionsSection({
     </button>
   );
 
+  if (services.page) return services.page;
+
   const removeConfirm = removeAsked && removeHeld && (
     <RemoveConfirm
       bot={bots.find((each) => each.id === removeAsked.botId)?.name ?? ACCESS_WORDS.removedBot}
@@ -659,7 +682,8 @@ export function useConnectionsSection({
     />
   );
 
-  if (page.page === "activity") {
+  // With no account Activity has nothing to read: where only services are offered, the list shows.
+  if (page.page === "activity" && !(offersServices && state.connections?.accounts.length === 0)) {
     // A bot removed since it was chosen is no choice any more: every bot's attempts show.
     const of = bots.some((each) => each.id === filter) ? filter : null;
     return {
@@ -797,7 +821,9 @@ export function useConnectionsSection({
     };
 
   // Only once the engine has said there are none, and where one can be connected.
-  const none = connects && state.connections?.accounts.length === 0;
+  const none = connects && !offersServices && state.connections?.accounts.length === 0;
+  // With services alone there is no account's access to show: neither by bot nor in Activity.
+  const onlyServices = offersServices && accounts.length === 0;
   const starts = bots.length > 0 && jobsFor(accounts, offer).length > 0 && (
     <GetStarted onOpen={() => setOver("task")} />
   );
@@ -806,17 +832,19 @@ export function useConnectionsSection({
     back,
     actions: (
       <>
-        <button
-          type="button"
-          className="button cx-activity-button"
-          data-variant={connects ? "quiet" : undefined}
-          data-page="activity"
-          onClick={() => go({ page: "activity" })}
-        >
-          <HistoryIcon />
-          <span>{ACCESS_WORDS.activity}</span>
-        </button>
-        {connects && (
+        {!onlyServices && (
+          <button
+            type="button"
+            className="button cx-activity-button"
+            data-variant={adds ? "quiet" : undefined}
+            data-page="activity"
+            onClick={() => go({ page: "activity" })}
+          >
+            <HistoryIcon />
+            <span>{ACCESS_WORDS.activity}</span>
+          </button>
+        )}
+        {adds && (
           <button
             type="button"
             className="button cx-add-button"
@@ -836,8 +864,8 @@ export function useConnectionsSection({
           <NoConnections onAdd={() => setOver("add-app")} />
         ) : (
           <div className="cx-by">
-            <ByChoice by={by} onChoose={setBy} />
-            {by === "bot" ? (
+            {!onlyServices && <ByChoice by={by} onChoose={setBy} />}
+            {!onlyServices && by === "bot" ? (
               <ByBot
                 accounts={state.connections?.accounts}
                 bots={bots}
@@ -852,6 +880,7 @@ export function useConnectionsSection({
                 bots={bots}
                 offer={offer}
                 onOpen={(id) => go({ page: "account", provider: "google", id })}
+                rows={services.rows}
               >
                 {starts}
               </ConnectionsList>
@@ -873,15 +902,18 @@ export function useConnectionsSection({
             onClose={() => setOver(null)}
           />
         )}
-        {over === "add-app" && connects && (
+        {over === "add-app" && adds && (
           <AddAppDialog
-            offer={offer}
+            offer={connects ? offer : undefined}
             connected={accounts.length > 0}
+            services={services.apps}
+            onService={openService}
             onGoogle={() => openSignIn({ kind: "connect" })}
             onClose={() => setOver(null)}
           />
         )}
         {signInCard}
+        {over === null && services.card}
       </>
     ),
     foot: null,

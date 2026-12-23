@@ -303,11 +303,13 @@ export function Settings({
     null;
   const holdsFocus = () => parts().some((part) => part?.contains(document.activeElement));
   const engine = connection.engine === true;
-  // Connections: the engine's owner alone, with an account there or a way to connect one.
+  // Connections: the engine's owner alone, with an account or a service there, or a way to add one.
+  const { connections: google, serviceLinks } = useClawtrateState();
   const accessShown = connectionsListed(
     engine,
     connection.google,
-    useClawtrateState().connections?.accounts,
+    google?.accounts,
+    serviceLinks?.offered,
   );
   // A page is listed only where it has something in it: notifications and Dictate are the host's.
   const bridge = useBridge();

@@ -186,7 +186,8 @@ function run(
     if (taskId !== null) return taskId;
     const made = newId();
     const from = chatOfRoutine(state, state.checkInSpeaker(checkIn.id));
-    const payload = { botId: checkIn.botId, title: checkIn.name, ...from };
+    const titled = { title: checkIn.name, titleSource: "routine" };
+    const payload = { botId: checkIn.botId, ...titled, ...from };
     events.push({ kind: "task.created", taskId: made, payload });
     // A run of a check-in a bot made is that bot's start, one deeper than where it was scheduled.
     if (checkIn.madeBy === "bot" && checkIn.startedByTask !== null) {

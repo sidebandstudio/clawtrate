@@ -670,6 +670,28 @@
       "license": "Trademark",
       "note": "The Google, Gmail and Google Calendar marks belong to Google LLC. They appear unchanged in Settings › Connections, only to identify a Google account and what a permission on it is for.",
       "shipsIn": ["desktop"]
+    },
+    {
+      "id": "slack-mark",
+      "name": "Slack icon",
+      "sourceUrl": "https://slack.com/media-kit",
+      "sourceDetail": "Slack's own file SLA-Slack-icon-RGB.svg from its logo collection, unchanged, listed in packages/ui/src/connections/logos/SOURCES.md",
+      "repoPath": "packages/ui/src/connections/logos/slack.svg",
+      "marks": ["Slack"],
+      "license": "Trademark",
+      "note": "The Slack name and icon belong to Slack Technologies, LLC. The icon appears unchanged in Settings › Connections, beside the name, only to say a bot is linked to Slack.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "discord-mark",
+      "name": "Discord symbol",
+      "sourceUrl": "https://discord.com/branding",
+      "sourceDetail": "Discord's own file Discord-Symbol-Blurple.svg from its branding page, unchanged, listed in packages/ui/src/connections/logos/SOURCES.md",
+      "repoPath": "packages/ui/src/connections/logos/discord.svg",
+      "marks": ["Discord"],
+      "license": "Trademark",
+      "note": "The Discord name and symbol belong to Discord Inc. The symbol appears unchanged in Settings › Connections, beside the name, only to say a bot is linked to Discord.",
+      "shipsIn": ["desktop"]
     }
   ],
   "runtimeNotes": [

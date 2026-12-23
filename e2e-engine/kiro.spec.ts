@@ -175,7 +175,7 @@ test("F-756: a bot made on Kiro starts on its own model, answers, has no Ask bef
   try {
     await engine.open(page);
     await makeBot(page, "Kip", "kiro:kiro", async (choice) => {
-      await expect(choice).toContainText("Through Kiro on this Mac.");
+      await expect(choice).toContainText("Kiro");
       await picture(page, "new-bot");
     });
 

@@ -23,6 +23,7 @@ import {
 } from "react";
 import { useBridge } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
+import { SearchIcon } from "../icons.tsx";
 import { SettingsCard, SettingsOpenRow } from "../settings/parts.tsx";
 import { Sheet } from "./AccountPage.tsx";
 import {
@@ -45,6 +46,9 @@ import {
 } from "./connect-words.ts";
 import { CalendarMark, GmailMark, GoogleMark } from "./parts.tsx";
 import { SendAskOffered } from "./SendRow.tsx";
+import { SERVICE_NAMES, SERVICE_WORDS } from "./service-words.ts";
+import type { ServiceApp } from "./ServiceLinks.tsx";
+import { ServiceMark } from "./service-marks.tsx";
 import { ACCESS_WORDS } from "./words.ts";
 
 /** How long a finished sign-in waits for its account to be listed as the engine now has it. */
@@ -59,31 +63,84 @@ export type SignInFor =
 
 const MARKS: Record<GoogleGroup, ReactNode> = { mail: <GmailMark />, calendar: <CalendarMark /> };
 
-/** Add an app: each app this build can connect. */
+/**
+ * Add an app: each app that can be connected here, and a field to find one by its name or what it
+ * is for, once there is more than Google.
+ */
 export function AddAppDialog({
   offer,
   connected,
+  services,
   onGoogle,
+  onService,
   onClose,
 }: {
-  offer: GoogleOffer;
+  /** None where no Google account can be connected. */
+  offer: GoogleOffer | undefined;
   /** A Google account is listed already. */
   connected: boolean;
+  services: readonly ServiceApp[];
   onGoogle: () => void;
+  onService: (app: ServiceApp) => void;
   onClose: () => void;
 }) {
+  const [find, setFind] = useState("");
+  const term = find.trim().toLowerCase();
+  const found = (...words: string[]) => words.some((each) => each.toLowerCase().includes(term));
+  const google =
+    offer && found(ACCESS_WORDS.google, offeredLine(offer.groups)) ? (
+      <SettingsOpenRow
+        icon={<GoogleMark size={21} />}
+        tile
+        title={ACCESS_WORDS.google}
+        line={offeredLine(offer.groups)}
+        value={connected ? CONNECT_WORDS.addAccount : CONNECT_WORDS.connect}
+        onOpen={onGoogle}
+      />
+    ) : null;
+  const others = services.filter(({ service }) =>
+    found(SERVICE_NAMES[service], SERVICE_WORDS.offer[service]),
+  );
   return (
     <Sheet title={CONNECT_WORDS.addAnApp} testId="connections-add" onClose={onClose}>
-      <SettingsCard>
-        <SettingsOpenRow
-          icon={<GoogleMark size={21} />}
-          tile
-          title={ACCESS_WORDS.google}
-          line={offeredLine(offer.groups)}
-          value={connected ? CONNECT_WORDS.addAccount : CONNECT_WORDS.connect}
-          onOpen={onGoogle}
-        />
-      </SettingsCard>
+      {services.length > 0 && (
+        <div className="cx-find">
+          <SearchIcon />
+          <input
+            className="input"
+            type="search"
+            aria-label={CONNECT_WORDS.findApp}
+            placeholder={CONNECT_WORDS.findApp}
+            autoComplete="off"
+            spellCheck={false}
+            // On a touch screen the keyboard would cover the apps before one is looked for.
+            data-b-focus={globalThis.matchMedia?.("(pointer: coarse)").matches ? undefined : ""}
+            value={find}
+            onChange={(event) => setFind(event.target.value)}
+          />
+        </div>
+      )}
+      {(google || others.length > 0) && (
+        <SettingsCard>
+          {google}
+          {others.map((app) => (
+            <SettingsOpenRow
+              key={app.service}
+              icon={<ServiceMark service={app.service} size={20} />}
+              tile
+              title={SERVICE_NAMES[app.service]}
+              line={SERVICE_WORDS.offer[app.service]}
+              value={app.linked ? CONNECT_WORDS.manage : CONNECT_WORDS.connect}
+              onOpen={() => onService(app)}
+            />
+          ))}
+        </SettingsCard>
+      )}
+      {services.length > 0 && (
+        <p className="cx-none-found" role="status">
+          {!google && others.length === 0 && CONNECT_WORDS.noApp(find.trim())}
+        </p>
+      )}
     </Sheet>
   );
 }

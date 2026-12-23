@@ -414,7 +414,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       subscription: ownPartOf(state, found),
       models,
     };
-    const named = subscriptionName(state, found, "start");
+    const named = subscriptionName(found);
     const text =
       check === "signed-in" ? `${named} is signed in.` : `${named}'s models were read again.`;
     return {

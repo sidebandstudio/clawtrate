@@ -1,6 +1,7 @@
 // View models the interface renders. Gateway payloads are mapped into these in
 // mapping.ts and runs.ts; nothing outside core needs to know the wire shapes.
 
+import type { ChatServiceName } from "./chat-service.ts";
 import type { ReplyQuote } from "./quotes.ts";
 import type { HelpState } from "./diagnostics.ts";
 import type { NewBotLine } from "./bot-requests.ts";
@@ -156,8 +157,8 @@ export type ConnectionState = {
   /** A read-only virtual display, available to a paired manager. */
   virtualScreen?: boolean;
   /**
-   * The engine keeps calls (its welcome's `calls`): a call can be started, said in and ended. False
-   * on a gateway and on an engine from before calls, which is sent nothing of one.
+   * The engine takes calls (its welcome's `calls`): one can be started and said in. False on a
+   * gateway, on an engine from before calls and on one with calls off. No screen offers one there.
    */
   calls?: boolean;
   /**
@@ -655,8 +656,26 @@ export type Task = {
   cutOff?: true;
   /** On the engine, the machine its next queued run is bound to (`WorkMachine.id`): it waits there. */
   waitsFor?: string;
+  /**
+   * On the engine, when a message last came that was no routine's run's; null when none ever did.
+   * Absent while it is `updatedAt`, and from a gateway or engine that doesn't tell the two apart.
+   */
+  activityAt?: number | null;
+  /** On the engine, the routine one of whose runs made this task (`routine-runs.ts`). */
+  routine?: TaskRoutine;
   /** Paths of fields cut to their bound. */
   cut?: string[];
+};
+
+/** The routine a run's task belongs to (`Task.routine`), also once the routine is deleted. */
+export type TaskRoutine = {
+  id: string;
+  name: string;
+  /** When the run began. */
+  at: number;
+  deleted?: true;
+  /** The task has a name of its own, not the routine's. */
+  named?: true;
 };
 
 /** Who started a task, as the gateway recorded it (`Task.startedBy`). */
@@ -1895,6 +1914,8 @@ export type ClawtrateState = {
   joining?: Joining;
   /** On the engine, to its owner alone: the Google accounts and what each bot may do on them. */
   connections?: ConnectionsState;
+  /** On the engine, to an Owner: Slack and Discord, where the engine offers them (`ServiceLinksState`). */
+  serviceLinks?: ServiceLinksState;
   /** On the engine, its own update from the app (`EngineUpdateState`). */
   engineUpdate?: EngineUpdateState;
   /**
@@ -2337,3 +2358,103 @@ export interface GoogleActivity {
 
 /** One attempt by a bot to send an email from an account, with the outcome the engine recorded. */
 export type GoogleSendActivity = Omit<GoogleActivity, "ability"> & { ability: "send" };
+
+/**
+ * Slack and Discord in Settings, as the engine says (#4187): what it offers to link, the links it
+ * keeps, and the one linking under way. Absent from an engine that offers neither, and then
+ * Settings shows neither.
+ */
+export interface ServiceLinksState {
+  /** The engine's sequence these were read at: a change made on them is sent with it. */
+  reviewed: number;
+  /** The services the engine offers to link now. Empty: none is shown. */
+  offered: ChatServiceName[];
+  /** False while the engine and the channel service can't reach each other: no link answers. */
+  reachable: boolean;
+  links: ServiceLink[];
+  /**
+   * The bots that can't be linked now, and why: `codex`, its agent can't be held to only
+   * answering; `other`, it isn't ready or works on another computer. Any other bot can be.
+   */
+  cannotLink: { botId: string; why: "codex" | "other" }[];
+  /**
+   * The one linking under way that this device started, or how it ended; null for none. The engine
+   * sends it to that device alone: no other device of the person can finish it.
+   */
+  linking: ServiceLinking | null;
+}
+
+/** Where a link answers, by the service's own stable ids and as it names the place. */
+export interface ServiceLinkPlace {
+  service: ChatServiceName;
+  /** The Slack workspace or Discord server. */
+  workspaceId: string;
+  /** Its name as the service verified it; null when the service didn't give one. */
+  workspace: string | null;
+  placeId: string;
+  /** The channel's name; null for the person's own conversation, or when the service gave none. */
+  place: string | null;
+  /** The person's own conversation with the app, with nobody else in it. */
+  direct: boolean;
+  /** `private` only where the service guarantees that the person alone sees a reply. */
+  audience: "private" | "shared";
+}
+
+/** One bot linked to one place at a service, by one person. */
+export interface ServiceLink extends ServiceLinkPlace {
+  id: string;
+  botId: string;
+  /** Who linked it: null for the person this device is, else the name of another Owner. */
+  by: string | null;
+  linkedAt: number;
+  /**
+   * Whether the bot may use there what it can use in Clawtrate, asking on the person's own device:
+   * `off` until they turn it on. `codex`: off, and its agent can't be held to asking. Null outside
+   * the person's own conversation, where it is never offered.
+   */
+  use: "off" | "on" | "codex" | null;
+  /**
+   * Whether the bot may read the last messages of this one public Slack channel when a question
+   * needs them: `off` until the person turns it on. `asking`: turned on, and Slack is open in the
+   * browser for its permission. Null everywhere else, where it is never offered.
+   */
+  read: "off" | "asking" | "on" | null;
+  /**
+   * Why the bot no longer answers there. `app-removed`, `sign-in-ended`, `permission-missing` and
+   * `place-gone` are the channel service's own answers. `cleanup`: unlinked, and the service hasn't
+   * confirmed that the app is gone yet.
+   */
+  trouble: "app-removed" | "sign-in-ended" | "permission-missing" | "place-gone" | "cleanup" | null;
+}
+
+/** A public channel the app was added to, as Slack names it. */
+export type ServiceLinkChannel = { placeId: string; place: string };
+
+/** Where linking stands, one step at a time, from the press or the mention that starts it. */
+export type ServiceLinking =
+  /** At the service in the browser, until the person allows the app or cancels. */
+  | { step: "browser"; service: ChatServiceName }
+  /** Discord: allowed, and waiting for `/clawtrate link` in the place the person chooses. */
+  | { step: "command"; service: ChatServiceName; person: string | null }
+  /** The place the service verified, for the person to choose a bot and link. */
+  | ({
+      step: "confirm";
+      request: string;
+      /** When the command or mention that chose the place was used; null where none chose it. */
+      chosenAt: number | null;
+      /** The person mentioned the app somewhere else since: the place stays the first. */
+      laterIgnored: boolean;
+    } & ServiceLinkPlace)
+  /** Confirmed: the engine is making the link. */
+  | { step: "linking"; service: ChatServiceName; botId: string }
+  /** Made. */
+  | { step: "linked"; service: ChatServiceName; linkId: string }
+  /**
+   * Ended with no link and nothing changed. `admin`: the workspace's admin has to approve the app
+   * first. `expired`: it took too long. `refused`: the service or the engine refused it.
+   */
+  | {
+      step: "ended";
+      service: ChatServiceName;
+      why: "cancelled" | "expired" | "admin" | "refused";
+    };

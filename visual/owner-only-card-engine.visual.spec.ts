@@ -142,8 +142,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       test("#4425: a named subscription's card says the program and the subscription", async ({
         page,
       }) => {
-        const prompt =
-          "Open Codex's sign-in page for your ChatGPT plan\u00a0·\u00a0Work on the bot's computer";
+        const prompt = "Open the sign-in page for Codex\u00a0·\u00a0Work on the bot's computer";
         const card = await show(page, record({ ownerOnly: true }, prompt), OWNER, "dark");
         await expect(card.getByText(prompt, { exact: true })).toBeVisible();
         await picture(card, "owner-only-card-named-dark-phone.png");

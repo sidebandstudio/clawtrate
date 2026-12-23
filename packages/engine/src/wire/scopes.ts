@@ -152,6 +152,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   // The skills bots share: the list, one skill's files and text, and who changed or switched it.
   "library.skills": "read",
   "library.skill": "read",
+  "library.files": "read",
   "library.history": "read",
   // Each bot's own skills, none of them a copy of a shared one.
   "library.own": "read",
@@ -213,6 +214,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "library.switch": "manage",
   "library.delete": "manage",
   "library.restore": "manage",
+  "library.undo": "manage",
   // A change a bot made to its own job, instructions or Ask before changes, put back as it was.
   "bot.setting.undo": "manage",
   "task.name.again": "operate",

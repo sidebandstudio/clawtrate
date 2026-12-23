@@ -128,17 +128,19 @@ function RailHarness(props: RailProps) {
 }
 
 /** The rail drawn on `me`'s connection. */
-export async function drawRail(me: Peer, props: RailProps = {}): Promise<Renderer> {
+export const drawRail = async (me: Peer, props: RailProps = {}): Promise<Renderer> =>
+  (await changingRail(me, props)).tree;
+
+/** The rail drawn on `me`'s connection, and `change` to draw it again with other props. */
+export async function changingRail(me: Peer, props: RailProps) {
+  const bridge = bridgeFor(me);
+  const drawn = (now: RailProps) =>
+    createElement(BridgeProvider, { bridge, children: createElement(RailHarness, now) });
   let tree!: Renderer;
   await act(async () => {
-    tree = create(
-      createElement(BridgeProvider, {
-        bridge: bridgeFor(me),
-        children: createElement(RailHarness, props),
-      }),
-    );
+    tree = create(drawn(props));
   });
-  return tree;
+  return { tree, change: (now: RailProps) => act(async () => tree.update(drawn(now))) };
 }
 
 export const textOf = (node: Instance): string => {

@@ -17,12 +17,15 @@ export function ConnectionsList({
   bots,
   offer,
   onOpen,
+  rows,
   children,
 }: {
   accounts: readonly GoogleAccount[];
   bots: readonly Bot[];
   offer: GoogleOffer | undefined;
   onOpen: (id: string) => void;
+  /** Other connections' rows, after the Google accounts'. */
+  rows?: ReactNode;
   /** Under the accounts, with what the list says of access at its end. */
   children?: ReactNode;
 }) {
@@ -44,6 +47,7 @@ export function ConnectionsList({
                 onOpen={onOpen}
               />
             ))}
+            {rows}
           </SettingsCard>
         </SettingsGroup>
         {children}

@@ -12,6 +12,39 @@
   height: 24px;
 }
 
+/* The part of a row's line that asks for a look. */
+.sk-look {
+  color: var(--text);
+}
+
+/* Whose a skill is: beside its name where both fit, else on a line of its own, whole. The row's
+   line takes the width that is left and never pushes it down. */
+.sk-page .sp-row:has(.sk-whose) {
+  position: relative;
+  flex-wrap: wrap;
+  align-content: center;
+  row-gap: 2px;
+  padding-right: 52px;
+}
+
+.sk-page .sp-row:has(.sk-whose) .sp-line {
+  width: 0;
+  min-width: 100%;
+}
+
+.sk-page .sp-value:has(.sk-whose) {
+  flex: 0 1 auto;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.sk-page .sp-row:has(.sk-whose) .sp-chevron {
+  position: absolute;
+  top: 50%;
+  right: 22px;
+  transform: translateY(-50%);
+}
+
 .sk-page .sp-icon .avatar {
   width: 32px;
   height: 32px;
@@ -163,6 +196,14 @@
 }
 
 @media (max-width: 687px) {
+  .sk-page .sp-row:has(.sk-whose) {
+    padding-right: 43px;
+  }
+
+  .sk-page .sp-row:has(.sk-whose) .sp-chevron {
+    right: 16px;
+  }
+
   .sk-says {
     padding: 16px;
   }

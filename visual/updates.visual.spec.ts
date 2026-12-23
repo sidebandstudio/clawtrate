@@ -293,14 +293,14 @@ test.describe("what an update adds", () => {
     await expect(skipped!).not.toHaveAttribute("open");
     await expect(running!).not.toHaveAttribute("open");
     await expect(offered!.getByRole("listitem")).toHaveText([
-      "Settings shows what an update adds (#457)",
-      "The download page lists what each beta added (#456)",
-      "Conversations hide a bot's thinking unless you turn it on (#447)",
+      "Settings shows what an update adds",
+      "The download page lists what each beta added",
+      "Conversations hide a bot's thinking unless you turn it on",
     ]);
     await skipped!.locator(":scope > summary").click();
     await expect(skipped!.getByRole("listitem")).toHaveText([
-      "iPhone Settings can show chats from Discord, Telegram and others (#441)",
-      "Holding a message on a touch screen opens its actions (#380)",
+      "iPhone Settings can show chats from Discord, Telegram and others",
+      "Holding a message on a touch screen opens its actions",
     ]);
     await expect(page.locator(".updates-section").getByRole("link")).toHaveCount(0);
   });

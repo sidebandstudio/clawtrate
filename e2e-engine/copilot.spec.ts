@@ -182,7 +182,7 @@ test("a bot made on GitHub Copilot starts on its own model, answers, has no Ask 
   try {
     await engine.open(page);
     await makeBot(page, "Cora", "copilot:copilot", async (choice) => {
-      await expect(choice).toContainText("Through GitHub Copilot on this Mac.");
+      await expect(choice).toContainText("GitHub Copilot");
       await picture(page, "new-bot");
     });
 

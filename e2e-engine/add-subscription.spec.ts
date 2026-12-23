@@ -2,7 +2,7 @@
 // own (accounts-engine.ts) with scripted agents: Add a subscription, Codex, a name, and Add make
 // one `subscription.add` with no folder named, so the engine makes a new, empty folder of its own;
 // the new one's page opens, no bot moves and new bots still start where they did. A name another of
-// that agent's has is refused under the field, with that plan and name. A bot adds one the same way
+// that agent's has is refused under the field, with its agent and name. A bot adds one the same way
 // with its tool, add_subscription, once the person allows its card; its line's Sign in opens the new one's page, and its Undo removes
 // it with its folder. Signed in from that page, on its own folder by a stand-in that opens nothing,
 // it reads Signed in, and the line has nothing left to undo.
@@ -53,7 +53,7 @@ test("#4119: Settings adds a named subscription in a new, empty folder the engin
     await add.getByRole("textbox", { name: "Name" }).fill("Work");
     await add.locator('[data-bs="add-subscription"]').click();
 
-    await expect(settings.locator("#b-section-title")).toHaveText("Your ChatGPT plan · Work");
+    await expect(settings.locator("#b-section-title")).toHaveText("Codex · Work");
     // Its sign-in is the first thing there.
     await expect(settings.getByTestId("subscription-sign-in")).toContainText(
       "Sign in with the account for Work.",
@@ -77,7 +77,7 @@ test("#4119: Settings adds a named subscription in a new, empty folder the engin
     await add.getByRole("radio", { name: "Codex" }).click();
     await add.getByRole("textbox", { name: "Name" }).fill("work");
     await add.locator('[data-bs="add-subscription"]').click();
-    await expect(add.getByRole("alert")).toHaveText("You already have a ChatGPT plan called Work.");
+    await expect(add.getByRole("alert")).toHaveText("You already have Codex · Work.");
     await expect(settings.locator("#b-section-title")).toHaveText("Add a subscription");
     expect(
       engine.owner.state.accounts.accounts.filter((each) => each.provider === "codex"),
@@ -126,13 +126,11 @@ async function addedByBot(page: Page, engine: Awaited<ReturnType<typeof startAcc
   await expect(line).toHaveCount(0);
   await card.getByRole("button", { name: "Allow", exact: true }).click();
 
-  await expect(line.getByRole("status")).toHaveText("Ostrel added your ChatGPT plan · Side.");
+  await expect(line.getByRole("status")).toHaveText("Ostrel added Codex · Side.");
   const answer = page
     .getByTestId("transcript")
     .locator('.msg[data-role="assistant"]')
-    .getByText(
-      /^Added your ChatGPT plan\s·\sSide, id \S+, in a new, empty folder Clawtrate made for it\./,
-    );
+    .getByText(/^Added Codex\s·\sSide, id \S+, in a new, empty folder Clawtrate made for it\./);
   await expect(answer).toBeVisible();
   const id = String(/, id (\S+), /.exec(String(await answer.textContent()))?.[1]);
   return { botId, id, line, folder: join(engine.home, "subscriptions", id) };
@@ -153,7 +151,7 @@ test("#4119: a bot adds a named subscription with its tool, and its line's Undo 
     // Sign in opens its page in Settings, and starts nothing by itself.
     await line.getByRole("button", { name: /^Sign in: / }).click();
     const settings = settingsPage(page);
-    await expect(settings.locator("#b-section-title")).toHaveText("Your ChatGPT plan · Side");
+    await expect(settings.locator("#b-section-title")).toHaveText("Codex · Side");
     expect(readdirSync(folder)).toEqual([]);
     // Never signed in, as its row in the list says.
     await settings.getByRole("button", { name: "Back to Providers" }).click();
@@ -165,7 +163,7 @@ test("#4119: a bot adds a named subscription with its tool, and its line's Undo 
 
     // Undo removes it, and its empty folder with it; the line says so, on every device.
     await line.getByRole("button", { name: /^Undo: / }).click();
-    await expect(line.getByRole("status")).toHaveText("Your ChatGPT plan · Side was removed.");
+    await expect(line.getByRole("status")).toHaveText("Codex · Side was removed.");
     await expect(line.getByRole("button", { name: /^Undo/ })).toHaveCount(0);
     await expect.poll(() => existsSync(folder)).toBe(false);
     expect(engine.owner.bot(botId)).toMatchObject({ agent: "codex", subscription: "codex" });
@@ -206,7 +204,7 @@ test("#4119: one a bot added is signed in from its page: its row says Not signed
     await expect(settings.locator("#b-section-title")).toHaveCount(0);
 
     // Signed in, the add stays: nothing left to undo or to sign in on its line.
-    await expect(line.getByRole("status")).toHaveText("Ostrel added your ChatGPT plan · Side.");
+    await expect(line.getByRole("status")).toHaveText("Ostrel added Codex · Side.");
     await expect(line.getByRole("button")).toHaveCount(0);
   } finally {
     await engine.remove();

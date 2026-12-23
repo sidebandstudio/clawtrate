@@ -16,9 +16,10 @@ import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
+import { LAST_MESSAGE_TEXT, MOVED_ON_TEXT } from "../src/situation.ts";
 import { MAX_MESSAGE_FILES } from "../src/wire/frames.ts";
 import {
   briefIntro,
@@ -750,6 +751,62 @@ describe("a task one bot starts on another", () => {
     const later = await e.settled(adaTask, 3);
     const readBack = (later.items as Frame[]).find((item) => item.title === "clawtrate: read_task");
     expect(readBack?.status).toBe("completed");
+  });
+
+  it("#4730: tells a bot asked by another only to put everything in its last message, and a task a bot starts for itself all of it", async () => {
+    const ada = agent([
+      [[{ type: "tool", id: "ask", tool: "message_bot", input: { bot: "Bo", message: BRIEF } }]],
+      [[delegate("task")]],
+      [[say("Done.")]],
+    ]);
+    const bo = agent([[[say("42")]]]);
+    const e = await engine(ada.adapter, bo.adapter);
+    const asking = await e.task(e.adaId);
+    await command(e.peer, "message.send", {
+      taskId: asking,
+      text: "Ask Bo what six times seven is.",
+    });
+    const asked = await e.settled(asking, 1);
+    const call = (asked.items as Frame[]).find((item) => item.title === "clawtrate: message_bot");
+    await e.settled(String(call?.startedTaskId), 1);
+    const starting = await e.task(e.adaId);
+    await command(e.peer, "message.send", { taskId: starting, text: "Start a task for it." });
+    const started = await e.settled(starting, 1);
+    await e.settled(String((started.items as Frame[])[0]!.startedTaskId), 1);
+
+    const told = (input: OpenSessionInput) => input.instructions.split(MOVED_ON_TEXT).length - 1;
+    expect(bo.opened).toHaveLength(1);
+    expect(bo.opened[0]!.instructions).toContain("started by the bot Ada");
+    expect(told(bo.opened[0]!)).toBe(0);
+    expect(LAST_MESSAGE_TEXT).toBe(
+      "Put everything the bot that asked needs in your last message, even what you already said.",
+    );
+    expect(bo.opened[0]!.instructions).toContain(LAST_MESSAGE_TEXT);
+    expect(ada.opened).toHaveLength(3);
+    expect(ada.opened[2]!.instructions).toContain("started by the bot Ada");
+    expect(ada.opened.map(told)).toEqual([1, 1, 1]);
+  });
+
+  it("#4730: a routine a bot scheduled itself isn't told to say when work has moved on", async () => {
+    const input = { text: "Check the list.", every_minutes: 60, new_task_each_time: true };
+    const ada = agent([
+      [[{ type: "tool", id: "plan", tool: "schedule_check_in", input }]],
+      [[say("Checked.")]],
+    ]);
+    const e = await engine(ada.adapter, agent([]).adapter);
+    const asked = await e.task(e.adaId);
+    await command(e.peer, "message.send", { taskId: asked, text: "Check the list each hour." });
+    await e.settled(asked, 1);
+    e.peer.send({ t: "read", id: "routines", kind: "checkins.list", payload: { botId: e.adaId } });
+    const { value } = await until(e.peer, (frame) => frame.id === "routines");
+    const [routine] = (value as { checkIns: { id: string }[] }).checkIns;
+    await command(e.peer, "checkin.run", { checkInId: routine!.id });
+    await vi.waitFor(() => expect(ada.opened).toHaveLength(2));
+    expect(ada.opened[0]!.instructions).toContain(MOVED_ON_TEXT);
+    // The task its run is in was started by the bot, and nobody reads along.
+    expect(ada.opened[1]!.instructions).toContain("started by the bot Ada");
+    expect(ada.opened[1]!.instructions).not.toContain("moved on");
+    expect(ada.opened[1]!.instructions).not.toContain(LAST_MESSAGE_TEXT);
   });
 
   it("refuses the receiving bot the sender's task from any of its tasks", async () => {

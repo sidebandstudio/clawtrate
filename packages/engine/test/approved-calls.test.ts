@@ -668,15 +668,13 @@ describe("#4168: after the person's yes, the call is checked again", () => {
     const [subscription] = receipt.made!;
     const move = { bot: "Bo", subscription, model: "gpt-b" };
     const { card: up, said } = await e.asked("set_bot_model", move);
-    expect(up.prompt).toBe('Change what "Bo" runs on: gpt-b on your ChatGPT plan\u00a0·\u00a0Work');
+    expect(up.prompt).toBe('Change what "Bo" runs on: gpt-b on Codex\u00a0·\u00a0Work');
     const renamed = { subscriptionId: subscription, name: "Office" };
     expect(e.commit("subscription.rename", renamed).receipt.status).toBe("accepted");
     e.answer(up.id, "allow_once");
     expect(await said).toEqual(refused(CHANGED));
     const own = await e.asked("set_bot_model", { ...move, subscription: "codex" });
-    expect(own.card.prompt).toBe(
-      'Change what "Bo" runs on: gpt-b on your ChatGPT plan\u00a0·\u00a0Default',
-    );
+    expect(own.card.prompt).toBe('Change what "Bo" runs on: gpt-b on Codex');
     e.answer(own.card.id, "decline");
     expect(await own.said).toEqual(refused(DECLINED));
   });

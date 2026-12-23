@@ -198,9 +198,28 @@ function openRequestsOf(task: ShellTask): Pick<Task, "openRequests"> {
   };
 }
 
+/** The routine whose run made the task, only in the shape this app knows. */
+function routineOf({ routine, title, titleSource }: ShellTask): Pick<Task, "routine"> {
+  if (routine === undefined || !words(routine.id) || !words(routine.name)) return {};
+  if (!Number.isFinite(routine.at)) return {};
+  const { id, name, at } = routine;
+  const named = titleSource !== "routine" && title !== name;
+  return {
+    routine: {
+      id,
+      name,
+      at,
+      ...(routine.deleted === true && { deleted: true as const }),
+      ...(named && { named: true as const }),
+    },
+  };
+}
+
 export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
   const asking = askingOf(task);
   const waitingFor = task.waitingFor === "approval" || task.waitingFor === "question";
+  // The list goes by a task's last message, as the engine orders it.
+  const updatedAt = task.lastMessageAt ?? task.updatedAt;
   return {
     key: task.id,
     botId: task.botId,
@@ -208,8 +227,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     title: titleOf(task.title),
     preview: task.previewPlain ? task.preview : plainPreview(task.preview),
     ...(task.missedRun && { missedRun: task.missedRun }),
-    // The list goes by a task's last message, as the engine orders it.
-    updatedAt: task.lastMessageAt ?? task.updatedAt,
+    updatedAt,
     status: TASK_STATUS[task.status] ?? "idle",
     unread: task.unread,
     // A person's mark: an open chat's read on opening leaves it (`useGatewayRead`).
@@ -224,6 +242,9 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
     ...(task.status === "failed" && task.cutOff === true && { cutOff: true as const }),
     ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
+    ...(task.activityAt !== undefined &&
+      task.activityAt !== updatedAt && { activityAt: task.activityAt }),
+    ...routineOf(task),
   };
 }
 

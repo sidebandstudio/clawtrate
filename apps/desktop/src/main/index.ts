@@ -44,6 +44,7 @@ import {
   type EngineClient,
   type HostClient,
 } from "@clawtrate/engine-client";
+import { CALLS } from "@clawtrate/engine/calls";
 import { botComputer } from "@clawtrate/engine/computer";
 import {
   acceptComputer,
@@ -126,7 +127,7 @@ import {
   menuBarOf,
   quitAsker,
   quitQuestion,
-  staysOnLastClose,
+  worksWithoutWindow,
 } from "./menu-bar.ts";
 import { createMenuBarItem } from "./menu-bar-item.ts";
 import { computerInvitation, computerLaunch, installedOffers } from "./computer-launch.ts";
@@ -527,7 +528,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     menuItem.windowChanged();
     google.check();
   });
-  // The Dock icon comes back with a window (`menu-bar.ts`).
+  // After a start at login the Dock icon comes with the first window, and stays (`menu-bar.ts`).
   if (process.platform === "darwin" && app.dock?.isVisible() === false) void app.dock.show();
   win.once("ready-to-show", async () => {
     if (hostReady) await hostReady;
@@ -1102,8 +1103,8 @@ async function main(): Promise<void> {
     });
     // The updater closes windows before before-quit. It already asked before staging.
     autoUpdater.on("before-quit-for-update", () => {
-      // With no window open, the new version comes back to the menu bar alone (#4317).
-      if (!window) closedForUpdate(closedForUpdatePath());
+      // With no window open, the new version opens none, and has its Dock icon if this one had it.
+      if (!window) closedForUpdate(closedForUpdatePath(), app.dock?.isVisible() === true);
       quitting = true;
       computer?.close();
       menuItem.quit();
@@ -1189,8 +1190,9 @@ async function startInterface(): Promise<void> {
     app.on("will-quit", () => systemPreferences.unsubscribeLocalNotification(id));
   }
   // Nothing checks for calls before a window is up: its page asks once it shows a task.
-  const callHelper =
-    sandboxCalls(process.platform, SETUP.kind, hasSwitch("clawtrate-test-call")) ?? macHelper;
+  const callHelper = CALLS
+    ? (sandboxCalls(process.platform, SETUP.kind, hasSwitch("clawtrate-test-call")) ?? macHelper)
+    : undefined;
   if (callHelper) {
     calls = callCheck(callHelper, callChecks.signal, () => speech?.language.chosen() ?? null);
     hideWhenAway(powerMonitor, () => calling?.stop("This Mac was locked or went to sleep."));
@@ -1233,13 +1235,13 @@ async function startInterface(): Promise<void> {
   );
   const starting = startOnEngine();
   // Opened by macOS at login (#4123), or again by its updater after a quit with no window (#4317):
-  // as after the last window closed, with no window and no Dock icon, until the person opens it.
+  // with no window until the person opens it, and at login with no Dock icon until then either.
+  const cameBack = realMac ? cameBackClosed(closedForUpdatePath()) : null;
   const atLogin = !opensWindow(
     realMac,
-    realMac &&
-      (cameBackClosed(closedForUpdatePath()) || app.getLoginItemSettings().wasOpenedAtLogin),
+    realMac && (cameBack !== null || app.getLoginItemSettings().wasOpenedAtLogin),
   );
-  if (atLogin) app.dock?.hide();
+  if (atLogin && cameBack !== "dock") app.dock?.hide();
   const firstWindow = atLogin ? null : createWindow(ready.promise);
   if (!(await starting)) {
     if (atLogin) app.quit();
@@ -1722,11 +1724,11 @@ async function startInterface(): Promise<void> {
   dictation?.tell();
   ready.resolve();
   // At login: the window the person asked for meanwhile, the menu bar, or, with nothing to keep
-  // working here, it goes, as the last window's close would.
+  // working here, it goes. After an update, an app that was in the Dock stays there.
   if (atLogin) {
     const next = afterLoginStart(
       openAsked,
-      staysOnLastClose(process.platform, menuState(), menuItem.active),
+      cameBack === "dock" || worksWithoutWindow(process.platform, menuState(), menuItem.active),
     );
     if (next === "quit") {
       app.quit();
@@ -1780,7 +1782,7 @@ function inBackground() {
   return backgroundEngine && engine ? backgroundBots(backgroundEngine, engine) : null;
 }
 
-/** The bots the app stays for: its own engine's, or the background ones it opened on. */
+/** The bots the app works for with no window: its own engine's, or the background ones it opened on. */
 function menuState(): ClawtrateState | null {
   return thisMac?.state ?? inBackground()?.client.state ?? null;
 }
@@ -1788,9 +1790,9 @@ function menuState(): ClawtrateState | null {
 const menuItem = createMenuBarItem(
   () => !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized(),
   () => {
-    // The session may have been the only reason to stay after the last window closed.
-    if (!started || window || quitting) return;
-    if (!staysOnLastClose(process.platform, menuState())) app.quit();
+    if (!started || window || quitting || app.dock?.isVisible()) return;
+    // Opened at login and never since: the session may have been the only reason to stay.
+    if (!worksWithoutWindow(process.platform, menuState())) app.quit();
     else if (!menuItem.present) void app.dock?.show();
   },
 );
@@ -1824,10 +1826,11 @@ function promote() {
   return true;
 }
 
+// On a Mac closing the window never quits, wherever the bots are: the Dock icon stays and opens one
+// again. Only a start that isn't through goes with its window.
 app.on("window-all-closed", () => {
-  const stays = staysOnLastClose(process.platform, menuState(), menuItem.active);
-  if (stays && !process.env.CLAWTRATE_SCREENSHOT) app.dock?.hide();
-  else app.quit();
+  const stays = process.platform === "darwin" && (started || menuItem.active);
+  if (!stays || process.env.CLAWTRATE_SCREENSHOT) app.quit();
 });
 
 /** Open Clawtrate, from the menu bar: the window comes forward, or one opens. */

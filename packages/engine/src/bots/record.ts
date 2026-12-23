@@ -83,8 +83,7 @@ import { asMessage, BotError, isDeviceName } from "./files.ts";
 import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { shownList } from "../agents/models.ts";
-import { ownPartOf } from "../subscriptions/record.ts";
-import { subscriptionNameOf } from "../wire/subscription-name.ts";
+import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
 import { madeLine, nameInLine } from "./make.ts";
 import type { GivenReference } from "./references.ts";
 import type { FolderGone } from "./trash.ts";
@@ -745,7 +744,10 @@ function withRunsOnLine(
     to: now,
     undone: false,
   };
-  const text = `${row.name} now runs on ${subscriptionNameOf(now.agent, now.subscription, "inside")}${now.model ? `, ${now.model}` : ""}.`;
+  // On another machine it runs on the sign-in there: the agent's own.
+  const found = away ? undefined : state.subscription(to.subscription);
+  const where = found === undefined ? AGENT_NAMES[to.agent] : subscriptionName(found);
+  const text = `${row.name} now runs on ${where}${now.model ? `, ${now.model}` : ""}.`;
   return [...events, line(state, taskId, text, newId, shown)];
 }
 
