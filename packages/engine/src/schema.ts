@@ -1873,9 +1873,13 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // no foreign key to its link, so what became of a post outlives the link, and no words: those
     // are the task's, by `message_id`. Its `provider_at` is the earliest the provider proves the
     // message was sent, and `seq` is never used again. A message's `via` is the service it came
-    // through.
+    // through. A turn's `read_service` says it was given words from a service of another chat, by a
+    // tool or in a brief's list (`turns/speaker.ts`), and its `used_account` that it used one of the
+    // owner's connected accounts (`tools/turn-reads.ts`). Both go with the turn's row alone.
     sql: `
       ALTER TABLE messages ADD COLUMN via TEXT;
+      ALTER TABLE turns ADD COLUMN read_service INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE turns ADD COLUMN used_account INTEGER NOT NULL DEFAULT 0;
       CREATE INDEX messages_by_service ON messages (task_id) WHERE via IS NOT NULL;
 
       CREATE TABLE chat_links (

@@ -690,6 +690,8 @@ export const BRIEF_PROJECTORS: Record<string, Projector> = {
       JSON.stringify(read),
       event.occurredAt,
     );
+    if (event.payload.readService === true)
+      db.prepare("UPDATE turns SET read_service = 1 WHERE id = ?").run(String(turnId));
   },
 };
 

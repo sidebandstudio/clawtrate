@@ -91,6 +91,13 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
       : null,
 });
 
+/** Keeps on a turn that it was given words from Slack or Discord, or used an account; or takes it back. */
+export type MarkTurn = (
+  turnId: string,
+  what: "read_service" | "used_account",
+  on?: boolean,
+) => void;
+
 export class EngineRecord {
   /** Made when the record was created and kept with it. */
   readonly engineId: string;
@@ -106,8 +113,6 @@ export class EngineRecord {
       stop?: () => void;
     }
   >();
-  /** The turns a tool gave words from Slack or Discord of another chat (`tools/turn-reads.ts`). */
-  readonly gaveService = new Set<string>();
   /** Available only on a record opened with its own bots folder. */
   readonly inventory?: (
     payload: Payload,
@@ -143,6 +148,19 @@ export class EngineRecord {
     this.#projectors = { ...PROJECTORS, ...options.projectors };
     this.#newId = options.newId ?? randomUUID;
     this.engineId = readMeta(db, ENGINE_ID) ?? "";
+  }
+
+  /**
+   * `view`, for a call that may give a turn words from Slack or Discord of another chat, or use an
+   * account in it: `mark` keeps that on the turn, in the same transaction. One it can't keep throws,
+   * so the call does neither.
+   */
+  viewMarking<T>(read: (state: StateView, mark: MarkTurn) => T): T {
+    return this.view((state) =>
+      read(state, (turnId, what, on = true) => {
+        this.#db.prepare(`UPDATE turns SET ${what} = ? WHERE id = ?`).run(Number(on), turnId);
+      }),
+    );
   }
 
   /**
@@ -481,7 +499,7 @@ export class EngineRecord {
   view<T>(read: (state: StateView) => T): T {
     return transaction(
       this.#db,
-      () => read(stateView(this.#db, this.#botsRoot, this.pendingMail, this.gaveService)),
+      () => read(stateView(this.#db, this.#botsRoot, this.pendingMail)),
       "DEFERRED",
     );
   }
@@ -637,7 +655,7 @@ export class EngineRecord {
     if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
     // The ids the decider made are kept on the receipt, so a repeat can answer with them after pruning.
     const made: string[] = [];
-    const state = stateView(db, this.#botsRoot, this.pendingMail, this.gaveService);
+    const state = stateView(db, this.#botsRoot, this.pendingMail);
     const decision = decide(state, command, () => {
       const id = this.#newId();
       made.push(id);
