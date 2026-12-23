@@ -5,8 +5,10 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
+import { SETTING_CHANGED_SINCE, SETTING_NOTHING_TO_UNDO } from "../src/bots/own-settings.ts";
 import type { CheckIn, CheckInRun, EngineRecord } from "../src/index.ts";
 import { messageBot } from "../src/tools/message-bot.ts";
+import { setWeekLimit } from "../src/tools/run-settings.ts";
 import { startTask } from "../src/tools/start-task.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
 import { weekOf } from "../src/turns/week-limit.ts";
@@ -939,6 +941,300 @@ describe("a weekly limit for this week only", () => {
     expect(e.send("message.send", { taskId: e.main(), text: "Go" }).receipt.status).toBe(
       "accepted",
     );
+  });
+});
+
+describe("a bot's own change to its weekly limit", () => {
+  /** Counting began long before this week: what the runs used is whole. */
+  const counted = () => {
+    const e = engine();
+    e.raw((db) => db.exec("UPDATE meta SET value = '0' WHERE key = 'usage_counted_from'"));
+    return e;
+  };
+  /** The bot sets its limit in the run `from`, as its tool does: what it answers, or why it can't. */
+  const sets = async (e: Engine, from: Started, tokens: number, by = "otto") => {
+    try {
+      return await setWeekLimit.run({ tokens }, e.tools(by, from));
+    } catch (error) {
+      return { refused: (error as Error).message };
+    }
+  };
+  /** The lines in the bot's main chat that say it changed its limit. */
+  const lines = (e: Engine, botId = "otto") =>
+    e
+      .record()
+      .snapshot(e.main(botId))
+      .messages.filter((message) => message.weekLowered !== undefined);
+  const undo = (e: Engine, line = 0, botId = "otto") =>
+    e.send("bot.run-setting.undo", { botId, changeId: lines(e)[line]!.weekLowered!.changeId })
+      .receipt;
+  const nothingWritten = async (e: Engine, change: () => Promise<unknown>) => {
+    const [before, was] = [e.shown(), e.record().snapshot(e.main()).sequence];
+    const said = await change();
+    expect(e.shown()).toEqual(before);
+    expect(e.record().snapshot(e.main()).sequence).toBe(was);
+    return said;
+  };
+  const ends = new Date(WEEK.to).toLocaleString("en-US", {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  const ONLY = (now: string) => ({
+    refused:
+      "Only a person can raise or remove your weekly limit, or change what it does or how long it " +
+      `holds, in Settings › Usage. It is ${now} Nothing was changed.`,
+  });
+  const NOT_ASKED = {
+    refused:
+      "You can set your weekly limit only when the person asks you to in the chat. Nothing was " +
+      "changed.",
+  };
+  const MILLIONS = "2,000,000 tokens every week, and pauses new work.";
+
+  it("#4659: asked in the chat, it sets a first limit, every week with Pause, or lowers it, says so in a line, and is told what it used", async () => {
+    const e = counted();
+    e.ran(500);
+    const from = e.asked();
+    expect(await sets(e, from, 2_000_000)).toBe(
+      `Your weekly limit is now ${MILLIONS} You have used 500 tokens this week, which ends ` +
+        `${ends}. This run is counted once it ends.`,
+    );
+    expect(e.shown()).toEqual({ tokens: 2_000_000, pause: true, held: true });
+    expect(await sets(e, from, 1_000_000)).toContain(
+      "Your weekly limit is now 1,000,000 tokens every week",
+    );
+    expect(e.shown()).toEqual({ tokens: 1_000_000, pause: true, held: true });
+    const kept = { kind: "week-limit-lowered", botId: "otto", undone: false };
+    // An app from before shows the text: `line` is null.
+    expect(lines(e)).toMatchObject([
+      {
+        role: "system",
+        text: "Otto set its weekly limit to 2,000,000 tokens.",
+        line: null,
+        weekLowered: { ...kept, from: null, to: 2_000_000 },
+      },
+      {
+        role: "system",
+        text: "Otto lowered its weekly limit from 2,000,000 to 1,000,000 tokens.",
+        line: null,
+        weekLowered: { ...kept, from: { tokens: 2_000_000, pause: true }, to: 1_000_000 },
+      },
+    ]);
+    expect(e.told()).toEqual([]);
+  });
+
+  it("#4659: lowering keeps the rest of the limit: a warning stays one, and one week only still ends with that week", async () => {
+    const e = counted();
+    e.limit({ tokens: 5000, pause: false, once: true });
+    e.ran(1500);
+    const from = e.asked();
+    expect(await sets(e, from, 1000)).toBe(
+      "Your weekly limit is now 1,000 tokens this week only, and only warns. You have used 1,500 " +
+        `tokens this week, which ends ${ends}. That reaches the limit, which is only a warning, ` +
+        "so you can go on.",
+    );
+    expect(e.shown()).toEqual({ tokens: 1000, pause: false, until: WEEK.to, held: true });
+    e.end(from.turnId);
+    // Once that week is over there is no limit, so any number is a first one.
+    e.set(WEEK.to + HOUR);
+    expect(await sets(e, e.asked(), 9000)).toContain("9,000 tokens every week, and pauses");
+    expect(lines(e)[1]?.weekLowered).toMatchObject({ from: null, to: 9000 });
+  });
+
+  it("#4659: it never raises or removes its limit, makes it a warning or holds it for one week, and the same number changes nothing", async () => {
+    const e = counted();
+    const from = e.asked();
+    expect(await nothingWritten(e, () => sets(e, from, 0))).toBe(
+      "You have no weekly limit. Nothing was changed.",
+    );
+    e.limit({ tokens: 2_000_000 });
+    for (const tokens of [2_000_001, 0])
+      expect(await nothingWritten(e, () => sets(e, from, tokens))).toEqual(ONLY(MILLIONS));
+    expect(await nothingWritten(e, () => sets(e, from, 2_000_000))).toBe(
+      "Your weekly limit is already 2,000,000 tokens. Nothing was changed.",
+    );
+    // The tool takes the number alone, and its command refuses the rest.
+    expect(Object.keys(setWeekLimit.input)).toEqual(["tokens"]);
+    for (const more of [{ pause: false }, { once: true }]) {
+      const change = { botId: "otto", ...from, setting: "week", tokens: 1000, ...more };
+      const refused = async () => e.send("bot.run-setting.change", change).receipt.error;
+      expect(await nothingWritten(e, refused)).toBe(ONLY(MILLIONS).refused);
+      e.limit(null);
+      expect(await nothingWritten(e, refused)).toBe(
+        "Only a person can raise or remove your weekly limit, or change what it does or how long " +
+          "it holds, in Settings › Usage. You have none now. Nothing was changed.",
+      );
+      e.limit({ tokens: 2_000_000 });
+    }
+    expect(lines(e)).toEqual([]);
+  });
+
+  it("#4659: a number outside the range is refused in the dialog's words", async () => {
+    const e = counted();
+    const from = e.asked();
+    for (const tokens of [999, 1_000_000_000_001, 1500.5, -1])
+      expect(await nothingWritten(e, () => sets(e, from, tokens))).toEqual({
+        refused: "Use a whole number from 1,000 to 1,000,000,000,000. Nothing was changed.",
+      });
+    await sets(e, from, 1_000_000_000_000);
+    await sets(e, from, 1000);
+    expect(e.shown()?.tokens).toBe(1000);
+  });
+
+  it("#4659: only the run a person's own message began may set it: not a routine's, one a person wrote into, another bot's, or a late call", async () => {
+    const e = counted();
+    e.limit({ tokens: 2_000_000 });
+    const id = (
+      e.commit("checkin.create", {
+        botId: "otto",
+        name: "Look",
+        text: "Look around.",
+        schedule: HOURLY,
+        target: "one-task",
+      }).events[0]?.payload.checkIn as CheckIn
+    ).id;
+    const run = e.fire(id);
+    const routine = { taskId: run.taskId!, turnId: run.turnId! };
+    e.begin(routine.turnId);
+    expect(await nothingWritten(e, () => sets(e, routine, 1000))).toEqual(NOT_ASKED);
+    const joined = e.commit("message.send", { taskId: routine.taskId, text: "A thousand" });
+    expect(joined.events[0]?.payload).toMatchObject({ turnId: routine.turnId, status: "steered" });
+    expect(await sets(e, routine, 1000)).toEqual(NOT_ASKED);
+    e.end(routine.turnId);
+
+    const startedBy = { botId: "fern", ...e.asked("fern"), tool: "message_bot" };
+    const theirs = e.commit("task.start", { botId: "otto", text: "A thousand", startedBy });
+    const there = { taskId: String(theirs.events[0]?.taskId), turnId: e.begun(theirs.events) };
+    e.begin(there.turnId);
+    expect(await sets(e, there, 1000)).toEqual(NOT_ASKED);
+
+    // The routine's late call, in the person's run that follows it in the same chat.
+    const mine = e.asked("otto", routine.taskId);
+    expect(await sets(e, routine, 1000)).toEqual(NOT_ASKED);
+    expect(e.shown()?.tokens).toBe(2_000_000);
+    await sets(e, mine, 1000);
+    expect(e.shown()?.tokens).toBe(1000);
+    e.end(mine.turnId);
+    expect(await sets(e, mine, 1000 + 1)).toEqual(
+      ONLY("1,000 tokens every week, and pauses new work."),
+    );
+    // The engine's own command: no client can send it.
+    expect(commandScope("bot.run-setting.change")).toBeUndefined();
+  });
+
+  it("#4659: a bot whose agent doesn't say what a run used can't have one, and is told of the daily run limit", async () => {
+    const e = counted();
+    e.raw((db) =>
+      db.exec(`UPDATE bots SET subscription = 'kiro', subscription_chosen = 1, model = 'auto',
+        model_subscription = 'kiro' WHERE id = 'kit'`),
+    );
+    const from = e.asked("kit");
+    expect(await sets(e, from, 1000, "kit")).toEqual({
+      refused:
+        "Kiro doesn't say how many tokens a run used, so a weekly limit can't be held there. Use " +
+        "the daily run limit instead. Nothing was changed.",
+    });
+    expect(e.shown("kit")).toBeNull();
+    expect(lines(e, "kit")).toEqual([]);
+  });
+
+  it("#4659: a number already reached pauses new work at once, and this run finishes", async () => {
+    const e = counted();
+    e.ran(1000);
+    const from = e.asked();
+    expect(await sets(e, from, 1000)).toBe(
+      "Your weekly limit is now 1,000 tokens every week, and pauses new work. You have used 1,000 " +
+        `tokens this week, which ends ${ends}. That reaches the limit, so new work pauses now. ` +
+        "This run still finishes.",
+    );
+    const other = String(e.commit("task.create", { botId: "otto" }).events[0]?.taskId);
+    expect(e.send("message.send", { taskId: other, text: "Go" }).receipt).toMatchObject({
+      status: "refused",
+      error: REACHED,
+    });
+    expect(e.commit("message.send", { taskId: from.taskId, text: "Also" }).events[0]).toMatchObject(
+      { payload: { turnId: from.turnId, status: "steered" } },
+    );
+    e.end(from.turnId, 100);
+    expect(e.week()).toMatchObject({ used: 1100, reached: true });
+  });
+
+  it("#4659: runs that said nothing of what they used, or came before counting began this week, make it at least that many", async () => {
+    const said = "You have used at least 500 tokens this week";
+    const e = counted();
+    e.ran(500);
+    e.end(e.asked().turnId);
+    expect(await sets(e, e.asked(), 1000)).toContain(said);
+    const begun = engine();
+    begun.ran(500);
+    expect(await sets(begun, begun.asked(), 1000)).toContain(said);
+  });
+
+  it("#4659: Undo puts back exactly what was there, newest first: another number, a warning for this week with its end, or none", async () => {
+    const e = counted();
+    const from = e.asked();
+    for (const tokens of [3000, 2000]) await sets(e, from, tokens);
+    expect(undo(e, 0)).toMatchObject({ status: "refused", error: SETTING_CHANGED_SINCE });
+    expect(undo(e, 1).status).toBe("accepted");
+    expect(e.shown()).toEqual({ tokens: 3000, pause: true, held: true });
+    expect(lines(e).map(({ weekLowered }) => weekLowered?.undone)).toEqual([false, true]);
+    expect(undo(e, 1)).toMatchObject({ status: "refused", error: SETTING_NOTHING_TO_UNDO });
+    expect(undo(e, 0).status).toBe("accepted");
+    expect(e.shown()).toBeNull();
+
+    e.limit({ tokens: 5000, pause: false, once: true });
+    const was = e.shown();
+    await sets(e, from, 4000);
+    e.set(WEEK.to - HOUR);
+    expect(undo(e, 2).status).toBe("accepted");
+    expect(e.shown()).toEqual(was);
+    expect(commandScope("bot.run-setting.undo")).toBe("manage");
+  });
+
+  it("#4659: a one-week limit keeps the end it had, through a lowering and its Undo, whatever week the engine's clock would give it now", async () => {
+    const e = counted();
+    e.limit({ tokens: 5000, once: true });
+    // As a computer whose time zone changed since: that week ends at another instant now.
+    const until = WEEK.to - 5 * HOUR;
+    e.raw((db) => db.prepare("UPDATE bots SET week_until = ? WHERE id = 'otto'").run(until));
+    await sets(e, e.asked(), 1000);
+    expect(e.shown()).toEqual({ tokens: 1000, pause: true, until, held: true });
+    expect(undo(e).status).toBe("accepted");
+    expect(e.shown()).toEqual({ tokens: 5000, pause: true, until, held: true });
+  });
+
+  it("#4659: once the week a one-week limit held for is over, Undo says so and starts no new one", async () => {
+    const e = counted();
+    e.limit({ tokens: 5000, once: true });
+    await sets(e, e.asked(), 1000);
+    e.set(WEEK.to);
+    expect(undo(e)).toMatchObject({
+      status: "refused",
+      error: "That limit was for one week only, and that week is over.",
+    });
+    expect(e.week().limit).toBeNull();
+    expect(lines(e)[0]!.weekLowered!.undone).toBe(false);
+  });
+
+  it("#4659: Undo never replaces what a person set since, even the same number again or only what it does", async () => {
+    const e = counted();
+    const from = e.asked();
+    await sets(e, from, 1000);
+    e.limit({ tokens: 1000, pause: false });
+    expect(undo(e)).toMatchObject({ status: "refused", error: SETTING_CHANGED_SINCE });
+    e.limit({ tokens: 1000 });
+    expect(undo(e)).toMatchObject({ status: "refused", error: SETTING_CHANGED_SINCE });
+    expect(e.shown()).toEqual({ tokens: 1000, pause: true, held: true });
+    expect(lines(e)[0]!.weekLowered!.undone).toBe(false);
+    // The daily run limit is another setting: a change of it is no newer change of this one.
+    e.limit(null);
+    await sets(e, from, 1000);
+    e.commit("bot.update", { botId: "otto", runsADay: 5 });
+    expect(undo(e, 1).status).toBe("accepted");
+    expect(e.shown()).toBeNull();
   });
 });
 

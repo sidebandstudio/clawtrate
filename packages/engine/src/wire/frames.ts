@@ -152,6 +152,20 @@ export interface Message {
     replacedBy?: string;
   };
   /**
+   * On the line that says its bot lowered its own weekly limit to `to` tokens with
+   * `set_week_limit`, or set a first one (`from` null): as `limitLowered` is for its daily run
+   * limit, and undone the same way. `from` is the whole limit that was there.
+   */
+  weekLowered?: {
+    kind: "week-limit-lowered";
+    botId: string;
+    changeId: string;
+    from: { tokens: number; pause: boolean; until: number | null } | null;
+    to: number;
+    undone: boolean;
+    replacedBy?: string;
+  };
+  /**
    * On a message the engine wrote in a bot team's chat, or a task under it: the run it asked
    * `fromBot` for, in `fromTask`, ended without finishing. Its text says so in plain words; it is
    * none of that bot's. Separate from `line`, as `missedRun` is. The bot's answer can still come,
@@ -2261,7 +2275,8 @@ export interface ShellBot {
    */
   runsADay?: number | null;
   /**
-   * How many tokens it may use in a week, as a person set it with `bot.update`; null for no limit.
+   * How many tokens it may use in a week, as a person set it with `bot.update` or the bot did when
+   * asked (`weekLowered`); null for no limit.
    * Absent from an engine that has none to set. Past a one-week limit's `until` it holds nothing,
    * and `bot.week` answers null. `bot.week` says how many it has used.
    */

@@ -237,13 +237,14 @@ function keptLine(
   row: Row,
 ): Pick<
   Message,
-  "line" | "limitLowered" | "unfinished" | "weekLine" | "chatGiven" | "chatStopped"
+  "line" | "limitLowered" | "weekLowered" | "unfinished" | "weekLine" | "chatGiven" | "chatStopped"
 > {
   if (row.line_json == null) return { line: lineOf(row) };
   const line = JSON.parse(String(row.line_json)) as
     | TaskLine
     | NonNullable<
         | Message["limitLowered"]
+        | Message["weekLowered"]
         | Message["unfinished"]
         | Message["weekLine"]
         | Message["chatStopped"]
@@ -261,6 +262,7 @@ function keptLine(
     line.kind === "week-routine-skipped"
   )
     return { line: null, weekLine: line };
+  if (line.kind === "week-limit-lowered") return { line: null, weekLowered: line };
   return line.kind === "run-limit-lowered" ? { line: null, limitLowered: line } : { line };
 }
 
@@ -722,6 +724,7 @@ export const PROJECTORS: Record<string, Projector> = {
     const line =
       event.payload.line ??
       event.payload.limitLowered ??
+      event.payload.weekLowered ??
       event.payload.unfinished ??
       event.payload.chatStopped ??
       weekLine ??

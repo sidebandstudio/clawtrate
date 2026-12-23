@@ -1352,8 +1352,8 @@ export type BridgeCommand =
    */
   | { type: "undoBotSetting"; botId: string; changeId: string; stamp: GatewayStamp }
   /**
-   * On the engine: undo a change the bot made to how hard it thinks, its fast mode or its daily
-   * run limit, its line's `changeId` (`run-setting-changed`, or an item's `limitLowered`): what was
+   * On the engine: undo a change the bot made to how hard it thinks, its fast mode or one of its
+   * limits, its line's `changeId` (`run-setting-changed`, or an item's `limitLowered`): what was
    * there before is put back. Refused once the
    * setting changed again, even back to what this change set, or for an effort its model no
    * longer offers.

@@ -1,12 +1,20 @@
 // The tools a bot changes its own effort and fast mode with (#3873), and lowers its daily run limit
-// with (#4319), each with the write its settings make (`bots/run-settings.ts`), said in a line with
-// Undo, then read back. Each changes only the bot itself, effort and fast mode from its next run. `set_fast_mode` turns fast mode off and never on: on
+// with (#4319) and sets or lowers its weekly limit in tokens (#4659), each with the write its
+// settings make (`bots/run-settings.ts`), said in a line with Undo, then read back. Each changes only the bot itself, effort and fast mode from its next run. `set_fast_mode` turns fast mode off and never on: on
 // uses the person's plan faster, and only the person turns it on, with its switch.
 import { z } from "zod";
-import { modelOf, ONLY_LOWER } from "../bots/run-settings.ts";
+import { modelOf, ONLY_LOWER, weekLimitText } from "../bots/run-settings.ts";
 import { effortOn } from "../agents/models.ts";
-import { dayOf } from "../turns/run-limit.ts";
-import { isOffered, MODEL_TEXT_MAX_CHARS, RUNS_A_DAY_MAX } from "../wire/frames.ts";
+import { dayOf, ownZone } from "../turns/run-limit.ts";
+import { tokensText } from "../turns/week-limit.ts";
+import {
+  isOffered,
+  MODEL_TEXT_MAX_CHARS,
+  RUNS_A_DAY_MAX,
+  WEEK_TOKENS_MAX,
+  WEEK_TOKENS_MIN,
+  type BotWeek,
+} from "../wire/frames.ts";
 import { defineTool, refuse, type Tool, type ToolContext } from "./tool.ts";
 
 const NOT_READY = "Your settings can't be changed now. Nothing was changed.";
@@ -189,5 +197,66 @@ export const setRunLimit = defineTool({
   },
 });
 
-/** The tools of a bot's own effort, fast mode and run limit, each an action of its settings. */
-export const RUN_SETTING_TOOLS: readonly Tool[] = [setEffort, setFastMode, setRunLimit];
+export const setWeekLimit = defineTool({
+  name: "set_week_limit",
+  description:
+    "Sets your own weekly limit in tokens, or lowers the one you have: only when the person asks " +
+    "you to in the chat. A first one holds every week and pauses new work when it is reached; of " +
+    "one you have, only the number changes. Only a person can raise or remove the limit, have it " +
+    "only warn, or have it hold for one week only, in Settings › Usage: when that is what they " +
+    "ask for, tell them so and don't call this. It holds at once. The task shows a line saying " +
+    "you changed it, and the person can undo it. Returns your limit as it is saved now, what you " +
+    "have used this week and when the week ends, or why nothing was changed.",
+  input: {
+    // Its range is checked with the change, which refuses it in the words the person's dialog has.
+    tokens: z
+      .number()
+      .describe(
+        `How many tokens you may use in a week, from ${WEEK_TOKENS_MIN} to ${WEEK_TOKENS_MAX}: ` +
+          "fewer than your limit now, if you have one.",
+      ),
+  },
+  run({ tokens }, context) {
+    own(context);
+    const { botId, turnId } = context;
+    const [changed] = commit(context, { setting: "week", tokens, turnId }).events;
+    if (changed === undefined) {
+      const now =
+        tokens === 0
+          ? "You have no weekly limit"
+          : `Your weekly limit is already ${tokensText(tokens)} tokens`;
+      return `${now}. Nothing was changed.`;
+    }
+    const week = context.record.readers()["bot.week"]!({ botId, now: changed.occurredAt });
+    if ("refused" in week) return refuse(week.refused);
+    const { limit, used, reached, unreported, partly, countedFrom, resetsAt } =
+      week.value as unknown as BotWeek;
+    if (limit === null) return "You have no weekly limit now.";
+    const atLeast = unreported + partly > 0 || countedFrom !== null ? "at least " : "";
+    const ends = new Date(resetsAt).toLocaleString("en-US", {
+      timeZone: ownZone(),
+      weekday: "long",
+      month: "long",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    return (
+      `Your weekly limit is now ${weekLimitText({ until: null, ...limit })}. You have used ` +
+      `${atLeast}${tokensText(used)} tokens this week, which ends ${ends}. ` +
+      (!reached
+        ? "This run is counted once it ends."
+        : limit.pause
+          ? "That reaches the limit, so new work pauses now. This run still finishes."
+          : "That reaches the limit, which is only a warning, so you can go on.")
+    );
+  },
+});
+
+/** The tools of a bot's own effort, fast mode and limits, each an action of its settings. */
+export const RUN_SETTING_TOOLS: readonly Tool[] = [
+  setEffort,
+  setFastMode,
+  setRunLimit,
+  setWeekLimit,
+];

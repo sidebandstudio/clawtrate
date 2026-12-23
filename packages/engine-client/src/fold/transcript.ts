@@ -280,16 +280,16 @@ function briefOf(record: TaskRecord): string | null {
     : null;
 }
 
-/** A bot's own change to its daily run limit, as its line is drawn. */
+/** A bot's own change to its daily run limit or its weekly limit, as its line is drawn. */
 const loweredOf = ({ kind, botId, changeId, from, to, undone }: Lowered): LimitLowered => ({
   kind,
   botId,
   changeId,
-  ...(from === null ? {} : { from }),
+  ...(from === null ? {} : { from: typeof from === "number" ? from : from.tokens }),
   to,
   undone,
 });
-type Lowered = NonNullable<Message["limitLowered"]>;
+type Lowered = NonNullable<Message["limitLowered"] | Message["weekLowered"]>;
 
 /** One item a stored message: the same message object always gives the same item. */
 const items = new WeakMap<Message, TranscriptItem>();
@@ -552,6 +552,7 @@ function itemOf(
   const line = message.line === null ? null : drawnLine(message.line, message.id);
   const missedRun = missedLine(message);
   const sender = brief ? "bot" : senderOf(message);
+  const lowered = message.limitLowered ?? message.weekLowered;
   const item: TranscriptItem = {
     id: message.id,
     role,
@@ -579,9 +580,7 @@ function itemOf(
     ...handedOfItem(message, handedAnswer),
     ...(missedRun === null ? {} : { missedRun }),
     ...(role === "system" && isCount(message.runsUsed) ? { runsUsed: message.runsUsed } : {}),
-    ...(message.limitLowered === undefined
-      ? {}
-      : { limitLowered: loweredOf(message.limitLowered) }),
+    ...(lowered === undefined ? {} : { limitLowered: loweredOf(lowered) }),
     // A line is drawn from its fields alone, never its fallback text.
     ...(line === null ? {} : { blocks: [], engineLine: line }),
     ...(followsCall === undefined ? {} : { followsCall }),
