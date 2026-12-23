@@ -1,9 +1,11 @@
 // A bot's tools for Clawtrate's own settings (#3873), each a setting of `setting-changes.ts`: the
 // change goes at once, said in a line with Undo, when a person's own message began the run and
 // every word in it may make it; else the bot asks with one card, which says what changes and what it
-// is now. Allow does exactly what the card showed, once: a change made meanwhile refuses it. A card
-// nobody answers never becomes a yes, and a call whose run was stopped changes nothing. Then the
-// tool reads the setting back and says what it found.
+// is now. A change that gives the bot more access always asks, and one that gives it less doesn't ask
+// only because the bot asks before changes. Allow does exactly what the card showed, once: a change
+// made meanwhile refuses it. A card nobody answers never becomes a yes, and a call whose run was
+// stopped changes nothing. Then the tool reads the setting back and says what it found.
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import {
   SETTINGS,
@@ -34,10 +36,14 @@ const NOT_SAVED = "That setting could not be saved. Nothing was changed.";
 /**
  * Whether the change asks first: the bot asks before changes, or did when this run began, or the
  * run wasn't begun by a person's own message whose words may all change settings. A setting whose
- * own command needs another right than that always asks.
+ * own command needs another right than that always asks. So does more access (`SettingEntry.access`);
+ * less asks only for the sake of the run's words.
  */
-function cardFirst(context: ToolContext, entry: SettingEntry) {
-  if (context.stillAsks?.(context.turnId) === true) return true;
+function cardFirst(context: ToolContext, entry: SettingEntry, from: unknown, to: unknown) {
+  const access = entry.access?.(from, to);
+  if (access === "more") return true;
+  const asks = access !== "less";
+  if (asks && context.stillAsks?.(context.turnId) === true) return true;
   return context.record.view((state) => {
     const turnId = context.turnId;
     const turn = turnId === undefined ? undefined : state.turn(turnId);
@@ -46,7 +52,7 @@ function cardFirst(context: ToolContext, entry: SettingEntry) {
       personBegan(state, turn) &&
       commandScope(entry.command) === "manage" &&
       wordsMayManage(state, turn.id);
-    return turnAsks(state, context.botId, turnId) || !theirs;
+    return (asks && turnAsks(state, context.botId, turnId)) || !theirs;
   });
 }
 
@@ -74,6 +80,7 @@ async function ask(context: ToolContext, key: string, words: SettingWords): Prom
     requestId: settingCardId(key),
     kind: "approval",
     prompt: words.card,
+    ...(words.whole !== undefined && { text: words.whole }),
     options: [...OPTIONS],
     status: "open",
     // With a team, only the original owner allows it, as a subscription's.
@@ -109,23 +116,27 @@ export async function changeSetting(
   heldToRun(context);
   const before = now(context, setting, of, to);
   if (before.from === undefined) return refuse(NOT_SAVED);
-  if (before.from === to) return already;
+  if (isDeepStrictEqual(before.from, to)) return already;
   if (before.words === undefined) return refuse(NOT_SAVED);
   const { botId, taskId, turnId } = context;
   const payload = { botId, taskId, turnId, setting, of, to };
   const refused = context.refusal("setting.change.bot", payload);
   if (refused !== undefined) return refuse(refused);
-  if (cardFirst(context, before.entry)) {
+  if (cardFirst(context, before.entry, before.from, to)) {
     await ask(context, settingKey(setting, of), before.words);
     // Allow does what the card showed: a change made meanwhile, or other names, isn't covered.
     const after = now(context, setting, of, to);
-    if (after.from !== before.from || after.words?.card !== before.words.card) refuse(CHANGED);
+    const same =
+      isDeepStrictEqual(after.from, before.from) &&
+      after.words?.card === before.words.card &&
+      after.words.whole === before.words.whole;
+    if (!same) refuse(CHANGED);
   }
   const result = context.commit("setting.change.bot", payload);
   if (result.receipt.status === "refused") return refuse(result.receipt.error ?? NOT_SAVED);
   // Read back from the record.
   const read = now(context, setting, of, to);
-  if (read.from !== to) return refuse(NOT_SAVED);
+  if (!isDeepStrictEqual(read.from, to)) return refuse(NOT_SAVED);
   // The line's own sentence, as the person reads it.
   const line = result.events.find((event) => event.kind === "message.sent")!;
   return `${String(line.payload.text)} The task shows a line saying so, and the person can undo it.`;

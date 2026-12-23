@@ -75,6 +75,7 @@ import { keepChanges, lookAt } from "../bots/changes.ts";
 import { setAsking, setInstructions, setJob } from "./own-settings.ts";
 import { setMacLevel } from "./mac-level.ts";
 import { RUN_SETTING_TOOLS } from "./run-settings.ts";
+import { ACCESS_TOOLS } from "./access-settings.ts";
 import { SETTING_CHANGE_TOOLS } from "./change-setting.ts";
 import { listRoutines, ROUTINE_TOOLS } from "./routines.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
@@ -141,6 +142,7 @@ export const TOOLS: readonly Tool[] = [
   setInstructions,
   setAsking,
   ...RUN_SETTING_TOOLS,
+  ...ACCESS_TOOLS,
   ...SETTINGS_TOOLS,
   signInAgent,
   ...SETTING_CHANGE_TOOLS,
@@ -163,6 +165,7 @@ const TOOLS_ELSEWHERE: readonly Tool[] = [
       tool !== sendFile &&
       tool !== signInAgent &&
       !SETTING_CHANGE_TOOLS.includes(tool) &&
+      !ACCESS_TOOLS.includes(tool) &&
       !(COMPUTERS_TOOLS as readonly Tool[]).includes(tool) &&
       ![rememberTool, forgetTool, replaceMemoryTool].includes(tool) &&
       !SETTINGS_TOOLS.includes(tool),
