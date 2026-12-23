@@ -286,6 +286,7 @@ import type {
   MissedRun,
   MessageReaction,
   PairingRequest,
+  PersonShown,
   ReplyReference,
   AnsweredQuestion,
   ScopeUpgradeState,
@@ -849,6 +850,7 @@ const replyQuote = object<ReplyQuote>()({
   cut: FLAG,
   from: NAME,
 });
+const person = object<PersonShown>()({ name: NAME, owner: FLAG, you: FLAG });
 export const OUTGOING: Bound = object<OutgoingMessage>()({
   id: ID,
   retryGatewayId: ID,
@@ -875,6 +877,8 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   onItsWay: FLAG,
   unmarked: FLAG,
   gatewayId: ID,
+  from: person,
+  cantChange: FLAG,
 });
 const questionOption = object<QuestionOption>()({
   index: NUMBER,
@@ -1300,6 +1304,12 @@ const engineLine = union<EngineLine, "kind">("kind")({
     works: ENUM,
     answered: FLAG,
   }),
+  "run-stopped": object<Extract<EngineLine, { kind: "run-stopped" }>>()({
+    kind: ENUM,
+    turnId: ID,
+    name: LINE_NAME,
+    owner: FLAG,
+  }),
 });
 const briefSource = union<BriefSource, "kind">("kind")({
   task: object<Extract<BriefSource, { kind: "task" }>>()({
@@ -1438,6 +1448,8 @@ const item = flagged<TranscriptItem>()({
   sessionNoticeAfter: NUMBER,
   sender: ENUM,
   via: ENUM,
+  from: person,
+  cantChange: FLAG,
   engineLine,
   missedRun,
   runsUsed: NUMBER,
@@ -1771,6 +1783,8 @@ const bot = flagged<Bot>()({
   archivedTasks: NUMBER,
   worksOn: ID,
   needsSubscription: FLAG,
+  cantChat: FLAG,
+  cantStartMain: FLAG,
 });
 const nameLine = object<NameLine>()({
   botId: ID,
@@ -1963,6 +1977,8 @@ const task = flagged<Task>()({
   personAtMac: FLAG,
   usesMac: FLAG,
   mayUseMac: FLAG,
+  cantChange: FLAG,
+  cantDelete: FLAG,
 });
 /** The rail's arrangement as the gateway keeps it (`sidebar.ts`). */
 const sidebarId = id(MAX_SIDEBAR_ID_CHARS);
@@ -2027,6 +2043,7 @@ const providerLimit = object<ProviderLimit>()({
   account: ID,
   none: FLAG,
   endedAt: NUMBER,
+  notTold: FLAG,
 });
 /** OpenClaw's settings (`gateway-settings.ts`): the waiting edits and the last write. */
 const settingText = text(MAX_SETTING_PATH_CHARS + 2);

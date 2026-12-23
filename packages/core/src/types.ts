@@ -585,6 +585,10 @@ export type Bot = {
    * starts nothing until one is. Present and true only then.
    */
   needsSubscription?: true;
+  /** On the engine, with a team, to a Member: it takes no message of theirs. */
+  cantChat?: true;
+  /** On the engine, with a team, to a Member: they can't start a new main chat with it. */
+  cantStartMain?: true;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
   cut?: string[];
 };
@@ -826,6 +830,13 @@ export type Task = {
    * ahead there without asking. Present only on a connection that may change Mac access.
    */
   mayUseMac?: true;
+  /**
+   * On the engine, with a team, to a Member: the chat isn't theirs to rename, pin, archive, bring
+   * back or give another model.
+   */
+  cantChange?: true;
+  /** On the engine, with a team, to a Member: they can't delete the chat, their own either. */
+  cantDelete?: true;
   /** Paths of fields cut to their bound. */
   cut?: string[];
 };
@@ -1037,6 +1048,16 @@ export type LimitLowered = {
   undone: boolean;
 };
 
+/** On the engine, someone of a team, as this connection is told of them. */
+export type PersonShown = {
+  /** None for the original owner until they gave one. */
+  name?: string;
+  /** The original owner. */
+  owner?: true;
+  /** The person this connection's device belongs to. */
+  you?: true;
+};
+
 export type TranscriptItem = {
   /** Stable display key. */
   id: string;
@@ -1164,6 +1185,13 @@ export type TranscriptItem = {
   sender?: "bot" | "check-in";
   /** On the engine, a person's message that came from Slack or Discord, and which of them. */
   via?: ChatServiceName;
+  /** On the engine, with a team, on a message a person sent: who. None when nobody is known to. */
+  from?: PersonShown;
+  /**
+   * On the engine, with a team, to a Member: the message isn't theirs to cancel, take back, send
+   * now, delete or unlink.
+   */
+  cantChange?: true;
   /**
    * On the engine, a system line the screen draws from these fields, in its own words; the item
    * has no blocks. Only the engine sets it, and only for a kind this build draws.
@@ -1904,7 +1932,12 @@ export type EngineLine =
       mark?: "can" | "done";
       works?: "here" | "marked";
       answered?: true;
-    };
+    }
+  /**
+   * `run-stopped`: with a team, who stopped the run `turnId`: the owner (`owner`), or the person
+   * `name` was then. Its item has no time: it belongs to the run.
+   */
+  | { kind: "run-stopped"; turnId: string; name?: string; owner?: true };
 
 /**
  * What a press on a proposal's card wrote (`brief-proposed` `receipt`): a brief turned on, or the

@@ -10,7 +10,7 @@ import type {
 import type { EngineClient } from "../client.ts";
 import { NotAvailable } from "../errors.ts";
 import { accountIdOf } from "../fold/accounts.ts";
-import { limitsOf, type SubscriptionLimits } from "../fold/usage.ts";
+import { limitsOf, type SubscriptionLimits, toldLimits } from "../fold/usage.ts";
 import { NOT_CONNECTED } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 import { heldTo } from "./bots.ts";
@@ -70,7 +70,8 @@ export const USAGE_COMMANDS = {
     const subscriptions = await subscriptionsOf(client);
     // What came may be another engine's: the screen's stamp is checked again.
     heldTo(client, command.stamp);
-    return limitsOf(subscriptions, (agent) => client.offers(agent));
+    const told = toldLimits(client.state.bots);
+    return limitsOf(subscriptions, (agent) => client.offers(agent), told);
   },
   async readWorkCounts(command, { client }): Promise<WorkCounts> {
     heldTo(client, command.stamp);

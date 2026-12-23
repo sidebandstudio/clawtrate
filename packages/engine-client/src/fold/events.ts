@@ -397,6 +397,8 @@ export const PROJECT: Record<string, Projector> = {
       ...answersOf(payload.answers),
       ...callOf(payload.call),
       ...handedToOf(payload.handedTo),
+      ...(payload.from != null && { from: payload.from as NonNullable<Message["from"]> }),
+      ...(payload.cantChange === true && { cantChange: true as const }),
     };
     const at =
       message.status === "steered" && message.turnId !== null

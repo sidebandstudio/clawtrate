@@ -69,7 +69,7 @@ import {
 } from "./fold/record.ts";
 import { accountsOn, foldAccounts } from "./fold/accounts.ts";
 import { foldShell } from "./fold/shell.ts";
-import { foldUsage } from "./fold/usage.ts";
+import { foldUsage, toldLimits } from "./fold/usage.ts";
 import { askedBotOf, isGoing, loadingTranscript, transcriptOf } from "./fold/transcript.ts";
 import type { HostClient } from "./host.ts";
 import { CameBack, NotAvailable, OutcomeUnknownError, Withdrawn } from "./errors.ts";
@@ -851,6 +851,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
               ),
               frame.subscriptions,
               offered,
+              toldLimits(frame.bots),
             ),
           );
         if (shellRead) {
