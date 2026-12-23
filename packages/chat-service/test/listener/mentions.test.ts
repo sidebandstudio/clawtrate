@@ -236,14 +236,27 @@ describe("A mention in a server", () => {
   it("#4187: sent twice and out of order, each is taken once", async () => {
     const engine = await server.engine();
     await server.link(engine, "channel");
-    await server.ready(server.listen());
+    const listener = server.listen();
+    await server.ready(listener);
     const [first, second] = [server.message(), server.message()];
     const two = server.gateway.happen("MESSAGE_CREATE", second);
     const one = server.gateway.happen("MESSAGE_CREATE", first);
-    for (const again of [one, two, two, one]) server.gateway.repeat(again);
+    // Again while they wait for the service, and once more after it has taken them.
+    for (const again of [one, two]) server.gateway.repeat(again);
+    await soon(() => expect(engine.deliveries).toHaveLength(2));
+    await soon(() => expect(listener.health()).toContain("waiting=0"));
+    for (const again of [one, two]) server.gateway.repeat(again);
+    // An older one doesn't take the listener back: a resume goes on after the newest.
+    server.gateway.send({ op: 1, d: null });
+    const beats = () => server.gateway.said.filter(({ op }) => op === 1);
+    await soon(() => expect(beats()).toHaveLength(1));
+    expect(beats()[0]!.d).toBe(one.s);
     server.gateway.cut();
     server.gateway.happen("MESSAGE_CREATE", server.message());
     await soon(() => expect(engine.deliveries).toHaveLength(3));
+    await soon(() => expect(listener.health()).toContain("waiting=0"));
+    await server.world.host.settled();
+    expect(engine.deliveries).toHaveLength(3);
     const ids = engine.deliveries.slice(0, 2).map(({ eventId }) => eventId);
     expect(ids.toSorted()).toEqual([first.id, second.id].toSorted());
     const threads = server.gateway.asked.filter(({ call }) => call.endsWith("/threads"));
