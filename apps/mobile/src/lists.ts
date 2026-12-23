@@ -8,7 +8,9 @@ import {
   gatewayStamp,
   listedBots,
   listedTasks,
+  openServiceWaits,
   sameStamp,
+  serviceWaitId,
   threadChip,
   tasksUnderBot,
   taskWithoutQuietLines,
@@ -47,6 +49,7 @@ import {
   type NeedsYouRow,
 } from "../../../packages/ui/src/needs-you/words.ts";
 import { macControlTitle } from "../../../packages/ui/src/cards/mac-control-words.ts";
+import { waitTitle } from "../../../packages/ui/src/cards/service-card-words.ts";
 import { allowedOn, engineMachine } from "../../../packages/ui/src/format.ts";
 
 export type BotRow = {
@@ -366,6 +369,21 @@ export function homeWork(
         at: Math.max(task.updatedAt ?? 0, draft?.at ?? 0),
       };
       all.push(row);
+      // What waits from Slack or Discord, whatever the task's own status (#4898). It is answered on
+      // the computer for now: the row names no card, so its tap only opens the chat.
+      if (current)
+        for (const wait of openServiceWaits(task))
+          needs.push({
+            bot,
+            key: task.key,
+            task,
+            title: row.title,
+            preview: waitTitle(wait),
+            badge: "Approval",
+            unread: row.unread,
+            at: wait.at,
+            card: serviceWaitId(wait.seq),
+          });
       const loaded = state.transcripts[task.key];
       const transcript = loaded?.status === "ready" ? loaded : null;
       if (current && task.status === "waiting" && task.waitingFor)
