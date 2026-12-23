@@ -157,6 +157,13 @@ import {
 import type { MachineHub, MachineLink } from "./remote.ts";
 import { isComputerName, type NotPutBack, putNameBack, renameOf } from "./computer-renames.ts";
 import { cardSetting, settingCommand } from "./setting-changes.ts";
+import {
+  DEVICE_NAME,
+  isDeviceNameKey,
+  type PairedDevices,
+  putDeviceNameBack,
+} from "./device-changes.ts";
+import { settingKey } from "./setting-written.ts";
 import { REPORT_ID_PREFIX } from "./worker.ts";
 
 /**
@@ -307,6 +314,8 @@ export interface EngineServerOptions {
    * an account known not to be an administrator (`markAdministrator`), whose `sudo` runs nothing.
    */
   administratorCommand?: string;
+  /** Where no app holds the owner's credential: what the person types there to turn sharing off. */
+  sharingOffCommand?: string;
   /**
    * Whether the administrator's Terminal can confirm a device as the owner's own here, asked anew
    * each time (`pair --mine`); with none, it can't. `markProgram` is the program they run then, by
@@ -347,6 +356,8 @@ export interface EngineServer {
   close(): Promise<void>;
   /** Notifies the devices of one person that have no socket open, of a moment of their own. */
   notifyPerson(personId: string, taskId: string, kind: PushKind): void;
+  /** The devices paired with the engine and its sharing, for the tools that change them. */
+  readonly pairedDevices: PairedDevices;
   /** The last error a command threw; a client is told only that it failed. */
   readonly lastError: unknown;
   /** The calls the owner makes on devices and the tunnel, and what the shell says of both. */
@@ -711,7 +722,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   const startId = randomUUID();
   const connections = new Set<Connection>();
-  const deviceCallTable = deviceCalls(
+  const ownDeviceCalls = deviceCalls(
     devices,
     record.engineId,
     () => closeDevices(() => true),
@@ -721,6 +732,25 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     marks,
     (person) => record.view((state) => state.person(person)?.name),
   );
+  const deviceCallTable: typeof ownDeviceCalls = {
+    ...ownDeviceCalls,
+    "device.rename"(payload, caller) {
+      const answered = ownDeviceCalls["device.rename"]!(payload, caller);
+      if ("value" in answered) renamedByPerson(String(payload.deviceId));
+      return answered;
+    },
+  };
+  /** A person named the device: the line of a bot's rename of it, if any, loses its Undo. */
+  const renamedByPerson = (deviceId: string): void => {
+    const key = settingKey(DEVICE_NAME, deviceId);
+    if (record.view((state) => state.settingLinesOpen(key)).length === 0) return;
+    record.commit({
+      id: `${REPORT_ID_PREFIX}device.renamed:${randomUUID()}`,
+      kind: "device.renamed",
+      payload: { deviceId },
+      at: clock.now(),
+    });
+  };
   let closing: Promise<void> | undefined;
   let lastError: unknown;
 
@@ -2348,6 +2378,44 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ),
     };
   };
+  const pairedDevices: PairedDevices = {
+    list: () =>
+      devices.list(deviceConnected).map((each) => ({
+        ...{ id: each.id, name: each.name, connected: each.connected },
+        ...{ createdAt: each.createdAt, lastSeenAt: each.lastSeenAt },
+        settingsOnly: devices.person(each.id) !== null,
+      })),
+    computer: () => names.own() ?? "the computer your bots live on",
+    machines: () =>
+      devices.list(deviceConnected, "machines").map(({ id, name }) => names.machine(id) ?? name),
+    sharing: () => devices.sharing().on,
+    sharingOffCommand: options.sharingOffCommand,
+    // As Paired devices works it out for the app it is open in, where one on the engine's own
+    // computer needs a yes from another device to join.
+    lastWayBack: (id, app) =>
+      app !== undefined &&
+      app !== id &&
+      devices.name(app) !== undefined &&
+      !devices.mightLetIn(app) &&
+      devices.joins() !== undefined &&
+      devices.list(deviceConnected).length === 2,
+    rename: (id, name) => devices.rename(id, name),
+    remove: (id) => devices.revoke(id),
+    turnSharingOff: () =>
+      void deviceCallTable["sharing.off"]!({}, { deviceId: undefined, host: local }),
+  };
+  /**
+   * Gives a paired device the name back that `setting.undo` names a bot's rename of: true once it
+   * has it, or why not. Undefined when it names none that can still be undone, which its own command
+   * answers.
+   */
+  const deviceNameBack = ({ changeId }: Payload): NotPutBack | true | undefined => {
+    if (typeof changeId !== "string") return undefined;
+    const change = record.view((state) => state.settingChange(changeId))?.change;
+    if (change === undefined || !isDeviceNameKey(change.setting)) return undefined;
+    if (change.undone || change.replacedBy !== undefined) return undefined;
+    return putDeviceNameBack(pairedDevices, change) ?? true;
+  };
   /** The other computer a bot works on, for Get help: as a move would find it now. */
   const helpThere: HelpThere = (worksOn, agent) => {
     const found = thereNow(worksOn);
@@ -2570,6 +2638,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const onto =
           frame.kind === "bot.relocate" && typeof worksOn === "string" ? worksOn : undefined;
         const may = scopes.includes("manage") && roleRefusal(role, frame.kind) === undefined;
+        // The Undo of a paired device's new name: the server has the name, and puts it back.
+        const back =
+          may && frame.kind === "setting.undo" ? deviceNameBack(frame.payload) : undefined;
+        if (back === true) return answer(role, true);
+        if (back !== undefined)
+          return send(connection, { t: "result", id: frame.id, ok: false, ...back });
         // The Undo of a computer's new name waits for the app that has the name to put it back.
         const puts = may && frame.kind === "setting.undo" ? namePutBack(frame.payload) : undefined;
         if (puts !== undefined)
@@ -3169,6 +3243,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   return {
     port: address.port,
     notifyPerson,
+    pairedDevices,
     close: () => (closing ??= shutDown()),
     get lastError() {
       return lastError;

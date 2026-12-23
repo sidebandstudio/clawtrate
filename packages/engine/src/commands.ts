@@ -11,6 +11,7 @@ import { SETTING_CHANGE_DECIDERS } from "./setting-changes.ts";
 import { ASKED_UPDATE_DECIDERS } from "./asked-update.ts";
 import { COMPUTER_ADD_DECIDERS } from "./computer-adds.ts";
 import { COMPUTER_NAME_DECIDERS } from "./computer-renames.ts";
+import { DEVICE_CHANGE_DECIDERS } from "./device-changes.ts";
 import { BOT_DECIDERS, missingFolderLine } from "./bots/record.ts";
 import { BOT_TEAM_CHAT_DECIDERS } from "./bots/team-chat.ts";
 import { BOT_TEAM_DECIDERS } from "./bots/teams.ts";
@@ -171,6 +172,7 @@ const BUILT_IN: Record<string, Decider> = {
   ...SETTING_CHANGE_DECIDERS,
   ...COMPUTER_NAME_DECIDERS,
   ...COMPUTER_ADD_DECIDERS,
+  ...DEVICE_CHANGE_DECIDERS,
   ...INSTALL_LINE_DECIDERS,
   ...ASKED_UPDATE_DECIDERS,
   ...BOT_COMMANDS_DECIDERS,

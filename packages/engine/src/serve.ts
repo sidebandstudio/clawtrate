@@ -229,6 +229,27 @@ export function servedCommand(
   home: string,
   personHome: string,
 ): string | undefined {
+  const typed = typedAs(programRoot, home, personHome);
+  return typed && `sudo ${typed.program} pair --home ${typed.home}`;
+}
+
+/** What the person types on this computer to turn sharing off, its program as `servedCommand` has it. */
+export function sharingOffCommand(
+  programRoot: string | undefined,
+  home: string,
+  personHome: string,
+): string {
+  const typed = typedAs(programRoot, home, personHome);
+  const inHome = resolve(home) === defaultServeHome(personHome);
+  return `${typed?.program ?? "clawtrate-engine"} sharing off${inHome ? "" : ` --home ${typed?.home ?? home}`}`;
+}
+
+/** The program and the home as a person types them; undefined where one is outside their home. */
+function typedAs(
+  programRoot: string | undefined,
+  home: string,
+  personHome: string,
+): { program: string; home: string } | undefined {
   if (programRoot === undefined) return undefined;
   const typed = (path: string) => {
     const rest = relative(personHome, path);
@@ -238,7 +259,7 @@ export function servedCommand(
   const program = join(programRoot, CURRENT_LINK, "bin", PROGRAM_NAME);
   const named = launcherLeads(programRoot, personHome) ? launcherFile(personHome) : program;
   const [typedName, typedHome] = [typed(named), typed(home)];
-  return typedName && typedHome && `sudo ${typedName} pair --home ${typedHome}`;
+  return typedName && typedHome ? { program: typedName, home: typedHome } : undefined;
 }
 
 /**
@@ -283,6 +304,8 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     ...(google && { google }),
     ownerSecret: makeSecret(),
     waitForYes: "never",
+    // No app is given the owner's credential, so none can turn sharing off.
+    sharingOffCommand: sharingOffCommand(options.programRoot, home, options.personHome),
     ...(command !== undefined && { administratorCommand: command }),
     ...(options.markTerminal && { markTerminal: options.markTerminal }),
     ...(options.markAdministrator && { markAdministrator: options.markAdministrator }),

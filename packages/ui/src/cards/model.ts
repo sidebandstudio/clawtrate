@@ -529,7 +529,8 @@ export function resolvedView(
         return { tag: "Not allowed", tone: null, sentence, saved: null, winner };
       }
       // "Not now" was the answer to a card that offered it, and not a no for good.
-      const denied = card.declineLabel ?? "Denied";
+      const label = card.declineLabel ?? "Denied";
+      const denied = label === "Don't allow" ? "Not allowed" : label;
       return { tag: denied, tone: null, sentence: `${denied}. ${notRun}`, saved: null, winner };
     }
     case "expired": {

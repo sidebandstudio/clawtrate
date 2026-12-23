@@ -222,6 +222,8 @@ export interface ComputerRequests {
    * restart, `ask` goes by its other choices.
    */
   heard(made: readonly string[], from: string): void;
+  /** Where the newest of `words` known to it came from (`heard`). */
+  cameFrom(words: readonly string[]): string | undefined;
   /**
    * Asks a carrier, and resolves once it answers, goes, or `signal` aborts. `list` goes to the app
    * the newest of `words` (a turn's message ids, newest first) came from, else the local owner's
@@ -505,10 +507,12 @@ export function createComputerRequests(): ComputerRequests {
   /** Where each client's message came from, by an id it made, oldest first. */
   const heardFrom = new Map<string, string>();
 
+  const cameFrom = (words: readonly string[]): string | undefined =>
+    words.map((id) => heardFrom.get(id)).find((from) => from !== undefined);
+
   const pick = (words: readonly string[]): ComputerCarrier | undefined => {
     const eligible = carriers.filter((each) => each.eligible());
-    const known = words.find((id) => heardFrom.has(id));
-    const from = known === undefined ? undefined : heardFrom.get(known);
+    const from = cameFrom(words);
     return (
       eligible.find((each) => each.from === from) ??
       eligible.find((each) => each.local) ??
@@ -650,6 +654,7 @@ export function createComputerRequests(): ComputerRequests {
       );
       return true;
     },
+    cameFrom,
     heard(made, from) {
       for (const id of made) {
         heardFrom.delete(id);

@@ -73,8 +73,10 @@ import { readTask } from "./read-task.ts";
 import { listTasks } from "./list-tasks.ts";
 import { messageTask } from "./message-task.ts";
 import { installAgent } from "./install-agent.ts";
+import { DEVICE_TOOLS } from "./devices.ts";
 import { UPDATE_TOOLS } from "./update-clawtrate.ts";
 import type { AskedUpdates } from "../asked-update.ts";
+import type { PairedDevices } from "../device-changes.ts";
 import { renameBot } from "./rename-bot.ts";
 import { keepChanges, lookAt } from "../bots/changes.ts";
 import { setAsking, setInstructions, setJob } from "./own-settings.ts";
@@ -154,6 +156,7 @@ export const TOOLS: readonly Tool[] = [
   signInAgent,
   ...SETTING_CHANGE_TOOLS,
   ...ASKED_BOT_TOOLS,
+  ...DEVICE_TOOLS,
   ...UPDATE_TOOLS,
   // Offered with or without an app open: the call says what to open or update (#3873).
   ...COMPUTERS_TOOLS,
@@ -176,6 +179,7 @@ const TOOLS_ELSEWHERE: readonly Tool[] = [
       tool !== signInAgent &&
       !SETTING_CHANGE_TOOLS.includes(tool) &&
       !ASKED_BOT_TOOLS.includes(tool) &&
+      !(DEVICE_TOOLS as readonly Tool[]).includes(tool) &&
       !(UPDATE_TOOLS as readonly Tool[]).includes(tool) &&
       !ACCESS_TOOLS.includes(tool) &&
       !(COMPUTERS_TOOLS as readonly Tool[]).includes(tool) &&
@@ -262,6 +266,8 @@ export interface ToolEndpointOptions {
   programs?: ToolPrograms;
   /** The owner's apps that carry out a change to their computers, for the Computers tools. */
   computers?: ComputerRequests;
+  /** The devices paired with the engine and its sharing, once the engine server listens. */
+  devices?: () => PairedDevices | undefined;
   /** The engine's own update, for its tools. */
   updates?: AskedUpdates;
   /** How T3 Code is reached on this computer, for its tools; absent, they aren't offered (#49). */
@@ -592,6 +598,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     record,
     ...(options.programs === undefined ? {} : { programs: options.programs }),
     ...(options.computers === undefined ? {} : { computers: options.computers }),
+    ...(options.devices === undefined ? {} : { devices: options.devices() }),
     ...(options.updates === undefined ? {} : { updates: options.updates }),
     botsRoot,
     ...(grant.elsewhere && { elsewhere: true }),

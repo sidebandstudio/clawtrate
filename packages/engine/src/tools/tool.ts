@@ -5,6 +5,7 @@ import type { AgentWork } from "../agents/setup.ts";
 import type { AskedUpdates } from "../asked-update.ts";
 import { readBotBytes } from "../bots/index.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
+import type { PairedDevices } from "../device-changes.ts";
 import type { EngineRecord } from "../record.ts";
 import type {
   CommitResult,
@@ -43,6 +44,8 @@ export interface ToolContext {
    * one, and that app decides. Absent where the engine has none.
    */
   readonly computers?: ComputerRequests;
+  /** The devices paired with the engine and its sharing (#3873), as `places` is found. */
+  readonly devices?: PairedDevices | undefined;
   /** The engine's own update (#3873); absent where it has none to make. */
   readonly updates?: AskedUpdates;
   /** What a sentence calls the engine's computer now (`computerNames`), if known. */

@@ -185,6 +185,15 @@ describe("the engine's own tool rows", () => {
     ["rename_computer", "rename a computer", "Renaming a computer", "Renamed a computer"],
     ["add_computer", "add a computer", "Adding a computer", "Added a computer"],
     ["remove_computer", "remove a computer", "Removing a computer", "Removed a computer"],
+    [
+      "list_devices",
+      "list your paired devices",
+      "Listing your paired devices",
+      "Listed your paired devices",
+    ],
+    ["rename_device", "rename a device", "Renaming a device", "Renamed a device"],
+    ["remove_device", "remove a device", "Removing a device", "Removed a device"],
+    ["turn_sharing_off", "turn off sharing", "Turning off sharing", "Turned off sharing"],
     ["save_gmail_draft", "save a draft", "Saving a draft", "Saved a draft"],
     ["future_tool", "use a tool", "Using a tool", "Used a tool"],
   ] as const;

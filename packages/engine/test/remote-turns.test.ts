@@ -75,6 +75,7 @@ import {
 } from "../src/remote.ts";
 import { ACCESS_TOOLS } from "../src/tools/access-settings.ts";
 import { SETTING_CHANGE_TOOLS } from "../src/tools/change-setting.ts";
+import { DEVICE_TOOLS } from "../src/tools/devices.ts";
 import { installAgent } from "../src/tools/install-agent.ts";
 import { UPDATE_TOOLS } from "../src/tools/update-clawtrate.ts";
 import { PROGRESS_MS } from "../src/tools/server.ts";
@@ -810,6 +811,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     for (const { name } of [
       ...SETTING_CHANGE_TOOLS,
       ...ACCESS_TOOLS,
+      ...DEVICE_TOOLS,
       ...UPDATE_TOOLS,
       installAgent,
     ]) {
