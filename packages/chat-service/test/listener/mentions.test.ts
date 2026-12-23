@@ -27,6 +27,9 @@ const ready = async (answer = "canary-answer") => {
   const { engine, message, delivery } = await mentioned();
   const thread = message.id;
   await soon(() => expect(server.gateway.texts(thread)).toEqual([LINES.serverWorking()]));
+  // Its id carries when it was written.
+  const written = Number(BigInt(message.id) >> 22n) + 1_420_070_400_000;
+  expect(server.world.now() - written).toBeLessThan(3_000);
   const card = { as: "card", card: "card-1", text: answer };
   expect(await server.send(engine, delivery, card)).toMatchObject({
     value: { outcome: "posted" },
