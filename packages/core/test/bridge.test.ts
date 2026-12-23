@@ -182,6 +182,15 @@ describe("parseBridgeCommand", () => {
       },
       { type: "changeServiceLinkBot", linkId: "link-1", botId: "pip", reviewed: 7, stamp },
       { type: "setServiceLinkUse", linkId: "link-1", on: true, reviewed: 1, stamp },
+      { type: "setServiceLinkRead", linkId: "link-1", on: true, reviewed: 1, stamp },
+      { type: "readServiceChannels", linkId: "link-1", stamp },
+      {
+        type: "changeServiceLinkPlace",
+        linkId: "link-1",
+        placeId: "C01",
+        reviewed: 1,
+        stamp,
+      },
       { type: "retryServiceLinks", stamp },
       { type: "unlinkService", linkId: "link-1", reviewed: 7, stamp },
     ];

@@ -30,6 +30,8 @@ const call = async (client: EngineClient, kind: string, payload = {}): Promise<v
   await client.call(`serviceLinks.${kind}`, payload);
 };
 
+const notYet = () => Promise.reject(new NotAvailable());
+
 /**
  * The code the service gave the browser, which brought it back to the app. The engine takes it
  * only from the device that began this linking, once.
@@ -59,8 +61,11 @@ export const SERVICE_LINK_COMMANDS = {
     const { botId: was } = own(client, stamp, linkId, reviewed);
     await call(client, "bot", { linkId, botId, was });
   },
-  /** No engine lets a linked bot do more than answer yet. */
-  setServiceLinkUse: () => Promise.reject(new NotAvailable()),
+  /** No engine lets a linked bot do more than answer yet, read a channel or move to another. */
+  setServiceLinkUse: notYet,
+  setServiceLinkRead: notYet,
+  readServiceChannels: notYet,
+  changeServiceLinkPlace: notYet,
   async retryServiceLinks({ stamp }, { client }) {
     offered(client, stamp);
     await call(client, "retry");

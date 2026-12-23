@@ -42,6 +42,9 @@ describe("#4187: linking a bot to Slack or Discord", () => {
       { type: "cancelServiceLink", stamp },
       { type: "changeServiceLinkBot", linkId: "l", botId: "b", reviewed: 1, stamp },
       { type: "setServiceLinkUse", linkId: "l", on: true, reviewed: 1, stamp },
+      { type: "setServiceLinkRead", linkId: "l", on: true, reviewed: 1, stamp },
+      { type: "readServiceChannels", linkId: "l", stamp },
+      { type: "changeServiceLinkPlace", linkId: "l", placeId: "C2", reviewed: 1, stamp },
       { type: "retryServiceLinks", stamp },
       { type: "unlinkService", linkId: "l", reviewed: 1, stamp },
     ];

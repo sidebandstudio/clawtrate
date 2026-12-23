@@ -30,6 +30,7 @@ it("#4187: a linked bot answers a private message once, in its thread, and both 
           direct: true,
           by: null,
           use: "off",
+          read: null,
           trouble: null,
         },
       ],

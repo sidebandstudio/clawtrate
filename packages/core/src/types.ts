@@ -2342,7 +2342,10 @@ export interface ServiceLinksState {
    * answering; `other`, it isn't ready or works on another computer. Any other bot can be.
    */
   cannotLink: { botId: string; why: "codex" | "other" }[];
-  /** The one linking under way for this person, or how the last one ended; null for none. */
+  /**
+   * The one linking under way that this device started, or how it ended; null for none. The engine
+   * sends it to that device alone: no other device of the person can finish it.
+   */
   linking: ServiceLinking | null;
 }
 
@@ -2376,6 +2379,12 @@ export interface ServiceLink extends ServiceLinkPlace {
    */
   use: "off" | "on" | "codex" | null;
   /**
+   * Whether the bot may read the last messages of this one public Slack channel when a question
+   * needs them: `off` until the person turns it on. `asking`: turned on, and Slack is open in the
+   * browser for its permission. Null everywhere else, where it is never offered.
+   */
+  read: "off" | "asking" | "on" | null;
+  /**
    * Why the bot no longer answers there. `app-removed`, `sign-in-ended`, `permission-missing` and
    * `place-gone` are the channel service's own answers. `moved`: its person linked the place from
    * another engine. `ended`: the service has the link no more and said no reason. `cleanup`:
@@ -2391,6 +2400,9 @@ export interface ServiceLink extends ServiceLinkPlace {
     | "cleanup"
     | null;
 }
+
+/** A public channel the app was added to, as Slack names it. */
+export type ServiceLinkChannel = { placeId: string; place: string };
 
 /** Where linking stands, one step at a time, from the press or the mention that starts it. */
 export type ServiceLinking =

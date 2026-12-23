@@ -235,6 +235,8 @@ export interface ServiceLink extends ServiceLinkPlace {
   linkedAt: number;
   /** Whether the bot may use there what it can in Clawtrate: never yet. Null in a shared place. */
   use: "off" | null;
+  /** Whether the bot may read the channel: no engine offers it yet. */
+  read: null;
   /**
    * Why it doesn't answer there. `moved`: its person linked the place from another engine.
    * `ended`: the service has it no more and said no reason. `cleanup`: unlinked here, and the

@@ -169,6 +169,7 @@ import type {
   GoogleSignIn,
   GoogleSignInAsk,
   GoogleSignInCancel,
+  ServiceLinkChannel,
 } from "./types.ts";
 import { GOOGLE_ABILITIES, GOOGLE_GROUPS } from "./types.ts";
 import {
@@ -1628,6 +1629,27 @@ export type BridgeCommand =
       reviewed: number;
       stamp: HelloStamp;
     }
+  /**
+   * The person who linked a public Slack channel lets the bot read it, or stops it at once. Slack
+   * asks for its permission in the browser first; `on: false` gives that up too.
+   */
+  | {
+      type: "setServiceLinkRead";
+      linkId: string;
+      on: boolean;
+      reviewed: number;
+      stamp: HelloStamp;
+    }
+  /** The public channels Clawtrate was added to there, while the link's Read channel is on. */
+  | { type: "readServiceChannels"; linkId: string; stamp: HelloStamp }
+  /** The person who linked a channel moves the link to another; Read channel starts off there. */
+  | {
+      type: "changeServiceLinkPlace";
+      linkId: string;
+      placeId: string;
+      reviewed: number;
+      stamp: HelloStamp;
+    }
   /** Has the engine and the channel service try to reach each other again now. */
   | { type: "retryServiceLinks"; stamp: HelloStamp }
   /** The person who made a link ends it: new messages and replies that wait stop. */
@@ -2125,6 +2147,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   confirmServiceLink: void;
   changeServiceLinkBot: void;
   setServiceLinkUse: void;
+  setServiceLinkRead: void;
+  readServiceChannels: ServiceLinkChannel[];
+  changeServiceLinkPlace: void;
   retryServiceLinks: void;
   unlinkService: void;
   readUsageLimits: ProviderLimits;
@@ -5590,12 +5615,29 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: phoneStampOf(command.stamp),
       };
     case "setServiceLinkUse":
+    case "setServiceLinkRead":
       only(command, ["type", "linkId", "on", "reviewed", "stamp"]);
       if (typeof command.on !== "boolean") throw new Error("invalid link");
       return {
         type: command.type,
         linkId: id(command.linkId, "link"),
         on: command.on,
+        reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "readServiceChannels":
+      only(command, ["type", "linkId", "stamp"]);
+      return {
+        type: command.type,
+        linkId: id(command.linkId, "link"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "changeServiceLinkPlace":
+      only(command, ["type", "linkId", "placeId", "reviewed", "stamp"]);
+      return {
+        type: command.type,
+        linkId: id(command.linkId, "link"),
+        placeId: id(command.placeId, "place"),
         reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
         stamp: phoneStampOf(command.stamp),
       };

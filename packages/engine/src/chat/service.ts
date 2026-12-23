@@ -774,7 +774,9 @@ export class ChatServices {
       ? done.places.filter((each) => isPlace(each?.place, attempt.service))
       : [];
     if (done === undefined) {
-      this.#give(personId, attempt, "refused");
+      const why = whyOf(result);
+      this.#give(personId, attempt, why);
+      if (why === "expired") return { refused: OVER };
       return { refused: typeof result === "string" ? UNREACHABLE : REFUSED };
     }
     attempt.workspace = named(done.workspace);
@@ -878,17 +880,17 @@ export class ChatServices {
       );
     this.#step(personId, attempt, { step: "linking", service: place.service, botId });
     const face = { name: this.#nameOf(botId), picture: null };
-    const linked = await new Promise<boolean | "unsent">((resolve) =>
+    const linked = await new Promise<true | ChatCallResult>((resolve) =>
       this.#socket.call(
         { kind: "link", linkId, request: attempt.request, placeId: place.placeId, face },
         // In the same step as the answer: a message there can be the very next frame.
         (result) => {
           if (typeof result === "string" || !result.ok || this.#attempts.get(personId) !== attempt)
-            return resolve(result === "unsent" ? "unsent" : false);
+            return resolve(result);
           const to: ChatPlace = { ...place, threadId: null };
           const made = this.chat.link(from, botId, to, title, there?.id, linkId);
           this.#faces.set(linkId, face.name);
-          resolve(made !== undefined);
+          resolve(made !== undefined || result);
         },
       ),
     );
@@ -897,7 +899,9 @@ export class ChatServices {
       if (linked === "unsent")
         this.#db.prepare("DELETE FROM chat_service_links WHERE id = ?").run(linkId);
       this.#settle();
-      this.#give(personId, attempt, "refused");
+      const why = whyOf(linked);
+      this.#give(personId, attempt, why);
+      if (why === "expired") return { refused: OVER };
       return { refused: linked === "unsent" ? UNREACHABLE : REFUSED };
     }
     // What ended in this place before is answered by this link.
@@ -1055,6 +1059,7 @@ export class ChatServices {
             by: mine ? null : this.#personName(String(row.person_id)),
             linkedAt: link?.linkedAt ?? Number(row.linked_at),
             use: place.audience === "private" ? "off" : null,
+            read: null,
             trouble: (trouble as ServiceLink["trouble"]) ?? (link === undefined ? "cleanup" : null),
           },
         ];
@@ -1096,6 +1101,10 @@ const same = (
   link.workspaceId === place.workspaceId &&
   link.placeId === place.placeId &&
   link.audience === place.audience;
+
+/** How a linking ends that the service didn't go on with. */
+const whyOf = (result: ChatCallResult): "expired" | "refused" =>
+  typeof result !== "string" && !result.ok && result.why === "expired" ? "expired" : "refused";
 
 /** What an answer gave; undefined for a refusal, or for no answer. */
 function valueOf<T>(result: ChatCallResult): Partial<T> | undefined {

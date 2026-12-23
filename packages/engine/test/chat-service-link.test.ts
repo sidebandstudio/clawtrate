@@ -33,6 +33,16 @@ it("#4187: linking ends with nothing linked when it is cancelled, refused or tak
     expect(engine.links()?.linking).toMatchObject({ step: "ended", why: "refused" }),
   );
 
+  // Too late at the service, which the engine learns when it asks.
+  const late = await start(engine);
+  service.calling = (call) => (call.kind === "finish" ? { refused: "expired" } : undefined);
+  await expect(engine.call("finish", { request: late.request, code: "good" })).rejects.toThrow(
+    "can't be finished",
+  );
+  await soon(() =>
+    expect(engine.links()?.linking).toMatchObject({ step: "ended", why: "expired" }),
+  );
+
   await start(engine);
   engine.clock.advance(11 * 60_000);
   await soon(() =>
