@@ -88,8 +88,13 @@ async function open(page: Page, reads: unknown[], changes: unknown[] = [], chang
                 resolve((answer as { held: unknown }).held);
             })
           : Promise.resolve(answer);
+      // Settings › Computers' list reads the devices too, for its own row. The answers here are the
+      // page's: they start once it is about to open.
+      let onList = true;
+      (window as unknown as { pdOpens: () => void }).pdOpens = () => (onList = false);
       fixture.invoke = (command) => {
         if (command.type === "machinesFound") return Promise.resolve([]);
+        if (command.type === "pairedDevices" && onList) return Promise.resolve({ kind: "failed" });
         if (command.type === "pairedDevices") {
           sent.push(command);
           return held(reads.length > 1 ? reads.shift() : reads[0]);
@@ -113,6 +118,8 @@ async function open(page: Page, reads: unknown[], changes: unknown[] = [], chang
     .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
+  await expect(settings.getByTestId("settings-your-phone")).toBeVisible();
+  await page.evaluate(() => (window as unknown as { pdOpens: () => void }).pdOpens());
   await settings.locator('[data-machine="ssh"] .mh-open').click();
   await expect(settings.getByTestId("machine-page")).toBeVisible();
   const section = settings.getByTestId("paired-devices");

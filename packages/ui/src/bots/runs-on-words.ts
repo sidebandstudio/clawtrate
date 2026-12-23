@@ -29,6 +29,7 @@ export const RUNS_ON_WORDS = {
   section: "Subscriptions",
   name: "Name",
   plan: "Plan",
+  limitsRead: "Limits read",
   botsOn: "Bots on it",
   remove: "Remove",
   removeAsk: "Remove…",
@@ -405,7 +406,7 @@ export function usedUpLine(account: GatewayAccount, now: number): string | null 
  * changed folder is said first; then an added one never signed in, in grey until a bot is on it;
  * then its confirmed sign-out, unreachable sign-in or missing program; then a used-up mark; then an
  * added one's unknown or unchecked sign-in; else its plan (unless that is its name among
- * `siblings`), its bots and whether new bots start here.
+ * `siblings`), its bots and whether new bots start here, which is `usual`.
  */
 export function providerRowState(
   account: GatewayAccount,
@@ -413,12 +414,12 @@ export function providerRowState(
   bots: number,
   computer: string,
   now: number,
-): { line: string; warn: boolean; signIn: string | undefined } {
-  const plain = (line: string) => ({ line, warn: false });
-  const warn = (line: string) => ({ line, warn: true });
+): { line: string; warn: boolean; usual: boolean; signIn: string | undefined } {
+  const plain = (line: string) => ({ line, warn: false, usual: false });
+  const warn = (line: string) => ({ line, warn: true, usual: false });
   const usedUp = usedUpLine(account, now);
-  const normal = () =>
-    plain(
+  const normal = () => ({
+    ...plain(
       // The program it runs through, its plan unless that is already its name, then its bots.
       [
         agentName(account),
@@ -428,7 +429,9 @@ export function providerRowState(
       ]
         .filter(Boolean)
         .join(" · "),
-    );
+    ),
+    usual: true,
+  });
   if (isAgentsOwn(account)) {
     const signIn = account.status ?? undefined;
     // Its agent's program couldn't be looked at: nothing is known of it but that, with Check again.

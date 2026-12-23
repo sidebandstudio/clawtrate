@@ -90,6 +90,7 @@ import {
   type ContextPart,
   type FilesRefused,
 } from "../wire/frames.ts";
+import type { LimitReads } from "../subscriptions/limit-reads.ts";
 import { signedInBy } from "../agents/installers.ts";
 import { canAskFirst } from "../agents/setup.ts";
 import { withQuotes, withRepliedPage } from "./quotes.ts";
@@ -277,6 +278,8 @@ export interface TurnClock {
 
 export interface TurnRunnerOptions {
   record: EngineRecord;
+  /** When a turn's end asks its program for its plan's limits; without it none does. */
+  limitReads?: LimitReads;
   agents: ReadonlyMap<string, AgentAdapter>;
   /**
    * Undefined when the bot is gone; for a turn, given its task. With `current`, the engine's own
@@ -656,6 +659,8 @@ interface Held {
   readonly realFolder: string | undefined;
   /** The subscription it was opened under, which what it reports is about. */
   readonly subscription: string;
+  /** Its subscription's account as it was opened (`LimitReads.account`): limits it tells are of that one. */
+  readonly account: number | undefined;
   /**
    * The machine bots work on it runs on; none for this engine. That machine's subscription is its
    * own: its limits are kept nowhere here, and its usage marks none here.
@@ -905,6 +910,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     replyFiles,
     skills,
     machines,
+    limitReads,
   } = options;
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
@@ -1153,6 +1159,20 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
   };
 
+  /**
+   * After a turn, its open session's program is asked for its plan's limits when they are due. A
+   * machine's are its own.
+   */
+  const askLimits = (held: Held): void => {
+    const { session } = held;
+    if (closing || held.machine !== undefined || session.readLimits === undefined) return;
+    if (held.home !== confirmedOn(held.subscription, held.home !== null)) return;
+    if (held.account !== limitReads?.account(held.subscription)) return;
+    const answered = limitReads?.take(held.subscription);
+    if (answered === undefined) return;
+    void session.readLimits().then(answered, () => answered(undefined));
+  };
+
   const finish = (
     turn: Running,
     status: "finished" | "stopped" | "failed",
@@ -1229,6 +1249,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const held = turn.session;
     if (held !== undefined && sessions.get(turn.taskId) === held) {
       held.closeIdle = clock.after(SESSION_IDLE_MS, () => void closeSession(turn.taskId, held));
+      // Signed out, a program gives no plan limits, which says nothing of the person's plan.
+      if (failure?.kind !== "not_signed_in") askLimits(held);
     }
     turn.markStarted(); // What waits for a start that will not come goes on.
     turn.markEnded();
@@ -1757,6 +1779,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (held.machine !== undefined) return;
       // An old session can still be finishing a turn after a replacement folder was confirmed.
       if (held.home !== confirmedOn(held.subscription, held.home !== null)) return;
+      // Nor is what it says of the account signed in since.
+      if (held.account !== limitReads?.account(held.subscription)) return;
       // The record merges it into what it has, and keeps nothing when nothing changed.
       commitAs(taskId, `limits:${randomUUID()}`, "subscription.limits", {
         subscriptionId: held.subscription,
@@ -2105,6 +2129,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     });
     // Read last, so a change from here on, even while it opens, is one the next turn finds.
     const openedWith = marksOf(machine, readSkills(task.botId));
+    const account = limitReads?.account(subscription);
     const opened = adapter.openSession({
       cwd: bot.folder,
       instructions: start?.text ?? ownAndRules.join("\n"),
@@ -2156,6 +2181,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           folder: bot.folder,
           realFolder: realFolderOf(bot.folder),
           subscription,
+          account,
           machine,
           unconfirmed: 0,
           moved,

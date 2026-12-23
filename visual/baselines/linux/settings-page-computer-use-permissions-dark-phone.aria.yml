@@ -2,9 +2,10 @@
 - region "Computer use":
   - button "Back to settings"
   - heading "Computer use" [level=3]
-  - region "Let bots use this Mac":
-    - heading "Let bots use this Mac" [level=4]
-    - paragraph: A bot asks before it uses this Mac, unless you turn it on here. You stay in control of each session.
+  - region "Finish setup":
+    - heading "Finish setup" [level=4]
+    - paragraph: Give Clawtrate two macOS permissions, so your bots can ask to use this Mac. You stay in control of each session.
+    - button "Continue setup"
     - link "How it works":
       - /url: https://clawtrate.dev/docs/#watch-a-bot-s-computer
   - group "Bots on this Mac":

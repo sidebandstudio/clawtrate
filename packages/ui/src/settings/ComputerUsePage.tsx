@@ -2,15 +2,44 @@
 // own settings have (`setBotComputer`), whether macOS has given Clawtrate Screen Recording and
 // Accessibility, and how a session is watched, taken over and stopped. The permissions are read
 // without asking macOS for anything; a row opens its page in System Settings only at a press.
+// While macOS says a permission isn't given, the first card offers to set this Mac up: the two
+// permissions, then a bot's chat with words to try in its message field, unsent. Letting a bot go
+// ahead without asking is offered last, and never needed.
 
-import type { Bot, ClawtrateState, MacPermission, MacPermissions } from "@clawtrate/core";
-import { useEffect, useState } from "react";
+import {
+  botMainConversationKey,
+  type Bot,
+  type ClawtrateState,
+  type MacPermission,
+  type MacPermissions,
+} from "@clawtrate/core";
+import {
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { Avatar } from "../Avatar.tsx";
+import { Dialog } from "../bots/Dialog.tsx";
+import { useAnnouncer } from "../bots/parts.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { allowedOn, availableMac, availableScreen, machineName } from "../format.ts";
 import { ALLOWED_LABEL } from "../bots/rule-words.ts";
 import { DOCS_URL } from "../help-prompt.ts";
-import { LockIcon, PointerIcon, ScreenIcon, ScreenShareIcon } from "../icons.tsx";
+import {
+  CheckIcon,
+  CloseIcon,
+  LockIcon,
+  PointerIcon,
+  ScreenIcon,
+  ScreenShareIcon,
+} from "../icons.tsx";
+import { addLinkWords } from "../link-words.ts";
+import { CoveredBot } from "../settings-close.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import mark from "../assets/logo-mark.png";
 import {
@@ -74,6 +103,29 @@ export const computerUseWords = {
   stop: "Stop a session",
   stopLine: (mac: string) => `Choose Stop computer use from the Clawtrate menu bar icon on ${mac}.`,
   failed: "Couldn’t change Mac access.",
+  // The first card while macOS says a permission isn't given, and the card its button opens.
+  setUp: "Set up this Mac",
+  finish: "Finish setup",
+  setUpLine:
+    "Give Clawtrate two macOS permissions, so your bots can ask to use this Mac. You stay in control of each session.",
+  getStarted: "Get started",
+  continueSetup: "Continue setup",
+  close: "Close",
+  done: "Done",
+  givePermissions: "Give two macOS permissions",
+  openSettings: "Open System Settings",
+  openSettingsFor: (permission: string) => `Open System Settings for ${permission}`,
+  turnOn:
+    "Turn on Clawtrate in the list that opens. If macOS offers to quit and reopen Clawtrate, choose Later.",
+  unknown: (permission: string) => `Clawtrate can’t tell right now whether ${permission} is on.`,
+  tryIt: "Try it",
+  tryLine: (bot: string, asks: boolean) =>
+    `Opens a chat with ${bot}. ${asks ? `${bot} asks before it uses this Mac. ` : ""}Nothing is sent until you press Send.`,
+  tryWords: "Take a screenshot and tell me what you see.",
+  optional: "Optional",
+  goAhead: "Let a bot go ahead without asking",
+  goAheadLine:
+    "Bots ask before they use this Mac, unless you turn one on here. You can change this any time.",
 };
 const W = computerUseWords;
 
@@ -174,11 +226,17 @@ function BotRow({
   bot,
   mac,
   announce,
+  at = "computer-use",
+  onOn,
 }: {
   bot: Bot;
   /** The Mac as the bot's own switch names it; undefined where this device may not change it. */
   mac: string | undefined;
   announce: (text: string) => void;
+  /** Where the row is drawn, for its test id: the page, or the setup card over it. */
+  at?: string;
+  /** Told once this bot's access has been turned on here. */
+  onOn?: (botId: string) => void;
 }) {
   const bridge = useBridge();
   const { connection } = useClawtrateState();
@@ -194,7 +252,10 @@ function BotRow({
     screenStamp(bridge, shownStamp(connection))
       .then((stamp) => bridge.invoke({ type: "setBotComputer", botId: bot.id, on: next, stamp }))
       .then(
-        () => announce(next ? "Mac access on" : "Mac access off"),
+        () => {
+          announce(next ? "Mac access on" : "Mac access off");
+          if (next) onOn?.(bot.id);
+        },
         () => {
           setError(W.failed);
           announce(W.failed);
@@ -208,7 +269,7 @@ function BotRow({
         icon={<Avatar bot={bot} />}
         title={bot.name}
         line={how}
-        testId={`computer-use-${bot.id}`}
+        testId={`${at}-${bot.id}`}
       >
         <span>{on ? W.on : W.off}</span>
       </SettingsRow>
@@ -221,12 +282,249 @@ function BotRow({
       on={on}
       onToggle={() => save(!on)}
       busy={busy}
-      testId={`computer-use-${bot.id}-switch`}
+      testId={`${at}-${bot.id}-switch`}
     />
   );
 }
 
-export function ComputerUsePage({ announce }: { announce: (text: string) => void }) {
+/**
+ * What this Mac's first card offers while macOS says a permission isn't given; null otherwise. One
+ * the app couldn't tell never counts as missing.
+ */
+export function macOffer(read: MacPermissions): { title: string; button: string } | null {
+  if (read.recording !== false && read.accessibility !== false) return null;
+  return read.recording === true || read.accessibility === true
+    ? { title: W.finish, button: W.continueSetup }
+    : { title: W.setUp, button: W.getStarted };
+}
+
+/**
+ * The bot Try it opens: one allowed already where there is one, else any. Of those, the one turned
+ * on last in the card, then the one whose chat was open last, then the first.
+ */
+export function botToTry(
+  bots: readonly Bot[],
+  turnedOn: string | null,
+  covered: string | null,
+): Bot | undefined {
+  const allowed = bots.filter((bot) => bot.canUseMac === true);
+  const from = allowed.length > 0 ? allowed : bots;
+  return (
+    allowed.find((bot) => bot.id === turnedOn) ?? from.find((bot) => bot.id === covered) ?? from[0]
+  );
+}
+
+/**
+ * Try it: `botId`'s main chat opens with the words to try in its message field, for the person to
+ * send. The field takes them only while it holds nothing: a draft stays as it is (`onlyEmpty`).
+ */
+export function tryMac(
+  state: Pick<ClawtrateState, "connection" | "tasksByBot">,
+  botId: string,
+  openBot: (botId: string) => void,
+): void {
+  const { gatewayId } = state.connection;
+  const taskKey = botMainConversationKey(botId, state.tasksByBot[botId]);
+  if (gatewayId !== null) addLinkWords({ gatewayId, taskKey, text: W.tryWords, onlyEmpty: true });
+  openBot(botId);
+}
+
+/** One step of the setup card: its number, or a tick once it is done; an optional one says so. */
+function Step({
+  n,
+  done = false,
+  title,
+  line,
+  testId,
+  children,
+}: {
+  n: number | "optional";
+  done?: boolean;
+  title: string;
+  line?: string | undefined;
+  testId: string;
+  children: ReactNode;
+}) {
+  const optional = n === "optional";
+  return (
+    <li
+      className="cu-step"
+      data-done={done || undefined}
+      data-optional={optional || undefined}
+      data-testid={testId}
+    >
+      <span className="cu-step-mark" aria-hidden={optional ? undefined : true}>
+        {done ? <CheckIcon /> : optional ? W.optional : n}
+      </span>
+      <div className="cu-step-in">
+        <h3 tabIndex={-1}>
+          {title}
+          {done && <span className="visually-hidden"> {W.done}</span>}
+        </h3>
+        {line && <p>{line}</p>}
+        {children}
+      </div>
+    </li>
+  );
+}
+
+/**
+ * Setting this Mac up: macOS's two permissions, each with the way to its page in System Settings, a
+ * chat to try it in, and the bots' own switches for whoever wants one to stop asking. The first is
+ * ticked only on what macOS says, which is read again as the window comes back.
+ */
+function SetUpMac({
+  bots,
+  mac,
+  read,
+  openBot,
+  onClose,
+  fallbackFocus,
+}: {
+  bots: readonly Bot[];
+  mac: string | undefined;
+  read: MacPermissions;
+  openBot: ((botId: string) => void) | null;
+  onClose: () => void;
+  fallbackFocus: RefObject<HTMLElement | null>;
+}) {
+  const state = useClawtrateState();
+  const permissions = useBridge().macPermissions!;
+  // Its own: what is said behind an open card isn't heard.
+  const [announcer, announce] = useAnnouncer();
+  const id = useId();
+  const [turnedOn, setTurnedOn] = useState<string | null>(null);
+  const chosen = botToTry(bots, turnedOn, useContext(CoveredBot));
+  const given = read.recording === true && read.accessibility === true;
+  const unknown = PERMISSIONS.filter(([key]) => read[key] === undefined);
+  // The control in use can go: a permission's button once it is given, a removed bot's switch. The
+  // keyboard then stays at its step.
+  const step = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (step.current && document.activeElement === document.body) step.current.focus();
+  });
+  return (
+    <Dialog
+      kind="copy"
+      labelledBy={id}
+      onClose={onClose}
+      testId="computer-use-setup"
+      fallbackFocus={fallbackFocus}
+    >
+      <div className="b-sheet">
+        <header className="b-head">
+          <h2 id={id} tabIndex={-1}>
+            {W.setUp}
+          </h2>
+          <button
+            type="button"
+            className="icon-button b-close"
+            aria-label={W.close}
+            title="Close (Esc)"
+            onClick={onClose}
+          >
+            <CloseIcon />
+          </button>
+        </header>
+        <div className="b-body">
+          <ol
+            className="cu-steps"
+            onFocus={(event) => {
+              step.current = event.target.closest("li")?.querySelector("h3") ?? null;
+            }}
+          >
+            <Step
+              n={1}
+              done={given}
+              title={W.givePermissions}
+              testId="computer-use-setup-permissions"
+            >
+              <SettingsCard>
+                {PERMISSIONS.map(([key, title, line, Mark]) => (
+                  <SettingsRow
+                    key={key}
+                    icon={<Mark />}
+                    title={title}
+                    line={line}
+                    testId={`computer-use-setup-${key}`}
+                  >
+                    {read[key] === true ? (
+                      <span className="cu-given">
+                        <CheckIcon aria-hidden="true" />
+                        {W.on}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="button"
+                        data-size="sm"
+                        aria-label={W.openSettingsFor(title)}
+                        data-testid={`computer-use-setup-${key}-open`}
+                        onClick={() => permissions.open(key)}
+                      >
+                        {W.openSettings}
+                      </button>
+                    )}
+                  </SettingsRow>
+                ))}
+              </SettingsCard>
+              {unknown.map(([key, title]) => (
+                <p key={key}>{W.unknown(title)}</p>
+              ))}
+              {!given && <p>{W.turnOn}</p>}
+            </Step>
+            <Step
+              n={2}
+              title={W.tryIt}
+              line={chosen && W.tryLine(chosen.name, chosen.canUseMac !== true)}
+              testId="computer-use-setup-try"
+            >
+              <button
+                type="button"
+                className="button"
+                data-variant="primary"
+                data-testid="computer-use-try"
+                disabled={!given || !chosen || !openBot}
+                onClick={() => chosen && openBot && tryMac(state, chosen.id, openBot)}
+              >
+                {W.tryIt}
+              </button>
+            </Step>
+            <Step
+              n="optional"
+              title={W.goAhead}
+              line={W.goAheadLine}
+              testId="computer-use-setup-bots"
+            >
+              <SettingsCard>
+                {bots.map((bot) => (
+                  <BotRow
+                    key={bot.id}
+                    bot={bot}
+                    mac={mac}
+                    announce={announce}
+                    at="computer-use-setup"
+                    onOn={setTurnedOn}
+                  />
+                ))}
+              </SettingsCard>
+            </Step>
+          </ol>
+        </div>
+        {announcer}
+      </div>
+    </Dialog>
+  );
+}
+
+export function ComputerUsePage({
+  announce,
+  openBot = null,
+}: {
+  announce: (text: string) => void;
+  /** Closes Settings and opens a bot's main chat; null where there is no chat to show. */
+  openBot?: ((botId: string) => void) | null;
+}) {
   const { connection, bots } = useClawtrateState();
   const mac = availableMac(connection);
   const shown = macOf(connection);
@@ -236,9 +534,16 @@ export function ComputerUsePage({ announce }: { announce: (text: string) => void
   // The same rule as the Computer view beside a chat: an added Mac's engine offers none yet.
   const watched = listed.some((bot) => availableScreen(connection, bot) !== undefined);
   // macOS's answers are this Mac's: only its owner, on its own engine, sees them.
-  const read = useMacPermissions(connection.scopes.includes("owner") && !added);
+  const reads = connection.scopes.includes("owner") && !added;
+  const read = useMacPermissions(reads);
   const answered =
     read !== null && (read.recording !== undefined || read.accessibility !== undefined);
+  const offer = answered ? macOffer(read) : null;
+  // The setup card belongs to the computer it was opened on: it closes once another is in use.
+  const [settingUp, setSettingUp] = useState<string | null>(null);
+  if (settingUp !== null && (settingUp !== connection.gatewayId || !reads)) setSettingUp(null);
+  // The button that opened it goes once both permissions are on: the keyboard then lands beside it.
+  const guide = useRef<HTMLAnchorElement>(null);
   return (
     <div className="cu-page" data-testid="computer-use">
       <SettingsPage>
@@ -247,18 +552,34 @@ export function ComputerUsePage({ announce }: { announce: (text: string) => void
             <div className="cu-hero-in">
               <MacPicture />
               <div className="cu-hero-words">
-                <h4 id="cu-hero-head">{W.head(shown)}</h4>
-                <p>{W.lead(shown, mac !== undefined)}</p>
-                <a
-                  className="button cu-guide"
-                  data-variant="quiet"
-                  data-size="sm"
-                  href={COMPUTER_USE_GUIDE}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  {W.guide}
-                </a>
+                <h4 id="cu-hero-head">{offer ? offer.title : W.head(shown)}</h4>
+                <p>{offer ? W.setUpLine : W.lead(shown, mac !== undefined)}</p>
+                {/* The guide stays the same link in both, so the keyboard can land on it. */}
+                <div className="cu-hero-actions" data-offer={offer ? "" : undefined}>
+                  {offer && (
+                    <button
+                      type="button"
+                      className="button"
+                      data-variant="primary"
+                      data-size="sm"
+                      data-testid="computer-use-set-up"
+                      onClick={() => setSettingUp(connection.gatewayId)}
+                    >
+                      {offer.button}
+                    </button>
+                  )}
+                  <a
+                    ref={guide}
+                    className="button cu-guide"
+                    data-variant="quiet"
+                    data-size="sm"
+                    href={COMPUTER_USE_GUIDE}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {W.guide}
+                  </a>
+                </div>
               </div>
             </div>
           </section>
@@ -296,6 +617,16 @@ export function ComputerUsePage({ announce }: { announce: (text: string) => void
           </SettingsCard>
         </SettingsGroup>
       </SettingsPage>
+      {settingUp !== null && (
+        <SetUpMac
+          bots={listed}
+          mac={mac}
+          read={read ?? {}}
+          openBot={openBot}
+          onClose={() => setSettingUp(null)}
+          fallbackFocus={guide}
+        />
+      )}
     </div>
   );
 }

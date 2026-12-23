@@ -192,7 +192,7 @@ describe("standard speed unless asked, wherever a program is started or continue
     expect(nameCall?.args).toEqual(expect.arrayContaining(["-c", 'service_tier="default"']));
 
     codex.sent.length = 0;
-    await adapter.look(look);
+    await adapter.look({ ...look, readLimits: () => true });
     expect(codex.sent.map((frame) => frame.method)).toEqual([
       "initialize",
       "initialized",
