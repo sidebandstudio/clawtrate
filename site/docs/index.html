@@ -1345,10 +1345,10 @@
             <p>
               Ask a bot to hand coding work to T3 Code on the computer where it lives. For example,
               say “Start a T3 Code thread in my bakery project and fix the empty cart.” A bot can
-              also list a project’s threads, read one and write in one. Bots on Claude Code and
-              Codex can do all of this. Bots on other agent programs can only list and read threads.
-              Tell it the project’s folder, or give it the thread’s link. If Clawtrate can’t find T3
-              Code there, turn on the
+              also list a project’s threads, read one and write in one, even while that thread is
+              working in the background. Bots on Claude Code and Codex can do all of this. Bots on
+              other agent programs can only list and read threads. Tell it the project’s folder, or
+              give it the thread’s link. If Clawtrate can’t find T3 Code there, turn on the
               <b>t3</b> command in T3 Code’s Settings, under <b>About</b>.
             </p>
             <p>
@@ -1484,6 +1484,14 @@
               For a recurring task, open <b>Routines</b>, choose <b>New routine</b>, pick a bot and
               set the instruction and schedule. The computer running it needs to be available. Open
               a past run to read its result.
+            </p>
+            <p>
+              To delete a bot, choose <b>Delete bot…</b> under <b>Manage</b> on the bot’s page. The
+              dialog says what goes, what stays and whether you can undo it. If you can, leave
+              <b>Also remove this bot's folder</b> off. Type the bot’s name to confirm. The Mac app
+              then shows <b>Undo</b> for a few seconds. <b>Undo</b> brings back the bot, its tasks
+              and its routines. It doesn’t restore the bot’s access to your accounts or restart work
+              that was running or waiting.
             </p>
           </section>
           <section class="sec" id="other-machines" aria-labelledby="other-machines-title">
@@ -2214,6 +2222,21 @@
                 default, alongside <b>Neutral</b>.
               </li>
             </ul>
+            <p>
+              You can also ask a bot to choose which subscription new Claude Code or Codex bots
+              start on, to rename a subscription you added or to set how long a reply may run. The
+              chat shows the change in one line. On a computer, that line has <b>Undo</b>. If your
+              own message didn’t start the run, as in a routine, a card asks you first. A bot that
+              asks before changes always shows the card.
+            </p>
+            <p>
+              A bot can also give up some of its own access when you ask. It can stop taking
+              messages from one of your other bots or from all of them, stop reading
+              <b>About you</b>, or ask again before something you always allowed. When you ask in a
+              message, it happens without a card. In a routine, a card asks you first. The chat
+              shows the change in one line, and on a computer that line has <b>Undo</b>. If you ask
+              the bot to take messages or read <b>About you</b> again, a card always asks you first.
+            </p>
           </section>
           <section class="sec" id="weekly-limit" aria-labelledby="weekly-limit-title">
             <h3 id="weekly-limit-title">
