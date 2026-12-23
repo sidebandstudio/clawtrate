@@ -33,6 +33,8 @@ export const T3_CODE_MIGRATION = 109;
 export const MAC_LEVEL_MIGRATION = 110;
 /** The one that let a private chat's messages start real work (`chat/work.ts`). */
 export const WORK_MIGRATION = 111;
+/** What became of a bot's email, in the access log (`connections/log.ts`). Its number is here alone. */
+export const MAIL_HISTORY_MIGRATION = 112;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2200,6 +2202,20 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE messages ADD COLUMN work INTEGER;
       CREATE INDEX turns_under_way ON turns (message_id) WHERE ended_at IS NULL;
       ALTER TABLE tasks ADD COLUMN outside TEXT CHECK (outside IN ('page', 'command', 'words'));
+    `,
+  },
+  {
+    version: MAIL_HISTORY_MIGRATION,
+    // A `send` entry of the access log knows its email's card (`request_id`), so it can end as the
+    // card did. `pressed_by` is whose press on Send was refused there, a paired device's id or
+    // `owner`: null on the bot's own try. `unconfirmed` is 1 where Gmail never confirmed the send,
+    // which may have gone. An entry from before has none of them.
+    sql: `
+      ALTER TABLE connection_log ADD COLUMN request_id TEXT;
+      ALTER TABLE connection_log ADD COLUMN pressed_by TEXT;
+      ALTER TABLE connection_log ADD COLUMN unconfirmed INTEGER NOT NULL DEFAULT 0;
+      CREATE UNIQUE INDEX connection_log_by_press ON connection_log (request_id, pressed_by)
+        WHERE request_id IS NOT NULL AND pressed_by IS NOT NULL;
     `,
   },
 ];

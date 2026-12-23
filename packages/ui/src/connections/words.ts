@@ -8,6 +8,7 @@ import type {
   GoogleOffer,
   GoogleSendActivity,
 } from "@clawtrate/core";
+import { MAIL_NOT_CONFIRMED } from "../cards/mail-words.ts";
 
 export const ACCESS_WORDS = {
   section: "Connections",
@@ -84,6 +85,10 @@ export const ACCESS_WORDS = {
   tryAgain: "Try again",
   ownerOnly: "Only you can see this. It leaves out what was read or written.",
   removedBot: "A removed bot",
+  removedDevice: "A removed device",
+  you: "You",
+  /** What someone's press on Send was, after who pressed: the email is the bot's, the press isn't. */
+  sendPressed: (bot: string | null) => `Send ${bot ?? "a removed bot"}'s email`,
   unknown:
     "No answer came, so this may not have gone through. Check the access shown here before trying again.",
 } as const;
@@ -263,6 +268,34 @@ export function outcomeWord(outcome: GoogleActivity["outcome"]): {
     case "pending":
       return { word: "Trying", tone: "off" };
   }
+}
+
+/**
+ * An attempt as its row says it: who and what, how it ended, and what to do about it if anything. A
+ * refused press on Send is the person's or the device's that pressed, and an email Gmail never
+ * confirmed says what its card says.
+ */
+export function attemptWords(attempt: GoogleActivity | GoogleSendActivity): {
+  title: string;
+  outcome: ReturnType<typeof outcomeWord> | { word: string; tone: "warn" };
+  advice?: string;
+} {
+  const { ability, botName } = attempt;
+  const outcome = outcomeWord(attempt.outcome);
+  if (ability === "send" && attempt.pressedBy) {
+    const { pressedBy } = attempt;
+    const who =
+      pressedBy === "owner" ? ACCESS_WORDS.you : (pressedBy.device ?? ACCESS_WORDS.removedDevice);
+    return { title: `${who} · ${ACCESS_WORDS.sendPressed(botName)}`, outcome };
+  }
+  const title = `${botName ?? ACCESS_WORDS.removedBot} · ${attemptName(ability)}`;
+  if (ability === "send" && attempt.unconfirmed)
+    return {
+      title,
+      outcome: { word: MAIL_NOT_CONFIRMED.title, tone: "warn" },
+      advice: MAIL_NOT_CONFIRMED.line,
+    };
+  return { title, outcome };
 }
 
 /** The start of the day `now` is in, on this device's clock. */
