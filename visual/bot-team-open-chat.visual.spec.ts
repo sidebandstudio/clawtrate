@@ -67,6 +67,19 @@ const waitsElsewhere = (page: Page, botId: string) =>
       return { ...state, tasksByBot: { ...state.tasksByBot, [botId]: tasks } };
     });
   }, botId);
+/** An answer waits for a yes to post it in Slack, in a task of the bot's that is done itself. */
+const slackWaits = (page: Page, botId: string) =>
+  page.evaluate((botId) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => {
+      const [like, ...rest] = state.tasksByBot[botId]!;
+      const own: typeof like & object = {
+        ...{ ...like!, key: `agent:${botId}:slack`, title: "From Slack", status: "done" },
+        serviceWaits: [{ seq: 1, stands: "post", service: "slack", place: "#desk", at: 1 }],
+      };
+      return { ...state, tasksByBot: { ...state.tasksByBot, [botId]: [own, like!, ...rest] } };
+    });
+  }, botId);
 /** The engine's connection or team, changed as the client would set it. */
 const change = (page: Page, what: "other-route" | "older") =>
   page.evaluate((what) => {
@@ -526,6 +539,24 @@ test.describe("a team's open chat", () => {
     await listen(page);
     await waitsElsewhere(page, "otto");
     await expect.poll(() => spoken(page)).toEqual(["Otto needs you"]);
+  });
+
+  test("#4322: a card from Slack in another task of a team's bot is announced and in Needs you, beside what the chat asks", async ({
+    page,
+  }) => {
+    const slack = page.getByTestId("rail-need").filter({ hasText: "#desk" });
+    await open(page, "working");
+    await expect(band(page)).toBeVisible();
+    await listen(page);
+    await then(page, "needs");
+    await expect.poll(() => spoken(page)).toEqual(["Otto needs you. Marlow needs you."]);
+    // All they wait for was asked from this chat: nothing more is said.
+    await expect(slack).toHaveCount(0);
+    await listen(page);
+    await slackWaits(page, "otto");
+    await expect.poll(() => spoken(page)).toEqual(["Otto needs you"]);
+    await expect(slack).toHaveCount(1);
+    await expect(said(page, "Otto").getByTestId("approval-card")).toBeVisible();
   });
 
   test("#4322: a message kept for a bot that is gone shows nobody else's face beside Send", async ({

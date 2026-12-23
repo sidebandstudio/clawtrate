@@ -1,6 +1,6 @@
 // What a bot team's open chat reads of the engine (#4322): when there is something to read, which
 // tasks it is about, and how much of it is held.
-import type { ClawtrateState, TeamAsked, TeamEntry } from "@clawtrate/core";
+import type { ClawtrateState, Task, TeamAsked, TeamEntry } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
   changedTasks,
@@ -8,6 +8,7 @@ import {
   MAX_TEAM_ENTRIES,
   MAX_TEAM_ENTRY_CHARS,
   teamSignal,
+  waitsElsewhere,
   withEntries,
 } from "../src/team-chat/reads.ts";
 
@@ -48,6 +49,17 @@ describe("the reads of a bot team's open chat", () => {
     };
     expect(changedTasks(rex("running"), rex("waiting"))).toEqual(["t9"]);
     expect(changedTasks(rex("waiting"), rex("done"))).toEqual(["t9"]);
+  });
+
+  it("#4322: a bot waits elsewhere in a task not asked for here, on a request or a card from Slack", () => {
+    const elsewhere = (...tasks: object[]) => waitsElsewhere(tasks as Task[], new Set(["t1"]));
+    const slack = { seq: 1, stands: "post", service: "slack", place: "#desk", at: 1 };
+    expect(elsewhere(task("t1", "waiting"), task("other"))).toBe(false);
+    expect(elsewhere(task("t1", "waiting"), task("other", "waiting"))).toBe(true);
+    const card = task("other", "done", { serviceWaits: [slack] });
+    expect(elsewhere(task("t1", "waiting"), card)).toBe(true);
+    const going = task("other", "done", { serviceWaits: [{ ...slack, stands: "posting" }] });
+    expect(elsewhere(task("t1", "waiting"), going)).toBe(false);
   });
 
   it("#4322: a request that comes or is settled is a change of its task", () => {
