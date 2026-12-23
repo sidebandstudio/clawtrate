@@ -57,7 +57,13 @@ const DEVICE_NAME: Record<NotificationsSnapshot["platform"], string> = {
   other: "this device",
 };
 
-/** The label of the device-wide notifications switch in Settings › General. */
+/** This computer as a heading over its notifications: "This Mac". */
+export function notificationsDeviceHeading(platform: NotificationsSnapshot["platform"]): string {
+  const name = DEVICE_NAME[platform];
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+/** The label of the device-wide notifications switch in Settings › Notifications. */
 export function notificationsDeviceLabel(platform: NotificationsSnapshot["platform"]): string {
   return `Notifications on ${DEVICE_NAME[platform]}`;
 }
@@ -88,7 +94,7 @@ export function notificationsNote(
 }
 
 /** The grey line under "Notifications on this Mac". */
-export const DEVICE_NOTIFY_LINE = "System alerts for every bot and task.";
+export const DEVICE_NOTIFY_LINE = "Get an alert when a bot needs you or finishes.";
 
 /** What the "i" beside "Notifications on this Mac" says. */
 export const DEVICE_NOTIFY_NOTE =

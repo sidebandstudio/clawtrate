@@ -242,10 +242,11 @@ export const DICTATION_WORDS = {
     `${started ? "Dictation stopped." : "Dictation couldn’t start."} ${message}`,
   /** The switch in Settings, on a host where Dictate is a choice. */
   choice: {
-    name: "Dictate",
-    line: "In testing: say a message instead of typing it, on this Mac.",
+    name: "Show microphone",
+    line: "Dictated text appears as a draft for review.",
+    testing: "In testing",
     note: "Adds Dictate beside Send. Speech becomes text on this Mac, never on a server, and the words stay in your message until you send it. The first time you press Dictate, macOS asks to use the microphone and speech recognition. Its question may say that speech is sent to Apple. Clawtrate only uses recognition that runs on this Mac.",
-    on: "Dictate on",
-    off: "Dictate off",
+    on: "Microphone shown",
+    off: "Microphone hidden",
   },
 } as const;
