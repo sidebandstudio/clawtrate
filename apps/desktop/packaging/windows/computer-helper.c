@@ -57,7 +57,7 @@ static HANDLE g_request_ready;
 static volatile LONG g_busy;
 static DWORD g_worker; // the main thread, which runs requests
 
-static void stop(int code);
+_Noreturn static void stop(int code);
 
 static LONG peek(volatile LONG *value) { return InterlockedCompareExchange(value, 0, 0); }
 
@@ -366,7 +366,7 @@ static void disarm(void) {
  * held, and exit. A call that doesn't return in time can't hold up the exit: everything it could
  * have pressed is let go.
  */
-static void stop(int code) {
+_Noreturn static void stop(int code) {
     InterlockedExchange(&g_stopping, 1);
     disarm();
     int locked = 0;
@@ -498,7 +498,6 @@ static DWORD WINAPI reader(LPVOID unused) {
         }
     }
     stop(EXIT_END); // the end of input, or a read that failed
-    return 0;
 }
 
 /* ---------- Requests ---------- */

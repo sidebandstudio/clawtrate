@@ -290,7 +290,7 @@ static inline int parse_request(const char *line, size_t length, Request *out) {
         size_t start = 0;
         for (size_t i = 0; ok && i <= n; i++) {
             if (i < n && word[i] != ',') continue;
-            uint64_t pid;
+            uint64_t pid = 0;
             ok = count < OWN_MAX && rule_unsigned(word + start, i - start, UINT32_MAX, &pid) && pid != 0;
             if (ok) out->own[count++] = (uint32_t)pid;
             start = i + 1;
