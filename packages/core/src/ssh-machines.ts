@@ -35,7 +35,7 @@ export type MachineRun = {
   status: "running" | "done" | "stopped";
   /** Each finished call's result, as the package gave it. A connection's own never carries its code. */
   results: { [call in MachineCall]?: MachineResult };
-  /** An add that kept the machine, but couldn't switch to it as Switch does. */
+  /** An add that kept the machine but didn't switch to it: it couldn't, or it waited for a yes. */
   opened?: false;
   /** Connect again, of a machine kept here; else an Add. */
   again?: true;

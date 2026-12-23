@@ -22,6 +22,17 @@ import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import { offerVerdict, remaining, withinLimit, type Verdict } from "./verdict.ts";
 
+// The app it restarts into is an ordinary launch, with the person's own folders.
+if (
+  process.platform !== "darwin" ||
+  process.arch !== "arm64" ||
+  process.env.GITHUB_ACTIONS !== "true" ||
+  process.env.RUNNER_ENVIRONMENT !== "github-hosted"
+) {
+  console.error("This check requires a GitHub-hosted Apple silicon Mac.");
+  process.exit(1);
+}
+
 const { values } = parseArgs({
   options: {
     app: { type: "string" },

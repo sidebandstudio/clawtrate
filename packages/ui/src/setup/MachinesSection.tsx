@@ -565,7 +565,17 @@ function NotYetRow() {
 }
 
 /** What only a command in Terminal does on this Mac's background engine, and that command. */
-function TerminalCard({ title, line, run }: { title?: string; line: string; run: string }) {
+function TerminalCard({
+  title,
+  line,
+  run,
+  under,
+}: {
+  title?: string;
+  line: string;
+  run: string;
+  under?: string;
+}) {
   return (
     <div className="facts settings-card" data-testid="in-terminal">
       <div className="settings-card-row">
@@ -576,6 +586,7 @@ function TerminalCard({ title, line, run }: { title?: string; line: string; run:
       </div>
       <div className="other-code">
         <CommandLine command={run} label="Copy command" />
+        {under && <p className="other-code-under">{under}</p>}
       </div>
     </div>
   );
@@ -1056,7 +1067,11 @@ export function MachinePage({
             </div>
           )}
           {sharingOff !== null && (
-            <TerminalCard line={BACKGROUND_WORDS.sharingOffLine} run={sharingOff} />
+            <TerminalCard
+              line={BACKGROUND_WORDS.sharingOffLine}
+              run={sharingOff}
+              under={BACKGROUND_WORDS.sharingOffBack}
+            />
           )}
           <PairedDevices
             machine={machine.kind === "here" ? here : machine.name}

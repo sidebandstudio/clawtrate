@@ -135,6 +135,7 @@ import {
   madeBotOf,
   notMadeStill,
   openFrom,
+  requestWaits,
   type HeldAsk,
   type HeldDraft,
   type NotMade,
@@ -199,7 +200,7 @@ import { JoinNotice } from "./joining/JoinQuestion.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { DialogsWait } from "./bots/Dialog.tsx";
 import { onQuotes } from "./quotes.ts";
-import { botRestored, listEngines } from "./unsent-here.ts";
+import { botRestored, holdWords, listEngines } from "./unsent-here.ts";
 import { followGoneChats } from "./gone-chats.ts";
 import { endGone } from "./bots/forget-typed.ts";
 import { wordKeys } from "./kept-drafts.ts";
@@ -659,6 +660,13 @@ export function Shell({
   // Words typed in New bot's request that no press sent: put in that conversation's message field
   // once, never sent (#3734). Each bot's own, kept for it as its engine made it, as the asks are.
   const [heldDrafts, setHeldDrafts] = useState<readonly HeldDraft[]>([]);
+  // Both are only here, so a restart waits for them while their bot can still be opened. A Create
+  // that waits is drawn again too (`useHeldCreates`).
+  const requestHolds = requestWaits(setupAsks, heldDrafts, read);
+  useEffect(() => {
+    holdWords("first-request", requestHolds);
+    return () => holdWords("first-request", false);
+  }, [requestHolds]);
   /** First-run setup's last step, for the first bot just made: where it works (BotComputer). */
   const [botComputer, setBotComputer] = useState<string | null>(null);
   const setupTaken = useRef<SetupAsk | null>(null);

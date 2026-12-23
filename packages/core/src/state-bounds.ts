@@ -1741,6 +1741,7 @@ const connection = object<ConnectionState>()({
     service: FLAG,
     launcher: FLAG,
     offer: ENUM,
+    lists: FLAG,
     app: ENUM,
     join: joinWait,
   }),

@@ -86,7 +86,8 @@ import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
-import { idleInstallHold, idleInstallQuit } from "./update/idle-install.ts";
+import { createSendsGoing } from "./sends-going.ts";
+import { idleInstallHold, idleInstallQuit, restartHeld } from "./update/idle-install.ts";
 import { asksForPassword } from "./mac-install.ts";
 import { rememberWindowBounds, windowBounds } from "./window-bounds.ts";
 import {
@@ -125,14 +126,7 @@ import {
   loginItemKeeper,
   opensWindow,
 } from "./login-item.ts";
-import {
-  backgroundBots,
-  caughtUp,
-  menuBarOf,
-  quitAsker,
-  quitQuestion,
-  worksWithoutWindow,
-} from "./menu-bar.ts";
+import { backgroundBots, caughtUp, menuBarOf, quitAsker, worksWithoutWindow } from "./menu-bar.ts";
 import { createMenuBarItem } from "./menu-bar-item.ts";
 import { followAsks } from "./computer-ask-notice.ts";
 import { computerInvitation, computerLaunch, installedOffers } from "./computer-launch.ts";
@@ -328,6 +322,8 @@ let serviceSettings: ReturnType<typeof bindSpeechServices> | undefined;
 /** Calls, where this launch has the Mac's speech helper: offered once its one check has passed. */
 let calls: CallCheck | undefined;
 let calling: ReturnType<typeof bindCall> | undefined;
+/** The messages the windows sent that no engine has answered yet. */
+const sendsGoing = createSendsGoing();
 const callChecks = new AbortController();
 let endingSession = false;
 let refreshMenuBar: (() => void) | undefined;
@@ -1143,19 +1139,37 @@ async function startOnEngine(): Promise<boolean> {
                 waits,
               ),
             ) ?? Promise.resolve({ kind: "busy" })),
+      addKept: (session) => engine!.addKept(session),
     });
     backgroundEngine = here;
   }
   return true;
 }
 
+/** What a restart would lose of the window, as its page last said (`IdleFacts.unsent`). */
+const unsentHere = () =>
+  !!window &&
+  !window.isDestroyed() &&
+  committedPage?.contents === window.webContents &&
+  committedPage.unsent;
+
 /**
  * Restarts Clawtrate for this Mac's background engine, as an update's restart does: no quit
- * question, and its engine stopped as at any quit. Not while one of the app's own bots works.
+ * question, and its engine stopped as at any quit. Unless `anyway`, not while something goes on that
+ * it would end or lose (`restartHeld`).
  */
-function restartForThisMac(): "restarting" | "working" | "quitting" {
+function restartForThisMac(anyway: boolean): "restarting" | "working" | "sending" | "quitting" {
   if (quitting) return "quitting";
-  if (thisMac && quitQuestion(thisMac.state) !== null) return "working";
+  const held = anyway
+    ? null
+    : restartHeld({
+        engine: thisMac?.state ?? null,
+        unsent: unsentHere(),
+        setupBy: engine?.setup.by ?? null,
+        sending: sendsGoing.any(),
+        inCall: calling?.going() === true,
+      });
+  if (held !== null) return held;
   quitting = true;
   computer?.close();
   menuItem.quit();
@@ -1382,11 +1396,7 @@ async function startInterface(): Promise<void> {
           away: locked || saver,
           idleMs: powerMonitor.getSystemIdleTime() * 1000,
           engine: thisMac?.state ?? null,
-          unsent:
-            !!window &&
-            !window.isDestroyed() &&
-            committedPage?.contents === window.webContents &&
-            committedPage.unsent,
+          unsent: unsentHere(),
           // A client that can't read the list leaves it unread, so the update waits.
           devices: thisMac
             ? await (thisMac as HostClient & Partial<Pick<EngineClient, "read">>)
@@ -1478,7 +1488,7 @@ async function startInterface(): Promise<void> {
       return answerOwnMarkCommand(command, ownMark, stillAppPage(event));
     // Only the command's plain-data answer crosses back to the renderer. A refusal that names its
     // task crosses as a value, as IPC keeps only an error's words; any other error as it is.
-    return session.apply(command).catch(crossedRefusal);
+    return sendsGoing.follow(command, session.apply(command)).catch(crossedRefusal);
   });
   // Files arrive as bytes, never as paths: a renderer cannot make this process read a file of its choosing.
   ipcMain.handle("clawtrate:attach", (_event, raw: unknown, origin: unknown) => {

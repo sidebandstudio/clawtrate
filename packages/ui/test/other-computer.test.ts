@@ -18,6 +18,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {
+  AddedNote,
   addedNote,
   connectProblem,
   ConnectOtherBody,
@@ -265,6 +266,12 @@ describe("Connect to another computer", () => {
       line: "studio isn't on this list anymore.",
     });
     expect(addedNote(home({ connected: true }), "studio")).toBeNull();
+    // After a wait for a yes nothing was switched to: it says so once they are here.
+    const said = (each: BotHome, waited?: true) =>
+      renderToStaticMarkup(createElement(AddedNote, { home: each, name: "studio", waited }));
+    expect(said(home({ connected: true }), true)).toContain("Those bots are now beside yours.");
+    expect(said(home({ connected: true }))).not.toContain("beside");
+    expect(said(home({ connecting: true }), true)).toContain("Its bots are still loading.");
   });
 
   it("#4082: says why a code pasted on a computer's page changed nothing: another change runs, or that computer isn't listed", () => {

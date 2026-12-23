@@ -85,7 +85,7 @@ import { PageRequestContext, type PageRequest } from "./work/InteractivePage.tsx
 import { NameLine } from "./bots/NameLine.tsx";
 import { JobLine } from "./bots/JobLine.tsx";
 import { NeedsSubscriptionLine } from "./bots/WorksOn.tsx";
-import { offerScope } from "./bots/setup-offers.ts";
+import { NOT_NOW, offerScope } from "./bots/setup-offers.ts";
 import { NewBotLines } from "./bots/NewBotLine.tsx";
 import {
   askWords,
@@ -3169,6 +3169,11 @@ export function Conversation({
         >
           {setupAsk.request === undefined ? askWords(bot.name) : sendRequestWords(bot.name)}
         </button>
+        {setupAsk.request !== undefined && (
+          <button type="button" className="button" data-variant="quiet" onClick={setupAsk.drop}>
+            {NOT_NOW}
+          </button>
+        )}
       </EmptyState>
     );
   } else if (itemCount === 0 && !hasLive && openTeam && team) {

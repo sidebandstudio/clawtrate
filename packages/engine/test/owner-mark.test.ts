@@ -738,6 +738,7 @@ describe("#4146: at the yes in the Terminal", () => {
           tunnelHost: async () => undefined,
           lan: () => undefined,
           codeWaits: () => false,
+          codeInstead: async () => undefined,
           noKey: () => undefined,
           async markFromTerminal(talk) {
             await talk.hear(60_000);

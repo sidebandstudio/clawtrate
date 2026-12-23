@@ -18,7 +18,7 @@
 - region "Conversation":
   - heading "Set up your first bot" [level=1]
   - button "Get started"
-  - text: Clawtrate also runs in the background on this Mac This app was removed from it, so you can't see its bots here.
+  - text: Clawtrate also runs in the background on this Mac This app's connection to it has ended, so you can't see its bots here.
   - button "Connect again"
   - text: Bots on another computer? Use this Mac to work with them.
   - button "Connect"
@@ -26,7 +26,7 @@
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
   - paragraph: Your bots work around the clock on a computer you choose, with the agent you already have.
-  - text: Clawtrate also runs in the background on this Mac This app was removed from it, so you can't see its bots here.
+  - text: Clawtrate also runs in the background on this Mac This app's connection to it has ended, so you can't see its bots here.
   - button "Connect again"
   - heading "Where your bots live" [level=3]
   - text: You can add more later.
