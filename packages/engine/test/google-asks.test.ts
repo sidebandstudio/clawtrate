@@ -1038,7 +1038,8 @@ for (const [state, sql] of Object.entries(STATES))
             ];
             for (const words of [input, ...refused]) {
               const real = await call(tool, words);
-              expect(real).toEqual(await call(tool, words, NOBODY));
+              for (const address of [NOBODY, ` ${DESK} `, ` ${NOBODY} `])
+                expect(await call(tool, words, address)).toEqual(real);
               expect(real.refused).toBe(true);
               for (const each of [DESK, NOBODY]) expect(real.text).not.toContain(each);
             }

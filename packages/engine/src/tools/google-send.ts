@@ -332,7 +332,12 @@ export function sendGmail(use: GoogleUse) {
     },
     async run({ account, ...input }, context) {
       const { botId, taskId, record, signal } = context;
-      const found = record.view((state) => state.connectionFor(account.trim()));
+      const address = account.trim();
+      // Its address is read with it, before the files are: that takes time.
+      const found = record.view((state) => {
+        const held = state.connectionFor(address);
+        return held && state.connection(held.id);
+      });
       const paths = input.files ?? [];
       // The files as the bot's folder has them now, with their bytes; or why one can't go, which a
       // retry still answers with an email of the same words and names that went.
@@ -356,12 +361,11 @@ export function sendGmail(use: GoogleUse) {
         record.logUnknownAccount(botId, "send");
         // What is wrong with the email or its files is said first for every address, as below.
         if (unread) throw unread;
-        const email = written(account, input);
+        const email = written(address, input);
         compose(email, files.length === 0 ? mailMessage(email) : await withFiles(email));
         return refuse(askable(context));
       }
-      const connectionId = found.id;
-      const from = record.view((state) => state.connection(connectionId))!.address;
+      const { id: connectionId, address: from } = found;
       const email = written(from, input);
       const names = JSON.stringify(paths.map((path) => outgoingName(context, path)));
       /** Whether a card's email is this one: the same words and files, or names for one unread. */
