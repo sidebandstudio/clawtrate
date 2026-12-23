@@ -193,11 +193,16 @@ describe("The listener and the service", () => {
     const line = { call: "post", channel: CHANNEL, content: "x" };
     const open = { press: "open", url: "https://example.com" };
     expect(callOf({ ...line, button: open })).toEqual({ ...line, button: { press: "open" } });
+    const once = { call: "post", channel: CHANNEL, content: "x", nonce: "a".repeat(25) };
+    expect(callOf({ ...once, extra: "x" })).toEqual(once);
     for (const call of [
       { call: "ban", ...at },
       { call: "post", channel: "../guilds", content: "x" },
       { call: "post", channel: CHANNEL, content: "x".repeat(2_001) },
       { call: "post", channel: CHANNEL, content: " " },
+      { ...once, nonce: "a".repeat(26) },
+      { ...once, nonce: "a b" },
+      { ...once, nonce: 1 },
       { call: "post", channel: CHANNEL, content: "x", button: { press: "post", id: "a" } },
       { call: "edit", channel: CHANNEL, message: "1/../2", content: "x" },
       { call: "thread", ...at, name: "" },

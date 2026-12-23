@@ -329,6 +329,9 @@ export const PROJECT: Record<string, Projector> = {
       ...(payload.unfinished != null && {
         unfinished: payload.unfinished as NonNullable<Message["unfinished"]>,
       }),
+      ...(payload.chatStopped != null && {
+        chatStopped: payload.chatStopped as NonNullable<Message["chatStopped"]>,
+      }),
       line:
         typeof payload.line === "object" && payload.line !== null
           ? (payload.line as Message["line"])

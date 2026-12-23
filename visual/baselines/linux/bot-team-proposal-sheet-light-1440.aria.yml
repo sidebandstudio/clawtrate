@@ -88,6 +88,12 @@
         - /placeholder: What should the team deliver?
         - text: Decide whether a listing is worth a tour and explain the price.
       - 'button "Lead bot: Pip"': Pip
+      - radiogroup "Messages":
+        - heading "Messages" [level=3]
+        - radio "Through the lead" [checked]
+        - text: Through the lead Pip answers you. The others' answers are one press away.
+        - radio "Team chat"
+        - text: Team chat Pip answers you, and everyone's answers stand in the chat. Uses more of your plans.
       - text: Pip
       - textbox "Pip":
         - /placeholder: Give Pip a job

@@ -900,6 +900,24 @@ it("#4187: an answer that waits because of an earlier request says for which acc
   expect(why().at(-1)).toBeUndefined();
 });
 
+it("#4187: once a new chat has begun, the answer that waits in the one before doesn't say why its later answers wait", async () => {
+  const { f, linked } = await atWork();
+  const first = f.ask(linked, [calendar(), say("One.")]);
+  await f.press(first.turnId, "answer_first");
+  await f.over(first.turnId);
+  const next = f.ask(linked, [say("Two.")]);
+  await f.over(next.turnId);
+  const why = () => f.chat.waiting(APP).map((each) => each.readFirst);
+  expect(why()).toEqual([undefined, { accounts: [DESK], canAllow: true }]);
+  f.chat.newChat(linked.id, null);
+  expect(why()).toEqual([undefined, undefined]);
+  // It still waits, and the new chat's answers go out.
+  const { turnId } = f.ask(linked, [say("Three.")]);
+  await f.over(turnId);
+  expect(f.posts.map((each) => each.text)).toEqual(["Three."]);
+  expect(f.chat.waiting(APP)).toHaveLength(2);
+});
+
 it("#4187: once the account can't be allowed in the chat any more, the answer that waits says so", async () => {
   const { f, linked } = await atWork();
   const home = await f.connect(HOME);

@@ -2931,6 +2931,12 @@ export interface ShellTask extends Task {
    * Never in the record, so a restart ends it. An app from before it ignores it.
    */
   usesMac?: true;
+  /**
+   * While its own yes to the engine's Mac stands (“Allow for this task”), whatever its bot has, to
+   * a connection that may change Mac access (`computer.set`) alone. What the bot may do there is
+   * its `macLevel`. An app from before it ignores it.
+   */
+  mayUseMac?: true;
 }
 
 /** What the shell says of a bot team's chat, beside the team itself (`Shell.botTeams`). */
@@ -3368,7 +3374,15 @@ export interface BotAccess {
   capability: ConnectionCapability | "bot.remove";
   /** Only for a removal. The owner's own app or the id of the paired device. */
   removedBy?: string;
+  /**
+   * Only for a `send`: this was no try of the bot's but someone's press on its email's Send, which
+   * was refused. The owner's own app (`owner`) or the id of the paired device. Absent from an engine
+   * from before, which gave such a press as the bot's.
+   */
+  pressedBy?: string;
   outcome: "pending" | "ok" | "blocked" | "asked" | "denied" | "failed";
+  /** Only with `failed`, for a `send`: Gmail never confirmed it, so the email may have gone. */
+  unconfirmed?: true;
   count: number;
   itemIds: readonly string[];
 }

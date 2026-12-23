@@ -237,6 +237,23 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(empty).toContainText("Allowed and refused actions will appear here.");
         await picture(page, name("activity-empty"));
       });
+
+      test("#4177: Activity says an email may have gone and what to do, and whose press was refused", async ({
+        page,
+      }) => {
+        await connections(page, "pressed", theme);
+        await page.getByRole("button", { name: "Activity", exact: true }).click();
+        const rows = page.getByTestId("access-today").getByRole("listitem");
+        await expect(rows).toHaveCount(4);
+        await expect(rows.first()).toContainText("Kitchen iPad · Send Pip's email");
+        await expect(rows.first()).toContainText("Refused");
+        await expect(rows.nth(1)).toContainText("Pip · Send email");
+        await expect(rows.nth(1)).toContainText("Not confirmed");
+        await expect(rows.nth(1)).toContainText(
+          "Gmail didn't say whether it went, so check Sent in Gmail before sending it again.",
+        );
+        await picture(page, name("activity-sends"));
+      });
     });
   }
 }

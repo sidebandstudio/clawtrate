@@ -123,6 +123,8 @@ import {
   BOT_TEAM_ROLE_MAX_CHARS,
   type BotTeamPress,
   type BotTeamSettings,
+  type TeamAskedRead,
+  type TeamEntriesRead,
 } from "./bot-teams.ts";
 import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
 import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
@@ -686,6 +688,19 @@ export type BridgeCommand =
       before?: ExchangePlace;
       startedKey?: string;
     }
+  /**
+   * What the bots asked from `key`, a bot team's open chat, said and asked for there, each from its
+   * own task, paged as `readExchange` is. With `startedKey`, only that task's.
+   */
+  | {
+      type: "readTeamEntries";
+      key: string;
+      stamp: GatewayStamp;
+      before?: ExchangePlace;
+      startedKey?: string;
+    }
+  /** Where each bot asked from that chat stands. */
+  | { type: "readTeamAsked"; key: string; stamp: GatewayStamp }
   /** One of a task's files, by the path its list gave, from the reader its place allows. */
   | { type: "readTaskFile"; key: string; path: string }
   | { type: "listMemory"; botId: string }
@@ -2102,6 +2117,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   listTaskFiles: TaskFileList;
   listHandedFiles: HandedFileList;
   readExchange: ExchangeRead;
+  readTeamEntries: TeamEntriesRead;
+  readTeamAsked: TeamAskedRead;
   readTaskFile: FileRead;
   listMemory: MemoryList;
   listMemoryItems: MemoryItems;
@@ -3318,7 +3335,7 @@ function botId(value: unknown): string {
 
 /** A bot team as New team and Edit team send it. What each part may be is the engine's to refuse. */
 function botTeamSettings(value: unknown): BotTeamSettings {
-  const { name, goal, example, leadBotId, members } = record(value, "team");
+  const { name, goal, example, leadBotId, route, members } = record(value, "team");
   if (!Array.isArray(members) || members.length > BOT_TEAM_MAX_BOTS)
     throw new Error("invalid team");
   return {
@@ -3326,6 +3343,7 @@ function botTeamSettings(value: unknown): BotTeamSettings {
     goal: shortText(goal, BOT_TEAM_GOAL_MAX_CHARS * 2, "goal"),
     example: shortText(example, BOT_TEAM_GOAL_MAX_CHARS * 2, "example task"),
     leadBotId: botId(leadBotId),
+    route: oneOf(route, ["lead", "open"] as const, "route"),
     members: members.map((each) => {
       const member = record(each, "team");
       return {
@@ -5644,6 +5662,22 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         attachmentIds: ids.map((each) => id(each, "attachment id")),
       };
     }
+    case "readTeamEntries": {
+      const { before, startedKey } = command;
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        stamp: gatewayStampOf(command.stamp),
+        ...(before === undefined ? {} : { before: exchangePlace(before) }),
+        ...(startedKey === undefined ? {} : { startedKey: sessionKey(startedKey) }),
+      };
+    }
+    case "readTeamAsked":
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "readRunRaw":
       return {
         type: "readRunRaw",

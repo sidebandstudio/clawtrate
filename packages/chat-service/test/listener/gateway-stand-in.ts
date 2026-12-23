@@ -28,7 +28,10 @@ export async function createGatewayStandIn() {
   const files: { channel: string; name: string; size: number; sum: number }[] = [];
   /** What stands in each channel now. */
   const shown = new Map<string, Shown>();
-  const next: (Response | "drop" | "taken-and-gone")[] = [];
+  /** What becomes of the next calls, null for the usual. A promise holds the answer until it ends. */
+  const next: (Response | "drop" | "taken-and-gone" | Promise<unknown> | null)[] = [];
+  /** The message each nonce made, by its channel. */
+  const nonces = new Map<string, string>();
   let log: { s: number; t: string; d: object }[] = [];
   let session = 0;
   let seq = 0;
@@ -103,8 +106,14 @@ export async function createGatewayStandIn() {
       /^\/channels\/(\d+)\/messages(?:\/(\d+)(\/threads)?)?$/.exec(path) ?? [];
     const answer = (): Response => {
       if (method === "POST" && channel && !message) {
+        const { nonce, enforce_nonce, ...said } = body;
+        if (nonce !== undefined && (typeof nonce !== "string" || nonce.length > 25))
+          return new Response("{}", { status: 400 });
+        const known = enforce_nonce === true ? nonces.get(`${channel} ${nonce}`) : undefined;
+        if (known) return Response.json({ ...shown.get(known)?.body, id: known });
         const id = String((ids += 1));
-        shown.set(id, { id, channel, body });
+        if (nonce !== undefined) nonces.set(`${channel} ${nonce}`, id);
+        shown.set(id, { id, channel, body: said });
         return Response.json({ id, channel_id: channel, ...body });
       }
       if (method === "POST" && message && rest)
@@ -122,6 +131,7 @@ export async function createGatewayStandIn() {
     };
     const made = answer();
     if (turn === "taken-and-gone") throw new TypeError("fetch failed");
+    await turn;
     return made;
   };
 
@@ -133,6 +143,8 @@ export async function createGatewayStandIn() {
     files,
     shown,
     next,
+    /** A few minutes went by, after which Discord knows no nonce again. */
+    forgets: () => nonces.clear(),
     fetch,
     /** The texts that stand in a channel or thread, oldest first. */
     texts: (channel: string) =>

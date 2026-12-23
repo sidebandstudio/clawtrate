@@ -124,6 +124,18 @@ const give = (page: Page) =>
     window.dispatchEvent(new Event("focus"));
   });
 
+/** This Mac's own engine, which offers its Mac, has given its bots: none, or none any more. */
+const noBots = (page: Page) =>
+  page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, macComputer: true },
+      bots: [],
+      tasksByBot: {},
+    }));
+  });
+
 /**
  * One of Otto's chats that isn't the one open under Settings has this Mac, or none has it any more
  * (`running` false). Stop frees it, as the engine does, and its screen is a plain picture.
@@ -298,6 +310,43 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(start).toBeFocused();
       });
 
+      test("#4657: with no bot yet the page is in the menu and says so, with the first card and the permissions as with bots", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme, "&mac-permissions=recording", null, () =>
+          noBots(page),
+        );
+        const bots = section.getByRole("group", { name: "Bots on this Mac" });
+        await expect(bots.getByText("No bots yet.", { exact: true })).toBeVisible();
+        await expect(section.getByRole("switch")).toHaveCount(0);
+        await expect(section.getByRole("button", { name: "Continue setup" })).toBeVisible();
+        await expect(
+          section
+            .getByRole("group", { name: "Mac permissions" })
+            .getByRole("button", { name: /^Accessibility/u }),
+        ).toContainText("Off");
+        await picture(page, name("no-bot"));
+      });
+
+      test("#4657: with no bot yet the setup card gives the permissions, and says to make a bot before trying it", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme, "&mac-permissions=", null, () =>
+          noBots(page),
+        );
+        await section.getByRole("button", { name: "Get started" }).click();
+        const card = page.getByRole("dialog", { name: "Set up this Mac" });
+        await expect(
+          card.getByRole("button", { name: "Open System Settings for Accessibility" }),
+        ).toBeVisible();
+        await expect(card.getByText("Make a bot first, then try it here.")).toBeVisible();
+        await expect(card.getByText("Let a bot go ahead without asking")).toHaveCount(0);
+        await picture(page, name("setup-no-bot"));
+        await give(page);
+        await expect(card.getByText("Turn on Clawtrate in the list that opens.")).toHaveCount(0);
+        await expect(card.getByRole("button", { name: "Try it" })).toBeDisabled();
+      });
+
       test("#4657: with both permissions on and every bot asking, Try it opens the chat used last with the words in its message field, unsent", async ({
         page,
       }) => {
@@ -445,6 +494,25 @@ test.describe("#4657: the setup card and the keyboard", () => {
     await expect(step).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(card.getByRole("button", { name: "Try it" })).toBeFocused();
+  });
+
+  test("#4657: as the last bot is deleted, the page stays in the menu and says so, and in the setup card the keyboard moves to the step left", async ({
+    page,
+  }) => {
+    const card = await setUp(page, "dark");
+    await card.getByRole("switch", { name: "Pip" }).focus();
+    await noBots(page);
+    await expect(card.getByText("Make a bot first, then try it here.")).toBeVisible();
+    await expect(card.getByRole("switch")).toHaveCount(0);
+    await expect(card.getByRole("heading", { name: "Try it" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(card).toHaveCount(0);
+    const section = page.getByTestId("computer-use");
+    await expect(section.getByText("No bots yet.", { exact: true })).toBeVisible();
+    await expect(settingsPage(page).getByRole("button", { name: "Computer use" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
   });
 
   test("#4657: closed once both permissions are on, the setup card leaves the keyboard on How it works", async ({

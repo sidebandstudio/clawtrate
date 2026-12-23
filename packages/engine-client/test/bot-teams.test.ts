@@ -24,6 +24,7 @@ const settings = (more: Partial<BotTeamSettings> & Pick<BotTeamSettings, "member
   goal: "Find a flat.",
   example: "",
   leadBotId: more.members[0]!.botId,
+  route: "lead" as const,
   ...more,
 });
 
@@ -132,7 +133,7 @@ describe("a person's bot teams in the app", () => {
     });
     const made = {
       ...{ id: teamId, name: "Homes", goal: "Find a flat.", example: null },
-      ...{ leadBotId: pip, revision: 1, chatKey: null, members },
+      ...{ leadBotId: pip, revision: 1, route: "lead", chatKey: null, members },
     };
     expect(teams(me)).toEqual([made]);
 

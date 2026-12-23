@@ -11,9 +11,13 @@ import type { Scope } from "../src/wire/frames.ts";
 
 /** Every one-time routine that didn't run came at the weekly limit before `DAY_SKIPPED_MIGRATION`. */
 export const BEFORE_DAY_SKIPPED = "ALTER TABLE check_ins DROP COLUMN skipped_daily;";
+/** Before theirs (`MAIL_HISTORY_MIGRATION`), no entry of an access log knew its email's card. */
+export const BEFORE_MAIL_HISTORY = `${BEFORE_DAY_SKIPPED} DROP INDEX connection_log_by_press;
+  ALTER TABLE connection_log DROP COLUMN request_id;
+  ALTER TABLE connection_log DROP COLUMN pressed_by;
+  ALTER TABLE connection_log DROP COLUMN unconfirmed;`;
 /** Before theirs (`WORK_MIGRATION`), no message from Slack or Discord started real work. */
-export const BEFORE_CHAT_WORK = `${BEFORE_DAY_SKIPPED}
-  DROP INDEX chat_events_by_message; DROP INDEX turns_under_way;
+export const BEFORE_CHAT_WORK = `${BEFORE_MAIL_HISTORY} DROP INDEX chat_events_by_message; DROP INDEX turns_under_way;
   ALTER TABLE chat_links DROP COLUMN work; ALTER TABLE messages DROP COLUMN work;
   ALTER TABLE tasks DROP COLUMN outside;`;
 /** Before its migration (`MAC_LEVEL_MIGRATION`), every bot that could use its Mac could control it. */
