@@ -239,7 +239,8 @@ export function BotMessageCardView({
 
   let cameBack: ReactNode;
   if (waiting) {
-    // A question can stay open after its run replied: the reply comes first, as it came.
+    // A question can stay open after its run replied, so the reply shows above it. Both are the first
+    // run's while no client may ask for a retry (`COMMAND_SCOPES`), the only other run of a message.
     cameBack = (
       <>
         {replied}
