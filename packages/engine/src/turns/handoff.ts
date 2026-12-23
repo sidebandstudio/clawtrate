@@ -140,7 +140,7 @@ function stamp(at: number, zone: string): string {
 }
 
 /** Every line of `text` after ">", whatever ends a line in it. */
-const quotedLines = (text: string): string =>
+export const quotedLines = (text: string): string =>
   text === "" ? "" : `> ${text.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/u).join("\n> ")}`;
 
 function rendered(entry: HandoffEntry, zone: string, inQuotes = false): string {

@@ -15,6 +15,7 @@ import {
   type Person,
   type Where,
 } from "./chat-ends.ts";
+import { BOT } from "./stand-ins.ts";
 
 const ANSWER = "The light is on.";
 const PERSON = "<@800000000000000001>";
@@ -901,6 +902,26 @@ describe("a bot that may read its linked Slack channel", () => {
     expect(looked()).toEqual([]);
     expect(ends.given).toHaveLength(1);
     expect(ends.given[0]).not.toContain(HELD);
+  });
+
+  it("#4187: only a question of the person who linked the channel has it read: nobody else's starts anything there", async () => {
+    const { ends, looked, needs, person, sees, writes } = await begins();
+    writes(HELD);
+    needs("channel", "Violet.");
+    const { post, event, mention } = ends.world;
+    const asks = `<@${BOT}> Which lamp?`;
+    expect((await post(event(mention(asks, {}, "U0BEN")))).status).toBe(200);
+    const notTheirs =
+      "(only you) No bot of yours is linked here. You can link one in Clawtrate, in Settings.";
+    await sees(notTheirs);
+    expect(ends.world.slack.of("chat.postEphemeral").at(-1)!.body).toMatchObject({ user: "U0BEN" });
+    await ends.quiet();
+    expect(ends.given).toEqual([]);
+    expect(looked()).toEqual([]);
+
+    await person.types("Which lamp?", "channel");
+    await sees(notTheirs, card("Violet.", "Written after reading #general."));
+    expect(looked()).toHaveLength(1);
   });
 
   it("#4187: a long thread is read from its beginning, and a later question there gets the newer part", async () => {
