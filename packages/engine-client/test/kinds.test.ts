@@ -60,7 +60,7 @@ const EVERY: Record<Kind, 0> = {
   setBotJob: 0, finishBot: 0, changeBotAccount: 0, setBotModel: 0, moveBot: 0, removeBotFallbacks: 0,
   setModelDefaults: 0, putBackModelDefaults: 0, changeGatewaySetting: 0, saveGatewaySettings: 0,
   searchGatewaySettings: 0, discardGatewaySettings: 0, settleGatewaySetting: 0, putBackModel: 0,
-  setBotEffort: 0, setBotFastMode: 0, setBotPermissions: 0, setBotClosedTo: 0, setBotRunLimit: 0, readBotRuns: 0, setBotComputer: 0, setBotUsesProfile: 0, setBotRules: 0, removeAllowedAction: 0, allowBotModel: 0, undoModelAllowed: 0,
+  setBotEffort: 0, setBotFastMode: 0, setBotPermissions: 0, setBotClosedTo: 0, setBotRunLimit: 0, readBotRuns: 0, setBotWeekLimit: 0, readBotWeek: 0, setBotComputer: 0, setBotUsesProfile: 0, setBotRules: 0, removeAllowedAction: 0, allowBotModel: 0, undoModelAllowed: 0,
   undoBotName: 0, undoLearnedSkill: 0, undoRunsOn: 0, undoSubscriptionAdd: 0, undoBotSetting: 0, undoRunSetting: 0, undoRoutineChange: 0, listBotSkills: 0, readBotSkill: 0, addBotSkill: 0,
   listBotReferences: 0, checkBotReferences: 0, readBotReference: 0, addBotReference: 0, removeBotReference: 0,
   listSharedSkills: 0, readSharedSkill: 0, shareSkill: 0, saveSharedSkill: 0, switchSharedSkill: 0,

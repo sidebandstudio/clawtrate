@@ -155,6 +155,8 @@ import type {
   AskableSubscriptions,
   BotClosedTo,
   BotRuns,
+  BotWeek,
+  WeekLimitAsked,
   AgentInstallEnd,
   AgentSignInStart,
   AllowedAction,
@@ -181,7 +183,7 @@ import type {
   GoogleSignInCancel,
   ServiceLinkChannel,
 } from "./types.ts";
-import { GOOGLE_ABILITIES, GOOGLE_GROUPS } from "./types.ts";
+import { GOOGLE_ABILITIES, GOOGLE_GROUPS, WEEK_TOKENS_MAX, WEEK_TOKENS_MIN } from "./types.ts";
 import {
   MAX_SETUP_CODE_TEXT_CHARS,
   type SetupCodeAnswer,
@@ -1273,6 +1275,10 @@ export type BridgeCommand =
   | { type: "setBotRunLimit"; botId: string; runsADay: number | null; stamp: GatewayStamp }
   /** On the engine: the bot's runs today, counted now. */
   | { type: "readBotRuns"; botId: string; stamp: GatewayStamp }
+  /** On the engine: how many tokens the bot may use in a week; null for no limit. */
+  | { type: "setBotWeekLimit"; botId: string; limit: WeekLimitAsked | null; stamp: GatewayStamp }
+  /** On the engine: the bot's tokens this week, counted now. */
+  | { type: "readBotWeek"; botId: string; stamp: GatewayStamp }
   /**
    * On the engine: which other bots may not message the bot; null opens it to every bot. `seen` is
    * what the screen showed, as `setBotRules` has it.
@@ -2183,6 +2189,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setBotPermissions: void;
   setBotRunLimit: void;
   readBotRuns: BotRuns;
+  setBotWeekLimit: void;
+  readBotWeek: BotWeek;
   setBotClosedTo: void;
   allowBotModel: void;
   undoModelAllowed: void;
@@ -3248,6 +3256,19 @@ function botTeamPress(value: unknown): { proposal?: BotTeamPress } {
 export const MAX_RUNS_A_DAY = 1000;
 export const isRunsADay = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= MAX_RUNS_A_DAY;
+
+/** A number of tokens a bot's weekly limit can be, as the engine takes it. */
+export const isWeekTokens = (value: unknown): value is number =>
+  Number.isSafeInteger(value) &&
+  (value as number) >= WEEK_TOKENS_MIN &&
+  (value as number) <= WEEK_TOKENS_MAX;
+
+function weekLimitOf(value: unknown): WeekLimitAsked {
+  const { tokens, pause, once } = (value ?? {}) as Partial<WeekLimitAsked>;
+  if (!isWeekTokens(tokens) || typeof pause !== "boolean" || typeof once !== "boolean")
+    throw new Error("invalid weekly limit");
+  return { tokens, pause, once };
+}
 
 /** A bot's `closedTo` as a command gives it; the engine checks the ids are other bots'. */
 function closedTo(value: unknown): BotClosedTo | null {
@@ -4498,6 +4519,19 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "readBotRuns":
       return {
         type: "readBotRuns",
+        botId: botId(command.botId),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "setBotWeekLimit":
+      return {
+        type: "setBotWeekLimit",
+        botId: botId(command.botId),
+        limit: command.limit === null ? null : weekLimitOf(command.limit),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "readBotWeek":
+      return {
+        type: "readBotWeek",
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
       };
