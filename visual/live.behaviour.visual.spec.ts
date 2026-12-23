@@ -1505,7 +1505,7 @@ test.describe("steering, queueing and holding", () => {
     const note = page.getByTestId("stop-note");
     await expect(note.locator("p")).toContainText("Completed actions are not undone.");
     await expect(note.getByTestId("stopped-with").getByRole("listitem")).toHaveText([
-      "Stopped with it: 1 helper run and Marlow's run for this message.",
+      "Also stopped: 1 helper run and Marlow.",
       "The message to Pip may or may not have been delivered.",
     ]);
     // A plain stop claims nothing more.

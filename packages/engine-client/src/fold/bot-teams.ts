@@ -1,6 +1,12 @@
 // The bot teams from the engine's shell, as Settings shows them.
-import { MAX_BOT_TEAMS, type BotTeam, type BotTeamMember } from "@clawtrate/core";
-import type { Shell } from "@clawtrate/engine/wire";
+import {
+  BOT_TEAM_MAX_BOTS,
+  MAX_BOT_TEAMS,
+  type BotTeam,
+  type BotTeamMember,
+  type TeamChat,
+} from "@clawtrate/core";
+import type { Shell, ShellTask } from "@clawtrate/engine/wire";
 
 /**
  * The teams: undefined before an engine that keeps none, or that this client asked for none.
@@ -20,3 +26,16 @@ export const botTeamsOf = (shell: Shell): BotTeam[] | undefined =>
       ...(unreachable && { unreachable }),
     })),
   }));
+
+/** What the shell says of a task that is a chat of a team. */
+export const teamChatOf = ({
+  teamId,
+  route,
+  botIds,
+  atWork,
+}: NonNullable<ShellTask["teamChat"]>): TeamChat => ({
+  teamId,
+  route,
+  botIds: botIds.slice(0, BOT_TEAM_MAX_BOTS),
+  atWork,
+});

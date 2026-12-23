@@ -491,6 +491,14 @@ describe("the bot teams on the wire", () => {
       (frame) => frame.t === "shell",
     )!;
     expect(shell.botTeams).toEqual([{ ...s.teams()[0], chatId: chat }]);
+    const chatIn = (frame: Frame) => (frame.tasks as Frame[]).find(({ id }) => id === chat)!;
+    const { teamChat, ...task } = chatIn(shell);
+    expect(teamChat).toEqual({ teamId, route: "lead", botIds: ["pip", "june"], atWork: false });
+    // To an app that didn't ask, the chat is a task like any other.
+    const older = await owner(port, null);
+    older.send({ t: "follow", stream: "shell" });
+    const seen = (await until(older, { t: "ping" }, "pong")).find(({ t }) => t === "shell")!;
+    expect(chatIn(seen)).toEqual(task);
 
     // The shell lists no removed bot, so the team says who it was.
     await s.settled("bot.remove", { botId: "june" });

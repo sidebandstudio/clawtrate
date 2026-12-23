@@ -288,9 +288,9 @@ function HandoffList({ lines }: { lines: readonly HandoffLine[] }) {
       {lines.map((line) =>
         "stopped" in line ? (
           <li key="stopped">
-            Stopped with it:{" "}
+            Also stopped:{" "}
             {line.stopped.map((each, index) => (
-              <Fragment key={each.taskId}>
+              <Fragment key={each.botId}>
                 {index === 0 ? "" : index === line.stopped.length - 1 ? " and " : ", "}
                 <span data-testid="stop-handoff" data-bot-id={each.botId} data-outcome="stopped">
                   {each.text}

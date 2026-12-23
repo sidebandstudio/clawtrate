@@ -224,6 +224,33 @@ describe("a person's bot teams in the app", () => {
     expect(teams(me)?.at(-1)?.name).toBe("One more");
   });
 
+  it("#4322: a team's chat says which team it is and who is in it, until the team is removed, and has its own Stop", async () => {
+    const { me, pip, june, members } = await setUp();
+    const { teamId } = await me.apply({
+      type: "createBotTeam",
+      team: settings({ members }),
+      stamp: stamp(me.client),
+    });
+    const { key } = await me.apply({ type: "openBotTeamChat", teamId, stamp: stamp(me.client) });
+    const { key: plain } = await me.apply({ type: "newTask", botId: pip, label: null });
+    for (const each of [key, plain]) await me.apply({ type: "openSession", key: each });
+    const task = (each: string) =>
+      me.client.state.tasksByBot[pip]?.find((listed) => listed.key === each);
+    const chat = { teamId, route: "lead", botIds: [pip, june], atWork: false };
+    expect(task(key)?.teamChat).toEqual(chat);
+    expect(task(plain)).not.toHaveProperty("teamChat");
+    // With nobody at work it is accepted, and in any other task it is refused.
+    await me.apply({ type: "stopBotTeam", key });
+    await expect(me.apply({ type: "stopBotTeam", key: plain })).rejects.toThrow(
+      "That isn't a bot team's chat.",
+    );
+
+    await me.apply({ type: "removeBotTeam", teamId, stamp: stamp(me.client) });
+    expect(task(key)).not.toHaveProperty("teamChat");
+    await me.apply({ type: "restoreBotTeam", teamId, stamp: stamp(me.client) });
+    expect(task(key)?.teamChat).toEqual(chat);
+  });
+
   it("#4322: a removed bot keeps its place in the team under the name it had", async () => {
     const { me, pip, june, members } = await setUp();
     await me.apply({

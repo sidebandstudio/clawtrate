@@ -144,6 +144,7 @@ import {
   readingSent,
   useReadingAsk,
 } from "./work/reading-ask.ts";
+import { TEAM_CHAT_WORDS } from "./TeamChat.tsx";
 import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
 import { draggedThread } from "./thread-links.ts";
 import type { PageRequest } from "./work/InteractivePage.tsx";
@@ -550,6 +551,7 @@ export function Composer({
   limits,
   holding = null,
   canAnswer,
+  team = null,
 }: {
   bot: Bot;
   /** The gateway's address: drafts are kept per gateway and per task. */
@@ -584,6 +586,8 @@ export function Composer({
   holding?: string | null;
   /** This connection may answer a bot's question: an open one is answered from the box. */
   canAnswer: boolean;
+  /** The bot team whose chat this is, and whether any of its bots is at work: Stop ends them all. */
+  team?: { name: string; atWork: boolean } | null;
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
   const workMachines = useClawtrateSelector((state) => state.workMachines);
@@ -1153,13 +1157,26 @@ export function Composer({
         "Remove the files that are too large to send.")
       : null);
 
-  const stop = useCallback(
-    (run: Run) => {
-      void bridge.send({ type: "stopRun", key: taskKey, runId: run.id }).catch(() => {});
-      onAnnounce("Stopping");
-    },
-    [bridge, taskKey, onAnnounce],
-  );
+  const teamName = team?.name ?? null;
+  // In a team's chat a helper may work on with the lead's run done.
+  const mayStop = view.stoppable !== null || (team?.atWork === true && !view.offline);
+  const stoppable = view.stoppable?.id ?? null;
+  const stopName = teamName === null ? `Stop ${bot.name}` : TEAM_CHAT_WORDS.stop(teamName);
+  const stop = useCallback(() => {
+    if (teamName !== null) {
+      onAnnounce(TEAM_CHAT_WORDS.stoppingSaid(teamName));
+      void bridge.send({ type: "stopBotTeam", key: taskKey }).catch((error: unknown) =>
+        onNotice({
+          title: TEAM_CHAT_WORDS.notStopped(teamName),
+          reason: error instanceof Error ? error.message : String(error),
+        }),
+      );
+      return;
+    }
+    if (stoppable === null) return;
+    void bridge.send({ type: "stopRun", key: taskKey, runId: stoppable }).catch(() => {});
+    onAnnounce("Stopping");
+  }, [bridge, taskKey, onAnnounce, onNotice, teamName, stoppable]);
 
   // One submit sends once: while a send is on its way, another does nothing.
   const submitting = useRef(false);
@@ -1326,7 +1343,7 @@ export function Composer({
       // files, quotes or behind a chip, it is a message.
       if (
         how !== "new-task" &&
-        runId !== null &&
+        (runId !== null || mayStop) &&
         files.length === 0 &&
         tokens.length === 0 &&
         quotes.length === 0 &&
@@ -1334,7 +1351,7 @@ export function Composer({
         handTo === null &&
         isStopNow(text)
       ) {
-        if (!view.stoppable) {
+        if (!mayStop) {
           // No one current turn is established here: the words stay, and nothing is sent.
           onNotice({
             title: "Couldn't ask for Stop.",
@@ -1343,7 +1360,7 @@ export function Composer({
           return;
         }
         setText("");
-        stop(view.stoppable);
+        stop();
         return;
       }
       // A command typed by hand whose kind isn't known yet: the "/" menu's rows are read first, so
@@ -1597,6 +1614,7 @@ export function Composer({
       onNotice,
       takeDraft,
       view,
+      mayStop,
       stop,
       runId,
     ],
@@ -1626,9 +1644,9 @@ export function Composer({
       if (listening) {
         if (!reachable(doneRef.current)) return;
         if (event.key === "." && !event.shiftKey) {
-          if (view.stoppable) {
+          if (mayStop) {
             event.preventDefault();
-            stop(view.stoppable);
+            stop();
           }
         } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
           event.preventDefault();
@@ -1639,9 +1657,9 @@ export function Composer({
       if (!reachable(focusRef.current)) return;
       const target = event.target as Element | null;
       if (event.key === "." && !event.shiftKey) {
-        if (view.stoppable) {
+        if (mayStop) {
           event.preventDefault();
-          stop(view.stoppable);
+          stop();
         }
       } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
         if (target === focusRef.current) return;
@@ -1661,7 +1679,7 @@ export function Composer({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [view, stop, sendAs, focusRef, setText, text, listening, dictation]);
+  }, [view, mayStop, stop, sendAs, focusRef, setText, text, listening, dictation]);
 
   // The "/" and "@" menus (F-071, F-070): read when a menu opens, and again with the typed query
   // when an answer hit MAX_MENU_ROWS or was read for a narrower query. Only the latest read's
@@ -2053,7 +2071,7 @@ export function Composer({
     const closeShown = event.key === "Escape" ? menuInSight() : undefined;
     const escape =
       event.key === "Escape" &&
-      view.stoppable &&
+      mayStop &&
       fieldEscape(event.nativeEvent, {
         menu: closeShown !== undefined,
         sheet: call?.sheet === true,
@@ -2063,7 +2081,7 @@ export function Composer({
       event.preventDefault();
       event.stopPropagation();
       if (escape === "menu") closeShown!();
-      else stop(view.stoppable!);
+      else stop();
       return;
     }
     // Up in an empty field brings back the person's latest message in this task, to edit and send
@@ -2905,7 +2923,11 @@ export function Composer({
                 <ChevronIcon />
               </button>
             )}
-            {view.stopping && <span className="composer-status">Stopping…</span>}
+            {view.stopping && (
+              <span className="composer-status">
+                {team && !team.atWork ? TEAM_CHAT_WORDS.stopping : "Stopping…"}
+              </span>
+            )}
             {themeCommand.asking && (
               <>
                 <span className="composer-status">Designing…</span>
@@ -2919,14 +2941,14 @@ export function Composer({
                 />
               </>
             )}
-            {view.stoppable && (
+            {mayStop && (
               <button
                 type="button"
                 className="icon-button stop-button"
-                aria-label={`Stop ${bot.name}`}
-                title={`Stop ${bot.name} (⌘.)`}
+                aria-label={stopName}
+                title={`${stopName} (⌘.)`}
                 data-testid="stop"
-                onClick={() => act(() => stop(view.stoppable!))}
+                onClick={() => act(stop)}
               />
             )}
             {dictation && !themeCommand.asking && !onCall && (

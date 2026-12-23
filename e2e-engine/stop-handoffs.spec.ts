@@ -391,7 +391,7 @@ async function reopen(page: Page, bot: string) {
 
 const UNDONE = "Completed actions are not undone.";
 
-test("F-296 F-298: the note for one waited-on recipient that stopped: Stopped with it, naming that run alone, live and after a reopen", async ({
+test("F-296 F-298: the note for one waited-on recipient that stopped: Also stopped, naming that bot alone, live and after a reopen", async ({
   page,
 }) => {
   const { sourceTurn, odile } = await waitingOnARunningRecipient(page, e);
@@ -399,9 +399,7 @@ test("F-296 F-298: the note for one waited-on recipient that stopped: Stopped wi
     if (when === "reopened") await reopen(page, "Peregrin");
     const note = stopNote(page, sourceTurn);
     await expect(note, when).toContainText(UNDONE);
-    await expect(linesOf(note), when).toHaveText([
-      "Stopped with it: Odile's run for this message.",
-    ]);
+    await expect(linesOf(note), when).toHaveText(["Also stopped: Odile."]);
     await expect.poll(() => namedRuns(note), { message: when }).toEqual([[odile, "stopped"]]);
   }
 });
@@ -415,7 +413,7 @@ test("F-296 F-298: the note for three recipients: each asked, then a later word 
   await expect(note).toContainText(UNDONE);
   // While Rook's and Saffi's runs go on.
   await expect(linesOf(note)).toHaveText([
-    "Stopped with it: Hollis's run for this message.",
+    "Also stopped: Hollis.",
     "Asked Rook to stop.",
     "Asked Saffi to stop.",
   ]);
@@ -430,14 +428,14 @@ test("F-296 F-298: the note for three recipients: each asked, then a later word 
   // Saffi's task deleted, then Rook's run let go: each line is replaced by its own run's word.
   await e.wire.command("task.delete", { taskId: saffi.taskId });
   await expect(linesOf(note)).toHaveText([
-    "Stopped with it: Hollis's run for this message.",
+    "Also stopped: Hollis.",
     "Asked Rook to stop.",
     "Couldn't confirm whether Saffi's run for this message stopped.",
   ]);
   e.letGo("stubborn");
   await expect.poll(() => handoffStops(e, source).length).toBe(6);
   const settled = [
-    "Stopped with it: Hollis's run for this message.",
+    "Also stopped: Hollis.",
     "Couldn't stop Rook's run for this message.",
     "Couldn't confirm whether Saffi's run for this message stopped.",
   ];
@@ -489,7 +487,7 @@ test("F-296 F-298: the note for a recipient whose run had already ended says so,
   }
 });
 
-test("F-296 F-298: two runs of one bot from one turn, both stopped: the doubled line names each, in the order they were started, after a reopen too", async ({
+test("F-296 F-298: two runs of one bot from one turn, both stopped: the line names the bot once and says how many, after a reopen too", async ({
   page,
 }) => {
   const peregrin = await e.bot("Peregrin");
@@ -523,15 +521,8 @@ test("F-296 F-298: two runs of one bot from one turn, both stopped: the doubled 
     if (when === "reopened") await reopen(page, "Peregrin");
     const note = stopNote(page, sourceTurn);
     await expect(note, when).toContainText(UNDONE);
-    await expect(linesOf(note), when).toHaveText([
-      "Stopped with it: Wystan's run for this message and Wystan's run for this message.",
-    ]);
-    await expect
-      .poll(() => namedRuns(note), { message: when })
-      .toEqual([
-        [wystan, "stopped"],
-        [wystan, "stopped"],
-      ]);
+    await expect(linesOf(note), when).toHaveText(["Also stopped: Wystan (2 runs)."]);
+    await expect.poll(() => namedRuns(note), { message: when }).toEqual([[wystan, "stopped"]]);
   }
 });
 
@@ -580,7 +571,7 @@ for (const ending of ["completes", "fails"] as const) {
       await expect.poll(() => namedRuns(note), { message: when }).toEqual([[hollis, "stopped"]]);
       // No Stop heading: no stop note for this run, and nothing in this one says it stopped.
       await expect(stopNote(page, sourceTurn), when).toHaveCount(0);
-      await expect(note, when).not.toContainText("Stopped with it");
+      await expect(note, when).not.toContainText("Also stopped");
       await expect(note, when).not.toContainText(UNDONE);
       if (ending === "completes") {
         await expect(

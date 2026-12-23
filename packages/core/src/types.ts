@@ -2,7 +2,7 @@
 // mapping.ts and runs.ts; nothing outside core needs to know the wire shapes.
 
 import type { ChatServiceName } from "./chat-service.ts";
-import type { BotTeam, BotTeamReceipt, ProposedBotTeam } from "./bot-teams.ts";
+import type { BotTeam, BotTeamReceipt, ProposedBotTeam, TeamChat } from "./bot-teams.ts";
 import type { ReplyQuote } from "./quotes.ts";
 import type { HelpState } from "./diagnostics.ts";
 import type { NewBotLine } from "./bot-requests.ts";
@@ -687,6 +687,8 @@ export type Task = {
    * Absent while it is `updatedAt`, and from a gateway or engine that doesn't tell the two apart.
    */
   activityAt?: number | null;
+  /** On the engine, it is a chat of a bot team, not of one since removed. */
+  teamChat?: TeamChat;
   /** On the engine, the routine one of whose runs made this task (`routine-runs.ts`). */
   routine?: TaskRoutine;
   /** Paths of fields cut to their bound. */

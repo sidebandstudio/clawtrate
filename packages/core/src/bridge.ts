@@ -1763,6 +1763,8 @@ export type BridgeCommand =
   | { type: "restoreBotTeam"; teamId: string; stamp: GatewayStamp }
   /** The chat to go on with, a task of its lead's: made when the team has none. */
   | { type: "openBotTeamChat"; teamId: string; stamp: GatewayStamp }
+  /** Stops every bot at work in the team's chat `key` (`Task.teamChat`), its lead's run too. */
+  | { type: "stopBotTeam"; key: string }
   /** Set or remove a warning budget, kept with the gateway. */
   | { type: "changeBudget"; change: BudgetChange }
   /** Count the budgets and read the providers' limits again now. */
@@ -2282,6 +2284,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   restoreBotTeam: void;
   /** `botId`: whose task it is, who leads the team now, whoever the window showed. */
   openBotTeamChat: { key: string; botId: string };
+  stopBotTeam: void;
   readUsageLimits: ProviderLimits;
   readWorkCounts: WorkCounts;
   /** Null from an engine that doesn't keep it. */
@@ -5905,6 +5908,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...botTeamPress(command.proposal),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "stopBotTeam":
+      return { type: command.type, key: sessionKey(command.key) };
     case "removeBotTeam":
     case "restoreBotTeam":
     case "openBotTeamChat":

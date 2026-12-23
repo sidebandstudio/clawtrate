@@ -205,6 +205,22 @@ export function botTeamsCommand(
       if (failing || !task) return Promise.reject(new Error("That team is no longer available."));
       return Promise.resolve({ key: task.key, botId: team!.leadBotId! });
     }
+    case "stopBotTeam": {
+      if (failing) return Promise.reject(new Error("That isn't a bot team's chat."));
+      const { key } = command;
+      const tasksByBot = Object.fromEntries(
+        Object.entries(get().tasksByBot).map(([botId, tasks]) => [
+          botId,
+          tasks!.map((task) =>
+            task.key === key && task.teamChat
+              ? { ...task, teamChat: { ...task.teamChat, atWork: false } }
+              : task,
+          ),
+        ]),
+      );
+      set({ ...get(), tasksByBot });
+      return Promise.resolve();
+    }
     default:
       return undefined;
   }

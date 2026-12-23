@@ -39,6 +39,17 @@ export interface BotTeamMember {
   unreachable?: "closed" | "computer";
 }
 
+/** A task that is a chat of a team (`Task.teamChat`). Its own bot leads in it. */
+export interface TeamChat {
+  teamId: string;
+  /** Who reads what is said in it, as it began: with `lead`, its bots only what they are asked. */
+  route: "lead" | "open";
+  /** The bots it began with, its lead first; a bot that joins the team later is not in it. */
+  botIds: string[];
+  /** A bot is at work in it: its Stop would end a run now. */
+  atWork: boolean;
+}
+
 /** A team as a person gives it: what New team and Edit team send. */
 export interface BotTeamSettings {
   name: string;
@@ -93,6 +104,22 @@ export function botTeamRows(team: BotTeam, bots: readonly Bot[]): BotTeamRow[] {
     return [{ ...member, bot: bot ?? null, name, lead: member.botId === team.leadBotId }];
   });
   return [...rows.filter((row) => row.lead), ...rows.filter((row) => !row.lead)];
+}
+
+/**
+ * Who is in a team's chat: the bots it began with, its own bot first, as the lead, each with its
+ * role in the team now. One the app has no word of, deleted for good, is left out.
+ */
+export function teamChatRows(
+  team: BotTeam,
+  chat: Pick<TeamChat, "botIds">,
+  bots: readonly Bot[],
+): BotTeamRow[] {
+  const members = chat.botIds.map(
+    (botId): BotTeamMember =>
+      team.members.find((each) => each.botId === botId) ?? { botId, role: "" },
+  );
+  return botTeamRows({ ...team, leadBotId: chat.botIds[0] ?? null, members }, bots);
 }
 
 const folded = (name: string) => name.trim().toLowerCase();

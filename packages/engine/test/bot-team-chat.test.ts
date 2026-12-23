@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { BOT_TEAM_CHAT_GONE } from "../src/bots/team-chat.ts";
+import { AT_WORK, BOT_TEAM_CHAT_GONE } from "../src/bots/team-chat.ts";
 import { BOT_TEAM_GONE, BOT_TEAM_LEAD_GONE } from "../src/bots/teams.ts";
 import { startEngine, type EngineRecord } from "../src/index.ts";
 import { MAX_TASKS_PER_MESSAGE, MESSAGE_FULL } from "../src/turns/first-message.ts";
@@ -153,6 +153,84 @@ describe("a bot team's chat", () => {
     e.commit("botTeam.remove", { teamId: e.teamId });
     expect(chatOf(first)).toBeUndefined();
     expect(e.tried("botTeam.chat", { teamId: e.teamId }).receipt.error).toBe(BOT_TEAM_GONE);
+  });
+
+  it("#4322: which chats have a run going is read from the tasks at work, never from every run there was", () => {
+    const path = recordPath();
+    testRecord(path);
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${AT_WORK}`).all();
+    const steps = plan.map((step) => String(step.detail)).join("\n");
+    expect(steps).toMatch(/SEARCH turns (?:EXISTS )?USING/);
+    expect(steps).not.toContain("SCAN turns");
+  });
+
+  it("#4322: the shell says which tasks are a team's chats, who is in each and whether a Stop would end a run", () => {
+    const e = homes();
+    const teamChat = (taskId: string) =>
+      e
+        .record()
+        .shell()
+        .tasks.find(({ id }) => id === taskId)?.teamChat;
+    const chat = e.chat();
+    const idle = {
+      ...{ teamId: e.teamId, route: "lead" },
+      ...{ botIds: ["pip", "june", "otto"], atWork: false },
+    };
+    expect(teamChat(chat)).toEqual(idle);
+    const lead = e.says(chat);
+    const june = e.asks(lead, "june");
+    const kai = e.asks(e.begin("june", june.taskId), "kai");
+    const own = e.says(String(e.commit("task.create", { botId: "otto" }).events[0]?.taskId));
+    expect(teamChat(chat)).toEqual({ ...idle, atWork: true });
+    expect([june.taskId, own.taskId].map(teamChat)).toEqual([undefined, undefined]);
+    // The lead is done, and its helpers are not.
+    e.ends(lead, "finished");
+    expect(teamChat(chat)?.atWork).toBe(true);
+    e.commit("botTeam.stop", { taskId: chat });
+    expect(teamChat(chat)).toEqual(idle);
+    expect(e.turns(kai.taskId)).toEqual([]);
+
+    // Another bot leads the team now: this chat keeps its own lead and bots.
+    e.commit("botTeam.update", {
+      ...{ teamId: e.teamId, revision: 1, leadBotId: "june" },
+      members: [{ botId: "june" }, { botId: "kai" }],
+    });
+    expect(teamChat(chat)).toEqual(idle);
+    expect(teamChat(e.chat())?.botIds).toEqual(["june", "kai"]);
+    e.commit("botTeam.remove", { teamId: e.teamId });
+    expect(teamChat(chat)).toBeUndefined();
+    e.commit("botTeam.restore", { teamId: e.teamId });
+    expect(teamChat(chat)).toEqual(idle);
+  });
+
+  it("#4322: what the person started in a helper's own task, or has waiting, is not work a Stop ends", () => {
+    const e = homes();
+    const chat = e.chat();
+    const lead = e.says(chat);
+    const { taskId } = e.asks(lead, "otto");
+    e.answers(e.begin("otto", taskId), "Booked");
+    e.ends(lead, "finished");
+    e.ends(e.begin("pip", chat), "finished");
+    e.says(taskId, "otto", "Move it to noon");
+    const atWork = () =>
+      e
+        .record()
+        .shell()
+        .tasks.find(({ id }) => id === chat)?.teamChat?.atWork;
+    expect(e.atWork()).toEqual(["otto"]);
+    expect(atWork()).toBe(false);
+  });
+
+  it("#4322: a Stop tells of the helpers in the order they were asked", () => {
+    const e = homes();
+    const chat = e.chat();
+    const lead = e.says(chat);
+    const asked = ["otto", "june", "kai", "otto", "june", "kai"].map((bot) => e.asks(lead, bot));
+    const { events } = e.commit("botTeam.stop", { taskId: chat });
+    const told = events.filter(({ kind }) => kind === "handoff.stop");
+    expect(told.map(({ payload }) => payload.taskId)).toEqual(asked.map(({ taskId }) => taskId));
   });
 
   it("#4322: opens none while the team has no lead", () => {

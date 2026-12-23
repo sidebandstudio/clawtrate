@@ -1,0 +1,42 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Real estate, Otto leads. Who can see this?": Real estate ·Otto leads
+  - dialog "Who can see this?":
+    - heading "Who can see this?" [level=2]
+    - button "Close"
+    - paragraph: Your messages go to Otto, or to the bot you name with @. Each other bot sees only what it's asked, the goal and its own part. Joining shares no logins, accounts, memory or other chats.
+    - list "Bots in Real estate":
+      - listitem: Otto Lead
+      - listitem: Marlow Compares prices with nearby sales
+      - listitem: Pip Books tours
+    - button "Bot teams"
+    - button "Done"
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Real estate" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:10 PM
+    - group "You":
+      - paragraph: Is 14 Willow Lane worth a tour?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group: Messaged Marlow · Is $620,000 a fair price for 14 Willow Lane? Compare it with nearby sales. Recipient stopped
+    - group: Messaged Pip · When can 14 Willow Lane be toured this week? Recipient stopped
+    - group "Otto":
+      - paragraph: Marlow is checking the price and Pip is finding a time. I'll put it together when both are back.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - paragraph: Stopped after 5m. Completed actions are not undone.
+    - list:
+      - listitem: "Also stopped: Marlow and Pip."
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status: Stopped
+- status

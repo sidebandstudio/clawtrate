@@ -9,6 +9,7 @@ import { movedBefore } from "./bots/index.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
 import { markClientUse } from "./bots/make.ts";
 import { listBotRows, toShellBot } from "./bots/record.ts";
+import { withTeamChats } from "./bots/team-chat.ts";
 import { shellBotTeams } from "./bots/teams.ts";
 import * as access from "./connections/log.ts";
 import { bindConnectionSubject, connectionHash, shellConnections } from "./connections/record.ts";
@@ -255,7 +256,11 @@ export class EngineRecord {
       this.#db,
       () => ({
         sequence: log.headSequence(this.#db),
-        tasks: shellTasks(this.#db),
+        tasks: withTeamChats(
+          this.#db,
+          stateView(this.#db, this.#botsRoot, this.pendingMail),
+          shellTasks(this.#db),
+        ),
         bots: withArchivedTasks(
           this.#db,
           withCheckIns(
