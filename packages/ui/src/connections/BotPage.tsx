@@ -7,7 +7,7 @@ import { useId, useLayoutEffect, useRef } from "react";
 import { Confirm } from "../bots/Dialog.tsx";
 import { ShieldIcon } from "../icons.tsx";
 import { SettingsCard, SettingsPage, SettingsRow } from "../settings/parts.tsx";
-import { AbilityRows, AccessEnd, landOnTab, type SendChoice } from "./AccountPage.tsx";
+import { AbilityRows, AccessEnd, useLanding, type SendChoice } from "./AccountPage.tsx";
 import { BY_WORDS, heldAccounts } from "./bot-words.ts";
 import { GoogleMark } from "./parts.tsx";
 import { ACCESS_WORDS, accountState, googleOff, googleOffWords, listed } from "./words.ts";
@@ -182,12 +182,13 @@ function RemoveAllRow({
 }) {
   const id = useId();
   const ref = useRef<HTMLButtonElement>(null);
+  const land = useLanding();
   useLayoutEffect(() => {
     const button = ref.current;
     return () => {
-      if (button && document.activeElement === button) queueMicrotask(() => landOnTab(null));
+      if (button && document.activeElement === button) queueMicrotask(() => land(null));
     };
-  }, []);
+  }, [land]);
   return (
     <button
       ref={ref}
