@@ -114,7 +114,7 @@ export function ApprovalCard({
     );
   }
 
-  const decisions = sendableDecisions(card, false);
+  const decisions = sendableDecisions(card, false, connection);
   const decide = async (decision: ApprovalDecision) => {
     const state = client.store.get();
     if (

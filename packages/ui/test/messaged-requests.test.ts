@@ -3,7 +3,7 @@
 import { basename } from "node:path";
 import { createElement } from "react";
 import { describe, expect, it } from "vitest";
-import { ScriptedAgent, type AgentAdapter } from "../../agents/src/index.ts";
+import { ScriptedAgent, type AgentAdapter, type ToolServer } from "../../agents/src/index.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "../../engine-client/test/engine.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { OpenTaskContext } from "../src/cards/context.tsx";
@@ -42,11 +42,13 @@ async function juneAsks(june: ScriptStep[][], team = false) {
     pip: [[ASK_JUNE, say("June is on it.")]],
     june,
   };
+  const servers: Record<string, ToolServer | undefined> = {};
   // One script for each turn of a bot, in whichever of its tasks.
   const agent: AgentAdapter = {
     kind: "scripted",
     capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
     async openSession(input) {
+      servers[basename(input.cwd)] = input.toolServer;
       const turns: ScriptStep[][] = [];
       const session = await new ScriptedAgent({ turns }).openSession(input);
       return {
@@ -84,7 +86,21 @@ async function juneAsks(june: ScriptStep[][], team = false) {
     (state) => state.tasksByBot[juneId]?.find((task) => task.waitingFor)?.key,
   );
   const tell = (text: string) => send(theirs, text);
-  return { address, me, key, theirs, juneId, tell };
+  // June's program stops waiting on the call it has open, as one does once its wait runs out.
+  const giveUp = () =>
+    fetch(servers.june!.url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        authorization: `Bearer ${servers.june!.bearerToken}`,
+      },
+      body: JSON.stringify({
+        ...{ jsonrpc: "2.0", method: "notifications/cancelled" },
+        params: { requestId: 2 },
+      }),
+    });
+  return { address, me, key, theirs, juneId, tell, giveUp };
 }
 
 /** The cards of the chat at `key`, as the conversation places them. */
@@ -118,6 +134,8 @@ async function cardsOf(me: Peer, key: string) {
     state: () => card()?.props["data-state"],
     isOpen: () => card()?.props.open,
     asked: () => named("section", "aria-label").map((node) => node.props["aria-label"]),
+    decisions: () => named("button", "data-decision").map((node) => node.props["data-decision"]),
+    words: () => words(card()),
     press: (decision: string) =>
       act(async () => {
         const button = named("button", "data-decision").find(
@@ -130,6 +148,12 @@ async function cardsOf(me: Peer, key: string) {
 }
 
 const ASKED = ["June wants to run a command. Needs approval."];
+
+/** What a drawn node says, its children's words in order. */
+const words = (node: unknown): string =>
+  typeof node === "string"
+    ? node
+    : ((node as { children?: unknown[] }).children ?? []).map(words).join(" ");
 
 describe("what a bot a bot messaged waits on the person for, in the chat that asked it (#4322)", () => {
   for (const team of [true, false]) {
@@ -197,6 +221,38 @@ describe("what a bot a bot messaged waits on the person for, in the chat that as
       (state) => state.tasksByBot[juneId]?.find((task) => task.key === theirs)?.waitingFor,
     );
     expect([card.state(), card.isOpen(), card.asked()]).toEqual(["replied", false, []]);
+    await card.close();
+  });
+
+  it("#4811: a connection that may work with bots but not manage them is offered no Always allow", async () => {
+    const { me, key } = await juneAsks([[command("w1", "sort a.csv")]]);
+    const card = await cardsOf(me, key);
+    await waitUntil(() => card.asked().length > 0, "June's approval in the card");
+    expect(card.decisions().sort()).toEqual(["allow-always", "allow-once", "deny"]);
+    await act(() =>
+      me.client.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, canManage: false },
+      })),
+    );
+    expect(card.decisions().sort()).toEqual(["allow-once", "deny"]);
+    expect(card.words()).toMatch(/ Allow +Don't allow /);
+    await card.close();
+  });
+
+  it("#4811: a question that stays open after its run shows the run's reply above it", async () => {
+    const question = "Which part of town should I search?";
+    const reply = "I asked you where to look, and I'll start once you answer.";
+    const { me, key, giveUp } = await juneAsks([
+      [{ type: "tool", id: "q1", tool: "ask_question", input: { question } }, say(reply)],
+    ]);
+    const card = await cardsOf(me, key);
+    await waitUntil(() => card.words().includes(question), "June's question in the card");
+    await giveUp();
+    await waitUntil(() => card.words().includes(reply), "June's reply in the card");
+    const shown = card.words();
+    expect(shown.indexOf(reply)).toBeLessThan(shown.indexOf(question));
+    expect([card.state(), card.isOpen()]).toEqual(["recipient-waiting", true]);
     await card.close();
   });
 });

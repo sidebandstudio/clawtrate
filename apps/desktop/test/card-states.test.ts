@@ -69,6 +69,8 @@ const bots = ["otto", "marlow"].map((id) => ({
   isDefault: false,
 }));
 const otto = bots[0];
+/** A connection to the engine that may manage bots. */
+const OWNER = { engine: true, canManage: true } as const;
 
 function scene(name: CardSceneName): { state: ClawtrateState; transcript: Transcript } {
   const base: ClawtrateState = {
@@ -130,7 +132,7 @@ describe("approval cards from the engine's state", () => {
     expect(view.warnings).toEqual(["This can't be undone"]);
     expect(expiryLine(card, NOW)).toBe("Expires in 28 minutes; the command is not run if it does.");
     expect([view.once, view.always, allowLabel(view)]).toEqual([true, true, "Allow once"]);
-    expect([...sendableDecisions(card, false)].sort()).toEqual([
+    expect([...sendableDecisions(card, false, OWNER)].sort()).toEqual([
       "allow-always",
       "allow-once",
       "deny",
@@ -139,7 +141,7 @@ describe("approval cards from the engine's state", () => {
     const only = approval("approval-allow-only").card;
     const onlyView = approvalView(only, bots, otto);
     expect([onlyView.once, onlyView.always, allowLabel(onlyView)]).toEqual([true, false, "Allow"]);
-    expect([...sendableDecisions(only, false)].sort()).toEqual(["allow-once", "deny"]);
+    expect([...sendableDecisions(only, false, OWNER)].sort()).toEqual(["allow-once", "deny"]);
   });
 
   it("F-164: the full request carries the exact command and the request's own fields", () => {
@@ -196,14 +198,14 @@ describe("approval cards from the engine's state", () => {
     expect([decisionPhase(refused), refused.stillOpen]).toEqual(["refused", true]);
     const unknown = approval("approval-unknown").card;
     expect(decisionPhase(unknown)).toBe("unknown");
-    expect([...sendableDecisions(unknown, true)]).toEqual(["deny"]);
+    expect([...sendableDecisions(unknown, true, OWNER)]).toEqual(["deny"]);
   });
 
   it("F-163: a request whose text the engine cut offers only Deny until it is read whole, and the read gives the whole digest", () => {
     const { card } = approval("approval-cut");
     expect(card.decisionCut).toBe(true);
-    expect([...sendableDecisions(card, false)]).toEqual(["deny"]);
-    expect(sendableDecisions(card, true).has("allow-once")).toBe(true);
+    expect([...sendableDecisions(card, false, OWNER)]).toEqual(["deny"]);
+    expect(sendableDecisions(card, true, OWNER).has("allow-once")).toBe(true);
     const whole = wholeApproval("approval-cut", NOW, card.id)!;
     expect(whole.decisionDigest).toBe(card.decisionDigest);
     expect(whole.exec!.command!.length).toBeGreaterThan(card.exec!.command!.length);
@@ -228,7 +230,7 @@ describe("approval cards from the engine's state", () => {
   it("F-418: a request still pending after its run ended stays answerable (conversation.md section 12)", () => {
     const { card, run } = approval("approval-run-ended");
     expect([card.status, card.runEnded, run?.state]).toEqual(["pending", true, "completed"]);
-    expect([...sendableDecisions(card, false)].sort()).toEqual([
+    expect([...sendableDecisions(card, false, OWNER)].sort()).toEqual([
       "allow-always",
       "allow-once",
       "deny",
