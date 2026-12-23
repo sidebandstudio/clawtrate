@@ -25,6 +25,7 @@ import { useProvidersSection } from "./bots/ProvidersSection.tsx";
 import { defaultModelName } from "./bots/ModelsSection.tsx";
 import { useOpenClawPages } from "./bots/OpenClawSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
+import { notYetOf } from "./background-engine.ts";
 import { useUsagePage } from "./settings/UsagePage.tsx";
 import { connectionsListed, useConnectionsSection } from "./connections/Connections.tsx";
 import { ACCESS_WORDS } from "./connections/words.ts";
@@ -327,8 +328,11 @@ export function Settings({
   const replies = useSpokenReplies(connection);
   // Asked for as Settings opens: Voice then has its Language row from the start.
   useLanguages(bridge.speech?.languages);
+  // On this Mac's background bots, a line in Connections says why it has nothing else.
+  const { botHomes } = useClawtrateState();
+  const accessNotYet = engine && !accessShown && notYetOf(connection, botHomes).google;
   const shown = {
-    access: accessShown,
+    access: accessShown || accessNotYet,
     computerUse: computerUseShown(useClawtrateState()),
     teams: connection.botTeams === true,
     skills: skillsShown(connection),
@@ -338,6 +342,13 @@ export function Settings({
   const [section, setSectionState] = useState<Section>(
     () => initialSection ?? (engine ? "usage" : "accounts"),
   );
+  // Opened for that line, it goes with it, as when the engine started again and can use accounts.
+  const forLine = useRef(false);
+  useLayoutEffect(() => {
+    if (section !== "access" || shown.access)
+      forLine.current = section === "access" && accessNotYet;
+    else if (forLine.current) setSectionState("accounts");
+  }, [section, shown.access, accessNotYet]);
   // The bots now live where none can use a Mac: its page goes, and Settings shows its first one.
   const computerUseLeft = computerUseGone(useClawtrateState());
   if (section === "computer-use" && computerUseLeft) setSectionState(engine ? "usage" : "accounts");
@@ -632,6 +643,7 @@ export function Settings({
     back: toNav,
     announce,
     shown: sectionShown && section === "access",
+    notYet: accessNotYet,
   });
   const skillsSection = useSkillsSection({
     bots,

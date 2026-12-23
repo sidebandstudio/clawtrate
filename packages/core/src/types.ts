@@ -151,6 +151,13 @@ export type ConnectionState = {
   routineRestore?: boolean;
   /** The engine proves creates by receipt and guards edits and removals against later changes. */
   routineGuards?: boolean;
+  /**
+   * The engine lets this device see and change Google accounts (its welcome's `connections`). False
+   * once it said hello without that; absent before.
+   */
+  googleAccounts?: boolean;
+  /** This device can have codes made that a phone can use (its welcome's `phoneCodes`). */
+  phoneCodes?: boolean;
   /** This engine lets paired managers use its Mac. Reset on every welcome. */
   macComputer?: boolean;
   /** A paired manager can grant bot access without a viewer. */
@@ -303,6 +310,11 @@ export type ConnectionState = {
   saved?: SavedMark;
   /** On the engine, to its owner: the engine on the local network; absent where it can't listen. */
   lan?: LanState;
+  /**
+   * On the engine: whether Tailscale serves it, and whether it could. Absent until the engine has
+   * looked, and from one that can't.
+   */
+  tunnel?: { on: boolean; available: boolean };
   /** On the engine, to its owner: the latest phone or app that joined with a code. */
   joined?: PhoneJoined;
   /** On the engine, this device's wait for a yes after it gave its code, and how it ended. */

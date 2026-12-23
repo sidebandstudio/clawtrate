@@ -1536,6 +1536,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ...(options.macComputer === "access" && { macAccessOnly: true as const }),
         }),
       ...(options.virtualScreen && scopes.includes("manage") && { virtualScreen: true as const }),
+      ...(deviceId !== undefined &&
+        !connection.deviceHost &&
+        scopes.includes("manage") && { phoneCodes: true as const }),
       ...welcomed,
       scopes: [...scopes],
       ...session,
@@ -1697,6 +1700,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           host: connection.host,
           ...(localOwner && { localOwner: true }),
           ...(isOwners(scopes, deviceId) && { owner: true }),
+          ...(!connection.deviceHost && { ownHost: true }),
           ...(deviceName && { deviceName }),
           ...(allowed && { from: { allowed, owner: isOwners(scopes, deviceId) } }),
           removed: () => deviceId !== undefined && devices.name(deviceId) === undefined,

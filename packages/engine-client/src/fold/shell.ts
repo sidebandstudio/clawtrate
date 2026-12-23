@@ -404,6 +404,11 @@ export function foldShell(
   const lan = shell.lan && { on: shell.lan.on, listening: shell.lan.listening, ...why, ...port };
   const held$ = state.connection.lan;
   const sameLan = JSON.stringify(lan) === JSON.stringify(held$);
+  // Tailscale, once the engine could look: before, and when a look failed, it isn't known.
+  const { on = false, available = false, reason } = shell.tunnel ?? {};
+  const looked = available || (reason !== undefined && reason !== "failed");
+  const tunnel = looked ? { on, available } : undefined;
+  const sameTunnel = JSON.stringify(tunnel) === JSON.stringify(state.connection.tunnel);
   // The Google accounts, to the engine's owner alone.
   const connections = connectionsOf(state, shell, bots);
   const botTeams = botTeamsOf(shell);
@@ -418,6 +423,7 @@ export function foldShell(
     sameAgents &&
     sameImport &&
     sameLan &&
+    sameTunnel &&
     sameMachines &&
     sameWork &&
     sameJoining
@@ -427,7 +433,7 @@ export function foldShell(
   const { connections: _accounts, workMachines: _machines, ...base } = state;
   const { engineImport: _ended, engineWork: _work, joining: _joins, ...others } = base;
   const { botTeams: _teams, ...rest } = others;
-  const { lan: _gone, ...connection } = state.connection;
+  const { lan: _gone, tunnel: _tunnel, ...connection } = state.connection;
   return {
     ...rest,
     ...(connections && { connections }),
@@ -441,6 +447,8 @@ export function foldShell(
     ...(running && { engineImport: sameImport ? state.engineImport! : running }),
     ...(work && { engineWork: sameWork ? state.engineWork! : work }),
     ...(joining && { joining: sameJoining ? state.joining! : joining }),
-    ...(sameLan ? {} : { connection: lan ? { ...connection, lan } : connection }),
+    ...(sameLan && sameTunnel
+      ? {}
+      : { connection: { ...connection, ...(lan && { lan }), ...(tunnel && { tunnel }) } }),
   };
 }

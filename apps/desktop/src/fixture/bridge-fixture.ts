@@ -2228,11 +2228,13 @@ export function createFixtureBridge(
         const removal: PhoneCodeRemoval = { kind: "removed" };
         return removal as unknown as BridgeResultFor<C>;
       }
-      // Paired devices: one phone, connected, unless `paired=` says otherwise. A scene with its own
-      // list answers these itself.
+      // Paired devices: one phone, connected unless no phone can reach the engine, or as `paired=`
+      // says. A scene with its own list answers these itself.
       case "pairedDevices": {
         sent.push({ ...command });
         const now = Date.now();
+        const { tunnel, lan } = state.connection;
+        const connected = tunnel?.on !== false || lan?.listening === true;
         const read: PairedDevicesRead = {
           kind: "listed",
           stamp: { gatewayId: "fixture-engine", target: 0, hello: 1, list: 1 },
@@ -2244,8 +2246,8 @@ export function createFixtureBridge(
                     id: "device-iphone",
                     name: options.paired === "mac" ? "Studio-Mac" : "iPhone",
                     createdAt: now - 3 * 86_400_000,
-                    lastSeenAt: now,
-                    connected: true,
+                    lastSeenAt: connected ? now : now - 86_400_000,
+                    connected,
                   },
                 ],
           self: null,

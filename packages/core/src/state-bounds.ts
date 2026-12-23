@@ -1483,6 +1483,8 @@ const connection = object<ConnectionState>()({
   macComputer: FLAG,
   macAccessOnly: FLAG,
   virtualScreen: FLAG,
+  googleAccounts: FLAG,
+  phoneCodes: FLAG,
   calls: FLAG,
   briefs: FLAG,
   briefRoutines: FLAG,
@@ -1559,6 +1561,7 @@ const connection = object<ConnectionState>()({
     files: NUMBER,
   }),
   lan: object<LanState>()({ on: FLAG, listening: FLAG, reason: ENUM, port: NUMBER }),
+  tunnel: object<NonNullable<ConnectionState["tunnel"]>>()({ on: FLAG, available: FLAG }),
   joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
   join: object<JoinWait>()({
     expiresAt: NUMBER,

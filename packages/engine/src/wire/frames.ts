@@ -3301,6 +3301,11 @@ export type ServerFrame =
       macAccessOnly?: true;
       /** A paired manager can watch the engine's virtual display without sending input. */
       virtualScreen?: true;
+      /**
+       * To a device on the engine's own computer, which has no host a phone could use:
+       * `device.code.create` takes `phone: true`, and makes a code for a host that a phone can.
+       */
+      phoneCodes?: true;
       protocol: number;
       engineId: string;
       startId: string;
