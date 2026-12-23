@@ -97,6 +97,10 @@ textarea {
   stroke-linejoin: round;
 }
 
+.icon-24 {
+  stroke-width: 1.82;
+}
+
 /* Controls ---------------------------------------------------------------- */
 
 /* Every icon control is a circle with a fill, so it reads as a target. */
