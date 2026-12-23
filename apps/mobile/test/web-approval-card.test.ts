@@ -36,6 +36,8 @@ vi.mock("expo-haptics", () => ({
   NotificationFeedbackType: { Success: "success", Warning: "warning" },
 }));
 vi.mock("../src/host/index.ts", () => ({}));
+// Only the question card, whose frame these cards share, draws Markdown.
+vi.mock("../src/components/Markdown.tsx", () => ({}));
 vi.mock("../src/runtime.ts", async (load) => ({
   ...(await load<typeof MobileRuntime>()),
   useRuntime: runtime,
