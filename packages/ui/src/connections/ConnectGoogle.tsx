@@ -509,7 +509,7 @@ export function DisconnectConfirm({
       onClose={cancel}
       testId="connections-disconnect"
     >
-      <div className="b-confirm">
+      <div className="b-confirm cx-disconnect">
         <h2 id="cx-disconnect-title">{words.title}</h2>
         <p id="cx-disconnect-text">{words.text}</p>
         {waits && (

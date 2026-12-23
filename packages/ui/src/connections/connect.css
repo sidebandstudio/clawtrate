@@ -38,6 +38,30 @@
   }
 }
 
+/* No account yet: the icon, the words and the one button, each apart from the next. */
+.cx-empty > .icon {
+  width: 20px;
+  height: 20px;
+  margin-bottom: 7px;
+  color: var(--text-muted);
+}
+
+.cx-empty > .button {
+  margin-top: 17px;
+}
+
+/* An app to add: its row is closer than one on a page. */
+.cx-sheet .sp-row {
+  gap: 12px;
+  padding: 16px;
+}
+
+.cx-sheet .sp-icon[data-tile] {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+}
+
 .cx-card-line,
 .cx-waiting,
 .cx-ended {
@@ -46,6 +70,15 @@
   line-height: 1.5;
   color: var(--text-muted);
   text-wrap: pretty;
+}
+
+/* Each line of the card stands apart from the next, from the choices and from the buttons. */
+.cx-card-line {
+  margin-bottom: 14px;
+}
+
+.cx-choices + :is(.cx-card-line, [role="status"]) {
+  margin-top: 14px;
 }
 
 .cx-waiting,
@@ -85,6 +118,10 @@
 
 .cx-foot {
   justify-content: flex-end;
+  margin-top: 18px;
+}
+
+:is(.cx-waiting, .cx-ended) + .cx-foot {
   margin-top: 4px;
 }
 
@@ -102,7 +139,19 @@
   accent-color: var(--accent);
 }
 
-/* The question before Disconnect: the emails that wait, set apart. */
+/* Disconnect in "…", where it takes every bot's access. */
+.cx-danger {
+  color: var(--danger);
+}
+
+/* The question before Disconnect: its three buttons stand in one row where there is room. */
+@media (min-width: 688px) {
+  .b-dialog[data-kind="confirm"]:has(.cx-disconnect) {
+    width: 462px;
+  }
+}
+
+/* The emails that wait, set apart. */
 .b-confirm .cx-waits {
   margin-top: calc(-1 * var(--space-2));
   padding: 10px 12px;
@@ -126,4 +175,9 @@
 
 .cx-said a {
   color: var(--text);
+}
+
+/* That Google is off, or what an account needs, under its card. */
+:is(.sp-card, .cx-said, .cx-answer) + .cx-line {
+  margin-top: 10px;
 }
