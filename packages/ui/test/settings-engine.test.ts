@@ -559,6 +559,41 @@ describe("#4654: what has moved is found by its old words", () => {
     expect(html).toContain(row);
   });
 
+  it("#4654: every heading and row a page draws on the engine is found by its own name, at that page", () => {
+    // A row's title, past the tags it starts with.
+    const titles = (html: string) =>
+      [...html.matchAll(/id="[^"]*-title">(?:<[a-z][^>]*>)*([^<]+)/g)].map(([, title]) => title!);
+    const plain = (text = "") =>
+      text.replaceAll("&amp;", "&").replaceAll("&quot;", '"').replaceAll("&lt;", "<").trim();
+    // What the page lists, not the page's own: the subscription and the computer drawn here.
+    const listed = new Set(["Codex", "This Mac"]);
+    const missing: string[] = [];
+    const walked: string[] = [];
+    for (const [section, title] of settingEntries(true, ALL_SHOWN)) {
+      const html = draw(section, true, [CODEX], info, LIMITS, macWith());
+      // The page from its title on, where it is the one drawn: not every page has its state here.
+      const at = html.indexOf(`<h3 id="b-section-title" tabindex="-1">${title}`);
+      if (at === -1) continue;
+      walked.push(section);
+      const page = html.slice(at);
+      for (const name of new Set([...groups(page), ...titles(page)].map(plain)))
+        if (!listed.has(name) && !found(true, name).some(([at]) => at === section))
+          missing.push(`${section}: ${name}`);
+    }
+    expect(missing).toEqual([]);
+    // Every page but Skills and Bot teams, which the engine drawn here keeps none of.
+    expect(walked).toEqual(
+      settingEntries(true, ALL_SHOWN)
+        .map(([section]) => section)
+        .filter((section) => section !== "skills" && section !== "teams"),
+    );
+  });
+
+  it("#4654: limit finds Plan limits under Usage, and sound finds Notifications", () => {
+    expect(found(true, "limit")).toContainEqual(["usage", null]);
+    expect(found(true, "sound")).toEqual([["notifications", null]]);
+  });
+
   it("#4658: spoken replies, their speed and their sample are found at their rows, only where Voice has them", () => {
     const at = (query: string, replies: boolean) =>
       settingEntries(true, { ...ALL_SHOWN, replies })

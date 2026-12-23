@@ -302,6 +302,25 @@ describe("usage limits on the engine", () => {
     ]);
   });
 
+  it("#4654: says whether the engine kept any run at all, and nothing of it from an older engine", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    await shellRead(me);
+    const answer = { range: "7d", zone: "UTC", starts: [0, 1], countedFrom: null, rows: [] };
+    const history = async (ran: { ran?: boolean }) => {
+      vi.spyOn(me.client, "read").mockResolvedValueOnce({ ...answer, ...ran } as never);
+      return me.apply({
+        type: "readUsageHistory",
+        stamp: stamp(me.client),
+        range: "7d",
+        timeZone: "UTC",
+      });
+    };
+    expect(await history({ ran: false })).toMatchObject({ ran: false, rows: [] });
+    expect(await history({ ran: true })).toMatchObject({ ran: true });
+    expect(await history({})).not.toHaveProperty("ran");
+  });
+
   it("#4655: an engine without the usage history answers none, and the page keeps the limits", async () => {
     const { address } = await engine([]);
     const me = await peer(address);

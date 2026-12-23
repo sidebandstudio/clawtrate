@@ -1014,9 +1014,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           })),
         }));
       });
-      await settings.locator('[data-page="agents"]').click();
+      await settings.getByRole("button", { name: "Set up Codex" }).click();
       const firstRun = page.getByTestId("first-run");
       await expect(firstRun).toBeVisible();
+      // At Codex: its steps are open, and no other agent's.
+      await expect(firstRun.locator('[data-agent="codex"].fr-agent .fr-steps')).toBeVisible();
+      await expect(firstRun.locator(".fr-steps")).toHaveCount(1);
       await firstRun.getByRole("button", { name: "Done" }).click();
       await expect(firstRun).toHaveCount(0);
       await expect(settings.locator("#b-section-title")).toHaveText("Providers");
@@ -2632,12 +2635,14 @@ test.describe("Subscriptions beside the other sections, on the engine, at 1440",
     await expect(settings.getByRole("textbox", { name: "Name" })).toHaveCount(0);
   });
 
-  test("one grey line, and first run's page a press away", async ({ page }) => {
+  test("#4654: with no subscriptions, Claude Code and Codex each with Set up", async ({ page }) => {
     const settings = await openProviders(page, false, true);
-    await expect(settings.getByTestId("no-subscriptions")).toHaveText("No subscriptions yet.");
+    const none = settings.getByTestId("no-subscriptions");
+    await expect(none.locator(".sp-title")).toHaveText(["Claude Code", "Codex"]);
+    await expect(none.getByRole("button", { name: "Set up Claude Code" })).toBeVisible();
+    await expect(settings.getByText("No subscriptions yet.")).toHaveCount(0);
     await expect(settings.getByTestId("providers")).toHaveCount(0);
-    const agents = settings.locator('[data-page="agents"]');
-    await expect(agents).toHaveText("What your bots run on");
+    await expect(none.getByRole("button", { name: "Set up Codex" })).toBeVisible();
     await picture(page, "providers-none-dark-1440.png");
   });
 });

@@ -28,7 +28,11 @@
 - separator "Sidebar width"
 - region "Providers":
   - heading "Providers" [level=3]
-  - paragraph: No subscriptions yet.
-  - button "What your bots run on"
+  - group "Subscriptions":
+    - heading "Subscriptions" [level=4]
+    - text: Claude Code
+    - button "Set up Claude Code": Set up
+    - text: Codex
+    - button "Set up Codex": Set up
   - status
 - status

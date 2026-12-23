@@ -676,6 +676,25 @@ describe("what runs used, by hour or by day", () => {
     ]);
   });
 
+  it("#4654: says whether any run was kept before the first one, after it, and in a span without one", async () => {
+    const e = engine(program());
+    const ran = (payload: Record<string, unknown> = {}) =>
+      (e.buckets(payload) as { value: { ran: boolean; rows: unknown[] } }).value;
+    expect(ran()).toMatchObject({ ran: false, rows: [] });
+    await e.run((turn) => turn.end("finished"));
+    expect(ran()).toMatchObject({ ran: true, rows: [expect.anything()] });
+    // A day read a month on has no run in it.
+    expect(ran({ now: 30 * 24 * 3_600_000 })).toMatchObject({ ran: true, rows: [] });
+  });
+
+  it("#4654: a run from before the engine counted what runs use still says that something ran", async () => {
+    const e = engine(program());
+    await e.run((turn) => turn.end("finished"));
+    // As after an update from an engine that kept no use: the run is there, its use isn't.
+    e.write("DELETE FROM run_use");
+    expect(e.buckets()).toMatchObject({ value: { ran: true, rows: [] } });
+  });
+
   it("#4655: a deleted task's use stays, and a bot deleted for good leaves its numbers alone", async () => {
     const e = engine(program(["c-1", "c-2"]));
     const other = String(e.commit("task.create", { botId: "bot-1" }).events[0]?.taskId);
