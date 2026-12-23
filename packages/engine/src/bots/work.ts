@@ -747,9 +747,9 @@ export function botReaders(options: {
       );
       if (task?.botId !== botId) return { refused: NO_SUCH_TASK };
       const unnamed = task.titleSource === null;
-      const profile = seesProfile(record, caller);
+      const sees = seesProfile(record, caller);
       const placeholder = unnamed ? NAME_PLACEHOLDER : undefined;
-      const seen = await options.preview?.(task.id, placeholder, profile);
+      const seen = await options.preview?.(task.id, placeholder, sees);
       if (seen === undefined) return { refused: NO_SUCH_BOT };
       const folder = join(botsRoot, botId);
       const loads = loadsOf(seen.bot).flatMap((name) => {
@@ -764,7 +764,7 @@ export function botReaders(options: {
           : reported.commands
               .filter((entry) => entry.kind === "skill")
               .map(({ name, source }) => ({ name, source }));
-      const shown = profile
+      const shown = sees
         ? seen.parts
         : seen.parts.filter((part) => part.kind !== "memory" || part.scope !== "personal");
       const value: TurnContext = {
