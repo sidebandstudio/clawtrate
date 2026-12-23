@@ -21,6 +21,9 @@ export interface Posted {
   body: Record<string, unknown>;
   token: string;
   at: number;
+  /** What it was told, and the address of an answer to a press or an "Ask". */
+  answer?: Record<string, unknown>;
+  address?: string;
 }
 /** What Slack does with the next call of a method: its answer, or something worse than one. */
 export type Turn =
@@ -47,15 +50,18 @@ async function count(body: unknown, read?: (size: number) => unknown): Promise<n
 
 export function createDiscordStandIn() {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-  const calls: { call: string; body: Record<string, unknown>; at: number }[] = [];
+  const calls: { call: string; body: Record<string, unknown>; at: number; token?: string }[] = [];
   const next: Response[] = [];
   const held = new Map<string, Promise<void>>();
   const people = new Map<string, { id: string; global_name: string }>();
   const bearers = new Map<string, string>();
   const files: { name: string; size: number }[] = [];
+  /** What a file someone sent is served as, in place of the usual few bytes. */
+  const at: { served: (() => Response) | null } = { served: null };
   const fetch = async (url: URL, init: RequestInit): Promise<Response> => {
     const { method = "GET" } = init;
-    if (url.origin === "https://cdn.discordapp.com") return new Response("a picture");
+    if (url.origin === "https://cdn.discordapp.com")
+      return at.served?.() ?? new Response("a picture");
     const path = url.pathname
       .replace("/api/v10", "")
       .replace(/^(\/webhooks\/[^/]+)\/[^/]+/, "$1/T");
@@ -72,7 +78,8 @@ export function createDiscordStandIn() {
       const file = form.get("files[0]") as File;
       files.push({ name: file.name, size: file.size });
     }
-    calls.push({ call, body, at: performance.now() });
+    const token = /^\/api\/v10\/webhooks\/[^/]+\/([^/]+)/.exec(url.pathname)?.[1];
+    calls.push({ call, body, at: performance.now(), ...(token && { token }) });
     await held.get(call);
     const turn = next.shift();
     if (turn) return turn;
@@ -107,6 +114,7 @@ export function createDiscordStandIn() {
     },
     people,
     files,
+    at,
     fetch,
     request(path: string, value: object, now: number, key = privateKey) {
       const body = JSON.stringify(value);
@@ -189,7 +197,7 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
     respond: () => ({ ok: true }),
   };
 
-  const take = async (method: string, init: RequestInit): Promise<Response> => {
+  const take = async (method: string, init: RequestInit, address?: string): Promise<Response> => {
     const known = answers[method];
     if (!known) {
       unknown.push(method);
@@ -200,7 +208,13 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
     const body = headers.get("content-type")?.startsWith("application/json")
       ? (JSON.parse(text) as Record<string, unknown>)
       : Object.fromEntries(new URLSearchParams(text));
-    const call = { method, body, token: headers.get("authorization") ?? "", at: performance.now() };
+    const call: Posted = {
+      method,
+      body,
+      token: headers.get("authorization") ?? "",
+      at: performance.now(),
+      ...(address !== undefined && { address }),
+    };
     const turn = turns.get(method)?.shift();
     if (turn && "status" in turn) {
       refused.push(method);
@@ -214,7 +228,8 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
     calls.push(call);
     if (turn && "drop" in turn) throw new TypeError("fetch failed");
     if (method === "chat.postMessage") await held.get(String(body.thread_ts));
-    return Response.json(turn && "answer" in turn ? turn.answer : known(call));
+    call.answer = turn && "answer" in turn ? turn.answer : known(call);
+    return Response.json(call.answer);
   };
 
   return {
@@ -243,7 +258,7 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
       const url = new URL(String(input));
       if (url.origin === "https://slack.com" && url.pathname.startsWith("/api/"))
         return take(url.pathname.slice("/api/".length), init);
-      if (url.origin === "https://hooks.slack.com") return take("respond", init);
+      if (url.origin === "https://hooks.slack.com") return take("respond", init, url.href);
       if (url.origin === "https://files.slack.com") {
         const authorization = new Headers(init.headers).get("authorization");
         const { method = "GET" } = init;

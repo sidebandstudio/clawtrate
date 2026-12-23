@@ -67,6 +67,12 @@ describe("one day", () => {
         expect(world.host.rows().written).toBe(before);
         expect(engine.deliveries).toHaveLength(EVENTS_A_DAY);
         expect(said()).toHaveLength(1);
+        // Said again after an hour, and only once.
+        world.pass(61 * MINUTE);
+        for (let i = 10; i < 13; i += 1) await world.post(world.event(message(EVENTS_A_DAY + i)));
+        await world.host.settled();
+        expect(engine.deliveries).toHaveLength(EVENTS_A_DAY);
+        expect(said()).toHaveLength(2);
         // Stop always gets through.
         const stop = { type: "agent_session_stopped", channel: last.channel, user: last.user };
         await world.post(world.event({ ...stop, thread_ts: last.ts }));

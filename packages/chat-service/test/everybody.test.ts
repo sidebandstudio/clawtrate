@@ -100,7 +100,7 @@ describe("once everybody's day is used up", () => {
     world.pass(ASK_MS);
   };
 
-  it("#4187: Slack says so once to each person, nothing new starts, and what runs gets its answer", async () => {
+  it("#4187: Slack says so once an hour to each person, nothing new starts, and what runs gets its answer", async () => {
     const engine = await world.engine();
     await world.link(engine);
     await world.link(engine, { user: "U0BEN", linkId: "link-2" });
@@ -109,10 +109,15 @@ describe("once everybody's day is used up", () => {
     await engine.seen("event");
     await useUp();
     const said = () => world.slack.calls.filter(({ body }) => body.text === LINES.full("Slack"));
-    for (const user of ["U0ANA", "U0ANA", "U0BEN", "U0BEN"])
-      await world.post(world.event(world.direct("and now?", {}, user)));
-    await world.host.settled();
-    expect(said().map(({ body }) => body.channel)).toEqual(["D0ANA", "D0BEN"]);
+    const ask = async () => {
+      for (const user of ["U0ANA", "U0ANA", "U0BEN", "U0BEN"])
+        await world.post(world.event(world.direct("and now?", {}, user)));
+      await world.host.settled();
+      return said().map(({ body }) => body.channel);
+    };
+    expect(await ask()).toEqual(["D0ANA", "D0BEN"]);
+    world.pass(61 * MINUTE);
+    expect(await ask()).toEqual(["D0ANA", "D0BEN", "D0ANA", "D0BEN"]);
     expect(engine.deliveries).toHaveLength(1);
     const send = {
       kind: "send",

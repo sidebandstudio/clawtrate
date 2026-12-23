@@ -35,6 +35,8 @@ export interface SocketState {
   nonce: string;
   signed: boolean;
   at: number;
+  /** How many frames came on it since its engine signed in. */
+  frames?: number;
 }
 export interface RoomSocket {
   state: SocketState | null;
@@ -54,9 +56,18 @@ export const CALLS_A_MINUTE = 120;
 /** Everything an engine says. Above it the socket is closed: anyone can make an engine's key. */
 export const FRAMES_A_MINUTE = 600;
 export const FRAMES_A_DAY = 20_000;
+/** The same for an engine nobody has linked anything to. Above it no socket of it stays that day. */
+export const IDLE_FRAMES_A_DAY = 300;
+/** Those are written down so many at a time. A new socket costs more than what it could hide. */
+const IDLE_STEP = 50;
 /** What one engine may ask for in a day that costs written rows, and the links it may begin. */
 export const CALLS_A_DAY = 2_000;
 export const STARTS_A_DAY = 40;
+const A_DAY = { calls: CALLS_A_DAY, starts: STARTS_A_DAY, idle: IDLE_FRAMES_A_DAY };
+/** The last calls of a day are for what already runs: from here on no question is taken. */
+export const CALLS_KEPT = 50;
+/** What only ends something goes on so far past the day's calls. */
+export const ENDS_PAST = 200;
 const MAX_TAKEN = 1_000;
 const KEEPS = { "send:": KEEP_MS, "ended:": KEEP_MS, "left:": KEEP_MS };
 
@@ -93,6 +104,8 @@ interface Today {
   since: number;
   calls: number;
   starts: number;
+  /** Frames while nothing was linked. */
+  idle: number;
 }
 interface Sent {
   at: number;
@@ -180,10 +193,15 @@ export class EngineRoom implements EnginePort {
 
   async message(socket: RoomSocket, data: unknown): Promise<void> {
     const { state } = socket;
-    if (state?.signed && !(this.#frames() && this.#framesToday())) {
-      // What still comes on it is no engine's any more.
-      socket.state = { ...state, signed: false };
-      return socket.close(CLOSED.busy, "busy");
+    if (state?.signed) {
+      const frames = (state.frames ?? 0) + 1;
+      const busy =
+        !(this.#frames() && this.#framesToday()) ||
+        (frames % IDLE_STEP === 0 && this.#idled(IDLE_STEP));
+      // The count goes with the socket, so a room that rests in between doesn't begin anew. Once
+      // it is closed, what still comes on it is no engine's any more.
+      socket.state = { ...state, frames, signed: !busy };
+      if (busy) return socket.close(CLOSED.busy, "busy");
     }
     if (typeof data !== "string" || utf8Length(data) > CHAT_FRAME_MAX_BYTES)
       return socket.close(CLOSED.frame, "frame");
@@ -232,6 +250,7 @@ export class EngineRoom implements EnginePort {
         chatSignInText({ origin: this.#parts.settings.origin, nonce: state.nonce }),
       ));
     if (!known) return socket.close(CLOSED.refused, "sign-in");
+    if (this.#idled()) return socket.close(CLOSED.busy, "busy");
     for (const one of this.#host.sockets())
       if (one.state?.signed && one.state.id !== state.id) {
         one.state = { ...one.state, signed: false };
@@ -259,17 +278,31 @@ export class EngineRoom implements EnginePort {
    * Counts one call that writes. In the store, since a room that rests forgets. Ending something is
    * never counted, so it is never refused.
    */
-  #count(what: "calls" | "starts"): boolean {
+  #count(what: "calls" | "starts" | "idle", most = A_DAY[what], n = 1): boolean {
     const today = this.#today();
-    if (today[what] >= (what === "calls" ? CALLS_A_DAY : STARTS_A_DAY)) return false;
-    this.#host.kept.put("today", { ...today, [what]: today[what] + 1 } satisfies Today);
+    if (today[what] >= most) return false;
+    this.#host.kept.put("today", { ...today, [what]: today[what] + n } satisfies Today);
     this.#wake(today.since + DAY);
     return true;
   }
   #today(): Today {
     const now = this.#parts.now();
     const before = this.#host.kept.get<Today>("today");
-    return before && now - before.since < DAY ? before : { since: now, calls: 0, starts: 0 };
+    return before && now - before.since < DAY
+      ? before
+      : { since: now, calls: 0, starts: 0, idle: 0 };
+  }
+  /**
+   * Whether an engine that nobody has linked has said all it may today, with `more` that it said
+   * now. Only a sign-in at Slack or Discord makes a request count: beginning one costs nothing.
+   */
+  #idled(more = 0): boolean {
+    const { kept } = this.#host;
+    if (more === 0 && this.#today().idle < IDLE_FRAMES_A_DAY) return false;
+    if (kept.list("link:").length > 0) return false;
+    if (kept.list<Request>("request:").some(([, one]) => one.stage === "finished")) return false;
+    if (more > 0) this.#count("idle", IDLE_FRAMES_A_DAY, more);
+    return this.#today().idle >= IDLE_FRAMES_A_DAY;
   }
 
   #frame(socket: RoomSocket, frame: ChatFromService): boolean {
@@ -292,8 +325,8 @@ export class EngineRoom implements EnginePort {
     const socket = this.#socket();
     if (!socket) return "away";
     if (this.#open.size >= MAX_OPEN_DELIVERIES) return "full";
-    // Its answer couldn't be posted. A stop and a press still go through.
-    if ("text" in delivery && this.#today().calls >= CALLS_A_DAY) return "spent";
+    // Its answer might not be posted any more. A stop and a press still go through.
+    if ("text" in delivery && this.#today().calls >= CALLS_A_DAY - CALLS_KEPT) return "spent";
     const name = `${linkId} ${eventId}`;
     if ("files" in delivery)
       for (const { id } of delivery.files) {
@@ -741,8 +774,11 @@ export class EngineRoom implements EnginePort {
     if (under) return under;
     // It names its card, so said again it changes nothing. Any other one could: a "done" said late
     // would end the next question of its thread.
-    const keep = record(frame.what)!.as !== "card-gone";
-    const link = this.#consume({ sendId, at }, linkId, keep);
+    const { as, status } = record(frame.what)!;
+    const keep = as !== "card-gone";
+    // Refused, a "Working on it" or a card would stand there for hours.
+    const most = CALLS_A_DAY + (!keep || (as === "status" && status === "done") ? ENDS_PAST : 0);
+    const link = this.#consume({ sendId, at }, linkId, keep, most);
     if ("outcome" in link) return link;
     const work = this.#parts
       .installation(link.installationId)
@@ -763,6 +799,7 @@ export class EngineRoom implements EnginePort {
     { sendId, at }: { sendId: string; at: number },
     linkId: string,
     keep = true,
+    most = CALLS_A_DAY,
   ): Link | ChatSendOutcome {
     const { kept } = this.#host;
     const before = kept.get<Sent>(`send:${sendId}`);
@@ -774,7 +811,7 @@ export class EngineRoom implements EnginePort {
       return { outcome: "failed", why: "too-late" };
     const link = kept.get<Link>(`link:${linkId}`);
     if (!link) return { outcome: "failed", why: "not-linked" };
-    if (!this.#count("calls")) return { outcome: "failed", why: "slow-down" };
+    if (!this.#count("calls", most)) return { outcome: "failed", why: "slow-down" };
     if (!keep) return link;
     kept.put(`send:${sendId}`, { at: now } satisfies Sent);
     this.#wake(now + KEEP_MS);

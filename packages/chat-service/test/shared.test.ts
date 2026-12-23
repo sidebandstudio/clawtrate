@@ -66,7 +66,7 @@ describe("a shared channel", () => {
     const place = { placeId: "C0GENERAL", audience: "shared" };
     expect(await engine.seen("place", (one) => one.request === request)).toMatchObject({ place });
     await world.host.settled();
-    expect(world.slack.of("chat.postEphemeral").at(-1)!.body.text).toBe(LINES.chosen());
+    expect(world.slack.of("chat.postEphemeral").at(-1)!.body.text).toBe(LINES.chosenLinked());
     expect(words()).toEqual([]);
     // It is chosen, so from now on a mention is for the bot that is there.
     await world.post(world.event(world.mention("go on")));

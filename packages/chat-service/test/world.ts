@@ -26,7 +26,10 @@ export const APP = "900000000000000001";
 export const TEAM = "T0TEAM";
 export const ANA = "U0ANA";
 
-export async function createWorld(more: { listenerKey?: string } = {}) {
+export async function createWorld({
+  origin = ORIGIN,
+  ...more
+}: { listenerKey?: string; origin?: string } = {}) {
   const folder = mkdtempSync(join(tmpdir(), "chat-service-"));
   const discord = createDiscordStandIn();
   const slack = createSlackStandIn(discord.fetch);
@@ -34,12 +37,12 @@ export async function createWorld(more: { listenerKey?: string } = {}) {
   let shift = 0;
   const now = () => Date.now() + shift;
   let host: NodeHost;
-  const start = async () => {
+  const start = async (seal = 7) => {
     host = await startNodeHost({
       database: join(folder, "kept.sqlite"),
-      sealKey: Buffer.alloc(32, 7).toString("base64url"),
+      sealKey: Buffer.alloc(32, seal).toString("base64url"),
       settings: {
-        origin: ORIGIN,
+        origin,
         slack: {
           clientId: "stand-in-client",
           clientSecret: "stand-in-client-secret",
@@ -72,9 +75,10 @@ export async function createWorld(more: { listenerKey?: string } = {}) {
     get host() {
       return host;
     },
-    restart: async () => {
+    /** With another `seal` nothing that was sealed before can be opened. */
+    restart: async (seal?: number) => {
       await host.close();
-      await start();
+      await start(seal);
     },
     get: (path: string, headers: Record<string, string> = {}) =>
       fetch(`http://127.0.0.1:${host.port}${path}`, { headers, redirect: "manual" }),
@@ -206,7 +210,7 @@ export async function createWorld(more: { listenerKey?: string } = {}) {
       body?: RequestInit["body"],
       at = now(),
     ) {
-      const text = chatFileText({ origin: ORIGIN, method, path, at, ...given });
+      const text = chatFileText({ origin, method, path, at, ...given });
       const headers: Record<string, string> = {
         "x-clawtrate-key": own.key,
         "x-clawtrate-at": String(at),

@@ -46,6 +46,8 @@ export interface NodeHost {
   day: DayPort;
   /** Everything kept, as text, for a test to search. */
   everything(): string;
+  /** Names of calls between rooms that don't get through, for a test to fill. */
+  lost: Set<string>;
   close(): Promise<void>;
 }
 
@@ -156,6 +158,7 @@ export async function startNodeHost(options: {
     }
     return found;
   };
+  const lost = new Set<string>();
   // Rooms are far apart on a real host: what they hand each other is a copy.
   const far = <T extends object>(room: () => T): T =>
     new Proxy({} as T, {
@@ -163,6 +166,7 @@ export async function startNodeHost(options: {
         (_, name) =>
         async (...given: unknown[]) => {
           if (closed) throw new Error("The host has stopped.");
+          if (lost.has(String(name))) throw new Error("The room can't be reached.");
           requests += 1;
           meter.count("rooms");
           const target = room() as Record<string | symbol, (...args: unknown[]) => unknown>;
@@ -277,6 +281,7 @@ export async function startNodeHost(options: {
     requests: () => requests,
     asked: () => asked,
     day,
+    lost,
     everything: () =>
       (db.prepare("SELECT * FROM kept").all() as object[])
         .map((row) => JSON.stringify(row))

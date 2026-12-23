@@ -12,8 +12,7 @@ import type {
   ChatServiceName,
   ChatServicePlace,
 } from "@clawtrate/core";
-import { dayOf } from "./day.ts";
-import { DAY, ENDED, KEEP_MS, minuteLimit, sweep } from "./room.ts";
+import { DAY, ENDED, KEEP_MS, MINUTE, minuteLimit, sweep } from "./room.ts";
 import type { Delivered, FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
 import type { CallAnswer } from "./slack.ts";
 
@@ -25,6 +24,8 @@ export const EVENTS_A_MINUTE = 30;
 export const EVENTS_A_DAY = 300;
 /** The longest a service may ask to wait before the one second try. */
 const MAX_WAIT_MS = 10_000;
+/** How long someone who read why nothing runs doesn't read it again. */
+export const TOLD_MS = 60 * MINUTE;
 
 export interface Link {
   linkId: string;
@@ -52,8 +53,8 @@ export interface Hold {
 interface Day {
   at: number;
   count: number;
-  told?: true;
-  /** The host's day on which they heard that everybody's is used up. */
+  /** When they last read that theirs is used up, and that everybody's is. */
+  over?: number;
   full?: number;
 }
 
@@ -300,19 +301,12 @@ export abstract class InstallationRoom implements InstallationPort {
     const day = this.host.kept.get<Day>(`day:${user}`);
     return day && now - day.at < DAY ? day : { at: now, count: 0 };
   }
-  /** True once a day: the person hasn't heard yet that theirs is used up. */
-  protected tellUsedUp(user: string): boolean {
+  /** True once an hour: the person is to read that their day is used up, or everybody's. */
+  protected tellUsedUp(user: string, whose: "over" | "full"): boolean {
     const day = this.#day(user);
-    if (day.told) return false;
-    this.host.kept.put(`day:${user}`, { ...day, told: true } satisfies Day);
-    return true;
-  }
-  /** The same for everybody's day. */
-  protected tellFull(user: string): boolean {
-    const day = this.#day(user);
-    const today = dayOf(this.parts.now());
-    if (day.full === today) return false;
-    this.host.kept.put(`day:${user}`, { ...day, full: today } satisfies Day);
+    const now = this.parts.now();
+    if (now - (day[whose] ?? -Infinity) < TOLD_MS) return false;
+    this.host.kept.put(`day:${user}`, { ...day, [whose]: now } satisfies Day);
     this.plan(day.at + DAY);
     return true;
   }
