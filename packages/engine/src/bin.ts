@@ -369,7 +369,8 @@ async function updateCommand(argv: readonly string[]): Promise<void> {
       uid: process.getuid?.() ?? -1,
       starter: systemStarter,
     },
-    ask: (home) => askControl(home, { request: "status" }, platform),
+    ask: (home, waiting) =>
+      askControl(home, { request: "status", ...(waiting && { waiting }) }, platform),
     stdout: process.stdout,
     // A closed terminal or Ctrl-C mid-switch is ignored until the switch has ended either way.
     critical: (on) => {

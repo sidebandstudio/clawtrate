@@ -1419,8 +1419,11 @@ export type EngineUpdateFailure =
  * - `checking`: the check is out; `available` or `current` is its answer.
  * - `waiting`: the person chose to update once the bots finish: it goes once no task is running,
  *   queued or waiting on the person.
- * - `updating`: the update is out. `restarting`: the connection dropped while it was, as the engine's
- *   restart drops it; the apps show "Engine restarting…" in place of their lost connection.
+ * - `updating`: the update is out; with `waitsForBots`, the engine said it waits for its bots to
+ *   finish before it restarts (`updateWaits` in its shell). A drop then may be this device's alone,
+ *   so it stays as it was. `restarting`: that wait ended, or the connection dropped while the
+ *   update was out, as the engine's restart drops it; the apps show "Engine restarting…" in place
+ *   of their lost connection.
  * - `updated`: the engine came back on a newer version. With `atNextStart` it was not restarted, as
  *   no service runs it, and runs `to` once it next starts. `rolled-back`: it came back on `version`,
  *   the one it ran, as the new one did not come up.
@@ -1432,7 +1435,7 @@ export type EngineUpdateState =
   | { phase: "available"; current: string; newest: string }
   | { phase: "current"; current: string; asked?: true }
   | { phase: "waiting" }
-  | { phase: "updating" }
+  | { phase: "updating"; waitsForBots?: true }
   | { phase: "restarting" }
   | { phase: "updated"; from: string; to: string; atNextStart?: true }
   | { phase: "rolled-back"; version: string }

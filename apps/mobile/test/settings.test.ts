@@ -3180,6 +3180,21 @@ describe("F-791: Update engine in iPhone Settings", () => {
       buttons: [],
     },
     {
+      name: "updating, the bots finishing first",
+      update: { phase: "updating", waitsForBots: true },
+      title: "Updating Clawtrate on Garden Mac…",
+      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
+      buttons: [now],
+    },
+    {
+      name: "updating, the bots finishing first, the connection lost",
+      update: { phase: "updating", waitsForBots: true },
+      state: { connection: { ...managing, status: "reconnecting" } },
+      title: "Updating Clawtrate on Garden Mac…",
+      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
+      buttons: [],
+    },
+    {
       name: "restarting",
       update: { phase: "restarting" },
       state: { connection: { ...managing, status: "reconnecting" } },
