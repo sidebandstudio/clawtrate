@@ -94,6 +94,7 @@ import { askPrompt } from "../ask.ts";
 import { isProgram, programOnPath, ProgramNotFoundError } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
 import { ENGINE_TICKET_ARGUMENT, TOOL_CALL_LIMIT_MS, TOOL_SERVER_NAME } from "../engine-tools.ts";
+import { heldByEngine } from "../rules.ts";
 import { foldersAbove, ownSkills } from "./asks.ts";
 
 /**
@@ -338,6 +339,10 @@ export function instructionsAbove(folder: string): string[] {
   });
 }
 
+/** The connected tools each call of which is put to the person; the engine asks about its own. */
+export const connectedAsks = (input: OpenSessionInput): string[] =>
+  (input.askFirst ?? []).filter((pattern) => !heldByEngine(pattern));
+
 /** The options `query` is started with. `resumeSessionId` absent starts a new conversation. */
 export function queryOptions(
   input: OpenSessionInput,
@@ -346,6 +351,7 @@ export function queryOptions(
 ): Options {
   const permissionMode = claudeMode(input.permissionMode);
   const server = input.toolServer;
+  const askFirst = connectedAsks(input);
   return {
     pathToClaudeCodeExecutable: executable,
     cwd: input.cwd,
@@ -377,7 +383,10 @@ export function queryOptions(
     ...(permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
     canUseTool: callbacks.canUseTool,
     ...hooksOf(
-      permissionMode === "default" || input.rules !== undefined || input.workSettings !== undefined
+      permissionMode === "default" ||
+        input.rules !== undefined ||
+        input.workSettings !== undefined ||
+        askFirst.length > 0
         ? callbacks.beforeTool
         : undefined,
       callbacks.ticketTool,
@@ -395,9 +404,15 @@ export function queryOptions(
         autoMemoryEnabled: false,
         disableClaudeAiConnectors: true,
         claudeMdExcludes: instructionsAbove(input.cwd),
+      }),
+      ...((input.ownFolderOnly === true || askFirst.length > 0) && {
         permissions: {
-          blockReadsOutsideWorkingDirectories: true,
-          ...(input.filesFolder !== undefined && { blockReadsExemptPaths: [input.filesFolder] }),
+          // Claude Code's own rule to ask, beside the hook's: either alone puts the call to us.
+          ...(askFirst.length > 0 && { ask: askFirst }),
+          ...(input.ownFolderOnly === true && {
+            blockReadsOutsideWorkingDirectories: true,
+            ...(input.filesFolder !== undefined && { blockReadsExemptPaths: [input.filesFolder] }),
+          }),
         },
       }),
     },
