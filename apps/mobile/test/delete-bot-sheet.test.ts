@@ -199,6 +199,23 @@ it("F-464: a folder another bot uses has the switch off and turned off, says who
   expect(deletes()).toEqual([[expect.objectContaining({ deleteFiles: false })]]);
 });
 
+it("#4746: the sheet names each team the bot leads and the chats that go with it, in the Mac's words", async () => {
+  await open(
+    engineRead({
+      leads: [
+        { team: "Homes", chats: 2 },
+        { team: "Flats", chats: 0 },
+      ],
+    }),
+  );
+  expect(textOf(byId("bot-delete-teams"))).toBe(
+    [
+      "Pip leads the team Homes. The team stays and needs a new lead, but its 2 chats go with Pip.",
+      "Pip leads the team Flats. The team stays and needs a new lead.",
+    ].join(""),
+  );
+});
+
 it("F-050: a delete the engine refused keeps the sheet, says why, and asks for the name again", async () => {
   await open(engineRead());
   send.mockImplementation(async () => ({ kind: "not-sent", message: "Pip is busy." }));

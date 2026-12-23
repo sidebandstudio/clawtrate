@@ -165,21 +165,35 @@ export function BotTeamsSection({
 
   const save = async (of: BotTeam | null, settings: BotTeamSettings) => {
     const at = await stamp();
-    if (of === null) {
-      const { teamId } = await bridge.invoke({
-        type: "createBotTeam",
-        team: settings,
-        stamp: at,
-      });
-      setChosen(teamId);
-    } else {
-      await bridge.invoke({
-        type: "updateBotTeam",
-        teamId: of.id,
-        revision: of.revision,
-        team: settings,
-        stamp: at,
-      });
+    try {
+      if (of === null) {
+        const { teamId } = await bridge.invoke({
+          type: "createBotTeam",
+          team: settings,
+          stamp: at,
+        });
+        setChosen(teamId);
+      } else {
+        await bridge.invoke({
+          type: "updateBotTeam",
+          teamId: of.id,
+          revision: of.revision,
+          team: settings,
+          stamp: at,
+        });
+      }
+    } catch (failure) {
+      // Refused, or its answer was lost: the team as it is now says whether this save was kept,
+      // maybe by an earlier press, and else what changed since, which the next save goes over.
+      const now = bridge.getState().botTeams ?? [];
+      const kept = now.find((each) => (of === null || each.id === of.id) && keptAs(each, settings));
+      if (kept === undefined) {
+        const changed =
+          of && now.find((each) => each.id === of.id && each.revision !== of.revision);
+        if (changed) setSheet((open) => open && { ...open, team: changed });
+        throw failure;
+      }
+      setChosen(kept.id);
     }
     setSheet(null);
     notices.show({ text: `${of === null ? "Created" : "Updated"} ${settings.name}`, tone: "info" });
@@ -487,6 +501,41 @@ function TeamBot({ row, lead }: { row: BotTeamRow; lead: BotTeamRow | null }) {
 /** A role is one line: a new line typed or pasted becomes a space. */
 const oneLine = (text: string) => text.replace(/\s*[\r\n]+\s*/g, " ");
 
+/** Whether the engine keeps the team as `settings` give it, as New team and Edit team send them. */
+const keptAs = (team: BotTeam, { name, goal, example, leadBotId, members }: BotTeamSettings) =>
+  team.name === name &&
+  (team.goal ?? "") === goal &&
+  (team.example ?? "") === example &&
+  team.leadBotId === leadBotId &&
+  team.members.length === members.length &&
+  team.members.every(
+    ({ botId, role }, at) => botId === members[at]!.botId && role === members[at]!.role,
+  );
+
+/** What changed in a team since `was`, a line for each field, in the sheet's order and words. */
+function changesOf(was: BotTeam, now: BotTeam, bots: readonly Bot[]): string[] {
+  const rows = botTeamRows(now, bots);
+  const ids = (team: BotTeam) =>
+    team.members
+      .map(({ botId }) => botId)
+      .toSorted()
+      .join();
+  const lead = rows.find((row) => row.lead && row.bot !== null);
+  return [
+    now.name !== was.name && `Team name: ${now.name}`,
+    now.goal !== was.goal && `Shared goal: ${now.goal ?? "none"}`,
+    ids(now) !== ids(was) && `Bots: ${rows.map((row) => row.name).join(", ")}`,
+    now.example !== was.example && `Example task: ${now.example ?? "none"}`,
+    now.leadBotId !== was.leadBotId && `Lead bot: ${lead?.name ?? BOT_TEAM_WORDS.leadGone}`,
+    ...rows.map((row) => {
+      const before = was.members.find(({ botId }) => botId === row.botId);
+      return (
+        before !== undefined && before.role !== row.role && `${row.name}: ${row.role || "none"}`
+      );
+    }),
+  ].filter((line) => line !== false);
+}
+
 /** What a bot suggested a team be, for `BotTeamSheet` to review. */
 export type SuggestedTeam = {
   team: ProposedBotTeam;
@@ -558,6 +607,13 @@ export function BotTeamSheet({
     mayLead.find((each) => each.id === leadId) ?? (leadGone ? null : (mayLead[0] ?? null));
 
   const [error, setError] = useState<{ at: "name" | "bots" | "save"; text: string } | null>(null);
+  // A save refused after the team changed makes `team` the team as it is now: the refusal says
+  // what changed since the sheet opened.
+  const [opened] = useState(team);
+  const since =
+    error?.at === "save" && team !== null && opened !== null && team.revision !== opened.revision
+      ? changesOf(opened, team, bots)
+      : [];
   const [busy, setBusy] = useState(false);
   const gone = suggested?.gone ?? null;
   const sheet = useRef<HTMLFormElement>(null);
@@ -626,6 +682,12 @@ export function BotTeamSheet({
     error?.at === at && (
       <p className="b-field-error" role="alert" id={`${id}-${at}-error`}>
         {error.text}
+        {at === "save" &&
+          since.map((line) => (
+            <span className="sp-team-since" key={line}>
+              {line}
+            </span>
+          ))}
       </p>
     );
   const nameAndGoal = (

@@ -17,7 +17,13 @@ const PHONE = SIZES.find((size) => size.name === "phone")!;
 const ENGINE = `scene=main&${OTTO_DISK}&access=admin&panel=closed&engine=on`;
 
 /** What another window, or the engine, changed while the page is open. */
-type Changed = "pip-removed" | "teams-unknown" | "keeps-none" | "member" | "no-proposals";
+type Changed =
+  | "pip-removed"
+  | "teams-unknown"
+  | "keeps-none"
+  | "member"
+  | "no-proposals"
+  | "renamed";
 const changes = (page: Page, what: Changed) =>
   page.evaluate((what) => {
     type Fixture = { setState: (update: (state: ClawtrateState) => ClawtrateState) => void };
@@ -31,6 +37,14 @@ const changes = (page: Page, what: Changed) =>
         return { ...state, connection: { ...state.connection, canManage: false } };
       if (what === "no-proposals")
         return { ...state, connection: { ...state.connection, botTeamProposals: false } };
+      if (what === "renamed")
+        return {
+          ...state,
+          botTeams: botTeams.map((team) => ({
+            ...team,
+            ...{ name: "Homes", leadBotId: "otto", revision: team.revision + 1 },
+          })),
+        };
       return {
         ...state,
         bots: state.bots.filter((bot) => bot.id !== "pip"),
@@ -46,6 +60,10 @@ const changes = (page: Page, what: Changed) =>
 
 async function open(page: Page, theme: "dark" | "light", teams: string) {
   await openFixture(page, `${ENGINE}&teams=${teams}`, theme);
+  return toTeams(page);
+}
+
+async function toTeams(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   await page
     .getByRole("navigation", { name: "Settings" })
@@ -290,6 +308,78 @@ test.describe("bot teams, one size", () => {
     const box = page.locator(".composer-input");
     await expect(box).toBeFocused();
     await expect(box).toHaveValue(/Compare 14 Willow Lane/);
+  });
+
+  test("#4746: Try in chat pressed again before sending puts the example in the message box once", async ({
+    page,
+  }) => {
+    await (await open(page, "dark", "one")).getByTestId("try-in-chat").click();
+    const box = page.locator(".composer-input");
+    const example = "Compare 14 Willow Lane with recent sales and tell me whether to book a tour.";
+    await expect(box).toHaveValue(example);
+    await (await toTeams(page)).getByTestId("try-in-chat").click();
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue(example);
+  });
+
+  test("#4746: a save refused because the team changed says what changed, and the next press saves what was typed", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", "one");
+    await settings.getByTestId("edit-team").click();
+    const sheet = page.getByTestId("bot-team-sheet");
+    await sheet.getByLabel("Shared goal").fill("Find a flat to rent.");
+    await changes(page, "renamed");
+    await sheet.getByRole("button", { name: "Set roles" }).click();
+    await sheet.getByRole("button", { name: "Save changes" }).click();
+    await expect(sheet.getByRole("alert")).toContainText(
+      "This team changed since you opened it. Review it again.",
+    );
+    await expect(sheet.locator(".sp-team-since")).toHaveText([
+      "Team name: Homes",
+      "Lead bot: Otto",
+    ]);
+    await picture(page, "settings-bot-teams-changed-dark-1440.png");
+    await sheet.getByRole("button", { name: "Save changes" }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(settings.getByTestId("rail-notice")).toContainText("Updated Real estate");
+    await expect(settings.getByText("3 bots · Pip leads")).toBeVisible();
+    await expect(settings.getByText("Find a flat to rent.")).toBeVisible();
+  });
+
+  test("#4746: a change whose answer never came, saved again, is said to be saved", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", "unconfirmed");
+    await settings.getByTestId("edit-team").click();
+    const sheet = page.getByTestId("bot-team-sheet");
+    await sheet.getByLabel("Team name").fill("Homes");
+    await sheet.getByRole("button", { name: "Set roles" }).click();
+    await sheet.getByRole("button", { name: "Save changes" }).click();
+    await expect(sheet.getByRole("alert")).toHaveText("The engine didn't confirm it.");
+    await sheet.getByRole("button", { name: "Save changes" }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(settings.getByTestId("rail-notice")).toContainText("Updated Homes");
+  });
+
+  test("#4746: a new team whose answer never came, made again, is said to be made once", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", "unconfirmed");
+    await settings.getByTestId("new-team").click();
+    const sheet = page.getByTestId("bot-team-sheet");
+    await sheet.getByLabel("Team name").fill("Release check");
+    await sheet.getByRole("checkbox", { name: "Otto" }).check();
+    await sheet.getByRole("checkbox", { name: "Marlow" }).check();
+    await sheet.getByRole("button", { name: "Set roles" }).click();
+    await sheet.getByRole("button", { name: "Create team" }).click();
+    await expect(sheet.getByRole("alert")).toHaveText("The engine didn't confirm it.");
+    await sheet.getByRole("button", { name: "Create team" }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(settings.getByTestId("rail-notice")).toContainText("Created Release check");
+    await expect(settings.locator("#sp-team-name")).toHaveText("Release check");
+    await settings.getByTestId("choose-team").click();
+    await expect(page.getByRole("menuitemradio")).toHaveText(["Real estate", "Release check"]);
   });
 
   for (const [name, width, stays] of [

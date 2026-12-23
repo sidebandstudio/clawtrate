@@ -8,6 +8,7 @@
 //   asks        as one, with Pip asking before changes
 //   crowd       no team yet, and more bots than one team takes
 //   failing     as one, and every change is refused
+//   unconfirmed as one, and the first save is kept but its answer never comes
 import {
   BOT_TEAM_WORDS,
   type BotTeam,
@@ -18,7 +19,17 @@ import {
   type ClawtrateState,
 } from "@clawtrate/core";
 
-const SCENES = ["none", "one", "many", "lead-gone", "apart", "asks", "crowd", "failing"] as const;
+const SCENES = [
+  "none",
+  "one",
+  "many",
+  "lead-gone",
+  "apart",
+  "asks",
+  "crowd",
+  "failing",
+  "unconfirmed",
+] as const;
 export type BotTeamsScene = (typeof SCENES)[number];
 
 export const isBotTeamsScene = (value: string | null): value is BotTeamsScene =>
@@ -52,7 +63,10 @@ const RELEASE: BotTeam = {
   ],
 };
 
+const CHANGED = "This team changed since you opened it. Review it again.";
+
 let failing = false;
+let unconfirmed = false;
 /** How many teams were made here: a removed one's id is never given again. */
 let teamsMade = 0;
 /** The teams removed here, for Undo, each with where it stood. */
@@ -60,6 +74,7 @@ const removed = new Map<string, { team: BotTeam; at: number }>();
 
 export function botTeamsScene(scene: BotTeamsScene, state: ClawtrateState): ClawtrateState {
   failing = scene === "failing";
+  unconfirmed = scene === "unconfirmed";
   const gone = scene === "lead-gone";
   const homes: BotTeam = {
     ...HOMES,
@@ -152,6 +167,15 @@ export function botTeamsCommand(
   set: (state: ClawtrateState) => void,
 ): Promise<unknown> | undefined {
   const teams = get().botTeams ?? [];
+  if (unconfirmed && (command.type === "createBotTeam" || command.type === "updateBotTeam")) {
+    unconfirmed = false;
+    // The app hears of the save only after its answer was given up.
+    const kept = botTeamsCommand(command, get, (state) => setTimeout(() => set(state)))!;
+    const lost = Object.assign(new Error("The engine didn't confirm it."), {
+      name: "OutcomeUnknownError",
+    });
+    return kept.then(() => Promise.reject(lost));
+  }
   const put = (botTeams: BotTeam[]) => set({ ...get(), botTeams });
   const saved = (
     { team, proposal }: { team: BotTeamSettings; proposal?: BotTeamPress },
@@ -167,17 +191,23 @@ export function botTeamsCommand(
   };
   switch (command.type) {
     case "createBotTeam": {
-      if (failing) return Promise.reject(new Error(BOT_TEAM_WORDS.nameTaken));
-      const teamId = `team-made-${++teamsMade}`;
       const { name } = command.team;
+      if (failing || teams.some((team) => team.name.toLowerCase() === name.toLowerCase()))
+        return Promise.reject(new Error(BOT_TEAM_WORDS.nameTaken));
+      const teamId = `team-made-${++teamsMade}`;
       return saved(command, { did: "created", teamId, name }, [
         ...teams,
         made(teamId, command.team),
       ]).then(() => ({ teamId }));
     }
     case "updateBotTeam":
-      if (failing)
-        return Promise.reject(new Error("This team changed since you opened it. Review it again."));
+      // A save from a proposal's card is answered by its revision, in `answer`.
+      if (
+        failing ||
+        (!command.proposal &&
+          teams.find((team) => team.id === command.teamId)?.revision !== command.revision)
+      )
+        return Promise.reject(new Error(CHANGED));
       return saved(
         command,
         { did: "changed", teamId: command.teamId, name: command.team.name },
