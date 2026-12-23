@@ -41,6 +41,27 @@ describe("#4853: the first words of a folded message", () => {
     });
   });
 
+  it("#4853: a size, a sum and a Windows path are as they were written", () => {
+    each({
+      "Size 10*20*30 cm": "Size 10*20*30 cm",
+      "**Total** is 5*3*2 m": "Total is 5*3*2 m",
+      "The key is in C:\\Users\\me\\.ssh\\config": "The key is in C:\\Users\\me\\.ssh\\config",
+      "**Look** in D:\\work\\_old\\a": "Look in D:\\work\\_old\\a",
+      "It is on \\\\server\\_share": "It is on \\\\server\\_share",
+      "\\*Not bold\\* and snake\\_case": "*Not bold* and snake_case",
+      "这是**粗体**文字": "这是粗体文字",
+    });
+  });
+
+  it("#4853: an answer that begins with its number keeps it", () => {
+    each({
+      "3. All by the window.": "3. All by the window.",
+      "2) **Otto**": "2) Otto",
+      "1. Book the train\n2. Pack": "Book the train",
+      "2025. A good year.": "2025. A good year.",
+    });
+  });
+
   it("#4853: a picture or a table is passed over for the words after it", () => {
     each({
       "![The gate](gate.png)\n\n**Shut.**": "Shut.",

@@ -13,9 +13,17 @@ const READ_CHARS = 1_000;
 const MARKS = /[*_~`#>[\]|\\&<+=-]|\d[.)]/;
 const NOT_SHOWN = /^(?:<br\s*\/?>|<!--[^]*?-->)$/i;
 
-/** Whether the marks around `text`'s part from `from` to `to` belong to a path or a file's name. */
-function inPath(text: string, from: number, to: number): boolean {
+/** A Windows path: its backslashes are its own, before a full stop or a mark too. */
+const WINDOWS_PATH = /\b[A-Za-z]:\\|\\\\\w/;
+/** The most lines kept: a card is drawn again and again while a reply beside it comes in. */
+export const MAX_FIRST_WORDS = 500;
+const kept = new Map<string, string>();
+
+/** Whether the marks around `text`'s part from `from` to `to` belong to a path, a file's name or a sum. */
+function isWritten(text: string, from: number, to: number): boolean {
   const [before, after] = [text[from - 1] ?? "", text.slice(to, to + 2)];
+  // `10*20*30`: a star with a letter or a digit on both sides is no mark of anybody's.
+  if (text[from] === "*" && /\w/.test(before) && /^\w/.test(after)) return true;
   const [starts, ends] = [/[/\\]/.test(before), /^[/\\]/.test(after)];
   return text[from] === "_" ? starts || ends || /^\.\w/.test(after) : starts && ends;
 }
@@ -34,7 +42,7 @@ function wordsIn(node: Nodes, text: string): string {
     case "strong":
     case "delete": {
       const [from, to] = [node.position!.start.offset!, node.position!.end.offset!];
-      if (inPath(text, from, to)) return text.slice(from, to);
+      if (isWritten(text, from, to)) return text.slice(from, to);
     }
   }
   return "children" in node ? node.children.map((child) => wordsIn(child, text)).join("") : "";
@@ -46,7 +54,12 @@ function lineIn(node: Nodes, text: string): string {
   if ("children" in node && node.type !== "paragraph" && node.type !== "heading") {
     for (const child of node.children) {
       const found = lineIn(child, text);
-      if (found) return found;
+      if (!found) continue;
+      // An answer can begin with its number: only a list's own first one is a mark.
+      const counts = node.type === "list" && node.ordered === true && node.start !== 1;
+      const number = counts && child === node.children[0] ? /^\d+[.)]/ : null;
+      const said = number?.exec(text.slice(node.position!.start.offset))?.[0];
+      return said === undefined ? found : `${said} ${found}`;
     }
     return "";
   }
@@ -58,13 +71,25 @@ function lineIn(node: Nodes, text: string): string {
 /** The first line of `text` that has words, without its Markdown's marks; "" when none has. */
 export function firstWords(text: string): string {
   const read = text.slice(0, READ_CHARS);
+  const held = kept.get(read);
+  if (held !== undefined) return held;
+  const line = wordsOf(read);
+  if (kept.size >= MAX_FIRST_WORDS) kept.delete(kept.keys().next().value!);
+  kept.set(read, line);
+  return line;
+}
+
+function wordsOf(read: string): string {
   // Its first paragraph nearly always has them, and is far less to read.
   const first = /^\s*\S[^]*?(?=\n[ \t]*\n|$)/.exec(read)?.[0] ?? "";
   try {
     for (const part of first === read ? [read] : [first, read]) {
       if (!MARKS.test(part)) return "";
+      const extensions = WINDOWS_PATH.test(part)
+        ? [gfm(), { disable: { null: ["characterEscape"] } }]
+        : [gfm()];
       const found = lineIn(
-        fromMarkdown(part, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] }),
+        fromMarkdown(part, { extensions, mdastExtensions: [gfmFromMarkdown()] }),
         part,
       );
       if (found) return found;
