@@ -176,13 +176,15 @@ function idOf(home: string, name: string): string | undefined {
 
 /**
  * A temporary file's identity, whose bytes change as it is written: its device, inode and when it
- * was made, a file of one name. Undefined where the system does not say when a file was made: one
- * whose owner can't be told is left alone.
+ * was made, a file of one name unless `alone` is false. Undefined where the system does not say
+ * when a file was made: one whose owner can't be told is left alone.
  */
-function tempIdOf(home: string, name: string): string | undefined {
+function tempIdOf(home: string, name: string, alone = true): string | undefined {
   try {
     const found = lstatSync(join(home, name), { bigint: true });
-    if (!found.isFile() || found.nlink !== 1n || found.birthtimeNs === 0n) return undefined;
+    if (!found.isFile() || (alone && found.nlink !== 1n) || found.birthtimeNs === 0n) {
+      return undefined;
+    }
     return `${found.dev}:${found.ino}:${found.birthtimeNs}`;
   } catch {
     return undefined;
@@ -235,7 +237,13 @@ function removeWritten(home: string, pick: (entry: Written) => boolean): void {
     }
     if (!ofForm(entry.name, entry.kind)) continue;
     // A file in the place of one made is another's: left as it is.
-    if (!stillMade(home, entry)) continue;
+    if (!stillMade(home, entry)) {
+      // A temporary file still the one made, that has other names too: kept on the list, and taken
+      // once this is its one name again.
+      const shared = entry.kind === "temp" && entry.id !== undefined;
+      if (shared && tempIdOf(home, entry.name, false) === entry.id) kept.push(entry);
+      continue;
+    }
     try {
       rmSync(join(home, entry.name), { force: true });
     } catch {
@@ -466,7 +474,8 @@ export function copyWith(db: DatabaseSync, home: string, now: number): Copy {
     // Made first with the record's own permissions: `VACUUM INTO` writes into an empty file.
     closeSync(openSync(temp, "wx", 0o600));
     made = true;
-    noteWritten(home, [tempEntry(home, tempName, until)]);
+    const listedTemp = tempEntry(home, tempName, until);
+    noteWritten(home, [listedTemp]);
     // With its connection's flush (`flushToDrive`): on the drive before any name points to it.
     db.prepare("VACUUM INTO ?").run(temp);
     chmodSync(temp, 0o600);
@@ -487,18 +496,40 @@ export function copyWith(db: DatabaseSync, home: string, now: number): Copy {
     named = undefined;
     made = false;
     linked = false;
-    rmSync(temp, { force: true });
+    try {
+      rmSync(temp, { force: true });
+    } catch {
+      // The copy is made. Its temporary name goes on the list again, as made: a later copy removes
+      // it once it is that file's one name.
+      try {
+        noteWritten(home, [listedTemp]);
+      } catch {
+        // Not on the list: a name of the copy's, left.
+      }
+    }
     flushFolder(home);
   } catch (error) {
     if (made) {
+      // Each name of this run's goes on its own, and off the list once gone: one that can't go
+      // stays on it. The copy's own name and its private one only while each is still the file this
+      // run made: the temporary file's, whose name keeps that file's identity from any other. A
+      // file put in the place of either meanwhile stays. The temporary name last, so one that
+      // can't go is most likely that file's one name, which the next copy removes.
+      const ours = idOf(home, tempName);
+      const gone: string[] = [];
+      const remove = (each: string) => {
+        try {
+          rmSync(join(home, each), { force: true });
+          gone.push(each);
+        } catch {
+          // Left as it is.
+        }
+      };
+      if (named !== undefined && ours !== undefined && idOf(home, named) === ours) remove(named);
+      if (linked && ours !== undefined && idOf(home, link) === ours) remove(link);
+      remove(tempName);
       try {
-        // Only while it is still the file this run made: the temporary file's, whose name keeps
-        // that file's identity from any other. A file put in its place meanwhile stays.
-        const id = named === undefined ? undefined : idOf(home, named);
-        if (id !== undefined && id === idOf(home, tempName)) rmSync(join(home, named!));
-        rmSync(temp, { force: true });
-        if (linked) rmSync(join(home, link), { force: true });
-        noteWritten(home, [], [tempName, ...(linked ? [link] : [])]);
+        noteWritten(home, [], gone);
       } catch {
         // On the list: removed by the next copy.
       }
@@ -512,6 +543,9 @@ export function copyWith(db: DatabaseSync, home: string, now: number): Copy {
       (entry.kind === "copy" && entry.name !== name) ||
       (entry.kind === "link" && entry.name !== link),
   );
+  // A temporary name an earlier copy could not remove, that file's one name again now its copy is
+  // gone.
+  removeWritten(home, (entry) => entry.kind === "temp" && entry.name !== tempName);
   return { name, link, schema, until };
 }
 

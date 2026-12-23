@@ -577,7 +577,68 @@ describe("what the update writes", () => {
     expect(isCopyOf(folder, kept.name, kept.link)).toBe(true);
     expect(recordSchema(folder)).toBe(50);
   });
+
+  it("keeps a copy whose temporary name can't be removed yet, keeps that name on the list, and the next copy removes it", () => {
+    const folder = home();
+    const kept = copyRecord(folder, MADE);
+    const refused = refuseRemoving(TEMP);
+    const copy = copyRecord(folder, MADE + DAY);
+    expect(isCopyOf(folder, copy.name, copy.link)).toBe(true);
+    expect(existsSync(join(folder, kept.name))).toBe(false);
+    const temp = readdirSync(folder).filter((name) => TEMP.test(name));
+    expect(temp).toHaveLength(1);
+    expect(list(folder)).toContainEqual(expect.objectContaining({ name: temp[0], kind: "temp" }));
+    refused.stop();
+    const again = copyRecord(folder, MADE + 2 * DAY);
+    expect(files(folder)).toEqual([again.name, "record.sqlite"]);
+    expect(links(folder)).toEqual([again.link]);
+    expect(list(folder).map((entry) => entry.name)).toEqual([again.link, again.name]);
+  });
+
+  it("leaves no file of its own off the list when the list that names the copy can't be saved and its temporary name can't be removed then", () => {
+    const folder = home();
+    const kept = copyRecord(folder, MADE);
+    let saves = 0;
+    // The third save of the list names the copy.
+    diskSteps((file) => /^\.record-copies-[0-9a-f]{12}$/.test(file) && (saves += 1) === 3);
+    const refused = refuseRemoving(TEMP);
+    expect(() => copyRecord(folder, MADE + DAY)).toThrow("EIO");
+    refused.stop();
+    expect(isCopyOf(folder, kept.name, kept.link)).toBe(true);
+    expect(links(folder)).toEqual([kept.link]);
+    const listed = new Set(list(folder).map((entry) => entry.name));
+    expect(
+      readdirSync(folder)
+        .filter((name) => !listed.has(name))
+        .sort(),
+    ).toEqual([WRITTEN_FILE, "record.sqlite"].sort());
+    const again = copyRecord(folder, MADE + 2 * DAY);
+    expect(readdirSync(folder).sort()).toEqual(
+      [again.link, again.name, WRITTEN_FILE, "record.sqlite"].sort(),
+    );
+  });
 });
+
+/** A copy's temporary file, by its name. */
+const TEMP = /^\.record-copy-[0-9a-f]{12}$/;
+
+/** Refuses to remove a file whose name `match`es, as Windows does one another program holds open. */
+function refuseRemoving(match: RegExp): { stop(): void } {
+  const { rmSync: real } = fs;
+  let refusing = true;
+  fs.rmSync = (path: NodeFs.PathLike, options?: NodeFs.RmOptions) => {
+    if (refusing && match.test(basename(String(path)))) {
+      throw Object.assign(new Error("EBUSY: resource busy or locked, unlink"), { code: "EBUSY" });
+    }
+    real(path, options);
+  };
+  syncBuiltinESMExports();
+  onTestFinished(() => {
+    fs.rmSync = real;
+    syncBuiltinESMExports();
+  });
+  return { stop: () => void (refusing = false) };
+}
 
 describe("a copy and a record whose file ids round to one Number", () => {
   it("are told apart: the fourth start after three that ended puts the copy back, and a restart migrates again", () => {
