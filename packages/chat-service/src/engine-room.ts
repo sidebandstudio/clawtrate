@@ -772,10 +772,10 @@ export class EngineRoom implements EnginePort {
 
   // --- What goes in time ----------------------------------------------------------------------
 
-  #wake(time: number): void {
+  #wake(time: number, anew = false): void {
     const { kept } = this.#host;
     const planned = kept.get<number>("wake");
-    if (planned !== undefined && planned > this.#parts.now() && planned <= time) return;
+    if (!anew && planned !== undefined && planned > this.#parts.now() && planned <= time) return;
     kept.put("wake", time);
     kept.wakeAt(time);
   }
@@ -791,7 +791,6 @@ export class EngineRoom implements EnginePort {
   async wake(): Promise<void> {
     const { kept } = this.#host;
     const now = this.#parts.now();
-    kept.delete("wake");
     this.#tidy();
     for (const socket of this.#host.sockets())
       if (!socket.state?.signed && now - (socket.state?.at ?? 0) >= SIGN_IN_MS)
@@ -808,6 +807,7 @@ export class EngineRoom implements EnginePort {
       next = Math.min(next, now + 5 * MINUTE);
       this.#host.background(this.#end(name.slice("ending:".length)).catch(() => {}));
     }
-    if (next < Infinity) this.#wake(Math.max(next, now + 1_000));
+    if (next < Infinity) this.#wake(Math.max(next, now + 1_000), true);
+    else kept.delete("wake");
   }
 }

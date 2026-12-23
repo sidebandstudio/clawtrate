@@ -282,9 +282,6 @@ export class Mentions {
     await this.#clear(linkId, thread);
     const now = this.#now();
     const direct = link.audience === "private";
-    const line: Line = { linkId, thread, at: now, message: null, shows, direct };
-    this.#kept.put(key, line);
-    this.#room.plan(now + KEEP_MS);
     const answer = await this.#show(
       link,
       thread,
@@ -292,8 +289,10 @@ export class Mentions {
       this.#text(link, shows),
       stopOf(thread, shows),
     );
-    if (answer.ok === false) this.#kept.delete(key);
-    else if (answer.ok) this.#kept.put(key, { ...line, message: idOf(answer) } satisfies Line);
+    if (answer.ok === false) return;
+    const line: Line = { linkId, thread, at: now, message: idOf(answer), shows, direct };
+    this.#kept.put(key, line);
+    this.#room.plan(now + KEEP_MS);
   }
   /** Why nothing runs, or that a new chat began. It stays as it is. */
   async #say(linkId: string, thread: string, content: string): Promise<void> {
@@ -318,11 +317,12 @@ export class Mentions {
   }
   async #clear(linkId: string, thread: string): Promise<void> {
     const line = this.#kept.get<Line>(lineKey(linkId, thread));
+    if (!line) return;
     this.#kept.delete(lineKey(linkId, thread));
     await this.#remove(line);
   }
-  async #remove(line: { thread: string; message: string | null } | undefined): Promise<void> {
-    if (line?.message)
+  async #remove(line: { thread: string; message: string | null }): Promise<void> {
+    if (line.message)
       await this.#call({ call: "remove", channel: line.thread, message: line.message });
   }
   async #noAnswer({ thread, message }: { thread: string; message: string | null }): Promise<void> {
@@ -371,10 +371,11 @@ export class Mentions {
           id: what.card,
         });
         if (answer.ok === false) this.#kept.delete(cardKey(what.card));
-        else this.#kept.delete(lineKey(linkId, thread));
+        else if (line) this.#kept.delete(lineKey(linkId, thread));
         if (answer.ok) {
           const newest = this.#kept.get<Card>(cardKey(what.card)) ?? card;
-          this.#kept.put(cardKey(what.card), { ...newest, message: idOf(answer) } satisfies Card);
+          if (newest.message !== idOf(answer))
+            this.#kept.put(cardKey(what.card), { ...newest, message: idOf(answer) } satisfies Card);
         }
         return outcome(answer);
       }

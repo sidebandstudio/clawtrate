@@ -344,10 +344,10 @@ export abstract class InstallationRoom implements InstallationPort {
   /** How long each kind of kept id stays. */
   protected readonly keeps: Record<string, number> = { "seen:": KEEP_MS, "day:": DAY };
 
-  protected plan(time: number): void {
+  protected plan(time: number, anew = false): void {
     const { kept } = this.host;
     const planned = kept.get<number>("wake");
-    if (planned !== undefined && planned > this.parts.now() && planned <= time) return;
+    if (!anew && planned !== undefined && planned > this.parts.now() && planned <= time) return;
     kept.put("wake", time);
     kept.wakeAt(time);
   }
@@ -355,7 +355,6 @@ export abstract class InstallationRoom implements InstallationPort {
   async wake(): Promise<void> {
     const { kept } = this.host;
     const now = this.parts.now();
-    kept.delete("wake");
     let next = sweep(kept, this.keeps, now);
     let engineId: string | undefined;
     for (const [name, hold] of kept.list<Hold>("hold:"))
@@ -363,7 +362,8 @@ export abstract class InstallationRoom implements InstallationPort {
         kept.delete(name);
         engineId = hold.engineId;
       } else next = Math.min(next, hold.until);
-    if (next < Infinity) this.plan(Math.max(next, now + 1_000));
+    if (next < Infinity) this.plan(Math.max(next, now + 1_000), true);
+    else kept.delete("wake");
     await this.leave(engineId);
   }
 }

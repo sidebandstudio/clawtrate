@@ -419,8 +419,8 @@ describe("A mention in a server", () => {
   it("#4187: once a person's day is used up a mention leaves one line, and Stop still goes through", async () => {
     const { engine, message } = await mentioned();
     const stop = () => server.press(`stop ${message.id}`, message.id);
-    // Presses count too.
-    for (let one = 1; one < EVENTS_A_DAY; one += 1) expect(await stop()).toEqual({ type: 6 });
+    // Presses count too, and so did the command that linked the channel.
+    for (let one = 2; one < EVENTS_A_DAY; one += 1) expect(await stop()).toEqual({ type: 6 });
     await server.world.host.settled();
     const before = engine.deliveries.length;
     server.gateway.happen("MESSAGE_CREATE", server.message());
