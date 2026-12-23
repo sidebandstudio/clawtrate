@@ -7908,7 +7908,41 @@ describe("the iOS app", () => {
         };
         if (await shoot()) await typeJob("default");
         await typeJob("ax5");
-        const typing = await layout();
+        // A reading taken while the sheet still moves can find it where it doesn't stay: measure
+        // only once two readings in a row agree on where `ids` are. One reading can take longer than
+        // the usual minute on a busy Mac, so the wait has room for two, and the log has each one's
+        // time and what it found: whether the sheet moved, or there was no second reading.
+        const atRest = (name: string, ids: readonly string[]) => {
+          let last: string | undefined;
+          let reading = 0;
+          let began = performance.now();
+          return waitForLayout(
+            `${name}: ${ids.join(", ")} at rest`,
+            (at) => {
+              const now = JSON.stringify(ids.map((id) => at.get(id) ?? null));
+              const settled = ids.every((id) => at.has(id)) && now === last;
+              const found = ids.map((id) => {
+                const boxes = at.get(id)?.map(({ y1, y2 }) => `${y1} to ${y2}`);
+                return `${id} ${boxes?.join(" and ") ?? "not seen"}`;
+              });
+              const took = Math.round((performance.now() - began) / 1000);
+              const clock = new Date().toISOString().slice(11, 19);
+              console.log(
+                `${clock} ${name}, reading ${(reading += 1)}: ${took} s, ${found.join(", ")}`,
+              );
+              last = now;
+              began = performance.now();
+              return settled ? at : null;
+            },
+            { ms: 180_000 },
+          );
+        };
+        const typing = await atRest("the job typed", [
+          "new-bot-close",
+          "new-bot-job",
+          "new-bot-foot",
+          "new-bot-next",
+        ]);
         const [field] = typing.get("new-bot-job")!;
         const [typingFoot] = typing.get("new-bot-foot")!;
         // Under the header, above the foot that sits on the keyboard, with Next whole in it.
@@ -7924,7 +7958,7 @@ describe("the iOS app", () => {
         ] as const) {
           // Measured once the reveal's scroll has settled, as a person sees it.
           await steps(`engine-new-bot-job-ax5-${at}`, [{ inputText: more }, still]);
-          const grown = await layout();
+          const grown = await atRest(`the job ${at}`, ["new-bot-job", "new-bot-foot"]);
           const [tall] = grown.get("new-bot-job")!;
           expect(tall!.y2, `the job's last line, ${at}`).toBeLessThanOrEqual(
             grown.get("new-bot-foot")![0]!.y1,
@@ -7947,7 +7981,7 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-new-bot-account-ax5", "dark");
         // The foot keeps to its share of the sheet, and the accounts scroll into reach above it.
-        const picking = await layout();
+        const picking = await atRest("the accounts", ["new-bot", "new-bot-foot"]);
         const [foot] = picking.get("new-bot-foot")!;
         expect(foot!.y2 - foot!.y1).toBeLessThanOrEqual(picking.get("new-bot")![0]!.y2 * 0.36);
         const codex = { id: "new-bot-account", text: ".*Codex.*" };
@@ -7956,7 +7990,7 @@ describe("the iOS app", () => {
           tap(codex),
         ]);
         await shoot("engine-new-bot-account-chosen-ax5", "dark");
-        const chosen = await layout();
+        const chosen = await atRest("Codex chosen", ["new-bot-account", "new-bot-foot"]);
         const [row] = chosen.get("new-bot-account")!.filter((box) => /Codex/.test(box.text));
         expect(row!.y2).toBeLessThanOrEqual(chosen.get("new-bot-foot")![0]!.y1);
         await steps("engine-new-bot-ax5-close", [
@@ -10949,6 +10983,92 @@ describe("the iOS app", () => {
         capture("engine-help-routine-sheet"),
         tap({ id: "help-close" }),
         waitGone(sheet, 10_000),
+      ]);
+    },
+  );
+
+  it(
+    "#1649: on the engine: on iPhone, a joined phone's Get help says where a moved folder is fixed, offers Reconnect while the engine is out of reach, and checks again once it's back",
+    { tags: ["engine"] },
+    async () => {
+      const { url, credential } = ownEngine();
+      onTestFinished(() => engineRemoveBots(url, credential, ["Tansy"]));
+      // The bot runs on a subscription of this check's own, whose folder then goes: its run fails.
+      const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-potting-shed-"));
+      onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+      const {
+        made: [shed],
+      } = await engineSubscription(url, credential, "Potting shed", home);
+      onTestFinished(async () => void (await engineRemoveSubscription(url, credential, shed!)));
+      const [tansy] = await engineBots(url, credential, ["Tansy"]);
+      await engineCommand(url, credential, "bot.update", { botId: tansy, subscription: shed });
+      rmSync(home, { recursive: true, force: true });
+      const key = await engineTask(url, credential, tansy!, "Plan the beds", "Shed check");
+      // Joined through a proxy of the check's own, which puts the engine out of reach. A joined
+      // phone manages the engine but isn't the owner's app, which alone confirms a folder.
+      const proxy = new EngineProxy(url, "pair");
+      onTestFinished(() => proxy.cut());
+      const through = new URL(await proxy.start());
+      // The joins check counts the devices the engine lets in: this one goes once the check ends.
+      onTestFinished(async () => void (await revokeDevices(url, credential)));
+      launch({ fresh: true, engine: "joined" });
+      const link = await engineLink(url, credential, through.host);
+      await withSetupCode("engine-help-join", link, () =>
+        steps("engine-help-join", [
+          waitFor({ id: "welcome" }, 120_000),
+          scrollTo({ id: "paste-setup-code" }, "DOWN"),
+          tap({ id: "paste-setup-code" }),
+          typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+          { pressKey: "Enter" },
+          waitFor({ id: "setup-code-review" }),
+          scrollTo({ id: "connect-setup-code" }, "DOWN"),
+          tap({ id: "connect-setup-code" }),
+          waitFor({ id: "home" }, 120_000),
+        ]),
+      );
+      const moved = "Potting shed's folder moved or changed, so nothing starts on it.";
+      // In place of Confirm folder, under the line and in the row's spoken label.
+      const instead = {
+        text: `Problem: ${lit(moved)} ${lit(`Fix this on ${ENGINE_COMPUTER}.`)} .+`,
+      };
+      const reconnect = { id: "help-engine-fix", text: "Reconnect" };
+      const away = "Clawtrate isn't connected to your bots' engine.";
+      await picturedSteps("engine-help-instead", [
+        homeRow({ id: `bot-${tansy}` }),
+        ...openBotTasks(tansy!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        scrollTo({ id: "turn-error-help", text: "Get help" }, "DOWN", 120_000),
+        still,
+        tap({ id: "turn-error-help" }),
+        waitFor({ id: "help-subscription", text: lit(moved) }, 60_000),
+        see(instead),
+        notSee({ id: "help-subscription-fix" }),
+        notSee(reconnect),
+        capture("engine-help-instead"),
+      ]);
+      await proxy.cut();
+      try {
+        // The sheet checks again by itself as the connection goes, and offers the window's own
+        // Reconnect, which dials at once even while nothing answers.
+        await picturedSteps("engine-help-reconnect", [
+          waitFor({ id: "help-engine", text: lit(away) }, 60_000),
+          see({ text: `Problem: ${lit(away)} .+` }),
+          notSee({ id: "help-subscription" }),
+          see(reconnect),
+          capture("engine-help-reconnect"),
+          tap(reconnect),
+        ]);
+      } finally {
+        await reset(() => proxy.restore());
+      }
+      // Back, it checks again by itself: the bot's rows, and no Reconnect.
+      await steps("engine-help-back", [
+        waitFor({ id: "help-subscription", text: lit(moved) }, 120_000),
+        see(instead),
+        notSee(reconnect),
+        tap({ id: "help-close" }),
+        waitGone({ id: "help-sheet" }, 10_000),
       ]);
     },
   );

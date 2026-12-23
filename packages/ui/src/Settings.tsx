@@ -404,7 +404,14 @@ export function Settings({
   const [phoneAsk, setPhoneAsk] = useState(0);
   // The subscription whose page Usage opened in Providers: its way back is to Usage.
   const [fromUsage, setFromUsage] = useState<{ account: string } | null>(null);
-  const setSection = (next: Section, phone = false, fromUsage: string | null = null) => {
+  // Updates' rows of computers: each opens Computers at that computer's page.
+  const [machineAsk, setMachineAsk] = useState<Pick<Machine, "kind" | "homeId"> | null>(null);
+  const setSection = (
+    next: Section,
+    phone = false,
+    fromUsage: string | null = null,
+    machine?: Pick<Machine, "kind" | "homeId">,
+  ) => {
     // Focus the mounted heading during navigation, before the next key can reach a control.
     flushSync(() => {
       setSectionState(next);
@@ -412,6 +419,7 @@ export function Settings({
       setPageState(null);
       setPane("section");
       if (phone) setPhoneAsk((n) => n + 1);
+      if (machine) setMachineAsk({ ...machine });
     });
     find("#b-section-title")?.focus();
   };
@@ -711,6 +719,7 @@ export function Settings({
     initialMachine,
     phoneAsk,
     onPhone: () => setSection("gateway", true),
+    machineAsk,
   });
 
   // This copy's version, beside Updates in the list and on its page. A Beta build numbered with
@@ -835,7 +844,13 @@ export function Settings({
           title: "Updates",
           back: toNav,
           foot: null,
-          body: <UpdatesPage waitingMessages={waitingMessages} {...updateReading} />,
+          body: (
+            <UpdatesPage
+              waitingMessages={waitingMessages}
+              onOpenComputer={(machine) => setSection("gateway", false, null, machine)}
+              {...updateReading}
+            />
+          ),
         };
       case "gateway":
         return engine ? enginePane : { title: "Gateway", back: toNav, body: null, foot: null };

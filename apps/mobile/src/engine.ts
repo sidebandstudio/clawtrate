@@ -162,6 +162,8 @@ export function engineClient(
     showsFiles: true,
     // A computer's page shows the code that marks this iPhone as the owner's own (`own-mark.ts`).
     showsMarkCode: true,
+    // A message pressed behind one still sending shows at once as waiting (#4719).
+    holdsQueued: true,
     // Said after each welcome: only a device on another computer may let a new one in.
     here: false,
     // Only to say that something waits: its card is answered on the computer for now (#4898).

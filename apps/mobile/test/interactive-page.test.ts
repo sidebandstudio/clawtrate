@@ -237,6 +237,19 @@ it("#3227: the page's WebView goes nowhere, keeps nothing, and hears only the pa
   expect(web.injected).toHaveLength(2);
 });
 
+it("#4885: a page holds 240 points while it loads, then takes the height it reports", async () => {
+  const { say, height, button } = await mount();
+  expect(height()).toBe(240);
+  expect(button("interactive-page-box").props.style.opacity).toBe(0);
+  await say({ ready: true });
+  expect(height()).toBe(240);
+  await say({ height: 183 });
+  expect(height()).toBe(183);
+  expect(button("interactive-page-box").props.style.opacity).toBe(1);
+  await say({ height: 900 });
+  expect(height()).toBe(900);
+});
+
 it("#3227: Expand shows the same running page full screen, and Close brings it back as it was", async () => {
   const { drawn, view, say, button } = await mount();
   await say({ ready: true });
@@ -289,8 +302,8 @@ it("#4288: a page held past the limit says it hasn't started yet, and is shown o
     expect(button("interactive-page-expand").props.disabled).toBe(true);
     await act(async () => void vi.advanceTimersByTime(10_000));
     expect(notes()).toEqual([PAGE_WORDS.notYet]);
-    // Still starting at its size, in the same WebView.
-    expect(height()).toBe(720);
+    // Still starting in its place, in the same WebView.
+    expect(height()).toBe(240);
     expect({ mounts: web.mounts, unmounts: web.unmounts }).toEqual({ mounts: 1, unmounts: 0 });
 
     // Try again loads it afresh, with its full time again.
@@ -406,12 +419,12 @@ it("#4229: a revision that can't be read leaves the version before it drawn, say
   chat.set(items(first));
   const page = await mount(first);
   await page.say({ ready: true });
-  await page.say({ height: 240 });
+  await page.say({ height: 300 });
   await page.say({ started: true });
   await act(async () => chat.set(items(first, second)));
 
   expect(opens()).toEqual([opened("plan-1")]);
-  expect(page.height()).toBe(240);
+  expect(page.height()).toBe(300);
   expect(page.button("interactive-page-failed").props.children).toBe("Couldn't read it.");
   chat.unreadable.clear();
   await act(async () => page.button("interactive-page-retry").props.onPress({ nativeEvent: {} }));
@@ -436,7 +449,7 @@ it("#4229: what a replaced version says late is never taken as the revision's", 
   chat.set(items(first));
   const page = await mount(first);
   await page.say({ ready: true });
-  await page.say({ height: 240 });
+  await page.say({ height: 300 });
   await page.say({ started: true });
   await act(async () => chat.set(items(first, second)));
   const row = await mount(second);
@@ -448,7 +461,7 @@ it("#4229: what a replaced version says late is never taken as the revision's", 
   expect(row.drawn.toJSON()).toBeNull();
   expect(opens()).toEqual([opened("trip-1"), opened("trip-2")]);
   expect(page.button("interactive-page-loading").props.children).toBe(PAGE_WORDS.loading);
-  expect(page.height()).toBe(240);
+  expect(page.height()).toBe(300);
 
   await page.say({ started: true });
   expect(row.button("interactive-page-revised")).toBeTruthy();

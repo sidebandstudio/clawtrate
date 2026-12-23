@@ -28,6 +28,7 @@ import {
   type MachineStore,
 } from "../../src/host/machines.ts";
 import {
+  botHome,
   sealedComputerStore,
   withOtherComputer,
   type ComputerStore,
@@ -319,6 +320,37 @@ describe("several computers", () => {
     const computers = await sealedComputerStore(files.computers, fakeBox()).load();
     expect(1 + (computers?.others?.length ?? 0)).toBe(2);
     expect(NAMES.every((name) => kept.some((each) => each.name === name))).toBe(true);
+  });
+
+  it("#4658: each connected computer's entry says its own engine's version, and none is said of one not connected", async () => {
+    const { runtime } = await four();
+    const clients = await connectedEach(runtime);
+    const said = Object.fromEntries(
+      runtime.client.state.botHomes!.map((home) => [home.name, home.engineVersion]),
+    );
+    for (const name of NAMES) {
+      expect(said[name]).toBeTruthy();
+      expect(said[name]).toBe(clients[name]!.state.connection.serverVersion);
+    }
+    const { state } = clients.box!;
+    const away = { ...state, connection: { ...state.connection, status: "reconnecting" as const } };
+    expect(botHome("box", "box", "ssh", false, state).engineVersion).toBe(said.box);
+    expect(botHome("box", "box", "ssh", false, away).engineVersion).toBeUndefined();
+  });
+
+  it("#4658: a computer's entry says where its own engine's update stands, and follows it", async () => {
+    const { runtime } = await four();
+    const clients = await connectedEach(runtime);
+    const said = (name: string) =>
+      runtime.client.state.botHomes!.find((home) => home.name === name)!.engineUpdate;
+    for (const name of NAMES) expect(said(name)).toBeUndefined();
+    clients.box!.engineUpdate.check();
+    await until(runtime.client.store, () => {
+      const phase = said("box")?.phase;
+      return phase !== undefined && phase !== "checking";
+    });
+    expect(said("box")).toEqual(clients.box!.state.engineUpdate);
+    for (const name of NAMES.filter((each) => each !== "box")) expect(said(name)).toBeUndefined();
   });
 
   it("switches the current home among them, and back to this Mac", async () => {

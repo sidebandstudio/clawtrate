@@ -179,8 +179,10 @@ function PageSheet({
   const first = versions[0]!.artifactId!;
   const title = titleOf(shownFile);
   const missed = reads.get(versions.at(-1)!.artifactId!);
-  // As preview_page starts, until the page says how tall it is.
-  const [height, setHeight] = useState(720);
+  // Until the page says how tall it is. The page itself still starts in a 720-point frame, as
+  // preview_page does (`page-host.mts`); this only holds its place, low so a short page doesn't
+  // push the bot's words off the screen while it loads (#4885).
+  const [height, setHeight] = useState(240);
   const [ready, setReady] = useState(false);
   const [started, setStarted] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);

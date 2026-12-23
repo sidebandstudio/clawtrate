@@ -130,6 +130,7 @@ describe("how Claude Code is started", () => {
         CLAUDE_CODE_DISABLE_CRON: "1",
         CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
         CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
+        CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
         CLAUDE_CODE_AUTO_CONNECT_IDE: "0",
         ENABLE_CLAUDEAI_MCP_SERVERS: "false",
       },

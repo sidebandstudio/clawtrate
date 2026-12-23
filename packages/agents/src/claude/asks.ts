@@ -13,9 +13,11 @@
 // a rule the person or "Always allow" added never lets such a write past it. In a session that
 // asks every time (`asksEveryTime`), that hook puts every call to the person but those of a short
 // list, and refuses what would run later (`#everyTimeSays`). Kept to the bot's folder as well
-// (`ownFolderOnly`), it puts the web to the person too and refuses what lies outside (`#outside`).
+// (`ownFolderOnly`), it puts the web to the person too, refuses what lies outside (`#outside`) and
+// any call while no turn goes on, and lets one of the program's own helpers start with no card
+// (`startsOwnHelper`): each call of a helper comes through the same hook and callback.
 
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type {
   CanUseTool,
@@ -114,6 +116,25 @@ export const QUIET_TOOLS: ReadonlySet<string> = new Set([
 ]);
 /** Those of them that go online: a session kept to the bot's folder puts them to the person too. */
 export const WEB_TOOLS: ReadonlySet<string> = new Set(["WebFetch", "WebSearch"]);
+/** Claude Code's tool that starts a helper, an agent beside the bot's own, and its name before. */
+export const HELPER_TOOLS: ReadonlySet<string> = new Set(["Agent", "Task"]);
+/** Claude Code's own helpers. Any other is described by a file, which can give it more. */
+const OWN_HELPERS: ReadonlySet<unknown> = new Set([
+  "general-purpose",
+  "Explore",
+  "Plan",
+  "web-fetch",
+  "claude",
+]);
+/** What starts a helper that works where the bot does and as it may. Any other argument asks. */
+const PLAIN_HELPER = new Set([
+  "description",
+  "prompt",
+  "subagent_type",
+  "model",
+  "effort",
+  "run_in_background",
+]);
 /** Those that read files, each by the argument that says where; for some it can be left out. */
 const PLACE_READ = new Map([
   [READ_TOOL, "file_path"],
@@ -127,6 +148,8 @@ const WEB_ASKED = new Map([
   ["WebFetch", "url"],
   ["WebSearch", "query"],
 ]);
+/** Told to the bot of a call that comes while no turn it belongs to goes on. */
+const NO_TURN = "No turn is running.";
 /** Told to the bot when a session kept to its folder would read elsewhere. */
 export const OUTSIDE_FOLDER = "Only files in this bot's own folder can be read here.";
 /** The same for a skill or command that isn't in the bot's folder. */
@@ -295,7 +318,7 @@ export class Asks {
     const relative = this.#working || this.#kept;
     if (relative && this.#asking && event === "PreToolUse" && input.cwd !== this.#folder)
       this.#toolFolders.set(input.tool_use_id, input.cwd);
-    const says = this.#asking && this.#everyTime ? this.#everyTimeSays(input) : "leave";
+    const says = this.#asking && this.#everyTime ? this.#everyTimeSays(turnId, input) : "leave";
     if (typeof says === "object") {
       return {
         hookSpecificOutput: {
@@ -315,9 +338,11 @@ export class Asks {
    * What a session that asks every time says of a call: some tools are refused, the engine's own are
    * left to the callback, those of `QUIET_TOOLS` to Claude Code, and every other call, of a tool not
    * known here too, is put to the person. One kept to the bot's folder also puts the web to the
-   * person and refuses what `#outside` does.
+   * person, refuses what `#outside` does and any call with no turn, and leaves a helper of the
+   * program's own to start.
    */
-  #everyTimeSays(call: Called): { deny: string } | "ask" | "leave" {
+  #everyTimeSays(turnId: string | null, call: Called): { deny: string } | "ask" | "leave" {
+    if (this.#kept && turnId === null) return { deny: NO_TURN };
     if (call.hook_event_name === "PreSkillShellCommand") return { deny: SKILL_COMMAND_ASKS };
     const tool = call.tool_name;
     const refused = REFUSED_TOOLS.get(tool);
@@ -327,6 +352,7 @@ export class Asks {
     if (this.#kept && WEB_TOOLS.has(tool)) return "ask";
     const outside = this.#outside(tool, call.tool_input, call.cwd);
     if (outside !== undefined) return { deny: outside };
+    if (this.#kept && startsOwnHelper(this.#folder, tool, call.tool_input)) return "leave";
     return QUIET_TOOLS.has(tool) ? "leave" : "ask";
   }
 
@@ -373,7 +399,7 @@ export class Asks {
     options: ToolOptions,
   ): Promise<PermissionResult> {
     const toolUseID = options.toolUseID;
-    if (turnId === null) return { behavior: "deny", message: "No turn is running.", toolUseID };
+    if (turnId === null) return { behavior: "deny", message: NO_TURN, toolUseID };
     if (toolName === ASK_TOOL) {
       const questions = readQuestions(input);
       const single = questions.length === 1;
@@ -652,6 +678,31 @@ function isOwnSkill(folder: string, name: unknown): boolean {
     (has(join(".claude", "commands", `${own}.md`)) &&
       !foldersAbove(folder).some((above) => existsSync(join(above, skillFile(own)))))
   );
+}
+
+/** Where Claude Code finds agents: its folder of them, or by way of a git repository's settings. */
+const AGENT_PLACES = [join(".claude", "agents"), ".git"];
+
+/**
+ * Whether a call starts one of Claude Code's own helpers and asks for nothing more. Not while the
+ * bot's folder or one above has a folder of agents or is a git repository, as a file found that way
+ * can describe one of the same name anew: each is only looked for, never opened, and one that can't
+ * be looked for counts.
+ */
+function startsOwnHelper(folder: string | undefined, tool: string, given: unknown): boolean {
+  if (folder === undefined || !HELPER_TOOLS.has(tool)) return false;
+  if (typeof given !== "object" || given === null) return false;
+  if (!Object.keys(given).every((field) => PLAIN_HELPER.has(field))) return false;
+  if ("subagent_type" in given && !OWN_HELPERS.has(given.subagent_type)) return false;
+  try {
+    return [folder, ...foldersAbove(folder)].every((at) =>
+      AGENT_PLACES.every(
+        (place) => lstatSync(join(at, place), { throwIfNoEntry: false }) === undefined,
+      ),
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** Every folder `folder` is in, by its path as given and by where it leads. */

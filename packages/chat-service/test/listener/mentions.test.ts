@@ -467,6 +467,21 @@ describe("A mention in a server", () => {
     expect(JSON.stringify(server.gateway.asked)).not.toContain(FACE.name);
   });
 
+  it("#4187: a run that a change in Clawtrate ended leaves its line saying that no answer was posted, also when the listener was away", async () => {
+    const { delivery, engine, listener } = await mentioned();
+    const thread = delivery.threadId;
+    await soon(() => expect(server.gateway.texts(thread)).toEqual([LINES.serverWorking()]));
+    listener.stop();
+    await listener.done;
+    await server.send(engine, delivery, { as: "status", status: "failed", why: "changed" });
+    await server.world.host.settled();
+    expect(server.gateway.texts(thread)).toEqual([LINES.serverWorking()]);
+    await server.ready(server.listen());
+    server.world.pass(MINUTE);
+    await server.world.host.tick();
+    expect(server.gateway.texts(thread)).toEqual(["No answer was posted."]);
+  });
+
   it("#4187: after Stop the line says so too when the wait for it ends a little early by the clock", async () => {
     const { engine, message, delivery } = await mentioned();
     await soon(() => expect(server.gateway.texts(message.id)).toEqual([LINES.serverWorking()]));
@@ -880,6 +895,19 @@ describe("A direct message", () => {
     expect(server.gateway.texts(DIRECT)).toEqual(["canary-there"]);
     await server.send(engine, delivery, { as: "status", status: "done" });
     expect(server.gateway.texts(DIRECT)).toEqual(["canary-there"]);
+  });
+
+  it.each([
+    ["changed", "This stopped because the bot's settings here changed in Clawtrate. Ask again."],
+    // One that an engine newer than this service gives.
+    ["canary", `${FACE.name} couldn't answer this. Ask again.`],
+  ])("#4187: says why there is no answer (%s)", async (why, line) => {
+    const engine = await direct();
+    server.gateway.happen("MESSAGE_CREATE", server.direct("canary-hello"));
+    const delivery = await engine.seen("event");
+    await soon(() => expect(server.gateway.texts(DIRECT)).toEqual([LINES.working(FACE.name)]));
+    await server.send(engine, delivery, { as: "status", status: "failed", why });
+    expect(server.gateway.texts(DIRECT)).toEqual([line]);
   });
 
   it("#4187: too long for a bot is told so, and doesn't reach it", async () => {

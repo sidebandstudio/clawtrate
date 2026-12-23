@@ -152,9 +152,9 @@ function UpdatePanel({
 
 /**
  * The update button, while the update has something to say. "Update available" and "Restart
- * to Update" open the panel, as do "Engine update" and "Updating engine…". Restarting the app
- * can't be pressed. Every other state opens Updates. Restart asks first only while something unsent would
- * be lost: a message, a file or a passage.
+ * to Update" open the panel, as do "Engine update", "Updating engine…" and "Engine update waiting".
+ * Restarting the app can't be pressed. Every other state opens Updates. Restart asks first only
+ * while something unsent would be lost: a message, a file or a passage.
  */
 export function UpdateButton({
   reading,
@@ -180,6 +180,7 @@ export function UpdateButton({
     (!!reading.engine && (!reading.engineNewest || openPanel === "engine")) || reading.engineFailed,
     reading.engineUpdating,
     result !== null,
+    reading.engineWaits,
   );
   const s = reading.snapshot;
   const capability = s && restartCapability(s);
@@ -274,6 +275,8 @@ export function UpdateAnnouncer({ reading }: { reading: Reading }) {
     reading.pending,
     (!!reading.engine && !reading.engineNewest) || reading.engineFailed,
     reading.engineUpdating,
+    false,
+    reading.engineWaits,
   );
   const state = entry?.state ?? null;
   const [said, setSaid] = useState<{ state: string | null; text: string }>({

@@ -13,12 +13,14 @@ import {
   type ConnectStage,
   type ConnectionState,
   type HelpCheck,
+  type HelpFix,
   type HelpRepair,
   type HelpState,
   type HostInfo,
   type SetupState,
 } from "@clawtrate/core";
 import { shownComputer } from "@clawtrate/engine/computer-name";
+import { ENGINE_AGENT_NAMES } from "./bots/words.ts";
 
 /** Get help's own words, on the Mac's panel and the iPhone's sheet alike. */
 export const HELP_WORDS = {
@@ -38,6 +40,25 @@ export const OUTCOME_WORDS: Record<HelpCheck["outcome"], string> = {
   waiting: "In progress",
   unknown: "Not known",
 };
+
+/** The agent a repair's subscription (`<agent>:<subscription>`) runs on. */
+export const agentOf = (account: string): string => account.slice(0, account.indexOf(":"));
+
+/** Each repair's button, as the app's own pickers are named. */
+export function fixLabel(check: HelpCheck, fix: HelpFix): string {
+  if (fix === "model") return "Change model";
+  if (fix === "account") return "Change account";
+  if (fix === "connect") return check.id === "sign-in" ? "Sign in again" : "Connect an account";
+  if (fix === "sign-in") return "Sign in";
+  if (fix === "install") {
+    const agent = agentOf(check.account ?? "");
+    return `Install ${ENGINE_AGENT_NAMES[agent] ?? agent}`;
+  }
+  if (fix === "subscription") return "Change subscription";
+  if (fix === "confirm-folder") return "Confirm folder";
+  if (fix === "reconnect") return "Reconnect";
+  return "Read again";
+}
 
 export const REPAIR_WORDS: Record<HelpRepair, string> = {
   restored: "Your gateway answers again.",

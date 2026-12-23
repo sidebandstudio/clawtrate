@@ -2,7 +2,8 @@
 // engine's client records.
 import { initialState, type ClawtrateState, type EngineUpdateState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { engineState } from "../src/settings/UpdatesPage.tsx";
+import { engineState, otherState } from "../src/settings/UpdatesPage.tsx";
+import type { Machine } from "../src/setup/MachinesSection.tsx";
 
 function at(
   engineUpdate?: EngineUpdateState,
@@ -67,5 +68,89 @@ describe("Settings › Updates, Your computers", () => {
     expect(words(undefined, false, "pairing")).toBeNull();
     expect(words(undefined, false, "disconnected")).toBeNull();
     expect(words({ phase: "current", current: "0.1.0" }, false, "disconnected")).toBeNull();
+  });
+
+  it("#4658: another computer says Older than this app or how it is away, and nothing while it is connected and not older", () => {
+    const other = (change: Partial<Machine>, behind = false) =>
+      otherState(
+        {
+          kind: "code",
+          name: "studio",
+          current: false,
+          how: "code",
+          state: "connected",
+          ...change,
+        },
+        behind,
+      );
+    expect(other({}, true)).toEqual({ words: "Older than this app", tone: "warn" });
+    expect(other({})).toBeNull();
+    expect(other({ state: "offline" })).toEqual({ words: "Offline", tone: "off" });
+    expect(other({ state: "offline", connecting: true })?.words).toBe("Connecting…");
+    expect(other({ state: "ended" })).toEqual({ words: "Not connected", tone: "danger" });
+  });
+
+  it("#4658: an engine is said the same of wherever the bots live, by its own check and not its version alone", () => {
+    const updates: EngineUpdateState[] = [
+      { phase: "checking" },
+      { phase: "available", current: "0.1.0", newest: "0.2.0" },
+      { phase: "current", current: "0.1.0" },
+      { phase: "waiting" },
+      { phase: "updating" },
+      { phase: "updating", waitsForBots: true },
+      { phase: "restarting" },
+      { phase: "updated", from: "0.1.0", to: "0.2.0" },
+      { phase: "updated", from: "0.1.0", to: "0.2.0", atNextStart: true },
+      { phase: "rolled-back", version: "0.1.0" },
+      { phase: "failed", reason: "bad-download", asked: true },
+      { phase: "failed", reason: "not-supported" },
+    ];
+    const there = (engineUpdate: EngineUpdateState, state: Machine["state"] = "connected") =>
+      otherState(
+        { kind: "code", name: "studio", current: false, how: "code", state, engineUpdate },
+        true,
+      );
+    for (const update of updates)
+      expect(there(update)).toEqual(engineState(at(update), true, false));
+    // Older than this app, and the newest there is: nothing to update, and not up to date either.
+    for (const update of [
+      { phase: "current", current: "0.1.0" },
+      { phase: "updated", from: "0.0.9", to: "0.1.0" },
+    ] as const)
+      expect(there(update)).toEqual({ words: "No newer version yet", tone: "off" });
+    expect(there({ phase: "current", current: "0.1.0" }, "offline")?.words).toBe("Offline");
+  });
+
+  it("#4658: a check of a version the computer no longer has says nothing, once it was updated from elsewhere", () => {
+    const at = (engineVersion: string, behind = false) =>
+      otherState(
+        {
+          ...{ kind: "code", name: "studio", current: false, how: "code", state: "connected" },
+          engineVersion,
+          engineUpdate: { phase: "available", current: "0.1.0", newest: "0.2.0" },
+        },
+        behind,
+      );
+    expect(at("0.1.0")?.words).toBe("Update available");
+    expect(at("0.2.0")).toBeNull();
+    expect(at("0.1.5", true)?.words).toBe("Older than this app");
+  });
+
+  it("#4658: an update that waits for bots before its restart says so, and away only that the computer is", () => {
+    const waits: EngineUpdateState[] = [
+      { phase: "updating", waitsForBots: true },
+      { phase: "waiting" },
+    ];
+    for (const engineUpdate of waits) {
+      const other = { kind: "code", name: "studio", current: false, how: "code" } as const;
+      expect(engineState(at(engineUpdate), true, false)).toEqual({
+        words: "Waiting for bots",
+        tone: "off",
+      });
+      expect(otherState({ ...other, state: "connected", engineUpdate }, true)?.words).toBe(
+        "Waiting for bots",
+      );
+      expect(otherState({ ...other, state: "offline", engineUpdate }, true)?.words).toBe("Offline");
+    }
   });
 });

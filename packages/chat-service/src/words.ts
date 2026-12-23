@@ -86,6 +86,7 @@ export const FAILED: Record<ChatFailed["why"], (bot: string) => string> = {
   look: (bot) => `${bot} couldn't answer this. You can see why in Clawtrate.`,
   again: (bot) => `${bot} couldn't answer this. Ask again.`,
   kept: (bot) => `${bot}'s whole answer is in Clawtrate.`,
+  changed: () => "This stopped because the bot's settings here changed in Clawtrate. Ask again.",
 };
 /** The same with the time a limit ends, which `at` writes as its service shows one. */
 export const failedLine = (

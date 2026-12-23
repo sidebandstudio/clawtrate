@@ -625,6 +625,20 @@ describe("Discord", () => {
     ]);
   });
 
+  it.each([
+    ["changed", "This stopped because the bot's settings here changed in Clawtrate. Ask again."],
+    // One that an engine newer than this service gives.
+    ["canary", "Otto couldn't answer this. Ask again."],
+  ])("#4187: why a command has no answer is said in its own answer (%s)", async (why, line) => {
+    const engine = await world.engine({}, own);
+    await shared(engine);
+    await world.post(ask("where?"));
+    const delivery = await engine.seen("event", (one) => one.kind === "message");
+    const failed = { as: "status", status: "failed", why };
+    expect(await send(engine, delivery, failed)).toMatchObject({ value: { outcome: "posted" } });
+    expect(answers().at(-1)).toMatchObject({ call: EDIT, body: { content: line } });
+  });
+
   it("#4187: after fifteen minutes a command can't be answered any more", async () => {
     const engine = await world.engine({}, own);
     await link(engine);

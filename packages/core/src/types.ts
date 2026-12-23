@@ -2029,6 +2029,10 @@ export type BotHome = {
    */
   connecting?: true;
   gatewayId?: string | null;
+  /** Its engine's version, as that engine says it, while it is connected. */
+  engineVersion?: string;
+  /** Where that engine's own update stands, as `engineUpdate` says it where the bots live. */
+  engineUpdate?: EngineUpdateState;
   bots: Bot[];
   tasksByBot: Record<string, Task[]>;
   sidebar?: SidebarState;

@@ -1254,6 +1254,71 @@ it("#4187: a command and another server's tool close the accounts too, each with
   }
 });
 
+/** A helper, as its adapter reports one that started with no card. */
+const helper = (name = "Agent"): ScriptStep[] => {
+  const shown = { type: "work", id: `help-${name}`, kind: "tool_call", title: name } as const;
+  return [shown, { ...shown, status: "completed" }];
+};
+
+it("#4187: a helper that started with no card closes nothing by itself", async () => {
+  for (const name of ["Agent", "Task"]) {
+    const { f, linked } = await atWork();
+    const { turnId, taskId } = f.ask(linked, [...helper(name), calendar(), say("Lunch.")]);
+    await f.press(turnId, "allow_request");
+    await f.over(turnId);
+    expect(f.calls(turnId)[0]!.status, name).toBe("completed");
+    expect(f.record.view((state) => state.outside(taskId))).toBeUndefined();
+    // The next message of the chat neither.
+    const next = f.ask(linked, [calendar()]);
+    await f.press(next.turnId, "allow_request");
+    await f.over(next.turnId);
+    expect(f.calls(next.turnId)[0]!.status, name).toBe("completed");
+  }
+});
+
+it("#4187: what a helper did counts as the bot's own does: a page, a command, another server's tool", async () => {
+  for (const [steps, how] of [
+    [page(), "page"],
+    [asks("run", "command", "curl https://example.com"), "command"],
+    [asks("mail", "tool", "mcp__mail__read"), "words"],
+  ] as const) {
+    const { f, linked } = await atWork();
+    const { turnId, taskId } = f.ask(linked, [...helper(), ...steps, calendar()]);
+    await f.press(turnId, "allow_once");
+    await f.over(turnId);
+    expect(f.calls(turnId)[0]!.status, how).toBe("failed");
+    expect(f.record.view((state) => state.outside(taskId))).toBe(how);
+    expect(f.lines(taskId)[0]).toBe(CLOSED[how]);
+  }
+});
+
+it("#4187: a helper the person was asked about closes the accounts once allowed, and not when they said no", async () => {
+  for (const [option, closed] of [
+    ["allow_once", true],
+    ["decline", false],
+  ] as const) {
+    const { f, linked } = await atWork();
+    const { turnId, taskId } = f.ask(linked, [...asks("help", "tool", "Agent"), calendar()]);
+    await f.press(turnId, option);
+    if (!closed) await f.press(turnId, "allow_request");
+    await f.over(turnId);
+    expect(f.calls(turnId)[0]!.status, option).toBe(closed ? "failed" : "completed");
+    expect(f.record.view((state) => state.outside(taskId))).toBe(closed ? "words" : undefined);
+  }
+});
+
+it("#4187: a helper of an ordinary run in the same chat counts, as not all it did is told of", async () => {
+  const { f, linked } = await atWork();
+  const first = f.ask(linked);
+  await f.over(first.turnId);
+  await f.over(f.mine(first.taskId, helper()));
+  const next = f.ask(linked, [calendar()]);
+  await f.over(next.turnId);
+  expect(next.taskId).toBe(first.taskId);
+  expect(f.requests(next.turnId)).toEqual([]);
+  expect(f.calls(next.turnId)[0]!.status).toBe("failed");
+});
+
 it("#4187: the engine's own tools that show something from outside the chat close the accounts, and so does one nobody named yet", async () => {
   for (const [name, closed] of [
     ["read_t3_thread", true],
