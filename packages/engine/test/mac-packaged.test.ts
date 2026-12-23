@@ -120,6 +120,8 @@ it("#3348: a Mac check alone never wakes the app or downloads an installer", asy
   for (const state of [
     "ready",
     "missing",
+    "absent",
+    "old",
     "copies",
     "outside",
     "failed",
@@ -159,6 +161,11 @@ it.each([
     "missing",
     "Clawtrate isn't installed on studio. Put it in the Applications folder there and open it once, then ask again.",
   ],
+  [
+    "absent",
+    "Clawtrate isn't installed on studio. Put it in the Applications folder there and open it once, then ask again.",
+  ],
+  ["old", "Clawtrate on studio is too old for this. Update it there, then ask again."],
   ["failed", "Computer use is unavailable on studio."],
 ] as const)(
   "#4747: a bot on a background engine whose Mac answers %s is told so, with no card, app or installer",

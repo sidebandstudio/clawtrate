@@ -323,6 +323,9 @@ export const PROJECT: Record<string, Projector> = {
       ...(payload.limitLowered != null && {
         limitLowered: payload.limitLowered as NonNullable<Message["limitLowered"]>,
       }),
+      ...(payload.weekLowered != null && {
+        weekLowered: payload.weekLowered as NonNullable<Message["weekLowered"]>,
+      }),
       ...(payload.unfinished != null && {
         unfinished: payload.unfinished as NonNullable<Message["unfinished"]>,
       }),
@@ -561,8 +564,12 @@ export const PROJECT: Record<string, Projector> = {
       ...undone,
       messages: change(
         undone.messages,
-        (message) => message.limitLowered?.changeId === changeId,
-        (message) => ({ ...message, limitLowered: { ...message.limitLowered!, undone: true } }),
+        ({ limitLowered, weekLowered }) => (limitLowered ?? weekLowered)?.changeId === changeId,
+        ({ limitLowered, weekLowered, ...message }) => ({
+          ...message,
+          ...(limitLowered && { limitLowered: { ...limitLowered, undone: true } }),
+          ...(weekLowered && { weekLowered: { ...weekLowered, undone: true } }),
+        }),
       ),
     };
   },

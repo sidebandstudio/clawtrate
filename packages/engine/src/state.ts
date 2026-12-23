@@ -16,6 +16,7 @@ import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
 import { CONNECTION_PROJECTORS, connectionView, LOCAL_PERSON } from "./connections/record.ts";
 import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
+import { T3_PROJECTORS, t3View } from "./t3code/record.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
 import { chainOf } from "./tasks/chain.ts";
 import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
@@ -237,13 +238,14 @@ function keptLine(
   row: Row,
 ): Pick<
   Message,
-  "line" | "limitLowered" | "unfinished" | "weekLine" | "chatGiven" | "chatStopped"
+  "line" | "limitLowered" | "weekLowered" | "unfinished" | "weekLine" | "chatGiven" | "chatStopped"
 > {
   if (row.line_json == null) return { line: lineOf(row) };
   const line = JSON.parse(String(row.line_json)) as
     | TaskLine
     | NonNullable<
         | Message["limitLowered"]
+        | Message["weekLowered"]
         | Message["unfinished"]
         | Message["weekLine"]
         | Message["chatStopped"]
@@ -261,6 +263,7 @@ function keptLine(
     line.kind === "week-routine-skipped"
   )
     return { line: null, weekLine: line };
+  if (line.kind === "week-limit-lowered") return { line: null, weekLowered: line };
   return line.kind === "run-limit-lowered" ? { line: null, limitLowered: line } : { line };
 }
 
@@ -638,6 +641,7 @@ export function stateView(
     ...connectionView(db),
     ...subscriptionView(db),
     ...settingsView(db),
+    ...t3View(db),
   };
 }
 
@@ -722,6 +726,7 @@ export const PROJECTORS: Record<string, Projector> = {
     const line =
       event.payload.line ??
       event.payload.limitLowered ??
+      event.payload.weekLowered ??
       event.payload.unfinished ??
       event.payload.chatStopped ??
       weekLine ??
@@ -887,4 +892,5 @@ export const PROJECTORS: Record<string, Projector> = {
   ...SUBSCRIPTION_PROJECTORS,
   ...CONNECTION_PROJECTORS,
   ...SETTINGS_PROJECTORS,
+  ...T3_PROJECTORS,
 };

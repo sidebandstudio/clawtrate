@@ -159,6 +159,8 @@ export async function chatService() {
     /** Every connection tried, and the engine ids that signed in, in order. */
     tried: 0,
     signedIn: [] as string[],
+    /** The app's id at Slack, as a sign-in there gives it; undefined from a service that doesn't. */
+    appId: "A0CLAWTRATE" as string | undefined,
     socket: undefined as WebSocket | undefined,
     links: new Map<string, ChatServicePlace>(),
     faces: new Map<string, string>(),
@@ -372,7 +374,12 @@ export async function chatService() {
         // The person's own conversation alone, and no name of any place. Discord names the person.
         return void say(
           request.service === "slack"
-            ? { workspace: "Harbour", person: "", places: [{ place: DIRECT, name: "" }] }
+            ? {
+                workspace: "Harbour",
+                person: "",
+                ...(s.appId !== undefined && { appId: s.appId }),
+                places: [{ place: DIRECT, name: "" }],
+              }
             : { workspace: "", person: "Ana", places: [{ place: DISCORD_DIRECT, name: "" }] },
         );
       }
@@ -492,6 +499,9 @@ export async function chatService() {
 
 export type ChatStandIn = Awaited<ReturnType<typeof chatService>>;
 
+/** What a run says: its one message, or each step of it. */
+export type Said = string | readonly ScriptStep[];
+
 /** The real time and timers, and any step ahead of them a test takes. */
 export function steppedClock(): ServerClock & { advance(ms: number): void } {
   let ahead = 0;
@@ -574,7 +584,8 @@ export async function chatEngine(
     clock?: ReturnType<typeof steppedClock>;
     config?: ChatServiceConfig | null;
     pushUrl?: string;
-    answer?: (given: string) => string | readonly ScriptStep[];
+    /** One it has to wait for holds its run until then. */
+    answer?: (given: string) => Said | Promise<Said>;
     /** False for a program that doesn't take a Stop: the run then ends as failed. */
     stoppable?: boolean;
   } = {},
@@ -597,8 +608,8 @@ export async function chatEngine(
       }).openSession(input);
       const start = session.startTurn.bind(session);
       return Object.assign(session, {
-        startTurn: (given: Parameters<typeof start>[0]) => {
-          const said = answer(JSON.stringify(given));
+        startTurn: async (given: Parameters<typeof start>[0]) => {
+          const said = await answer(JSON.stringify(given));
           turns.push(typeof said === "string" ? [{ type: "say", pieces: [said] }] : said);
           return start(given);
         },

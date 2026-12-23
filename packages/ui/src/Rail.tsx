@@ -178,7 +178,7 @@ import {
   useWait,
 } from "./OtherComputer.tsx";
 import { addLinkWords } from "./link-words.ts";
-import { chatLinkTarget, LINK_WORDS } from "./chat-links.ts";
+import { chatLinkTarget, LINK_WORDS, type ChatDelivery } from "./chat-links.ts";
 import { dropQuotes } from "./quotes.ts";
 import { dragThread } from "./thread-links.ts";
 import { NeedsYou } from "./needs-you/NeedsYou.tsx";
@@ -2978,7 +2978,7 @@ export const Rail = memo(function Rail({
   const heldLink = useHeldChatLink();
   // A chat link opens its task as a press on its row does, on its own machine, and only adds its
   // words to the draft: sending them is the person's press. What it can't open, it says.
-  const openChatLink = useEffectEvent((delivery: NonNullable<typeof heldLink.link>) => {
+  const openChatLink = useEffectEvent((delivery: ChatDelivery) => {
     const target = chatLinkTarget(
       delivery,
       botHomes,
@@ -2997,7 +2997,8 @@ export const Rail = memo(function Rail({
   const linkReady = botsShown !== null && !!discovery.tasksRead;
   useEffect(() => {
     const delivery = heldLink.link;
-    if (!delivery || !linkReady) return;
+    // Settings' own (`ConnectionsLink`).
+    if (!delivery || delivery.status === "connections" || !linkReady) return;
     heldLink.done(delivery.id);
     openChatLink(delivery);
   }, [heldLink, linkReady]);

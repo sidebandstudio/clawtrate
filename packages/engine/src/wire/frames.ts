@@ -152,6 +152,20 @@ export interface Message {
     replacedBy?: string;
   };
   /**
+   * On the line that says its bot lowered its own weekly limit to `to` tokens with
+   * `set_week_limit`, or set a first one (`from` null): as `limitLowered` is for its daily run
+   * limit, and undone the same way. `from` is the whole limit that was there.
+   */
+  weekLowered?: {
+    kind: "week-limit-lowered";
+    botId: string;
+    changeId: string;
+    from: { tokens: number; pause: boolean; until: number | null } | null;
+    to: number;
+    undone: boolean;
+    replacedBy?: string;
+  };
+  /**
    * On a message the engine wrote in a bot team's chat, or a task under it: the run it asked
    * `fromBot` for, in `fromTask`, ended without finishing. Its text says so in plain words; it is
    * none of that bot's. Separate from `line`, as `missedRun` is. The bot's answer can still come,
@@ -270,6 +284,8 @@ export interface ServiceLink extends Omit<ServiceLinkPlace, "placeId"> {
   /** Null when it is this connection's person's, else the name of who linked it. */
   by: string | null;
   linkedAt: number;
+  /** What its person may change here beyond the bot: `use`, `read` or the channel itself. None yet. */
+  offers: ("use" | "read" | "place")[];
   /** Whether the bot may use there what it can in Clawtrate: never yet. Null in a shared place. */
   use: "off" | null;
   /** Whether the bot may read the channel: no engine offers it yet. */
@@ -305,7 +321,8 @@ export type ServiceLinking =
       laterIgnored: boolean;
     } & ServiceLinkPlace)
   | { step: "linking"; service: ChatService; botId: string }
-  | { step: "linked"; service: ChatService; linkId: string }
+  /** `appId`: the app's own id at Slack, when the person signed in there for this link. */
+  | { step: "linked"; service: ChatService; linkId: string; appId?: string }
   | { step: "ended"; service: ChatService; why: "cancelled" | "expired" | "admin" | "refused" };
 
 /** Slack and Discord, to the original owner and an Owner, on an engine whose build offers them. */
@@ -1564,9 +1581,10 @@ export const MAX_ASKED_BOT_CHARS = 256;
 
 /**
  * An engine call's tool name, as `WorkItem.engineTool` gives it: the engine's own name for one of
- * its tools. A client drops one that is not.
+ * its tools. A client drops one that is not: an app from before digits were taken drops the T3 Code
+ * tools' names, and shows their calls as ordinary actions.
  */
-export const ENGINE_TOOL_NAME = /^[a-z][a-z_]{0,63}$/;
+export const ENGINE_TOOL_NAME = /^[a-z][a-z0-9_]{0,63}$/;
 /**
  * `WorkItem.engineTitle` is at most this long: the engine cuts a longer one, and a client drops it.
  * The app shortens a title for a row on its own.
@@ -1668,6 +1686,38 @@ export interface WorkItem {
    * of it, on an item kept before the engine kept them, or for a bot on another machine.
    */
   filesRead?: ReferenceRead[];
+  /**
+   * On a call of `send_to_t3_thread` or `start_t3_thread`: the engine's own record of it, so its card is
+   * drawn the same after a reload. An app that doesn't know it shows the call as an ordinary action.
+   */
+  t3Call?: T3Call;
+}
+
+/**
+ * How a message to T3 Code, or a thread started there, ended: `unknown` until T3 Code answered,
+ * and for good when it never did; `answered` when T3 Code took the message as the answer to what
+ * it was waiting on there.
+ */
+export type T3CallOutcome = "unknown" | "sent" | "queued" | "answered" | "refused" | "failed";
+
+/** A bot's message to a T3 Code thread, or a thread it started there, as the engine kept it. */
+export interface T3Call {
+  tool: "send" | "start";
+  /** The thread: none for a start T3 Code never answered. */
+  threadId?: string;
+  /** What the thread was called at the send; none for a start. */
+  title?: string;
+  /** The project, as T3 Code names it, or as the bot named it for a start. */
+  project: string;
+  /** The engine's computer, as the engine called it at the call. */
+  computer?: string;
+  /** What the bot sent, word for word: at most `MAX_ASKED_CHARS`. */
+  sent: string;
+  outcome: T3CallOutcome;
+  /** T3 Code's run for the message, when it said which. */
+  runId?: string;
+  /** Why it was refused or failed: T3 Code's own words without file paths, or the engine's. */
+  reason?: string;
 }
 
 /**
@@ -1798,6 +1848,12 @@ export interface AgentRequest {
   textCut?: true;
   /** Only a connection that holds `owner` may allow it; any that may answer it may decline. */
   ownerOnly?: true;
+  /**
+   * Only the original owner may allow it, by their credential or on a device they marked as theirs;
+   * any that may answer it may decline. The engine's cards for T3 Code (#49). An app from before it
+   * offers the yes, and the engine refuses it from anyone else.
+   */
+  byOwner?: true;
   /**
    * The engine's own card of a bot that asks to turn its Ask before changes off: `asked`, or
    * `changed` once a change to that setting made anywhere else closed it. Its `stop_asking` option
@@ -2261,7 +2317,8 @@ export interface ShellBot {
    */
   runsADay?: number | null;
   /**
-   * How many tokens it may use in a week, as a person set it with `bot.update`; null for no limit.
+   * How many tokens it may use in a week, as a person set it with `bot.update` or the bot did when
+   * asked (`weekLowered`); null for no limit.
    * Absent from an engine that has none to set. Past a one-week limit's `until` it holds nothing,
    * and `bot.week` answers null. `bot.week` says how many it has used.
    */
@@ -2723,6 +2780,11 @@ export interface EngineSettings {
    * person's Stop stops it, with `stopReason` `limit`.
    */
   turnLimitMinutes: number;
+  /**
+   * The owner let the bots on this computer use T3 Code with the engine's own tools. Absent while
+   * off, as it starts.
+   */
+  t3Code?: true;
 }
 
 /** A task as the list shows it. */
@@ -3201,7 +3263,10 @@ export interface ShellConnection {
   grants: ConnectionGrant[];
 }
 
-export interface ConnectionAccess {
+export type ConnectionAccess = BotAccess | DeviceMarkAccess;
+
+/** A line of an account's access log about one of its bots. */
+export interface BotAccess {
   id: number;
   at: number;
   /** With botId, identifies the original bot even when a later bot takes its id. */
@@ -3218,13 +3283,25 @@ export interface ConnectionAccess {
 }
 
 /** A bot's try on an account that isn't connected: refused, and never what the bot called it. */
-export type UnknownAccess = Pick<
-  ConnectionAccess,
-  "id" | "at" | "botId" | "botSequence" | "agent"
-> & {
+export type UnknownAccess = Pick<BotAccess, "id" | "at" | "botId" | "botSequence" | "agent"> & {
   capability: ConnectionCapability;
   outcome: "blocked";
 };
+
+/**
+ * A line of each account's access log: a device was marked as the owner's own, or no longer is. It
+ * names no bot, and an app that doesn't know the capability leaves it out.
+ */
+export interface DeviceMarkAccess {
+  id: number;
+  at: number;
+  connectionId: string;
+  capability: "device.mark" | "device.unmark";
+  deviceId: string;
+  outcome: "ok";
+  count: 0;
+  itemIds: readonly string[];
+}
 
 /**
  * A machine bots work on, as the shell carries it to a connection with `manage`: as
@@ -3815,6 +3892,20 @@ export type ServerFrame =
    * that no longer lists the bot. Not kept: a client not connected then learns only that it went.
    */
   | ({ t: "bot.purged" } & BotPurged)
+  /**
+   * To the device that asked to be marked as the owner's own (`device.owner.ask`), on each of its
+   * connections: how its request ended. Never with its code.
+   */
+  | {
+      t: "device.mark.ended";
+      end: "marked" | "declined" | "failed" | "gone" | "expired" | "wrong" | "replaced";
+    }
+  /**
+   * A device was marked as the owner's own: to the connections of each other device marked as
+   * theirs. One not connected then is sent it after its next `welcome`, for each device still
+   * marked, as far as the accounts' access log says; so it can come twice.
+   */
+  | { t: "device.marked"; deviceId: string; name: string }
   /** Only to the one connection asked: never kept, never sent again (`computer-requests.ts`). */
   | ({ t: "computers.request" } & ComputersRequest)
   | { t: "pong" }

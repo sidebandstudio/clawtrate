@@ -1,10 +1,10 @@
 // Linking a bot to Slack or Discord (#4187), from Settings. Each step is the engine's to allow: it
 // goes by whose device this is. Nothing here is asked twice: a call whose answer is lost shows in
 // what the engine says next.
-import type { HelloStamp } from "@clawtrate/core";
+import type { ChatServiceName, HelloStamp } from "@clawtrate/core";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable } from "../errors.ts";
-import type { Handlers } from "../session.ts";
+import type { Handlers, Viewer } from "../session.ts";
 import { heldToHello } from "./bots.ts";
 
 /** Said when a link a window drew is not in the list any more, or says something else now. */
@@ -32,17 +32,51 @@ const call = async (client: EngineClient, kind: string, payload = {}): Promise<v
 
 const notYet = () => Promise.reject(new NotAvailable());
 
+/**
+ * Starts a linking, and opens the service where the engine gives an address for it. Only where the
+ * host can open a browser, and is there when it comes back.
+ */
+async function begin(
+  { client, policy }: Pick<Viewer, "client" | "policy">,
+  kind: "start" | "channel",
+  service: ChatServiceName,
+  payload: Record<string, string>,
+): Promise<void> {
+  if (!policy.openService) throw new NotAvailable();
+  const engine = client.state.connection.gatewayId ?? "";
+  const { request, url } = (await client.call(`serviceLinks.${kind}`, payload)) as {
+    request: string;
+    url?: string;
+  };
+  if (url === undefined) return;
+  const stands = () => {
+    // Shown another engine since: what this one asked for isn't that one's to have.
+    if ((client.state.connection.gatewayId ?? "") !== engine) return "over";
+    if (client.state.serviceLinks === undefined) return "waiting";
+    const { linking } = client.state.serviceLinks;
+    if (linking?.service !== service || linking.step === "ended") return "over";
+    if (linking.step === "confirm" && linking.request !== request) return "over";
+    return linking.step === "browser" ? "waiting" : "on";
+  };
+  const finish = (code: string) => call(client, "finish", { request, code });
+  await policy.openService({ url, request, service, engine, stands, finish });
+}
+
 export const SERVICE_LINK_COMMANDS = {
-  async startServiceLink({ service, stamp }, { client, policy }) {
-    // Only where the host can open a browser, and is there when it comes back.
-    if (!offered(client, stamp).offered.includes(service) || !policy.openService)
-      throw new NotAvailable();
-    const { request, url } = (await client.call("serviceLinks.start", { service })) as {
-      request: string;
-      url: string;
-    };
-    const finish = (code: string) => call(client, "finish", { request, code });
-    await policy.openService({ url, request, finish });
+  async startServiceLink({ service, stamp }, session) {
+    if (!offered(session.client, stamp).offered.includes(service)) throw new NotAvailable();
+    await begin(session, "start", service, { service });
+  },
+  async linkServiceChannel({ linkId, stamp }, session) {
+    offered(session.client, stamp);
+    // Only Slack has a channel to link this way.
+    try {
+      await begin(session, "channel", "slack", { linkId });
+    } catch (error) {
+      if (!(error instanceof NotAvailable)) throw error;
+      // An engine from before that call: over Slack's page once more, and the mention after it.
+      await begin(session, "start", "slack", { service: "slack" });
+    }
   },
   async cancelServiceLink({ stamp }, { client }) {
     offered(client, stamp);

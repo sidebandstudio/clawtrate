@@ -114,8 +114,14 @@ export function answerForKinds(
     return kept.length === items.length ? value : { ...value, [listed.list]: kept };
   }
   const gone = listed.by === "botId" ? left() : undefined;
-  const kept = items.filter((item) =>
-    gone === undefined ? kinds.has(keyOf(item)) : !gone.has(keyOf(item)),
+  // A line of an account's log about a device names no agent: it is anyone's to read.
+  const kept = items.filter(
+    (item) =>
+      (kind === "connection.log" &&
+        typeof item === "object" &&
+        item !== null &&
+        !Object.hasOwn(item, listed.by)) ||
+      (gone === undefined ? kinds.has(keyOf(item)) : !gone.has(keyOf(item))),
   );
   return kept.length === items.length ? value : { ...value, [listed.list]: kept };
 }

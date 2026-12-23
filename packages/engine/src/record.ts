@@ -308,9 +308,46 @@ export class EngineRecord {
     this.#accessExpiry.schedule();
   }
 
-  /** The device sessions and the sharing switch, which no command or event touches. */
+  /**
+   * The device sessions and the sharing switch, which no command or event touches; a mark is
+   * written with what it turns off (`markDevice`).
+   */
   deviceRows(): DeviceRows {
-    return deviceRows(this.#db);
+    return { ...deviceRows(this.#db), setOwnerDevice: (id, mine) => this.markDevice(id, mine) };
+  }
+
+  /**
+   * The one way a device is marked as the owner's own, or with `ownerDevice` false no longer: its
+   * row, every bot's Send turned off with a mark (`device.mark`), and a line in each account's access
+   * log, in one commit. False for no such device, and then nothing is written.
+   */
+  markDevice(id: string, ownerDevice: boolean): boolean {
+    const db = this.#db;
+    const noDevice = new Error("No such device.");
+    const command = {
+      id: `device-mark:${randomUUID()}`,
+      kind: "device.mark",
+      payload: { deviceId: id, ownerDevice },
+      at: Date.now(),
+    };
+    try {
+      this.#commit(command, ({ receipt }) => {
+        const marked = db
+          .prepare("UPDATE devices SET owner_device = ? WHERE id = ?")
+          .run(ownerDevice ? 1 : 0, id);
+        if (receipt.status !== "accepted" || marked.changes !== 1) throw noDevice;
+        access.logMark(db, id, ownerDevice);
+      });
+    } catch (error) {
+      if (error === noDevice) return false;
+      throw error;
+    }
+    return true;
+  }
+
+  /** The devices marked as the owner's own since `at`, from the accounts' access log. */
+  devicesMarkedSince(at: number): string[] {
+    return access.markedSince(this.#db, at);
   }
 
   /** Who saved each memory item and when, which no command or event touches either. */

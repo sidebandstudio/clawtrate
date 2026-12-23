@@ -6,9 +6,10 @@ import type { BrowserWindow, IpcMainEvent } from "electron";
 import {
   listenCall,
   type CallHearing,
-  type CallReport,
+  type CallHeard,
   type StartCallHelper,
 } from "./call-listen.ts";
+import type { CallSound } from "./call-sound.ts";
 import { macVoice, type MacVoice } from "./call-voice.ts";
 import { check, inLanguage, NO_MICROPHONE, type StartSpeech } from "./dictate.ts";
 
@@ -80,12 +81,30 @@ export function bindCall(
   awake: (on: boolean) => void,
   /** Whether Dictate is listening in this window: a sample would land in the person's message. */
   dictating: () => boolean,
+  /** Plays one of the call's two short sounds. */
+  sound: (which: CallSound) => void,
+  /** Told how long the bot took to answer, for a check on a real Mac. Never any words. */
+  times?: (line: string) => void,
 ) {
   const contents = win.webContents;
   type Call = {
     /** The language chosen at the press: it stays the call's until it is over. */
     language: string | null;
-    hearing?: { id: number; handle?: CallHearing } | undefined;
+    /** Its microphone was on once: the system said yes to both, so listening again checks nothing. */
+    checked?: true;
+    hearing?:
+      | {
+          id: number;
+          handle?: CallHearing;
+          /** Paused by the page, so the microphone coming on begins no listening. */
+          quiet?: boolean;
+          /** The person finished saying something, and the pause after it hasn't held yet. */
+          taken?: boolean;
+        }
+      | undefined;
+    /** When the last word was heard, and what the wait since then is measured from. */
+    word?: number;
+    asked?: { at: number; sound?: number } | undefined;
     reading?: { id: number; playback?: VoicePlayback } | undefined;
   };
   let call: Call | undefined;
@@ -188,7 +207,7 @@ export function bindCall(
       case "start":
       case "listen": {
         // Only the press of Call begins a call, and only it may have the system ask. Within one,
-        // the microphone comes back after an unmute or a card.
+        // the microphone comes back after an unmute or a card, with no check once it was on.
         const press = command === "start";
         if (press) close();
         if (!found || quitting() || (press ? !win.isVisible() || win.isMinimized() : !call)) {
@@ -207,13 +226,31 @@ export function bindCall(
         release(mine);
         const hearing: NonNullable<Call["hearing"]> = { id };
         mine.hearing = hearing;
-        const report = (update: CallReport) => {
+        const report = (update: CallHeard) => {
           if (mine.hearing !== hearing) return;
+          if (update.kind === "ready") mine.checked = true;
           if (update.kind === "refused") refused = update.what;
           if (update.kind === "refused" || update.kind === "failed") mine.hearing = undefined;
+          if (update.kind === "words" && update.text) {
+            if (!update.final) mine.word = Date.now();
+            else {
+              hearing.taken = true;
+              mine.asked = { at: mine.word ?? Date.now() };
+              delete mine.word;
+            }
+          }
+          // Only once nothing more is heard, so it is never taken for the person's words.
+          if (update.kind === "paused" && hearing.taken) {
+            hearing.taken = false;
+            sound("taken");
+            if (mine.asked) mine.asked.sound = Date.now() - mine.asked.at;
+          }
+          if (update.kind === "resumed" || (update.kind === "ready" && !hearing.quiet))
+            sound("listening");
+          if (update.kind === "resumed") return;
           reply(mine, "clawtrate:call-heard", update);
         };
-        const handle = listenCall(found.listen, press, report, mine.language);
+        const handle = listenCall(found.listen, press, report, mine.language, mine.checked);
         if (mine.hearing === hearing) hearing.handle = handle;
         else handle.cancel();
         return;
@@ -223,7 +260,9 @@ export function bindCall(
         return;
       case "pause":
       case "resume":
-        if (call?.hearing?.id === id) call.hearing.handle?.[command]();
+        if (call?.hearing?.id !== id) return;
+        call.hearing.quiet = command === "pause";
+        call.hearing.handle?.[command]();
         return;
       case "speak": {
         const mine = call;
@@ -241,6 +280,13 @@ export function bindCall(
         mine.reading = reading;
         const playback = found.voice.speak(text, { voice: name, pace }, (update) => {
           if (mine.reading !== reading) return;
+          if (mine.asked && (update.kind === "spoken" || update.kind === "done")) {
+            const { at, sound: first } = mine.asked;
+            mine.asked = undefined;
+            times?.(
+              `After the last word: first sound ${first ?? "none"} ms, first sentence ${Date.now() - at} ms`,
+            );
+          }
           if (update.kind === "done" || update.kind === "failed") mine.reading = undefined;
           reply(mine, "clawtrate:call-read", update);
         });

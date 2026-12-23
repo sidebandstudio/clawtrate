@@ -14,6 +14,7 @@ import { BOT_CHANGE_DECIDERS, LINE_UNDO_DECIDERS } from "./checkins/bot-changes.
 import { CHECKIN_DECIDERS } from "./checkins/commands.ts";
 import { CONNECTION_DECIDERS } from "./connections/record.ts";
 import { SETTINGS_DECIDERS } from "./settings.ts";
+import { T3_DECIDERS } from "./t3code/record.ts";
 import { subscriptionDeciders } from "./subscriptions/record.ts";
 import { TASK_DECIDERS } from "./tasks/commands.ts";
 import { MAIN_TASK_DECIDERS } from "./tasks/main.ts";
@@ -174,6 +175,7 @@ const BUILT_IN: Record<string, Decider> = {
   ...subscriptionDeciders(),
   ...CONNECTION_DECIDERS,
   ...SETTINGS_DECIDERS,
+  ...T3_DECIDERS,
 };
 
 /** The built-in deciders, each with what its turns' ends make of replies spoken on a call. */

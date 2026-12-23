@@ -129,7 +129,7 @@ describe("linking", () => {
       browser.cookie,
       code,
     );
-    expect(back.page).toContain("Go back to Clawtrate");
+    expect(back.page).toContain("Go back to Clawtrate to finish linking.");
     // Nobody holds a sign-in yet: Slack is asked only once the engine that began it finishes.
     expect(world.slack.calls).toEqual([]);
     const finished = await engine.call({ kind: "finish", request, code: back.code });
@@ -137,6 +137,8 @@ describe("linking", () => {
       ok: true,
       value: {
         workspace: "Team",
+        // The way to that person's conversation with the app.
+        appId: "A0CLAWTRATE",
         places: [
           {
             name: "",

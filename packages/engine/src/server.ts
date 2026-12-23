@@ -14,6 +14,15 @@ import {
   type WaitForYes,
 } from "./devices/devices.ts";
 import { briefOf } from "./devices/brief.ts";
+import {
+  markFromTerminal,
+  markRequests,
+  type MarkEnd,
+  type MarkTalk,
+  type MarkWays,
+  type TerminalWay,
+} from "./devices/mark.ts";
+import { sharedCheck } from "./devices/sudo-check.ts";
 import { MAIL_UNSEEN, mailFor, mailRefused, seesMail, type Viewer } from "./devices/people.ts";
 import {
   answerableApproval,
@@ -223,6 +232,13 @@ export interface EngineServerOptions {
   waitForYes?: WaitForYes;
   /** Sent with `join.waiting`: what the administrator types to let a device in with no yes. */
   administratorCommand?: string;
+  /**
+   * Whether the administrator's Terminal can confirm a device as the owner's own here, asked anew
+   * each time (`pair --mine`); with none, it can't. `markProgram` is the program they run then, by
+   * its absolute path.
+   */
+  markTerminal?: () => Promise<TerminalWay>;
+  markProgram?: string;
   /** Get help's: whether the engine's computer is almost out of space (`help.ts`). */
   lowOnSpace?: () => boolean | undefined;
   /**
@@ -281,6 +297,8 @@ export interface ServerOwner {
   lan(): ShellLan | undefined;
   /** Why the engine has no key for a device to check; undefined while it has one. */
   noKey(): string | undefined;
+  /** Talks with `pair --mine` on the administrator's own socket until it ends (`devices/mark.ts`). */
+  markFromTerminal(talk: MarkTalk): void;
 }
 
 export type OwnerCall =
@@ -490,10 +508,25 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       }
     });
   const names = computerNames(record.deviceRows(), options.computer?.host);
+  /** Each connection of the device that asked to be marked is told how its request ended. */
+  const markEnded = (id: string, end: MarkEnd): void => {
+    for (const connection of connections)
+      if (connection.deviceId === id && !connection.refused)
+        send(connection, { t: "device.mark.ended", end });
+  };
+  const markTerminal = options.markTerminal ?? (async () => "no" as const);
+  const marks: MarkWays = {
+    requests: markRequests(clock, markEnded),
+    terminal: sharedCheck(markTerminal, () => clock.now()),
+    terminalNow: markTerminal,
+    sends: () => record.view((state) => state.sendGrants().length > 0),
+    ...(options.markProgram !== undefined && { program: options.markProgram }),
+  };
   const devices = createDevices({
     rows: record.deviceRows(),
     clock,
     ended: (ids, machines) => {
+      for (const id of ids) marks.requests.end(id, "gone");
       closeDevices((id) => ids.includes(id));
       programs?.endSignInsBy(ids);
       sessionsChanged?.();
@@ -503,8 +536,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     sharingChanged: () => queueShell(),
     joinsChanged: () => queueShell(),
     ...(options.waitForYes && { waitForYes: options.waitForYes }),
-    marked: (id) => {
+    marked: (id, ownerDevice) => {
       queueShell();
+      if (ownerDevice) {
+        marks.requests.end(id, "marked");
+        // The owner's other marked devices are told; the device's own connections aren't.
+        const name = devices.name(id) ?? "";
+        for (const connection of connections) {
+          const { deviceId, refused } = connection;
+          if (refused || deviceId === undefined || deviceId === id) continue;
+          if (!devices.ownerApproval(deviceId)()) continue;
+          send(connection, { t: "device.marked", deviceId: id, name });
+        }
+      }
       // Its open emails say anew whether it may send them.
       const open = record.view((state) => state.unansweredMail().map(({ taskId }) => taskId));
       for (const connection of connections) {
@@ -553,6 +597,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     tunnel === undefined ? undefined : () => tunnel.freshHost(),
     lan,
     options.key,
+    marks,
   );
   let closing: Promise<void> | undefined;
   let lastError: unknown;
@@ -957,6 +1002,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           const chosen = (payload.answer as { optionId?: unknown } | null)?.optionId;
           const declines = chosen === DECLINE || chosen === DECLINE_AND_STOP;
           if (request?.ownerOnly && !declines && !scopes.includes("owner"))
+            return { t: "result", id, ok: false, reason: "not allowed" };
+          if (request?.byOwner && !declines && !isOwners(scopes, deviceId))
             return { t: "result", id, ok: false, reason: "not allowed" };
           // Turning a bot's asking off is a change to its settings: whoever may send that may.
           const settings = commandScope("bot.update");
@@ -1472,10 +1519,23 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
     if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
     welcome(connection, given, session?.id);
+    if (session !== undefined) markedMeanwhile(connection, session);
     // Only a session with `work`, which no other scope comes with, runs turns.
     if (session !== undefined && given.includes("work")) {
       connection.work = machines?.link(session.id, (body) => send(connection, { t: "work", body }));
       queueShell();
+    }
+  };
+
+  /** A device marked as the owner's is told of the others marked since it was last seen. */
+  const markedMeanwhile = (
+    connection: Connection,
+    { id, seenAt }: { id: string; seenAt: number },
+  ): void => {
+    if (!devices.ownerApproval(id)()) return;
+    for (const deviceId of record.devicesMarkedSince(seenAt)) {
+      if (deviceId === id || !devices.ownerApproval(deviceId)()) continue;
+      send(connection, { t: "device.marked", deviceId, name: devices.name(deviceId) ?? "" });
     }
   };
 
@@ -2253,6 +2313,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     unsubscribeMachines?.();
     unsubscribePerson?.();
     devices.close();
+    marks.requests.close();
     const stopped = new Promise<void>((resolve) => http.close(() => resolve()));
     http.closeAllConnections();
     keyWay.close();
@@ -2295,6 +2356,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       tunnelHost: async () => tunnel?.freshHost(),
       lan: () => lan?.shell(true),
       noKey: () => noKeyOf(options.key)?.refused,
+      markFromTerminal: (talk) =>
+        void markFromTerminal(talk, marks, devices).catch((error: unknown) => {
+          lastError = error;
+        }),
     },
   };
 }

@@ -74,6 +74,16 @@ const ASKING: readonly (readonly [string, Record<string, unknown>, string])[] = 
   ],
   // The agent as the call wrote it is never shown: the engine's own card names it.
   ["sign_in_agent", { agent: "codex" }, "Open an agent's sign-in page on the bot's computer"],
+  [
+    "send_to_t3_thread",
+    { thread: "thread-a", message: "Also fix the footer." },
+    'Send a message to the T3 Code thread "thread-a": Also fix the footer.',
+  ],
+  [
+    "start_t3_thread",
+    { project: "/work/site", message: "Fix the footer." },
+    'Start a T3 Code thread in "/work/site": Fix the footer.',
+  ],
 ];
 
 /** The tools an engine that asks itself names to the session. */
@@ -388,6 +398,8 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   list_subscriptions: {},
   refresh_models: { subscription: "claude" },
   list_computers: {},
+  list_t3_threads: { project: "/work/site" },
+  read_t3_thread: { thread: "thread-a" },
   set_job: { job: "Plans the garden." },
   set_instructions: { text: "Water the beds on Mondays." },
   set_asking: { on: true },
@@ -396,6 +408,7 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   remove_routine: { routine_id: "routine-1" },
   set_fast_mode: { on: false },
   set_run_limit: { runs_a_day: 10 },
+  set_week_limit: { tokens: 2_000_000 },
 };
 
 /** Asking, with the engine's server given at launch; the events it raises. */

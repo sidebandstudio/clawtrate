@@ -16,6 +16,7 @@
     "setBotModel": "set_bot_model",
     "setBotPermissions": "set_asking",
     "setBotRunLimit": "set_run_limit",
+    "setBotWeekLimit": "set_week_limit",
     "signInAgent": "sign_in_agent",
     "writeBotInstruction": "set_instructions",
     "writeMemory": "replace_memory"
@@ -131,6 +132,7 @@
     "googleRemovalAsk",
     "googleSignIn",
     "googleSignInCancel",
+    "linkServiceChannel",
     "machineUse",
     "openBotTeamChat",
     "otherComputerUse",
@@ -145,7 +147,6 @@
     "retryServiceLinks",
     "saveSharedSkill",
     "sendAgentSignInCode",
-    "setBotWeekLimit",
     "setGoogleAccess",
     "setGoogleSend",
     "setServiceLinkRead",

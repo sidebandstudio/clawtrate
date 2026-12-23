@@ -69,6 +69,8 @@ type ComputerStatus =
   | { status: "outside" }
   /** Clawtrate isn't on this Mac, and its engine installs nothing (`mac/packaged.ts`). */
   | { status: "absent" }
+  /** Clawtrate on this Mac is from before bots could use a Mac through it. */
+  | { status: "old" }
   /** Clawtrate on this Mac never answered: macOS may still be asking whether to open it. */
   | { status: "unopened" };
 
@@ -97,7 +99,15 @@ export interface ComputerHost extends ComputerSession {
     inspect(
       signal: AbortSignal,
     ): Promise<
-      "ready" | "missing" | "absent" | "copies" | "outside" | "locked" | "display" | "failed"
+      | "ready"
+      | "missing"
+      | "absent"
+      | "old"
+      | "copies"
+      | "outside"
+      | "locked"
+      | "display"
+      | "failed"
     >;
     install?(signal: AbortSignal): Promise<void>;
   };

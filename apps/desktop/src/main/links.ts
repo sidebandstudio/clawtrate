@@ -13,6 +13,7 @@ import {
   NEWER_LINK,
   parseEngineLink,
 } from "@clawtrate/engine-client";
+import type { ServiceBack, ServicePages } from "./service-pages.ts";
 
 /**
  * The link a launch was given, or null: what follows the first `--`, when it starts
@@ -64,10 +65,23 @@ export class LinkInbox {
     this.arrived();
   }
 
+  /** The person is back from Slack or Discord: the window shows that service's page. */
+  back({ engine, service }: ServiceBack): void {
+    this.held = { id: this.next++, status: "connections", service, engine };
+    this.arrived();
+  }
+
   /** The waiting link, once. */
   take(): ChatLinkDelivery | null {
     const held = this.held;
     this.held = null;
     return held;
   }
+}
+
+/** A link from the system: the way back a linking waits for is `pages`', any other the inbox's. */
+export function receiveLink(raw: string, pages: Pick<ServicePages, "receive">, inbox: LinkInbox) {
+  const back = pages.receive(raw);
+  if (back) inbox.back(back);
+  else inbox.receive(raw);
 }

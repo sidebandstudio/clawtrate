@@ -2,7 +2,7 @@
 // the renderer. The host owns the gateway connection; the renderer receives state
 // snapshots and sends commands. Transport is IPC in Electron and a WebSocket on the web.
 
-import type { ChatServiceName } from "./chat-service.ts";
+import { CHAT_SERVICES, type ChatServiceName } from "./chat-service.ts";
 import type { HelpSubject } from "./diagnostics-bot.ts";
 import type { StatePatch } from "./state-patch.ts";
 import type { LateChoice } from "./late-questions.ts";
@@ -1352,8 +1352,8 @@ export type BridgeCommand =
    */
   | { type: "undoBotSetting"; botId: string; changeId: string; stamp: GatewayStamp }
   /**
-   * On the engine: undo a change the bot made to how hard it thinks, its fast mode or its daily
-   * run limit, its line's `changeId` (`run-setting-changed`, or an item's `limitLowered`): what was
+   * On the engine: undo a change the bot made to how hard it thinks, its fast mode or one of its
+   * limits, its line's `changeId` (`run-setting-changed`, or an item's `limitLowered`): what was
    * there before is put back. Refused once the
    * setting changed again, even back to what this change set, or for an effort its model no
    * longer offers.
@@ -1722,6 +1722,12 @@ export type BridgeCommand =
    * time: what comes back is read from `serviceLinks.linking`.
    */
   | { type: "startServiceLink"; service: ChatServiceName; stamp: HelloStamp }
+  /**
+   * Starts linking a channel in Slack, for the person's own conversation there (`linkId`): the
+   * engine waits for them to mention the app in it. Where the channel service can't do that yet,
+   * Slack opens in the browser, as `startServiceLink` opens it.
+   */
+  | { type: "linkServiceChannel"; linkId: string; stamp: HelloStamp }
   /** Ends the linking under way, wherever it is. Nothing is linked and nothing else changes. */
   | { type: "cancelServiceLink"; stamp: HelloStamp }
   /**
@@ -2312,6 +2318,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readGoogleActivity: GoogleActivity[];
   readGoogleSendActivity: GoogleSendActivity[];
   startServiceLink: void;
+  linkServiceChannel: void;
   cancelServiceLink: void;
   confirmServiceLink: void;
   changeServiceLinkBot: void;
@@ -3987,8 +3994,6 @@ function exchangePlace(value: unknown): ExchangePlace {
   if (!Number.isSafeInteger(at) || !Number.isSafeInteger(n)) throw new Error("invalid place");
   return { at, n };
 }
-
-const CHAT_SERVICES: readonly ChatServiceName[] = ["slack", "discord"];
 
 /** Validate an untrusted command from a renderer before it reaches the client. */
 export function parseBridgeCommand(value: unknown): BridgeCommand {
@@ -6187,6 +6192,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
         stamp: phoneStampOf(command.stamp),
       };
+    case "linkServiceChannel":
     case "readServiceChannels":
       only(command, ["type", "linkId", "stamp"]);
       return {
@@ -6447,6 +6453,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
 export type ServicePage = {
   url: string;
   request: string;
+  service: ChatServiceName;
+  /** The id of the engine that began it, where the question that follows stands. */
+  engine: string;
+  /**
+   * Where the engine last said it stands: `waiting` for the browser, also while the engine can't be
+   * reached; `on`, past that; `over`, with nothing linked, or another in its place.
+   */
+  stands(): "waiting" | "on" | "over";
   /** Goes to the engine that began it, from the device that did. */
   finish(code: string): Promise<void>;
 };

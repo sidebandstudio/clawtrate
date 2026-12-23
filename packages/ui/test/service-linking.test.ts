@@ -1,0 +1,236 @@
+// Linking a bot to Slack or Discord, mounted (#4187): the cards the page shows for each step the
+// engine says, the bot each asks about, and what is said beside them. No engine and no service here:
+// the test says each step itself.
+import {
+  initialState,
+  type Bot,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type HostInfo,
+  type ServiceLink,
+  type ServiceLinking,
+  type ServiceLinkPlace,
+  type ServiceLinksState,
+} from "@clawtrate/core";
+import { createRequire } from "node:module";
+import type * as React from "react";
+import { createElement, Fragment } from "react";
+import { afterEach, expect, it, vi } from "vitest";
+
+type Instance = {
+  props: Record<string, unknown>;
+  children: (Instance | string)[];
+  findAllByProps(props: Record<string, unknown>): Instance[];
+  findAllByType(type: string): Instance[];
+};
+type Renderer = { root: Instance; unmount(): void };
+// The renderer the phone app's tests use, taken from where it is installed.
+const { create, act } = createRequire(import.meta.url)(
+  "../../../apps/mobile/node_modules/react-test-renderer",
+) as {
+  create(element: unknown): Renderer;
+  act(work: () => Promise<void> | void): Promise<void>;
+};
+// A plain stand-in for the modal: what it holds, under its test id.
+vi.mock("../src/bots/Dialog.tsx", async () => {
+  const react = await import("react");
+  return {
+    Confirm: () => null,
+    Dialog: ({ testId, children }: { testId: string; children: React.ReactNode }) =>
+      react.createElement("dialog", { "data-testid": testId }, children),
+  };
+});
+vi.mock("react-dom", async (actual) => ({
+  ...(await actual<object>()),
+  flushSync: (work: () => void) => work(),
+}));
+vi.mock("../src/Avatar.tsx", async (actual) => ({
+  ...(await actual<object>()),
+  Avatar: () => null,
+}));
+vi.stubGlobal("requestAnimationFrame", () => 0);
+vi.stubGlobal("document", { activeElement: null, querySelector: () => null });
+const { BridgeProvider } = await import("../src/bridge.tsx");
+const { useServiceLinks } = await import("../src/connections/ServiceLinks.tsx");
+const { SERVICE_WORDS } = await import("../src/connections/service-words.ts");
+
+const BOTS = [
+  { id: "otto", name: "Otto", isDefault: true },
+  { id: "pip", name: "Pip" },
+] as Bot[];
+
+const DIRECT: ServiceLinkPlace = {
+  service: "slack",
+  workspaceId: "T0HARBOUR",
+  workspace: "Harbour Press",
+  placeId: "D0HARBOUR",
+  place: null,
+  direct: true,
+  audience: "private",
+};
+const DESK: ServiceLinkPlace = {
+  ...DIRECT,
+  placeId: "C0DESK",
+  place: "#desk",
+  direct: false,
+  audience: "shared",
+};
+const linkIn = (place: ServiceLinkPlace, over: Partial<ServiceLink> = {}): ServiceLink => ({
+  ...place,
+  id: "link-1",
+  botId: "otto",
+  by: null,
+  linkedAt: 0,
+  use: null,
+  read: null,
+  trouble: null,
+  ...over,
+});
+const asks = (place: ServiceLinkPlace, request = "r1"): ServiceLinking => ({
+  step: "confirm",
+  request,
+  chosenAt: place.direct ? null : 0,
+  laterIgnored: false,
+  ...place,
+});
+
+let tree: Renderer | null = null;
+afterEach(async () => {
+  if (tree) await act(() => tree!.unmount());
+  tree = null;
+});
+
+/** What Connections shows on its list, for what the engine says; `says` has it say something else. */
+async function shows(
+  said: Partial<ServiceLinksState>,
+  from: Pick<Parameters<typeof useServiceLinks>[0], "asked" | "first"> = {
+    asked: null,
+    first: null,
+  },
+) {
+  const listeners = new Set<() => void>();
+  const stateOf = (services: Partial<ServiceLinksState> | null): ClawtrateState => ({
+    ...initialState,
+    ...(services && {
+      serviceLinks: {
+        reviewed: 1,
+        offered: ["slack", "discord"],
+        reachable: true,
+        links: [],
+        cannotLink: [],
+        linking: null,
+        ...services,
+      },
+    }),
+  });
+  let state = stateOf(said);
+  const bridge = {
+    info: { kind: "desktop", version: "1.0.0", readOnly: false } as HostInfo,
+    getState: () => state,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    invoke: () => new Promise(() => {}),
+  } as unknown as ClawtrateBridge;
+  const List = () => {
+    const { card, refused } = useServiceLinks({
+      bots: BOTS,
+      announce: () => {},
+      shown: true,
+      ...from,
+    });
+    return createElement(Fragment, null, refused, card);
+  };
+  await act(() => {
+    tree = create(createElement(BridgeProvider, { bridge, children: createElement(List) }));
+  });
+  return {
+    /** Null: the connection is gone, with everything the engine said. */
+    says: (next: Partial<ServiceLinksState> | null) =>
+      act(() => {
+        state = stateOf(next);
+        for (const listener of listeners) listener();
+      }),
+  };
+}
+const words = (of: Instance | string): string =>
+  typeof of === "string" ? of : of.children.map(words).join("");
+const titles = () => tree!.root.findAllByType("h2").map(words);
+const alerts = () => tree!.root.findAllByProps({ role: "alert" }).map(words);
+const press = (props: Record<string, unknown>) =>
+  act(() => {
+    (tree!.root.findAllByProps(props)[0]!.props.onClick as () => void)();
+  });
+const choosePip = async () => {
+  await press({ "data-change": "" });
+  await press({ "data-pick": "pip" });
+};
+
+it("#4187: the bot that answers in a place already is offered there before the one the person came from", async () => {
+  const from = { asked: null, first: "pip" };
+  const at = await shows({ links: [linkIn(DIRECT)], linking: asks(DIRECT) }, from);
+  expect(titles()).toEqual(["Let Otto answer you in Slack?"]);
+  await at.says({ linking: asks(DIRECT) });
+  expect(titles()).toEqual(["Let Pip answer you in Slack?"]);
+});
+
+it("#4187: the bot chosen is still chosen when the connection drops and the same question is back", async () => {
+  const at = await shows({ linking: asks(DIRECT) });
+  await choosePip();
+  expect(titles()).toEqual(["Let Pip answer you in Slack?"]);
+  await at.says(null);
+  expect(titles()).toEqual([]);
+  await at.says({ linking: asks(DIRECT) });
+  expect(titles()).toEqual(["Let Pip answer you in Slack?"]);
+  // It was chosen for that question alone.
+  await at.says({ linking: null });
+  await at.says({ linking: asks(DIRECT, "r2") });
+  expect(titles()).toEqual(["Let Otto answer you in Slack?"]);
+});
+
+it("#4187: a way back that came too late is said also while the engine still waits for the browser", async () => {
+  const late = { asked: { service: null }, first: null };
+  const at = await shows({ linking: { step: "browser", service: "slack" } }, late);
+  expect(alerts()).toEqual([SERVICE_WORDS.lateReturn]);
+  // The question it goes on to has nothing of it.
+  await at.says({ linking: asks(DIRECT) });
+  expect(titles()).toEqual(["Let Otto answer you in Slack?"]);
+  expect(alerts()).toEqual([]);
+});
+
+it("#4187: moving a channel by linking it again names it as the question does, else as its link does", async () => {
+  const at = await shows({ links: [linkIn(DESK)], linking: asks({ ...DESK, place: null }) });
+  await choosePip();
+  expect(titles()).toEqual(["Move #desk in Slack from Otto to Pip?"]);
+  await at.says({ links: [linkIn({ ...DESK, place: null })], linking: asks(DESK) });
+  expect(titles()).toEqual(["Move #desk in Slack from Otto to Pip?"]);
+});
+
+it("#4187: once a channel in Discord is linked, the card says to use its command there, and in Slack to mention Clawtrate", async () => {
+  const ROTA: ServiceLinkPlace = {
+    ...DESK,
+    service: "discord",
+    workspaceId: "880000000000000001",
+    placeId: "880000000000000002",
+    place: "#rota",
+  };
+  const said = async (place: ServiceLinkPlace) => {
+    const { service } = place;
+    const at = await shows({ linking: { step: "command", service, person: null } });
+    await at.says({
+      links: [linkIn(place, { botId: "pip" })],
+      linking: { step: "linked", service, linkId: "link-1" },
+    });
+    const line = words(tree!.root.findAllByType("p")[0]!);
+    await act(() => tree!.unmount());
+    tree = null;
+    return line;
+  };
+  expect(await said(ROTA)).toBe("Use /ask in #rota to ask Pip.");
+  expect(await said({ ...ROTA, place: null })).toBe("Use /ask there to ask Pip.");
+  expect(await said(DESK)).toBe("Mention Clawtrate in #desk to ask Pip.");
+  expect(SERVICE_WORDS.channelLine.discord).toBe(
+    "Use /ask in a channel. You alone see each answer first.",
+  );
+});

@@ -907,7 +907,9 @@ export class EngineRoom implements EnginePort {
     );
     if (!answer.ok)
       return answer.ok === false && answer.why === "permission-missing" ? "admin" : null;
-    const { access_token, bot_user_id, team, authed_user, is_enterprise_install } = answer.value;
+    const { access_token, app_id, bot_user_id, team, authed_user, is_enterprise_install } =
+      answer.value;
+    const appId = stableId(app_id);
     const workspaceId = stableId(record(team)?.id);
     const senderId = stableId(record(authed_user)?.id);
     const botUserId = stableId(bot_user_id);
@@ -940,6 +942,7 @@ export class EngineRoom implements EnginePort {
       place && {
         workspace: typeof workspace === "string" ? workspace.slice(0, 200) : "",
         person: "",
+        ...(appId && { appId }),
         places: [{ place, name: "" }],
       }
     );

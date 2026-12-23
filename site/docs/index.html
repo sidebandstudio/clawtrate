@@ -590,6 +590,7 @@
                 <li><a href="#where-settings-live">Where settings live</a></li>
                 <li><a href="#share-a-skill">Share a skill</a></li>
                 <li><a href="#dictate-language">Dictate in another language</a></li>
+                <li><a href="#dictate-own-account">Dictate with your own account</a></li>
               </ol>
             </div>
           </li>
@@ -2023,8 +2024,8 @@
                     <td>
                       <b>General</b> (what your bots remember about you, and how long a reply may
                       run), <b>Appearance</b>, <b>Notifications</b> (this device's notifications and
-                      quiet hours) and <b>Voice</b> (Dictate, the language it listens for, and
-                      <b>Where speech goes</b>)
+                      quiet hours) and <b>Voice</b> (Dictate, what turns your speech into text, the
+                      language it listens for, and <b>Where speech goes</b>)
                     </td>
                   </tr>
                   <tr>
@@ -2099,6 +2100,35 @@
               Dictate listens for this Mac's language. To speak another one, open <b>Settings</b> →
               <b>Voice</b> and pick it under <b>Language</b>. That row appears only when this Mac
               has another language to offer.
+            </p>
+          </section>
+          <section class="sec" id="dictate-own-account" aria-labelledby="dictate-own-account-title">
+            <h3 id="dictate-own-account-title">
+              Dictate with your own account<a
+                class="mark"
+                href="#dictate-own-account"
+                aria-label="Link to Dictate with your own account"
+                >#</a
+              >
+            </h3>
+            <p>
+              Dictate turns your speech into text on this Mac. You can use OpenAI or ElevenLabs
+              instead with your own API key. Open <b>Settings</b> → <b>Voice</b> →
+              <b>Transcribe with</b>, pick the service, paste your key and choose
+              <b>Use OpenAI</b> or <b>Use ElevenLabs</b>.
+            </p>
+            <p>
+              Your recording then goes from this Mac straight to that service. The service bills
+              your API account separately from your bots’ plans. Your key stays encrypted on this
+              Mac. Bots and the engine never get it.
+            </p>
+            <p>
+              If the service fails, Clawtrate says why and keeps your recording until you quit.
+              Choose <b>Try again</b> or <b>Discard</b>.
+            </p>
+            <p>
+              To switch back, choose <b>On this Mac</b> under <b>Transcribe with</b>. To remove your
+              keys too, open <b>Use your own API</b> and choose <b>Disconnect all speech APIs</b>.
             </p>
           </section>
         </article>
@@ -3032,7 +3062,11 @@
                 <b>Pictures of the screen.</b> When a bot uses a Mac, the pictures go to its agent.
                 The engine keeps them out of the task’s history.
               </li>
-              <li><b>Dictate.</b> Speech stays on your device. Only text goes to the bot.</li>
+              <li>
+                <b>Dictate.</b> Speech stays on your device unless you choose a speech service with
+                <a href="#dictate-own-account">your own account</a>. Then your recording goes to
+                that service. Only text goes to the bot.
+              </li>
               <li>
                 <b>Paired devices.</b> A phone or computer you paired reads your bots’ work from the
                 engine and sends it your messages and files.

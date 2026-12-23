@@ -147,6 +147,8 @@ async function engineIn(
     env: {},
     clock,
     lan,
+    // The port it keeps for a paired device is one no other test's server is given meanwhile.
+    ...(!existsSync(home) && { port: await freePort() }),
     log: (line) => lines.push(line),
   });
   onTestFinished(() => engine.close());

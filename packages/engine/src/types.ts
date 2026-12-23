@@ -12,6 +12,7 @@ import type { CheckInView } from "./checkins/state.ts";
 import type { ConnectionView } from "./connections/record.ts";
 import type { ImportView } from "./import/record.ts";
 import type { SettingsView } from "./settings.ts";
+import type { T3View } from "./t3code/record.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
 import type { StoredFile } from "./tools/put.ts";
 import type { Retry } from "./turns/retry.ts";
@@ -161,7 +162,8 @@ export interface StateView
     ConnectionView,
     ImportView,
     SubscriptionView,
-    SettingsView {
+    SettingsView,
+    T3View {
   readonly engineId: string;
   task(id: string): Task | undefined;
   /**

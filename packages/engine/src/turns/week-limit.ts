@@ -126,7 +126,7 @@ export const weekLimitView = (db: DatabaseSync): WeekLimitView => ({
   weekUse: (botId, week) => weekUse(db, botId, week),
 });
 
-const tokensText = (tokens: number): string => tokens.toLocaleString("en-US");
+export const tokensText = (tokens: number): string => tokens.toLocaleString("en-US");
 
 /** The words of a reached limit, as a refusal and its chat line say them. */
 export const reachedText = (bot: Pick<BotRow, "name">, tokens: number): string =>

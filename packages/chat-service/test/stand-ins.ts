@@ -162,6 +162,7 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
         access_token: found.token,
         token_type: "bot",
         bot_user_id: BOT,
+        app_id: "A0CLAWTRATE",
         team: { id: found.team, name: found.name },
         authed_user: { id: found.user },
         is_enterprise_install: found.organization === true,

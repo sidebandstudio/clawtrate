@@ -46,6 +46,9 @@ export {
 } from "./engine-tools.ts";
 export {
   CantAnswerOnlyError,
+  CantAskEveryTimeError,
+  isProgram,
+  pathOf,
   ProgramNotFoundError,
   programOnPath,
   SignInNeededError,

@@ -337,6 +337,10 @@ export function macComputer(
             if (lineBreak(done.at(-1)!)) await pause(AFTER_RETURN_MS, stop);
             const lost = await recheck();
             if (lost) return partly(lost);
+          } else if (part.action === "type" && person && person.settling() > 0) {
+            await pause(person.settling(), stop);
+            const lost = await recheck();
+            if (lost) return lost;
           }
           const refused = await refusal(landings(part, picture));
           if (refused) return partly(refused);

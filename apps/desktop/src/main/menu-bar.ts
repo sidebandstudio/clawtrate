@@ -9,7 +9,6 @@ import type { ComputerActivity } from "@clawtrate/engine";
 import type { EngineClient } from "@clawtrate/engine-client";
 import type { MachinesRuntime } from "../host/machines.ts";
 import type { ThisMac } from "../host/this-mac.ts";
-import type { AddedOnce } from "./login-item.ts";
 
 /** What a line of the menu does when chosen. */
 export type MenuBarAction = "open" | "quit" | NoticeTarget;
@@ -87,32 +86,21 @@ export type QuitDialog = { message: string; detail?: string; buttons: string[] }
 type QuitAsk = { dialog: QuitDialog; stops: string[]; keeps: string };
 
 /**
- * What a quit asks. A working bot of the app's own is asked about every time. The background bots
- * are asked about once (`asked`), and add what becomes of them to the other question. A restart for
- * an update (`update`) comes back by itself, so it asks nothing about them.
+ * What a quit asks: only about a working bot of the app's own, every time. With background bots it
+ * adds what becomes of them. A restart for an update (`update`) comes back by itself, so it doesn't.
  */
-export function quitAsk(
-  own: Engine,
-  background: Background,
-  asked: boolean,
-  update = false,
-): QuitAsk | null {
-  const working = own && quitQuestion(own);
-  const stops = own ? workingBotIds(own) : [];
+export function quitAsk(own: Engine, background: Background, update = false): QuitAsk | null {
+  const message = own && quitQuestion(own);
+  if (!message) return null;
+  const stops = workingBotIds(own);
   const buttons = ["Keep working", "Quit and stop", "Cancel"];
   if (update || !background || !hasBots(background))
-    return working ? { dialog: { message: working, buttons }, stops, keeps: "" } : null;
-  if (!working && asked) return null;
-  const keeps = !answers(background)
-    ? ""
-    : own?.bots.length
-      ? "On this Mac, only bots that run in the background keep working. "
-      : "Your bots keep working. ";
+    return { dialog: { message, buttons }, stops, keeps: "" };
+  const keeps = answers(background)
+    ? "On this Mac, only bots that run in the background keep working. "
+    : "";
   const detail = `${keeps}Notifications on this Mac stop until you open Clawtrate again.`;
-  const dialog = working
-    ? { message: working, detail, buttons }
-    : { message: "Quit Clawtrate?", detail, buttons: ["Keep in menu bar", "Quit", "Cancel"] };
-  return { dialog, stops, keeps };
+  return { dialog: { message, detail, buttons }, stops, keeps };
 }
 
 /**
@@ -142,17 +130,15 @@ export async function caughtUp(
 }
 
 /**
- * Asks before a quit. With background bots, Quit is held until what was asked is known to be so
- * still (`caughtUp`: the dialog holds the process, so nothing changes here while it is up). It asks
- * again when the quit would stop a bot it didn't name, or when the ones it said keep working may
- * not. A quit asked for meanwhile is the same one. It counts as asked once the answer is Quit, and
- * is kept before the app quits: Keep and Cancel are no quit, so the next one asks.
+ * Asks before a quit that stops a bot at work. With background bots, Quit is held until what was
+ * asked is known to be so still (`caughtUp`: the dialog holds the process, so nothing changes here
+ * while it is up). It asks again when the quit would stop a bot it didn't name, or when the ones it
+ * said keep working may not. A quit asked for meanwhile is the same one.
  */
 export function quitAsker(app: {
   now(): { own: Engine; background: Background };
   show(dialog: QuitDialog): number;
   caughtUp(): Promise<void>;
-  asked: Pick<AddedOnce, "added" | "mark">;
   /** The held quit goes ahead: it asks here once more, and is told `stop`. */
   quit(): void;
   /** Asked again, the person stayed. */
@@ -169,8 +155,7 @@ export function quitAsker(app: {
     while (answer === "stop") {
       await app.caughtUp();
       const { own, background } = app.now();
-      // Whatever was asked before, so that what was said now can be held against it.
-      const next = quitAsk(own, background, false);
+      const next = quitAsk(own, background);
       if (
         next === null ||
         (next.stops.every((id) => said.stops.includes(id)) &&
@@ -182,7 +167,6 @@ export function quitAsker(app: {
     }
     asking = false;
     if (answer !== "stop") return app.stayed(answer);
-    if (said.dialog.detail !== undefined) app.asked.mark();
     agreed = true;
     app.quit();
   };
@@ -190,7 +174,7 @@ export function quitAsker(app: {
     if (agreed) return "stop";
     if (asking) return "cancel";
     const { own, background } = app.now();
-    const ask = quitAsk(own, background, background !== null && app.asked.added(), update);
+    const ask = quitAsk(own, background, update);
     if (ask === null) return undefined;
     asking = background !== null;
     const answer = answerTo(ask);
@@ -203,23 +187,22 @@ export function quitAsker(app: {
   };
 }
 
-/** The menu's last line. Once the background bots' question was asked, this line says it instead. */
-const quitLine = (own: Engine, background: Background, asked: boolean): string =>
+/** The menu's last line: what a quit does. */
+const quitLine = (own: Engine, background: Background): string =>
   !background || (own && quitQuestion(own))
     ? "Quit and stop bots on this Mac"
-    : asked && hasBots(background)
+    : hasBots(background)
       ? "Quit and stop notifications on this Mac"
       : "Quit Clawtrate";
 
 /**
  * The menu bar item while bots live on this Mac, the app's own engine's and the background ones;
- * null otherwise. `asked`: the first quit with background bots has asked.
+ * null otherwise.
  */
 export function menuBarOf(
   platform: string,
   own: Engine,
   background: Background = null,
-  asked = false,
 ): MenuBar | null {
   if (!worksWithoutWindow(platform, own ?? background?.client.state ?? null)) return null;
   const engines = [
@@ -262,7 +245,7 @@ export function menuBarOf(
     },
     { kind: "separator" },
     { kind: "action", label: "Open Clawtrate", action: "open" },
-    { kind: "action", label: quitLine(own, background, asked), action: "quit" },
+    { kind: "action", label: quitLine(own, background), action: "quit" },
   );
   return { count: working > 0 ? String(working) : "", lines };
 }

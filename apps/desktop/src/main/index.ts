@@ -78,6 +78,7 @@ import { bindDictate, hideWhenAway } from "./dictate-window.ts";
 import { speechLanguage, type SpeechLanguage } from "./speech-language.ts";
 import { requestsWith } from "./speech-request.ts";
 import { bindSpeechServices, speechServices, type SpeechServiceStore } from "./speech-services.ts";
+import { callSounds } from "./call-sound.ts";
 import { bindCall, callCheck, type CallCheck } from "./call-window.ts";
 import { sandboxCalls } from "../setup/call.ts";
 import { sandboxSpeech } from "../setup/dictate.ts";
@@ -103,7 +104,7 @@ import {
 } from "./window-frame.ts";
 import { menuKeys } from "../window-keys.ts";
 import { APP_ID, windowsAppUserModelId } from "./identity.ts";
-import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
+import { givesSwitch, LinkInbox, linkArgument, receiveLink } from "./links.ts";
 import { fromFramedPage } from "./framed.ts";
 import { ServicePages } from "./service-pages.ts";
 import { loadNotices } from "./notices.ts";
@@ -327,7 +328,7 @@ let refreshMenuBar: (() => void) | undefined;
 const links = new LinkInbox(() => {
   if (window && !window.isDestroyed()) window.webContents.send("clawtrate:link");
 });
-/** The one link no window gets: the browser's way back from Slack or Discord. */
+/** The one link whose values no window gets: the browser's way back from Slack or Discord. */
 const servicePages = new ServicePages((url) => shell.openExternal(url));
 
 /**
@@ -535,6 +536,13 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
         else if (awake !== undefined) powerSaveBlocker.stop(awake);
       },
       () => dictation?.on() ?? false,
+      // Only the installed app, whose microphone is real, makes a sound.
+      realMac
+        ? callSounds(() =>
+            systemPreferences.getUserDefault("com.apple.sound.uiaudio.enabled", "string"),
+          )
+        : () => {},
+      process.env.CLAWTRATE_CALL_TIMES ? (line) => console.log(line) : undefined,
     );
   }
   rememberWindowBounds(win, boundsPath);
@@ -1814,10 +1822,8 @@ async function startInterface(): Promise<void> {
   }
   // Local routines keep running even when the window is reading a remote chat.
   if (thisMac || backgroundEngine?.engine) {
-    // Once it is kept, the app quits: it can't change here.
-    const asked = backgroundEngine !== null && quitAsked().added();
     const refresh = () =>
-      menuItem.show(menuBarOf(process.platform, thisMac?.state ?? null, inBackground(), asked), {
+      menuItem.show(menuBarOf(process.platform, thisMac?.state ?? null, inBackground()), {
         open: openWindow,
         quit: () => app.quit(),
         choose: notifications.choose,
@@ -1926,9 +1932,6 @@ function openWindow(): void {
   else bringForward();
 }
 
-/** Whether the first quit with background bots has asked, kept for this Mac in the data folder. */
-const quitAsked = () => addedOnceFile(join(app.getPath("userData"), "quit-asked"));
-
 const askQuit = quitAsker({
   now: () => ({ own: thisMac?.state ?? null, background: inBackground() }),
   // This Mac began to shut down while the quit was held: it goes ahead, with nothing asked.
@@ -1943,7 +1946,6 @@ const askQuit = quitAsker({
       ...(background ? [background.client] : []),
     ]);
   },
-  asked: { added: () => quitAsked().added(), mark: () => quitAsked().mark() },
   quit: () => app.quit(),
   stayed(choice) {
     if (quitting) return;
@@ -2042,7 +2044,7 @@ function cameBack(): void {
 
 /** A link from the system: held for the window, which comes forward, or opens if there is none. */
 function openLink(raw: string): void {
-  if (!servicePages.receive(raw)) links.receive(raw);
+  receiveLink(raw, servicePages, links);
   if (!started) {
     openAsked = true;
     return;
