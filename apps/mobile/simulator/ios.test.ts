@@ -5593,7 +5593,7 @@ describe("the iOS app", () => {
       const chatGpt = { id: "usage-plan-codex:codex" };
       const computers = { id: "gateway-details-open" };
       const machine = { id: "machine-open" };
-      // The system's Back on a stack, or Settings' own in the vertical bar.
+      // The system's Back on a stack, or any Back of Settings' own.
       const backs = async () => {
         await pause(1000);
         return duoEntries(/.*/).entries.filter(
@@ -5646,7 +5646,7 @@ describe("the iOS app", () => {
           waitFor({ ...renameField, text: "Glass" }, 20_000),
           tap({ id: "provider-rename-cancel" }),
           waitGone(renameField),
-          tap({ id: "providers-back" }),
+          navBack(),
           waitFor({ id: "usage-open" }, 20_000),
         ]);
         // Its plan row would push Computers past the open Duo's list.
@@ -5663,6 +5663,22 @@ describe("the iOS app", () => {
         even(plan.entries[0]!);
         expect(await backs()).toEqual([]);
         await shoot("duo-settings-plan-wide");
+        // In dark mode the bar's area over the page is the app's background, not the stack's black.
+        // The list's margin beside Subscriptions says when Settings is drawn in an appearance.
+        const { frame } = plan.entries[0]!;
+        const drawnOn = (bg: string) =>
+          until(`Settings drawn on ${bg}`, async () => {
+            const pixel = screen(plan.screen.width);
+            return near(pixel(4, frame.y + frame.height / 2), rgb(bg)) ? pixel : null;
+          });
+        simctlOnce(["ui", env.device, "appearance", "dark"]);
+        try {
+          const pixel = await drawnOn(DARK.bg);
+          expect(near(pixel(plan.entries[1]!.frame.x + 4, 8), rgb(DARK.bg))).toBe(true);
+        } finally {
+          simctlOnce(["ui", env.device, "appearance", "light"]);
+          await drawnOn(LIGHT.bg);
+        }
 
         tapDuo({ id: "usage-open-claude:claude" });
         const switched = await waitForDuoLabels(subscriptions, chatGpt);
@@ -5700,14 +5716,14 @@ describe("the iOS app", () => {
         await waitForDuoLabels(computers, machine);
         expect(await backs()).toEqual([]);
 
-        // Folded mid-way, the same pages are on Settings' one stack, with Back in the vertical bar.
+        // Folded mid-way, the same pages are on Settings' one stack, with its own Back.
         tapDuo(machine);
         await waitForDuoGone(machine);
         await duoPosture("folded");
         await steps("duo-settings-pane-folded", [waitFor({ id: "gateway-details" }, 20_000)]);
         await shoot("duo-settings-machine-folded");
         await steps("duo-settings-pane-folded-back", [
-          tap({ id: "gateway-details-back" }),
+          navBack(),
           waitFor(machine),
           tap(machine),
           waitFor({ id: "gateway-details" }),
