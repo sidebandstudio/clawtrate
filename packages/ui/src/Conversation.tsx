@@ -107,6 +107,7 @@ import { TeamChatContext, useBotOf } from "./team-chat/context.ts";
 import { TeamBand } from "./team-chat/TeamBand.tsx";
 import { TeamRow } from "./team-chat/TeamRows.tsx";
 import { TeamStart, TeamSwitched } from "./team-chat/TeamStart.tsx";
+import { askedFrom, waitsElsewhere } from "./team-chat/reads.ts";
 import { useOpenChat, useSameSet } from "./team-chat/useOpenChat.ts";
 import { OPEN_CHAT_WORDS } from "./team-chat/words.ts";
 import { spokenReply, useAnnouncer } from "./announcer.ts";
@@ -1225,9 +1226,10 @@ const TranscriptView = memo(function TranscriptView({
   const [seenAnswer, setSeenAnswer] = useState(answered);
   if (atEnd && seenAnswer !== answered) setSeenAnswer(answered);
   if (atEnd && teamBack !== null) setTeamBack(null);
-  // The team's own pill, while nobody works: the closing answer that came, or the one left for another.
+  // The team's own pill, while nobody works: the closing answer that came, or the one left for
+  // another. While someone works there is the one of every chat.
   const teamJump =
-    team === null || atEnd
+    team === null || atEnd || team.chat.atWork !== null
       ? null
       : teamBack !== null
         ? { words: OPEN_CHAT_WORDS.backTo(bot.name), row: teamBack }
@@ -1648,7 +1650,7 @@ const TranscriptView = memo(function TranscriptView({
                 </MessageProvider>
               </WholeReadsProvider>
             )}
-            {team?.chat.atWork ? null : teamJump ? (
+            {teamJump ? (
               <button
                 type="button"
                 className="jump-latest"
@@ -2910,10 +2912,13 @@ export function Conversation({
         owner = bot.id;
       }
     }
-    const inTeam = openTeam ? task?.teamChat?.botIds : undefined;
+    // A team's open chat says itself who waits in what was asked from it.
+    const asked = openTeam ? askedFrom(transcript ?? undefined) : null;
     const others = arrivals.filter(
       (each) =>
-        each.id !== bot?.id && machine === spoken.machine && inTeam?.includes(each.id) !== true,
+        each.id !== bot?.id &&
+        machine === spoken.machine &&
+        (asked === null || waitsElsewhere(tasksByBot[each.id], asked)),
     );
     if (others.length) {
       const words = others.map((each) => `${each.name} needs you`).join(". ");

@@ -1,7 +1,7 @@
 // Who works in a bot team's open chat (#4322): one line at its foot that stays in view, open to
 // every bot of the team and where it stands, each the way to what it said or asks.
 import type { TeamMember, TeamMemberState } from "@clawtrate/core";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Avatar, Presence } from "../Avatar.tsx";
 import { clockTime } from "../format.ts";
 import { CheckIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
@@ -32,6 +32,20 @@ export function TeamBand({
   useEffect(() => {
     if (over) setOpen(false);
   }, [over]);
+  // How tall the line is, open or folded, for the way back to the end that stands over it.
+  const band = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const wrap = band.current?.closest<HTMLElement>(".transcript-wrap");
+    if (!band.current || !wrap) return;
+    const observer = new ResizeObserver(([entry]) =>
+      wrap.style.setProperty("--team-line", `${entry!.contentRect.height}px`),
+    );
+    observer.observe(band.current);
+    return () => {
+      observer.disconnect();
+      wrap.style.removeProperty("--team-line");
+    };
+  }, [over]);
   if (atWork === null) return null;
   const nameOf = (botId: string) => botOf(botId).name;
   const { needs, works, past } = atWorkWords(atWork, nameOf);
@@ -47,6 +61,7 @@ export function TeamBand({
   };
   return (
     <div
+      ref={band}
       className="team-band"
       data-testid="team-band"
       onKeyDown={(event) => {

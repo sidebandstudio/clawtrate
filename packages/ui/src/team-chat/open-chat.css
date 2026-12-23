@@ -481,6 +481,11 @@
   pointer-events: none;
 }
 
+/* The way back to the end stands over the line, however tall that is. */
+.transcript-wrap:has(.team-band) .jump-latest {
+  margin-bottom: calc(var(--team-line, 44px) + 12px);
+}
+
 .team-roll {
   width: fit-content;
   max-width: 100%;
