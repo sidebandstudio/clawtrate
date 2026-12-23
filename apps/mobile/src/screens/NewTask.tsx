@@ -178,14 +178,16 @@ export function NewTask({
             <Txt testID="new-task-name" weight="medium" accessibilityRole="header">
               {redact(bot.name)}
             </Txt>
-            <Txt
-              testID="new-task-hint"
-              size={S["text-sm"]}
-              color="text-faint"
-              style={{ textAlign: "center" }}
-            >
-              {redact(newTaskBody(bot.name))}
-            </Txt>
+            {!(writes && bot.cantChat) && (
+              <Txt
+                testID="new-task-hint"
+                size={S["text-sm"]}
+                color="text-faint"
+                style={{ textAlign: "center" }}
+              >
+                {redact(newTaskBody(bot.name))}
+              </Txt>
+            )}
           </View>
           {creations.map((each) => {
             const row = creationRow(

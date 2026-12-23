@@ -860,6 +860,8 @@ describe("a new task on the engine (F-282)", () => {
     // The bot as a Member's app lists it (`Bot.cantChat`, engine-team-may.test.ts).
     const drawn = await drawOn(chat, { newTask: true, bot: { ...chat.bot(), cantChat: true } });
     expect(texts(drawn, "cant-chat")).toEqual([CANT_ASK_REFUSED]);
+    expect(all(drawn, "new-task-hint")).toEqual([]);
+    expect(all(drawn, "new-task-name")).not.toEqual([]);
     expect(all(drawn, "composer-field")).toEqual([]);
     expect(all(drawn, "send")).toEqual([]);
     expect(all(drawn, "read-only")).toEqual([]);
@@ -869,6 +871,9 @@ describe("a new task on the engine (F-282)", () => {
     const chat = await engineChat([]);
     const drawn = await drawOn(chat, { newTask: true, bot: chat.bot() });
     expect(all(drawn, "cant-chat")).toEqual([]);
+    expect(texts(drawn, "new-task-hint")).toEqual([
+      "Your first message starts a new task with Otto.",
+    ]);
     expect(field(drawn).props).toMatchObject({ placeholder: "Ask Otto" });
   });
 
