@@ -486,9 +486,7 @@
   max-width: 100%;
   border-radius: 22px;
   background: var(--bg-raised);
-  box-shadow:
-    0 0 0 1px var(--border),
-    0 6px 20px rgb(0 0 0 / 18%);
+  box-shadow: var(--shadow-raised);
   pointer-events: auto;
   animation: rise var(--dur-base) var(--ease-out) both;
 }
