@@ -183,6 +183,8 @@ import type {
   GoogleSignInAsk,
   GoogleSignInCancel,
   ServiceLinkChannel,
+  ServiceWaitCard,
+  ServiceWaitDecision,
 } from "./types.ts";
 import { GOOGLE_ABILITIES, GOOGLE_GROUPS, WEEK_TOKENS_MAX, WEEK_TOKENS_MIN } from "./types.ts";
 import {
@@ -1785,6 +1787,19 @@ export type BridgeCommand =
   | { type: "retryServiceLinks"; stamp: HelloStamp }
   /** The person who made a link ends it: new messages and replies that wait stop. */
   | { type: "unlinkService"; linkId: string; reviewed: number; stamp: HelloStamp }
+  /** What waits for the person from Slack and Discord in a task, and what became of it. */
+  | { type: "readServiceWaits"; key: string; stamp: HelloStamp }
+  /**
+   * What the person chose on one of them. `digest` names the exact reply a Post was pressed under;
+   * null for every other choice, which names only the one it is about.
+   */
+  | {
+      type: "decideServiceWait";
+      seq: number;
+      decision: ServiceWaitDecision;
+      digest: string | null;
+      stamp: HelloStamp;
+    }
   // The bot teams of an engine that keeps them (`ConnectionState.botTeams`), read from the state.
   /**
    * Makes a bot team, and answers with its id. `proposal`: the card it was reviewed on, which keeps
@@ -2328,6 +2343,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   changeServiceLinkPlace: void;
   retryServiceLinks: void;
   unlinkService: void;
+  readServiceWaits: ServiceWaitCard[];
+  decideServiceWait: void;
   createBotTeam: { teamId: string };
   updateBotTeam: void;
   removeBotTeam: void;
@@ -3791,6 +3808,8 @@ function drawnOf(value: unknown): BackgroundEngineDrawn {
     app: oneOf(app, ["on", "beside"] as const, "app"),
   };
 }
+
+const SERVICE_WAIT_DECISIONS = ["answer", "post", "again", "dismiss"] as const;
 
 function oneOf<T extends string>(value: unknown, options: readonly T[], what: string): T {
   if (!options.includes(value as T)) throw new Error(`invalid ${what}`);
@@ -6220,6 +6239,26 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
         stamp: phoneStampOf(command.stamp),
       };
+    case "readServiceWaits":
+      only(command, ["type", "key", "stamp"]);
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "decideServiceWait": {
+      only(command, ["type", "seq", "decision", "digest", "stamp"]);
+      const decision = oneOf(command.decision, SERVICE_WAIT_DECISIONS, "decision");
+      // A Post names what it was pressed under, and nothing else does.
+      if ((decision === "post") !== (command.digest !== null)) throw new Error("invalid digest");
+      return {
+        type: command.type,
+        seq: count(command.seq, Number.MAX_SAFE_INTEGER, "message"),
+        decision,
+        digest: command.digest === null ? null : id(command.digest, "digest"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    }
     case "changeBudget":
       return { type: "changeBudget", change: budgetChange(command.change) };
     case "refreshUsage":

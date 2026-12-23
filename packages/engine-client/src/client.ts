@@ -163,6 +163,11 @@ export type EngineClientOptions = {
    */
   readsProgress?: boolean;
   /**
+   * The app shows what waits for its person from Slack and Discord in the chat it is about, and
+   * lets them answer it. An app says so for itself: without it nothing says that anything waits.
+   */
+  showsServiceWaits?: boolean;
+  /**
    * For the local owner's client (#2576): an engine that sends nothing on an open connection is
    * asked with a `ping` after `PING_AFTER_MS`, and again as long after while it stays silent; one
    * that sends no frame at all for `SILENT_MS`, or doesn't welcome a dial made after the first
@@ -376,6 +381,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsFiles = false,
     showsMailFiles = false,
     readsProgress = false,
+    showsServiceWaits = false,
     liveness = false,
     here,
     waits,
@@ -758,6 +764,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                   { ...frame, tasks: frame.tasks.map(shownPreview) },
                   read,
                   pictures.urlOf,
+                  showsServiceWaits,
                 ),
                 frame,
                 read,

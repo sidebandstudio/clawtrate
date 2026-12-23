@@ -1,0 +1,6 @@
+- region "Not posted":
+  - heading "Not posted" [level=2]
+  - status: Slack asked Clawtrate to slow down.
+  - article "The reply":
+    - paragraph: The disks on the rack are at 71% after Tuesday's cleanup. The next check is on Monday.
+  - button "Try again"

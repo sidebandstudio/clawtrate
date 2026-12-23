@@ -6,12 +6,14 @@ import {
   CHAT_PART_MAX,
   chatLength,
   type ChatSend,
+  type ChatSendFailure,
   type ChatSendOutcome,
 } from "@clawtrate/core/chat-service";
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { transaction } from "../schema.ts";
 import type { ServerClock } from "../server.ts";
+import type { TaskFile } from "../wire/frames.ts";
 import type { ChatOutcome, ChatPost, ChatReply } from "./chat.ts";
 import { filesGoing, staysLine, type ChatFiles, type HandedOver } from "./service-files.ts";
 import type { ChatCallResult, ChatSocket } from "./service-socket.ts";
@@ -82,12 +84,20 @@ type Piece = { text: string } | { files: ChatReply["files"] };
 const digestOfPiece = (piece: Piece): string =>
   digestOf("text" in piece ? piece.text : JSON.stringify(piece.files.map(({ id }) => id)));
 
+/** The words of a reply as they are posted, whole, and what goes with them and what stays. */
+export function postedOf(
+  { audience, files, service, text }: Pick<ChatReply, "audience" | "files" | "service" | "text">,
+  alone: boolean,
+): { text: string; go: TaskFile[]; stay: TaskFile[] } {
+  const { go, stay } = filesGoing(service, alone, files);
+  // Said to its person alone; for a place others read, the card said it.
+  const said = stay.length > 0 && (alone || audience === "private") ? staysLine(stay) : "";
+  return { text: [withoutTables(text), said].filter(Boolean).join("\n\n"), go, stay };
+}
+
 /** A reply in the posts it takes. */
 function piecesOf(reply: ChatReply, alone: boolean): Piece[] {
-  const { go, stay } = filesGoing(reply.service, alone, reply.files);
-  // Said to its person alone; for a place others read, the card said it.
-  const said = stay.length > 0 && (alone || reply.audience === "private") ? staysLine(stay) : "";
-  const text = [withoutTables(reply.text), said].filter(Boolean).join("\n\n");
+  const { go, text } = postedOf(reply, alone);
   const { service } = reply;
   const parts = splitAnswer(text, CHAT_PART_MAX[service], (part) => chatLength(service, part));
   return [
@@ -120,6 +130,27 @@ export class ChatOut {
       seq,
     );
     return this.#sum(seq);
+  }
+
+  /** Whether some of a reply is there though not all of it, and why the first that isn't failed. */
+  missed(seq: number): { part: boolean; why: ChatSendFailure | null } {
+    const rows = this.#options.db
+      .prepare("SELECT state, why FROM chat_posts WHERE seq = ? ORDER BY part")
+      .all(seq);
+    return {
+      part: rows.some(({ state }) => state === "posted"),
+      why: (rows.find(({ why }) => why !== null)?.why ?? null) as ChatSendFailure | null,
+    };
+  }
+
+  /** `ChatOptions.there`: also of a post still on its way, which nobody can call back. */
+  there(seq: number): "all" | "unsure" | undefined {
+    const states = this.#options.db
+      .prepare("SELECT state FROM chat_posts WHERE seq = ?")
+      .all(seq)
+      .map((row) => row.state);
+    if (states.includes("uncertain") || states.includes("sending")) return "unsure";
+    return states.length > 0 && states.every((state) => state === "posted") ? "all" : undefined;
   }
 
   #sum(seq: number): ChatOutcome {

@@ -5,6 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { EngineRecord } from "../src/index.ts";
+import type { ServiceWaiting } from "../src/wire/frames.ts";
 import {
   CHANNEL,
   chatEngine,
@@ -108,6 +109,24 @@ it("#4187: a card names the files that go with the answer, and they go once it i
   service.deliver(linkId, { kind: "press", press: "post", card, threadId: "100.1" } as never);
   await soon(() => expect(service.posted.map(({ what }) => what.as)).toContain("files"));
   expect(service.handed).toMatchObject([{ name: "plan.txt" }]);
+});
+
+it("#4187: a file that can't go is told as one that stays, and Post sends the others", async () => {
+  const { engine, linkId, service } = await handing(
+    { "film.mov": 40 * 1024 * 1024, "plan.txt": "Nine boats." },
+    CHANNEL.placeId,
+  );
+  service.deliver(linkId, { threadId: "100.1" });
+  await soon(async () => expect(await engine.waiting()).toHaveLength(1));
+  const [{ reply, seq }] = (await engine.waiting()) as [ServiceWaiting];
+  const film = reply!.files.find(({ name }) => name === "film.mov")!;
+  expect(reply!.files).toHaveLength(2);
+  expect(reply!.stay).toEqual([film.id]);
+  // The card says which one stays: the words are the answer's own.
+  expect(reply!.text).toBe("Here it is.");
+  await engine.call("post", { seq, digest: reply!.digest });
+  expect(service.texts()).toEqual(["Here it is."]);
+  expect(service.handed.map(({ name }) => name)).toEqual(["plan.txt"]);
 });
 
 it("#4187: an answer with more files than a card can name is shown in Clawtrate alone", async () => {

@@ -12,6 +12,7 @@ export {
   focusPending,
   TrailingCards,
 } from "./TranscriptCards.tsx";
+export { NO_WAITS, openWaits, ServiceWaitsContext, useServiceWaits } from "./service-waits.ts";
 export {
   codingCalls,
   coversQuestion,

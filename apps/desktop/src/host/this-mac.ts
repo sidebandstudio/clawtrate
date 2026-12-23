@@ -1283,6 +1283,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       showsFiles: true,
       showsMailFiles: true,
       readsProgress: true,
+      showsServiceWaits: true,
       liveness: true,
     });
     let attempt = 0;
