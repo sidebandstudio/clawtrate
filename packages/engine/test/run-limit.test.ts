@@ -14,6 +14,7 @@ import { dayOf } from "../src/turns/run-limit.ts";
 import { MIGRATIONS } from "../src/schema.ts";
 import { commandScope, readScope } from "../src/wire/scopes.ts";
 import { recordAt, recordPath, testRecord } from "./helpers.ts";
+import { owner, serve, type Frame, type Peer } from "./socket.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -672,6 +673,42 @@ describe("a one-time routine past its bot's daily run limit", () => {
       schedule: { kind: "once", at: e.now() + 9 * HOUR },
     });
     expect(row(e, second).notRun).toBeUndefined();
+  });
+
+  it("#4808: an app that doesn't say it reads the daily mark is sent the routine without it, as any off one-time routine", async () => {
+    const e = engine();
+    const id = booked(e, bookedInRun(e));
+    e.limit(1);
+    e.fire(id);
+    const { port } = await serve(e.record());
+    const answer = async (peer: Peer, id: string): Promise<Frame> => {
+      for (;;) {
+        const frame = await peer.next();
+        if (frame.t === "answer" && frame.id === id) return frame;
+      }
+    };
+    /** The routine as the app's list and its page have it. */
+    const read = async (peer: Peer) => {
+      peer.send({ t: "read", id: "list", kind: "checkins.list", payload: { botId: "otto" } });
+      const listed = (await answer(peer, "list")).value as { checkIns: CheckIn[] };
+      peer.send({ t: "read", id: "get", kind: "checkin.get", payload: { checkInId: id } });
+      const got = (await answer(peer, "get")).value as CheckIn;
+      return [listed.checkIns.find((each) => each.id === id)!, got];
+    };
+    const older = await owner(port);
+    for (const checkIn of await read(older)) {
+      expect(checkIn).toMatchObject({ enabled: false, lastStatus: "skipped-run-limit" });
+      expect(checkIn).not.toHaveProperty("notRun");
+    }
+    const newer = await owner(port);
+    newer.send({
+      t: "call",
+      id: "daily",
+      kind: "connection.understands",
+      payload: { dailyNotRun: true },
+    });
+    expect(await answer(newer, "daily")).toMatchObject({ ok: true, value: { dailyNotRun: true } });
+    for (const checkIn of await read(newer)) expect(checkIn.notRun).toBe("run-limit");
   });
 
   it("#4808: one marked before the record kept which limit reads as the weekly limit's", () => {

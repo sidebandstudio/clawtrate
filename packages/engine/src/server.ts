@@ -44,7 +44,7 @@ import type { KeptWork } from "./keep-work.ts";
 import { allowedBy, type From } from "./turns/speaker.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
 import { answerForKinds, listsByKind, shellForKinds } from "./kinds-view.ts";
-import { sentTo, viewEvent, viewHeld } from "./older-view.ts";
+import { sentTo, viewCheckIns, viewEvent, viewHeld } from "./older-view.ts";
 import type { FollowResult, Payload, Snapshot, StateView, StoredEvent } from "./types.ts";
 import {
   AGENTS,
@@ -395,6 +395,12 @@ interface Connection {
    * from it. Fixed as `retries` is.
    */
   mailFiles: boolean;
+  /**
+   * It said it reads a one-time routine's mark for its bot's daily run limit
+   * (`connection.understands` with `dailyNotRun`); otherwise a routine is sent to it without that
+   * mark (`older-view.ts`). Only reads carry it, so it may change at any time.
+   */
+  dailyNotRun: boolean;
   /** Something of a task has been sent to it: what it understands is fixed. */
   delivered: boolean;
   /**
@@ -1276,6 +1282,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.computers !== undefined && typeof payload.computers !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.dailyNotRun !== undefined && typeof payload.dailyNotRun !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     const named = payload.agents;
     if (
       named !== undefined &&
@@ -1308,6 +1317,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!connection.delivered && payload.mailFiles !== undefined) {
       connection.mailFiles = payload.mailFiles;
     }
+    if (payload.dailyNotRun !== undefined) connection.dailyNotRun = payload.dailyNotRun;
     if (payload.computers === true) carries(connection);
     if (named !== undefined) {
       // Only kinds this engine knows: a newer app's others are never sent anyway.
@@ -1330,6 +1340,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(payload.files === undefined ? {} : { files: connection.files }),
         ...(payload.progress === undefined ? {} : { progress: connection.progress }),
         ...(payload.mailFiles === undefined ? {} : { mailFiles: connection.mailFiles }),
+        ...(payload.dailyNotRun === undefined ? {} : { dailyNotRun: connection.dailyNotRun }),
         ...(payload.computers === undefined || computerRequests === undefined
           ? {}
           : { computers: connection.carrier !== undefined && isCarrier(connection) }),
@@ -1853,7 +1864,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ? heldFor(answer.value as { turns: Turn[]; messages: Message[] }, connection)
             : teamChat
               ? teamChatFor(answer.value as TeamChat, connection)
-              : answer.value;
+              : connection.dailyNotRun
+                ? answer.value
+                : viewCheckIns(frame.kind, answer.value);
           return {
             ...answer,
             value: listed
@@ -1940,6 +1953,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       files: false,
       progress: false,
       mailFiles: false,
+      dailyNotRun: false,
       delivered: false,
       kinds: new Set(KINDS_READ_UNNAMED),
     };

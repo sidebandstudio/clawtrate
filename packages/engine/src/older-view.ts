@@ -253,3 +253,26 @@ export function viewHeld<
   }
   return { ...quoted, turns: quoted.turns.map(withoutRecovery) };
 }
+
+type Marked = { notRun?: string };
+
+/** A routine without the mark of its daily run limit; one the weekly limit marked is as kept. */
+function withoutDailyMark<T extends Marked>(checkIn: T): T {
+  if (checkIn.notRun !== "run-limit") return checkIn;
+  const { notRun: _, ...rest } = checkIn;
+  return rest as T;
+}
+
+/**
+ * A `checkin.get` or `checkins.list` answer as an app that doesn't read a one-time routine's mark
+ * for its bot's daily run limit (`notRun: "run-limit"`, `connection.understands` with
+ * `dailyNotRun`) is sent it. Such an app knows only the weekly limit's mark, and would say the
+ * weekly limit stopped it; without the mark it shows as any one-time routine that is off, as it
+ * did before. Every other answer is as kept.
+ */
+export function viewCheckIns(kind: string, value: unknown): unknown {
+  if (kind === "checkin.get") return withoutDailyMark(value as Marked);
+  if (kind !== "checkins.list") return value;
+  const page = value as { checkIns: Marked[] };
+  return { ...page, checkIns: page.checkIns.map(withoutDailyMark) };
+}

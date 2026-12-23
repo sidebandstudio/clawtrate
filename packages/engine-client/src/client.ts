@@ -675,6 +675,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // And whether it lists the files a yes would send: an app that doesn't is sent them as text.
         // And whether it reads the mark on words on the way to an answer: no other app is sent it.
         // And whether its email card shows an email's files: no other app is sent them.
+        // And that it reads a routine's mark for its bot's daily run limit: no other app is sent it.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
         send({
           t: "call",
@@ -688,6 +689,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             files: showsFiles,
             progress: readsProgress,
             mailFiles: showsMailFiles,
+            dailyNotRun: true,
           },
         });
         if (device && !saidHere) sayHere(frame.engineId);
