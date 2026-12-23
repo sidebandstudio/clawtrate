@@ -1899,7 +1899,7 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // What the engine keeps about the channel service (`chat/service.ts`). `chat_service_links`:
     // each link the service may still have (`held`), its place as the service named it, and, once
     // the service ended it, why (`ended`), until its person takes it off the list. `gone_at`: when
-    // the last one in a Slack workspace was gone there too, kept a day to hear if Slack confirms it.
+    // the last one in a Slack workspace was unlinked and the app's sign-in there hadn't ended yet.
     // `chat_posts`: each post of a reply, under the id it is sent with, written before it is sent; `digest` is of
     // its words, which are the task's. `chat_cards`: each reply shown to its person for a yes, and
     // when a copy they asked to see runs out (`until`). A

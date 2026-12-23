@@ -13,6 +13,7 @@ import {
   type ChatLate,
   type ChatPlaceSeen,
   type ChatReady,
+  type ChatRevoked,
   type ChatUnrevoked,
 } from "@clawtrate/core/chat-service";
 import { networkInterfaces } from "node:os";
@@ -29,6 +30,8 @@ export const CHAT_PING_MS = 15_000;
 /** The wait before dialling again doubles from this to that. */
 export const CHAT_RETRY_FIRST_MS = 1_000;
 export const CHAT_RETRY_MAX_MS = 60_000;
+/** The longest wait once the service answers and doesn't take the sign-in: each try costs it work. */
+export const CHAT_REFUSED_MAX_MS = 10 * 60_000;
 /** A connection has to last this long before the next cut starts the waits from the first again. */
 export const CHAT_STEADY_MS = 30_000;
 /** How often it looks whether the computer slept or its network changed. */
@@ -37,12 +40,12 @@ export const CHAT_LOOK_MS = 5_000;
 export const CHAT_CALL_MS = 60_000;
 /** The most links a service may name at a sign-in. */
 const LINKS_MAX = 1_000;
-const HEARD: ReadonlySet<unknown> = new Set(["event", "place", "late", "unrevoked"]);
+const HEARD: ReadonlySet<unknown> = new Set(["event", "place", "late", "revoked", "unrevoked"]);
 
 type Body<T> = T extends { t: "call"; id: string } ? Omit<T, "t" | "id"> : never;
 export type ChatCallBody = Body<ChatCall>;
 /** What comes from the service by itself, once it is there. */
-export type ChatHeard = ChatDelivery | ChatPlaceSeen | ChatLate | ChatUnrevoked;
+export type ChatHeard = ChatDelivery | ChatPlaceSeen | ChatLate | ChatRevoked | ChatUnrevoked;
 /** `unsent`: nothing left this engine. `lost`: it may have arrived, and no answer to it came. */
 export type ChatCallResult = ChatAnswer | "unsent" | "lost";
 
@@ -91,6 +94,8 @@ export class ChatSocket {
   #on = false;
   #closed = false;
   #wait = CHAT_RETRY_FIRST_MS;
+  /** Whether the service was there the last time, and this engine never got in. */
+  #refused = false;
   #retry: (() => void) | undefined;
   #look: (() => void) | undefined;
   #heard = 0;
@@ -228,6 +233,8 @@ export class ChatSocket {
       },
     );
     this.#socket = socket;
+    this.#refused = false;
+    socket.on("open", () => (this.#refused = this.#socket === socket));
     const late = clock.after(CHAT_DIAL_MS, () => this.#cut(socket));
     let signed = false;
     // Every failure also closes the socket, which is where each is handled.
@@ -277,6 +284,8 @@ export class ChatSocket {
         return this.#cut(socket);
       late();
       this.#on = true;
+      this.#refused = false;
+      if (this.#wait > CHAT_RETRY_MAX_MS) this.#wait = CHAT_RETRY_FIRST_MS;
       this.#since = this.#pinged = clock.now();
       this.#options.ready({ links, ended } as Pick<ChatReady, "links" | "ended">);
       for (const wait of this.#waiting) wait(true);
@@ -304,8 +313,9 @@ export class ChatSocket {
 
   #later(): void {
     // A little apart, so the engines a service let go of don't all come back together.
-    const wait = this.#wait * (0.75 + Math.random() / 4);
-    this.#wait = Math.min(this.#wait * 2, CHAT_RETRY_MAX_MS);
+    const most = this.#refused ? CHAT_REFUSED_MAX_MS : CHAT_RETRY_MAX_MS;
+    const wait = Math.min(this.#wait, most) * (0.75 + Math.random() / 4);
+    this.#wait = Math.min(this.#wait * 2, most);
     this.#retry = this.#options.clock.after(wait, () => {
       this.#retry = undefined;
       this.update();
