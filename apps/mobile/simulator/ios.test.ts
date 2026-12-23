@@ -12016,7 +12016,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "#3742: on the engine: on iPhone, a reply shows the answer, and the bot's progress notes fold into its run's work between its actions",
+    "#3742: on the engine: on iPhone, a bot's progress notes stay in the chat as messages, in order, with the answer last",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -12027,7 +12027,7 @@ describe("the iOS app", () => {
       const key = await engineTask(url, credential, wren!, "Talk me through it", "Narrated");
       const task = { id: `task-${key}` };
       const line = { id: "run-line", text: "Worked.* · 2 actions.*" };
-      const reply = { text: lit(ENGINE_NARRATED) };
+      const said = [...ENGINE_NOTES, ENGINE_NARRATED];
       launch({ fresh: true, engine: true });
       await steps("engine-notes-closed", [
         waitFor({ id: "home" }, 120_000),
@@ -12035,31 +12035,30 @@ describe("the iOS app", () => {
         ...openBotTasks(wren!),
         waitFor(task, 60_000),
         tap(task),
-        waitFor(reply, 120_000),
+        waitFor({ text: lit(ENGINE_NARRATED) }, 120_000),
         scrollTo(line, "UP", TRANSCRIPT_SCROLL_MS),
         still,
-        see(reply),
+        ...said.map((text) => see({ text: lit(text) })),
         notSee({ id: "progress-note" }),
-        notSee({ text: lit(ENGINE_NOTES[0]) }),
       ]);
-      // The answer is the run's only reply, under its closed line.
-      const closed = await layout();
-      expect(closed.get("turn-bot")).toHaveLength(1);
-      expect(closed.get("run-line")![0]!.y2).toBeLessThanOrEqual(closed.get("turn-bot")![0]!.y1);
+      // Each note is a message of the bot's own, in the order it was said, and the answer comes last.
+      const tops = async () => {
+        const shown = await layout();
+        expect(shown.get("turn-bot")).toHaveLength(said.length);
+        const ys: number[] = [];
+        for (const text of said) ys.push((await layout(text)).get(text)![0]!.y1);
+        for (let i = 1; i < ys.length; i += 1) expect(ys[i - 1]!).toBeLessThan(ys[i]!);
+      };
+      await tops();
       await shoot("engine-notes-closed");
+      // The run's line opens to its actions alone: the notes stay where they were said.
       await steps("engine-notes-open", [
         tap(line),
-        waitFor({ id: "progress-note", text: lit(ENGINE_NOTES[0]) }),
-        see({ id: "progress-note", text: lit(ENGINE_NOTES[1]) }),
+        waitFor({ id: "action-line" }),
+        notSee({ id: "progress-note" }),
         still,
       ]);
-      // Opened: each note above the action it led to, and the answer under them all.
-      const open = await layout();
-      const [first, second] = open.get("progress-note")!;
-      const [read, listed] = open.get("action-line")!;
-      const order = [first!, read!, second!, listed!, open.get("turn-bot")![0]!];
-      for (let i = 1; i < order.length; i += 1)
-        expect(order[i - 1]!.y2).toBeLessThanOrEqual(order[i]!.y1 + 1);
+      await tops();
       await shoot("engine-notes-open");
     },
   );

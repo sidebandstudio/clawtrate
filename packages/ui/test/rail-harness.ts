@@ -18,11 +18,19 @@ export type Instance = {
   findAllByProps(props: Record<string, unknown>): Instance[];
 };
 export type Renderer = { root: Instance; update(element: unknown): void; unmount(): void };
-export const { create, act } = createRequire(import.meta.url)(
+const testRenderer = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
-  create(element: unknown): Renderer;
+  create(element: unknown, options?: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
+};
+export const { act } = testRenderer;
+/** What the file's tests drew: a tree left standing has a clock that goes on after them. */
+const trees: Renderer[] = [];
+export const create = (element: unknown, options?: unknown): Renderer => {
+  const tree = testRenderer.create(element, options);
+  trees.push(tree);
+  return tree;
 };
 export const storage = new Map<string, string>();
 
@@ -80,7 +88,11 @@ export function setUpRailWorld() {
       };
     }
   });
-  afterAll(() => {
+  afterAll(async () => {
+    // First, while its document is there: `railTime.ts` looks at it on each tick.
+    await act(() => {
+      for (const tree of trees.splice(0)) tree.unmount();
+    });
     if (!hadDocument) delete (globalThis as { document?: unknown }).document;
     if (!hadWindow) delete (globalThis as { window?: unknown }).window;
     if (!hadFrame) delete (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame;

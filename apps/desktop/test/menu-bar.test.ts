@@ -515,6 +515,12 @@ describe("the main process's own part of a quit", () => {
     expect(part("const askQuit", "\n});")).toContain('if (choice === "keep") window?.close();');
   });
 
+  it("#4760: after an update that installed with no window, an app that was in the Dock stays there, with or without bots here", () => {
+    expect(part("const next = afterLoginStart(", ");\n")).toMatch(
+      /^const next = afterLoginStart\(\s+openAsked,\s+cameBack === "dock" \|\| /,
+    );
+  });
+
   it("#4124: the app opened on the background bots stays for them, at login too", () => {
     expect(part("function menuState()", "\n}")).toContain("inBackground()?.client.state");
     expect(part("const next = afterLoginStart(", ");\n")).toContain("menuState()");

@@ -1110,6 +1110,8 @@ export async function withOtherComputer(
     inner: BridgeSession;
     policy: BridgePolicy;
     recovery: StartRecovery;
+    /** The window is put away: the session it is given next is told too (#4760). */
+    away: boolean;
   }>();
   const sessionOf = (policy: BridgePolicy, recovery: StartRecovery) => {
     const remote = focused;
@@ -1127,6 +1129,7 @@ export async function withOtherComputer(
       const open = again ? [...held.inner.openTasks()] : [];
       held.inner.dispose();
       held.inner = sessionOf(held.policy, held.recovery);
+      if (held.away) held.inner.away?.(true);
       for (const key of open) void held.inner.apply({ type: "openSession", key }).catch(() => {});
     }
     refresh();
@@ -1521,12 +1524,16 @@ export async function withOtherComputer(
     info: local.info,
     policy: local.policy,
     session(policy, recovery = createStartRecovery()) {
-      const held = { inner: sessionOf(policy, recovery), policy, recovery };
+      const held = { inner: sessionOf(policy, recovery), policy, recovery, away: false };
       sessions.add(held);
       return {
         apply: (command) => held.inner.apply(command),
         openTasks: () => held.inner.openTasks(),
         computerViewer: () => null,
+        away(on) {
+          held.away = on;
+          held.inner.away?.(on);
+        },
         dispose() {
           sessions.delete(held);
           held.inner.dispose();

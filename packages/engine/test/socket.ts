@@ -117,6 +117,23 @@ export function listenOn(port: number) {
   });
 }
 
+// A hundred of its own for each test process: two that began one after the other share none.
+let nextPort = 20_000 + (process.pid % 100) * 100;
+/**
+ * A port nothing listens on, another each time, and below every system's range of ports handed out
+ * at random, as `DEFAULT_LAN_PORT` is. An engine lets its port go when it closes and takes it again
+ * at its next start: one from that range could go to any server a test starts in between (#4261).
+ */
+export async function freePort(): Promise<number> {
+  for (;;) {
+    const port = nextPort++;
+    const server = await listenOn(port);
+    if (server === undefined) continue;
+    await new Promise((resolve) => server.close(resolve));
+    return port;
+  }
+}
+
 /**
  * What `closed` gives, and another program of the test's on its `port` until `free` or the test's
  * end. `closed` lets an engine's port go: it runs again, on a fresh home and port, when a test
