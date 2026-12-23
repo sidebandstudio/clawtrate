@@ -281,7 +281,7 @@ it.runIf(process.platform === "darwin")(
       test,
     ]);
     const said = execFileSync(test, [], { encoding: "utf8", input: "u", timeout: 8000 });
-    expect(said).toBe("31 7 2 1 480 1.250\n");
+    expect(said).toBe("31 7 2 1 480 1234 1.250\n");
   },
   20_000,
 );

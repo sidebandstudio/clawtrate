@@ -52,7 +52,7 @@ process.stdin.on("data", data => {
   if (/^[kp]/.test(command)) return console.log("clear");
   if (command === "u") {
     if (status() === "used") record("used?");
-    return console.log("0 0 0 0 0 " + (status() === "used" ? "0.100" : "60.000"));
+    return console.log("0 0 0 0 0 0 " + (status() === "used" ? "0.100" : "60.000"));
   }
   if (command === "f") {
     record("front?");

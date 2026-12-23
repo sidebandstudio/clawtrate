@@ -111,6 +111,133 @@ describe("#4626: a bot using the Mac waits for the person", () => {
     expect(await does(key)).toEqual(person);
   });
 
+  it.each([
+    ["one pointer move", 1],
+    ["a few pointer moves", 3],
+  ])(
+    "#4829: %s of the person's within one piece stops the text after that piece",
+    async (_, times) => {
+      const { mac, does, use, landed } = await looked();
+      const line = "The garden opens at nine, and the gate stays open until six.";
+      mac.typing = (count) => {
+        if (count === 2) use("move", times);
+      };
+      expect(await does(type(line))).toEqual({ ...person, typed: { count: 32 } });
+      expect(landed).toHaveLength(2);
+    },
+  );
+
+  const LINE = "The garden opens at nine, and the gate stays open until six.";
+  /** Each wait of the host's is over at once, with the clock moved on by it. `meanwhile` runs in it. */
+  function waiting(meanwhile: () => void = () => {}) {
+    const waits: number[] = [];
+    const timer = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      done: () => void,
+      ms: number,
+    ) => {
+      waits.push(ms);
+      meanwhile();
+      now += ms;
+      queueMicrotask(done);
+      return 0;
+    }) as unknown as typeof setTimeout);
+    onTestFinished(() => timer.mockRestore());
+    return waits;
+  }
+
+  it.each<[string, ComputerAction]>([
+    ["move", { action: "move", ...at }],
+    ["click", click],
+    ["double click", { action: "double_click", ...at }],
+    ["right click", { action: "right_click", ...at }],
+    ["drag", { action: "drag", ...at, to: { x: 130, y: 50 } }],
+    ["scroll", { action: "scroll", ...at, direction: "down", amount: 3 }],
+  ])(
+    "#4829: the pointer moves of the bot's own %s, counted late, never stop its next text",
+    async (_, before) => {
+      const { does, use } = await looked();
+      const waits = waiting(() => use("move", 2));
+      for (let i = 0; i < 3; i++) {
+        expect(await does(before)).toEqual(sent);
+        now += 50;
+        expect(await does(type(LINE))).toEqual(sent);
+        now += 50;
+      }
+      expect(waits).toEqual([150, 150, 150]);
+    },
+  );
+
+  it.each([50, 199, 201, 1000])(
+    "#4829: a text begun %i ms after the bot's click stops at its first piece once the person moves the pointer in it",
+    async (after) => {
+      const { mac, does, use, landed } = await looked();
+      const waits = waiting();
+      expect(await does(click)).toEqual(sent);
+      now += after;
+      mac.typing = (count) => {
+        now += 350;
+        if (count === 1) use("move", 3);
+        now += 380;
+      };
+      expect(await does(type(LINE))).toEqual({ ...person, typed: { count: 16 } });
+      expect(landed).toHaveLength(2);
+      expect(waits).toEqual(after < 200 ? [200 - after] : []);
+    },
+  );
+
+  it("#4829: a text right after the bot's own key doesn't wait, and a pointer move in it is the person's", async () => {
+    const { mac, does, use } = await looked();
+    const waits = waiting();
+    expect(await does(key)).toEqual(sent);
+    mac.typing = (count) => {
+      if (count === 1) use("move");
+    };
+    expect(await does(type(LINE))).toEqual({ ...person, typed: { count: 16 } });
+    expect(waits).toEqual([]);
+  });
+
+  it("#4829: where the helper can't answer, a text right after the bot's click doesn't wait either", async () => {
+    const { mac, does } = await looked();
+    const waits = waiting();
+    mac.silent = true;
+    expect(await does(click)).toEqual(sent);
+    expect(await does(type(LINE))).toEqual(sent);
+    expect(waits).toEqual([]);
+  });
+
+  it("#4829: a person who still moves the pointer as that wait ends holds the text before its first letter", async () => {
+    const { does, use, landed } = await looked();
+    expect(await does(click)).toEqual(sent);
+    waiting(() =>
+      queueMicrotask(() => {
+        now += 1;
+        use("move");
+      }),
+    );
+    expect(await does(type(LINE))).toEqual(person);
+    expect(landed).toHaveLength(1);
+  });
+
+  it("#4829: a stop, a lock and Clawtrate coming in front during that wait each keep the text back", async () => {
+    for (const [change, status] of [
+      ["stop", "failed"],
+      ["lock", "locked"],
+      ["front", "own-window"],
+    ] as const) {
+      const { mac, host, landed } = await looked();
+      const run = new AbortController();
+      expect(await host.perform(click, run.signal)).toEqual(sent);
+      waiting(() => {
+        if (change === "stop") run.abort();
+        if (change === "lock") mac.check = "locked";
+        if (change === "front") mac.focus = "Clawtrate";
+      });
+      expect(await host.perform(type(LINE), run.signal)).toEqual({ status });
+      expect(landed).toHaveLength(1);
+      vi.mocked(globalThis.setTimeout).mockRestore();
+    }
+  });
+
   // As the driver types: each letter's key goes up, and 8 ms later the next goes down or it answers.
   const LONG = "The garden opens at nine, and the gate stays open until six.";
   describe.each([10, 60, 150])("#4626: %i ms between two pieces of a text", (gap) => {
@@ -120,7 +247,7 @@ describe("#4626: a bot using the Mac waits for the person", () => {
       at.mac.typing = (count) => {
         piece = count;
         now += 240;
-        at.use();
+        at.use("key", 0);
         now += 8;
       };
       at.mac.checking = () => {
@@ -228,25 +355,31 @@ describe("#4626: a bot using the Mac waits for the person", () => {
     expect(await lease.perform(click, signal, now + 1000)).toEqual(sent);
   });
 
-  it.each(["ready", "failed", "", "1 2 3 4 5", "1 2 3 4 5 x", "-1 2 3 4 5 0.100"])(
-    "#4626: the helper's answer %j is no count",
-    async (answer) => {
-      const helper = { read: vi.fn(async () => answer), close: vi.fn() };
-      const read = inputUse(helper as ReturnType<typeof macPipe>);
-      expect(await read(signal)).toBeUndefined();
-      helper.read.mockResolvedValue("7 1 0 0 12 0.250");
-      expect(await read(signal)).toEqual({
-        key: 7,
-        left: 1,
-        right: 0,
-        other: 0,
-        scroll: 12,
-        idle: 250,
-      });
-      expect(helper.read.mock.calls).toEqual([["u"], ["u"]]);
-      expect(helper.close).toHaveBeenCalledOnce();
-    },
-  );
+  it.each([
+    "ready",
+    "failed",
+    "",
+    "1 2 3 4 5 6",
+    "1 2 3 4 5 6 x",
+    "-1 2 3 4 5 6 0.1",
+    "1 2 3 4 5 0.1",
+  ])("#4626: the helper's answer %j is no count", async (answer) => {
+    const helper = { read: vi.fn(async () => answer), close: vi.fn() };
+    const read = inputUse(helper as ReturnType<typeof macPipe>);
+    expect(await read(signal)).toBeUndefined();
+    helper.read.mockResolvedValue("7 1 0 0 12 90 0.250");
+    expect(await read(signal)).toEqual({
+      key: 7,
+      left: 1,
+      right: 0,
+      other: 0,
+      scroll: 12,
+      move: 90,
+      idle: 250,
+    });
+    expect(helper.read.mock.calls).toEqual([["u"], ["u"]]);
+    expect(helper.close).toHaveBeenCalledOnce();
+  });
 });
 
 /** Reads one message a line, each as the older side's own strict rule does. */

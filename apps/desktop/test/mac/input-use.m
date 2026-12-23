@@ -10,6 +10,10 @@ static uint32_t testCount(CGEventSourceStateID state, CGEventType type) {
         case kCGEventRightMouseDown: return 2;
         case kCGEventOtherMouseDown: return 1;
         case kCGEventScrollWheel: return 480;
+        case kCGEventMouseMoved: return 1000;
+        case kCGEventLeftMouseDragged: return 200;
+        case kCGEventRightMouseDragged: return 30;
+        case kCGEventOtherMouseDragged: return 4;
         default: abort();
     }
 }
