@@ -973,7 +973,8 @@
   font-size: 0.86em;
 }
 
-/* What a web request is for, on the card's face: an address or a search, wrapped and never cut here. */
+/* What a request is for, on the card's face: an address or a search, wrapped and never cut here, or
+   the start of a command. */
 .card .request-asked {
   margin: 6px 0 0;
 }
@@ -996,6 +997,16 @@
 /* An address has no words to keep together: it fills each line. */
 .card .request-asked[data-address] code {
   word-break: break-all;
+}
+
+/* A command in its own lines, three at most, with "…" where it is cut. Inside the box's padding, so
+   no part of a fourth line shows there. */
+.card .request-command {
+  display: -webkit-box;
+  overflow: hidden;
+  white-space: pre-wrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 
 .card .request-warnings {
