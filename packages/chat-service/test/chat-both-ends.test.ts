@@ -2,7 +2,7 @@
 // channel service and its listener, and an engine. Only Slack, Discord and the bot's agent are
 // stand-ins. Everything that stands in a place is compared, so a line too many fails as well.
 import { describe, expect, it } from "vitest";
-import { soon } from "../packages/engine/test/chat-service-stand-in.ts";
+import { soon } from "../../engine/test/chat-service-stand-in.ts";
 import { atDiscord, atSlack, bothEnds, type Ends, type Person, type Where } from "./chat-ends.ts";
 
 const ANSWER = "The light is on.";

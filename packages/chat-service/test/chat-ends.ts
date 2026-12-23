@@ -7,23 +7,19 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { connect, createServer as createRelay, type AddressInfo, type Socket } from "node:net";
 import { join } from "node:path";
 import { expect, onTestFinished, vi } from "vitest";
-import { ME } from "../packages/chat-service/test/listener/gateway-stand-in.ts";
+import { ME } from "./listener/gateway-stand-in.ts";
 import {
   BEA,
   CHANNEL as SERVER_CHANNEL,
   createServer,
   DIRECT as BEAS,
   OTHER_CHANNEL,
-} from "../packages/chat-service/test/listener/server.ts";
-import { BOT } from "../packages/chat-service/test/stand-ins.ts";
-import { ANA } from "../packages/chat-service/test/world.ts";
-import { EngineRecord } from "../packages/engine/src/index.ts";
-import {
-  chatEngine,
-  soon,
-  type ChatStandIn,
-} from "../packages/engine/test/chat-service-stand-in.ts";
-import type { ScriptStep } from "../packages/agents/src/index.ts";
+} from "./listener/server.ts";
+import { BOT } from "./stand-ins.ts";
+import { ANA } from "./world.ts";
+import { EngineRecord } from "../../engine/src/index.ts";
+import { chatEngine, soon, type ChatStandIn } from "../../engine/test/chat-service-stand-in.ts";
+import type { ScriptStep } from "../../agents/src/index.ts";
 
 type Engine = Awaited<ReturnType<typeof chatEngine>>;
 /** The person's own conversation with the app, a channel, or another one. */
