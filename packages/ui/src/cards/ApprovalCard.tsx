@@ -572,7 +572,7 @@ function PendingApproval({
   const sendable: ReadonlySet<ApprovalDecision> =
     elsewhere || notHere || notOwners
       ? new Set(mayDecline ? ["deny"] : [])
-      : sendableDecisions(card, whole !== null && fullOpen);
+      : sendableDecisions(card, whole !== null && fullOpen, env.connection);
   const name = env.bot?.name ?? "The bot";
   // Without approval access nothing here decides: no button, no shortcut, no command.
   const away = env.connection.engine === true && !env.connected;
@@ -736,7 +736,9 @@ function PendingApproval({
       aria-disabled={sending || undefined}
       onClick={() => decide("allow-once")}
     >
-      {sending && chosen === "allow-once" ? "Sending…" : allowLabel(view)}
+      {sending && chosen === "allow-once"
+        ? "Sending…"
+        : allowLabel({ always: sendable.has("allow-always") })}
     </button>
   );
   const alwaysAllow = view.always && sendable.has("allow-always") && !sending && (

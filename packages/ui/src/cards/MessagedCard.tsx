@@ -186,19 +186,35 @@ export function BotMessageCardView({
   const domId = cardDomId({ kind: "bot-message", id: card.id });
   const names = { sender: sender.name, recipient: recipient.name, task: task?.title ?? null };
 
+  const replied = reply && (
+    <SentItem
+      sender={recipientBot}
+      verb="replied"
+      at={reply.at}
+      text={reply.text}
+      cut={reply.cut === true}
+      chips={<MessageFiles taskKey={env.taskKey} files={reply.files} sentAt={reply.at} />}
+    />
+  );
+
   let cameBack: ReactNode;
   if (waiting) {
+    // A question can stay open after its run replied, so the reply shows above it. Both are the first
+    // run's while no client may ask for a retry (`COMMAND_SCOPES`), the only other run of a message.
     cameBack = (
-      <NoteItem lead={<Avatar bot={recipientBot} state="waiting" />} who={recipient.name}>
-        {open && (
-          <BotRequests
-            taskKey={started!}
-            bot={recipientBot}
-            env={env}
-            runId={card.recipientRunId!}
-          />
-        )}
-      </NoteItem>
+      <>
+        {replied}
+        <NoteItem lead={<Avatar bot={recipientBot} state="waiting" />} who={recipient.name}>
+          {open && (
+            <BotRequests
+              taskKey={started!}
+              bot={recipientBot}
+              env={env}
+              runId={card.recipientRunId!}
+            />
+          )}
+        </NoteItem>
+      </>
     );
   } else if (key === "working") {
     const phrase = recipientPhrase(env.transcripts, card.recipient.sessionKey, card.recipientRunId);
@@ -218,17 +234,8 @@ export function BotMessageCardView({
         </div>
       </li>
     );
-  } else if (reply) {
-    cameBack = (
-      <SentItem
-        sender={recipientBot}
-        verb="replied"
-        at={reply.at}
-        text={reply.text}
-        cut={reply.cut === true}
-        chips={<MessageFiles taskKey={env.taskKey} files={reply.files} sentAt={reply.at} />}
-      />
-    );
+  } else if (replied) {
+    cameBack = replied;
   } else if (reading && key === "replied" && !card.reply) {
     cameBack = (
       <NoteItem lead={<Avatar bot={recipientBot} />} who={recipient.name}>

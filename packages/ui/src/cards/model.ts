@@ -9,6 +9,7 @@ import type {
   ApprovalDecision,
   Bot,
   BotMessageCard,
+  ConnectionState,
   InterSessionMessage,
   QuestionCard,
   QuestionItem,
@@ -586,15 +587,21 @@ export function decisionPhase(card: ApprovalCard): DecisionPhase {
   return "choose";
 }
 
-/** Which decisions may be sent now. Deny always; nothing else while the outcome is unknown or the text was cut. */
+/**
+ * Which decisions may be sent now. Deny always; nothing else while the outcome is unknown or the text
+ * was cut. On the engine "Always allow" changes what the bot does from now on, so the engine takes it
+ * only from a connection that may manage bots.
+ */
 export function sendableDecisions(
   card: ApprovalCard,
   wholeTextRead: boolean,
+  connection: Pick<ConnectionState, "engine" | "canManage">,
 ): Set<ApprovalDecision> {
   const out = new Set<ApprovalDecision>(["deny"]);
   if (card.status !== "pending" || card.decisionError === "unknown") return out;
   if (card.decisionCut && !wholeTextRead) return out;
-  for (const each of card.allowedDecisions) out.add(each);
+  const always = connection.engine !== true || connection.canManage;
+  for (const each of card.allowedDecisions) if (each !== "allow-always" || always) out.add(each);
   return out;
 }
 
