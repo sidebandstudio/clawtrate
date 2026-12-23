@@ -184,7 +184,8 @@ async function open({ team = false, before }: { team?: boolean; before?: Before 
         turns,
         sessionId,
         capabilities,
-        clock,
+        // A pause lasts until its run is stopped.
+        clock: { sleep: () => new Promise(() => {}) },
       }).openSession(input);
       const start = session.startTurn.bind(session);
       return Object.assign(session, {
@@ -1142,17 +1143,10 @@ it("#4187: a yes that closes the accounts is said on the other cards also while 
 it("#4187: once the card for an account closed with the accounts, the run's time counts on", async () => {
   const { f, linked } = await atWork();
   f.commit("settings.set", { turnLimitMinutes: 3 });
-  const { turnId, taskId } = f.ask(linked, [
-    calendar(),
-    { type: "work", id: "build", kind: "command", title: "make", status: "running" },
-    { type: "pause", ms: 60 * 60_000 },
-  ]);
+  const { turnId } = f.ask(linked, [calendar(), { type: "pause", ms: 1 }]);
   await f.card(turnId);
   expect(f.answer(turnId, beside(f, turnId, COMMAND), "allow_once")).toBeNull();
-  await vi.waitFor(
-    () => expect(f.record.snapshot(taskId).items.map(({ id }) => id)).toContain("build"),
-    WAIT,
-  );
+  await vi.waitFor(() => expect(f.calls(turnId)[0]!.status).toBe("failed"), WAIT);
   f.clock.advance(4 * 60_000);
   await f.over(turnId);
   expect(f.record.view((state) => state.turn(turnId))).toMatchObject({ stopReason: "limit" });
