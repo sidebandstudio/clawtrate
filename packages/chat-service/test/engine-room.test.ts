@@ -83,6 +83,7 @@ describe("an engine's room", () => {
         end: async (_, linkId) => {
           if (!reached) throw new Error("away");
           told.push(linkId);
+          return null;
         },
       },
     );
@@ -114,7 +115,10 @@ describe("an engine's room", () => {
         there.add(linkId);
         throw new Error("the answer was lost");
       },
-      end: async (_, linkId) => void there.delete(linkId),
+      end: async (_, linkId) => {
+        there.delete(linkId);
+        return null;
+      },
     });
     const { made, frames } = signed();
     const link = {
@@ -139,13 +143,18 @@ describe("an engine's room", () => {
     const place = { placeId: "U0ANA", installationId: "slack:T0", workspaceId: "T0" };
     const until = Date.now() + MINUTE;
     const request = { service: "slack", until, stage: "finished", private: place };
-    const note = (workspaceId: string) => ({ at: Date.now(), service: "slack", workspaceId });
+    const note = (workspaceId: string) => ({
+      at: Date.now(),
+      now: "unrevoked",
+      service: "slack",
+      workspaceId,
+    });
     let taken = false;
     const { room, values, signed } = createRoom(
       [
         ["request:secret", request],
-        ["unrevoked:T0", note("T0")],
-        ["unrevoked:T1", note("T1")],
+        ["left:T0", note("T0")],
+        ["left:T1", note("T1")],
       ],
       { link: async () => taken },
     );
@@ -161,12 +170,12 @@ describe("an engine's room", () => {
     });
     await room.message(made, link);
     expect(frames.at(-1)).toMatchObject({ ok: false });
-    expect(values.has("unrevoked:T0")).toBe(true);
+    expect(values.has("left:T0")).toBe(true);
     taken = true;
     await room.message(made, link);
     expect(frames.at(-1)).toMatchObject({ ok: true });
-    expect(values.has("unrevoked:T0")).toBe(false);
-    expect(values.has("unrevoked:T1")).toBe(true);
+    expect(values.has("left:T0")).toBe(false);
+    expect(values.has("left:T1")).toBe(true);
   });
 
   it("#4187: sockets that never sign in are closed in time, keep nobody out and write nothing", () => {

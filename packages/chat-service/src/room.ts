@@ -85,6 +85,8 @@ export interface EnginePort {
   ended(removed: ChatRemoved): Promise<void>;
   /** Slack never confirmed the end of this workspace's sign-in, whose last link was this engine's. */
   unrevoked(service: ChatServiceName, workspaceId: string): Promise<void>;
+  /** It has, or the sign-in is someone else's now, after `end` said that it hadn't yet. */
+  revoked(service: ChatServiceName, workspaceId: string): Promise<void>;
   /** The first place of a request. `later`: the person has mentioned the app in another one since. */
   placeSeen(request: string, place: ChatServicePlace, at: number, later: boolean): Promise<void>;
   openLink(request: string, cookie: string | null): Promise<LinkRequest | null>;
@@ -123,7 +125,8 @@ export interface InstallationPort {
     face: ChatFace;
   }): Promise<boolean>;
   face(engineId: string, linkId: string, face: ChatFace): Promise<boolean>;
-  end(engineId: string, linkId: string): Promise<void>;
+  /** The workspace whose sign-in went with this link, while its service hasn't confirmed that. */
+  end(engineId: string, linkId: string): Promise<{ revoking: string } | null>;
   release(engineId: string, request: string): Promise<void>;
   send(engineId: string, send: ChatSend): Promise<ChatSendOutcome>;
   /** Taken once it returns; the work goes on after. `full`: everybody's day is used up. */

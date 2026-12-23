@@ -99,8 +99,9 @@ export class DiscordRoom extends InstallationRoom {
   override async discordHeard(message: Heard, full: boolean): Promise<void> {
     if (this.id === `discord:${message.user}`) this.#mentions.heard(message, full);
   }
-  protected override async leave(): Promise<void> {
+  protected override async leave(): Promise<null> {
     this.host.background(this.#mentions.tidy());
+    return null;
   }
   /** Ends once all of it is done, as a room is deleted then when it keeps nothing. */
   override async wake(): Promise<void> {

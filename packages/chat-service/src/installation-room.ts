@@ -83,8 +83,13 @@ export abstract class InstallationRoom implements InstallationPort {
   ): Promise<ChatServicePlace | null>;
   protected abstract post(link: Link, send: ChatSend): Promise<ChatSendOutcome>;
   abstract fileSource(engineId: string, linkId: string, fileId: string): Promise<FileSource | null>;
-  /** Called when a link or a request went: the last one takes the sign-in with it. */
-  protected async leave(_engineId?: string): Promise<void> {}
+  /**
+   * Called when a link or a request went: the last one takes the sign-in with it. Says the workspace
+   * while its service hasn't confirmed that. With `waits` that engine hears once it has.
+   */
+  protected async leave(_engineId?: string, _waits = false): Promise<string | null> {
+    return null;
+  }
   /** False when there is no sign-in to link with. */
   protected ready(): boolean {
     return true;
@@ -164,10 +169,11 @@ export abstract class InstallationRoom implements InstallationPort {
     return true;
   }
 
-  async end(engineId: string, linkId: string): Promise<void> {
+  async end(engineId: string, linkId: string): Promise<{ revoking: string } | null> {
     const found = this.find(engineId, linkId);
     if (found) this.host.kept.delete(linkKey(found.placeId, found.senderId));
-    await this.leave(engineId);
+    const revoking = await this.leave(engineId, true);
+    return revoking === null ? null : { revoking };
   }
   async release(engineId: string, request: string): Promise<void> {
     if (this.host.kept.get<Hold>(`hold:${request}`)?.engineId === engineId)

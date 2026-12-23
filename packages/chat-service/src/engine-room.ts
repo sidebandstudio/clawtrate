@@ -58,7 +58,7 @@ export const FRAMES_A_DAY = 20_000;
 export const CALLS_A_DAY = 2_000;
 export const STARTS_A_DAY = 40;
 const MAX_TAKEN = 1_000;
-const KEEPS = { "send:": KEEP_MS, "ended:": KEEP_MS, "unrevoked:": KEEP_MS };
+const KEEPS = { "send:": KEEP_MS, "ended:": KEEP_MS, "left:": KEEP_MS };
 
 /** Close codes the engine can tell apart. */
 export const CLOSED = { refused: 4401, replaced: 4409, busy: 4429, frame: 4400 } as const;
@@ -80,10 +80,14 @@ interface Request {
   private?: ChatServicePlace;
   shared?: { place: ChatServicePlace; at: number; later?: true };
 }
-interface Unrevoked {
+/** What became of a workspace's sign-in after its last link, which was this engine's, went. */
+interface Left {
   at: number;
+  /** `revoking` answers `end` for the link it went with; the others are frames. */
+  now: "revoking" | "revoked" | "unrevoked";
   service: ChatServiceName;
   workspaceId: string;
+  linkId?: string;
 }
 interface Today {
   since: number;
@@ -247,8 +251,8 @@ export class EngineRoom implements EnginePort {
     });
     for (const [name, request] of this.#host.kept.list<Request>("request:"))
       if (request.shared) this.#sendPlace(name.slice("request:".length), request.shared);
-    for (const [, { service, workspaceId }] of this.#host.kept.list<Unrevoked>("unrevoked:"))
-      this.#frame(socket, { t: "unrevoked", service, workspaceId });
+    for (const [, { now, service, workspaceId }] of this.#host.kept.list<Left>("left:"))
+      if (now !== "revoking") this.#frame(socket, { t: now, service, workspaceId });
   }
 
   /**
@@ -333,11 +337,19 @@ export class EngineRoom implements EnginePort {
   }
 
   async unrevoked(service: ChatServiceName, workspaceId: string): Promise<void> {
-    const now = this.#parts.now();
-    this.#host.kept.put(`unrevoked:${workspaceId}`, { at: now, service, workspaceId });
-    this.#wake(now + KEEP_MS);
+    this.#left({ now: "unrevoked", service, workspaceId });
+  }
+  async revoked(service: ChatServiceName, workspaceId: string): Promise<void> {
+    this.#left({ now: "revoked", service, workspaceId });
+  }
+  /** One for each workspace: the newest is what holds. */
+  #left(left: Omit<Left, "at">): void {
+    const at = this.#parts.now();
+    const { now, service, workspaceId } = left;
+    this.#host.kept.put(`left:${workspaceId}`, { ...left, at } satisfies Left);
+    this.#wake(at + KEEP_MS);
     const socket = this.#socket();
-    if (socket) this.#frame(socket, { t: "unrevoked", service, workspaceId });
+    if (socket && now !== "revoking") this.#frame(socket, { t: now, service, workspaceId });
   }
 
   async ended(removed: ChatRemoved): Promise<void> {
@@ -396,8 +408,8 @@ export class EngineRoom implements EnginePort {
         }
         kept.delete(`request:${this.#secret(frame.request)}`);
         // That was of the sign-in before this one.
-        const old = `unrevoked:${place.workspaceId}`;
-        if (kept.get(old)) kept.delete(old);
+        const old = `left:${place.workspaceId}`;
+        if (kept.get<Left>(old)?.now === "unrevoked") kept.delete(old);
         return null;
       }
       case "face": {
@@ -420,7 +432,10 @@ export class EngineRoom implements EnginePort {
           this.#wake(this.#parts.now() + MINUTE);
         }
         await this.#end(linkId);
-        return null;
+        const left = kept.list<Left>("left:").map(([, one]) => one);
+        return left.some((one) => one.now === "revoking" && one.linkId === linkId)
+          ? { revoking: true }
+          : null;
       }
       case "cancel": {
         const secret = this.#secret(frame.request);
@@ -440,8 +455,9 @@ export class EngineRoom implements EnginePort {
     const { kept } = this.#host;
     const ending = kept.get<Link>(`ending:${linkId}`);
     if (!ending) return;
-    await this.#parts.installation(ending.installationId).end(this.#id, linkId);
+    const left = await this.#parts.installation(ending.installationId).end(this.#id, linkId);
     kept.delete(`ending:${linkId}`);
+    if (left) this.#left({ now: "revoking", service: "slack", workspaceId: left.revoking, linkId });
   }
 
   #start(service: unknown): ChatStarted {

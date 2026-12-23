@@ -65,6 +65,8 @@ interface SignIn {
   revoking?: number;
   /** The engine that had it. */
   engineId?: string;
+  /** The engine that was told it isn't over yet, and waits to hear that it is. */
+  waits?: string;
 }
 /** Where something happened, and how a line of the service's own gets there. */
 interface Spot {
@@ -108,7 +110,14 @@ export class SlackRoom extends InstallationRoom {
     const sealed = await this.parts.seal.close(token, this.id);
     const { kept } = this.host;
     // The newest one replaces what is there: Slack gives one sign-in for each workspace.
-    kept.put("sign-in", { sealed, botUserId, workspaceId, at: this.parts.now() } satisfies SignIn);
+    const waits = kept.get<SignIn>("sign-in")?.waits;
+    kept.put("sign-in", {
+      sealed,
+      botUserId,
+      workspaceId,
+      at: this.parts.now(),
+      ...(waits !== undefined && { waits }),
+    } satisfies SignIn);
     kept.put(`hold:${request}`, { engineId, senderId, workspaceId, until } satisfies Hold);
     this.plan(until);
     return this.place(workspaceId, senderId, senderId, "private");
@@ -117,37 +126,70 @@ export class SlackRoom extends InstallationRoom {
     return this.host.kept.get("sign-in") !== undefined;
   }
 
+  /** The sign-in is someone's again. */
+  override async link(given: Parameters<InstallationPort["link"]>[0]): Promise<boolean> {
+    const linked = await super.link(given);
+    const signIn = linked && this.host.kept.get<SignIn>("sign-in");
+    if (signIn && signIn.waits !== undefined) {
+      const { waits: _, ...theirs } = signIn;
+      this.host.kept.put("sign-in", theirs satisfies SignIn);
+      this.#tellRevoked(signIn);
+    }
+    return linked;
+  }
+  #tellRevoked({ waits, workspaceId }: SignIn): void {
+    if (waits === undefined) return;
+    this.host.background(
+      this.parts
+        .engine(waits)
+        .revoked("slack", workspaceId)
+        .catch(() => {}),
+    );
+  }
+
   /** With no link and nobody linking, the sign-in is revoked at Slack and deleted here. */
-  protected override async leave(engineId?: string): Promise<void> {
+  protected override async leave(engineId?: string, waits = false): Promise<string | null> {
     const { kept } = this.host;
     const signIn = kept.get<SignIn>("sign-in");
-    if (!signIn || kept.list("link:").length > 0 || kept.list("hold:").length > 0) return;
+    if (!signIn || kept.list("link:").length > 0 || kept.list("hold:").length > 0) return null;
     const tries = (signIn.revoking ?? 0) + 1;
     const last = engineId ?? signIn.engineId;
-    const asked = { ...signIn, revoking: tries, ...(last !== undefined && { engineId: last }) };
-    kept.put("sign-in", asked satisfies SignIn);
+    const asked: SignIn = {
+      ...signIn,
+      revoking: tries,
+      ...(last !== undefined && { engineId: last }),
+      ...(waits && engineId !== undefined && { waits: engineId }),
+    };
+    kept.put("sign-in", asked);
     const answer = await this.#call("auth.revoke", {});
     // Someone began linking meanwhile: it is theirs now.
-    if (kept.get<SignIn>("sign-in")?.sealed !== signIn.sealed) return;
-    if (
-      answer.ok ||
-      (answer.ok === false && answer.why === "sign-in-ended") ||
-      tries >= MAX_REVOKES
-    ) {
+    if (kept.get<SignIn>("sign-in")?.sealed !== signIn.sealed) return null;
+    if (answer.ok || (answer.ok === false && answer.why === "sign-in-ended")) {
       kept.delete("sign-in");
-      if (answer.ok || (answer.ok === false && answer.why === "sign-in-ended")) return;
-      this.parts.log("A Slack sign-in wasn't revoked.");
-      if (last !== undefined)
+      // Only the one that asked before: this one has its answer.
+      this.#tellRevoked(signIn);
+      return null;
+    }
+    if (tries < MAX_REVOKES) {
+      this.plan(this.parts.now() + tries * MINUTE);
+      return signIn.workspaceId;
+    }
+    kept.delete("sign-in");
+    this.parts.log("A Slack sign-in wasn't revoked.");
+    for (const engine of new Set([last, asked.waits]))
+      if (engine !== undefined)
         await this.parts
-          .engine(last)
+          .engine(engine)
           .unrevoked("slack", signIn.workspaceId)
           .catch(() => {});
-    } else this.plan(this.parts.now() + tries * MINUTE);
+    return null;
   }
 
   /** The sign-in is over at Slack: every link here ends, at its engine too. */
   #over(why: ChatEnded): void {
+    const signIn = this.host.kept.get<SignIn>("sign-in");
     this.host.kept.delete("sign-in");
+    if (signIn) this.#tellRevoked(signIn);
     this.endAll(why);
   }
 
@@ -399,7 +441,7 @@ export class SlackRoom extends InstallationRoom {
     if (result === "not-linked") {
       this.drop(link);
       await this.#say(spot, LINES.gone(bot), link);
-      return this.leave();
+      return void (await this.leave());
     }
     if (result === "running") return void (await sign);
     if (sign && (await sign) === "status") await this.#status(link, spot.channel, thread, "active");

@@ -558,6 +558,46 @@ describe("a removal", () => {
     expect(await again.call({ kind: "end", linkId })).toMatchObject({ ok: true, value: null });
   });
 
+  it("#4187: an unlink says while Slack still holds the sign-in, and the engine hears once it doesn't", async () => {
+    const own = engineKey();
+    const engine = await world.engine({}, own);
+    const end = { kind: "end", linkId: await world.link(engine) };
+    world.slack.next("auth.revoke", { status: 500 }, { status: 500 });
+    expect(await engine.call(end)).toMatchObject({ ok: true, value: { revoking: true } });
+    // The same after a lost answer.
+    expect(await engine.call(end)).toMatchObject({ ok: true, value: { revoking: true } });
+    engine.socket.terminate();
+    for (let i = 0; i < 2; i += 1) {
+      world.pass(15 * 60_000);
+      await world.host.tick();
+      await world.host.settled();
+    }
+    expect(world.host.everything()).not.toContain("sign-in");
+    const again = await world.engine({}, own);
+    const over = await again.seen("revoked");
+    expect(over).toEqual({ t: "revoked", service: "slack", workspaceId: TEAM });
+    expect(await again.call(end)).toMatchObject({ ok: true, value: null });
+    expect(again.frames.filter(({ t }) => t === "unrevoked")).toEqual([]);
+  });
+
+  it("#4187: nor does it wait any longer once the workspace is linked again, only begun isn't enough", async () => {
+    const own = engineKey();
+    const engine = await world.engine({}, own);
+    const linkId = await world.link(engine);
+    world.slack.next("auth.revoke", { status: 500 });
+    expect(await engine.call({ kind: "end", linkId })).toMatchObject({ value: { revoking: true } });
+    const other = await world.engine();
+    const { request, finished } = await world.signIn(other, "U0BEN");
+    await world.host.settled();
+    expect(engine.frames.filter(({ t }) => t === "revoked")).toEqual([]);
+    const { placeId } = finished.places[0]!.place;
+    const link = { kind: "link", linkId: "link-2", request, placeId, face: FACE };
+    expect(await other.call(link)).toMatchObject({ ok: true });
+    expect(await engine.seen("revoked")).toMatchObject({ workspaceId: TEAM });
+    // That one's own end is its own matter.
+    expect(await other.call({ kind: "end", linkId: "link-2" })).toMatchObject({ value: null });
+  });
+
   it("#4187: the engine hears when Slack never confirmed the end of the sign-in, also later", async () => {
     const own = engineKey();
     const engine = await world.engine({}, own);

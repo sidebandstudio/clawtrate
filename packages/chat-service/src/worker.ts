@@ -60,6 +60,7 @@ const ENGINE_CALLS = [
   "openLink",
   "placeSeen",
   "returned",
+  "revoked",
   "unrevoked",
 ] as const satisfies (keyof EnginePort)[];
 const LISTENER_CALLS = ["call"] as const satisfies (keyof ListenerPort)[];

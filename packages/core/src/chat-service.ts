@@ -113,6 +113,15 @@ export interface ChatUnrevoked {
   service: ChatServiceName;
   workspaceId: string;
 }
+/**
+ * After an `end` that was answered with `revoking`: Slack has confirmed the end of that sign-in now,
+ * or someone linked the workspace again and it is theirs. Sent again after each `ready`, for a day.
+ */
+export interface ChatRevoked {
+  t: "revoked";
+  service: ChatServiceName;
+  workspaceId: string;
+}
 /** `moved`: the same person linked that place from another engine. */
 export type ChatEnded = "app-removed" | "sign-in-ended" | "place-gone" | "moved";
 
@@ -144,12 +153,16 @@ export type ChatCall =
   /**
    * Unlinked, or a request given up. The answer comes once the link is gone everywhere here, and the
    * same for one that was gone already: ask again after a lost answer. The last link of an
-   * installation revokes its sign-in.
+   * installation revokes its sign-in. The answer is `ChatRevoking` while Slack hasn't confirmed that:
+   * the service keeps the sign-in and tries again, until `revoked` or `unrevoked` follows.
    */
   | { t: "call"; id: string; kind: "end"; linkId: string }
   | { t: "call"; id: string; kind: "cancel"; request: string }
   | ChatSend;
 
+export interface ChatRevoking {
+  revoking: true;
+}
 export interface ChatStarted {
   request: string;
   url: string;
@@ -345,7 +358,7 @@ export type ChatAnswer =
       t: "answer";
       id: string;
       ok: true;
-      value: ChatStarted | ChatFinished | ChatSendOutcome | null;
+      value: ChatStarted | ChatFinished | ChatSendOutcome | ChatRevoking | null;
     }
   | {
       t: "answer";
@@ -361,6 +374,7 @@ export type ChatFromService =
   | ChatPlaceSeen
   | ChatDelivery
   | ChatLate
+  | ChatRevoked
   | ChatUnrevoked
   | ChatAnswer;
 export type ChatFromEngine = ChatSignIn | ChatGot | ChatCall;
