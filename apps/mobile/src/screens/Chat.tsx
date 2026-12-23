@@ -2243,9 +2243,10 @@ export function Chat({
   // away, and emptied it shows a bare outline (#3220). The offer still turns over with `obscured`.
   const taskCount = onTasks && !showingInfo ? otherTaskCount(bot.id, listed, task.key) : null;
   // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
-  // either way, and the page keeps clear of it.
+  // either way, and the page keeps clear of it. Covered, the chat still leaves its controls to the
+  // bar, held by the page in front, so they never show in the page as it slides (#3220).
   const rail = useVerticalBar();
-  const vertical = useVerticalBar(!covered && !navBar);
+  const vertical = rail && !navBar;
   useEffect(() => {
     if (!focusMore) return;
     const frame = requestAnimationFrame(() => setFocusMore(false));
