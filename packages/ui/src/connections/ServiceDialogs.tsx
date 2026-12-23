@@ -338,10 +338,10 @@ export function LinkingDialog({
   // A place has one bot for each person: linking it again takes over from the one there.
   const replaces = confirm ? ownLinkAt(state, confirm) : undefined;
   const from = replaces && botNamed(bots, replaces.botId);
-  // One that ended stands there no more: only its bot is offered again.
+  // One that ended stands there no more: only its bot is offered again. One that lacks a permission
+  // still stands, so another bot takes over from it.
   const stands = replaces?.trouble === null || replaces?.trouble === "permission-missing";
-  const moving =
-    replaces !== undefined && replaces.trouble === null && replaces.botId !== chosen?.id;
+  const moving = stands && replaces!.botId !== chosen?.id;
   const time = confirm?.chosenAt != null ? timeOf(confirm.chosenAt) : null;
   const title =
     moving && confirm

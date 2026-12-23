@@ -953,6 +953,24 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("move-on-link"));
       });
 
+      test("#4187: another bot takes over a link that lacks a permission only after asking, by both names", async ({
+        page,
+      }) => {
+        await connections(page, "permission", theme);
+        await service(page, "slack:T0HARBOUR", "Slack");
+        await page.getByRole("button", { name: "Allow in Slack" }).click();
+        const confirm = page.getByTestId("link-confirm");
+        await confirm.getByRole("button", { name: "Change" }).click();
+        await confirm.getByRole("radio", { name: /^Pip/ }).click();
+        await expect(confirm.getByRole("heading")).toHaveText(
+          "Move your Slack messages from Otto to Pip?",
+        );
+        await confirm.getByRole("button", { name: "Move", exact: true }).click();
+        await page.getByTestId("link-done").getByRole("button", { name: "Done" }).click();
+        await expect(page.getByTestId("service-links")).toContainText("Goes to Pip.");
+        await expect(page.getByTestId("service-links")).not.toContainText("Goes to Otto.");
+      });
+
       test("#4187: Slack's admin has to approve, and no bot can be linked yet", async ({
         page,
       }) => {
