@@ -2330,6 +2330,8 @@ describe("the iOS app", () => {
         ...openBotTasks(fennel!),
         waitFor({ id: `task-${lit(key)}` }, 60_000),
         tap({ id: `task-${lit(key)}` }),
+        // Until it loads, the page takes a tall place that pushes the bot's sentence off the screen.
+        waitFor(count(0), 120_000),
         waitFor(lit(ENGINE_FILED), 60_000),
         scrollTo({ id: "interactive-page-expand" }, "DOWN"),
         waitFor(count(0), 60_000),
@@ -5056,11 +5058,25 @@ describe("the iOS app", () => {
         waitGone(row, 20_000),
         scrollTo({ id: "archived-toggle" }, "DOWN"),
         still,
+        // The line with Undo stands above the Settled group for eight seconds. As it goes, the group
+        // moves up, and a tap on the way to a row lands below it.
+        waitGone({ id: "task-notice" }, 20_000),
         tap({ id: "archived-toggle" }),
         waitFor({ id: `archived-task-${disk}` }, 20_000),
         see({ id: "archived-count", text: "1" }),
         capture("engine-settled-group"),
+        still,
         tap({ id: `archived-task-${disk}` }),
+        // Evidence only: Maestro keeps a picture and its tree of an optional step that finds nothing,
+        // and nothing has this id. A refusal's line is gone before the wait below ends.
+        {
+          extendedWaitUntil: {
+            visible: { id: "screen-after-reopen-tap" },
+            timeout: 1_000,
+            optional: true,
+            label: "Keep the screen a second after the tap",
+          },
+        },
         waitFor({ id: "transcript" }, 20_000),
         navBack(),
         scrollTo(row, "UP"),
