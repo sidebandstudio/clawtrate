@@ -13,6 +13,8 @@
 //   unmarked, with the switch that named it (`SWITCH_FILE`) and the copy that switch's new version
 //   made (`ATTEMPT_FILE`);
 // - a version that keeps failing its own start, before it holds the record closed.
+// A start of another version that finds a migration not committed, the record still as it left
+// it, carries it on as its own, with the copy that migration made: see `openLocked`.
 // A version that finds the record marked by a newer one points `current` at that one and ends, so
 // its service starts the version that reads it.
 import { randomBytes } from "node:crypto";
@@ -462,10 +464,26 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
     mine = { ...mine, failures: 0, held: false };
     writeAttempt(home, mine);
   }
-  const peek = peekSchema(recordPath);
-  if (peek !== undefined && peek > reads) {
+  const peek = peekRecord(recordPath);
+  if (peek !== undefined && peek.schema > reads) {
     backFromNewer(home, options, lock);
     return openLocked(home, options, lock);
+  }
+  // Another version's migration that was never committed, the record still as it left it: carried
+  // on as this start's own, from the copy that version made before it migrated, so a failure puts
+  // back the record last opened to apps. Its starts count from none: this version may be the fix.
+  if (
+    mine === undefined &&
+    found !== undefined &&
+    peek !== undefined &&
+    peek.schema === found.to &&
+    peek.opened < peek.schema &&
+    found.from < found.to &&
+    found.to <= reads &&
+    ownCopy(home, found)
+  ) {
+    const { from, copy, copyLink } = found;
+    mine = { version, from, to: reads, failures: 0, copy, ...(copyLink && { copyLink }) };
   }
   const held = (
     why: "failing" | "no-copy",
@@ -505,7 +523,8 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
       }
       attempt = {
         version,
-        from: schema,
+        // From the schema of the copy it keeps: one a migration not committed was made from.
+        from: copy === mine?.copy ? mine.from : schema,
         to: reads,
         failures: (mine?.failures ?? 0) + 1,
         copy,
@@ -553,13 +572,16 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   return { mode: "open", db };
 }
 
-/** The schema the record says, read without holding it; undefined for none, or one held. */
-function peekSchema(path: string): number | undefined {
+/**
+ * The schema the record says and the one it was last opened to apps at, read without holding it;
+ * undefined for none, or one held.
+ */
+function peekRecord(path: string): { schema: number; opened: number } | undefined {
   if (!existsSync(path)) return undefined;
   let db: DatabaseSync | undefined;
   try {
     db = holdRaw(path);
-    return schemaOf(db);
+    return { schema: schemaOf(db), opened: openedFor(db) };
   } catch {
     return undefined;
   } finally {
