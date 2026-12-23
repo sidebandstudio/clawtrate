@@ -222,7 +222,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test.use(contextFor(size, "dark"));
     const add = async (page: Page, owner: boolean) => {
       const settings = await open(page, "dark", { kind: "no-key", why: "gone" }, owner);
-      await settings.getByRole("button", { name: /^Add a computer/ }).click();
+      await settings.getByRole("button", { name: /^Add computer/ }).click();
       const card = settings.getByTestId("work-code");
       await card.getByRole("button", { name: "Make a code" }).click();
       return card;
