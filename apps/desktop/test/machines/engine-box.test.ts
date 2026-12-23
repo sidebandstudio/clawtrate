@@ -59,3 +59,42 @@ it("#4964: a restart still fails on any other error listening on its port", asyn
   onTestFinished(() => failing.mockRestore());
   await expect(box.restart()).rejects.toBe(refused);
 });
+
+it.each(["never comes back", "never finishes closing"])(
+  "#4964: the hold on a port ends with its test when the engine %s",
+  async (how) => {
+    const { close, listen } = Server.prototype;
+    let port = 0;
+    // Registered before the box's teardown and the hold's, so it runs after both.
+    onTestFinished(async () => {
+      expect(Server.prototype.close).toBe(close);
+      expect(Server.prototype.listen).toBe(listen);
+      const next = await listenOn(port);
+      next?.close();
+      expect(next).toBeDefined();
+    });
+    const box = await engineBox();
+    port = box.engine.port;
+    const never = new Promise<never>(() => {});
+    if (how === "never finishes closing") {
+      vi.spyOn(box.engine, "close").mockReturnValueOnce(never);
+      void box.restart();
+      return;
+    }
+    void box.restart(never);
+    await until(box.owner.store, (state) => state.connection.status !== "connected");
+  },
+);
+
+it("#4964: a restart while another holds its port is refused, and both engines can still restart", async () => {
+  const first = await engineBox();
+  const second = await engineBox();
+  const away = Promise.withResolvers<void>();
+  const restarted = first.restart(away.promise);
+  await expect(second.restart()).rejects.toThrow("while another port is");
+  away.resolve();
+  await restarted;
+  await second.restart();
+  for (const { owner } of [first, second])
+    await until(owner.store, (state) => state.connection.status === "connected");
+});

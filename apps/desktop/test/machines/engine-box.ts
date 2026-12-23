@@ -211,26 +211,34 @@ export async function answering(owner: EngineClient, port: number) {
   };
 }
 
+/** The server of the hold in place, if any. */
+let holding: Server | undefined;
+
 /**
  * `port` on loopback, held by a server of the test's from the moment the server on it closes, so
  * that no test running beside this one takes it meanwhile. The hold ends each connection, as a port
  * held closed does. `held` settles once it holds the port, and fails as its listen does;
- * `giveBack` hands it to the next server that listens on it; `end` lets it go.
+ * `giveBack` hands it to the next server that listens on it; `end` lets it go, as the test's own
+ * end does. One at a time: each puts back the `Server.prototype` it found.
  */
 function holdPort(port: number) {
+  if (holding) throw new Error(`Port ${port} can't be held while another port is.`);
   const { close, listen } = Server.prototype as unknown as Record<
     "close" | "listen",
     (this: Server, ...args: unknown[]) => Server
   >;
   const restore = () => Object.assign(Server.prototype, { close, listen });
   const holder = createServer((socket) => socket.destroy());
+  // Runs before the box's own teardown, which was registered first.
+  onTestFinished(end);
+  holding = holder;
   let held: Promise<void> | undefined;
   Object.assign(Server.prototype, {
     close(this: Server, ...args: unknown[]) {
       const at = this.address();
       const result = close.apply(this, args);
       // Taken in the same turn as the close let it go.
-      if (typeof at === "object" && at?.port === port) {
+      if (typeof at === "object" && at?.port === port && at.address === "127.0.0.1") {
         restore();
         held = new Promise<void>((resolve, reject) => {
           holder.once("error", reject);
@@ -243,10 +251,11 @@ function holdPort(port: number) {
   return {
     held: () => held ?? Promise.reject(new Error(`Nothing on port ${port} closed.`)),
     giveBack() {
+      if (holding !== holder) return;
       Object.assign(Server.prototype, {
         listen(this: Server, ...args: unknown[]) {
           // Let go in the same turn as the next server listens.
-          if (args[0] === port) end();
+          if (args[0] === port && args[1] === "127.0.0.1") end();
           return listen.apply(this, args);
         },
       });
@@ -254,6 +263,8 @@ function holdPort(port: number) {
     end,
   };
   function end() {
+    if (holding !== holder) return;
+    holding = undefined;
     restore();
     if (holder.listening) close.call(holder);
   }
