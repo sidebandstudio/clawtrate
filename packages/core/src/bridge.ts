@@ -2,6 +2,7 @@
 // the renderer. The host owns the gateway connection; the renderer receives state
 // snapshots and sends commands. Transport is IPC in Electron and a WebSocket on the web.
 
+import type { ChatServiceName } from "./chat-service.ts";
 import type { HelpSubject } from "./diagnostics-bot.ts";
 import type { StatePatch } from "./state-patch.ts";
 import type { LateChoice } from "./late-questions.ts";
@@ -169,6 +170,7 @@ import type {
   GoogleSignIn,
   GoogleSignInAsk,
   GoogleSignInCancel,
+  ServiceLinkChannel,
 } from "./types.ts";
 import { GOOGLE_ABILITIES, GOOGLE_GROUPS } from "./types.ts";
 import {
@@ -1626,6 +1628,67 @@ export type BridgeCommand =
   | { type: "readGoogleActivity"; connectionId: string; since: number; stamp: HelloStamp }
   /** Each attempt to send email from an account since `since`, with its outcome, newest first. */
   | { type: "readGoogleSendActivity"; connectionId: string; since: number; stamp: HelloStamp }
+  /**
+   * An Owner starts linking a bot to Slack or Discord: the service opens in the browser. One at a
+   * time: what comes back is read from `serviceLinks.linking`.
+   */
+  | { type: "startServiceLink"; service: ChatServiceName; stamp: HelloStamp }
+  /** Ends the linking under way, wherever it is. Nothing is linked and nothing else changes. */
+  | { type: "cancelServiceLink"; stamp: HelloStamp }
+  /**
+   * Links the bot to the place the service verified for `request`, as the person saw it at
+   * `reviewed`. `replaces`: the person's own link in that place, which this one takes over from.
+   */
+  | {
+      type: "confirmServiceLink";
+      request: string;
+      placeId: string;
+      botId: string;
+      replaces: string | null;
+      reviewed: number;
+      stamp: HelloStamp;
+    }
+  /** The person who made a link moves it to another bot, after confirming the move. */
+  | {
+      type: "changeServiceLinkBot";
+      linkId: string;
+      botId: string;
+      reviewed: number;
+      stamp: HelloStamp;
+    }
+  /** The person who made a link lets its bot use there what it can use in Clawtrate, or stops it. */
+  | {
+      type: "setServiceLinkUse";
+      linkId: string;
+      on: boolean;
+      reviewed: number;
+      stamp: HelloStamp;
+    }
+  /**
+   * The person who linked a public Slack channel lets the bot read it, or stops it at once. Slack
+   * asks for its permission in the browser first; `on: false` gives that up too.
+   */
+  | {
+      type: "setServiceLinkRead";
+      linkId: string;
+      on: boolean;
+      reviewed: number;
+      stamp: HelloStamp;
+    }
+  /** The public channels Clawtrate was added to there, while the link's Read channel is on. */
+  | { type: "readServiceChannels"; linkId: string; stamp: HelloStamp }
+  /** The person who linked a channel moves the link to another; Read channel starts off there. */
+  | {
+      type: "changeServiceLinkPlace";
+      linkId: string;
+      placeId: string;
+      reviewed: number;
+      stamp: HelloStamp;
+    }
+  /** Has the engine and the channel service try to reach each other again now. */
+  | { type: "retryServiceLinks"; stamp: HelloStamp }
+  /** The person who made a link ends it: new messages and replies that wait stop. */
+  | { type: "unlinkService"; linkId: string; reviewed: number; stamp: HelloStamp }
   /** Set or remove a warning budget, kept with the gateway. */
   | { type: "changeBudget"; change: BudgetChange }
   /** Count the budgets and read the providers' limits again now. */
@@ -2120,6 +2183,16 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   googleRemovalAnswer: GoogleRemoval;
   readGoogleActivity: GoogleActivity[];
   readGoogleSendActivity: GoogleSendActivity[];
+  startServiceLink: void;
+  cancelServiceLink: void;
+  confirmServiceLink: void;
+  changeServiceLinkBot: void;
+  setServiceLinkUse: void;
+  setServiceLinkRead: void;
+  readServiceChannels: ServiceLinkChannel[];
+  changeServiceLinkPlace: void;
+  retryServiceLinks: void;
+  unlinkService: void;
   readUsageLimits: ProviderLimits;
   readWorkCounts: WorkCounts;
   /** Null from an engine that doesn't keep it. */
@@ -5639,6 +5712,75 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         connectionId: id(command.connectionId, "account"),
         since: count(command.since, Number.MAX_SAFE_INTEGER, "since"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "startServiceLink":
+      only(command, ["type", "service", "stamp"]);
+      return {
+        type: command.type,
+        service: oneOf(command.service, ["slack", "discord"] as const, "service"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "cancelServiceLink":
+      only(command, ["type", "stamp"]);
+      return { type: command.type, stamp: phoneStampOf(command.stamp) };
+    case "confirmServiceLink": {
+      only(command, ["type", "request", "placeId", "botId", "replaces", "reviewed", "stamp"]);
+      return {
+        type: command.type,
+        request: id(command.request, "request"),
+        placeId: id(command.placeId, "place"),
+        botId: botId(command.botId),
+        replaces: command.replaces === null ? null : id(command.replaces, "link"),
+        reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    }
+    case "changeServiceLinkBot":
+      only(command, ["type", "linkId", "botId", "reviewed", "stamp"]);
+      return {
+        type: command.type,
+        linkId: id(command.linkId, "link"),
+        botId: botId(command.botId),
+        reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "setServiceLinkUse":
+    case "setServiceLinkRead":
+      only(command, ["type", "linkId", "on", "reviewed", "stamp"]);
+      if (typeof command.on !== "boolean") throw new Error("invalid link");
+      return {
+        type: command.type,
+        linkId: id(command.linkId, "link"),
+        on: command.on,
+        reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "readServiceChannels":
+      only(command, ["type", "linkId", "stamp"]);
+      return {
+        type: command.type,
+        linkId: id(command.linkId, "link"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "changeServiceLinkPlace":
+      only(command, ["type", "linkId", "placeId", "reviewed", "stamp"]);
+      return {
+        type: command.type,
+        linkId: id(command.linkId, "link"),
+        placeId: id(command.placeId, "place"),
+        reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "retryServiceLinks":
+      only(command, ["type", "stamp"]);
+      return { type: command.type, stamp: phoneStampOf(command.stamp) };
+    case "unlinkService":
+      only(command, ["type", "linkId", "reviewed", "stamp"]);
+      return {
+        type: command.type,
+        linkId: id(command.linkId, "link"),
+        reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
         stamp: phoneStampOf(command.stamp),
       };
     case "changeBudget":

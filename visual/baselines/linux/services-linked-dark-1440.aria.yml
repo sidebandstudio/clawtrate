@@ -1,0 +1,58 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Connections"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Slack":
+  - button "Back to Connections": Connections
+  - heading "Slack" [level=3]
+  - button "Manage Slack"
+  - text: Harbour Press Slack workspace
+  - group "Links":
+    - heading "Links" [level=4]
+    - text: Your direct messages with Clawtrate Goes to main.
+    - button "Change bot, Your direct messages with Clawtrate": Change bot
+    - button "Unlink, Your direct messages with Clawtrate": Unlink
+    - text: Let main use what it can use in Clawtrate
+    - switch "Let main use what it can use in Clawtrate"
+    - list:
+      - listitem: It asks on your own device before a change, a command, a web address or an email.
+      - listitem: The first use of a connected account in a request asks too.
+      - listitem: After a command, a web page, a forwarded message or someone else's file, accounts stay closed for the rest of that chat.
+      - listitem: Settings, other bots, saved logins and the computer's screen are never used from there.
+      - listitem: Whoever runs your Slack workspace may be able to read this chat.
+    - paragraph: To link a channel, mention Clawtrate there, then choose the bot here.
+  - group "What a linked bot can do":
+    - heading "What a linked bot can do" [level=4]
+    - text: Answer from its own files Its answers go to Slack. Ask my bot On any message in Slack, open “…”, then Connect to apps. It works in every channel, and you alone see the answer. Send and get files Up to 32 MB each, both ways. Use its own name Answers in Slack carry the bot's name and one of Clawtrate's pictures. Who sees the answers Only you
+    - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.
+  - dialog "main is linked":
+    - heading "main is linked" [level=2]
+    - paragraph: Message Clawtrate in Slack to ask main.
+    - button "Done"
+  - status
+- status
