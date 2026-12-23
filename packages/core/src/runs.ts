@@ -960,7 +960,8 @@ export type OutgoingMessage = {
   /**
    * On the engine: drawn by this client while its command is on its way, under an id of its own
    * that the engine has never seen, until the engine's own message replaces it. Nothing can be
-   * done to it before then.
+   * done to it before then, but while it still waits in this client behind the messages before it
+   * (`queued`), where Cancel, Edit and Tell it now act on it.
    */
   onItsWay?: true;
   /**
