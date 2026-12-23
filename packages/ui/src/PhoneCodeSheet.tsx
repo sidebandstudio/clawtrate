@@ -58,7 +58,7 @@ export type ShownPhoneCode = {
 export type JoinedPhone = { deviceId: string; name: string };
 
 /** The time, kept whole on a narrow line: no break between its numbers and its AM or PM. */
-const clock = (ms: number) =>
+export const clock = (ms: number) =>
   new Date(ms)
     .toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
     .replace(/\s/g, "\u00a0");
@@ -97,11 +97,19 @@ export const PHONE_SHEET_WORDS = {
 const W = PHONE_SHEET_WORDS;
 
 /** The sheet's title between an empty corner and Close, as the design draws it. */
-export function PhoneSheetHead({ onClose }: { onClose: () => void }) {
+export function PhoneSheetHead({
+  title = W.title,
+  id = "phone-sheet-title",
+  onClose,
+}: {
+  title?: string;
+  id?: string;
+  onClose: () => void;
+}) {
   return (
     <div className="other-sheet-head">
-      <h2 id="phone-sheet-title" tabIndex={-1}>
-        {W.title}
+      <h2 id={id} tabIndex={-1}>
+        {title}
       </h2>
       <button
         type="button"

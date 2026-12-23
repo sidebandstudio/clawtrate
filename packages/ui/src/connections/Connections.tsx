@@ -1,7 +1,8 @@
-// Settings › Connections, the engine's owner alone: the list of Google accounts, or of bots, each
-// opening a page with what each bot may do there (read Gmail, save drafts and read the calendar,
-// each Off or Allow and all off at first), and Activity, today's attempts across the accounts. An
-// account whose identity isn't confirmed offers nothing. A switch acts as it is pressed.
+// Settings › Connections: T3 Code's switch, and for the engine's owner alone the list of Google
+// accounts, or of bots, each opening a page with what each bot may do there (read Gmail, save drafts
+// and read the calendar, each Off or Allow and all off at first), and Activity, today's attempts
+// across the accounts. An account whose identity isn't confirmed offers nothing. A switch acts as it
+// is pressed.
 
 import type {
   Bot,
@@ -42,8 +43,9 @@ import type { Said } from "./connect-parts.tsx";
 import { canDisconnect, canSignIn, CONNECT_WORDS, removalEnded } from "./connect-words.ts";
 import { GoogleMark } from "./parts.tsx";
 import { SendAskOffered } from "./SendRow.tsx";
-import { useServiceLinks, type ServiceApp } from "./ServiceLinks.tsx";
+import { useServiceLinks, type AskedService, type ServiceApp } from "./ServiceLinks.tsx";
 import { GetStarted, SetUpTaskDialog } from "./SetUpTask.tsx";
+import { useT3CodeRow, type T3CodeSetting } from "./T3Code.tsx";
 import { turnOn } from "./task-access.ts";
 import {
   failedWords,
@@ -93,7 +95,8 @@ const NO_ACCOUNTS: readonly GoogleAccount[] = [];
 
 /**
  * Connections is listed: the engine's owner has an account there, or this app can connect one, or
- * the engine offers a service to link.
+ * the engine offers a service to link. T3 Code's row lists it too, for any device that may operate
+ * (`useT3Code`).
  */
 export const connectionsListed = (
   engine: boolean,
@@ -129,14 +132,21 @@ export function useConnectionsSection({
   back,
   announce,
   shown,
+  asked,
+  onServiceShown,
   notYet,
+  t3Code,
 }: {
   bots: readonly Bot[];
   back: ReactNode;
   announce: (text: string) => void;
   shown: boolean;
+  /** What a link opened Settings for (`initialService`). */
+  asked: AskedService | null;
+  onServiceShown?: ((service: ChatServiceName | null) => void) | undefined;
   /** This Mac's background bots can't use accounts yet: that line is all it has. */
   notYet: boolean;
+  t3Code: T3CodeSetting;
 }): SectionView {
   const bridge = useBridge();
   const land = useLanding();
@@ -148,7 +158,22 @@ export function useConnectionsSection({
   const sendOffered = useContext(SendAskOffered);
 
   const [page, setPage] = useState<Page>({ page: "list" });
-  const services = useServiceLinks({ bots, announce, shown });
+  // The list by app or by bot, kept while Settings is open.
+  const [by, setBy] = useState<By>("app");
+  // The bot whose page was opened last from the list by bot: By bot's own for setting up a task or
+  // linking.
+  const [byBotOwn, setByBotOwn] = useState<string | null>(null);
+  // Else the one whose chat is open behind Settings.
+  const cameFrom = (by === "bot" ? byBotOwn : null) ?? chatBotId(state.botHomeId ?? "");
+  const services = useServiceLinks({
+    bots,
+    first: cameFrom,
+    announce,
+    shown,
+    asked,
+    onServiceShown,
+  });
+  const t3 = useT3CodeRow(t3Code, announce);
   // The account a page was opened on stays its account while it is listed; while it isn't, the
   // page shows another, and comes back to it when it is listed again.
   const account =
@@ -160,10 +185,6 @@ export function useConnectionsSection({
   // The bot chosen stays while the page is open, whatever changes.
   const [botId, setBotId] = useState<string | null>(null);
   const bot = bots.find((each) => each.id === botId) ?? bots[0];
-  // The list by app or by bot, kept while Settings is open.
-  const [by, setBy] = useState<By>("app");
-  // The bot whose page was opened last from the list by bot: By bot's own for setting up a task.
-  const [byBotOwn, setByBotOwn] = useState<string | null>(null);
   const pageBot = page.page === "bot" ? bots.find((each) => each.id === page.id) : undefined;
   const [over, setOver] = useState<Over>(null);
   const [filter, setFilter] = useState<string | null>(null);
@@ -657,7 +678,7 @@ export function useConnectionsSection({
     />
   );
 
-  if (notYet)
+  if (notYet && !t3.row)
     return {
       title: ACCESS_WORDS.section,
       back,
@@ -860,7 +881,10 @@ export function useConnectionsSection({
     };
 
   // Only once the engine has said there are none, and where one can be connected.
-  const none = adds && listedAccounts?.length === 0 && services.places.length === 0;
+  const none = adds && listedAccounts?.length === 0 && services.places.length === 0 && !t3.row;
+  // Only T3 Code is here, which is one switch for every bot: there is no access to show by bot, and
+  // nothing for Activity to read.
+  const t3Alone = accounts.length === 0 && !adds && t3.row !== null;
   // Other services can be linked, and no Google account can.
   const notHere =
     offersServices && accounts.length === 0 && !connects
@@ -875,7 +899,7 @@ export function useConnectionsSection({
     actions: (
       <>
         {/* Activity is Google's: with services alone it has nothing to read. */}
-        {notHere === undefined && (
+        {notHere === undefined && !t3Alone && (
           <button
             type="button"
             className="button cx-activity-button"
@@ -907,8 +931,8 @@ export function useConnectionsSection({
           <NoConnections notHere={notHere} onAdd={() => setOver("add-app")} />
         ) : (
           <div className="cx-by">
-            <ByChoice by={by} onChoose={setBy} />
-            {by === "bot" ? (
+            {!t3Alone && <ByChoice by={by} onChoose={setBy} />}
+            {by === "bot" && !t3Alone ? (
               <ByBot
                 accounts={listedAccounts}
                 bots={bots}
@@ -924,8 +948,21 @@ export function useConnectionsSection({
                 bots={bots}
                 offer={offer}
                 onOpen={(id) => go({ page: "account", provider: "google", id })}
-                rows={services.rows}
-                notHere={notHere}
+                rows={
+                  <>
+                    {services.rows}
+                    {t3.row}
+                  </>
+                }
+                foot={
+                  notHere !== undefined
+                    ? ACCESS_WORDS.notHereYet(notHere)
+                    : notYet
+                      ? BACKGROUND_WORDS.googleNotYet
+                      : starts || t3Alone
+                        ? undefined
+                        : ACCESS_WORDS.listNote
+                }
               >
                 {starts}
               </ConnectionsList>
@@ -936,7 +973,7 @@ export function useConnectionsSection({
           <SetUpTaskDialog
             accounts={accounts}
             bots={bots}
-            first={(by === "bot" ? byBotOwn : null) ?? chatBotId(state.botHomeId ?? "")}
+            first={cameFrom}
             offer={offer}
             reviewed={reviewed}
             stamp={stamp}
@@ -952,6 +989,7 @@ export function useConnectionsSection({
             offer={connects ? offer : undefined}
             connected={accounts.length > 0}
             services={services.apps}
+            t3MissingOn={t3Code.missingOn}
             onService={openService}
             onGoogle={() => openSignIn({ kind: "connect" })}
             onClose={() => setOver(null)}
@@ -959,6 +997,7 @@ export function useConnectionsSection({
         )}
         {signInCard}
         {services.refused}
+        {t3.refused}
         {over === null && services.card}
       </>
     ),

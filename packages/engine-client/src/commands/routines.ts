@@ -75,8 +75,8 @@ interface CheckIn {
   lastRunAt: number | null;
   lastStatus: string | null;
   lastError: string | null;
-  /** A one-time routine whose time came at its bot's weekly limit, and that hasn't run since. */
-  notRun?: "week-limit";
+  /** A one-time routine whose time came at its bot's weekly or daily run limit, not run since. */
+  notRun?: "week-limit" | "run-limit";
   madeBy: "person" | "bot" | "import";
   /** For one the import brought over: the product it came from. */
   importedFrom?: "openclaw" | "hermes";

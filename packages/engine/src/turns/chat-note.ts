@@ -23,7 +23,7 @@ import {
   type HandoffEntry,
 } from "./handoff.ts";
 import { withQuotes } from "./quotes.ts";
-import { chatSpeaker, memberIn, turnAsks } from "./speaker.ts";
+import { chatSpeaker, memberIn } from "./speaker.ts";
 
 /** A name as a label holds it: with no bracket, so none can end the label early. */
 const plain = (name: string): string => name.replace(/[[\]]/gu, "");
@@ -119,6 +119,9 @@ function lineText(team: string, name: string, { messages, left, more }: ChatGive
   return `What was said in the bot team "${team}" goes with this: ${count}${rest}.`;
 }
 
+/** What the request that goes with the note was said with (`Speaker`), where that is known. */
+type ChatRequest = { allowed?: unknown } | undefined;
+
 /**
  * Why the bot can't be given what was said in the chat; undefined when it can. One that makes
  * changes without asking gets no Member's words this way either (`tools/turn-reads.ts`).
@@ -127,6 +130,7 @@ function whyNot(
   state: StateView,
   target: BotRow,
   chat: { taskId: string; leadBotId: string; members: readonly { botId: string }[] },
+  request: ChatRequest,
   command: boolean,
 ): string | undefined {
   if (!chat.members.some(({ botId }) => botId === target.id)) {
@@ -136,7 +140,9 @@ function whyNot(
     const lead = state.bot(chat.leadBotId)?.name ?? "the bot that leads it";
     return `${target.name} doesn't take messages from ${lead}`;
   }
-  const member = turnAsks(state, target.id, undefined) ? undefined : memberIn(state, [chat.taskId]);
+  // Its run asks for a Member's request too, whatever the bot is set to.
+  const asks = target.permissions === "ask" || (state.team() && request?.allowed === "operate");
+  const member = asks ? undefined : memberIn(state, [chat.taskId]);
   if (member !== undefined) {
     return `${target.name} makes changes without asking, and ${member} wrote here`;
   }
@@ -159,6 +165,7 @@ export function chatNoteEvents(
     taskId: string;
     ordinal: number;
     chatOrdinal: number;
+    request: ChatRequest;
     text?: string;
   },
   newId: () => string,
@@ -184,7 +191,7 @@ export function chatNoteEvents(
     payload: { messageId: newId(), role: "system", status: "whole", text, ordinal, ...more },
   });
   const command = to.text !== undefined && runsCommand(state, target.id, to.text);
-  const why = whyNot(state, target, chat, command);
+  const why = whyNot(state, target, chat, to.request, command);
   if (why !== undefined) {
     const text = `${target.name} wasn't given what was said here: ${why}.`;
     return [line(chat.taskId, to.chatOrdinal, text, {})];

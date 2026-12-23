@@ -4,7 +4,7 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync, lstatSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Writable } from "node:stream";
 import { parseArgs } from "node:util";
 import type { AgentAdapter } from "@clawtrate/agents";
@@ -13,8 +13,16 @@ import type { AgentSetUp } from "./agents/setup.ts";
 import type { GoogleOptions } from "./connections/accounts.ts";
 import { askControl, NoEngineError, type ControlAnswer, type ControlRequest } from "./control.ts";
 import { defaultServeHome, launcherFile } from "./control-client.ts";
-import { openCodeSocket, type CodeSocket } from "./administrator.ts";
+import {
+  openCodeSocket,
+  openMarkSocket,
+  type CodeSocket,
+  type MarkSocket,
+} from "./administrator.ts";
 import { hostName } from "./devices/devices.ts";
+import { MARK_HEAR_MS, type TerminalWay } from "./devices/mark.ts";
+import { MARK_WORDS } from "./devices/mark-words.ts";
+import { isDeviceName } from "./wire/frames.ts";
 import { LAN_NO_ADDRESS, type LanSetUp } from "./lan/lan.ts";
 import { Refusal } from "./refusal.ts";
 import {
@@ -195,6 +203,10 @@ export interface RunServeOptions {
   makeSecret?: () => string;
   /** The effective user id, where the system has one: root, 0, is refused before anything. */
   euid?: number;
+  /** Whether the administrator's Terminal can confirm a device as the owner's (`sudoTerminal`). */
+  markTerminal?: () => Promise<TerminalWay>;
+  /** Whether the bots' account is an administrator, as far as that is known (`administratorsGroup`). */
+  markAdministrator?: () => Promise<boolean | undefined>;
 }
 
 export interface Serving {
@@ -234,6 +246,28 @@ export function servedCommand(
   return typedProgram && typedHome && `sudo ${typedProgram} pair --home ${typedHome}`;
 }
 
+/**
+ * The program `pair --mine` is run as, by its absolute path, as `servedCommand` names it: the
+ * person's launcher when it leads to this program, else the program. Undefined where that gives none,
+ * and for a home other than the default, the only one it looks in with no `--home`.
+ */
+export function servedProgram(
+  programRoot: string | undefined,
+  home: string,
+  personHome: string,
+): string | undefined {
+  if (servedCommand(programRoot, home, personHome) === undefined) return undefined;
+  if (resolve(home) !== defaultServeHome(personHome)) return undefined;
+  const program = join(programRoot!, CURRENT_LINK, "bin", "clawtrate-engine");
+  const launcher = launcherFile(personHome);
+  try {
+    const [a, b] = [statSync(launcher), statSync(program)];
+    return a.dev === b.dev && a.ino === b.ino ? launcher : program;
+  } catch {
+    return program;
+  }
+}
+
 /** Starts the engine in its home and keeps it running until `stop` aborts. */
 export async function runServe(options: RunServeOptions): Promise<Serving> {
   if (options.euid === 0) throw rootRefused();
@@ -252,6 +286,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
   // The port is the engine's to keep, in its record: the one given, else the last one, else the
   // default. A taken one fails the start with the engine's own line, never moving to another.
   const command = servedCommand(options.programRoot, home, options.personHome);
+  const program = servedProgram(options.programRoot, home, options.personHome);
   const google = options.google?.(home);
   const engine = await startEngine({
     home,
@@ -259,6 +294,9 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     ownerSecret: makeSecret(),
     waitForYes: "never",
     ...(command !== undefined && { administratorCommand: command }),
+    ...(options.markTerminal && { markTerminal: options.markTerminal }),
+    ...(options.markAdministrator && { markAdministrator: options.markAdministrator }),
+    ...(program !== undefined && { markProgram: program }),
     // Its own unit's variable: the one thing that says no app holds this engine up.
     runsOnItsOwn: options.env[SERVICE_ENV] === "1",
     ...(port === undefined ? {} : { port }),
@@ -322,6 +360,11 @@ export interface ControlCommandOptions {
   euid?: number;
   /** Where `pair` run as root opens its socket; /tmp, but for tests. */
   terminalFolder?: string;
+  /**
+   * `pair --mine`'s questions in the Terminal: `prompt` written, the line typed back; undefined once
+   * nothing more can be typed.
+   */
+  question?: (prompt: string) => Promise<string | undefined>;
 }
 
 /** The arguments of a command that reaches the engine; `json` only where the command takes it. */
@@ -336,6 +379,7 @@ const parseControlArgs = (argv: readonly string[], forPair: boolean, json = fals
         here: { type: "boolean" },
         lan: { type: "boolean" },
         "new-key": { type: "boolean" },
+        mine: { type: "boolean" },
       }),
       ...(json && { json: { type: "boolean" } }),
     },
@@ -348,6 +392,7 @@ const parseControlArgs = (argv: readonly string[], forPair: boolean, json = fals
     here?: boolean;
     lan?: boolean;
     "new-key"?: boolean;
+    mine?: boolean;
     json?: boolean;
   };
 
@@ -510,6 +555,149 @@ async function askAsAdministrator(
   }
 }
 
+/** What the engine says to `pair --mine`, every field checked; undefined for anything else. */
+type MarkSaid =
+  | { wrong: number }
+  | { device: { name: string; joinedAt: number; sends: boolean } }
+  | { end: "gone" | "failed" | "unconfirmable" }
+  | { marked: true };
+
+function markSaid(line: string | undefined): MarkSaid | undefined {
+  if (line === undefined) return undefined;
+  let read: unknown;
+  try {
+    read = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  if (typeof read !== "object" || read === null || Array.isArray(read)) return undefined;
+  const said = read as Record<string, unknown>;
+  const keys = Object.keys(said);
+  if (keys.length !== 1) return undefined;
+  const { wrong, device, end, marked } = said;
+  if (Number.isInteger(wrong) && (wrong as number) >= 0) return { wrong: wrong as number };
+  if (end === "gone" || end === "failed" || end === "unconfirmable") return { end };
+  if (marked === true) return { marked };
+  if (typeof device !== "object" || device === null) return undefined;
+  const { name, joinedAt, sends, ...more } = device as Record<string, unknown>;
+  const right =
+    Object.keys(more).length === 0 &&
+    // Printed in the Terminal: one line of what can be seen, as a device's name always is.
+    isDeviceName(name) &&
+    typeof sends === "boolean" &&
+    Number.isInteger(joinedAt) &&
+    (joinedAt as number) > 0 &&
+    (joinedAt as number) <= 8.64e15;
+  return right ? { device: { name, joinedAt: joinedAt as number, sends } } : undefined;
+}
+
+/**
+ * `pair --mine`, as root: the code a device shows goes to the engine on a socket only root could
+ * open (`administrator.ts`), the engine names that device and when it joined, and only a yes typed
+ * here marks it. The code goes nowhere else.
+ */
+async function markAsAdministrator(
+  where: ControlPlace,
+  options: ControlCommandOptions,
+): Promise<void> {
+  const { stdout, question = askInTerminal(stdout) } = options;
+  const unconfirmed = () =>
+    new Refusal(
+      `The engine couldn't confirm that the computer's administrator ran this. ${MARK_WORDS.nothingChanged}`,
+      "not-administrator",
+    );
+  const no = (reason: string) => {
+    if (reason === "not-administrator") return unconfirmed();
+    if (reason === "unknown request") {
+      return new Refusal(
+        `The engine that's running is another version. Restart it, then run this again. ${MARK_WORDS.nothingChanged}`,
+        "not-administrator",
+      );
+    }
+    return forRoot()(reason);
+  };
+  const nothing = () => new Refusal(MARK_WORDS.nothingChanged, "failed");
+  let code = await question(MARK_WORDS.typeCode);
+  if (code === undefined) throw nothing();
+  // The person can't remove a socket root left in /tmp, so none stays when `pair` is ended.
+  let socket: MarkSocket | undefined;
+  const ended = (signal: NodeJS.Signals) => {
+    socket?.close();
+    for (const each of ENDS) process.off(each, ended);
+    process.kill(process.pid, signal);
+  };
+  const { challenge } = await ask(where, { request: "administrator-challenge" }, no);
+  for (const signal of ENDS) process.on(signal, ended);
+  try {
+    socket = openMarkSocket(challenge, SYSTEM_CLOCK, options.terminalFolder);
+    if (socket === undefined) throw unconfirmed();
+    const { ok: _yes, ...more } = await ask(
+      where,
+      { request: "administrator-mark", challenge: challenge as string },
+      no,
+    );
+    // The engine says yes and nothing else, and is the one connection to the socket.
+    const talk = Object.keys(more).length === 0 ? await socket.one(MARK_ANSWER_MS) : undefined;
+    if (talk === undefined) throw unconfirmed();
+    let said: MarkSaid | undefined;
+    for (;;) {
+      talk.say({ code });
+      said = markSaid(await talk.hear(MARK_HEAR_MS));
+      if (said === undefined || !("wrong" in said)) break;
+      if (said.wrong === 0) throw new Refusal(MARK_WORDS.noneWaiting, "failed");
+      stdout.write(`${MARK_WORDS.noneWaiting}\n`);
+      code = await question(MARK_WORDS.typeCode);
+      if (code === undefined) throw nothing();
+    }
+    if (said !== undefined && "end" in said && said.end === "gone")
+      throw new Refusal(MARK_WORDS.goneDevice, "failed");
+    if (said === undefined || !("device" in said)) throw unconfirmed();
+    const { name, joinedAt, sends } = said.device;
+    const when = new Date(joinedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+    stdout.write(`${MARK_WORDS.joined(name, when)}\n`);
+    const yes = /^\s*y(es)?\s*$/i.test((await question(MARK_WORDS.question(name, sends))) ?? "");
+    const sent = talk.say({ yes });
+    if (!yes) {
+      stdout.write(`${MARK_WORDS.nothingChanged}\n`);
+      return;
+    }
+    const done = markSaid(await talk.hear(MARK_HEAR_MS));
+    if (done !== undefined && "marked" in done) {
+      stdout.write(`${MARK_WORDS.marked(name)}\n`);
+      return;
+    }
+    if (done !== undefined && "end" in done) {
+      throw done.end === "unconfirmable"
+        ? new Refusal(MARK_WORDS.unconfirmable, "not-administrator")
+        : new Refusal(MARK_WORDS[done.end](name), "failed");
+    }
+    // The engine may have marked it, unless the yes never went.
+    throw sent ? new Refusal(MARK_WORDS.unheard(name), "failed") : unconfirmed();
+  } finally {
+    socket?.close();
+    for (const signal of ENDS) process.off(signal, ended);
+  }
+}
+
+/** How long `pair --mine` waits for the engine's connection to show, once the engine said it is. */
+const MARK_ANSWER_MS = 2000;
+
+/** A question asked in this Terminal, its answer read from standard input. */
+const askInTerminal =
+  (stdout: Writable) =>
+  async (prompt: string): Promise<string | undefined> => {
+    const { createInterface } = await import("node:readline/promises");
+    const lines = createInterface({ input: process.stdin, output: stdout, terminal: false });
+    const closed = new Promise<undefined>((resolve) =>
+      lines.once("close", () => resolve(undefined)),
+    );
+    try {
+      return await Promise.race([lines.question(prompt), closed]);
+    } finally {
+      lines.close();
+    }
+  };
+
 /**
  * `--new-key`: a new key for the engine, where its last one is gone or can't be read. Run as root,
  * the command to move the old one by hand isn't printed: it comes from the control socket.
@@ -548,6 +736,14 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, true, true);
   const home = homeOf(values.home, options.personHome);
   const { platform } = options;
+  if (values.mine === true) {
+    const { host, tailscale, here, lan, "new-key": newKey, json } = values;
+    if (host !== undefined || [tailscale, here, lan, newKey, json].includes(true))
+      throw new Refusal(MARK_WORDS.mineAlone, "usage");
+    if (platform !== "darwin") throw new Refusal(MARK_WORDS.unavailable, "platform");
+    if (options.euid !== 0) throw new Refusal(MARK_WORDS.needsSudo, "not-administrator");
+    return markAsAdministrator({ home, given: values.home, platform }, options);
+  }
   if (values.tailscale === true && values.host !== undefined) {
     throw new Refusal("--tailscale and --host can't be given together.", "usage");
   }

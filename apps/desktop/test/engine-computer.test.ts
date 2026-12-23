@@ -154,7 +154,7 @@ it("#4626: what the person does is only counted, never which key, where or in wh
     ]),
   );
   expect(counts).not.toMatch(/\[NS|\[\w+ \w|@"|kAX/);
-  expect(counts.match(/printf\("[^"]*"/g)).toEqual(['printf("%u "', 'printf("%.3f\\n"']);
+  expect(counts.match(/printf\("[^"]*"/g)).toEqual(['printf("%u "', 'printf("%u %.3f\\n"']);
 });
 
 it("#3348: a separate setup command captures a single small frame and returns only status", () => {

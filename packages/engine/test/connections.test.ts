@@ -10,11 +10,12 @@ import {
   type EngineRecord,
   type Payload,
 } from "../src/index.ts";
-import { ConnectionItem, type AccessReport } from "../src/connections/log.ts";
+import { ConnectionItem, MAX_ENTRIES, type AccessReport } from "../src/connections/log.ts";
 import { memoryKeychain } from "../src/connections/keychain.ts";
 import { answerForKinds, shellForKinds } from "../src/kinds-view.ts";
-import { UNKNOWN_ACCOUNT_MIGRATION } from "../src/schema.ts";
+import { MAIL_HISTORY_MIGRATION, UNKNOWN_ACCOUNT_MIGRATION } from "../src/schema.ts";
 import type { From } from "../src/turns/speaker.ts";
+import type { BotAccess } from "../src/wire/frames.ts";
 import {
   BEFORE_CONNECTIONS,
   BEFORE_UNKNOWN_ACCOUNTS,
@@ -354,9 +355,11 @@ it("#4249: one bot refused the same thing again and again is one entry with its 
   db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
     VALUES ('bot-2', 'Other', 'null', 'codex', 'ask', 0, 'ready')`);
   const minute = 60_000;
+  // Looked up once: reading the shell for it at each try took about half the time.
+  const access = accessFor(record);
   const attempt = (at: number, fields: Payload = {}, target: Payload = {}) => {
     now.mockReturnValue(at);
-    const finish = record.beginConnectionAccess({ ...accessFor(record), ...target });
+    const finish = record.beginConnectionAccess({ ...access, ...target });
     const refused = { outcome: "blocked", count: 0, itemIds: [], atOnce: true };
     finish({ ...refused, ...fields } as AccessReport);
   };
@@ -368,7 +371,8 @@ it("#4249: one bot refused the same thing again and again is one entry with its 
     );
   };
   attempt(0, { outcome: "ok", count: 1, atOnce: undefined });
-  for (let at = 1; at <= 2000; at++) attempt(at * minute);
+  // One more than the log keeps: as entries of their own, they would push the first out.
+  for (let at = 2000 - MAX_ENTRIES; at <= 2000; at++) attempt(at * minute);
   expect(entries()).toEqual(["2000 bot-1 read blocked", "0 bot-1 read ok"]);
   // Another kind of access, another bot, and one that was under way are each their own.
   attempt(2001 * minute, {}, { capability: "draft" });
@@ -416,6 +420,99 @@ it("#4249: a record from before keeps its accounts and their history, with no tr
   const after = testRecord(path);
   expect(kept()).toEqual(before);
   expect(after.readers()["connection.log"]!({})).toEqual({ value: { entries: [] } });
+});
+
+/** Each kind of entry an account's log can hold, written in this order: its outcome, and its card. */
+function writeEach(record: EngineRecord) {
+  const send = { ...accessFor(record), capability: "send" } as const;
+  const { botId, connectionId } = send;
+  record.beginConnectionAccess(accessFor(record))(accessFor(record));
+  for (const outcome of ["ok", "asked", "denied", "failed"] as const)
+    record.beginConnectionAccess({ ...send, requestId: `mail-${outcome}` })({ ...send, outcome });
+  record.beginConnectionAccess({ ...send, requestId: "mail-lost" })({
+    ...send,
+    outcome: "failed",
+    unconfirmed: true,
+  });
+  const press = { botId, connectionId, requestId: "mail-asked" };
+  record.logRefusedPress({ ...press, pressedBy: "device-1" });
+  record.logRefusedPress({ ...press, pressedBy: "owner" });
+  record.beginConnectionAccess({ ...send, requestId: "mail-open" });
+}
+
+it("#4177: an app from before reads every entry: what is new on one only adds to it", () => {
+  const { record, log } = setup();
+  writeEach(record);
+  const { value } = log() as { value: { entries: BotAccess[] } };
+  expect(
+    value.entries.map(({ pressedBy, unconfirmed }) => pressedBy ?? unconfirmed ?? null),
+  ).toEqual([null, "owner", "device-1", true, null, null, null, null, null]);
+  for (const { pressedBy: _pressedBy, unconfirmed: _unconfirmed, ...known } of value.entries) {
+    expect(Object.keys(known).sort()).toEqual(
+      ["agent", "at", "botId", "botSequence", "capability", "connectionId", "count", "id"].concat([
+        "itemIds",
+        "outcome",
+      ]),
+    );
+    expect(["pending", "ok", "blocked", "asked", "denied", "failed"]).toContain(known.outcome);
+    expect(["read", "send"]).toContain(known.capability);
+  }
+});
+
+it("#4177: only an email that failed can be one Gmail didn't confirm", () => {
+  const { record } = setup();
+  const send = { ...accessFor(record), capability: "send" } as const;
+  const finish = record.beginConnectionAccess(send);
+  expect(() => finish({ ...send, outcome: "ok", unconfirmed: true })).toThrow(
+    "Invalid account access.",
+  );
+});
+
+it("#4177: the same refused press is still one entry once its record was closed and opened again", () => {
+  const { path, record, log } = setup();
+  const { botId, connectionId } = accessFor(record);
+  const press = { botId, connectionId, requestId: "mail-1", pressedBy: "device-1" };
+  record.logRefusedPress(press);
+  const before = log();
+  record.close();
+  const after = testRecord(path);
+  after.logRefusedPress(press);
+  const read = () => after.readers()["connection.log"]!({ connectionId });
+  expect(read()).toEqual(before);
+  after.logRefusedPress({ ...press, requestId: "mail-2" });
+  after.logRefusedPress({ ...press, pressedBy: "device-2" });
+  expect(read()).toMatchObject({
+    value: { entries: [{ pressedBy: "device-2" }, { pressedBy: "device-1" }, { id: 1 }] },
+  });
+});
+
+it("#4177: a record from before keeps its history's entries, their ids and their order, and one left under way stays so", () => {
+  const { path, record, db, log } = setup();
+  const send = { ...accessFor(record), capability: "send" } as const;
+  record.beginConnectionAccess(accessFor(record))(accessFor(record));
+  record.beginConnectionAccess(send)({ ...send, outcome: "failed" });
+  record.beginConnectionAccess(send);
+  const before = log() as { value: { entries: BotAccess[] } };
+  expect(before.value.entries.map(({ id, outcome }) => [id, outcome])).toEqual([
+    [3, "pending"],
+    [2, "failed"],
+    [1, "blocked"],
+  ]);
+  const { connectionId } = send;
+  record.close();
+  recordAt(db, MAIL_HISTORY_MIGRATION - 1);
+  const columns = db.prepare("PRAGMA table_info(connection_log)").all();
+  expect(columns.map((column) => column.name)).not.toContain("request_id");
+  const after = testRecord(path);
+  const read = () => after.readers()["connection.log"]!({ connectionId });
+  expect(read()).toEqual(before);
+  expect(after.sendsPending()).toBe(false);
+  after.commit({ id: "restarted", kind: "mail.restarted", payload: {}, at: 9000 });
+  expect(read()).toEqual(before);
+  after.beginConnectionAccess(send);
+  expect(read()).toMatchObject({
+    value: { entries: [{ id: 4 }, { id: 3 }, { id: 2 }, { id: 1 }] },
+  });
 });
 
 it("#4249: words a bot was handed before the update count as not known to be the owner's, and the owner's own words and routines stay theirs", () => {

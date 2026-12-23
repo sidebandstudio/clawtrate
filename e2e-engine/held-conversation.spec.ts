@@ -14,6 +14,7 @@ import { RETRY_FIRST_MS } from "../packages/engine-client/src/index.ts";
 import { seedBot, seedCommand, seedTask } from "./seed.ts";
 import { openMain as viewMain, openViewer, type Viewer } from "./viewer.ts";
 import { settingsPage } from "./settings-page.ts";
+import { openRunActions } from "./run-actions.ts";
 
 let own: HeldEngine;
 test.beforeAll(async () => {
@@ -319,6 +320,7 @@ test.describe("on a read-only device", () => {
           await botRow(reader, "Merganser").click();
         }
         await expect(said(reader, "The coder has it.")).toHaveCount(1);
+        await openRunActions(reader);
         await expect(step).toHaveCount(1);
         // Made: the call returned, as the engine recorded it.
         await expect(step).toHaveAttribute("data-status", "made");

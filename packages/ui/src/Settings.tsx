@@ -5,7 +5,13 @@
 // chats, goes back to the chats, and focus returns to where it was. Where there is no rail (the
 // connection screen) it is the same two panes over the whole window.
 
-import type { AccountsState, Bot, ConnectionState, HostInfo } from "@clawtrate/core";
+import type {
+  AccountsState,
+  Bot,
+  ChatServiceName,
+  ConnectionState,
+  HostInfo,
+} from "@clawtrate/core";
 import {
   useContext,
   useEffect,
@@ -28,6 +34,8 @@ import { useUsageSection } from "./usage/UsageSection.tsx";
 import { notYetOf } from "./background-engine.ts";
 import { useUsagePage } from "./settings/UsagePage.tsx";
 import { connectionsListed, useConnectionsSection } from "./connections/Connections.tsx";
+import type { AskedService } from "./connections/ServiceLinks.tsx";
+import { useT3Code } from "./connections/T3Code.tsx";
 import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
 import { AllowedSection } from "./bots/AllowedSection.tsx";
@@ -272,12 +280,15 @@ export function Settings({
   initialSection,
   initialAccount = null,
   initialMachine = null,
+  initialService = null,
+  onServiceShown,
   initialRow = null,
   atOpenClaw = false,
   updateReading,
   onClose,
   onOpenBot = null,
   onOpenTask = null,
+  onWatch = null,
 }: {
   connection: ConnectionState;
   info: HostInfo;
@@ -290,6 +301,13 @@ export function Settings({
   initialAccount?: string | null;
   /** With `initialSection` "gateway": the machine whose page it opens on. */
   initialMachine?: Machine["kind"] | null;
+  /**
+   * With `initialSection` "access": the service whose page it opens on; without a service, the way
+   * back from one came too late, and the list says so.
+   */
+  initialService?: AskedService | null;
+  /** Told the service whose page in Connections is on screen, and null for none. */
+  onServiceShown?: (service: ChatServiceName | null) => void;
   /** With `initialSection`: the row it opens at, by its test id, with focus on its control. */
   initialRow?: string | null;
   /** With `initialSection` "updates": open at its OpenClaw section, with focus on its heading. */
@@ -301,6 +319,8 @@ export function Settings({
   onOpenBot?: ((botId: string) => void) | null;
   /** Closes Settings and opens one of a bot's tasks; null when the shell isn't shown. */
   onOpenTask?: OpenTask | null;
+  /** Closes Settings and opens a bot's chat with its Computer tab; null where no chat is shown. */
+  onWatch?: ((botId: string, key: string) => void) | null;
 }) {
   const slots = useContext(SettingsSlotsContext);
   // Settings is two parts, the list and the section: in the shell they stand in different places.
@@ -315,9 +335,13 @@ export function Settings({
     null;
   const holdsFocus = () => parts().some((part) => part?.contains(document.activeElement));
   const engine = connection.engine === true;
-  // Connections: the engine's owner alone, with an account or a service there, or a way to add one.
-  const { connections: google, serviceLinks } = useClawtrateState();
-  const accessShown = connectionsListed(
+  // Connections: for the engine's owner, with an account or a service there, or a way to add one;
+  // for anyone, with T3 Code there.
+  const known = useClawtrateState();
+  const { connections: google, serviceLinks } = known;
+  const t3Code = useT3Code(known);
+  /** Something of Google's, Slack's or Discord's is there. */
+  const accessOwn = connectionsListed(
     engine,
     connection.google,
     google?.accounts,
@@ -328,12 +352,12 @@ export function Settings({
   const replies = useSpokenReplies(connection);
   // Asked for as Settings opens: Voice then has its Language row from the start.
   useLanguages(bridge.speech?.languages);
-  // On this Mac's background bots, a line in Connections says why it has nothing else.
+  // On this Mac's background bots, a line in Connections says why it has no accounts.
   const { botHomes } = useClawtrateState();
-  const accessNotYet = engine && !accessShown && notYetOf(connection, botHomes).google;
+  const accessNotYet = engine && !accessOwn && notYetOf(connection, botHomes).google;
   const shown = {
-    access: accessShown || accessNotYet,
-    computerUse: computerUseShown(useClawtrateState()),
+    access: accessOwn || t3Code.row !== null || accessNotYet,
+    computerUse: computerUseShown(useClawtrateState(), bridge),
     teams: connection.botTeams === true,
     skills: skillsShown(connection),
     notifications: bridge.notifications !== undefined,
@@ -342,15 +366,15 @@ export function Settings({
   const [section, setSectionState] = useState<Section>(
     () => initialSection ?? (engine ? "usage" : "accounts"),
   );
-  // Opened for that line, it goes with it, as when the engine started again and can use accounts.
+  // Opened for that line or for T3 Code alone, it goes with it, as when the engine started again
+  // and can use accounts, or T3 Code is off and gone.
   const forLine = useRef(false);
   useLayoutEffect(() => {
-    if (section !== "access" || shown.access)
-      forLine.current = section === "access" && accessNotYet;
+    if (section !== "access" || shown.access) forLine.current = section === "access" && !accessOwn;
     else if (forLine.current) setSectionState("accounts");
-  }, [section, shown.access, accessNotYet]);
+  }, [section, shown.access, accessOwn]);
   // The bots now live where none can use a Mac: its page goes, and Settings shows its first one.
-  const computerUseLeft = computerUseGone(useClawtrateState());
+  const computerUseLeft = computerUseGone(useClawtrateState(), bridge);
   if (section === "computer-use" && computerUseLeft) setSectionState(engine ? "usage" : "accounts");
   // The bots now live on an engine that keeps no shared skills.
   if (section === "skills" && skillsGone(connection))
@@ -644,7 +668,10 @@ export function Settings({
     back: toNav,
     announce,
     shown: sectionShown && section === "access",
+    asked: initialService,
+    onServiceShown,
     notYet: accessNotYet,
+    t3Code,
   });
   const skillsSection = useSkillsSection({
     bots,
@@ -793,7 +820,7 @@ export function Settings({
         return {
           title: COMPUTER_USE_TITLE,
           back: toNav,
-          body: <ComputerUsePage announce={announce} openBot={onOpenBot} />,
+          body: <ComputerUsePage announce={announce} openBot={onOpenBot} onWatch={onWatch} />,
           foot: null,
         };
       case "allowed":

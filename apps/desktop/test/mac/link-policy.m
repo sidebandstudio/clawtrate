@@ -149,8 +149,13 @@ int main(int argc, char **argv) {
         NSMutableDictionary *info = [@{@"CFBundleIdentifier":@"example.desktop",
                                        @"CFBundleExecutable":@"Clawtrate"} mutableCopy];
         assert(!supportsLink(info, @"example.desktop")); // an older app
+        assert(beforeLink(info, @"example.desktop"));
+        assert(!beforeLink(info, @"example.other"));
+        assert(!supportsLink(nil, @"example.desktop") && !beforeLink(nil, @"example.desktop"));
+        info[@"ClawtrateComputerLink"] = @"2";
+        assert(!supportsLink(info, @"example.desktop") && !beforeLink(info, @"example.desktop"));
         info[@"ClawtrateComputerLink"] = @"1";
-        assert(supportsLink(info, @"example.desktop"));
+        assert(supportsLink(info, @"example.desktop") && !beforeLink(info, @"example.desktop"));
         assert(!supportsLink(info, @"example.other"));
         info[@"CFBundleExecutable"] = @"Other";
         assert(!supportsLink(info, @"example.desktop"));

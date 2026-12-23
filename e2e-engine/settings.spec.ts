@@ -15,6 +15,7 @@ import { devRunDir } from "../apps/desktop/src/host/runtime.ts";
 import { stopChild } from "../e2e/global-setup.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { startModelEngine, THOUGHT, THOUGHT_REPLY } from "./model-engine.ts";
+import { openRunActions } from "./run-actions.ts";
 import { seedBot } from "./seed.ts";
 import { settingsPage } from "./settings-page.ts";
 
@@ -54,9 +55,7 @@ test("F-551: by default a running turn shows no thinking and no action card; Sho
     await expect(page.getByTestId("status-line")).toBeVisible();
 
     const thoughts = transcript.locator("details.thought");
-    const cards = transcript.locator(
-      'details.card.action[data-call="command-1"]:not(.run-line details)',
-    );
+    const cards = transcript.locator('details.card.action[data-call="command-1"]');
     await expect(thoughts).toHaveCount(0);
     await expect(cards).toHaveCount(0);
 
@@ -74,8 +73,10 @@ test("F-551: by default a running turn shows no thinking and no action card; Sho
     await expect(transcript.getByText(THOUGHT, { exact: true })).toHaveCount(1);
     await expect(cards).toHaveCount(0);
 
-    // Show commands brings the action in as its own card, and the reasoning before it goes inside.
+    // Show commands brings the action in as its own card, in the turn's line (#4730), and the
+    // reasoning before it goes inside.
     const withThought = async () => {
+      await openRunActions(page);
       await expect(cards).toHaveCount(1);
       if ((await cards.getAttribute("open")) === null)
         await cards.locator(":scope > summary").click();
@@ -87,6 +88,7 @@ test("F-551: by default a running turn shows no thinking and no action card; Sho
     await expect(commands).toHaveAttribute("aria-checked", "true");
     await page.keyboard.press("Escape");
     await expect(settings).toHaveCount(0);
+    await openRunActions(page);
     await expect(cards.locator(":scope > summary")).toHaveAccessibleName(/^Ran ls beds\b/);
     await withThought();
 

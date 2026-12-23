@@ -1,5 +1,5 @@
 // Puts the engine together in its home: the record, the bots, the turns, the worker and the socket.
-import { limitedText } from "./chat/limited.ts";
+import { limitedInput } from "./chat/limited.ts";
 import type { ChatServiceConfig } from "./chat/service-config.ts";
 import { chatCallers, ChatServices } from "./chat/service.ts";
 import { randomUUID } from "node:crypto";
@@ -10,7 +10,14 @@ import type { AgentAdapter } from "@clawtrate/agents";
 import { googleAccounts, offeredGroups, type GoogleOptions } from "./connections/accounts.ts";
 import { grantSet } from "./connections/record.ts";
 import { retryEffectHandlers } from "./turns/retry.ts";
-import { canAskFirst, createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
+import {
+  canAskEveryTime,
+  canAskEveryTimeNow,
+  canAskFirst,
+  createAgentWork,
+  type AgentSetUp,
+  type AgentWork,
+} from "./agents/setup.ts";
 import { linkBotSkills, removeHalfMade } from "./bots/index.ts";
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
@@ -28,6 +35,7 @@ import {
 import { PROFILE_FOLDER, watchMemory } from "./memory/index.ts";
 import { createCheckInScheduler, type CheckInScheduler } from "./checkins/scheduler.ts";
 import type { WaitForYes } from "./devices/devices.ts";
+import type { TerminalWay } from "./devices/mark.ts";
 import { pushUrlAllowed, PUSH_URL_UNUSABLE_LINE } from "./devices/push.ts";
 import { startControlSocket, type ControlOptions, type ControlSocket } from "./control.ts";
 import { prepareHome } from "./home.ts";
@@ -103,6 +111,8 @@ import { createLimitReads } from "./subscriptions/limit-reads.ts";
 import type { Command, CommitResult } from "./types.ts";
 import { IN_APP_UPDATE, updateCallers, type StartUpdate } from "./update-calls.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type Worker } from "./worker.ts";
+import { findT3 } from "./t3code/find.ts";
+import { t3CodeReaders, type T3CodeReach } from "./tools/t3code.ts";
 import { DIAL_MS, RECONNECT_MAX_MS } from "./work.ts";
 
 export interface StartEngineOptions {
@@ -125,6 +135,12 @@ export interface StartEngineOptions {
   waitForYes?: WaitForYes;
   /** What the administrator types to let a device in with no yes (`servedCommand`). */
   administratorCommand?: string;
+  /** Whether the administrator's Terminal can confirm a device as the owner's (`sudoTerminal`). */
+  markTerminal?: () => Promise<TerminalWay>;
+  /** Whether the bots' account is an administrator, as far as that is known (`administratorsGroup`). */
+  markAdministrator?: () => Promise<boolean | undefined>;
+  /** The program the administrator runs for that, by its absolute path (`servedProgram`). */
+  markProgram?: string;
   /** This engine's version; `ENGINE_VERSION`, but for tests. */
   version?: string;
   /**
@@ -176,6 +192,12 @@ export interface StartEngineOptions {
    * the person at this computer. Without it, both are refused; nothing a client sends turns them on.
    */
   setUp?: AgentSetUp;
+  /**
+   * How the bots reach T3 Code on this computer (#49). Without it, an engine with `setUp`, started
+   * for the person at this computer, finds T3 Code's command in their home and on its PATH; any
+   * other engine offers no T3 Code tools.
+   */
+  t3Code?: T3CodeReach;
   /**
    * Listens on `<home>/control.sock` as well, where the person at this computer may make a code,
    * read the status and turn sharing off, as the owner. Only `serve` asks for it.
@@ -660,8 +682,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     }
     // Before any app is let in, and while no call of this process can send: an email the process
     // that ended left sending had no answer from Gmail recorded, and ends as not confirmed. A card
-    // it left waiting has no call to send it, and closes unanswered.
-    if (record.view((state) => state.sendingMail().length + state.unansweredMail().length > 0))
+    // it left waiting has no call to send it, and closes unanswered. Each email's entry in the access
+    // log that it left under way ends as its card did.
+    if (
+      record.sendsPending() ||
+      record.view((state) => state.sendingMail().length + state.unansweredMail().length > 0)
+    )
       record.commit({
         id: `mail-restarted:${randomUUID()}`,
         kind: "mail.restarted",
@@ -705,6 +731,15 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(setUp === undefined ? {} : { setUp }),
     });
     const names = computerNames(record.deviceRows(), options.computer?.host);
+    const t3Code: T3CodeReach | undefined =
+      options.t3Code ??
+      (setUp === undefined
+        ? undefined
+        : {
+            find: () => findT3({ env, home: setUp.home, platform: process.platform }),
+            env: { ...env, HOME: setUp.home },
+            cwd: setUp.home,
+          });
     tools = createToolEndpoint({
       record,
       programs,
@@ -720,8 +755,15 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           ? { computerHost: null }
           : {}),
       computerName: names.own,
+      ...(t3Code && { t3Code }),
     });
     const held = record;
+    /** The bytes of a file in a task. */
+    const fileBytes = (taskId: string, fileId: string): Uint8Array | undefined => {
+      const found = held.readers()["file.stored"]!({ taskId, fileId });
+      const row = "value" in found ? (found.value as { hash: string } | null) : null;
+      return row === null ? undefined : readFileSync(files.path(row.hash));
+    };
     uploads = createUploads({
       record,
       files,
@@ -831,6 +873,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...(log && { log }),
       });
     }
+    const updates = updateCallers({
+      record,
+      home: folder,
+      ...(options.update === undefined ? {} : { start: options.update }),
+    });
     const screen =
       options.control?.platform === "linux" &&
       !tools.computer &&
@@ -858,11 +905,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           record,
           botsRoot,
           profile,
-          preview: async (taskId, title) => runner?.preview(taskId, title),
+          preview: async (taskId, title, profile) => runner?.preview(taskId, title, profile),
         }),
         ...taskFileReaders({ record, botsRoot }),
         ...library.readers,
         ...tools.readers(),
+        ...t3CodeReaders(t3Code),
         ...(importFrom === undefined
           ? IMPORT_UNAVAILABLE.readers
           : importReaders({ record, importFrom, engineHome: folder, botsRoot })),
@@ -908,21 +956,20 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           await lan?.start();
           return { value: { key: made.pin } };
         },
-        ...(IN_APP_UPDATE &&
-          updateCallers({
-            record,
-            home: folder,
-            ...(options.update === undefined ? {} : { start: options.update }),
-          })),
+        ...(IN_APP_UPDATE && updates.callers),
       },
       clock,
       live,
       tools,
       programs,
+      canAskEveryTime: (agent) => canAskEveryTime(agents, agent),
+      canAskEveryTimeNow: (agent, botId) =>
+        canAskEveryTimeNow(agents, agent, { env, cwd: join(botsRoot, botId) }),
       runsOnItsOwn: options.runsOnItsOwn === true,
       ...(tunnel === undefined ? {} : { tunnel }),
       ...(lan === undefined ? {} : { lan }),
       ...(ownWork && { ownWork }),
+      updates,
       ...(options.chat && {
         serviceLinks: {
           shown: (from) => chats?.shown(from),
@@ -940,6 +987,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.administratorCommand && {
         administratorCommand: options.administratorCommand,
       }),
+      ...(options.markTerminal && { markTerminal: options.markTerminal }),
+      ...(options.markAdministrator && { markAdministrator: options.markAdministrator }),
+      ...(options.markProgram !== undefined && { markProgram: options.markProgram }),
     }).catch((error: unknown) => {
       const taken = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
       const fixed = kept ?? (fixedPort === undefined ? undefined : port);
@@ -962,7 +1012,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           owner,
           start,
           running: () => running,
-          turnsRunning: () => record!.turnsRunning(),
+          turnsRunning: (waiting) => (waiting ? updates.turnsWait() : record!.turnsRunning()),
           version,
         },
         { clock, platform, ...(terminal && { terminal }) },
@@ -1013,7 +1063,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           read: (botId) => readSkills(botsRoot, botId),
           place: shared.place,
         },
-        onlyAnswers: (turn) => limitedText(made.record, botsRoot, turn),
+        onlyAnswers: (turn) => limitedInput(made.record, botsRoot, turn, fileBytes),
         ...(machines && { machines, machineName: names.machine }),
       });
       const turns = runner;
@@ -1071,12 +1121,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           db: opened.db,
           clock,
           onlyAnswers: (agent) => agents.get(agent)?.capabilities().answersOnly === true,
-          uploads: uploads!,
-          bytes: (taskId, fileId) => {
-            const found = held.readers()["file.stored"]!({ taskId, fileId });
-            const row = "value" in found ? (found.value as { hash: string } | null) : null;
-            return row === null ? undefined : readFileSync(files.path(row.hash));
+          works: (agent) => {
+            const can = agents.get(agent)?.capabilities();
+            return can?.ownFolderOnly === true && (can.asksEveryTime ?? false);
           },
+          uploads: uploads!,
+          bytes: fileBytes,
           // What waits for a yes, or an answer that is in Clawtrate alone.
           notify: ({ taskId, what }, personId) => {
             if (personId !== undefined)

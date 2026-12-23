@@ -1,0 +1,20 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - button "Routines"
+  - button "This Mac, not connected."
+  - button "Settings"
+- separator "Sidebar width"
+- status: Clawtrate also runs in the background on this Mac The connection closed before anyone answered.
+- button "Open without them"
+- button "Connect again"
+- status
+- status

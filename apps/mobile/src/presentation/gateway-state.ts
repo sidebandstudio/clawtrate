@@ -106,8 +106,6 @@ export const MACHINE_WORDS = {
   machines: "Computers",
   line: (name: string, connected: boolean) =>
     `${name} · ${connected ? "Connected" : "Can't reach right now"}`,
-  backToSettings: "Back to Settings",
-  backToMachines: "Back to Computers",
   forget: (name: string) => `Forget ${name}`,
   forgetTitle: (name: string) => `Forget ${name}?`,
   forgetMessage: (name: string) =>

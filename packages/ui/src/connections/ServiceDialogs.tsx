@@ -2,35 +2,39 @@
 // choosing which bot answers, the question before a move or before a switch goes on, and "…". Each
 // takes the keyboard when it opens and gives it back when it closes; Escape is Cancel.
 
-import type {
-  Bot,
-  ChatServiceName,
-  ServiceLink,
-  ServiceLinkChannel,
-  ServiceLinking,
-  ServiceLinkPlace,
-  ServiceLinksState,
+import {
+  chatDirectAddress,
+  chatPlaceAddress,
+  type Bot,
+  type ChatServiceName,
+  type ServiceLink,
+  type ServiceLinkChannel,
+  type ServiceLinking,
+  type ServiceLinkPlace,
+  type ServiceLinksState,
 } from "@clawtrate/core";
 import {
   useEffect,
   useId,
+  useRef,
   useState,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
 } from "react";
+import { flushSync } from "react-dom";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { CheckIcon, CloseIcon } from "../icons.tsx";
 import { ServiceMark } from "./service-marks.tsx";
+import { clockTime } from "../format.ts";
 import {
   noBotsLine,
-  placeName,
+  placeTitle,
   placeWords,
   SERVICE_NAMES,
   SERVICE_WORDS,
-  workspaceTitle,
 } from "./service-words.ts";
 
 /**
@@ -115,7 +119,8 @@ function Facts({ rows }: { rows: [string, ReactNode][] }) {
 /** Why a bot can't be chosen, under its name; undefined when it can. */
 function cannotWords(state: ServiceLinksState, botId: string): string | undefined {
   const why = state.cannotLink.find((each) => each.botId === botId)?.why;
-  return why && SERVICE_WORDS.cannot[why];
+  // Any other reason, one of a newer engine's too, is only that it can't be now.
+  return why && SERVICE_WORDS.cannot[why === "codex" ? why : "other"];
 }
 
 /**
@@ -184,7 +189,10 @@ function BotChoices({
   );
 }
 
-/** The chosen bot, with Change; or, once Change is pressed, every bot to choose from. */
+/**
+ * The chosen bot, with Change where there is another; or, once Change is pressed, every bot to
+ * choose from.
+ */
 function ChosenBot({
   service,
   bots,
@@ -199,37 +207,54 @@ function ChosenBot({
   onChoose: (botId: string) => void;
 }) {
   const [open, setOpen] = useState(chosen === undefined);
-  if (open || !chosen)
-    return (
-      <BotChoices
-        label={SERVICE_WORDS.pickLabel(service)}
-        bots={bots}
-        state={state}
-        chosen={chosen?.id ?? null}
-        onChoose={(botId) => {
-          onChoose(botId);
-          setOpen(false);
-        }}
-      />
-    );
+  const box = useRef<HTMLDivElement>(null);
+  // The button or bot pressed goes with its press: the keyboard goes on to the next one.
+  const show = (choices: boolean, ...next: string[]) => {
+    flushSync(() => setOpen(choices));
+    const card = box.current?.closest("dialog");
+    next
+      .map((each) => card?.querySelector<HTMLElement>(each))
+      .find((each) => each)
+      ?.focus();
+  };
   return (
-    <div className="cx-chosen">
-      <Avatar bot={chosen} className="cx-avatar" />
-      <span className="cx-chosen-name">{chosen.name}</span>
-      <button type="button" className="button" data-size="sm" onClick={() => setOpen(true)}>
-        {SERVICE_WORDS.change}
-      </button>
+    <div ref={box}>
+      {open || !chosen ? (
+        <BotChoices
+          label={SERVICE_WORDS.pickLabel(service)}
+          bots={bots}
+          state={state}
+          chosen={chosen?.id ?? null}
+          onChoose={(botId) => {
+            onChoose(botId);
+            show(false, "[data-link]:enabled", "[data-change]");
+          }}
+        />
+      ) : (
+        <div className="cx-chosen">
+          <Avatar bot={chosen} className="cx-avatar" />
+          <span className="cx-chosen-name">{chosen.name}</span>
+          {bots.length > 1 && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              data-change=""
+              onClick={() => show(true, '[role="radio"][tabindex="0"]')}
+            >
+              {SERVICE_WORDS.change}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
 
-const timeOf = (at: number) =>
-  new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-
 /**
  * Linking, at the step the engine says it is at. In the browser there is nothing over the page:
- * the row says it waits. Discord asks for `/clawtrate link` in the chosen place; then the place is
- * confirmed, with the bot that will answer there.
+ * the row says it waits. Discord asks for `/clawtrate link` in the chosen place, Slack for a
+ * mention in the channel; then the place is confirmed, with the bot that will answer there.
  */
 export function LinkingDialog({
   linking,
@@ -241,6 +266,7 @@ export function LinkingDialog({
   onChoose,
   onCancel,
   onConfirm,
+  onAgain,
   onClose,
 }: {
   linking: ServiceLinking;
@@ -254,11 +280,41 @@ export function LinkingDialog({
   /** Closes the card here at once, whatever the engine answers. */
   onCancel: () => void;
   onConfirm: (botId: string, replaces: string | null) => void;
+  /** Starts what ran out of time once more. */
+  onAgain: () => void;
   /** The person is done with a card that says how linking ended. */
   onClose: () => void;
 }) {
   const { service } = linking;
   if (linking.step === "browser") return null;
+
+  if (linking.step === "ended" && linking.why === "expired")
+    return (
+      <Card
+        service={service}
+        title={SERVICE_WORDS.expiredTitle}
+        line={SERVICE_WORDS.expiredLine}
+        onClose={onClose}
+        testId="link-expired"
+        actions={
+          <>
+            <button type="button" className="button" data-variant="quiet" onClick={onClose}>
+              {SERVICE_WORDS.done}
+            </button>
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              data-b-focus=""
+              disabled={busy || !chosen}
+              onClick={onAgain}
+            >
+              {SERVICE_WORDS.startAgain}
+            </button>
+          </>
+        }
+      />
+    );
 
   if (linking.step === "ended")
     return linking.why === "admin" ? (
@@ -269,7 +325,13 @@ export function LinkingDialog({
         onClose={onClose}
         testId="link-admin"
         actions={
-          <button type="button" className="button" data-variant="primary" onClick={onClose}>
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            data-b-focus=""
+            onClick={onClose}
+          >
             {SERVICE_WORDS.done}
           </button>
         }
@@ -278,23 +340,47 @@ export function LinkingDialog({
 
   if (linking.step === "linked") {
     const link = state.links.find((each) => each.id === linking.linkId);
-    if (!link || service !== "slack") return null;
+    if (!link) return null;
     const bot = botNamed(bots, link.botId);
+    // None where the ids it is made of aren't all here, as for a conversation in Discord.
+    const address = link.direct
+      ? chatDirectAddress({ ...link, appId: linking.appId })
+      : chatPlaceAddress(link);
     return (
       <Card
         service={service}
         title={SERVICE_WORDS.linkedTitle(bot)}
         line={
           link.direct
-            ? SERVICE_WORDS.linkedSlack(bot)
-            : SERVICE_WORDS.linkedChannel(bot, link.place ?? "that channel")
+            ? SERVICE_WORDS.linkedDirect(bot, service)
+            : SERVICE_WORDS.linkedChannel[service](bot, link.place)
         }
         onClose={onClose}
         testId="link-done"
         actions={
-          <button type="button" className="button" data-variant="primary" onClick={onClose}>
-            {SERVICE_WORDS.done}
-          </button>
+          <>
+            <button
+              type="button"
+              className="button"
+              data-variant={address ? "quiet" : "primary"}
+              data-b-focus={address ? undefined : ""}
+              onClick={onClose}
+            >
+              {SERVICE_WORDS.done}
+            </button>
+            {address && (
+              <a
+                className="button"
+                data-variant="primary"
+                data-b-focus=""
+                href={address}
+                target="_blank"
+                rel="noreferrer noopener"
+              >
+                {SERVICE_WORDS.openService(service)}
+              </a>
+            )}
+          </>
         }
       />
     );
@@ -311,23 +397,33 @@ export function LinkingDialog({
     return (
       <Card
         service={service}
-        title={SERVICE_WORDS.commandTitle}
-        line={chosen ? SERVICE_WORDS.commandLine(name) : (noBotsLine(state, bots) ?? undefined)}
+        title={SERVICE_WORDS.commandTitle[service]}
+        line={
+          !chosen
+            ? (noBotsLine(state, bots) ?? undefined)
+            : service === "slack"
+              ? SERVICE_WORDS.mentionLine
+              : SERVICE_WORDS.commandLine(name)
+        }
         answer={answer}
         onClose={onCancel}
         testId="link-command"
         actions={cancel}
       >
-        <ChosenBot
-          service={service}
-          bots={bots}
-          state={state}
-          chosen={chosen}
-          onChoose={onChoose}
-        />
+        {/* Slack's channel comes first, and its bot with it. */}
+        {service === "discord" && (
+          <ChosenBot
+            service={service}
+            bots={bots}
+            state={state}
+            chosen={chosen}
+            onChoose={onChoose}
+          />
+        )}
+        {service === "slack" && chosen && <p className="cx-can-use">{SERVICE_WORDS.mentionAdd}</p>}
         {linking.person !== null && <Facts rows={[[SERVICE_WORDS.signedInAs, linking.person]]} />}
         <p className="cx-wait" role="status">
-          {SERVICE_WORDS.waitingCommand}
+          {SERVICE_WORDS.waitCommand[service]}
         </p>
       </Card>
     );
@@ -342,35 +438,24 @@ export function LinkingDialog({
   // still stands, so another bot takes over from it.
   const stands = replaces?.trouble === null || replaces?.trouble === "permission-missing";
   const moving = stands && replaces!.botId !== chosen?.id;
-  const time = confirm?.chosenAt != null ? timeOf(confirm.chosenAt) : null;
+  const time = confirm?.chosenAt != null ? clockTime(confirm.chosenAt) : null;
   const title =
     moving && confirm
-      ? SERVICE_WORDS.moveTitle(placeWords(confirm), from!, name)
+      ? SERVICE_WORDS.moveTitle(
+          placeWords({ ...replaces!, place: confirm.place ?? replaces!.place }),
+          from!,
+          name,
+        )
       : confirm
         ? linkTitle(confirm, name, time)
-        : service === "slack"
-          ? SERVICE_WORDS.linkSlack(name, null)
-          : SERVICE_WORDS.linkHere(name);
+        : SERVICE_WORDS.letAnswerIn(name, SERVICE_NAMES[service]);
+  // The title says the place. What it can't say of a channel: its workspace, and which one it is
+  // where the service gave no name.
   const facts: [string, ReactNode][] = [];
-  const slackDirect = service === "slack" && confirm?.direct === true;
-  // Linking names the workspace in the title; moving does not.
-  if (confirm && slackDirect && moving)
-    facts.push([SERVICE_WORDS.workspace.slack, workspaceTitle(confirm)]);
-  if (confirm && !slackDirect) {
-    if (confirm.workspace !== null || !confirm.direct)
-      facts.push([SERVICE_WORDS.workspace[service], workspaceTitle(confirm)]);
-    facts.push([
-      SERVICE_WORDS.place,
-      service === "slack" && confirm.place === null ? (
-        <a href={slackAddress(confirm)} target="_blank" rel="noreferrer noopener">
-          {SERVICE_WORDS.openInSlack}
-        </a>
-      ) : (
-        placeName(confirm)
-      ),
-    ]);
-    if (time !== null)
-      facts.push([service === "slack" ? SERVICE_WORDS.mentionedAt : SERVICE_WORDS.usedAt, time]);
+  if (confirm && !confirm.direct) {
+    if (confirm.workspace !== null)
+      facts.push([SERVICE_WORDS.workspace[service], confirm.workspace]);
+    if (opensInSlack(confirm)) facts.push([SERVICE_WORDS.place, <OpenInSlack at={confirm} />]);
   }
   if (confirm)
     facts.push([
@@ -379,7 +464,7 @@ export function LinkingDialog({
       !confirm.direct || confirm.audience !== "private"
         ? SERVICE_WORDS.onlyPosted
         : service === "slack"
-          ? SERVICE_WORDS.onlyYouSlack
+          ? SERVICE_WORDS.onlyYouSlack(confirm.workspace)
           : SERVICE_WORDS.onlyYou,
     ]);
   const action = moving ? SERVICE_WORDS.move : SERVICE_WORDS.link;
@@ -405,6 +490,7 @@ export function LinkingDialog({
             className="button"
             data-variant="primary"
             data-link=""
+            data-b-focus=""
             disabled={busy || making || !chosen || !confirm}
             onClick={() => chosen && onConfirm(chosen.id, stands ? replaces!.id : null)}
           >
@@ -424,14 +510,25 @@ export function LinkingDialog({
       )}
       {facts.length > 0 && <Facts rows={facts} />}
       {confirm?.laterIgnored && <p className="cx-can-use">{SERVICE_WORDS.laterIgnored}</p>}
-      {chosen && <p className="cx-can-use">{SERVICE_WORDS.canUse(name, service)}</p>}
+      {chosen && <p className="cx-can-use">{SERVICE_WORDS.canUse(name)}</p>}
     </Card>
   );
 }
 
-/** A channel's address in Slack, by its ids alone, as Slack documents it. */
-const slackAddress = ({ workspaceId, placeId }: ServiceLinkPlace) =>
-  `https://slack.com/app_redirect?${new URLSearchParams({ team: workspaceId, channel: placeId })}`;
+/** A channel in Slack with no name here, which only Slack can show the person. */
+const opensInSlack = (at: ServiceLink | ServiceLinkPlace) =>
+  at.service === "slack" && at.place === null && chatPlaceAddress(at) !== null;
+
+/** That channel in Slack, by its ids alone, as Slack documents it; nothing for any other place. */
+export function OpenInSlack({ at }: { at: ServiceLink | ServiceLinkPlace }) {
+  const address = opensInSlack(at) && chatPlaceAddress(at);
+  if (!address) return null;
+  return (
+    <a className="cx-open" href={address} target="_blank" rel="noreferrer noopener">
+      {SERVICE_WORDS.openInSlack}
+    </a>
+  );
+}
 
 /** The person's own link in a place, whatever became of it, unless it is already unlinked. */
 export const ownLinkAt = (state: ServiceLinksState, at: ServiceLinkPlace) =>
@@ -450,10 +547,11 @@ const botNamed = (bots: readonly Bot[], id: string) =>
 
 /** The question before a new link: the place by its name, or by when it was chosen. */
 function linkTitle(at: ServiceLinkPlace, bot: string, time: string | null): string {
-  if (at.service === "discord") return SERVICE_WORDS.linkHere(bot);
-  if (at.direct) return SERVICE_WORDS.linkSlack(bot, at.workspace);
-  if (at.place !== null) return SERVICE_WORDS.linkChannelTitle(bot, at.place);
-  return time !== null ? SERVICE_WORDS.linkMentioned(bot, time) : SERVICE_WORDS.linkUnnamed(bot);
+  const { direct, place, service } = at;
+  if (direct) return SERVICE_WORDS.letAnswerYou(bot, service);
+  const unnamed =
+    time === null ? SERVICE_WORDS.thisChannel : SERVICE_WORDS.whereMentioned[service](time);
+  return SERVICE_WORDS.letAnswerIn(bot, place ?? unnamed);
 }
 
 /** Change bot: which bot answers there now. Choosing another asks before it moves. */
@@ -492,13 +590,14 @@ export function PickBot({
         note={(bot) => (bot.id === link.botId ? SERVICE_WORDS.answersNow : undefined)}
         onChoose={onPick}
       />
+      <OpenInSlack at={link} />
     </Card>
   );
 }
 
 /** The question before a link moves, to another bot or another channel: both named, and what stops. */
 export function MoveConfirm({
-  service,
+  link,
   title,
   line,
   busy,
@@ -506,7 +605,7 @@ export function MoveConfirm({
   onMove,
   onCancel,
 }: {
-  service: ChatServiceName;
+  link: ServiceLink;
   title: string;
   line: string;
   busy: boolean;
@@ -516,7 +615,7 @@ export function MoveConfirm({
 }) {
   return (
     <Card
-      service={service}
+      service={link.service}
       title={title}
       line={line}
       onClose={busy ? () => {} : onCancel}
@@ -544,20 +643,22 @@ export function MoveConfirm({
           </button>
         </>
       }
-    />
+    >
+      <OpenInSlack at={link} />
+    </Card>
   );
 }
 
 /** The question before a switch goes on, with everything that turning it on means. */
 export function TurnOnConfirm({
-  service,
+  link,
   title,
   lines,
   busy,
   onTurnOn,
   onCancel,
 }: {
-  service: ChatServiceName;
+  link: ServiceLink;
   title: string;
   lines: readonly string[];
   busy: boolean;
@@ -566,7 +667,7 @@ export function TurnOnConfirm({
 }) {
   return (
     <Card
-      service={service}
+      service={link.service}
       title={title}
       lines={lines}
       onClose={busy ? () => {} : onCancel}
@@ -593,7 +694,9 @@ export function TurnOnConfirm({
           </button>
         </>
       }
-    />
+    >
+      <OpenInSlack at={link} />
+    </Card>
   );
 }
 
@@ -635,7 +738,7 @@ export function MoreSheet({
               <ServiceMark service={service} size={18} />
             </span>
             <span className="sp-words">
-              <span className="sp-title">{SERVICE_WORDS.offer[service]}</span>
+              <span className="sp-title">{SERVICE_WORDS.another[service]}</span>
               <span className="sp-line">{SERVICE_WORDS.permission[service]}</span>
             </span>
             <span className="sp-value">
@@ -659,17 +762,21 @@ export function MoreSheet({
 
 /**
  * Choose channel: the public channels Clawtrate was added to, read as this opens and only while
- * Read channel is on. While it is off, how to link another channel.
+ * Read channel is on. While it is off, the way to link another channel, where there is one.
  */
 export function ChooseChannel({
   link,
   bot,
+  fallbackFocus,
   onPick,
+  onLink,
   onClose,
 }: {
   link: ServiceLink;
   bot: string;
+  fallbackFocus: RefObject<HTMLElement | null>;
   onPick: (channel: ServiceLinkChannel) => void;
+  onLink: (() => void) | null;
   onClose: () => void;
 }) {
   const bridge = useBridge();
@@ -702,11 +809,17 @@ export function ChooseChannel({
       line={reads ? undefined : SERVICE_WORDS.chooseMention}
       onClose={onClose}
       testId="link-channel"
+      fallbackFocus={fallbackFocus}
       actions={
         <>
           <button type="button" className="button" data-variant="quiet" onClick={onClose}>
             {reads ? SERVICE_WORDS.cancel : SERVICE_WORDS.done}
           </button>
+          {!reads && onLink && (
+            <button type="button" className="button" data-variant="primary" onClick={onLink}>
+              {SERVICE_WORDS.linkChannel}
+            </button>
+          )}
           {channels === "failed" && (
             <button type="button" className="button" onClick={() => setTries(tries + 1)}>
               {SERVICE_WORDS.tryAgain}
@@ -728,7 +841,7 @@ export function ChooseChannel({
         <div className="cx-choices">
           <button type="button" className="cx-choice" aria-current="true" onClick={onClose}>
             <span className="cx-choice-words">
-              <span>{placeName(link)}</span>
+              <span>{placeTitle(link)}</span>
               <small>{SERVICE_WORDS.chosenNow}</small>
             </span>
             <CheckIcon className="cx-check" />

@@ -1,0 +1,45 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Connections"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Discord":
+  - button "Back to Connections": Connections
+  - heading "Discord" [level=3]
+  - button "Manage Discord"
+  - text: Direct messages in Discord
+  - group "Links":
+    - heading "Links" [level=4]
+    - text: A direct message Goes to Pip.
+    - button "Change bot, A direct message": Change bot
+    - button "Unlink, A direct message": Unlink
+  - group "What a linked bot can do":
+    - heading "What a linked bot can do" [level=4]
+    - text: Answer from its own files Ask my bot On a message in Discord, open its menu, then Apps. You alone see the answer. Send files It reads the pictures and text files you attach yourself. Use its own name Answers in Discord come from Clawtrate and say the bot's name. Who sees the answers Only you
+    - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.
+  - status
+- status

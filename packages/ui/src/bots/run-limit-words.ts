@@ -8,6 +8,8 @@ export const RUNS_A_DAY_LABEL = "Runs a day";
 /** The limit a bot gets when a person first turns it on. */
 export const FIRST_RUN_LIMIT = 20;
 export const CHANGE_LIMIT = "Change limit";
+/** Under a one-time routine whose time came at the limit, until it has run. */
+export const RUN_LIMIT_DIDNT_RUN = "Didn't run: its bot had reached its daily run limit.";
 
 export const runLimitLine = (name: string, on: boolean): string =>
   on

@@ -67,6 +67,13 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
+    - group "Otto":
+      - paragraph: Your instructions say to keep the disks under 80% full.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - button "Otto, thinking." [expanded]: Thinking · 1 action
     - group:
       - text: Ran cat AGENTS.md
       - tablist "Detail view":
@@ -78,13 +85,8 @@
         - paragraph: Output
         - button "Copy output"
         - text: "# Otto Keep the disks under 80% full."
-    - group "Otto":
-      - paragraph: Your instructions say to keep the disks under 80% full.
-    - toolbar "Actions for Otto's message":
-      - button "Add a reaction to Otto's message"
-      - button "Reply in a thread to Otto's message"
-      - button "More for Otto's message"
-    - group "Otto, thinking.": Thinking · 1 action
+    - paragraph:
+      - button "Copy run id"
     - status
   - button "Attach files"
   - textbox "Message Otto"

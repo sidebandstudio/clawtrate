@@ -65,6 +65,7 @@ async function shown(
       computer: computer ?? undefined,
       scopes,
       canApprove: scopes.includes("operate"),
+      canManage: scopes.includes("manage"),
     },
     connected,
     runOf: () => undefined,

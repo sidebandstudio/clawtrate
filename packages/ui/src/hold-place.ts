@@ -1,4 +1,4 @@
-import { JUMP_OPENED } from "./folds.ts";
+import { JUMP_OPENED, runLine, runOfWorkingLine } from "./folds.ts";
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import { blockAtLine, onPlaced, rowAtEdge } from "./reading-line.ts";
 
@@ -80,6 +80,10 @@ export function useHoldPlace(
       /** The message holding the place, by identity, and how far below its top the place is. */
       item: string | null;
       inItem: number;
+      /** The run whose working line, or whose block under it, holds the place (#4730). */
+      run: string | null;
+      /** How far below the top of that line the place is. */
+      inRun: number;
       scrollTop: number;
       /** The messages around the reading line, by identity, and how far down the content its top was. */
       items: Map<string, number>;
@@ -96,7 +100,12 @@ export function useHoldPlace(
       const at =
         (held.caret ? caretTop(held.caret) : null) ??
         (held.block.isConnected ? held.block.getBoundingClientRect().top : null);
-      if (at !== null || held.item === null) return at;
+      if (at !== null) return at;
+      // The line's words changed, or its run ended: the line it ends with, and the same block under
+      // it, are in their place.
+      const line = held.run === null ? null : runLine(held.run, element);
+      if (line?.checkVisibility()) return line.getBoundingClientRect().top + held.inRun;
+      if (held.item === null) return null;
       // Drawn anew, as every row is when earlier messages arrive and their ids name new places.
       const turn = [...element.querySelectorAll<HTMLElement>("[data-item]")].find(
         (each) => itemIdentity(each.dataset.item) === held.item,
@@ -140,12 +149,18 @@ export function useHoldPlace(
         if (row instanceof HTMLElement && row.hasAttribute("data-item")) remember(row);
         else for (const each of row.querySelectorAll<HTMLElement>("[data-item]")) remember(each);
       }
+      const panel = block.closest(".status-panel");
+      const working = panel
+        ? element.querySelector(`[aria-controls="${CSS.escape(panel.id)}"]`)
+        : block.closest(".status-line");
       const held = {
         block,
         caret,
         top: 0,
         item: null,
         inItem: 0,
+        run: null,
+        inRun: 0,
         scrollTop: element.scrollTop,
         items,
       };
@@ -155,6 +170,8 @@ export function useHoldPlace(
         top: at - top,
         item: turn ? itemIdentity(turn.dataset.item) : null,
         inItem: turn ? at - turn.getBoundingClientRect().top : 0,
+        run: runOfWorkingLine(working),
+        inRun: working ? at - working.getBoundingClientRect().top : 0,
       };
     };
 

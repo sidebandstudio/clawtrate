@@ -2,11 +2,15 @@
 // with, on which version, and what is given of its answer. A stand-in for the SDK's query says the
 // frames each test names; no program is used. What the real one gives such a session is in
 // `limited-real.test.ts`.
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type {
   HookInput,
   Options,
   SDKControlInitializeResponse,
   SDKMessage,
+  SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
@@ -14,9 +18,11 @@ import {
   ClaudeAdapter,
   type AgentEvent,
   type OpenSessionInput,
+  type TurnFile,
 } from "../../src/index.ts";
 import { AsyncQueue } from "../../src/claude/queue.ts";
 import type { RunQuery } from "../../src/claude/launch.ts";
+import { HEADERS } from "../pictures.ts";
 import { claude, saysVersion } from "./harness.ts";
 
 // No test may start Claude Code: the SDK's own `query` throws if anything reaches it.
@@ -71,12 +77,14 @@ function standIn(
   started: () => Promise<object> = async () => STARTED,
 ) {
   const opened: Options[] = [];
+  const asked: SDKUserMessage["message"]["content"][] = [];
   const closed: number[] = [];
   const run: RunQuery = ({ prompt, options }) => {
     const index = opened.push(options);
     const out = new AsyncQueue<SDKMessage>();
     void (async () => {
-      for await (const { uuid } of prompt) {
+      for await (const { message, uuid } of prompt) {
+        asked.push(message.content);
         for (const frame of frames) {
           const answers = "is_error" in frame && { user_message_uuids: [uuid] };
           out.push({ ...frame, ...answers } as unknown as SDKMessage);
@@ -101,7 +109,7 @@ function standIn(
     startProgram: saysVersion(() => version),
     managedToolServersPath: managed,
   });
-  return { adapter, opened, closed };
+  return { adapter, asked, opened, closed };
 }
 
 const INPUT: OpenSessionInput = {
@@ -115,7 +123,12 @@ const INPUT: OpenSessionInput = {
 /** One turn of a limited session on `frames`, and all the session said. */
 async function turnOf(
   frames: readonly object[],
-  { text = "What is two and two?", input = INPUT, program = standIn(frames) } = {},
+  {
+    text = "What is two and two?",
+    files = [] as readonly TurnFile[],
+    input = INPUT,
+    program = standIn(frames),
+  } = {},
 ) {
   const session = await program.adapter.openSession(input);
   onTestFinished(() => session.close());
@@ -126,7 +139,7 @@ async function turnOf(
       if (event.type === "turn_ended") resolve(event);
     }),
   );
-  await session.startTurn({ turnId: "t1", text, files: [] });
+  await session.startTurn({ turnId: "t1", text, files });
   return { ...program, events, ended: await ended };
 }
 
@@ -216,6 +229,37 @@ describe("a session that answers from what it is given alone", () => {
   it("#4187: what Claude Code lists as its own whatever it is asked doesn't end it", async () => {
     const { ended } = await turnOf([init(OWN), answer, result()]);
     expect(ended).toMatchObject({ outcome: "finished" });
+  });
+
+  it("#4187: a picture goes to it as a picture, and any other file by name and kind, never by its path", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "limited-files-"));
+    onTestFinished(() => rmSync(folder, { recursive: true }));
+    const file = (name: string, mimeType: string, bytes: Uint8Array): TurnFile => {
+      writeFileSync(join(folder, name), bytes);
+      return { path: join(folder, name), name, mimeType };
+    };
+    const png = HEADERS.png(640, 480);
+    const { asked, opened } = await turnOf([init(), answer, result()], {
+      files: [
+        file("dock.png", "image/png", png),
+        file("plan.pdf", "application/pdf", Buffer.from("%PDF-1.7")),
+        // Wider than a model takes: it isn't shown, so it is only named.
+        file("wide.png", "image/png", HEADERS.png(9_000, 10)),
+      ],
+    });
+    const data = Buffer.from(png).toString("base64");
+    const [picture, words] = asked[0] as [object, { text: string }];
+    expect(asked).toEqual([[picture, words]]);
+    expect(picture).toEqual({
+      type: "image",
+      source: { type: "base64", media_type: "image/png", data },
+    });
+    expect(words.text).toContain('"plan.pdf" (application/pdf); "wide.png" (image/png).');
+    expect(words.text).toContain("say that you couldn't read it");
+    expect(words.text.endsWith("What is two and two?")).toBe(true);
+    expect(JSON.stringify([asked, opened])).not.toContain(folder);
+    // It is given nothing to act with for it.
+    expect(opened[0]).toMatchObject({ tools: [], mcpServers: {}, permissionMode: "dontAsk" });
   });
 
   it("#4187: nothing is asked before the program said how it started, nor where it can't say", async () => {

@@ -67,53 +67,57 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
-    - group: Read backup-2026-11-15.log 6 lines
-    - group:
-      - text: Ran tail -n 2 logs/backup-2026-11-15.log
-      - tablist "Detail view":
-        - tab "Readable"
-        - tab "Raw" [selected]
-      - tabpanel "Raw":
-        - region "What this Mac sent":
-          - term: Tool
-          - definition:
-            - text: exec
-            - button "Copy tool name"
-          - paragraph: Arguments
-          - button "Copy arguments"
-          - text: "{ \"command\": \"tail -n 2 logs/backup-2026-11-15.log\", \"workdir\": \"~/house\" }"
-          - paragraph: Result
-          - button "Copy result"
-          - text: "{ \"role\": \"toolResult\", \"toolCallId\": \"call_1_02\", \"toolName\": \"exec\", \"content\": [ { \"type\": \"text\", \"text\": \"03:25:03 backup: finished ok\\n03:25:03 backup: next run 2026-11-17 02:14\" } ], \"isError\": false, \"details\": { \"status\": \"completed\", \"exitCode\": 0, \"exitSignal\": null, \"exitReason\": \"exit\", \"durationMs\": 100, \"aggregated\": \"\", \"noOutputTimedOut\": false, \"cwd\": \"~/house\" }, \"timestamp\": 1794867002700, \"__openclaw\": { \"id\": \"row-5\", \"runId\": \"run-1\" } }"
-          - paragraph:
-            - button "Show all 27 lines"
-          - paragraph: Timing
-          - term: Started
-          - definition: not reported
-          - term: Ended
-          - definition: not reported
-          - term: Took
-          - definition: not reported
-          - paragraph: Identifiers
-          - term: Tool call
-          - definition:
-            - text: call_1_02
-            - button "Copy tool call id"
-          - term: Run
-          - definition:
-            - text: run-1
-            - button "Copy run id"
-          - term: Session
-          - definition:
-            - text: agent:otto:disk-space
-            - button "Copy session id"
     - group "Otto":
       - paragraph: Yes. The log is there, and the backup finished at 3:25 AM. The next run is tonight at 2:14.
     - toolbar "Actions for Otto's message":
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: Worked 2 actions
+    - group:
+      - text: Worked 2 actions
+      - group: Read backup-2026-11-15.log 6 lines
+      - group:
+        - text: Ran tail -n 2 logs/backup-2026-11-15.log
+        - tablist "Detail view":
+          - tab "Readable"
+          - tab "Raw" [selected]
+        - tabpanel "Raw":
+          - region "What this Mac sent":
+            - term: Tool
+            - definition:
+              - text: exec
+              - button "Copy tool name"
+            - paragraph: Arguments
+            - button "Copy arguments"
+            - text: "{ \"command\": \"tail -n 2 logs/backup-2026-11-15.log\", \"workdir\": \"~/house\" }"
+            - paragraph: Result
+            - button "Copy result"
+            - text: "{ \"role\": \"toolResult\", \"toolCallId\": \"call_1_02\", \"toolName\": \"exec\", \"content\": [ { \"type\": \"text\", \"text\": \"03:25:03 backup: finished ok\\n03:25:03 backup: next run 2026-11-17 02:14\" } ], \"isError\": false, \"details\": { \"status\": \"completed\", \"exitCode\": 0, \"exitSignal\": null, \"exitReason\": \"exit\", \"durationMs\": 100, \"aggregated\": \"\", \"noOutputTimedOut\": false, \"cwd\": \"~/house\" }, \"timestamp\": 1794867002700, \"__openclaw\": { \"id\": \"row-5\", \"runId\": \"run-1\" } }"
+            - paragraph:
+              - button "Show all 27 lines"
+            - paragraph: Timing
+            - term: Started
+            - definition: not reported
+            - term: Ended
+            - definition: not reported
+            - term: Took
+            - definition: not reported
+            - paragraph: Identifiers
+            - term: Tool call
+            - definition:
+              - text: call_1_02
+              - button "Copy tool call id"
+            - term: Run
+            - definition:
+              - text: run-1
+              - button "Copy run id"
+            - term: Session
+            - definition:
+              - text: agent:otto:disk-space
+              - button "Copy session id"
+      - paragraph:
+        - text: scripted/dev-1
+        - button "Copy run id"
     - status
   - button "Attach files"
   - textbox "Message Otto"

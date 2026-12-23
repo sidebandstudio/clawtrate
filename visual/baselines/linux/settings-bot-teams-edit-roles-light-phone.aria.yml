@@ -18,7 +18,7 @@
     - button "Try in chat"
   - group "Collaboration":
     - heading "Collaboration" [level=4]
-    - text: Messages Each bot sends its replies to Pip only.
+    - text: Messages Each bot sends its replies to Pip only. Through the lead
     - button "Ask a bot to change this team": Ask a bot to change this team Review a new goal, lead or role.
   - paragraph: Each bot keeps its own permissions. Joining a team shares no logins or private chats.
   - dialog "Set roles":
@@ -26,6 +26,12 @@
     - button "Close"
     - paragraph: The lead coordinates the work and replies to you.
     - 'button "Lead bot: Marlow"': Lead bot Marlow
+    - radiogroup "Messages":
+      - heading "Messages" [level=3]
+      - radio "Through the lead" [checked]
+      - text: Through the lead Marlow answers you. The others' answers are one press away.
+      - radio "Team chat"
+      - text: Team chat Marlow answers you, and everyone's answers stand in the chat. Uses more of your plans.
     - text: Pip
     - textbox "Pip":
       - /placeholder: Give Pip a job

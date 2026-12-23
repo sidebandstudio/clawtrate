@@ -419,9 +419,7 @@ test("#4249: a job no account can be used for isn't listed, and with none there 
   await connections(page, "disconnected");
   await expect(start(page)).toHaveCount(0);
   await expect(
-    page.getByText(
-      "Access is separate for every bot and account. A new bot starts with everything off.",
-    ),
+    page.getByText("Access to an account is separate for every bot. A new bot starts with none."),
   ).toHaveCount(1);
   // Nor where the engine doesn't say it offers Google: it takes no Allow there.
   await connections(page, "on", "dark", "", "");

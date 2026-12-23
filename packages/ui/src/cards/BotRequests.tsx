@@ -14,8 +14,10 @@ import {
 import { useView } from "../actions/view-state.ts";
 import { useClawtrateSelector } from "../bridge.tsx";
 import { useHeldTask } from "../brief/BriefReply.tsx";
+import { engineMachine } from "../format.ts";
 import { ApprovalCardView } from "./ApprovalCard.tsx";
 import { CardEnvContext, type CardEnv } from "./context.tsx";
+import { mailShown, mailWords, maySend } from "./mail-words.ts";
 import { cardDomId, pendingCards, refKey } from "./placement.ts";
 import { QuestionCardView } from "./QuestionCard.tsx";
 
@@ -101,7 +103,7 @@ export function BotRequests({
             {ref.kind === "question" ? (
               <QuestionCardView card={question!} domId={domId} answerOnly />
             ) : answeredThere(approval!) ? (
-              needsYou
+              <p className="exchange-note">{thereLine(approval!, bot, env)}</p>
             ) : (
               <ApprovalCardView card={approval!} domId={domId} />
             )}
@@ -119,15 +121,29 @@ export function BotRequests({
 const answeredThere = (card: ApprovalCard): boolean =>
   card.action?.mail !== undefined || card.action?.computer !== undefined;
 
-/** One request: when it goes with focus inside it, focus goes to the line of the card it was in. */
+/** What such an approval says here: an email someone else has to send says who can, as its card does. */
+function thereLine(card: ApprovalCard, bot: Bot, env: CardEnv): string {
+  const mail = card.action?.mail;
+  if (!mail || maySend(env.connection.scopes, card)) return needsApproval(bot.name);
+  const machine = engineMachine(env.connection);
+  return mailWords(mailShown(card, mail), mail, bot.name, false, machine, card).line;
+}
+
+/**
+ * One request: when it goes with focus inside it, focus goes to the line of the card it was in, or,
+ * in a bot team's open chat, to the name of the bot over it.
+ */
 function BotRequest({ children }: { children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = box.current;
     // Still on the page here: layout cleanups run before it goes.
     return () => {
-      if (element?.contains(document.activeElement))
-        element.closest("details")?.querySelector("summary")?.focus({ preventScroll: true });
+      if (!element?.contains(document.activeElement)) return;
+      const line =
+        element.closest("details")?.querySelector("summary") ??
+        element.closest(".team-said")?.querySelector<HTMLElement>(".team-meta");
+      line?.focus({ preventScroll: true });
     };
   }, []);
   return <div ref={box}>{children}</div>;

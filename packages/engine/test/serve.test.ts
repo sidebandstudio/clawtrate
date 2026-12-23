@@ -1567,6 +1567,7 @@ describe("how long a request waits", () => {
       tunnelHost: () => host,
       lan: () => undefined,
       noKey: () => undefined,
+      markFromTerminal: () => {},
     };
     return { engine: { port: 1, engineId: "engine", owner }, made };
   }

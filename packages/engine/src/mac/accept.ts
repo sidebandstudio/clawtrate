@@ -21,11 +21,12 @@ import { windowlessComputer } from "./session.ts";
 
 const failed = { status: "failed" } as const;
 
-/** Which copy is in the way, or that there is none, is the engine's own answer. The app never sends it. */
+/** Which copy is in the way or too old, or that there is none, is the engine's own answer. The app never sends it. */
 const sendable = (result: ComputerPreview | ComputerResult) =>
   result.status === "copies" ||
   result.status === "outside" ||
   result.status === "absent" ||
+  result.status === "old" ||
   result.status === "unopened"
     ? failed
     : result;

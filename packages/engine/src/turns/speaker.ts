@@ -15,12 +15,15 @@
 // With a team (`StateView.team`), the original owner's connected accounts and profile go only to
 // words known to be theirs, in a chat nobody else wrote in. A message from Slack or Discord counts
 // as `SEVERAL` whoever sent it (`WHOSE` in `state.ts`), so a chat that holds one follows that rule
-// also with no team.
+// also with no team. Only in the turn it starts does one that may start real work (`chat/work.ts`)
+// count as its sender's, and once anything else brought someone's words into that chat
+// (`StateView.outside`), it follows the rule there too.
 //
 // A bot that asks reads a connected account with no card only where every word its chat was given
 // is known to be from who connected it (`allFromConnector`). So what the engine carries for a
 // person also says whether anything not known to be theirs is behind it (`unproven`).
 import type { DatabaseSync } from "node:sqlite";
+import type { Outside } from "../chat/tables.ts";
 import { localPerson } from "../connections/record.ts";
 import { retriedTurns } from "../tools/tool.ts";
 import type { HandedSource } from "../briefs/state.ts";
@@ -217,8 +220,14 @@ export function stamped(kind: string, from: From | undefined, event: NewEvent): 
 const wordsOf = (state: StateView, turn: Turn) =>
   state.wordsOf(turn, [...retriedTurns(state, turn), turn.id]);
 
+/** Whose real work the turn is, for one a message from their private chat started (`chat/work.ts`). */
+export const workIn = (state: StateView, turnId: string | undefined) => {
+  const turn = turnId === undefined ? undefined : state.turn(turnId);
+  return turn === undefined ? undefined : state.workOf(turn.messageId);
+};
+
 /** The words of the turn, or none when there is no such turn. */
-const wordsIn = (state: StateView, turnId: string | undefined): Speaker[] => {
+const wordsIn = (state: StateView, turnId: string | undefined): ReturnType<typeof wordsOf> => {
   const turn = turnId === undefined ? undefined : state.turn(turnId);
   return turn === undefined ? [] : wordsOf(state, turn);
 };
@@ -344,10 +353,12 @@ function peopleBehind(
   turn: Turn,
   words: readonly (Speaker & { unknown: boolean })[],
 ): string | null {
-  if (!chatCounts(state, turn.taskId)) return personOf(words.map((each) => each.person));
+  const forWork = state.workOf(turn.messageId) !== undefined;
+  if (!forWork && !chatCounts(state, turn.taskId))
+    return personOf(words.map((each) => each.person));
   const owner = state.ownerPerson();
   const said = words.map((each) => each.person ?? (each.unknown ? null : owner));
-  return personOf([...said, ...state.peopleIn(turn.taskId)]);
+  return personOf([...said, ...state.peopleIn(turn.taskId, forWork)]);
 }
 
 /**
@@ -379,6 +390,7 @@ export const chatOfRoutine = (state: StateView, { person }: Speaker): { speaker?
  * Where the chat counts (`chatCounts`), true only when every word of the turn and of its chat is
  * `connector`'s: never for a word with no person or a null `connector`. A press without words by
  * someone else, on a card or one of a question's options, counts for the rest of its turn alone.
+ * The chat always counts for real work (`workIn`), which uses nothing once it may not go on.
  */
 export function wordsMayUse(
   state: StateView,
@@ -388,7 +400,9 @@ export function wordsMayUse(
   const turn = turnId === undefined ? undefined : state.turn(turnId);
   if (turn === undefined) return !wordsCount(state);
   const words = wordsOf(state, turn);
-  if (chatCounts(state, turn.taskId))
+  const work = state.workOf(turn.messageId);
+  if (work?.holds === false) return false;
+  if (work !== undefined || chatCounts(state, turn.taskId))
     return (
       connector !== null &&
       peopleBehind(state, turn, words) === connector &&
@@ -426,6 +440,7 @@ export function allFromConnector(
  * Whether a turn's words may read, change or be given the original owner's profile: any may where
  * its chat doesn't count (`chatCounts`), else only those that may use an account the owner connected.
  * A call with no turn running is held as `wordsMayUse` holds it.
+ * Real work has no tool that asks this (`tools/work.ts`).
  */
 export function wordsMayUseProfile(state: StateView, turnId: string | undefined): boolean {
   const taskId = turnId === undefined ? undefined : state.turn(turnId)?.taskId;
@@ -457,16 +472,104 @@ export function wordsMayManage(state: StateView, turnId: string | undefined): bo
   return wordsIn(state, turnId).every((words) => words.allowed !== "operate");
 }
 
-/** Whether a turn of the bot's asks before changes: as its bot is set. */
-export const turnAsks = (state: StateView, botId: string, _turnId: string | undefined): boolean =>
-  state.bot(botId)?.permissions === "ask";
+/**
+ * Whether the turn asks before every change, whatever its bot's own setting: real work from a private
+ * chat (`workIn`), and with a team one that holds words said with less than `manage`, a Member's.
+ */
+export const asksForWords = (state: StateView, turnId: string | undefined): boolean =>
+  workIn(state, turnId) !== undefined || (state.team() && !wordsMayManage(state, turnId));
+
+/** Whether a turn of the bot's asks before changes: as its bot is set, or for its words. */
+export const turnAsks = (state: StateView, botId: string, turnId: string | undefined): boolean =>
+  state.bot(botId)?.permissions === "ask" || asksForWords(state, turnId);
+
+/** Whether a message holds a Member's words, with a team. */
+const saidAsMember = (state: StateView, { id }: Pick<Message, "id">): boolean =>
+  state.team() && state.speakerOf(id).allowed === "operate";
+
+/** `asksForWords` of a turn about to begin: the late replies its bot is given with it count too. */
+export const willAskForWords = (state: StateView, turnId: string): boolean =>
+  asksForWords(state, turnId) ||
+  state.lateReplies(turnId).some((reply) => saidAsMember(state, reply));
 
 /**
- * Whether the turn's words can be the original owner's own, for what is theirs alone to ask for:
- * none came from Slack or Discord, or from more than one person once such a message came here.
+ * The late replies the turn gives its bot, in a session that asks for such words or not (`asks`).
+ * One with a Member's words that came since a session that doesn't was opened waits for the next turn.
  */
-export const ownersTurn = (state: StateView, turnId: string): boolean =>
-  !state.heardService() || wordsIn(state, turnId).every((each) => each.person !== SEVERAL);
+export const repliesGiven = (state: StateView, turnId: string, asks: boolean): Message[] =>
+  state.lateReplies(turnId).filter((reply) => asks || !saidAsMember(state, reply));
+
+/**
+ * Whether the person's own words started the turn, said as a Member, so that it asks before every
+ * change (`asksForWords`): also one a bot started from theirs. A Member answers in no other.
+ */
+export function startedAsMember(state: StateView, turnId: string, person: string | null): boolean {
+  const from = state.speakerOf(state.turn(turnId)?.messageId ?? "");
+  return person !== null && from.person === person && from.allowed === "operate";
+}
+
+/**
+ * Whether the turn's words can be the original owner's own, for what is theirs alone to ask for or
+ * to allow: with a team, every one is theirs; with none, no word came from Slack or Discord, or from
+ * more than one person once such a message came here. A message that starts real work (`workIn`) is
+ * its sender's here too. It goes by the turn alone: what its bot may be given goes by its chat too
+ * (`wordsMayUse`).
+ */
+export function ownersTurn(state: StateView, turnId: string): boolean {
+  if (!wordsCount(state)) return true;
+  const words = wordsIn(state, turnId);
+  if (!state.team()) return words.every((each) => each.person !== SEVERAL);
+  const owner = state.ownerPerson();
+  return owner !== null && words.length > 0 && words.every((each) => each.person === owner);
+}
+
+/**
+ * Whose message or routine a turn is for, as a card says it to the owner: "Sam's message".
+ * Undefined when no one but the owner is known to have a word in it.
+ */
+export function askedBy(state: StateView, turnId: string): string | undefined {
+  const others = new Set(written(wordsIn(state, turnId)).map((each) => each.person));
+  others.delete(null);
+  others.delete(state.ownerPerson());
+  if (others.size === 0) return undefined;
+  const name = others.size === 1 ? state.person([...others][0]!)?.name : undefined;
+  const message = state.message(state.turn(turnId)?.messageId ?? "");
+  const what = message?.checkInId == null ? "message" : "routine";
+  return `${name ?? "someone else"}'s ${what}`;
+}
+
+/** The turn's own words, without the replies and results its bot was given there. */
+const saidIn = (state: StateView, turnId: string): Speaker[] =>
+  wordsIn(state, turnId).filter((each) => !each.late);
+
+/**
+ * Whether a person's message may join the running turn, else it waits for a turn of its own. With
+ * a team, only a turn all of that person's own words, and one of a person allowed less now than when
+ * they started it waits too. `said` is who sent the message, or the turn it waits in; the engine's
+ * own command has none.
+ */
+export function wordsMayJoin(
+  state: StateView,
+  running: string,
+  said: From | { turnId: string } | undefined,
+): boolean {
+  if (!state.team()) return true;
+  const own: Speaker[] =
+    said === undefined
+      ? [{ person: null, allowed: null }]
+      : "turnId" in said
+        ? saidIn(state, said.turnId)
+        : [
+            {
+              person: said.owner ? state.ownerPerson() : (said.person ?? null),
+              allowed: said.allowed,
+            },
+          ];
+  const there = saidIn(state, running);
+  const [mine, theirs] = [own, there].map((words) => personOf(words.map((each) => each.person)));
+  const less = (words: Speaker[]) => words.some((each) => each.allowed === "operate");
+  return mine !== SEVERAL && mine === theirs && (!less(own) || less(there));
+}
 
 /**
  * Who the words the engine carries from a turn are from, as an event keeps it: the person behind
@@ -633,6 +736,27 @@ export function notAllOwners(state: StateView, given: Given): boolean {
       return person !== owner || unproven === true;
     })
   );
+}
+
+/**
+ * What someone else's words in the chat of `turnId`, real work, came with, which its accounts are
+ * closed by from then on; undefined while the chat is its person's alone.
+ */
+export function accountsClosedBy(state: StateView, turnId: string): Outside | undefined {
+  const turn = state.turn(turnId);
+  const work = workIn(state, turnId);
+  if (turn === undefined || work === undefined) return undefined;
+  return accountsClosedIn(state, turn.taskId, work.person);
+}
+
+/** The same of a chat, for real work from `person` in it, whatever ran there last. */
+export function accountsClosedIn(
+  state: StateView,
+  taskId: string,
+  person: string | null,
+): Outside | undefined {
+  const others = state.peopleIn(taskId, true).some((each) => each !== person);
+  return state.outside(taskId) ?? (others ? "words" : undefined);
 }
 
 /** Who else wrote in the first of the chats that isn't the owner's alone; undefined for none. */

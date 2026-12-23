@@ -11,6 +11,7 @@ import {
   type BackgroundEngineAnswer,
   type BackgroundEngineDrawn,
   type ClawtrateState,
+  type JoinWait,
   type OtherComputerAnswer,
 } from "@clawtrate/core";
 import {
@@ -64,6 +65,7 @@ import {
   type ComputerStore,
   type Dial,
   type KeptComputer,
+  type Waits,
 } from "./other-computer.ts";
 import type { EngineHostRuntime } from "./runtime.ts";
 import { isEngineFolder, LOOK_MS } from "./same-computer.ts";
@@ -331,6 +333,7 @@ function shownOf(
   on: boolean,
   /** The program's link on the person's `PATH` is there: what a command in Terminal names. */
   launcher: boolean,
+  wait: JoinWait | null,
 ): BackgroundEngine | undefined {
   if (engine.state === "none") return undefined;
   const shown: BackgroundEngine = { state: engine.state, app: on ? "on" : "beside" };
@@ -346,6 +349,7 @@ function shownOf(
   }
   // Already listed by another address: nothing to offer.
   if (offer !== null && offer !== "added-elsewhere") shown.offer = offer;
+  if (wait !== null && (wait.ended === undefined || offer === "unfinished")) shown.join = wait;
   return shown;
 }
 
@@ -450,8 +454,11 @@ export type ThisMacHooks = {
   restart(): "restarting" | "working" | "quitting";
   /** The app's own engine's state, while it runs and is connected; else null. */
   own(): Pick<ClawtrateState, "bots" | "connections" | "engineWork"> | null;
-  /** Adds a computer by its setup link and, with `show`, switches to it, as a typed code does. */
-  add(link: string, show: boolean): Promise<OtherComputerAnswer>;
+  /**
+   * Adds a computer by its setup link and, with `show`, switches to it, as a typed code does.
+   * `waits`: told of its wait for a yes.
+   */
+  add(link: string, show: boolean, waits: Waits): Promise<OtherComputerAnswer>;
 };
 
 /** The person's presses: each answers once it is done, and one runs at a time. */
@@ -491,6 +498,10 @@ export type ThisMac = {
    * It joins nothing, restarts nothing and asks for no code. Screens that ask meanwhile share it.
    */
   check(): Promise<void>;
+  /** Ends a join's wait for a yes there, if there is one: nothing is joined. */
+  cancel(): void;
+  /** The app quits: a wait for a yes ends, and settles once it is over there. */
+  quit(): Promise<void>;
 };
 
 const listed = ([first, ...others]: KeptComputer[]): Computers | null =>
@@ -548,13 +559,32 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   /** The app quits: nothing more is done. */
   let closed = false;
   const quit = new AbortController();
+  /** A join's wait for a yes there; `ended`, how the last one ended, said on an `unfinished` offer. */
+  let waitOn: JoinWait | null = null;
+  /** Ends the wait for a yes there, while there is one. */
+  let cancelWait: (() => void) | null = null;
+  /** The last wait, for how it ended to be said of it; none since the last press. */
+  let lastWait: JoinWait | null = null;
+  /** Once every wait that was left is over there: only a quit waits for it. */
+  let endings: Promise<unknown> = Promise.resolve();
+  const waits: Waits = (wait) => {
+    cancelWait = wait?.cancel ?? null;
+    waitOn = wait?.join ?? null;
+    lastWait = wait?.join ?? lastWait;
+    tell();
+  };
+  const quitting = async () => {
+    closed = true;
+    quit.abort();
+    await endings;
+  };
   /** The app opens on it, with no engine of its own. */
   let on = false;
   let told = () => {};
   let said = "";
   /** Tells the follower, when what it is told of changed. */
   const tell = () => {
-    const now = JSON.stringify([shownOf(status, on, launcher), engineId]);
+    const now = JSON.stringify([shownOf(status, on, launcher, waitOn), engineId]);
     if (now === said) return;
     said = now;
     told();
@@ -700,6 +730,15 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     tell();
   };
 
+  /** A code's one try ended with nothing joined, `refused`: how a wait for a yes ended is said. */
+  const unfinished = (refused: OtherComputerAnswer) => {
+    status.offer = "unfinished";
+    waitOn =
+      refused.kind === "not-let-in" && lastWait !== null
+        ? { ...lastWait, ended: refused.ended }
+        : null;
+  };
+
   /** Puts back the note an engine had, or none. */
   const noteBack = (id: string, was: Note | null) =>
     was === null
@@ -758,15 +797,22 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       // This Mac's own background engine, by the id its control socket gave.
       here: true,
       quit: quit.signal,
+      waits,
+      way: "here",
+      leaves: (left) => (endings = Promise.all([endings, left])),
+      revokeWaitMs: REVOKE_WAIT_MS,
     });
     if ("refused" in outcome) {
+      const { refused } = outcome;
+      // Cancelled by the person who pressed Connect: their reason stays as it was.
+      if (refused.kind === "cancelled" && pressed && !closed) return void giveBack();
       const mismatch = outcome.error?.code === "PROTOCOL_MISMATCH";
       if (mismatch || outcome.refused.kind === "unreachable") {
         // It never took the code: nothing was joined, and a later start may still.
         giveBack();
         if (mismatch) unspoken = found.version;
         status.engine = mismatch ? unspokenAs(found.version, version) : { state: "no-answer" };
-      } else status.offer = "unfinished";
+      } else unfinished(refused);
       return;
     }
     const { device, client } = outcome;
@@ -984,9 +1030,16 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   const pressed = async (
     work: (hooks: ThisMacHooks) => Promise<Done>,
   ): Promise<BackgroundEngineAnswer> => {
-    const busy = closed ? "quitting" : hooks === null ? "starting" : pressing ? "pressing" : null;
+    const busy = closed
+      ? "quitting"
+      : hooks === null
+        ? "starting"
+        : pressing || cancelWait !== null
+          ? "pressing"
+          : null;
     if (busy !== null) return { kind: "busy", message: BACKGROUND_ENGINE_SAYS[busy] };
     pressing = true;
+    lastWait = null;
     try {
       const kind = await work(hooks!);
       return kind === "not-offered"
@@ -998,8 +1051,10 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     }
   };
   let checking: Promise<void> | null = null;
-  const check = (): Promise<void> =>
-    (checking ??= inLook(async () => {
+  const check = (): Promise<void> => {
+    // One look at a time, and the one that waits for a yes may take minutes: it tells what is so.
+    if (cancelWait !== null) return Promise.resolve();
+    return (checking ??= inLook(async () => {
       await seen();
       if (status.offer === "sharing-off" && status.engine.state === "open" && status.engine.sharing)
         status.offer = null;
@@ -1009,6 +1064,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       checking = null;
       tell();
     }));
+  };
   /**
    * A press's look: it joins no engine the app holds no session with. A session from a typed code,
    * whose engine has moved to another port, is made anew there as at a start (`moved`), while sharing
@@ -1016,7 +1072,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
    */
   const refreshed = () => inLook(() => looked(null).finally(tell));
   const drawnNow = (drawn: BackgroundEngineDrawn) => {
-    const now = shownOf(status, on, launcher);
+    const now = shownOf(status, on, launcher, waitOn);
     return now?.state === drawn.state && now.offer === drawn.offer && now.app === drawn.app;
   };
   /** The app's own engine holds nothing, as `holdsNothing` read it, and nothing came since. */
@@ -1031,6 +1087,8 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       state.engineWork?.move?.state !== "moving"
     );
   };
+  /** A press joined nothing. How a wait for a yes ended is on the state; a Cancel has nothing to say. */
+  const notJoined = (): Done => (lastWait === null ? "failed" : "changed");
   /** Clawtrate was asked to restart, and does. */
   let restarting = false;
   const restarted = ({ restart }: ThisMacHooks): Done => {
@@ -1095,10 +1153,18 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       noteBack(id, was);
       return false;
     }
-    const added = await add(engineLink(`127.0.0.1:${now.port}`, code), show).catch(() => null);
+    const added = await add(engineLink(`127.0.0.1:${now.port}`, code), show, waits).catch(
+      () => null,
+    );
     if (added?.kind !== "connected" && added?.kind !== "added" && added?.kind !== "connecting") {
       // The engine may have taken the code: one try, as a start's that ended so.
-      if (added?.kind === "used") status.offer = "unfinished";
+      // One cancelled is a try all the same, unless there was a reason before: that one stays.
+      if (
+        added?.kind === "used" ||
+        added?.kind === "not-let-in" ||
+        (added?.kind === "cancelled" && (was === null || closed))
+      )
+        unfinished(added);
       else noteBack(id, was);
       return false;
     }
@@ -1150,7 +1216,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
         if (joinable === null) return "done";
         // The next start joins it by itself.
         if (ownEmpty(given)) return restarted(given);
-        return (await inLook(() => list(joinable!, false, given))) ? "done" : "failed";
+        return (await inLook(() => list(joinable!, false, given))) ? "done" : notJoined();
       }),
     connect: (drawn, agreed) =>
       pressed(async (given) => {
@@ -1166,7 +1232,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
         const failed = (): Done =>
           status.engine.state === "open" && !status.engine.sharing && !agreed
             ? "sharing-off"
-            : "failed";
+            : notJoined();
         if (!ownEmpty(given))
           return (await inLook(() => list(now, agreed, given))) ? "done" : failed();
         // The session kept when the person opened without it: no code, and nothing turned on.
@@ -1234,7 +1300,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     if (!on && !markHere()) held = null;
     return {
       status: () => ({ ...status }),
-      shown: () => shownOf(status, on, launcher),
+      shown: () => shownOf(status, on, launcher, waitOn),
       get engineId() {
         return engineId;
       },
@@ -1248,6 +1314,8 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       },
       press,
       check,
+      cancel: () => cancelWait?.(),
+      quit: quitting,
     };
   };
   // The app's own engine starts when it holds something, when there is no other, when joining the
@@ -1282,7 +1350,9 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       fileLimits: ENGINE_SEND_LIMITS,
       showsFiles: true,
       showsMailFiles: true,
+      showsT3Code: true,
       readsProgress: true,
+      showsServiceWaits: true,
       liveness: true,
     });
     let attempt = 0;
@@ -1379,9 +1449,8 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     };
     /** The app quits. */
     async function stop() {
-      closed = true;
-      quit.abort();
       end();
+      void quitting();
     }
     function end() {
       ended = true;

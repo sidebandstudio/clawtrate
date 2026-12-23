@@ -67,6 +67,7 @@ import {
   type ToolEndpoint,
 } from "../src/index.ts";
 import {
+  addPerson,
   BEFORE_MESSAGE_PLACE,
   BEFORE_HANDOFFS,
   createTask,
@@ -90,6 +91,7 @@ import {
   NOT_ITS_TURN,
   PROGRESS_MS,
 } from "../src/tools/server.ts";
+import { T3_CODE_TOOLS } from "../src/tools/t3code.ts";
 import { asksFirst, DECLINED } from "../src/tools/asking.ts";
 import { RULED_OUT as COMPUTER_RULED_OUT } from "../src/tools/computer.ts";
 import { connect, manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
@@ -860,6 +862,9 @@ describe("tools for agents", () => {
     ["absent", "before the card"],
     ["absent", "at the check before the card"],
     ["absent", "while the card is open"],
+    ["old", "before the card"],
+    ["old", "at the check before the card"],
+    ["old", "while the card is open"],
   ] as const)(
     "#4270: the bot is told why no copy can be used (%s, found %s), with no path, and gets no access",
     async (status, when) => {
@@ -976,7 +981,7 @@ process.stdin.on("data", command => {
   const file = ${JSON.stringify(state)};
   if (String(command) === "i" && fs.existsSync(file + ".dialog")) return console.log("dialog");
   if (/^[kp]/.test(String(command))) return console.log("clear");
-  if (String(command) === "u") return console.log("0 0 0 0 0 60.000");
+  if (String(command) === "u") return console.log("0 0 0 0 0 0 60.000");
   if (String(command) === "a") fs.writeFileSync(file, "ready");
   if (String(command) === "s") fs.appendFileSync(file + ".setup", "s");
   console.log(role === "check" || role === "session" ? fs.readFileSync(file, "utf8") : "/9j/" + role);
@@ -2645,6 +2650,7 @@ if (process.argv[2] === "serve") {
       "set_effort",
       "set_fast_mode",
       "set_run_limit",
+      "set_week_limit",
       "list_subscriptions",
       "set_bot_model",
       "refresh_models",
@@ -2660,8 +2666,11 @@ if (process.argv[2] === "serve") {
   });
 
   it("asks first only for the tools that start work elsewhere, change what a routine does later or open a sign-in, each card in its own words", () => {
-    const names = TOOLS.map((tool) => tool.name);
-    for (const kept of OWN_TOOLS) expect(names).toContain(kept);
+    // T3 Code's are offered at home beside them, to an engine that reaches T3 Code.
+    const offered = [...TOOLS, ...T3_CODE_TOOLS];
+    const names = offered.map((tool) => tool.name);
+    // One of them is offered only where a bot can use the Mac (#4657).
+    for (const kept of OWN_TOOLS) expect([...names, "set_mac_level"]).toContain(kept);
     expect(names.filter((name) => !OWN_TOOLS.has(name))).toEqual([
       "message_bot",
       "schedule_check_in",
@@ -2674,13 +2683,15 @@ if (process.argv[2] === "serve") {
       "add_subscription",
       "sign_in_agent",
       "connect_computer_again",
+      "send_to_t3_thread",
+      "start_t3_thread",
     ]);
     // Each says before its card why its call would be refused (#4168).
-    for (const tool of TOOLS) {
+    for (const tool of offered) {
       const asks = asksFirst(tool, 2);
       expect(tool.refusal !== undefined, tool.name).toBe(asks);
     }
-    for (const tool of TOOLS) {
+    for (const tool of offered) {
       const title = tool.name.replace(
         /(^|_)(\w)/g,
         (_, gap: string, first: string) => `${gap === "" ? "" : " "}${first.toUpperCase()}`,
@@ -5971,6 +5982,33 @@ describe("#3617: a bot's settings tools go by the words of its turn", () => {
     expect((await call("list_routines", {})).error).toBe(false);
   });
 
+  it("#4659: a bot sets its weekly limit with no card for an Owner or a Manager, and not for a Member, also one who wrote into the run", async () => {
+    const e = await engine({ asks: true, canSteer: true });
+    const limit = () => e.record.view((state) => state.bot("ada")?.weekLimit?.tokens ?? null);
+    const member: From = { allowed: "operate", owner: false };
+    const set = async (from: From, tokens: number, joined?: From) => {
+      const { taskId, token } = await workingFrom(e, from);
+      if (joined !== undefined) {
+        const payload = { taskId, text: "Me too" };
+        const command = { id: randomUUID(), kind: "message.send", payload, at: 5000 };
+        const steered = e.record.commit({ ...command, from: joined }).events[0];
+        expect(steered?.payload).toMatchObject({ status: "steered" });
+      }
+      const said = await (await e.client(token)).call("set_week_limit", { tokens });
+      expect(e.record.snapshot(taskId).requests).toEqual([]);
+      return said;
+    };
+    const refused = { text: NOT_MANAGING, error: true };
+    expect(await set(member, 9000)).toEqual(refused);
+    expect(limit()).toBeNull();
+    expect((await set({ allowed: "owner", owner: true }, 9000)).error).toBe(false);
+    expect(limit()).toBe(9000);
+    expect((await set({ allowed: "manage", owner: false }, 8000)).error).toBe(false);
+    expect(limit()).toBe(8000);
+    expect(await set({ allowed: "owner", owner: true }, 7000, member)).toEqual(refused);
+    expect(limit()).toBe(8000);
+  });
+
   it("#3617: a yes on the card changes nothing once words said without manage joined while it waited", async () => {
     const e = await engine({ asks: true, canSteer: true });
     listLevels(e.path);
@@ -6003,6 +6041,22 @@ describe("#3617: a bot's settings tools go by the words of its turn", () => {
       text: "Your name is now Pip.",
       error: false,
     });
+  });
+
+  it("#3617: with a team, a settings tool called while no turn runs is refused", async () => {
+    const e = await engine();
+    const taskId = String(e.commit("task.create", { botId: "ada" }).events[0]?.taskId);
+    const { call } = await e.client(e.tools.grant("ada", taskId)!.toolServer.bearerToken);
+    expect(await call("rename_bot", { name: "Pip" })).toMatchObject({ error: false });
+    const db = new DatabaseSync(e.path);
+    addPerson(db);
+    db.close();
+    expect(await call("rename_bot", { name: "Rae" })).toEqual({
+      text: "This task has no turn running, so you can't make this change here.",
+      error: true,
+    });
+    expect(e.record.shell().bots.find((bot) => bot.id === "ada")?.name).toBe("Pip");
+    expect((await call("list_routines", {})).error).toBe(false);
   });
 
   it("#3617: an old routine keeps its bot's settings tools", async () => {

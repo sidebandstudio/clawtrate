@@ -58,6 +58,11 @@ export type QuestionEntry = {
   waiting: boolean;
   /** The attempt is with core: nothing else is taken until it settles. */
   sending: boolean;
+  /**
+   * Its send went through: the card still says Sending… until the task's record ends it, which
+   * comes a moment after the send's answer (#3220).
+   */
+  sent: boolean;
   /** Why the attempt was refused, where core put no error on the card. */
   refused: string | null;
 };
@@ -67,6 +72,7 @@ const EMPTY: QuestionEntry = {
   attempt: null,
   waiting: false,
   sending: false,
+  sent: false,
   refused: null,
 };
 

@@ -36,7 +36,6 @@ import {
   createContext,
   useContext,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -930,50 +929,16 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
   }, [env.taskKey, first, memberKey, single]);
   const open = single ? cardOpen : foldOpen;
   const setOpen = single ? setCardOpen : setFoldOpen;
-  // A call that becomes the T3 Code card once its result names it hands that
-  // card how the reader left it: open or closed, and whether focus was in it.
+  // A call that becomes the T3 Code card once the engine has its record hands that card how the
+  // reader left it: open or closed, and whether focus was in it.
   const handover = useStepHandover();
   const note = (element: HTMLDetailsElement, focused: boolean) => {
-    if (single) handover?.note(first, { open: element.open, focused, from: "step" });
+    if (single) handover?.note(first, { open: element.open, focused });
   };
-  // Drawn again after its T3 Code card, when the result named another tool: as the card was.
-  const element = useRef<HTMLDetailsElement>(null);
-  useLayoutEffect(() => {
-    if (!single) return;
-    const state = handover?.stateOf(first);
-    const details = element.current;
-    if (state?.from !== "card" || !(state.open || state.focused) || !details) return;
-    if (state.open) {
-      writeView(env.taskKey, viewKeys.call(first), true);
-      // The card's Raw view becomes the action's Raw tab.
-      if (state.raw) writeView(env.taskKey, viewKeys.view(first), "raw");
-      details.open = true;
-    }
-    if (!state.focused) return;
-    // Focus goes to the same control as on the card, once the view it is in is drawn.
-    const control = state.control ?? null;
-    const focus = () => {
-      const named = control
-        ? [...details.querySelectorAll<HTMLElement>("button, [role=tab], a, summary")].find(
-            (each) =>
-              each.offsetParent !== null &&
-              (each.getAttribute("aria-label") ?? each.textContent?.trim()) === control,
-          )
-        : undefined;
-      (named ?? details.querySelector<HTMLElement>(":scope > summary"))?.focus({
-        preventScroll: true,
-      });
-    };
-    if (control) requestAnimationFrame(() => requestAnimationFrame(focus));
-    else focus();
-    // Once, as it is drawn.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   const arrival = useArrival(env, first);
   // A card that only moved, open, shows its body as it was; opened again, the body fades in.
   const [kept, setKept] = useState(arrival === "again" && open);
   const common = {
-    ref: element,
     className: "card action",
     "data-fresh": arrival === "new" || undefined,
     "data-kept": kept || undefined,
@@ -1174,14 +1139,12 @@ export function RunLineView({
   fold?: boolean;
   /** A fold's only action: the line is then that action's finished row, its time and chevron. */
   single?: ActionCall | undefined;
-  /** A folded run's action cards, its list. */
+  /** The run's block: its actions, in order. */
   children?: ReactNode;
 }) {
   const env = useActionEnv();
   const [open, setOpen] = useView<boolean>(env.taskKey, viewKeys.run(runId), false);
-  // A turn's own record where the view keeps them, never the task's level now; elsewhere the task's.
-  const effort = env.runEfforts ? (env.runEfforts.get(runId) ?? null) : env.effort;
-  const record = model && actionWords.RUN_LINE.record(model, effort);
+  const record = recordOf(env, runId, model);
   const named = [
     line.label,
     actionWords.RUN_LINE.actions(line.actions),
@@ -1271,17 +1234,32 @@ export function RunLineView({
         </summary>
       )}
       {children && <div className="run-actions">{children}</div>}
-      {/* The id is copied whole and kept on the line for what reads it, never drawn. */}
-      <p className="run-record" data-run-id={runId}>
-        {/* The dot stays with the record's last word, so a long model never leaves it alone. */}
-        {record && (
-          <span>
-            {record}
-            <span aria-hidden="true">{"\u00a0·"}</span>
-          </span>
-        )}
-        <CopyButton what="run id" text={runId} words />
-      </p>
+      <RunRecord runId={runId} model={model} />
     </details>
+  );
+}
+
+/** The model a run ran on, with the effort it asked for. */
+function recordOf(env: ActionEnv, runId: string, model: string | null) {
+  // A turn's own record where the view keeps them, never the task's level now; elsewhere the task's.
+  const effort = env.runEfforts ? (env.runEfforts.get(runId) ?? null) : env.effort;
+  return model && actionWords.RUN_LINE.record(model, effort);
+}
+
+/** What an opened run line ends with: the run's model and effort, and its id to copy. */
+export function RunRecord({ runId, model }: { runId: string; model: string | null }) {
+  const record = recordOf(useActionEnv(), runId, model);
+  return (
+    // The id is copied whole and kept on the line for what reads it, never drawn.
+    <p className="run-record" data-run-id={runId}>
+      {/* The dot stays with the record's last word, so a long model never leaves it alone. */}
+      {record && (
+        <span>
+          {record}
+          <span aria-hidden="true">{"\u00a0·"}</span>
+        </span>
+      )}
+      <CopyButton what="run id" text={runId} words />
+    </p>
   );
 }

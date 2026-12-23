@@ -53,6 +53,7 @@ import {
 } from "../settings-meta.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { connectionsListed } from "../connections/Connections.tsx";
+import { useT3Code } from "../connections/T3Code.tsx";
 import { useAboutYou } from "../settings/AboutYouPage.tsx";
 import { computerUseShown } from "../settings/ComputerUsePage.tsx";
 import { NOTIFICATIONS_DEVICE_LABELS } from "../notify.ts";
@@ -1080,7 +1081,8 @@ export function SearchPalette({
 
   const links = useMemo(() => indexLinks(state.transcripts), [state.transcripts]);
 
-  const computerUse = computerUseShown(state);
+  const computerUse = computerUseShown(state, bridge);
+  const t3CodeShown = useT3Code(state).row !== null;
   const aboutYou = useAboutYou(state.connection, false)[0] !== null;
   const groups = useMemo((): Group[] => {
     if (themeFilter !== null) {
@@ -1268,12 +1270,14 @@ export function SearchPalette({
     const settingRows: Row[] = settingEntries(
       engineHere,
       {
-        access: connectionsListed(
-          engineHere,
-          state.connection.google,
-          state.connections?.accounts,
-          state.serviceLinks?.offered,
-        ),
+        access:
+          t3CodeShown ||
+          connectionsListed(
+            engineHere,
+            state.connection.google,
+            state.connections?.accounts,
+            state.serviceLinks?.offered,
+          ),
         computerUse,
         teams: state.connection.botTeams === true,
         skills: state.connection.library === true,
@@ -1587,6 +1591,7 @@ export function SearchPalette({
     state.connections?.accounts,
     state.serviceLinks?.offered,
     computerUse,
+    t3CodeShown,
     aboutYou,
     bridge.notifications,
     bridge.speech?.choice,

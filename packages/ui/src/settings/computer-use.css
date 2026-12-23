@@ -385,3 +385,11 @@
     margin-left: 35px;
   }
 }
+
+/* The session that is running: its buttons at the row's end. */
+.sp-value > .cu-running {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  overflow: visible;
+}

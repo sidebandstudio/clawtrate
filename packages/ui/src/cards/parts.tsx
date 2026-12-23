@@ -65,11 +65,6 @@ export const WarningIcon = (props: IconProps) => (
     <path d="M8 2.75 14 13H2L8 2.75ZM8 6.75v3M8 11.5v.05" />
   </Icon>
 );
-export const ExternalIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M6.75 3.25h-3.5v9.5h9.5v-3.5M9.5 3.25h3.25V6.5M12.5 3.5 7.75 8.25" />
-  </Icon>
-);
 export const ChevronIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="m6 3.5 4.5 4.5L6 12.5" />

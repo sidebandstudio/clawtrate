@@ -147,7 +147,8 @@ function rendered(entry: HandoffEntry, zone: string, inQuotes = false): string {
   // Cut once its marks are guarded, which can lengthen it, and so can quoting its lines.
   const guarded = guardMarks(entry.text.trim());
   const text = cutUnits(inQuotes ? quotedLines(guarded) : guarded, HANDOFF_MESSAGE_CHARS);
-  const names = `Files: ${entry.files.map(named).join(", ")}`;
+  // Each name in quotation marks, as whoever sent a file chose its name.
+  const names = `Files: ${entry.files.map((name) => JSON.stringify(named(name))).join(", ")}`;
   const files = entry.files.length === 0 ? [] : [inQuotes ? quotedLines(names) : names];
   return [
     `[${named(entry.who)}, ${entry.attempt ? "in an earlier attempt, " : ""}${stamp(entry.at, zone)}]`,

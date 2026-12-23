@@ -18,7 +18,7 @@ import type {
 import { MAX_OPEN_REQUEST_IDS, plainPreview } from "@clawtrate/core";
 import { botTeamsOf, teamChatOf } from "./bot-teams.ts";
 import { connectionsOf } from "./connections.ts";
-import { serviceLinksOf } from "./service-links.ts";
+import { serviceLinksOf, serviceWaitsIn } from "./service-links.ts";
 import {
   offeredBy,
   type Shell,
@@ -61,6 +61,8 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
     permissions: bot.permissions,
     ...(bot.closedTo !== undefined && { closedTo: bot.closedTo }),
     ...(bot.canUseMac !== undefined && { canUseMac: bot.canUseMac }),
+    // A level this build has no name for is none: it then offers no choice of it.
+    ...((bot.macLevel === "view" || bot.macLevel === "control") && { macLevel: bot.macLevel }),
     ...(bot.usesProfile !== undefined && { usesProfile: bot.usesProfile }),
     commandsRev: bot.commandsRev,
     ...(bot.instructionsRev !== undefined && { instructionsRev: bot.instructionsRev }),
@@ -78,6 +80,7 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
     ...(bot.tools !== undefined && { tools: [...bot.tools] }),
     ...(bot.runsADay !== undefined && { runsADay: bot.runsADay }),
     ...(bot.weekLimit !== undefined && { weekLimit: bot.weekLimit && { ...bot.weekLimit } }),
+    ...(bot.usedAt !== undefined && { usedAt: bot.usedAt }),
     ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
     ...(bot.worksOn !== undefined && { worksOn: bot.worksOn }),
     ...(bot.needsSubscription === true && { needsSubscription: true as const }),
@@ -167,6 +170,8 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
           action: {
             kind,
             ...(COMPUTER.includes(action.computer!) ? { computer: action.computer! } : {}),
+            ...(action.macLevel === "view" ? { macLevel: action.macLevel } : {}),
+            ...(action.macControl === "asked" ? { macControl: action.macControl } : {}),
             ...(words(action.command) ? { command: action.command } : {}),
             ...(Array.isArray(action.paths) && action.paths.every(words)
               ? { paths: [...action.paths] }
@@ -175,6 +180,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
           },
         }),
     ...(asking.ownerOnly === true && { ownerOnly: true }),
+    ...(asking.byOwner === true && { byOwner: true }),
     ...(asking.live === true && { live: true }),
     ...(asking.stopAsking === true && { stopAsking: true }),
     ...(asking.inWords === true && { inWords: true }),
@@ -243,6 +249,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...starterOf(task),
     ...choiceOf(task, bot),
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
+    ...(task.lastMessageAt === null && { noMessages: true as const }),
     ...(task.status === "failed" && task.cutOff === true && { cutOff: true as const }),
     ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
     ...(task.activityAt !== undefined &&
@@ -250,6 +257,8 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.teamChat && { teamChat: teamChatOf(task.teamChat) }),
     ...routineOf(task),
     ...(task.personAtMac === true && { personAtMac: true as const }),
+    ...(task.usesMac === true && { usesMac: true as const }),
+    ...(task.mayUseMac === true && { mayUseMac: true as const }),
   };
 }
 
@@ -337,13 +346,20 @@ export function foldShell(
   shell: Shell,
   read: ReadStamp,
   pictureOf: (bot: ShellBot) => string | null = () => null,
+  /** The app shows what waits from Slack and Discord (`EngineClientOptions.showsServiceWaits`). */
+  showsServiceWaits = false,
 ): ClawtrateState {
   const shown = shownBots(shell).map((bot) => botOf(bot, pictureOf(bot)));
   const bots = keep(state.bots, shown, (bot) => bot.id);
   const grouped: Record<string, Task[]> = {};
   for (const bot of bots) grouped[bot.id] = [];
   const byId = new Map(shell.bots.map((bot) => [bot.id, bot]));
-  for (const task of shell.tasks) grouped[task.botId]?.push(taskOf(task, byId.get(task.botId)));
+  const waits = showsServiceWaits ? serviceWaitsIn(shell) : undefined;
+  for (const task of shell.tasks) {
+    const serviceWaits = waits?.get(task.id);
+    const row = taskOf(task, byId.get(task.botId));
+    grouped[task.botId]?.push(serviceWaits ? { ...row, serviceWaits } : row);
+  }
   const tasksByBot: Record<string, Task[]> = {};
   for (const [botId, tasks] of Object.entries(grouped)) {
     tasksByBot[botId] = keep(state.tasksByBot[botId], tasks, (task) => task.key);
@@ -372,6 +388,8 @@ export function foldShell(
   // The engine's turn limit, which the engine keeps and enforces: Settings reads it here.
   const minutes = shell.settings?.turnLimitMinutes;
   const sameLimit = minutes === undefined || minutes === state.turnLimitMinutes;
+  // Whether the bots may use T3 Code. An engine from before the switch says nothing, as one with it off.
+  const t3Code = shell.settings?.t3Code === true;
   // Only the agents the engine offers that this app knows: a row for another is never listed here.
   const offers = offeredBy(shell);
   const agents = shell.agents?.filter((agent) => offers(agent.agent)).map(agentOf);
@@ -413,6 +431,8 @@ export function foldShell(
   const looked = available || (reason !== undefined && reason !== "failed");
   const tunnel = looked ? { on, available } : undefined;
   const sameTunnel = JSON.stringify(tunnel) === JSON.stringify(state.connection.tunnel);
+  const ownersDevice = shell.ownersDevice === true;
+  const sameOwner = ownersDevice === (state.connection.ownersDevice === true);
   // The Google accounts, to the engine's owner alone.
   const connections = connectionsOf(state, shell, bots);
   const serviceLinks = serviceLinksOf(state, shell);
@@ -430,6 +450,7 @@ export function foldShell(
     sameImport &&
     sameLan &&
     sameTunnel &&
+    sameOwner &&
     sameMachines &&
     sameWork &&
     sameJoining
@@ -439,7 +460,7 @@ export function foldShell(
   const { connections: _accounts, serviceLinks: _links, workMachines: _machines, ...base } = state;
   const { engineImport: _ended, engineWork: _work, joining: _joins, ...others } = base;
   const { botTeams: _teams, ...rest } = others;
-  const { lan: _gone, tunnel: _tunnel, ...connection } = state.connection;
+  const { lan: _gone, tunnel: _tunnel, ownersDevice: _was, ...connection } = state.connection;
   return {
     ...rest,
     ...(connections && { connections }),
@@ -450,12 +471,20 @@ export function foldShell(
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
     discovery: sameDiscovery ? held : discovery,
     ...(sameLimit ? {} : { turnLimitMinutes: minutes }),
+    ...((state.t3Code === true) === t3Code ? {} : { t3Code }),
     ...(sameAgents ? {} : { engineAgents: agents }),
     ...(running && { engineImport: sameImport ? state.engineImport! : running }),
     ...(work && { engineWork: sameWork ? state.engineWork! : work }),
     ...(joining && { joining: sameJoining ? state.joining! : joining }),
-    ...(sameLan && sameTunnel
+    ...(sameLan && sameTunnel && sameOwner
       ? {}
-      : { connection: { ...connection, ...(lan && { lan }), ...(tunnel && { tunnel }) } }),
+      : {
+          connection: {
+            ...connection,
+            ...(lan && { lan }),
+            ...(tunnel && { tunnel }),
+            ...(ownersDevice && { ownersDevice }),
+          },
+        }),
   };
 }

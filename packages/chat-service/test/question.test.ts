@@ -7,7 +7,7 @@ import { DAY, MINUTE } from "../src/room.ts";
 import { LINES } from "../src/words.ts";
 import { createServer, DIRECT, soon, type Server } from "./listener/server.ts";
 import { engineKey, type EngineKey, type StandInEngine } from "./stand-ins.ts";
-import { createWorld, FACE, type World } from "./world.ts";
+import { ANA, createWorld, FACE, type World } from "./world.ts";
 
 const BEA = "800000000000000001";
 const CHANNEL = "600000000000000001";
@@ -22,48 +22,48 @@ type Measured = [alone: number[], everything: number[]];
 const COST = {
   slack: {
     plain: [
-      [1, 4.15, 39, 8],
-      [1, 4.25, 43.15, 11.7],
+      [1, 4.15, 41, 10],
+      [1, 4.25, 45.4, 13.7],
     ],
     reads: [
-      [2, 6.15, 46, 9],
-      [2, 7.25, 62, 18.5],
+      [2, 6.15, 48, 11],
+      [2, 7.25, 65.4, 20.5],
     ],
     gives: [
-      [2, 8.2, 63, 12],
-      [2, 8.3, 69.1, 17.7],
+      [2, 8.2, 65, 14],
+      [2, 8.3, 71.35, 19.7],
     ],
     posts: [
-      [2, 8.3, 77, 16],
-      [2, 9.4, 97, 28.7],
+      [2, 8.3, 80, 18],
+      [2, 9.4, 102.6, 30.65],
     ],
   },
   discord: {
     plain: [
-      [1, 4.15, 41, 10],
-      [1, 5.25, 63.45, 19.7],
+      [1, 4.15, 43, 12],
+      [1, 5.25, 67.7, 21.7],
     ],
     reads: [
-      [2, 6.15, 49, 12],
-      [2, 8.25, 84.45, 30.5],
+      [2, 6.15, 51, 14],
+      [2, 8.25, 89.7, 32.5],
     ],
     gives: [
-      [2, 8.15, 54, 14],
-      [2, 9.25, 77.45, 24.7],
+      [2, 8.15, 56, 16],
+      [2, 9.25, 81.7, 26.7],
     ],
     posts: [
-      [2, 7.25, 64, 14],
-      [2, 8.35, 88.5, 25.7],
+      [2, 7.25, 67, 16],
+      [2, 8.35, 93.8, 27.65],
     ],
   },
   listener: {
     mention: [
-      [2, 17.75, 129, 31],
-      [2, 18.85, 195.45, 47.7],
+      [2, 17.75, 132, 34],
+      [2, 18.85, 198.6, 50.65],
     ],
     direct: [
-      [0, 7.35, 43, 11],
-      [0, 7.45, 47.35, 14.7],
+      [0, 7.35, 48, 14],
+      [0, 8.45, 72.75, 22.7],
     ],
   },
 } satisfies Record<string, Record<string, Measured>>;
@@ -132,12 +132,18 @@ const expectCost = async (question: () => Promise<void>, known: Measured) => {
   );
   expect(other, `measured ${JSON.stringify(cost)}`).toEqual([]);
 };
+/** What the engine sends is about the last question it was handed, as each is told until it ends. */
+const asked = () => {
+  const delivery = engine.deliveries.findLast((one) => "text" in one);
+  return delivery!.eventId;
+};
 const send = async (threadId: string, what: object, reply?: string) => {
   const answer = await engine.call({
     kind: "send",
     sendId: world.sendId(),
     linkId: "link-1",
     threadId,
+    eventId: asked(),
     at: world.now(),
     ...(reply !== undefined && { reply }),
     what,
@@ -187,7 +193,7 @@ describe("nobody asking", () => {
     engine.socket.terminate();
     await world.engine({}, own);
     await world.host.settled();
-    expect(since(before)).toEqual(cost([1, 1.05, 6, 0]));
+    expect(since(before)).toEqual(cost([1, 1.05, 8, 0]));
   });
 
   it("#4187: what Slack says of the bot's own message costs two requests and writes nothing", async () => {
@@ -218,7 +224,7 @@ describe("one question in Slack", () => {
     await world.link(engine);
     const question = async () => {
       const id = `F0IN${(number += 1)}`;
-      const files = [{ id, name: "plan.pdf", mimetype: "application/pdf", size: 5 }];
+      const files = [{ id, user: ANA, name: "plan.pdf", mimetype: "application/pdf", size: 5 }];
       const thread = await ask({ subtype: "file_share", files });
       await read(id);
       await answered(thread);

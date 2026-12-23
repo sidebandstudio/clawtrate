@@ -623,18 +623,16 @@ describe("F-488 every kind of 8.1 has its words, its kind and its outcome", () =
     );
     expect(line(error).outcome).toBe("failed");
   });
-  it("25 T3 Code: recognized per call by its result naming one of its seven tools", () => {
-    const c = call(
+  it("#48: a send or a start in T3 Code is one by what the engine recorded, never by its name", () => {
+    const named = call(
       "anything__t3_thread_launch",
       {},
       { details: { mcpServer: "whatever", mcpTool: "t3_thread_launch" } },
     );
-    expect(kindOf(c)).toMatchObject({ kind: "t3", key: null });
-    expect(
-      kindOf(
-        call("t3code__other", {}, { details: { mcpServer: "t3code", mcpTool: "create_issue" } }),
-      ).kind,
-    ).toBe("server");
+    expect(kindOf(named).kind).toBe("server");
+    const recorded = { ...named, t3: "Fix the check.\nThen say so." };
+    expect(kindOf(recorded)).toMatchObject({ kind: "t3", key: null });
+    expect(line(recorded).detail).toBe("Fix the check.");
   });
   it("26 any other tool: words from its name, the gateway's detail keys, folds only when listed", () => {
     const ok = { details: { ok: true } };
@@ -1649,22 +1647,6 @@ describe("the gateway's name map for tool servers", () => {
     expect(lineOf(open, ctx)).toMatchObject({ verb: "Tool server", object: "linear" });
     // Without the map it is the general card and never folds.
     expect(kindOf(open)).toMatchObject({ kind: "tool", key: null });
-    // The result names T3 Code's own tool: it is T3 Code's, whatever the map said.
-    const t3 = {
-      ...open,
-      status: "returned" as const,
-      details: { mcpServer: "linear", mcpTool: "t3_thread_send" },
-    };
-    expect(kindOf(t3, ctx).kind).toBe("t3");
-    // The map names T3 Code; the result names another tool: an ordinary tool-server call.
-    const mapped = { toolServers: { coder__send: { server: "coder", tool: "t3_thread_send" } } };
-    const back = call(
-      "coder__send",
-      {},
-      { details: { mcpServer: "coder", mcpTool: "send_message" } },
-    );
-    expect(kindOf({ ...back, status: "running", details: null }, mapped).kind).toBe("t3");
-    expect(kindOf(back, mapped).kind).toBe("server");
   });
 });
 

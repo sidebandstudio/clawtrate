@@ -1,5 +1,6 @@
 // A followed task's record as the transcript an open task draws.
 import {
+  CHAT_SERVICES,
   type AnsweredQuestion,
   boundHistoryBriefs,
   type BriefRow,
@@ -21,6 +22,7 @@ import {
   MAX_HISTORY_ITEMS,
   MAX_SHOWN_NAME_CHARS,
   MAX_STEP_BODY_CHARS,
+  MAX_TEAM_STOPPED,
   parseThreadLinkMarkdown,
   type OutgoingMessage,
   type RoutineBrief,
@@ -98,8 +100,16 @@ function documentOf(file: { document?: unknown }): { document?: ChatDocument } {
  */
 function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files"> {
   const file = message.role === "bot" ? message.file : null;
-  if (file === null) return {};
-  const sent = { sentAt: message.createdAt, messageId: message.id };
+  return file === null ? {} : handedFile(file, message.createdAt, message.id);
+}
+
+/** One file a bot handed over: a picture, or a file to open or save. */
+export function handedFile(
+  file: TaskFile,
+  sentAt: number,
+  messageId?: string,
+): Pick<TranscriptItem, "pictures" | "files"> {
+  const sent = { sentAt, ...(messageId !== undefined && { messageId }) };
   const name = cleanFileName(file.name);
   return isHandedPicture(file)
     ? {
@@ -206,6 +216,10 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
         return { ...said, job: line.job, jobCut: line.jobCut === true };
       return said;
     }
+    case "mac-view-only": {
+      const { botId, changeId, undone } = line;
+      return { kind: line.kind, botId, changeId, undone };
+    }
     case "asking-turned-off": {
       const { botId, by, device } = line;
       return { kind: line.kind, botId, by, ...(device === undefined ? {} : { device }) };
@@ -280,16 +294,16 @@ function briefOf(record: TaskRecord): string | null {
     : null;
 }
 
-/** A bot's own change to its daily run limit, as its line is drawn. */
+/** A bot's own change to its daily run limit or its weekly limit, as its line is drawn. */
 const loweredOf = ({ kind, botId, changeId, from, to, undone }: Lowered): LimitLowered => ({
   kind,
   botId,
   changeId,
-  ...(from === null ? {} : { from }),
+  ...(from === null ? {} : { from: typeof from === "number" ? from : from.tokens }),
   to,
   undone,
 });
-type Lowered = NonNullable<Message["limitLowered"]>;
+type Lowered = NonNullable<Message["limitLowered"] | Message["weekLowered"]>;
 
 /** One item a stored message: the same message object always gives the same item. */
 const items = new WeakMap<Message, TranscriptItem>();
@@ -552,6 +566,7 @@ function itemOf(
   const line = message.line === null ? null : drawnLine(message.line, message.id);
   const missedRun = missedLine(message);
   const sender = brief ? "bot" : senderOf(message);
+  const lowered = message.limitLowered ?? message.weekLowered;
   const item: TranscriptItem = {
     id: message.id,
     role,
@@ -568,6 +583,7 @@ function itemOf(
     ...(message.status === "steered" && message.handed === false ? { steerWaiting: true } : {}),
     // In the person's place, sent by a routine or a bot: said, so nothing takes it as the person's.
     ...(sender === null ? {} : { sender }),
+    ...(message.via !== undefined && CHAT_SERVICES.includes(message.via) && { via: message.via }),
     ...(brief ? { brief: true as const } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
@@ -579,9 +595,13 @@ function itemOf(
     ...handedOfItem(message, handedAnswer),
     ...(missedRun === null ? {} : { missedRun }),
     ...(role === "system" && isCount(message.runsUsed) ? { runsUsed: message.runsUsed } : {}),
-    ...(message.limitLowered === undefined
-      ? {}
-      : { limitLowered: loweredOf(message.limitLowered) }),
+    ...(lowered === undefined ? {} : { limitLowered: loweredOf(lowered) }),
+    ...(message.chatStopped && {
+      teamStopped: message.chatStopped.runs
+        .slice(0, MAX_TEAM_STOPPED)
+        .map(({ botId, taskId, turnId, was }) => ({ botId, taskKey: taskId, runId: turnId, was })),
+    }),
+    ...(message.unfinished && message.fromTask && { unfinishedIn: message.fromTask }),
     // A line is drawn from its fields alone, never its fallback text.
     ...(line === null ? {} : { blocks: [], engineLine: line }),
     ...(followsCall === undefined ? {} : { followsCall }),

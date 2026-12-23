@@ -44,17 +44,15 @@
     - button "Discord, Riverside Rowing Pip has access":
       - text: Discord, Riverside Rowing Riverside Rowing
       - img "Pip has access"
-    - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
+    - paragraph: Access to an account is separate for every bot. A new bot starts with none.
   - dialog "Move your Slack messages from Otto to Pip?":
     - heading "Move your Slack messages from Otto to Pip?" [level=2]
     - paragraph: Otto stops answering there, and anything it hasn't answered yet stops.
     - text: Pip
     - button "Change"
-    - term: Slack workspace
-    - definition: Harbour Press
     - term: Who sees the answers
-    - definition: Only you, in your direct messages with Clawtrate
-    - paragraph: Pip can answer from its own files. Its answers go to Slack.
+    - definition: Only you, in your direct messages with Clawtrate in Harbour Press
+    - paragraph: Pip can answer from its own files.
     - button "Cancel"
     - button "Move"
   - status

@@ -162,6 +162,7 @@ describe("parseBridgeCommand", () => {
     const commands = [
       { type: "startServiceLink", service: "slack", stamp },
       { type: "startServiceLink", service: "discord", stamp },
+      { type: "linkServiceChannel", linkId: "link-1", stamp },
       { type: "cancelServiceLink", stamp },
       {
         type: "confirmServiceLink",

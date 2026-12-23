@@ -423,6 +423,19 @@ export async function picture(target: Page | Locator, name: string): Promise<voi
   await expect(target).toHaveScreenshot(name);
 }
 
+/** Holds the page's `performance.now()` where it is, until `passes` moves it. */
+export const holdClock = (page: Page): Promise<void> =>
+  page.evaluate(() => {
+    const held = performance.now();
+    const by = window as unknown as { heldFor: number };
+    by.heldFor = 0;
+    performance.now = () => held + by.heldFor;
+  });
+export const passes = (page: Page, ms: number): Promise<void> =>
+  page.evaluate((ms) => {
+    (window as unknown as { heldFor: number }).heldFor += ms;
+  }, ms);
+
 /**
  * Settings as shown: a page in the window, not a dialog. Its list of sections stands in the rail
  * where the bots were, and its section in the main pane where the chat was; this is both. Use
@@ -442,6 +455,21 @@ export async function escapeSettings(page: Page): Promise<void> {
     await settle(page);
   }
   await expect(settings).toHaveCount(0);
+}
+
+/**
+ * Opens every run's actions, with commands shown: they are one block under the run's line, or under
+ * the working line while it goes on (#4730).
+ */
+export async function openRunActions(page: Page): Promise<void> {
+  await page.getByTestId("transcript").waitFor();
+  await page.evaluate(() => {
+    for (const line of document.querySelectorAll<HTMLElement>(
+      '.run-line:not([open]):has(> .run-actions) > summary, .status-line[aria-expanded="false"]',
+    ))
+      line.click();
+  });
+  await expect(page.locator(".transcript .run-actions").filter({ visible: false })).toHaveCount(0);
 }
 
 /**

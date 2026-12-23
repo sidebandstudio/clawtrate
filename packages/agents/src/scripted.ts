@@ -89,6 +89,7 @@ export type ScriptStep =
       readonly type: "tools";
       readonly tools: readonly string[];
       readonly unheld?: readonly string[];
+      readonly unheldTools?: readonly string[];
     }
   /** Says something of itself: a warning, or a tool server that did not start. */
   | { readonly type: "notice"; readonly notice: NoticeEvent["notice"] }
@@ -155,6 +156,9 @@ const CAPABILITIES: AgentCapabilities = {
   canResumeAfterRestart: false,
   permissionModes: [],
   hasSpeedOption: false,
+  asksEveryTime: true,
+  ownFolderOnly: true,
+  engineTickets: true,
 };
 
 export class ScriptedAgent implements AgentAdapter {

@@ -104,6 +104,7 @@ import {
   type ComposerView,
   type SendMode,
 } from "./live.ts";
+import { AnswersNext, TEAM_BOX_WORDS, teamAtRows, type OpenChatBox } from "./team-chat/at-team.tsx";
 import { AT_MENU_WORDS, ForeignAnswerError, linkableInBatches, shownAt } from "./at-menu.ts";
 import { Menu, menuInSight, type MenuEntry } from "./Menu.tsx";
 import {
@@ -351,6 +352,8 @@ export type Notice = {
    * what the composer holds sent as it was (`how`).
    */
   week?: { refused: WeekLimitRefused } & ({ again: () => void } | { how: SendMode | "new-task" });
+  /** A page's edits that weren't sent, by the message whose version they were made on. */
+  edits?: string;
 };
 
 // A pure module's, so the phone says it in the same words (`live.ts`).
@@ -596,7 +599,7 @@ export function Composer({
   /** This connection may answer a bot's question: an open one is answered from the box. */
   canAnswer: boolean;
   /** The bot team whose chat this is, and whether any of its bots is at work: Stop ends them all. */
-  team?: { name: string; atWork: boolean } | null;
+  team?: { name: string; atWork: boolean; open?: OpenChatBox | null } | null;
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
   const workMachines = useClawtrateSelector((state) => state.workMachines);
@@ -1086,9 +1089,12 @@ export function Composer({
 
   const live = transcript?.runs.find((run) => run.state !== "queued" && isLive(run));
   const runId = live?.id ?? null;
-  // On the engine the engine decides, by its running turn: a message sent now steers it, or waits
-  // for a turn of its own. Only that one is offered, as on the iPhone.
-  const decided = live?.steerable === undefined ? null : live.steerable ? "steer" : "queue";
+  // On the engine a running turn that takes no message makes one wait for a turn of its own. Beside
+  // one that takes it, both are offered once the engine takes `queue`; an engine from before steers
+  // it whatever is asked, so there only that is offered, as on the iPhone.
+  const queueSends = useClawtrateSelector((state) => state.connection.queueSends === true);
+  const decided =
+    live?.steerable === undefined ? null : !live.steerable ? "queue" : queueSends ? null : "steer";
   // The engine keeps no message for later: while it is away, Send waits as a held chat's does,
   // its reason on Send alone (`holding` is the chat's own, with its line).
   const engineAway = engine && !connected && holding === null;
@@ -1106,6 +1112,7 @@ export function Composer({
       reading === null,
     chosen: decided ?? (chosen && chosen.run === runId ? chosen.mode : null),
     queueFor,
+    queueSends,
   });
 
   // Checked as drawn, against the gateway's current policy: a reconnect that changed it
@@ -1192,6 +1199,7 @@ export function Composer({
       : null);
 
   const teamName = team?.name ?? null;
+  const openChat = team?.open ?? null;
   // In a team's chat a helper may work on with the lead's run done.
   const mayStop = view.stoppable !== null || (team?.atWork === true && !view.offline);
   const stoppable = view.stoppable?.id ?? null;
@@ -1229,6 +1237,9 @@ export function Composer({
     pageRequest,
     () =>
       async ({ text: words, replyTo, sendId, past, again }) => {
+        const unsent = { title: "Couldn't send these edits.", edits: replyTo ?? "" };
+        // What was said of this page's edits before no longer holds; another page's still does.
+        for (const notice of notices) if (notice.edits === unsent.edits) onDismissNotice(notice.id);
         if (
           !connected ||
           bot.missingFolder ||
@@ -1237,7 +1248,7 @@ export function Composer({
           submitting.current
         ) {
           onNotice({
-            title: "Couldn't send these edits.",
+            ...unsent,
             reason:
               "This conversation can't send a message right now. Apply them again in a moment.",
           });
@@ -1262,7 +1273,7 @@ export function Composer({
           if (unansweredSend(error)) return { messageId: null };
           const week = refusedWeekLimit(error);
           onNotice({
-            title: "Couldn't send these edits.",
+            ...unsent,
             reason: error instanceof Error ? error.message : String(error),
             ...(week && { week: { refused: week, again } }),
           });
@@ -1271,7 +1282,17 @@ export function Composer({
           submitting.current = false;
         }
       },
-    [connected, bot.missingFolder, bot.needsSubscription, holding, onNotice, bridge, taskKey],
+    [
+      connected,
+      bot.missingFolder,
+      bot.needsSubscription,
+      holding,
+      notices,
+      onDismissNotice,
+      onNotice,
+      bridge,
+      taskKey,
+    ],
   );
 
   /**
@@ -1872,10 +1893,14 @@ export function Composer({
   };
   const queryTooLong = picker !== null && picker.query.length > MAX_MENU_QUERY_CHARS;
   // The app's own `/theme` comes first among the "/" rows, ahead of any agent command so named.
+  // With a skill chosen the message is the lead's to run: "@" then names a bot in its words.
+  const picksBot = openChat !== null && tokens.length === 0;
   const listedRows =
     menuRows?.rows && menuRows.trigger === "/" && themeCommand.on
       ? withThemeRow(menuRows.rows)
-      : menuRows?.rows;
+      : menuRows?.rows && menuRows.trigger === "@" && picksBot && picker
+        ? teamAtRows(menuRows.rows, openChat.botIds, bots, picker.query)
+        : menuRows?.rows;
   const matchedRows =
     picker && !queryTooLong && menuRows?.trigger === picker.trigger && listedRows
       ? listedRows.filter((row) => {
@@ -1962,6 +1987,18 @@ export function Composer({
       return;
     }
     const caret = focusRef.current?.selectionStart ?? text.length;
+    // In a team's open chat a bot named anywhere is the one that answers; its lead does unnamed.
+    if (picksBot && row.kind === "bot") {
+      setText(`${text.slice(0, picker.start)}${text.slice(caret).trimStart()}`);
+      caretAt.current = picker.start;
+      setHandTo(row.botId === bot.id ? null : { ...row, botId: row.botId! });
+      setPicker(null);
+      onAnnounce(
+        row.botId === bot.id ? TEAM_BOX_WORDS.answers(bot.name) : TEAM_BOX_WORDS.goesTo(row.name),
+      );
+      focusRef.current?.focus();
+      return;
+    }
     // A bot chosen at the very start goes in front as the bot the message goes to, its "@" and
     // what was typed after it leaving the words.
     const goesTo = handToOf(row, picker, text, handToOffered && tokens.length === 0 && !handTo);
@@ -1992,7 +2029,8 @@ export function Composer({
   // The message goes to this task's bot after all, the other bot named in front of the words.
   const sendHere = () => {
     if (handTo === null) return;
-    const here = sentHere(handTo, text);
+    // In a team's open chat the lead reads who was asked: nobody is named in front.
+    const here = openChat ? { text, caret: text.length } : sentHere(handTo, text);
     setText(here.text);
     caretAt.current = here.caret;
     setHandTo(null);
@@ -2371,8 +2409,15 @@ export function Composer({
   const asking = view.menu === "hold";
   const holdLabel = view.answers ? "Send answer" : engine ? "Wait" : sendName("hold");
   // Straight to another bot, Send neither steers this task's run nor waits for it.
+  const sendAlone = handTo !== null || view.mode === "send";
   const sendLabel =
-    handTo !== null ? sendName("send") : view.mode === "hold" ? holdLabel : sendName(view.mode);
+    openChat && sendAlone
+      ? TEAM_BOX_WORDS.sendTo(handTo?.name ?? bot.name)
+      : handTo !== null
+        ? sendName("send")
+        : view.mode === "hold"
+          ? holdLabel
+          : sendName(view.mode);
   const shelf = shelfMessages(transcript);
   for (const message of shelf) {
     rows.push(
@@ -2460,14 +2505,26 @@ export function Composer({
         data-testid="hand-to"
       >
         <span className="shelf-text" role="status">
-          {handCarries ? HAND_TO_WORDS.carriesOnly : HAND_TO_WORDS.line(handTo.name, bot.name)}
+          {handCarries
+            ? HAND_TO_WORDS.carriesOnly
+            : openChat
+              ? TEAM_BOX_WORDS.goesTo(handTo.name)
+              : HAND_TO_WORDS.line(handTo.name, bot.name)}
         </span>
-        <button type="button" className="button" data-size="sm" onClick={sendHere}>
-          {HAND_TO_WORDS.instead(bot.name)}
-        </button>
+        {/* In a team's open chat the bot's own chip is the way back. */}
+        {!openChat && (
+          <button type="button" className="button" data-size="sm" onClick={sendHere}>
+            {HAND_TO_WORDS.instead(bot.name)}
+          </button>
+        )}
       </div>,
     );
-  }
+  } else if (openChat?.empty && connected)
+    rows.push(
+      <div className="shelf-row" data-wrap="" key="team-first" data-testid="team-first">
+        <span className="shelf-text">{TEAM_BOX_WORDS.first(bot.name)}</span>
+      </div>,
+    );
   if (attached) {
     rows.push(
       <div className="shelf-row" key="skill-attached" data-testid="skill-attached">
@@ -2675,6 +2732,13 @@ export function Composer({
   const showMode = view.modeWord !== null && text.trim().length > 0 && handTo === null;
   const botsById = new Map(bots.map((each) => [each.id, each]));
   const toBot = handTo === null ? undefined : botsById.get(handTo.botId);
+  const fieldName = reading
+    ? askAboutFile(bot.name)
+    : openChat && handTo !== null && !view.offline
+      ? TEAM_BOX_WORDS.message(handTo.name)
+      : view.placeholder;
+  // In a team's open chat Stop ends everyone, and takes Send's place while there is nothing to send.
+  const stopsAll = openChat !== null && mayStop && !hasContent;
   // On a phone the menu is a sheet from the foot of the screen.
   const touch =
     typeof document !== "undefined" && document.documentElement.dataset.input === "touch";
@@ -2711,7 +2775,11 @@ export function Composer({
           onDrop={onDrop}
         >
           {pickerOpen && (
-            <div className="composer-menu" data-testid="composer-menu">
+            <div
+              className="composer-menu"
+              data-team={picksBot && picker!.trigger === "@" ? "" : undefined}
+              data-testid="composer-menu"
+            >
               {menuRows?.trigger !== picker!.trigger ||
               menuRows.rows === null ||
               (menuRows.loading && shownRows.length === 0) ? (
@@ -2959,8 +3027,8 @@ export function Composer({
               className="composer-input"
               rows={1}
               value={text}
-              placeholder={reading ? askAboutFile(bot.name) : view.placeholder}
-              aria-label={reading ? askAboutFile(bot.name) : view.placeholder}
+              placeholder={fieldName}
+              aria-label={fieldName}
               aria-describedby={
                 holding !== null ? holdingId : missingFiles.length ? missingId : undefined
               }
@@ -3046,11 +3114,14 @@ export function Composer({
               <button
                 type="button"
                 className="icon-button stop-button"
+                data-all={stopsAll ? "" : undefined}
                 aria-label={stopName}
                 title={`${stopName} (⌘.)`}
                 data-testid="stop"
                 onClick={() => act(stop)}
-              />
+              >
+                {stopsAll && TEAM_BOX_WORDS.stopAll}
+              </button>
             )}
             {dictation && !themeCommand.asking && !onCall && (
               <button
@@ -3094,9 +3165,14 @@ export function Composer({
                 <span>{onCall ? CALL_SCREEN_WORDS.onCall : CALL_SCREEN_WORDS.call}</span>
               </button>
             )}
+            {/* A bot that is gone has no face: Send names it, and nobody else answers. */}
+            {openChat && !stopsAll && (handTo === null || toBot) && (
+              <AnswersNext bot={toBot ?? bot} named={handTo !== null} />
+            )}
             <button
               ref={sendRef}
               type="button"
+              hidden={stopsAll || undefined}
               className="icon-button send-button"
               aria-label={sendLabel}
               aria-description={refusalReason ?? undefined}

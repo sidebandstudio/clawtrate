@@ -152,6 +152,17 @@ export function settingLineWords(line: SettingChanged, bot: string, working = fa
   return `${bot} changed its ${what}.`;
 }
 
+/** A bot's own change to View only of its Mac, as `settingLineWords` says its other settings'. */
+export function macViewOnlyLineWords(
+  line: Extract<EngineLine, { kind: "mac-view-only" }>,
+  bot: string,
+  working = false,
+): string {
+  if (line.undone) return `${bot} is back to View and control in Computer use.`;
+  if (working) return `Putting back View and control for ${bot}…`;
+  return `${bot} changed itself to View only in Computer use.`;
+}
+
 /** The job a job line shows under its words, in quotes, with "…" when it was cut. */
 export const settingJobWords = (line: SettingChanged): string | null =>
   line.setting === "job" && line.job !== undefined
@@ -179,9 +190,22 @@ export function runSettingLineWords(line: RunSettingChanged, bot: string, workin
   return `${bot} changed how hard it thinks from ${from} to ${levelWord(line.to ?? null)}.`;
 }
 
-/** A bot's own change to its daily run limit, as `runSettingLineWords` says its effort's. */
+/** A bot's own change to its daily or weekly limit, as `runSettingLineWords` says its effort's. */
 export function limitLineWords(line: LimitLowered, bot: string, working = false): string {
   const { from, to } = line;
+  if (line.kind === "week-limit-lowered") {
+    const [was, now] = [from, to].map((each) => each?.toLocaleString("en-US"));
+    const limit = `${bot}'s weekly limit`;
+    if (line.undone)
+      return was === undefined
+        ? `${bot} has no weekly limit again.`
+        : `${limit} is ${was} tokens again.`;
+    if (working)
+      return was === undefined ? `Removing ${limit}…` : `Putting back ${limit} of ${was} tokens…`;
+    return was === undefined
+      ? `${bot} set its weekly limit to ${now} tokens.`
+      : `${bot} lowered its weekly limit from ${was} to ${now} tokens.`;
+  }
   if (line.undone) return `${bot}'s daily run limit is ${from ?? "off"} again.`;
   if (working) {
     return from === undefined
@@ -326,6 +350,8 @@ export function engineLineWords(
       return plain(subscriptionLineWords(line, bot));
     case "bot-setting-changed":
       return plain(settingLineWords(line, bot, working));
+    case "mac-view-only":
+      return plain(macViewOnlyLineWords(line, bot, working));
     case "asking-turned-off":
       return plain(askingTurnedOffWords(line, bot, false));
     case "run-setting-changed":

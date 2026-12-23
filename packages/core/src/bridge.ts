@@ -2,7 +2,7 @@
 // the renderer. The host owns the gateway connection; the renderer receives state
 // snapshots and sends commands. Transport is IPC in Electron and a WebSocket on the web.
 
-import type { ChatServiceName } from "./chat-service.ts";
+import { CHAT_SERVICES, type ChatServiceName } from "./chat-service.ts";
 import type { HelpSubject } from "./diagnostics-bot.ts";
 import type { StatePatch } from "./state-patch.ts";
 import type { LateChoice } from "./late-questions.ts";
@@ -112,7 +112,11 @@ import {
 } from "./phone-wifi.ts";
 import {
   isDeviceName,
+  isMarkCode,
   type DevicesStamp,
+  type OwnMark,
+  type OwnMarkCode,
+  type OwnMarkEnd,
   type PairedDeviceChange,
   type PairedDevicesRead,
 } from "./paired-devices.ts";
@@ -123,6 +127,8 @@ import {
   BOT_TEAM_ROLE_MAX_CHARS,
   type BotTeamPress,
   type BotTeamSettings,
+  type TeamAskedRead,
+  type TeamEntriesRead,
 } from "./bot-teams.ts";
 import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
 import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
@@ -167,6 +173,7 @@ import type {
   ImportResult,
   ClawtrateState,
   GatewayStamp,
+  MacLevel,
   PhoneStamp,
   HelloStamp,
   ImportStamp,
@@ -183,6 +190,9 @@ import type {
   GoogleSignInAsk,
   GoogleSignInCancel,
   ServiceLinkChannel,
+  ServiceWaitCard,
+  ServiceWaitDecision,
+  T3CodeLook,
 } from "./types.ts";
 import { GOOGLE_ABILITIES, GOOGLE_GROUPS, WEEK_TOKENS_MAX, WEEK_TOKENS_MIN } from "./types.ts";
 import {
@@ -330,6 +340,8 @@ export type BridgeCommand =
   | { type: "otherComputerRead"; text: string }
   // `homeId`: the listed computer whose page the code was pasted on, connected again where it is.
   | { type: "otherComputerConnect"; text: string; by?: string; homeId?: string }
+  /** Ends the wait for a yes of the setup under way (`MachineState.setup`), of either kind. */
+  | { type: "otherComputerCancel" }
   | { type: "otherComputerUse"; computer: "this" | "other" }
   | { type: "otherComputerForget"; homeId?: string }
   /**
@@ -345,9 +357,11 @@ export type BridgeCommand =
    * the desktop host alone, each for the person's press: look at it now; connect to it again
    * (`sharing`: the button said it turns its sharing on); open Clawtrate without it; and remove it
    * from this app while the app is open on it. `drawn`: what the screen showed when it was pressed.
-   * `backgroundEngineCheck` is a screen's own look as it opens, which only tells what it finds.
+   * `backgroundEngineCheck` is a screen's own look as it opens, which only tells what it finds, and
+   * `backgroundEngineCancel` ends its wait for a yes (`BackgroundEngine.join`).
    */
   | { type: "backgroundEngineCheck" }
+  | { type: "backgroundEngineCancel" }
   | { type: "backgroundEngineLook" }
   | { type: "backgroundEngineConnect"; drawn: BackgroundEngineDrawn; sharing: boolean }
   | { type: "backgroundEngineWithout"; drawn: BackgroundEngineDrawn }
@@ -394,7 +408,26 @@ export type BridgeCommand =
   | { type: "pairedDevices" }
   | { type: "pairedDeviceRename"; stamp: DevicesStamp; deviceId: string; name: string }
   | { type: "pairedDeviceRemove"; stamp: DevicesStamp; deviceId: string }
-  | { type: "pairedDeviceMark"; stamp: DevicesStamp; deviceId: string; mine: boolean }
+  // `code`: what that device shows, for `mine: true`, which the engine takes only with it.
+  | {
+      type: "pairedDeviceMark";
+      stamp: DevicesStamp;
+      deviceId: string;
+      mine: boolean;
+      code?: string;
+    }
+  /**
+   * This device's own mark on the engine in use: read it, make a code to be marked with, wait for
+   * how that code's request ended, open this Mac's Terminal with its line, or take the mark back.
+   * The Terminal is asked for by the computer's id: the host has the line, and takes none.
+   */
+  | { type: "ownMark" }
+  | { type: "ownMarkCode" }
+  | { type: "ownMarkEnd"; id: string }
+  | { type: "ownMarkTerminal"; homeId: string }
+  | { type: "ownMarkDrop" }
+  /** The notice of another device marked as the owner's own was said (`deviceMarked`). */
+  | { type: "dismissDeviceMarked"; id: string }
   /**
    * The computers that run the engine in use's bots (`work-machines.ts`): make a code for another
    * to join, or remove one.
@@ -519,6 +552,13 @@ export type BridgeCommand =
   | { type: "setReaction"; key: string; messageId: string; emoji: string; remove: boolean }
   /** The "Turn time limit", in minutes, for every run this client starts (F-100). */
   | { type: "setTurnLimit"; minutes: number }
+  /**
+   * What the engine says of T3 Code on its computer, for its row under Connections: whether it is
+   * there, and why this connection may not turn it on or off for the bots.
+   */
+  | { type: "lookT3Code"; stamp: HelloStamp }
+  /** Turns T3 Code on or off for every bot of the engine, its owner alone. One press, one write. */
+  | { type: "setT3Code"; on: boolean; stamp: HelloStamp }
   /** Clawtrate's guides in the bots' `AGENTS.md`, read now (guides.ts). */
   | { type: "readBotGuides" }
   /**
@@ -683,6 +723,19 @@ export type BridgeCommand =
       before?: ExchangePlace;
       startedKey?: string;
     }
+  /**
+   * What the bots asked from `key`, a bot team's open chat, said and asked for there, each from its
+   * own task, paged as `readExchange` is. With `startedKey`, only that task's.
+   */
+  | {
+      type: "readTeamEntries";
+      key: string;
+      stamp: GatewayStamp;
+      before?: ExchangePlace;
+      startedKey?: string;
+    }
+  /** Where each bot asked from that chat stands. */
+  | { type: "readTeamAsked"; key: string; stamp: GatewayStamp }
   /** One of a task's files, by the path its list gave, from the reader its place allows. */
   | { type: "readTaskFile"; key: string; path: string }
   | { type: "listMemory"; botId: string }
@@ -1270,6 +1323,8 @@ export type BridgeCommand =
       stamp: GatewayStamp;
     }
   | { type: "setBotComputer"; botId: string; on: boolean; stamp: GatewayStamp }
+  /** What the bot may do on the engine's Mac (`Bot.macLevel`); refused by an engine without it. */
+  | { type: "setBotMacLevel"; botId: string; level: MacLevel; stamp: GatewayStamp }
   /** On the engine: whether the person's profile goes into the bot's turns. */
   | { type: "setBotUsesProfile"; botId: string; on: boolean; stamp: GatewayStamp }
   /** The bot's fast mode switch: `agents.entries.<bot>.fastModeDefault` alone (`fast-mode.ts`). */
@@ -1352,8 +1407,14 @@ export type BridgeCommand =
    */
   | { type: "undoBotSetting"; botId: string; changeId: string; stamp: GatewayStamp }
   /**
-   * On the engine: undo a change the bot made to how hard it thinks, its fast mode or its daily
-   * run limit, its line's `changeId` (`run-setting-changed`, or an item's `limitLowered`): what was
+   * On the engine: undo a bot's own change to View only, its `mac-view-only` line's `changeId`: it
+   * may control the Mac again, with the access it had then. Refused once the level changed again;
+   * `refusedUndoUnfinished` when it failed and pressing it again may work.
+   */
+  | { type: "undoMacLevel"; botId: string; changeId: string; stamp: GatewayStamp }
+  /**
+   * On the engine: undo a change the bot made to how hard it thinks, its fast mode or one of its
+   * limits, its line's `changeId` (`run-setting-changed`, or an item's `limitLowered`): what was
    * there before is put back. Refused once the
    * setting changed again, even back to what this change set, or for an effort its model no
    * longer offers.
@@ -1591,6 +1652,11 @@ export type BridgeCommand =
       base: SidebarPrefs | null;
       stamp?: GatewayStamp;
     }
+  /**
+   * Stop computer use, as the menu bar of the engine's Mac does it, for the bot of this task. It
+   * stops nothing once another bot has the Mac.
+   */
+  | { type: "stopMac"; key: string; stamp: GatewayStamp }
   | { type: "viewMac"; key: string; full: boolean; view?: string; stamp: HelloStamp }
   | { type: "controlMac"; take: boolean; remote?: MacTarget; stamp: HelloStamp }
   | { type: "inputMac"; remote: MacTarget; frameId: string; input: MacInput; stamp: HelloStamp }
@@ -1722,6 +1788,12 @@ export type BridgeCommand =
    * time: what comes back is read from `serviceLinks.linking`.
    */
   | { type: "startServiceLink"; service: ChatServiceName; stamp: HelloStamp }
+  /**
+   * Starts linking a channel in Slack, for the person's own conversation there (`linkId`): the
+   * engine waits for them to mention the app in it. Where the channel service can't do that yet,
+   * Slack opens in the browser, as `startServiceLink` opens it.
+   */
+  | { type: "linkServiceChannel"; linkId: string; stamp: HelloStamp }
   /** Ends the linking under way, wherever it is. Nothing is linked and nothing else changes. */
   | { type: "cancelServiceLink"; stamp: HelloStamp }
   /**
@@ -1779,6 +1851,19 @@ export type BridgeCommand =
   | { type: "retryServiceLinks"; stamp: HelloStamp }
   /** The person who made a link ends it: new messages and replies that wait stop. */
   | { type: "unlinkService"; linkId: string; reviewed: number; stamp: HelloStamp }
+  /** What waits for the person from Slack and Discord in a task, and what became of it. */
+  | { type: "readServiceWaits"; key: string; stamp: HelloStamp }
+  /**
+   * What the person chose on one of them. `digest` names the exact reply a Post was pressed under;
+   * null for every other choice, which names only the one it is about.
+   */
+  | {
+      type: "decideServiceWait";
+      seq: number;
+      decision: ServiceWaitDecision;
+      digest: string | null;
+      stamp: HelloStamp;
+    }
   // The bot teams of an engine that keeps them (`ConnectionState.botTeams`), read from the state.
   /**
    * Makes a bot team, and answers with its id. `proposal`: the card it was reviewed on, which keeps
@@ -1974,6 +2059,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setupCancelCode: SetupCodeAnswer;
   otherComputerRead: OtherComputerRead;
   otherComputerConnect: OtherComputerAnswer;
+  otherComputerCancel: void;
   otherComputerUse: void;
   otherComputerForget: MachineResult;
   otherComputerRename: MachineResult;
@@ -1981,6 +2067,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   retryBotHome: void;
   otherComputerPhoneCode: OtherComputerPhoneCode;
   backgroundEngineCheck: void;
+  backgroundEngineCancel: void;
   backgroundEngineLook: BackgroundEngineAnswer;
   backgroundEngineConnect: BackgroundEngineAnswer;
   backgroundEngineWithout: BackgroundEngineAnswer;
@@ -2003,6 +2090,13 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   pairedDeviceRename: PairedDeviceChange;
   pairedDeviceRemove: PairedDeviceChange;
   pairedDeviceMark: PairedDeviceChange;
+  ownMark: OwnMark;
+  ownMarkCode: OwnMarkCode;
+  ownMarkEnd: OwnMarkEnd;
+  /** Whether Terminal opened with it. */
+  ownMarkTerminal: boolean;
+  ownMarkDrop: PairedDeviceChange;
+  dismissDeviceMarked: void;
   workCode: WorkCode;
   workMachineRemove: WorkMachineRemoval;
   moveBots: MoveStart;
@@ -2026,6 +2120,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   answerLateQuestion: { messageId: string };
   setReaction: void;
   setTurnLimit: void;
+  lookT3Code: T3CodeLook;
+  setT3Code: void;
   readBotGuides: BotGuidesAnswer;
   undoSkillChange: { undone: boolean };
   setShowChannelChats: void;
@@ -2067,6 +2163,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   listTaskFiles: TaskFileList;
   listHandedFiles: HandedFileList;
   readExchange: ExchangeRead;
+  readTeamEntries: TeamEntriesRead;
+  readTeamAsked: TeamAskedRead;
   readTaskFile: FileRead;
   listMemory: MemoryList;
   listMemoryItems: MemoryItems;
@@ -2202,6 +2300,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   putBackModel: void;
   setBotEffort: void;
   setBotComputer: void;
+  setBotMacLevel: void;
   setBotUsesProfile: void;
   setBotRules: void;
   removeAllowedAction: void;
@@ -2222,6 +2321,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   undoRunsOn: void;
   undoSubscriptionAdd: void;
   undoBotSetting: void;
+  undoMacLevel: void;
   undoRunSetting: void;
   undoRoutineChange: void;
   listBotSkills: BotSkills;
@@ -2277,6 +2377,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   deleteTask: void;
   listArchived: ArchivedList;
   changeSidebar: void;
+  /** False when that bot no longer had the Mac, so nothing was stopped. */
+  stopMac: boolean;
   viewMac: MacView;
   controlMac: boolean;
   /** `own-window`: it would have landed in Clawtrate, so it wasn't sent. Control stays. */
@@ -2312,6 +2414,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readGoogleActivity: GoogleActivity[];
   readGoogleSendActivity: GoogleSendActivity[];
   startServiceLink: void;
+  linkServiceChannel: void;
   cancelServiceLink: void;
   confirmServiceLink: void;
   changeServiceLinkBot: void;
@@ -2321,6 +2424,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   changeServiceLinkPlace: void;
   retryServiceLinks: void;
   unlinkService: void;
+  readServiceWaits: ServiceWaitCard[];
+  decideServiceWait: void;
   createBotTeam: { teamId: string };
   updateBotTeam: void;
   removeBotTeam: void;
@@ -3276,7 +3381,7 @@ function botId(value: unknown): string {
 
 /** A bot team as New team and Edit team send it. What each part may be is the engine's to refuse. */
 function botTeamSettings(value: unknown): BotTeamSettings {
-  const { name, goal, example, leadBotId, members } = record(value, "team");
+  const { name, goal, example, leadBotId, route, members } = record(value, "team");
   if (!Array.isArray(members) || members.length > BOT_TEAM_MAX_BOTS)
     throw new Error("invalid team");
   return {
@@ -3284,6 +3389,7 @@ function botTeamSettings(value: unknown): BotTeamSettings {
     goal: shortText(goal, BOT_TEAM_GOAL_MAX_CHARS * 2, "goal"),
     example: shortText(example, BOT_TEAM_GOAL_MAX_CHARS * 2, "example task"),
     leadBotId: botId(leadBotId),
+    route: oneOf(route, ["lead", "open"] as const, "route"),
     members: members.map((each) => {
       const member = record(each, "team");
       return {
@@ -3785,6 +3891,8 @@ function drawnOf(value: unknown): BackgroundEngineDrawn {
   };
 }
 
+const SERVICE_WAIT_DECISIONS = ["answer", "post", "again", "dismiss"] as const;
+
 function oneOf<T extends string>(value: unknown, options: readonly T[], what: string): T {
   if (!options.includes(value as T)) throw new Error(`invalid ${what}`);
   return value as T;
@@ -3987,8 +4095,6 @@ function exchangePlace(value: unknown): ExchangePlace {
   if (!Number.isSafeInteger(at) || !Number.isSafeInteger(n)) throw new Error("invalid place");
   return { at, n };
 }
-
-const CHAT_SERVICES: readonly ChatServiceName[] = ["slack", "discord"];
 
 /** Validate an untrusted command from a renderer before it reaches the client. */
 export function parseBridgeCommand(value: unknown): BridgeCommand {
@@ -4523,6 +4629,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         effort: id(command.effort, "effort"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "setBotMacLevel":
+      if (command.level !== "control" && command.level !== "view")
+        throw new Error("invalid Mac level");
+      return {
+        type: "setBotMacLevel",
+        botId: botId(command.botId),
+        level: command.level,
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "setBotComputer":
     case "setBotUsesProfile":
     case "setBotFastMode":
@@ -4636,6 +4751,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "undoLearnedSkill":
     case "undoBotSetting":
+    case "undoMacLevel":
     case "undoRunSetting":
       return {
         type: command.type,
@@ -5145,8 +5261,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "phoneWifiOn":
     case "sharingOff":
     case "engineKeyRenew":
+    case "otherComputerCancel":
       return { type: command.type };
     case "backgroundEngineCheck":
+    case "backgroundEngineCancel":
     case "backgroundEngineLook":
       return { type: command.type };
     case "backgroundEngineConnect":
@@ -5202,12 +5320,24 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "pairedDeviceMark":
       if (typeof command.mine !== "boolean") throw new Error("Invalid choice.");
+      if (command.code !== undefined && (!command.mine || !isMarkCode(command.code)))
+        throw new Error("Invalid code.");
       return {
         type: "pairedDeviceMark",
         stamp: devicesStampOf(command.stamp),
         deviceId: deviceIdOf(command.deviceId),
         mine: command.mine,
+        ...(command.code !== undefined && { code: command.code }),
       };
+    case "ownMark":
+    case "ownMarkCode":
+    case "ownMarkDrop":
+      return { type: command.type };
+    case "ownMarkEnd":
+    case "dismissDeviceMarked":
+      return { type: command.type, id: id(command.id, "mark") };
+    case "ownMarkTerminal":
+      return { type: "ownMarkTerminal", homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
     case "moveBots": {
       const { botIds } = command;
       if (
@@ -5324,6 +5454,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (typeof command.minutes !== "number" || !Number.isInteger(command.minutes))
         throw new Error("invalid turn limit");
       return { type: "setTurnLimit", minutes: command.minutes };
+    case "lookT3Code":
+      only(command, ["type", "stamp"]);
+      return { type: command.type, stamp: phoneStampOf(command.stamp) };
+    case "setT3Code":
+      only(command, ["type", "on", "stamp"]);
+      return { type: command.type, on: flag(command.on), stamp: phoneStampOf(command.stamp) };
     case "readBotGuides":
       return { type: "readBotGuides" };
     case "undoSkillChange":
@@ -5592,6 +5728,22 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         attachmentIds: ids.map((each) => id(each, "attachment id")),
       };
     }
+    case "readTeamEntries": {
+      const { before, startedKey } = command;
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        stamp: gatewayStampOf(command.stamp),
+        ...(before === undefined ? {} : { before: exchangePlace(before) }),
+        ...(startedKey === undefined ? {} : { startedKey: sessionKey(startedKey) }),
+      };
+    }
+    case "readTeamAsked":
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "readRunRaw":
       return {
         type: "readRunRaw",
@@ -5885,6 +6037,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         key: sessionKey(command.key),
         ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
+      };
+    case "stopMac":
+      return {
+        type: "stopMac",
+        key: sessionKey(command.key),
+        stamp: gatewayStampOf(command.stamp),
       };
     case "viewMac":
       if (typeof command.full !== "boolean") throw new Error("invalid view");
@@ -6187,6 +6345,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
         stamp: phoneStampOf(command.stamp),
       };
+    case "linkServiceChannel":
     case "readServiceChannels":
       only(command, ["type", "linkId", "stamp"]);
       return {
@@ -6214,6 +6373,26 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
         stamp: phoneStampOf(command.stamp),
       };
+    case "readServiceWaits":
+      only(command, ["type", "key", "stamp"]);
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "decideServiceWait": {
+      only(command, ["type", "seq", "decision", "digest", "stamp"]);
+      const decision = oneOf(command.decision, SERVICE_WAIT_DECISIONS, "decision");
+      // A Post names what it was pressed under, and nothing else does.
+      if ((decision === "post") !== (command.digest !== null)) throw new Error("invalid digest");
+      return {
+        type: command.type,
+        seq: count(command.seq, Number.MAX_SAFE_INTEGER, "message"),
+        decision,
+        digest: command.digest === null ? null : id(command.digest, "digest"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    }
     case "changeBudget":
       return { type: "changeBudget", change: budgetChange(command.change) };
     case "refreshUsage":
@@ -6447,6 +6626,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
 export type ServicePage = {
   url: string;
   request: string;
+  service: ChatServiceName;
+  /** The id of the engine that began it, where the question that follows stands. */
+  engine: string;
+  /**
+   * Where the engine last said it stands: `waiting` for the browser, also while the engine can't be
+   * reached; `on`, past that; `over`, with nothing linked, or another in its place.
+   */
+  stands(): "waiting" | "on" | "over";
   /** Goes to the engine that began it, from the device that did. */
   finish(code: string): Promise<void>;
 };

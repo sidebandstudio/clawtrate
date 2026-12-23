@@ -154,15 +154,22 @@ static BOOL driverInFront(void) {
     return app && [program hasPrefix:app] && [program.lastPathComponent isEqualToString:@"cua-driver"];
 }
 
-// How often each kind of press and the scroll were used so far, and the seconds since any input, by a
-// person or a program. macOS keeps these for the whole login. Never a key, a place or an app.
+// How often each kind of press and the scroll were used so far, how often the pointer moved, and the
+// seconds since any input, by a person or a program. macOS keeps these for the whole login. Never a
+// key, a place or an app.
 static void inputUse(void) {
     const CGEventSourceStateID all = kCGEventSourceStateCombinedSessionState;
     const CGEventType kinds[] = {kCGEventKeyDown, kCGEventLeftMouseDown, kCGEventRightMouseDown,
         kCGEventOtherMouseDown, kCGEventScrollWheel};
+    // With a button held, macOS counts a move as a drag of that button.
+    const CGEventType moves[] = {kCGEventMouseMoved, kCGEventLeftMouseDragged,
+        kCGEventRightMouseDragged, kCGEventOtherMouseDragged};
+    uint32_t moved = 0;
     for (size_t i = 0; i < sizeof(kinds) / sizeof(*kinds); i++)
         printf("%u ", CGEventSourceCounterForEventType(all, kinds[i]));
-    printf("%.3f\n", CGEventSourceSecondsSinceLastEventType(all, kCGAnyInputEventType));
+    for (size_t i = 0; i < sizeof(moves) / sizeof(*moves); i++)
+        moved += CGEventSourceCounterForEventType(all, moves[i]);
+    printf("%u %.3f\n", moved, CGEventSourceSecondsSinceLastEventType(all, kCGAnyInputEventType));
 }
 
 // `k` asks about a key. `p` and a point in screen points ask about a press. `f` asks whether the

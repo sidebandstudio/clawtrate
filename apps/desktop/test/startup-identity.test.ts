@@ -416,6 +416,8 @@ vi.mock("../src/host/runtime.ts", async () => {
             setSetup() {},
             // The engine's word that a code was redeemed, followed for Connect a phone.
             onDevicePaired: () => () => {},
+            // Another device marked as the person's own, said once (#4146).
+            onDeviceMarked: () => () => {},
             // What a bot asks of the person's computers, carried out by the app (#3873).
             carryComputers: () => () => {},
           }),
@@ -555,6 +557,7 @@ describe("this Mac's background engine as the app starts", () => {
       store: { ...(store as object) },
       left: () => {},
       attach: () => {},
+      quit: async () => {},
     }));
     vi.doMock("../src/host/this-mac.ts", () => ({ openThisMac }));
     vi.doMock("../src/engine/mode.ts", async (importOriginal) => ({
@@ -600,33 +603,15 @@ describe("this Mac's background engine as the app starts", () => {
     expect(computers.mock.calls[0]![0].left).toBe(left);
   });
 
-  it("#4124: with one joined the app's own engine isn't started, the menu bar has Clawtrate, and the first quit asks once", async () => {
+  it("#4124: with one joined the app's own engine isn't started, the menu bar has Clawtrate, and a quit asks nothing", async () => {
     recorded.tasks = { a: [{ key: "one", botId: "a", status: "running" } as Task] };
     const { engine, stop } = await switchedOn(true, true, true);
     expect(engine).not.toHaveBeenCalled();
-    const last = () => recorded.tray?.at(-1)?.label;
-    expect(last()).toBe("Quit Clawtrate");
-    // Cancel is no quit. The background engine isn't answering here, so nothing says its bots work.
-    recorded.ask.mockReturnValue(2);
-    const preventDefault = vi.fn();
-    emit("before-quit", { preventDefault });
-    expect(preventDefault).toHaveBeenCalledOnce();
-    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith({
-      message: "Quit Clawtrate?",
-      detail: "Notifications on this Mac stop until you open Clawtrate again.",
-      buttons: ["Keep in menu bar", "Quit", "Cancel"],
-      defaultId: 0,
-      cancelId: 2,
-    });
-    expect(stop).not.toHaveBeenCalled();
-    // Quit is held until the engines were heard, then begins again and asks no more.
-    recorded.ask.mockReturnValue(1);
-    const quits = recorded.quits;
-    emit("before-quit", { preventDefault });
-    await vi.waitFor(() => expect(recorded.quits).toBe(quits + 1));
-    emit("before-quit", { preventDefault });
+    // It isn't answering here, so it may have bots to tell of.
+    expect(recorded.tray?.at(-1)?.label).toBe("Quit and stop notifications on this Mac");
+    emit("before-quit", { preventDefault: vi.fn() });
     await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
-    expect(recorded.ask).toHaveBeenCalledTimes(2);
+    expect(recorded.ask).not.toHaveBeenCalled();
   });
 });
 
@@ -1058,6 +1043,30 @@ it("#4249: a Google sign-in is looked at again on a new page, a closed window, a
   ).toBe(1);
   expect(looks(() => commit(window, PAGE))).toBe(1);
   expect(looks(() => close(window))).toBe(1);
+});
+
+it("#4124: a page that reloads, crashes or goes leaves the change to the computers it pressed for", async () => {
+  const machines = await import("../src/host/machines.ts");
+  const { withMachines } = machines;
+  let leave = vi.fn();
+  vi.spyOn(machines, "withMachines").mockImplementation(async (options) => {
+    const made = await withMachines(options);
+    leave = vi.spyOn(made.setup, "leave");
+    return made;
+  });
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  const window = await startWith("darwin", []);
+  leave.mockClear();
+  commit(window, PAGE);
+  expect(leave).toHaveBeenCalledTimes(1);
+  moveWithin(window, `${PAGE}#here`);
+  expect(leave).toHaveBeenCalledTimes(1);
+  window.webContents.emit("render-process-gone", {}, { reason: "crashed" });
+  expect(leave).toHaveBeenCalledTimes(2);
+  window.webContents.emit("destroyed");
+  expect(leave).toHaveBeenCalledTimes(3);
 });
 
 it("#4249: a Google command from an old window snapshot is answered with a kind", async () => {

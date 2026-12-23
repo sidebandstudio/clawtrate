@@ -18,7 +18,7 @@ import {
 } from "../src/update-calls.ts";
 import { callScope } from "../src/wire/scopes.ts";
 import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
-import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 import type * as UpdateCalls from "../src/update-calls.ts";
 
 // The calls as they are with the switch on; `update-switch.test.ts` has the engine with it off.
@@ -42,7 +42,7 @@ const callers = (start: StartUpdate | undefined, running = false) =>
     record: { turnsRunning: () => running },
     home: "/engine/home",
     ...(start && { start }),
-  });
+  }).callers;
 
 describe("engine.update", () => {
   it("refuses while a turn runs and starts nothing, unless asked to update now", async () => {
@@ -72,6 +72,45 @@ describe("engine.update", () => {
     expect(starts[1]!.args).toEqual(["--home", "/engine/home", "--now", "--json"]);
   });
 
+  it("#4704: says while its update waits for turns, and ends the wait when an app asks to update now", async () => {
+    const { start, starts } = standIn();
+    let running = true;
+    const updates = updateCallers({
+      record: { turnsRunning: () => running },
+      home: "/engine/home",
+      start,
+    });
+    const told: boolean[] = [];
+    updates.subscribe(() => told.push(updates.waits()));
+    // An update run from a terminal waits as the engine's turns say, and no app is told.
+    expect(updates.turnsWait()).toBe(true);
+    expect(updates.waits()).toBe(false);
+    running = false;
+    const first = updates.callers["engine.update"]!({}, signal);
+    await expect.poll(() => starts.length).toBe(1);
+    // A turn started during the download, and the program waits for it.
+    running = true;
+    expect(updates.turnsWait()).toBe(true);
+    expect(updates.waits()).toBe(true);
+    // Another device's Update now joins the run and ends the wait at the program's next ask.
+    const now = updates.callers["engine.update"]!({ now: true }, signal);
+    expect(updates.waits()).toBe(false);
+    expect(updates.turnsWait()).toBe(false);
+    expect(starts).toHaveLength(1);
+    starts[0]!.answer('{"refused":"no-feed"}\n');
+    const answer = { value: { result: "failed", reason: "no-feed" } };
+    expect(await first).toEqual(answer);
+    expect(await now).toEqual(answer);
+    expect(told).toEqual([true, false]);
+    // The next run waits for turns again.
+    running = false;
+    void updates.callers["engine.update"]!({}, signal);
+    await expect.poll(() => starts.length).toBe(2);
+    running = true;
+    expect(updates.turnsWait()).toBe(true);
+    expect(updates.waits()).toBe(true);
+  });
+
   it("runs one at a time: a second call, turns running or not, gets the first one's answer", async () => {
     const { start, starts } = standIn();
     let running = false;
@@ -79,7 +118,7 @@ describe("engine.update", () => {
       record: { turnsRunning: () => running },
       home: "/engine/home",
       start,
-    });
+    }).callers;
     const first = calls["engine.update"]!({}, signal);
     await expect.poll(() => starts.length).toBe(1);
     running = true;
@@ -220,6 +259,55 @@ describe("on the wire", () => {
     expect(await status()).toMatchObject({ ok: true, turnsRunning: false });
     sendMessage(record, taskIdOf(createTask(record)), "send-1");
     expect(await status()).toMatchObject({ ok: true, turnsRunning: true });
+  });
+
+  it("#4704: the control socket answers an update's ask as it waits from the update, refusing other marks", async () => {
+    const owner = {
+      sharing: () => ({ on: false, devices: 0 }),
+      tunnel: () => undefined,
+      lan: () => undefined,
+    } as unknown as ServerOwner;
+    // As an engine whose update an app asked to go now: its turns run, but the update waits no more.
+    const engine = { port: 1, engineId: "e", owner, turnsRunning: (waiting: boolean) => !waiting };
+    const clock = { after: () => () => {} };
+    const status = (line: string) => answerControl(engine, line, signal, clock);
+    expect(await status('{"request":"status"}')).toMatchObject({ ok: true, turnsRunning: true });
+    expect(await status('{"request":"status","waiting":true}')).toMatchObject({
+      ok: true,
+      turnsRunning: false,
+    });
+    expect(await status('{"request":"status","waiting":false}')).toEqual({
+      ok: false,
+      reason: "unknown request",
+    });
+  });
+
+  it("#4704: the shell says while the engine's update waits for turns, until an app asks to update now", async () => {
+    const record = testRecord();
+    const { start, starts } = standIn();
+    const updates = updateCallers({ record, home: "/engine/home", start });
+    const server = await serve(record, { callers: updates.callers, updates });
+    const me = await owner(server.port);
+    const until = async (found: (frame: Frame) => boolean) => {
+      for (;;) {
+        const frame = await me.next();
+        if (found(frame)) return frame;
+      }
+    };
+    me.send({ t: "follow", stream: "shell" });
+    expect(await until((frame) => frame.t === "shell")).not.toHaveProperty("updateWaits");
+    me.send({ t: "call", id: "update", kind: "engine.update", payload: {} });
+    await expect.poll(() => starts.length).toBe(1);
+    sendMessage(record, taskIdOf(createTask(record)), "send-1");
+    expect(updates.turnsWait()).toBe(true);
+    await until((frame) => frame.t === "shell" && frame.updateWaits === true);
+    me.send({ t: "call", id: "now", kind: "engine.update", payload: { now: true } });
+    await until((frame) => frame.t === "shell" && !("updateWaits" in frame));
+    expect(updates.turnsWait()).toBe(false);
+    starts[0]!.answer('{"refused":"no-feed"}\n');
+    const failed = { ok: true, value: { result: "failed", reason: "no-feed" } };
+    expect(await until((frame) => frame.id === "update")).toMatchObject(failed);
+    expect(await until((frame) => frame.id === "now")).toMatchObject(failed);
   });
 
   /** A record with one turn begun, and on it each of `asks` open, a question or an approval. */

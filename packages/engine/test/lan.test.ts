@@ -147,6 +147,8 @@ async function engineIn(
     env: {},
     clock,
     lan,
+    // The port it keeps for a paired device is one no other test's server is given meanwhile.
+    ...(!existsSync(home) && { port: await freePort() }),
     log: (line) => lines.push(line),
   });
   onTestFinished(() => engine.close());
@@ -487,9 +489,12 @@ describe("the listener on the local network", () => {
       codeOf(await ask(me, "device.code.create")),
     );
     const { id } = (frame as { device: { id: string } }).device;
-    expect(await ask(me, "device.owner.set", { deviceId: id, ownerDevice: true })).toEqual({
+    device.send({ t: "call", id: "code", kind: "device.owner.ask", payload: {} });
+    const code = codeOf(await device.next());
+    expect(await ask(me, "device.owner.set", { deviceId: id, ownerDevice: true, code })).toEqual({
       value: null,
     });
+    expect(await device.next()).toEqual({ t: "device.mark.ended", end: "marked" });
     device.send({
       t: "call",
       id: "mark",

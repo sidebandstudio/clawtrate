@@ -1,11 +1,14 @@
 // The skills bots share, through the bridge's commands, on a real engine in this process: what
 // Settings › Skills reads and what each press there does.
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { refusedOwnSkill, type BridgeCommand, type SkillLibrary } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { bot, connected, engine, peer, stamp } from "./engine.ts";
+import { RETRY_FIRST_MS } from "../src/index.ts";
+import { bot, connected, engine, peer, stamp, until } from "./engine.ts";
 
 async function twoBots() {
-  const { address, clock } = await engine([]);
+  const { address, clock, home, close } = await engine([]);
   const me = await peer(address);
   const [ada, otto] = [await bot(me), await bot(me, "Otto")];
   const add = (botId: string, name: string, text: string) =>
@@ -14,7 +17,7 @@ async function twoBots() {
       ...{ botId, name, description: "Reads the tide.", text, stamp: stamp(me.client) },
     });
   const list = (): Promise<SkillLibrary> => me.apply({ type: "listSharedSkills" });
-  return { me, address, clock, ada, otto, add, list, now: () => stamp(me.client) };
+  return { me, address, clock, home, close, ada, otto, add, list, now: () => stamp(me.client) };
 }
 
 describe("the skills bots share, through the bridge", () => {
@@ -31,6 +34,41 @@ describe("the skills bots share, through the bridge", () => {
     });
     await connected(older.client);
     expect(older.client.state.connection).toMatchObject({ library: false, libraryOwn: false });
+  });
+
+  it("#3617: a Member's app reads the shared skills and the bots' own, and is given none that is deleted", async () => {
+    const { me, address, home, close, ada, otto, add, now } = await twoBots();
+    for (const name of ["tide", "wind"]) await add(ada, name, "Ask which harbor.\n");
+    await add(otto, "rain", "Ask which day.\n");
+    const share = (name: string) =>
+      me.apply({ type: "shareSkill", ...{ name, from: { botId: ada }, botIds: [], stamp: now() } });
+    await share("tide");
+    const { skillId } = await share("wind");
+    await me.apply({ type: "deleteSharedSkill", skillId, stamp: now() });
+
+    const { code } = (await me.client.call("device.code.create", {})) as { code: string };
+    const sam = await peer(address, { pair: { code, name: "Sam's laptop" } });
+    await connected(sam.client);
+    const list = (): Promise<SkillLibrary> => sam.apply({ type: "listSharedSkills" });
+    expect((await list()).deleted).toMatchObject([{ id: skillId }]);
+    // No command adds a person yet: a stand-in, written into the rows while no engine has them open.
+    await close();
+    await until(sam.client, (state) => state.connection.status === "reconnecting");
+    const db = new DatabaseSync(join(home, "record.sqlite"));
+    db.exec(`
+      INSERT INTO people (id, name, role, added_at) VALUES ('sam', 'Sam', 'member', 0);
+      UPDATE devices SET person_id = 'sam';
+    `);
+    db.close();
+    sam.routeTo(await engine([], { home }));
+    sam.clock.advance(RETRY_FIRST_MS);
+    await until(sam.client, (state) => state.connection.hello === 2);
+    expect(sam.client.state.connection.scopes).toEqual(["read", "operate"]);
+    expect(await list()).toMatchObject({
+      shared: [{ name: "tide" }],
+      own: [{ botId: otto, name: "rain" }],
+      deleted: [],
+    });
   });
 
   it("#4321: a bot's own skill is shared, read, changed and turned off, and the list says how each bot stands with it", async () => {

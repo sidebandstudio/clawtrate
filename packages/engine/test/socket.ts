@@ -43,10 +43,16 @@ export async function peerOf(socket: WebSocket) {
   const texts: string[] = [];
   const queue: Frame[] = [];
   const waiting: ((frame: Frame) => void)[] = [];
+  // Frames taken here never come from `next`: `call`'s answers, and how a mark's request ended.
+  const calls = new Map<unknown, (frame: Frame) => void>();
+  let marking = false;
   socket.on("message", (data) => {
     const text = String(data);
     texts.push(text);
     const frame = JSON.parse(text) as Frame;
+    const called = frame.t === "answer" ? calls.get(frame.id) : undefined;
+    if (called !== undefined) return called(frame);
+    if (marking && frame.t === "device.mark.ended") return;
     const waiter = waiting.shift();
     if (waiter) waiter(frame);
     else queue.push(frame);
@@ -65,6 +71,14 @@ export async function peerOf(socket: WebSocket) {
     next: (): Promise<Frame> => {
       const frame = queue.shift();
       return frame ? Promise.resolve(frame) : new Promise((resolve) => waiting.push(resolve));
+    },
+    /** A call and its answer, with the frames for `next` left as they are. */
+    call: (kind: string, payload: Frame = {}): Promise<Frame> => {
+      const id = `aside-${calls.size}`;
+      const answer = new Promise<Frame>((resolve) => calls.set(id, resolve));
+      if (kind === "device.owner.ask") marking = true;
+      socket.send(JSON.stringify({ t: "call", id, kind, payload }));
+      return answer;
     },
   };
 }
@@ -93,6 +107,17 @@ export async function owner(port: number, kinds: readonly string[] | null = KNOW
     expect(await peer.next()).toMatchObject({ t: "answer", id: "kinds-named", ok: true });
   }
   return peer;
+}
+
+/**
+ * The owner's app `me` marks the device `peer` is as theirs, or no longer, with the code it shows;
+ * what either is sent meanwhile is left for its `next`.
+ */
+export async function markOwn(me: Peer, peer: Peer, deviceId: string, ownerDevice = true) {
+  const asked = ownerDevice ? await peer.call("device.owner.ask") : undefined;
+  const code = asked && (asked.value as Frame).code;
+  const payload = { deviceId, ownerDevice, ...(code !== undefined && { code }) };
+  expect(await me.call("device.owner.set", payload)).toMatchObject({ ok: true });
 }
 
 /** Writes `request` on a plain TCP socket and returns all it is sent until the server closes it. */

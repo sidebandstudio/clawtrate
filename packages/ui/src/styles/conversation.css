@@ -510,16 +510,16 @@ button.status-line[data-tool]:hover > .status-meter {
   opacity: 0.9;
 }
 
-/* In a run that called a Clawtrate tool the line opens in place to the run's actions: a chevron
-   at its end points down and turns up as it opens (transform alone), and the panel rises in. */
+/* A line that folds its run's actions opens in place to them: a chevron at its end points right
+   and turns down as it opens, as on the line the run ends with (actions.css), and the panel
+   rises in. */
 .status-chevron {
   flex: none;
   width: 12px;
   height: 12px;
   margin-left: -2px;
   color: var(--text-faint);
-  transform: rotate(90deg);
-  transition: transform var(--dur-base) var(--ease-out);
+  transition: transform var(--dur-quick) var(--ease-out);
 }
 
 .status-meter > .status-chevron {
@@ -527,13 +527,19 @@ button.status-line[data-tool]:hover > .status-meter {
 }
 
 .status-line[aria-expanded="true"] .status-chevron {
-  transform: rotate(-90deg);
+  transform: rotate(90deg);
 }
 
 .status-panel {
   max-width: 640px;
   margin: 2px 0 0 36px;
   animation: panel-in var(--dur-base) var(--ease-out) both;
+}
+
+/* The run's block lies where the finished run's line has it. */
+.status-panel:has(> .run-actions) {
+  max-width: none;
+  margin: 0;
 }
 
 @keyframes panel-in {
@@ -768,6 +774,11 @@ button.status-line[data-tool]:hover > .status-meter {
 
 .turn[data-role="user"] > .msg-caption {
   justify-content: flex-end;
+}
+
+/* Where a message came from, over it. */
+.msg-caption[data-over] {
+  margin: 0 0 4px;
 }
 
 .msg-caption[data-tone="danger"] > span:first-child {
