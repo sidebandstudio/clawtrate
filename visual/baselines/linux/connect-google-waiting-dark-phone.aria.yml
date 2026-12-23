@@ -1,0 +1,21 @@
+- status
+- region "Connections":
+  - button "Back to settings"
+  - heading "Connections" [level=3]
+  - button "Activity"
+  - button "Add app"
+  - radiogroup "Show connections":
+    - radio "By app" [checked]
+    - radio "By bot"
+  - group "Connected apps":
+    - heading "Connected apps" [level=4]
+    - button "Google, desk@example.com No access": Google, desk@example.com desk@example.com No access
+    - button "Google, club@example.com No access": Google, club@example.com club@example.com · Waiting to confirm No access
+    - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
+  - dialog "Connect Google":
+    - heading "Connect Google" [level=2]
+    - button "Close"
+    - status: Finish signing in with Google in your browser.
+    - button "Cancel"
+  - status
+- status

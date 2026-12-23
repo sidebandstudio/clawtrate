@@ -1,0 +1,49 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Connections"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Connections":
+  - heading "Connections" [level=3]
+  - button "Activity"
+  - button "Add app"
+  - radiogroup "Show connections":
+    - radio "By app" [checked]
+    - radio "By bot"
+  - group "Connected apps":
+    - heading "Connected apps" [level=4]
+    - button "Google, desk@example.com No access": Google, desk@example.com desk@example.com No access
+    - button "Google, club@example.com No access": Google, club@example.com club@example.com · Waiting to confirm No access
+    - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
+  - dialog "Connect Google":
+    - heading "Connect Google" [level=2]
+    - button "Close"
+    - alert: Sign-in timed out. Try again.
+    - button "Close"
+    - button "Try again"
+  - status
+- status
