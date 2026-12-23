@@ -14,6 +14,8 @@ export type TeamChatView = {
   botIds: readonly string[];
   /** Takes the reader to a row, its name focused; `from`: the row a pill goes back to. */
   goTo: (row: string, from?: string) => void;
+  /** Keeps the reader where they are while a row above the end grows or shrinks. */
+  holdPlace: () => void;
   /** The row they were just taken to. */
   found: string | null;
 };

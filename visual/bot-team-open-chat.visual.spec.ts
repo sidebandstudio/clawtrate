@@ -377,14 +377,39 @@ test.describe("a team's open chat", () => {
     expect(rows[asked + 1]).toContain("Otto is listing them.");
   });
 
-  test("#4322: a long answer shows its start, and all of it on a press", async ({ page }) => {
+  test("#4322: a long answer shows its start, and all of it on a press, which keeps the reader's place", async ({
+    page,
+  }) => {
     await open(page, "long");
     const all = chat(page).getByRole("button", { name: "Show all of Otto's answer" });
     await expect(all).toHaveAttribute("aria-expanded", "false");
+    const name = said(page, "Otto").last().locator(".team-meta");
+    const before = (await name.boundingBox())!.y;
     await all.press("Enter");
     const less = chat(page).getByRole("button", { name: "Show less of Otto's answer" });
     await expect(less).toBeFocused();
+    expect((await name.boundingBox())!.y).toBe(before);
+    await chat(page).evaluate((element) => (element.scrollTop = element.scrollHeight));
     await expect(chat(page).getByText("No. 21 is the closest match.")).toBeInViewport();
+    await less.press("Enter");
+    await expect(all).toBeFocused();
+    await expect(all).toBeInViewport({ ratio: 1 });
+  });
+
+  test("#4322: what the lead asked opens in place at the chat's end, its line clear of the heading", async ({
+    page,
+  }) => {
+    await open(page, "closing");
+    const line = page.getByTestId("team-asked").locator("summary");
+    await line.click();
+    await expect(page.getByTestId("team-asked")).toHaveAttribute("open", "");
+    await expect(
+      chat(page).getByText("When can 14 Willow Lane be toured this week?"),
+    ).toBeVisible();
+    const heading = (await page.getByTestId("team-heading").boundingBox())!;
+    await expect
+      .poll(async () => (await line.boundingBox())!.y)
+      .toBeGreaterThanOrEqual(heading.y + heading.height);
   });
 
   test("#4322: a bot that wasn't given what was said is told of in the engine's words", async ({

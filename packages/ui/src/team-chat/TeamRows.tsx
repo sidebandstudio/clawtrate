@@ -311,7 +311,7 @@ function Folded({
   folds: boolean;
   children: ReactNode;
 }) {
-  const { taskKey } = useTeamChat();
+  const { taskKey, holdPlace } = useTeamChat();
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
@@ -341,7 +341,13 @@ function Folded({
           aria-expanded={open}
           aria-controls={id}
           aria-label={W.answerOf(bot, !open)}
-          onClick={() => setOpen(!open)}
+          onClick={({ currentTarget }) => {
+            holdPlace();
+            setOpen(!open);
+            // Folded from its end, the answer's place is above: the button comes along.
+            if (open)
+              requestAnimationFrame(() => currentTarget.scrollIntoView({ block: "nearest" }));
+          }}
         >
           {open ? "Show less" : "Show all"}
           <ChevronIcon />

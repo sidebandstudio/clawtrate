@@ -958,11 +958,13 @@ const TranscriptView = memo(function TranscriptView({
       const details = event.target as HTMLDetailsElement;
       if (details.open && details.contains(document.activeElement)) opened.current = details;
     };
-    // Before the press opens it: the block it opens to is then drawn under a line already held.
+    // Before the press opens it: what it opens to is then drawn under a line already held.
     const onPress = (event: Event) => {
-      const line = (event.target as Element).closest('.status-line[aria-expanded="false"]');
-      const run = runOfWorkingLine(line);
+      const target = event.target as Element;
+      const run = runOfWorkingLine(target.closest('.status-line[aria-expanded="false"]'));
+      const details = target.closest("summary")?.parentElement;
       if (run) opened.current = { run };
+      else if (details instanceof HTMLDetailsElement && !details.open) opened.current = details;
     };
     element.addEventListener("toggle", onToggle, true);
     element.addEventListener("click", onPress, true);
@@ -1215,9 +1217,9 @@ const TranscriptView = memo(function TranscriptView({
     () =>
       team && {
         ...{ chat: team.chat, entries: team.entries, taskKey: task.key, lead: bot },
-        ...{ botIds: task.teamChat!.botIds, goTo: goToRow, found },
+        ...{ botIds: task.teamChat!.botIds, goTo: goToRow, holdPlace, found },
       },
-    [team, task.key, task.teamChat, bot, goToRow, found],
+    [team, task.key, task.teamChat, bot, goToRow, holdPlace, found],
   );
   const answered = team?.chat.lastAnswer ?? null;
   const [seenAnswer, setSeenAnswer] = useState(answered);
