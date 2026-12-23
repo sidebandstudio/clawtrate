@@ -1011,6 +1011,8 @@ export function Chat({
     state: SetupAsk["state"];
     firstMessage?: string;
     job?: string;
+    /** Why the engine refused its last send, in its words. */
+    refused?: string;
     ask: () => void;
   } | null;
   backSwipe?: SwipeBackProps;
@@ -2483,6 +2485,17 @@ export function Chat({
                 title={setupAsk.firstMessage ? "Message not sent" : notAskedWords(redact(bot.name))}
                 body={setupAsk.firstMessage ? redact(setupAsk.firstMessage) : null}
               >
+                {setupAsk.refused !== undefined && (
+                  <Txt
+                    testID="setup-ask-refused"
+                    accessibilityRole="alert"
+                    size={S["text-sm"]}
+                    color="text-muted"
+                    style={{ textAlign: "center" }}
+                  >
+                    {refusalWords(setupAsk.refused, redact)}
+                  </Txt>
+                )}
                 {setupAsk.job !== undefined && (
                   <View testID="setup-ask-job" style={{ alignSelf: "stretch", gap: S["space-1"] }}>
                     <Txt accessibilityRole="header" weight="medium">

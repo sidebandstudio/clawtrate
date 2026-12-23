@@ -3,8 +3,9 @@
 // the next press, once however often it is pressed, with the setup's words, then settles; an ask
 // taken before the refusal sends nothing, the refused one follows the bot's listed main
 // conversation, and another bot's ask stays its own. One that went and whose answer was lost
-// through a reconnect is in the main task once and offers no Retry. The asks' pages are in
-// new-bot.test.ts. Every name and text is invented.
+// through a reconnect is in the main task once and offers no Retry. One refused at the bot's weekly
+// limit keeps the engine's words. The asks' pages are in new-bot.test.ts. Every name and text is
+// invented.
 
 import type { Task } from "@clawtrate/core";
 import { createEngineSession, RETRY_FIRST_MS } from "@clawtrate/engine-client";
@@ -101,6 +102,43 @@ describe("F-627 on the engine: a new bot's setup ask", () => {
     expect(asks.forTask(bea, me.client.state)?.state).toBe("unasked");
     // The retry went under the first press's id.
     expect(ids).toEqual([expect.any(String), ids[0]]);
+  });
+
+  it("#4899: refused at the bot's weekly limit, the ask comes back with the engine's words", async () => {
+    const used = { tokens: { read: 1500, reread: 0, written: 0 } };
+    const { address } = await engine([
+      [
+        { type: "say", pieces: ["Done."] },
+        { type: "usage", of: "turn", count: used },
+      ],
+    ]);
+    const me = await peer(address);
+    const first = await bot(me, "Ada");
+    const { key } = await me.apply({
+      type: "createTask",
+      botId: first,
+      text: "Plan",
+      label: "Plan",
+    });
+    await me.apply({ type: "openSession", key });
+    await until(me.client, () => me.client.record(key)?.turns[0]?.status === "finished");
+    const limit = { tokens: 1000, pause: true, once: false };
+    await me.apply({ type: "setBotWeekLimit", botId: first, limit, stamp: stamp(me.client) });
+    const ada = await until(me.client, (state) =>
+      state.tasksByBot[first]?.find((task) => task.isMain),
+    );
+    await me.apply({ type: "openSession", key: ada.key });
+    const asks = createSetupAsks(
+      me.client.store.get,
+      me.apply as Parameters<typeof createSetupAsks>[1],
+      vi.fn(),
+    );
+    asks.created(first, newBotSetup(first, JOB, stamp(me.client), true, true));
+    await asks.forTask(ada, me.client.state)!.ask();
+    expect(asks.forTask(ada, me.client.state)).toMatchObject({
+      state: "unasked",
+      refused: "Ada has used its 1,000 tokens this week. New work can start on Monday.",
+    });
   });
 
   it("one that went and whose answer was lost through a reconnect is in the main task once, with no Retry", async () => {
