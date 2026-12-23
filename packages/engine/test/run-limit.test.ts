@@ -14,6 +14,7 @@ import { dayOf } from "../src/turns/run-limit.ts";
 import { MIGRATIONS } from "../src/schema.ts";
 import { commandScope, readScope } from "../src/wire/scopes.ts";
 import { recordAt, recordPath, testRecord } from "./helpers.ts";
+import { owner, serve, type Frame, type Peer } from "./socket.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -600,7 +601,134 @@ describe("a one-time routine past its bot's daily run limit", () => {
         status: "sent",
       });
     }
-    expect(e.told()).toHaveLength(1);
+    expect(e.told()).toHaveLength(2);
+  });
+
+  /** A one-time routine Otto booked in a routine's run, and the routine's run going. */
+  const bookedInRun = (e: Engine) => {
+    const run = e.fire(e.routine(HOURLY, { target: "one-task" }));
+    e.begin(run.turnId!);
+    return { taskId: run.taskId!, turnId: run.turnId! };
+  };
+  /** The routine's row as an app's list has it. */
+  const row = (e: Engine, id: string) => {
+    const read = e.record().readers()["checkins.list"]!({ botId: "otto" }) as {
+      value: { checkIns: CheckIn[] };
+    };
+    return read.value.checkIns.find((each) => each.id === id)!;
+  };
+
+  it("#4808: one skipped stays marked as not run, and the main chat names it, unread, in the commit that skips it", () => {
+    const e = engine();
+    const id = booked(e, bookedInRun(e));
+    e.limit(1);
+    e.commit("task.mark", { taskId: e.main(), unread: false });
+    const slot = e.checkIn(id).nextRunAt!;
+    e.set(slot);
+    const { events } = e.commit("checkin.fire", { checkInId: id, slot });
+    expect(events.map(({ kind, taskId }) => [kind, taskId])).toEqual([
+      ["message.sent", e.main()],
+      ["checkin.ran", null],
+    ]);
+    const { name } = e.checkIn(id);
+    expect(e.told()).toEqual([
+      {
+        taskId: e.main(),
+        role: "system",
+        text: `Otto reached its daily run limit, so ${name} didn't run.`,
+        line: null,
+        runsUsed: 1,
+      },
+    ]);
+    expect(e.record().view((state) => state.mainTask("otto")!.unread)).toBe(true);
+    expect(row(e, id)).toMatchObject({
+      enabled: false,
+      nextRunAt: null,
+      lastStatus: "skipped-run-limit",
+      lastError: "Its bot had used its 1 run for the day.",
+      notRun: "run-limit",
+    });
+  });
+
+  it("#4808: each has a line of its own, apart from the day's, which still comes once; Run now runs it, and one set to another time is no longer marked", () => {
+    const e = engine();
+    const from = bookedInRun(e);
+    const first = booked(e, from);
+    e.set(e.now() + MINUTE);
+    const second = booked(e, from);
+    e.limit(1);
+    for (const id of [first, second]) expect(e.fire(id).status).toBe("skipped-run-limit");
+    const said = () => e.told().map(({ text }) => text);
+    const named = [first, second].map(
+      (id) => `Otto reached its daily run limit, so ${e.checkIn(id).name} didn't run.`,
+    );
+    expect(said()).toEqual(named);
+    // Read back after a restart, each is still a line of its own, with no line an app draws.
+    e.reopen();
+    expect(e.told().map(({ line, runsUsed }) => ({ line, runsUsed }))).toEqual([
+      { line: null, runsUsed: 1 },
+      { line: null, runsUsed: 1 },
+    ]);
+    // A repeating routine skipped later says the day's line, and nothing after it says it again.
+    const hourly = e.routine(HOURLY);
+    expect(e.fire(hourly).status).toBe("skipped-run-limit");
+    expect(said()).toEqual([...named, LINE("1 run")]);
+    e.fire(hourly);
+    expect(said()).toEqual([...named, LINE("1 run")]);
+    e.commit("checkin.run", { checkInId: first });
+    expect(row(e, first)).toMatchObject({ enabled: false, lastStatus: "sent" });
+    expect(row(e, first).notRun).toBeUndefined();
+    expect(row(e, second).notRun).toBe("run-limit");
+    e.commit("checkin.update", {
+      checkInId: second,
+      schedule: { kind: "once", at: e.now() + 9 * HOUR },
+    });
+    expect(row(e, second).notRun).toBeUndefined();
+  });
+
+  it("#4808: an app that doesn't say it reads the daily mark is sent the routine without it, as any off one-time routine", async () => {
+    const e = engine();
+    const id = booked(e, bookedInRun(e));
+    e.limit(1);
+    e.fire(id);
+    const { port } = await serve(e.record());
+    const answer = async (peer: Peer, id: string): Promise<Frame> => {
+      for (;;) {
+        const frame = await peer.next();
+        if (frame.t === "answer" && frame.id === id) return frame;
+      }
+    };
+    /** The routine as the app's list and its page have it. */
+    const read = async (peer: Peer) => {
+      peer.send({ t: "read", id: "list", kind: "checkins.list", payload: { botId: "otto" } });
+      const listed = (await answer(peer, "list")).value as { checkIns: CheckIn[] };
+      peer.send({ t: "read", id: "get", kind: "checkin.get", payload: { checkInId: id } });
+      const got = (await answer(peer, "get")).value as CheckIn;
+      return [listed.checkIns.find((each) => each.id === id)!, got];
+    };
+    const older = await owner(port);
+    for (const checkIn of await read(older)) {
+      expect(checkIn).toMatchObject({ enabled: false, lastStatus: "skipped-run-limit" });
+      expect(checkIn).not.toHaveProperty("notRun");
+    }
+    const newer = await owner(port);
+    newer.send({
+      t: "call",
+      id: "daily",
+      kind: "connection.understands",
+      payload: { dailyNotRun: true },
+    });
+    expect(await answer(newer, "daily")).toMatchObject({ ok: true, value: { dailyNotRun: true } });
+    for (const checkIn of await read(newer)) expect(checkIn.notRun).toBe("run-limit");
+  });
+
+  it("#4808: one marked before the record kept which limit reads as the weekly limit's", () => {
+    const e = engine();
+    const id = booked(e, bookedInRun(e));
+    e.limit(1);
+    e.fire(id);
+    e.reopen((db) => db.exec("UPDATE check_ins SET skipped_daily = NULL"));
+    expect(row(e, id).notRun).toBe("week-limit");
   });
 
   it("#4319: a bot can't keep one going by moving it on in its own run, and a person who sets its time makes it theirs", () => {

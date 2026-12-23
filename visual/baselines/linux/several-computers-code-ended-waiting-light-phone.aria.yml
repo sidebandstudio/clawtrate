@@ -1,0 +1,14 @@
+- status
+- region "studio":
+  - button "Back to Computers"
+  - heading "studio" [level=3]
+  - text: Setup code Connecting…
+  - paragraph: Waiting for your yes on another device.
+  - paragraph: "No other device? Run this in Terminal on studio:"
+  - code: sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine
+  - button "Copy command"
+  - status: Waiting for your yes on another device.
+  - button "Cancel"
+  - button "Remove studio from This Mac…"
+  - status: Connecting…
+- status

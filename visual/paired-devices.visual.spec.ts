@@ -631,6 +631,17 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, name("unconfirmable"));
     });
 
+    test("#4146: where the bots' account isn't an administrator the row says so, with nothing to press", async ({
+      page,
+    }) => {
+      const { row } = await openMark(page, { kind: "not-administrator" });
+      await expect(row).toContainText(
+        "Your bots' account on homelab isn't an administrator, so no device can be marked as yours there.",
+      );
+      await expect(row.getByRole("button")).toHaveCount(0);
+      await picture(page, name("not-administrator"));
+    });
+
     test("#4146: another device marked as yours is said until it is dismissed, with what to do", async ({
       page,
     }) => {

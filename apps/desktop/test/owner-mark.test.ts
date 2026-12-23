@@ -95,6 +95,28 @@ describe("#4146: this device's own mark on the host", () => {
     },
   );
 
+  it.each([
+    ["not-administrator", "not-administrator"],
+    // An answer this app doesn't know yet: nothing is offered.
+    ["something-newer", "none"],
+  ])(
+    "#4146: with the Terminal there at %s, the owner's app takes the code while it is open, else it is %s",
+    async (terminal, kind) => {
+      const { host, client } = await setup();
+      const { call } = client;
+      let now = { terminal, app: true };
+      client.call = async (asked, payload) => ({
+        ...((await call(asked, payload)) as object),
+        ...now,
+      });
+      expect(await host.read(page)).toEqual({ kind: "offered", by: "app" });
+      expect(await host.code(page)).toMatchObject({ kind: "made", by: "app", command: null });
+      now = { terminal, app: false };
+      expect(await host.read(page)).toEqual({ kind });
+      expect(await host.code(page)).toEqual({ kind: "failed" });
+    },
+  );
+
   it("#4146: nothing is offered on this Mac's own engine, on none, to another page, or by an engine without it", async () => {
     const { box, host, client, id, on } = await setup();
     expect(await host.read(() => false)).toEqual({ kind: "none" });

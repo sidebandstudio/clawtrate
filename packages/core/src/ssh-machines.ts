@@ -3,6 +3,8 @@
 // host holds the machine and answers these; a window only says what was pressed. Every result is
 // the machines package's own object, with its fixed words, never a machine's text.
 
+import type { JoinWait } from "./joining.ts";
+
 /** A machine the person may pick, listed only, never reached: the package's `FoundMachine`. */
 export type FoundMachine = {
   name: string;
@@ -98,9 +100,10 @@ export type MachineState = {
   check?: MachineCheck;
   /**
    * A change to the computers runs (an add of either kind, Connect again, or a removal), one at a
-   * time across the app: `by`, the window that pressed it, when it said; `removal`, a removal.
+   * time across the app: `by`, the window that pressed it, when it said; `removal`, a removal;
+   * `join`, while an add or Connect again waits for a yes there.
    */
-  setup?: { by?: string; removal?: true };
+  setup?: { by?: string; removal?: true; join?: JoinWait };
 };
 
 /** What a press on the computers says while a change to them runs, other than another window's setup. */

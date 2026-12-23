@@ -91,6 +91,12 @@ describe("a bot's weekly limit in the app", () => {
     expect(limitOf(me, botId)).toBeNull();
   });
 
+  it("#4832: the app has when a bot's last counted run ended, and nothing from an engine that doesn't say", () => {
+    const row = { id: "ada", name: "Ada", renameId: null, previousName: null } as wire.ShellBot;
+    expect(botOf({ ...row, usedAt: 1500 })).toHaveProperty("usedAt", 1500);
+    expect(botOf(row)).not.toHaveProperty("usedAt");
+  });
+
   it("#4659: a bot from an engine without limits has none to set", () => {
     const row = { id: "ada", name: "Ada", renameId: null, previousName: null } as wire.ShellBot;
     expect(botOf(row)).not.toHaveProperty("weekLimit");

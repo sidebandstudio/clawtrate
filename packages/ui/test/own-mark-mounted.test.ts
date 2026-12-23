@@ -154,6 +154,15 @@ describe("#4146: marking this device as yours", () => {
     expect(sent.every(({ type }) => type === "ownMark")).toBe(true);
   });
 
+  it("#4146: where the bots' account isn't an administrator, it says so with no button", async () => {
+    mark = { kind: "not-administrator" };
+    await mount();
+    expect(textOf(row()!)).toContain(
+      "Your bots' account on Studio isn't an administrator, so no device can be marked as yours there.",
+    );
+    expect(buttons(row()!)).toEqual([]);
+  });
+
   it("#4146: where the owner can't be confirmed, it says so with no button", async () => {
     mark = { kind: "unconfirmable" };
     await mount();

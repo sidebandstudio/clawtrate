@@ -12,38 +12,15 @@ import type {
 } from "@clawtrate/core";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
-/**
- * How the reader left a call's ordinary step or its T3 Code card (`from`):
- * open or closed, and whether focus was in it.
- */
-export type StepState = {
-  open: boolean;
-  focused: boolean;
-  from: "step" | "card";
-  /** The card's Raw view was open. */
-  raw?: boolean;
-  /** The control inside that had focus, by its accessible name; null for the line itself. */
-  control?: string | null;
-};
-
-/** A focused control's accessible name, for the drawing that takes over to focus its counterpart. */
-export function controlName(element: Element | null, within: Element): string | null {
-  if (!element || element === within || !within.contains(element)) return null;
-  if (element.matches(":scope > summary")) return null;
-  return element.getAttribute("aria-label") ?? element.textContent?.trim() ?? null;
-}
+/** How the reader left a call's ordinary step: open or closed, and whether focus was in it. */
+export type StepState = { open: boolean; focused: boolean };
 
 /**
- * A call drawn one way hands the other its state when the evidence changes:
- * an ordinary step that becomes the T3 Code card opens the card, with its Raw
- * view open in place of the step's arguments and result as received, and
- * gives it focus if the step had it; a card whose result names another tool
- * becomes the ordinary step again, open, in its open group, with focus, as the
- * card was. Only one of them is drawn at a time.
+ * A call drawn as an ordinary step hands its state to the T3 Code card it becomes once the engine
+ * has its record: the card is open, and has focus, as the step was. Only one of them is drawn at a
+ * time.
  */
 export type StepHandover = {
-  /** Whether this call is drawn as a card. */
-  isCard: (callId: string) => boolean;
   /** The step's state, as the reader leaves it. */
   note: (callId: string, state: StepState) => void;
   /** The state the step had, if it was drawn. */

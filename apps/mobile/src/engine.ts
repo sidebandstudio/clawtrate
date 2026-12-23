@@ -152,12 +152,14 @@ export function engineClient(
     left -= 1;
     return open(address);
   };
-  // The composer checks a message against the limits `attachments` holds files to.
   const engine = createEngineClient({
     open: gated,
     ...as,
+    // The composer checks a message against the limits `attachments` holds files to.
     fileLimits: ENGINE_SEND_LIMITS,
     shownComputer,
+    // The approval card lists the files a bot asks to send another bot.
+    showsFiles: true,
     // Said after each welcome: only a device on another computer may let a new one in.
     here: false,
   });

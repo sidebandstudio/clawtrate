@@ -28,6 +28,7 @@ export const ANSWER_DEADLINES_MS: Readonly<Record<string, number>> = {
   "turn/start": 60_000,
   "turn/steer": 30_000,
   "turn/interrupt": 30_000,
+  "mcpServerStatus/list": 30_000,
   "account/read": 30_000,
   "account/rateLimits/read": 30_000,
   "account/login/start": 30_000,
@@ -171,6 +172,21 @@ export class Rpc {
       ),
     );
   }
+}
+
+/**
+ * The lowest Codex known to answer `mcpServerStatus/list` about one server from the session's own
+ * connections. An earlier one starts every server again to answer, so it is never asked.
+ */
+export const SAYS_TOOLS_SINCE = "0.159.0";
+
+/** Whether the Codex that calls itself `userAgent` in its answer to `initialize` is one of those. */
+export function saysTools(userAgent: unknown): boolean {
+  const [, version, early] =
+    /^[^/]*\/(\d+\.\d+\.\d+)(-\S+)?(?:\s|$)/u.exec(String(userAgent)) ?? [];
+  if (version === undefined) return false;
+  const order = version.localeCompare(SAYS_TOOLS_SINCE, "en", { numeric: true });
+  return order > 0 || (order === 0 && early === undefined);
 }
 
 /** `initialize` and then `initialized`, as every connection to Codex begins. */

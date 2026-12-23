@@ -18,7 +18,7 @@ export function ConnectionsList({
   offer,
   onOpen,
   rows,
-  notHere,
+  foot,
   children,
 }: {
   accounts: readonly GoogleAccount[];
@@ -27,24 +27,15 @@ export function ConnectionsList({
   onOpen: (id: string) => void;
   /** Other connections' rows, after the Google accounts'. */
   rows?: ReactNode;
-  /** No account can be connected here: the computer its bots run on, for the line that says so. */
-  notHere?: string | undefined;
+  /** The list's one grey line. */
+  foot?: string | undefined;
   /** Under the accounts, with what the list says of access at its end. */
   children?: ReactNode;
 }) {
   return (
     <SettingsPage>
       <div data-testid="connections">
-        <SettingsGroup
-          heading={ACCESS_WORDS.connectedApps}
-          foot={
-            notHere !== undefined
-              ? ACCESS_WORDS.notHereYet(notHere)
-              : children
-                ? undefined
-                : ACCESS_WORDS.listNote
-          }
-        >
+        <SettingsGroup heading={ACCESS_WORDS.connectedApps} foot={foot}>
           {/* One row for each connection, each provider's rows its own. */}
           <SettingsCard>
             {accounts.map((account) => (
@@ -70,7 +61,7 @@ export function NoConnections({
   notHere,
   onAdd,
 }: {
-  /** As on the list. */
+  /** No account can be connected here: the computer its bots run on, for the line that says so. */
   notHere?: string | undefined;
   onAdd: () => void;
 }) {

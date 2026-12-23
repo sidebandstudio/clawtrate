@@ -9716,19 +9716,21 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-070 F-071: on iPhone, @ in an empty chat's composer lists the engine's bots and puts the chosen name where it was typed, and / at its start lists the agent's commands with no Jump to latest, the chosen one a chip that stays with the draft",
+    "on the engine: F-070 F-071: on iPhone, @ in an empty chat's composer lists the engine's other bots and puts the chosen name where it was typed, and / at its start lists the agent's commands with no Jump to latest, the chosen one a chip that stays with the draft",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const { url, credential } = engine;
-      onTestFinished(() => engineRemoveBots(url, credential, ["Woodruff"]));
-      const [woodruff] = await engineBots(url, credential, ["Woodruff"]);
+      const names = ["Woodruff", "Woodbine"];
+      onTestFinished(() => engineRemoveBots(url, credential, names));
+      const [woodruff] = await engineBots(url, credential, names);
       // The agent offers its skills and a command in "/" once a task of the bot's has run; the
       // bot's main chat, still empty, lists them too.
       await engineSkills(url, credential, woodruff!);
       const main = { id: `bot-${woodruff}` };
-      const mention = { id: "composer-menu-row", text: lit("@Woodruff, Bot") };
+      const mention = { id: "composer-menu-row", text: lit("@Woodbine, Bot") };
+      const itself = { id: "composer-menu-row", text: lit("@Woodruff, Bot") };
       const command = { id: "composer-menu-row", text: lit("/review, Review the changes") };
       const chip = { id: "token-chip", text: lit("Command, /review") };
       simctlOnce(["ui", env.device, "appearance", "dark"]);
@@ -9740,16 +9742,18 @@ describe("the iOS app", () => {
           tap(main),
           waitFor({ id: "composer-field" }, 60_000),
         ]);
-        // "@": the bot by name, put where it was typed.
+        // "@": the other bot by name, put where it was typed. What is typed fits both names, and the
+        // chat's own bot isn't offered (#4324).
         await steps("engine-menus-mention", [
           typeInto("composer-field", "Ask @Woo"),
           waitFor(mention, 30_000),
+          notSee(itself),
         ]);
         await shoot("engine-menus-mention", "dark");
         await steps("engine-menus-choose-mention", [
-          await composerMenuTap(/^@Woodruff, Bot$/, mention),
+          await composerMenuTap(/^@Woodbine, Bot$/, mention),
           waitGone({ id: "composer-menu" }, 10_000),
-          see({ id: "composer-field", text: "Ask @Woodruff ?" }),
+          see({ id: "composer-field", text: "Ask @Woodbine ?" }),
         ]);
         // "/": the agent's command, the chosen one a chip, kept with the draft.
         await steps("engine-menus-slash", [

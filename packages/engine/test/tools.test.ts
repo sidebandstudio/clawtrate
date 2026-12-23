@@ -67,6 +67,7 @@ import {
   type ToolEndpoint,
 } from "../src/index.ts";
 import {
+  addPerson,
   BEFORE_MESSAGE_PLACE,
   BEFORE_HANDOFFS,
   createTask,
@@ -6040,6 +6041,22 @@ describe("#3617: a bot's settings tools go by the words of its turn", () => {
       text: "Your name is now Pip.",
       error: false,
     });
+  });
+
+  it("#3617: with a team, a settings tool called while no turn runs is refused", async () => {
+    const e = await engine();
+    const taskId = String(e.commit("task.create", { botId: "ada" }).events[0]?.taskId);
+    const { call } = await e.client(e.tools.grant("ada", taskId)!.toolServer.bearerToken);
+    expect(await call("rename_bot", { name: "Pip" })).toMatchObject({ error: false });
+    const db = new DatabaseSync(e.path);
+    addPerson(db);
+    db.close();
+    expect(await call("rename_bot", { name: "Rae" })).toEqual({
+      text: "This task has no turn running, so you can't make this change here.",
+      error: true,
+    });
+    expect(e.record.shell().bots.find((bot) => bot.id === "ada")?.name).toBe("Pip");
+    expect((await call("list_routines", {})).error).toBe(false);
   });
 
   it("#3617: an old routine keeps its bot's settings tools", async () => {

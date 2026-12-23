@@ -126,6 +126,18 @@ export const weekLimitView = (db: DatabaseSync): WeekLimitView => ({
   weekUse: (botId, week) => weekUse(db, botId, week),
 });
 
+/** Each bot with when its last counted run ended, left out when none did. */
+export function withLastUse<T extends { id: string }>(
+  db: DatabaseSync,
+  bots: T[],
+): (T & { usedAt?: number })[] {
+  const last = db.prepare("SELECT MAX(ended_at) AS at FROM run_use WHERE bot_id = ?");
+  return bots.map((bot) => {
+    const at = last.get(bot.id)?.at;
+    return at == null ? bot : { ...bot, usedAt: Number(at) };
+  });
+}
+
 export const tokensText = (tokens: number): string => tokens.toLocaleString("en-US");
 
 /** The words of a reached limit, as a refusal and its chat line say them. */

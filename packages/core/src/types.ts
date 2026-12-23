@@ -343,6 +343,8 @@ export type ConnectionState = {
    * looked, and from one that can't.
    */
   tunnel?: { on: boolean; available: boolean };
+  /** On the engine: its owner marked this device as theirs. Never on their own app (`scopes`). */
+  ownersDevice?: true;
   /** On the engine, to its owner: the latest phone or app that joined with a code. */
   joined?: PhoneJoined;
   /** On the engine, this device's wait for a yes after it gave its code, and how it ended. */
@@ -551,6 +553,8 @@ export type Bot = {
    * that has none to set. `readBotWeek` says what it has used, and whether the limit still holds.
    */
   weekLimit?: WeekLimit | null;
+  /** On the engine, when its last counted run ended: `readBotWeek` has more to say from then on. */
+  usedAt?: number;
   /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
   archivedTasks?: number;
   /**
@@ -673,6 +677,8 @@ export type TaskAsking = {
   action?: TaskAskingAction;
   /** Only the engine's owner may allow it (`ApprovalCard.ownerOnly`). */
   ownerOnly?: true;
+  /** Only the engine's owner may allow it, on any device of theirs (`ApprovalCard.byOwner`). */
+  byOwner?: true;
   /** Its run is still going, held by the answer; absent once that run has ended. */
   live?: true;
   /** The bot asks to turn its own Ask before changes off (`ApprovalCard.stopAsking`). */
@@ -772,6 +778,8 @@ export type Task = {
   stillSettingUp?: string;
   /** On the engine, a number that goes up whenever the task's list of changed files does. */
   filesRev?: number;
+  /** On the engine, the task holds no message yet: its chat is empty before its record comes. */
+  noMessages?: true;
   /**
    * On the engine, its latest run's machine disconnected before that run's end was known
    * (`machine-away`): present and true only while it is `failed` so.
@@ -1411,8 +1419,11 @@ export type EngineUpdateFailure =
  * - `checking`: the check is out; `available` or `current` is its answer.
  * - `waiting`: the person chose to update once the bots finish: it goes once no task is running,
  *   queued or waiting on the person.
- * - `updating`: the update is out. `restarting`: the connection dropped while it was, as the engine's
- *   restart drops it; the apps show "Engine restarting…" in place of their lost connection.
+ * - `updating`: the update is out; with `waitsForBots`, the engine said it waits for its bots to
+ *   finish before it restarts (`updateWaits` in its shell). A drop then may be this device's alone,
+ *   so it stays as it was. `restarting`: that wait ended, or the connection dropped while the
+ *   update was out, as the engine's restart drops it; the apps show "Engine restarting…" in place
+ *   of their lost connection.
  * - `updated`: the engine came back on a newer version. With `atNextStart` it was not restarted, as
  *   no service runs it, and runs `to` once it next starts. `rolled-back`: it came back on `version`,
  *   the one it ran, as the new one did not come up.
@@ -1424,7 +1435,7 @@ export type EngineUpdateState =
   | { phase: "available"; current: string; newest: string }
   | { phase: "current"; current: string; asked?: true }
   | { phase: "waiting" }
-  | { phase: "updating" }
+  | { phase: "updating"; waitsForBots?: true }
   | { phase: "restarting" }
   | { phase: "updated"; from: string; to: string; atNextStart?: true }
   | { phase: "rolled-back"; version: string }
@@ -2023,6 +2034,12 @@ export type BotHome = {
   sidebar?: SidebarState;
 };
 
+/**
+ * What the engine says of T3 Code on its computer: whether it is there, and why this connection may
+ * not turn it on or off for the bots, in the engine's words. Null from an engine that has none of it.
+ */
+export type T3CodeLook = { found: boolean; why?: string } | null;
+
 export type ClawtrateState = {
   connection: ConnectionState;
   /** Stable across reconnects, including when this is the only home. */
@@ -2070,6 +2087,8 @@ export type ClawtrateState = {
    * aborts it (F-100). Clawtrate's own wall-clock limit, kept by the host; 50 by default.
    */
   turnLimitMinutes?: number;
+  /** On the engine, whether its owner lets its bots use T3 Code; absent while never on here. */
+  t3Code?: boolean;
   /** On the engine, each agent's program on its computer, as the engine last looked at it. */
   engineAgents?: EngineAgent[];
   /** On the engine, to a connection that manages it: the machines bots work on. */

@@ -74,12 +74,25 @@ export function outcomeOf(printed: string | undefined): UpdateOutcome {
   return FAILED;
 }
 
-/** The two calls; `start` from the program that runs the engine, none in a test of its own. */
+/** The two calls, and an update of this engine's own as it waits for turns before its restart. */
+export interface EngineUpdates {
+  callers: Readonly<Record<string, DirectCall>>;
+  /**
+   * What the program is told as it waits for turns (`update.ts`): whether it waits on. Not once an
+   * app asked the update under way to go now, which ends its wait at its next ask.
+   */
+  turnsWait(): boolean;
+  /** Whether an update this engine runs waits for turns now, as the shell says to the apps. */
+  waits(): boolean;
+  subscribe(listener: () => void): () => void;
+}
+
+/** `start` from the program that runs the engine, none in a test of its own. */
 export function updateCallers(options: {
   record: Pick<EngineRecord, "turnsRunning">;
   home: string;
   start?: StartUpdate;
-}): Readonly<Record<string, DirectCall>> {
+}): EngineUpdates {
   const { record, home, start } = options;
   const run = async (args: readonly string[]): Promise<UpdateOutcome> => {
     // Only `serve` and the bare engine of `bin.ts` give it, the ones a release package runs.
@@ -95,25 +108,52 @@ export function updateCallers(options: {
   let updating: Promise<UpdateOutcome> | undefined;
   // This engine's own program is no longer `current`, so the command would refuse `not-packaged`.
   let installed: UpdateOutcome | undefined;
+  // An app asked the update under way to go now.
+  let hurried = false;
+  let waiting = false;
+  const listeners = new Set<() => void>();
+  const wait = (on: boolean) => {
+    if (on === waiting) return;
+    waiting = on;
+    for (const listener of [...listeners]) listener();
+  };
   return {
-    async "engine.update.check"() {
-      if (installed !== undefined) return { value: installed };
-      checking ??= run(["--check"]).finally(() => (checking = undefined));
-      return { value: await checking };
-    },
-    async "engine.update"(payload) {
-      if (installed !== undefined) return { value: installed };
-      if (updating === undefined) {
+    callers: {
+      async "engine.update.check"() {
+        if (installed !== undefined) return { value: installed };
+        checking ??= run(["--check"]).finally(() => (checking = undefined));
+        return { value: await checking };
+      },
+      async "engine.update"(payload) {
+        if (installed !== undefined) return { value: installed };
         const now = payload.now === true;
-        if (!now && record.turnsRunning()) return { value: TURNS_RUNNING };
-        // Without `--now` the program waits, for a while, for turns started since to end.
-        updating = run(["--home", home, ...(now ? ["--now"] : [])]).finally(
-          () => (updating = undefined),
-        );
-      }
-      const outcome = await updating;
-      if (outcome.result === "updated") installed = outcome;
-      return { value: outcome };
+        if (updating === undefined) {
+          if (!now && record.turnsRunning()) return { value: TURNS_RUNNING };
+          // Without `--now` the program waits, for a while, for turns started since to end.
+          updating = run(["--home", home, ...(now ? ["--now"] : [])]).finally(() => {
+            updating = undefined;
+            hurried = false;
+            wait(false);
+          });
+        } else if (now) {
+          hurried = true;
+          wait(false);
+        }
+        const outcome = await updating;
+        if (outcome.result === "updated") installed = outcome;
+        return { value: outcome };
+      },
+    },
+    turnsWait() {
+      const on = !hurried && record.turnsRunning();
+      // The apps hear only of an update one of them asked for, not one run from a terminal.
+      if (updating !== undefined) wait(on);
+      return on;
+    },
+    waits: () => waiting,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
     },
   };
 }

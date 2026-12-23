@@ -5,8 +5,8 @@ import {
   activeRun,
   createStore,
   initialState,
+  isAdministratorCommand,
   MAX_HISTORY_ITEMS,
-  MAX_JOIN_COMMAND_CHARS,
   randomId,
   unansweredSend,
   type ClawtrateState,
@@ -166,6 +166,11 @@ export type EngineClientOptions = {
    * that doesn't read emails, and takes no Send of it from here.
    */
   showsMailFiles?: boolean;
+  /**
+   * The app's cards for T3 Code show the whole message a yes sends (`ApprovalCard.byOwner`). An app
+   * says so for itself: without it the engine offers no yes to one here, and takes none.
+   */
+  showsT3Code?: boolean;
   /**
    * The app reads which of a bot's words were on the way to its answer (`TranscriptItem.progress`),
    * as a call does to leave them out of what it reads aloud. An app says so for itself: without it
@@ -401,6 +406,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     shownComputer,
     showsFiles = false,
     showsMailFiles = false,
+    showsT3Code = false,
     readsProgress = false,
     showsServiceWaits = false,
     liveness = false,
@@ -701,6 +707,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // And whether it lists the files a yes would send: an app that doesn't is sent them as text.
         // And whether it reads the mark on words on the way to an answer: no other app is sent it.
         // And whether its email card shows an email's files: no other app is sent them.
+        // And that it reads a routine's mark for its bot's daily run limit: no other app is sent it.
+        // And whether its cards for T3 Code show the whole message: no other app is offered a yes.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
         send({
           t: "call",
@@ -714,6 +722,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             files: showsFiles,
             progress: readsProgress,
             mailFiles: showsMailFiles,
+            dailyNotRun: true,
+            t3Code: showsT3Code,
           },
         });
         if (device && !saidHere) sayHere(frame.engineId);
@@ -833,6 +843,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           }
         }
         pictures.follow(frame.bots);
+        updates.waits(frame.updateWaits === true);
         for (const listener of [...shellListeners]) listener();
         return;
       }
@@ -868,7 +879,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         joinWaiting = true;
         stopWatching();
         const { expiresAt, command } = frame;
-        const kept = command !== undefined && command.length <= MAX_JOIN_COMMAND_CHARS;
+        const kept = command !== undefined && isAdministratorCommand(command);
         return connection({ join: { expiresAt, ...(kept && { command }) } });
       }
       case "join.ended":

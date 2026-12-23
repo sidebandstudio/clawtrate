@@ -1,0 +1,379 @@
+// This device's wait for a yes (#4124) wherever an add is shown, dark, at 1440 and at phone width:
+// the setup code's sheet, light too, an add over SSH, and this Mac's own card on the first-run page,
+// in Settings › Computers and in place of a chat; Cancel in each; and how a wait ended. Connect
+// again's cards are in `several-computers.visual.spec.ts`. The host is the fixture's (`?other=`,
+// `?background=`); every name, address and command here is made up.
+import { test, type Page } from "@playwright/test";
+import type {
+  BridgeCommand,
+  ClawtrateState,
+  EngineAgent,
+  MachineRun,
+} from "../packages/core/src/index.ts";
+import {
+  contextFor,
+  expect,
+  holdClock,
+  openFixture,
+  OTTO_DISK,
+  passes,
+  picture,
+  settingsPage,
+  SIZES,
+  type Theme,
+} from "./fixture.ts";
+
+const LINK = "clawtrate://pair?host=studio.example.net&code=PICTURESONLYABCDEFGH";
+const ON = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
+const FIRST = "scene=first-bot&access=admin&accounts=none";
+const COMMAND = "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine";
+const WAITING = "Waiting for your yes on another device.";
+const ENDS = [
+  ["declined", "The request to connect was turned down."],
+  ["expired", "No one answered in time."],
+  ["closed", "The connection closed before anyone answered."],
+] as const;
+
+type Fixture = {
+  sent: BridgeCommand[];
+  invoke(command: { type: string }): Promise<unknown>;
+  openLink(raw: string): void;
+  setState(change: (state: ClawtrateState) => ClawtrateState): void;
+};
+/** How many times the window sent `type`. */
+const sent = (page: Page, type: string) =>
+  page.evaluate(
+    (type) =>
+      (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.filter(
+        (command) => command.type === type,
+      ).length,
+    type,
+  );
+const connection = (page: Page, change: Partial<ClawtrateState["connection"]>) =>
+  page.evaluate((change) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, ...change },
+    }));
+  }, change);
+
+/** Presses Cancel, shown while the clock is held: in its first half second it takes none. */
+async function cancel(page: Page, within: ReturnType<Page["getByTestId"]>, type: string) {
+  const button = within.getByRole("button", { name: "Cancel" });
+  await passes(page, 499);
+  await button.click();
+  expect(await sent(page, type)).toBe(0);
+  await passes(page, 1);
+  await button.click();
+  expect(await sent(page, type)).toBe(1);
+}
+
+async function computers(page: Page) {
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = settingsPage(page);
+  await settings
+    .getByRole("button", { name: /^Computers/ })
+    .first()
+    .click();
+  return settings;
+}
+
+/** Settings › Computers' setup code sheet. */
+async function codeSheet(page: Page, other: string, theme?: Theme) {
+  await openFixture(page, `${ON}&other=${other}`, theme);
+  await connection(page, { engine: true, computer: "this Mac" });
+  const settings = await computers(page);
+  await settings.getByRole("button", { name: /^Add computer/ }).click();
+  await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
+  const add = page.getByTestId("add-machine");
+  const open = () => add.getByRole("button", { name: /^Have a setup code/ }).click();
+  await open();
+  const sheet = page.getByTestId("other-computer");
+  const field = sheet.getByRole("textbox", { name: "Setup code" });
+  const connect = async () => {
+    await field.fill(LINK);
+    await field.press("Enter");
+  };
+  return { sheet, field, connect, open };
+}
+
+/** An add of studio over SSH, as the host says it, over the first run's page. */
+async function adding(page: Page, run: Partial<MachineRun>, waits: boolean) {
+  await connection(page, {
+    machine: {
+      kept: null,
+      run: { name: "studio", step: "connect", status: "running", results: {}, ...run },
+      ...(waits && { setup: { join: { expiresAt: 0, command: COMMAND, way: "here" } } }),
+    },
+  });
+}
+const AGENTS: EngineAgent[] = [
+  {
+    agent: "claude",
+    state: "not-signed-in",
+    canInstall: true,
+    canSignIn: true,
+    installCommand: null,
+    installing: false,
+    installUnfinished: false,
+    signingIn: false,
+    lastSignIn: null,
+  },
+];
+/** The first run on the app's own engine, as its owner, with studio found over SSH. */
+async function firstRun(page: Page, query: string) {
+  await openFixture(page, `${FIRST}&${query}`);
+  await page.evaluate((engineAgents) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+    const studio = {
+      name: "studio",
+      names: ["studio"],
+      from: ["ssh"],
+      windows: false,
+      online: null,
+    };
+    clawtrateFixture.invoke = (command) =>
+      command.type === "machinesFound"
+        ? Promise.resolve([studio])
+        : command.type === "machineAdd"
+          ? Promise.resolve({ state: "started" })
+          : invoke(command);
+    clawtrateFixture.setState((state) => ({ ...state, engineAgents }));
+  }, AGENTS);
+  await connection(page, {
+    engine: true,
+    computer: "this Mac",
+    scopes: ["read", "operate", "manage", "owner"],
+  });
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`a wait for a yes at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#4124: the setup code's sheet waits for a yes, and Cancel brings its empty field back", async ({
+      page,
+    }) => {
+      const { sheet, field, connect } = await codeSheet(page, "waiting");
+      await holdClock(page);
+      await connect();
+      await expect(sheet.getByTestId("join-wait").getByText(WAITING).first()).toBeFocused();
+      await expect(
+        sheet.getByText("No other device? Run this in Terminal on studio.example.net:"),
+      ).toBeVisible();
+      await expect(sheet.locator("code")).toHaveText(COMMAND);
+      await expect(sheet.getByRole("status").filter({ hasText: WAITING })).toHaveCount(1);
+      await expect(field).toHaveCount(0);
+      await picture(page, `join-wait-code-dark-${size.name}.png`);
+      await cancel(page, sheet, "otherComputerCancel");
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue("");
+      await expect(sheet.getByRole("alert")).toHaveCount(0);
+    });
+
+    test("#4124: the setup code's sheet says what to add for a computer at an address its owner gave it", async ({
+      page,
+    }) => {
+      const { sheet, connect } = await codeSheet(page, "waiting-own-address");
+      await connect();
+      await expect(sheet.locator("code")).toHaveText(COMMAND);
+      await expect(
+        sheet.getByText(
+          "You set up this computer's address yourself. Add --host and that address to the command.",
+        ),
+      ).toBeVisible();
+      await picture(page, `join-wait-code-own-address-dark-${size.name}.png`);
+    });
+
+    for (const [ended, line] of ENDS)
+      test(`#4124: the setup code's sheet says how a wait ended: ${ended}`, async ({ page }) => {
+        const { sheet, connect } = await codeSheet(page, `not-let-in-${ended}`);
+        await connect();
+        await expect(sheet.getByRole("alert")).toHaveText(
+          `${line}That code is used up. Make a new one on that computer.`,
+        );
+        await picture(page, `join-wait-code-${ended}-dark-${size.name}.png`);
+      });
+
+    test("#4124: an add over SSH waits for a yes in its last step, and Cancel goes back to the computers", async ({
+      page,
+    }) => {
+      await firstRun(page, "other=waiting");
+      await page.getByRole("button", { name: "Use studio" }).click();
+      await holdClock(page);
+      await adding(page, {}, true);
+      const shown = page.getByTestId("machine-run");
+      await expect(shown.getByTestId("join-wait").getByText(WAITING).first()).toBeVisible();
+      await expect(
+        shown.getByText("No other device? Run this in Terminal on studio:"),
+      ).toBeVisible();
+      await expect(shown.locator("code")).toHaveText(`${COMMAND} --here`);
+      await picture(page, `join-wait-ssh-dark-${size.name}.png`);
+      await cancel(page, shown, "otherComputerCancel");
+      await adding(
+        page,
+        { status: "stopped", results: { connect: { state: "join-cancelled" } } },
+        false,
+      );
+      await expect(shown).toHaveCount(0);
+      await expect(page.getByTestId("where-bots-live")).toBeVisible();
+      await expect(page.getByRole("alert")).toHaveCount(0);
+      // Another window adds one: the computer whose add was cancelled isn't shown under way again.
+      await adding(page, { name: "mini" }, false);
+      await expect(shown).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Use studio" })).toBeVisible();
+    });
+
+    for (const [ended, line] of ENDS)
+      test(`#4124: an add over SSH says how a wait ended, with Try again: ${ended}`, async ({
+        page,
+      }) => {
+        await firstRun(page, "other=waiting");
+        await page.getByRole("button", { name: "Use studio" }).click();
+        await adding(
+          page,
+          { status: "stopped", results: { connect: { state: `join-${ended}` } } },
+          false,
+        );
+        const shown = page.getByTestId("machine-run");
+        await expect(shown.getByRole("heading", { name: /^Couldn't connect/ })).toHaveText(
+          "Couldn't connect this Mac to studio.",
+        );
+        await expect(shown.getByText(line)).toBeVisible();
+        await expect(shown.getByRole("button", { name: "Try again" })).toBeVisible();
+        await picture(page, `join-wait-ssh-${ended}-dark-${size.name}.png`);
+      });
+
+    test("#4124: this Mac's card waits for a yes on the first-run page, with Cancel", async ({
+      page,
+    }) => {
+      await firstRun(page, "background=waiting-beside");
+      const card = page.getByTestId("where-bots-live").getByTestId("background-engine");
+      await expect(card.getByText("Run this in Terminal on this Mac:")).toBeVisible();
+      await expect(card.locator("code")).toHaveText(`${COMMAND} --here`);
+      // One under the other, never side by side.
+      const [title, line] = await Promise.all(
+        [WAITING, "No other device?"].map((text) => card.getByText(text).first().boundingBox()),
+      );
+      expect(line!.x).toBe(title!.x);
+      expect(line!.y).toBeGreaterThanOrEqual(title!.y + title!.height);
+      await expect(card.getByRole("button")).toHaveCount(2);
+      await picture(page, `join-wait-first-run-dark-${size.name}.png`);
+      // The wait again, from a moment the test knows.
+      const was = await page.evaluate(
+        () =>
+          (
+            window as unknown as { clawtrateFixture: { getState(): ClawtrateState } }
+          ).clawtrateFixture.getState().connection.backgroundEngine!,
+      );
+      const { join: _, ...without } = was;
+      await connection(page, { backgroundEngine: without });
+      await expect(card.getByRole("button", { name: "Cancel" })).toHaveCount(0);
+      await holdClock(page);
+      await connection(page, { backgroundEngine: was });
+      await cancel(page, card, "backgroundEngineCancel");
+    });
+
+    test("#4124: this Mac's card waits for a yes in Settings › Computers", async ({ page }) => {
+      await openFixture(page, `${ON}&background=waiting-beside`);
+      const card = (await computers(page)).getByTestId("background-engine");
+      await expect(card.getByText(WAITING).first()).toBeVisible();
+      await picture(page, `join-wait-computers-dark-${size.name}.png`);
+    });
+
+    test("#4124: the window waits for a yes in place of a chat", async ({ page }) => {
+      await openFixture(page, `${ON}&background=waiting`);
+      const card = page.getByTestId("background-screen").getByTestId("background-engine");
+      await expect(card.getByText(WAITING).first()).toBeVisible();
+      await expect(card.getByRole("button", { name: "Open without them" })).toHaveCount(0);
+      await picture(page, `join-wait-cover-dark-${size.name}.png`);
+    });
+
+    for (const [ended, line] of ENDS)
+      test(`#4124: the window says how this Mac's wait ended: ${ended}`, async ({ page }) => {
+        await openFixture(page, `${ON}&background=${ended}`);
+        const card = page.getByTestId("background-screen").getByTestId("background-engine");
+        await expect(card.locator("small")).toHaveText(line);
+        await expect(card.getByRole("button")).toHaveText(["Open without them", "Connect again"]);
+        await picture(page, `join-wait-cover-${ended}-dark-${size.name}.png`);
+      });
+
+    test("#4124: the setup code's sheet waits for a yes, light", async ({ page }) => {
+      const { sheet, connect } = await codeSheet(page, "waiting", "light");
+      await connect();
+      await expect(sheet.getByTestId("join-wait")).toBeVisible();
+      await picture(page, `join-wait-code-light-${size.name}.png`);
+    });
+  });
+}
+
+test.describe("a wait for a yes", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  test("#4124: a setup code's wait goes on with its sheet closed, and the next sheet says how it ended, once", async ({
+    page,
+  }) => {
+    const { sheet, field, connect, open } = await codeSheet(page, "waiting");
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+      clawtrateFixture.invoke = (command) =>
+        command.type === "otherComputerConnect"
+          ? Promise.race([
+              invoke(command),
+              new Promise((resolve) => {
+                (window as unknown as { end: () => void }).end = () =>
+                  resolve({ kind: "not-let-in", ended: "declined" });
+              }),
+            ])
+          : invoke(command);
+    });
+    await connect();
+    await expect(sheet.getByTestId("join-wait")).toBeVisible();
+    await sheet.getByRole("button", { name: "Close" }).click();
+    await open();
+    await expect(sheet.getByTestId("join-wait")).toBeVisible();
+    await sheet.getByRole("button", { name: "Close" }).click();
+    await page.evaluate(() => (window as unknown as { end: () => void }).end());
+    // One opened for a link from another app is about that link: it doesn't say it, nor use it up.
+    await page.evaluate(
+      (link) =>
+        (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.openLink(link),
+      LINK,
+    );
+    await expect(sheet.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
+    await expect(sheet.getByRole("alert")).toHaveCount(0);
+    await sheet.getByRole("button", { name: "Close" }).click();
+    await open();
+    await expect(sheet.getByRole("alert")).toContainText("The request to connect was turned down.");
+    await sheet.getByRole("button", { name: "Close" }).click();
+    await open();
+    await expect(field).toBeVisible();
+    await expect(sheet.getByRole("alert")).toHaveCount(0);
+  });
+
+  test("#4124: Cancel in Add a computer brings it back with the name kept", async ({ page }) => {
+    await openFixture(page, `${ON}&other=waiting`);
+    await connection(page, { engine: true, computer: "this Mac" });
+    const settings = await computers(page);
+    await settings.getByRole("button", { name: /^Add computer/ }).click();
+    await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
+    const add = page.getByTestId("add-machine");
+    await add.getByRole("textbox").fill("studio");
+    await add.getByRole("textbox").press("Enter");
+    await adding(page, {}, true);
+    await expect(page.getByTestId("machine-run").getByTestId("join-wait")).toBeVisible();
+    await adding(
+      page,
+      { status: "stopped", results: { connect: { state: "join-cancelled" } } },
+      false,
+    );
+    await expect(add.getByRole("textbox")).toHaveValue("studio");
+    await expect(add.getByRole("alert")).toHaveCount(0);
+    await adding(page, { name: "mini" }, false);
+    await expect(add.getByRole("textbox")).toHaveValue("studio");
+    await expect(page.getByTestId("machine-run")).toHaveCount(0);
+  });
+});

@@ -13,6 +13,11 @@
   height: 14px;
 }
 
+/* This Mac's background card, above the first group: as far from it as groups are. */
+.cp-list .settings-card + .sp-group {
+  margin-top: 28px;
+}
+
 /* A computer's row: its words are the button that opens its page. */
 .cp-list .mh-open.sp-words {
   display: flex;

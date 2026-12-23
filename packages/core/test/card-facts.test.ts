@@ -8,7 +8,6 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   linkedRunOf,
   selectMessageCards,
-  type CardOptions,
   type LinkedRun,
   type SelectedCards,
 } from "../src/cards.ts";
@@ -47,9 +46,6 @@ const event = (
   ).activity;
 };
 
-const MCP: CardOptions = {
-  mcpTools: { coder__send_message: { server: "coder", tool: "send_message" } },
-};
 const rawOf = (step: Step) => step.raw ?? raw.get(KEY, step.id);
 const select = (
   activity: TaskActivity,
@@ -57,69 +53,12 @@ const select = (
 ) =>
   selectMessageCards(
     { runs: activity.runs, approvals: activity.approvals, linkedRuns: extra.linkedRuns ?? {} },
-    { ...MCP, rawOf, ...(extra.previous ? { previous: extra.previous } : {}) },
-  );
-
-const mcpStart = (activity: TaskActivity, ts?: number) =>
-  event(
-    activity,
-    "tool",
-    { phase: "start", name: "coder__send_message", toolCallId: "m1", args: { message: "Fix it" } },
-    ts,
-  );
-const mcpResult = (
-  activity: TaskActivity,
-  fields: {
-    isError?: boolean;
-    text?: string;
-    details?: Record<string, unknown>;
-    replace?: boolean;
-    replaceable?: boolean;
-  },
-  ts?: number,
-) =>
-  event(
-    activity,
-    "tool",
-    {
-      phase: "result",
-      name: "coder__send_message",
-      toolCallId: "m1",
-      isError: fields.isError ?? false,
-      ...(fields.replace ? { replace: true } : {}),
-      ...(fields.replaceable ? { replaceable: true } : {}),
-      result: {
-        content: [{ type: "text", text: fields.text ?? "ok" }],
-        details: { mcpServer: "coder", mcpTool: "send_message", ...fields.details },
-      },
-    },
-    ts,
+    { rawOf, ...(extra.previous ? { previous: extra.previous } : {}) },
   );
 
 const started = () => event(emptyActivity, "lifecycle", { phase: "start" });
 
 describe("an explicit correction of a tool result (D4)", () => {
-  it("replaces a failed state a view kept, for MCP cards, live", () => {
-    let activity = mcpResult(mcpStart(started()), {
-      isError: true,
-      text: "timeout",
-      replaceable: true,
-    });
-    const before = select(activity);
-    expect(before.mcpCalls[0]).toMatchObject({ state: "failed", error: "timeout" });
-    activity = mcpResult(activity, { text: "delivered", replace: true });
-    const fresh = select(activity).mcpCalls[0]!;
-    const withPrevious = select(activity, { previous: before }).mcpCalls[0]!;
-    expect([activity.runs[0]!.steps[0]!.status, fresh.state, withPrevious.state]).toEqual([
-      "done",
-      "returned",
-      "returned",
-    ]);
-    expect(withPrevious).toMatchObject({ error: null, correction: 1 });
-    // A repeat of the same result is not a correction: the kept state holds.
-    expect(select(activity, { previous: select(activity) }).mcpCalls[0]!.state).toBe("returned");
-  });
-
   it("replaces a failed state a view kept, for Messaged cards", () => {
     let activity = event(started(), "tool", {
       phase: "start",
@@ -147,32 +86,45 @@ describe("an explicit correction of a tool result (D4)", () => {
   });
 
   it("is the same after a resync that takes the transcript's canonical copy, and on a fresh mount", () => {
-    let activity = mcpResult(mcpStart(started()), {
+    let activity = event(started(), "tool", {
+      phase: "start",
+      name: "sessions_send",
+      toolCallId: "s1",
+      args: { sessionKey: PEER, message: "hi" },
+    });
+    activity = event(activity, "tool", {
+      phase: "result",
+      name: "sessions_send",
+      toolCallId: "s1",
       isError: true,
-      text: "timeout",
       replaceable: true,
+      result: {
+        content: [{ type: "text", text: "error" }],
+        details: { status: "error", sessionKey: PEER },
+      },
     });
     activity = event(activity, "lifecycle", { phase: "end" });
     const before = select(activity);
+    expect(before.botMessages[0]!.state).toBe("failed");
     const rows = [
       {
         role: "assistant",
         content: [
           {
             type: "toolCall",
-            id: "m1",
-            name: "coder__send_message",
-            arguments: { message: "Fix it" },
+            id: "s1",
+            name: "sessions_send",
+            arguments: { sessionKey: PEER, message: "hi" },
           },
         ],
         __openclaw: { id: "a1", seq: 1, runId: "run-s" },
       },
       {
         role: "toolResult",
-        toolCallId: "m1",
+        toolCallId: "s1",
         isError: false,
-        content: [{ type: "text", text: "delivered" }],
-        details: { mcpServer: "coder", mcpTool: "send_message" },
+        content: [{ type: "text", text: "ok" }],
+        details: { status: "ok", sessionKey: PEER },
         __openclaw: { id: "t1", seq: 2, runId: "run-s" },
       },
     ];
@@ -181,11 +133,11 @@ describe("an explicit correction of a tool result (D4)", () => {
     const merge = mergeHistoryRuns(activity.runs, history, ctx());
     for (const stepId of merge.fromHistory) raw.set(KEY, stepId, scratch.get(KEY, stepId)!);
     const resynced = { ...activity, runs: merge.runs };
-    expect(select(resynced, { previous: before }).mcpCalls[0]!.state).toBe("returned");
+    expect(select(resynced, { previous: before }).botMessages[0]!.state).toBe("sent");
     const freshRaw = (step: Step) => step.raw ?? scratch.get(KEY, step.id);
-    expect(
-      selectMessageCards({ runs: history }, { ...MCP, rawOf: freshRaw }).mcpCalls[0]!.state,
-    ).toBe("returned");
+    expect(selectMessageCards({ runs: history }, { rawOf: freshRaw }).botMessages[0]!.state).toBe(
+      "sent",
+    );
   });
 });
 
@@ -208,30 +160,6 @@ describe("a request time is not a sent time (D5)", () => {
       sentAt: null,
       resultAt: null,
       recipientRunId: null,
-    });
-  });
-
-  it("an MCP call's result time is when its result was seen; a stopped, unreturned call has none", () => {
-    const activity = mcpStart(started(), 2_000);
-    expect(select(activity).mcpCalls[0]).toMatchObject({
-      requestedAt: 2_000,
-      sentAt: null,
-      resultAt: null,
-    });
-    const stopped = event(stopAsked(activity, "run-s", 2_100), "lifecycle", {
-      phase: "end",
-      aborted: true,
-    });
-    expect(select(stopped).mcpCalls[0]).toMatchObject({
-      state: "unknown",
-      sentAt: null,
-      resultAt: null,
-    });
-    const returned = mcpResult(activity, {}, 2_500);
-    expect(select(returned).mcpCalls[0]).toMatchObject({
-      requestedAt: 2_000,
-      sentAt: null,
-      resultAt: 2_500,
     });
   });
 });
@@ -299,53 +227,6 @@ describe("an uncertain recipient outcome stays uncertain (D6)", () => {
     // A stopped recipient whose end was only inferred is not recipient-stopped.
     const stopped = select(acceptedSend(), { linkedRuns: linked("stopped", false) });
     expect(stopped.botMessages[0]!.state).toBe("recipient-outcome-unknown");
-  });
-});
-
-describe("Stop does not hide a returned MCP error (D8)", () => {
-  it("keeps a definitive error returned during Stop as failed, with its text", () => {
-    let activity = stopAsked(mcpStart(started()), "run-s", 1_500);
-    activity = mcpResult(activity, { isError: true, text: "thread not found" });
-    activity = event(activity, "lifecycle", { phase: "end", aborted: true });
-    expect(activity.runs[0]!.state).toBe("stopped");
-    expect(select(activity).mcpCalls[0]).toMatchObject({
-      state: "failed",
-      error: "thread not found",
-      deliveryUncertain: true,
-    });
-  });
-
-  it("keeps an error returned before Stop as failed", () => {
-    let before = mcpResult(mcpStart(started()), { isError: true, text: "thread not found" });
-    before = event(stopAsked(before, "run-s", 2_000), "lifecycle", {
-      phase: "end",
-      aborted: true,
-    });
-    expect(select(before).mcpCalls[0]).toMatchObject({
-      state: "failed",
-      error: "thread not found",
-    });
-  });
-
-  it("treats only a result that says it was aborted as uncertain delivery, still with its error", () => {
-    let activity = stopAsked(mcpStart(started()), "run-s", 1_500);
-    activity = mcpResult(activity, {
-      isError: true,
-      text: "Aborted",
-      details: { status: "aborted" },
-    });
-    activity = event(activity, "lifecycle", { phase: "end", aborted: true });
-    expect(select(activity).mcpCalls[0]).toMatchObject({
-      state: "unknown",
-      error: "Aborted",
-      deliveryUncertain: true,
-    });
-  });
-
-  it("an unreturned call closed by Stop is unknown with no error invented", () => {
-    let activity = stopAsked(mcpStart(started()), "run-s", 1_500);
-    activity = event(activity, "lifecycle", { phase: "end", aborted: true });
-    expect(select(activity).mcpCalls[0]).toMatchObject({ state: "unknown", error: null });
   });
 });
 

@@ -91,6 +91,7 @@ export type JoinEnd = "declined" | "expired";
 interface Join extends JoinRequest {
   cancel: () => void;
   ended: (end: JoinEnd) => void;
+  there: () => boolean;
   /** Opens the session and lets the device in. */
   letIn: () => void;
 }
@@ -101,6 +102,8 @@ export interface Asker {
   here?: boolean;
   /** It can show a wait for a yes. */
   waits?: true;
+  /** Whether it is still there to be let in: one that is leaving gets no session. */
+  there?(): boolean;
   ended(end: JoinEnd): void;
   letIn(session: Redeemed): void;
 }
@@ -525,6 +528,7 @@ export function createDevices(options: DevicesOptions): Devices {
         askedAt,
         expiresAt: askedAt + JOIN_WAIT_MS,
         ended: asker.ended,
+        there: () => asker.there?.() ?? true,
         letIn: () => asker.letIn(open(code, name, asker.here)),
         cancel: clock.after(JOIN_WAIT_MS, () => endJoin(join, "expired")),
       };
@@ -548,6 +552,7 @@ export function createDevices(options: DevicesOptions): Devices {
         return undefined;
       }
       unwait(join);
+      if (!join.there()) return NO_SUCH_REQUEST;
       join.letIn();
       return undefined;
     },
@@ -772,7 +777,7 @@ export interface DevicesLan {
  * what brings a client to its loopback, SSH among them, has told the computer already.
  * `phone: true`, from a device on this computer, asks for one a phone can use: made as the owner's
  * with no host, or refused with none. `mark` is how a device is marked as the owner's own: with
- * none, no device may ask.
+ * none, no device may ask. `nameOf` names a person of the team.
  */
 export function deviceCalls(
   devices: Devices,
@@ -782,6 +787,7 @@ export function deviceCalls(
   lan?: DevicesLan,
   key?: EngineKey,
   mark?: MarkWays,
+  nameOf?: (person: string) => string | undefined,
 ): Readonly<Record<string, DeviceCall>> {
   const deviceId = (payload: Payload): string | undefined =>
     typeof payload.deviceId === "string" ? payload.deviceId : undefined;
@@ -915,6 +921,11 @@ export function deviceCalls(
       }
       if (id === undefined) return { refused: NO_SUCH_DEVICE };
       if (payload.ownerDevice) {
+        // A person's device stays theirs: the mark would say it is the owner's as well.
+        const person = devices.person(id);
+        if (person !== null) {
+          return { refused: `This device belongs to ${nameOf?.(person) ?? "someone else"}.` };
+        }
         if (!withCode) return { refused: MARK_WORDS.needsCode };
         if (mark === undefined || devices.markable(id) === undefined)
           return { refused: NO_SUCH_DEVICE };

@@ -74,6 +74,7 @@ import {
   codeBusy,
   homeHere,
   JOIN_WAIT_MS,
+  leaveWait,
   LIST_WAIT_MS,
   listAtLaunch,
   NOT_FOUND,
@@ -137,6 +138,13 @@ const NO_SESSION: MachineResult = { state: "no-session" };
 const STARTS_NEXT = new Set(["not-running", "no-session", "port-in-use", "keep-running-failed"]);
 /** The package's own words for a connection that didn't let this device in. */
 const CONNECT_FAILED: ConnectResult = { state: "connect-failed", at: "pair" };
+/** How a wait for a yes there ended without one, as the windows are told it. */
+const NOT_LET_IN = {
+  declined: { state: "join-declined" },
+  expired: { state: "join-expired" },
+  closed: { state: "join-closed" },
+  cancelled: { state: "join-cancelled" },
+} as const satisfies Record<string, MachineResult>;
 
 /** A phone's link to the engine at `phone`, its host written as the engine's tunnel writes it. */
 const phoneLink = ({ host, port }: PhoneAddress, code: string, key?: string) =>
@@ -709,6 +717,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
                   setup: {
                     ...(by === "" ? {} : { by }),
                     ...(computers.setup.removal ? { removal: true as const } : {}),
+                    ...(computers.setup.join === null ? {} : { join: computers.setup.join }),
                   },
                 }),
             ...(checking === null ? {} : { check: checkOf(checking)! }),
@@ -1259,39 +1268,47 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       shownComputer: (name) => shownComputer(name),
       showsFiles: true,
       showsMailFiles: true,
+      showsT3Code: true,
       readsProgress: true,
       showsServiceWaits: true,
     });
 
   /**
    * Dials `url`: let in by `engineId`, refused as a session that engine ended, or anything else. Once
-   * that engine says it waits for a yes, it goes on until the wait ends there or `signal` does here.
+   * that engine says it waits for a yes, it goes on until the wait ends there, or `signal` or a
+   * Cancel ends it here, and says how it ended.
    */
   const joined = (next: EngineClient, url: string, engineId: string, signal: AbortSignal) =>
-    new Promise<"in" | "ended" | "mismatch" | "failed">((resolve) => {
-      const end = (outcome: "in" | "ended" | "mismatch" | "failed") => {
+    new Promise<"in" | "ended" | "mismatch" | "failed" | keyof typeof NOT_LET_IN>((resolve) => {
+      const end = (outcome: "in" | "ended" | "mismatch" | "failed" | keyof typeof NOT_LET_IN) => {
         clearTimeout(timer);
         signal.removeEventListener("abort", aborted);
         stop();
+        if (waited) computers.setup.waits(null);
         resolve(outcome);
       };
-      const aborted = () => end("failed");
       let waited = false;
+      const aborted = () => end(waited ? "cancelled" : "failed");
       const stop = next.store.subscribe(() => {
         const { status, error, gatewayId } = next.state.connection;
         if (!waited && waitsForYes(next)) {
           waited = true;
           clearTimeout(timer);
-          timer = setTimeout(aborted, YES_WAIT_MS);
+          timer = setTimeout(() => end("expired"), YES_WAIT_MS);
+          // A forward ends at that computer's own loopback.
+          const join = { ...next.state.connection.join!, way: "here" } as const;
+          computers.setup.waits({ join, cancel: aborted });
         }
         if (status === "connected") end(gatewayId === engineId ? "in" : "failed");
         else if (status === "error")
           end(
-            error?.code === DEVICE_SESSION_ENDED
-              ? "ended"
-              : error?.code === "PROTOCOL_MISMATCH"
-                ? "mismatch"
-                : "failed",
+            waited
+              ? (next.state.connection.join?.ended ?? "closed")
+              : error?.code === DEVICE_SESSION_ENDED
+                ? "ended"
+                : error?.code === "PROTOCOL_MISMATCH"
+                  ? "mismatch"
+                  : "failed",
           );
         else if (status === "reconnecting") end("failed");
       });
@@ -1330,9 +1347,15 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   let endings: Promise<unknown> = Promise.resolve();
   /**
    * Lets go, once, of the session `pairing` made there, or is still making: its code may be used
-   * already, so its answer is waited for, within the revoke's wait. It holds nothing but a quit.
+   * already, so its answer is waited for, within the revoke's wait. One that waits for a yes there
+   * is left (`leaveWait`, by its `socket`). It holds nothing but a quit.
    */
-  const endMade = (pairing: EngineClient, device: () => PairedDevice | null, held: Held) => {
+  const endMade = (
+    pairing: EngineClient,
+    device: () => PairedDevice | null,
+    held: Held,
+    socket: EngineSocket | null = null,
+  ) => {
     const heard = new Promise<void>((resolve) => {
       const end = () => {
         clearTimeout(timer);
@@ -1340,7 +1363,6 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         resolve();
       };
       const check = () => {
-        // One that waits for a yes made no session: leaving ends the wait there.
         if (pairing.state.connection.status !== "connecting" || waitsForYes(pairing)) end();
       };
       const timer = setTimeout(end, revokeWaitMs);
@@ -1348,7 +1370,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       void quitWaited.promise.then(end);
       check();
     });
-    const over = heard.then(() => letGo(pairing, device()?.id ?? "", held));
+    const over = heard.then(async () => {
+      if (!waitsForYes(pairing)) return letGo(pairing, device()?.id ?? "", held);
+      await Promise.race([leaveWait(pairing, socket, device, revokeWaitMs), quitWaited.promise]);
+      await held.close();
+    });
     endings = Promise.all([endings, over]);
   };
 
@@ -1431,16 +1457,18 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     }
     if (pairs) {
       let paired: PairedDevice | null = null;
+      let socket: EngineSocket | null = null;
       const pairing = createEngineClient({
         pair: { code: made.code, name: deviceName },
         onPaired: (given) => (paired = given),
-        open: (address) => open(socketPath, address),
+        open: (address) => (socket = open(socketPath, address)),
         here,
         waits: true,
         reconnect: false,
         fileLimits: ENGINE_SEND_LIMITS,
         showsFiles: true,
         showsMailFiles: true,
+        showsT3Code: true,
         readsProgress: true,
         showsServiceWaits: true,
       });
@@ -1448,10 +1476,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (outcome === "in" && paired !== null) {
         next = pairing;
         device = paired;
-      } else if (outcome === "failed") {
-        endMade(pairing, () => paired, held);
+      } else if (outcome === "failed" || outcome in NOT_LET_IN) {
+        endMade(pairing, () => paired, held, socket);
         refresh();
-        return CONNECT_FAILED;
+        return outcome in NOT_LET_IN
+          ? NOT_LET_IN[outcome as keyof typeof NOT_LET_IN]
+          : CONNECT_FAILED;
       } else {
         if (outcome === "mismatch") machine.mismatch = pairing.state.connection.error;
         pairing.stop();
@@ -2311,7 +2341,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     // The other computers' commands. While a machine is in use they are about it: its cards' way
     // back, Forget and Try now work for it, and a phone's code comes from its engine.
     read: (text) => computers.read(text),
-    async connect(text, by, homeId) {
+    async connect(text, by, homeId, waits) {
       const link = parseEngineLink(text);
       if (link === null) return { kind: "invalid" };
       // One setup at a time across the app, of either kind: a press while one runs changes nothing.
@@ -2322,6 +2352,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             openAdded,
             (id) => focusedId() === id,
             homeId,
+            waits,
           );
           // The machines' part of the switch, written before it answers.
           await written();
