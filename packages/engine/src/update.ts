@@ -381,6 +381,18 @@ export function tryUpdateLock(root: string): (() => void) | undefined {
   }
 }
 
+/** Whether an update run of `root` goes on: a live process holds its lock. */
+export function updateRuns(root: string): boolean {
+  try {
+    const letGo = tryUpdateLock(root);
+    letGo?.();
+    return letGo === undefined;
+  } catch {
+    // A folder that takes no lock lets no update run either.
+    return false;
+  }
+}
+
 /** A folder's identity, following links; undefined when there is nothing there. */
 function identity(path: string): { dev: number; ino: number } | undefined {
   try {

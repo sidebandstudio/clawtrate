@@ -2,6 +2,7 @@
 // in the words the title bar's panel and Settings › Updates show: one card for each phase.
 
 import type { ClawtrateState, EngineUpdateFailure, EngineUpdateState } from "@clawtrate/core";
+import { UPDATE_REASONS, updateBusy } from "@clawtrate/engine/update-words";
 import { machineName } from "./format.ts";
 
 /** What the window says in place of its lost connection while the engine restarts on its update. */
@@ -30,23 +31,17 @@ const FAILURES: Record<
   EngineUpdateFailure,
   { why: (on: string, On: string) => EngineLine; retry: boolean }
 > = {
-  "no-feed": { why: () => "Couldn't reach the update server.", retry: true },
-  "bad-signature": {
-    why: () => "The download wasn't signed by Clawtrate, so it wasn't installed.",
-    retry: true,
-  },
-  "bad-feed": { why: () => "The update server's answer couldn't be read.", retry: true },
+  "no-feed": { why: () => UPDATE_REASONS["no-feed"], retry: true },
+  "bad-signature": { why: () => UPDATE_REASONS["bad-signature"], retry: true },
+  "bad-feed": { why: () => UPDATE_REASONS["bad-feed"], retry: true },
   "no-file": {
     why: () => "There's no engine release for this kind of computer yet.",
     retry: false,
   },
   "not-newer": { why: () => "The newest release is older than this engine.", retry: false },
-  "bad-download": { why: () => "The download didn't finish intact.", retry: true },
-  "bad-package": {
-    why: () => "The download didn't pass its checks, so it wasn't installed.",
-    retry: true,
-  },
-  busy: { why: (on) => `Another update is already running on ${on}.`, retry: true },
+  "bad-download": { why: () => UPDATE_REASONS["bad-download"], retry: true },
+  "bad-package": { why: () => UPDATE_REASONS["bad-package"], retry: true },
+  busy: { why: (on) => updateBusy(`on ${on}`), retry: true },
   root: {
     why: () => "The engine runs as an administrator account, so it can't update itself.",
     retry: false,

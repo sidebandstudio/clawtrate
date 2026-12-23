@@ -2010,9 +2010,14 @@ describe("#3617: what each role may ask for", () => {
       // The original owner's alone.
       owner: [
         "add_subscription",
+        "install_agent",
         "set_new_bots_start",
         "rename_subscription",
+        "remove_subscription",
         "set_run_time_limit",
+        "check_for_update",
+        "update_clawtrate",
+        "cancel_update",
         "set_messages_from",
         "set_reads_about_you",
         "ask_again",

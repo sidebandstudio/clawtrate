@@ -33,6 +33,7 @@ import { NAME_IN_USE, subscriptionDeciders } from "../src/subscriptions/record.t
 import { CHANGED, DECLINED, NOT_ANSWERED, STOPPED } from "../src/tools/asking.ts";
 import { askAgain, setMessagesFrom, setReadsAboutYou } from "../src/tools/access-settings.ts";
 import {
+  removeSubscription,
   renameSubscription,
   setNewBotsStart,
   setRunTimeLimit,
@@ -108,6 +109,12 @@ function setting({
        VALUES (?, ?, 'null', 'codex', 'full', 0, 'ready', 'codex')`,
     ).run(`more-${index}`, name);
   db.close();
+  /** Puts into the record what no command here can. */
+  const write = (sql: string) => {
+    const own = new DatabaseSync(path);
+    own.exec(sql);
+    own.close();
+  };
   let at = 1000;
   const commit = (kind: string, payload: Record<string, unknown>) =>
     record.commit({ id: randomUUID(), kind, payload, at: ++at });
@@ -214,7 +221,7 @@ function setting({
   const undo = (changeId: string) => commit("setting.undo", { changeId });
   const requests = () => record.snapshot(taskId).requests;
   return {
-    ...{ record, ok, commit, work, home, asked, routine, messaged, ended },
+    ...{ record, write, ok, commit, work, home, asked, routine, messaged, ended },
     taskId: () => taskId,
     ...{ cards, answers, meanwhile, call, run, startsOn, lines, changeOf, undo, requests },
   };
@@ -570,6 +577,142 @@ describe("#3873: a bot renames a subscription", () => {
   });
 });
 
+describe("#3873: a bot removes a named subscription", () => {
+  type Setting = ReturnType<typeof setting>;
+  const remove = (s: Setting, subscription = s.work) =>
+    s.call(removeSubscription, { subscription });
+  /** Puts bots on Work, as their settings do. */
+  const onWork = (s: Setting, ...bots: string[]) => {
+    for (const botId of bots) s.ok("bot.update", { botId, agent: "codex", subscription: s.work });
+  };
+  const runsOn = (s: Setting, id: string) => s.record.view((state) => state.bot(id)!.subscription);
+  const there = (s: Setting) => s.record.view((state) => state.subscription(s.work) !== undefined);
+  const LEAVES = " This can't be undone. Sign-in data may stay on the bot's computer.";
+
+  it("#3873: it always asks, saying which bots move and where, and Allow does that in one commit with a line without Undo", async () => {
+    const s = setting();
+    onWork(s, "ada", "kit");
+    // The person's own message, to a bot that never asks.
+    s.asked();
+    s.answers.push(DECLINE, ALLOW);
+    expect(await remove(s)).toEqual({ refused: DECLINED });
+    expect(there(s)).toBe(true);
+    expect(s.lines()).toEqual([]);
+
+    const said = `Ada removed ${NAME("Work")}; 2 bots moved to Codex.`;
+    expect(await remove(s)).toBe(`${said} The task shows a line saying so.`);
+    expect(s.cards.map((card) => card.prompt)).toEqual(
+      Array(2).fill(`Remove ${NAME("Work")}? Ada and Kit move to Codex.${LEAVES}`),
+    );
+    expect(cardSetting(s.cards[0]!.requestId)).toBe(`subscription-removed:${s.work}`);
+    expect(commandScope(settingCommand(`subscription-removed:${s.work}`)!)).toBe("manage");
+    expect(there(s)).toBe(false);
+    expect([runsOn(s, "ada"), runsOn(s, "kit")]).toEqual(["codex", "codex"]);
+    const [line] = s.lines();
+    expect(line!.text).toBe(said);
+    const { changeId, replacedBy } = line!.change!;
+    // Said to be replaced by itself, so no app offers an Undo that couldn't be done.
+    expect(replacedBy).toBe(changeId);
+    const kinds = s.record
+      .eventsAfter(0)
+      .filter((event) => event.commandId === changeId)
+      .map((event) => event.kind);
+    expect(kinds).toContain("subscription.removed");
+    expect(kinds.at(-1)).toBe("message.sent");
+    expect(s.undo(changeId).receipt).toMatchObject({
+      status: "refused",
+      error: SETTING_CHANGE_NOTHING_TO_UNDO,
+    });
+  });
+
+  it("#3873: its bots go where the agent's new bots start, and with none on it the card names none and says where new ones start", async () => {
+    const s = setting();
+    s.ok("subscription.default.set", { agent: "codex", subscription: s.home });
+    onWork(s, "kit");
+    s.asked();
+    s.answers.push(ALLOW, ALLOW);
+    await remove(s);
+    expect(s.cards[0]!.prompt).toBe(
+      `Remove ${NAME("Work")}? Kit moves to ${NAME("Home")}.${LEAVES}`,
+    );
+    expect(s.lines()[0]!.text).toBe(`Ada removed ${NAME("Work")}; 1 bot moved to ${NAME("Home")}.`);
+    expect(runsOn(s, "kit")).toBe(s.home);
+
+    const alone = setting();
+    // Where new bots start itself: they start on the agent's own again.
+    alone.ok("subscription.default.set", { agent: "codex", subscription: alone.work });
+    alone.asked();
+    alone.answers.push(ALLOW);
+    await remove(alone);
+    expect(alone.cards[0]!.prompt).toBe(
+      `Remove ${NAME("Work")}? New Codex bots start on Codex again.${LEAVES}`,
+    );
+    expect(alone.lines()[0]!.text).toBe(`Ada removed ${NAME("Work")}.`);
+    expect(alone.startsOn()).toBe("codex");
+  });
+
+  it("#3873: the card opens to every bot that moves where it cuts their names", async () => {
+    const s = setting({ more: ["Ana", "Bo"] });
+    onWork(s, "ada", "kit", "more-0", "more-1");
+    s.asked();
+    s.answers.push(DECLINE);
+    await remove(s);
+    const [card] = s.cards;
+    expect(card!.prompt).toMatch(/\? \w+, \w+ and 2 more move to Codex\. This can't be undone\./);
+    const [where, all] = card!.text!.split(": ");
+    expect(where).toBe("Moving to Codex");
+    expect(all!.split(", ").sort()).toEqual(["Ada", "Ana", "Bo", "Kit"]);
+  });
+
+  it("#3873: a deleted bot that can come back moves too, and the card and the line count it", async () => {
+    const s = setting();
+    onWork(s, "kit", "otto");
+    s.write("UPDATE bots SET status = 'removed' WHERE id = 'otto'");
+    s.asked();
+    s.answers.push(ALLOW);
+    await remove(s);
+    expect(s.cards[0]).toMatchObject({
+      prompt: `Remove ${NAME("Work")}? Kit and 1 deleted bot move to Codex.${LEAVES}`,
+      text: "Moving to Codex: Kit, Otto (deleted)",
+    });
+    expect(s.lines()[0]!.text).toBe(`Ada removed ${NAME("Work")}; 2 bots moved to Codex.`);
+    expect([runsOn(s, "kit"), runsOn(s, "otto")]).toEqual(["codex", "codex"]);
+  });
+
+  it("#3873: Allow removes nothing once the bots on it aren't the card's, also where another has the same name", async () => {
+    const s = setting({ more: ["Kit"] });
+    onWork(s, "kit");
+    s.asked();
+    s.answers.push(ALLOW, ALLOW);
+    s.meanwhile.push(
+      () => onWork(s, "otto"),
+      () => {
+        s.ok("bot.update", { botId: "kit", agent: "codex", subscription: "codex" });
+        onWork(s, "more-0");
+      },
+    );
+    expect(await remove(s)).toEqual({ refused: CHANGED });
+    expect([runsOn(s, "kit"), runsOn(s, "otto")]).toEqual([s.work, s.work]);
+    s.ok("bot.update", { botId: "otto", agent: "codex", subscription: "codex" });
+    expect(await remove(s)).toEqual({ refused: CHANGED });
+    expect(runsOn(s, "more-0")).toBe(s.work);
+    expect(there(s)).toBe(true);
+    expect(s.lines()).toEqual([]);
+  });
+
+  it("#3873: an agent's own subscription is refused in the command's own words, with no card", async () => {
+    const s = setting();
+    s.asked();
+    expect(await remove(s, "codex")).toEqual({
+      refused: "The default subscription cannot be changed.",
+    });
+    expect(await remove(s, "no-such")).toEqual({
+      refused: "That subscription isn't listed. Call list_subscriptions for the ids.",
+    });
+    expect(s.cards).toEqual([]);
+  });
+});
+
 describe("#3873: a bot sets how long a reply may take", () => {
   const limit = (s: ReturnType<typeof setting>) =>
     s.record.view((state) => state.settings().turnLimitMinutes);
@@ -725,6 +868,18 @@ describe("#3873: a bot changes its own access", () => {
           /^Let in: (Bot, Otto|Otto, Bot)\nStill left out: Ana, Bo, Cy, Kit$/,
         ),
       });
+    });
+
+    it("#3873: a card that lets one bot in is for that very bot, not for another of its name", async () => {
+      const s = setting({ more: ["Kit"] });
+      const others = s.record.view((state) => state.bots().map(({ id }) => id));
+      const lets = (one: string) => {
+        const to = others.filter((id) => id !== one && id !== "ada");
+        return s.record.view((state) => SETTINGS["messages-from"]!.words(state, "ada", "all", to))!;
+      };
+      expect(lets("kit").card).toBe("Let Ada take messages from Kit again?");
+      expect(lets("more-0").card).toBe(lets("kit").card);
+      expect([lets("kit").standsFor, lets("more-0").standsFor]).toEqual([["kit"], ["more-0"]]);
     });
 
     it("#3873: a name two other bots have is refused, saying so", async () => {
@@ -1252,10 +1407,15 @@ describe("#3617: with a team, a bot changes where new bots start only for the ow
     });
   }
 
-  it("#3617: a Manager's words rename no subscription, set no time limit and change no bot's access, and each refusal names where Settings has it", async () => {
+  it("#3617: a Manager's words rename or remove no subscription, install no agent, update no engine, set no time limit and change no bot's access, and each refusal names where Settings has it", async () => {
     const rename = (work: string) => ({ subscription: work, name: "Client" });
     for (const [tool, input, place] of [
       ["rename_subscription", rename, "Settings › Providers"],
+      ["remove_subscription", (work: string) => ({ subscription: work }), "Settings › Providers"],
+      ["install_agent", () => ({ agent: "codex" }), "Settings › Providers"],
+      ["check_for_update", () => ({}), "Settings › Updates"],
+      ["update_clawtrate", () => ({ when: "idle" }), "Settings › Updates"],
+      ["cancel_update", () => ({}), "Settings › Updates"],
       ["set_run_time_limit", () => ({ minutes: 30 }), "Settings › General"],
       ["set_messages_from", () => ({ on: false }), "the bot's settings"],
       ["set_reads_about_you", () => ({ on: false }), "the bot's settings"],

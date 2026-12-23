@@ -22,14 +22,17 @@ import { RUN_SETTING_TOOLS } from "../packages/engine/src/tools/run-settings.ts"
 import { ACCESS_TOOLS } from "../packages/engine/src/tools/access-settings.ts";
 import { SETTING_CHANGE_TOOLS } from "../packages/engine/src/tools/change-setting.ts";
 import { COMPUTERS_TOOLS } from "../packages/engine/src/tools/remove-computer.ts";
+import { installAgent } from "../packages/engine/src/tools/install-agent.ts";
 import { TOOLS } from "../packages/engine/src/tools/server.ts";
 import { signInAgent } from "../packages/engine/src/tools/sign-in.ts";
+import { UPDATE_TOOLS } from "../packages/engine/src/tools/update-clawtrate.ts";
 import { SETTINGS_TOOLS as SUBSCRIPTION_TOOLS } from "../packages/engine/src/tools/subscriptions.ts";
 import { tempDir } from "./temp-dir.ts";
 
 /** The bot tools that make a change Settings makes. */
 const SETTINGS_TOOLS = [
   ...SUBSCRIPTION_TOOLS,
+  installAgent,
   signInAgent,
   setJob,
   setInstructions,
@@ -42,6 +45,7 @@ const SETTINGS_TOOLS = [
   // The settings a bot changes with one line and one Undo for all (`setting-changes.ts`).
   ...SETTING_CHANGE_TOOLS,
   ...ACCESS_TOOLS,
+  ...UPDATE_TOOLS,
 ];
 /** What the engine offers: its own list, and what it adds on a Mac its bots may use. */
 const OFFERED = [...TOOLS, setMacLevel];
@@ -73,7 +77,7 @@ const OTHER_SCREENS = ["Messages.tsx", "TaskModel.tsx", "RailActions.tsx", "Thre
 
 // How many actions still wait for a tool. A change that gives one its tool lowers this number in
 // the same commit; an action put on the list instead of given a tool fails here.
-const NOT_YET = 41;
+const NOT_YET = 35;
 
 interface Parity {
   // A tool may do only the half a bot is allowed: `set_asking` turns Ask before changes on, and only

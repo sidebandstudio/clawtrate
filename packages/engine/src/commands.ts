@@ -5,7 +5,9 @@ import { CHANGE_DECIDERS } from "./bots/changes.ts";
 import { MAC_LEVEL_DECIDERS } from "./bots/mac-level.ts";
 import { OWN_SETTING_DECIDERS } from "./bots/own-settings.ts";
 import { RUN_SETTING_DECIDERS } from "./bots/run-settings.ts";
+import { INSTALL_LINE_DECIDERS } from "./agents/install-line.ts";
 import { SETTING_CHANGE_DECIDERS } from "./setting-changes.ts";
+import { ASKED_UPDATE_DECIDERS } from "./asked-update.ts";
 import { COMPUTER_ADD_DECIDERS } from "./computer-adds.ts";
 import { COMPUTER_NAME_DECIDERS } from "./computer-renames.ts";
 import { BOT_DECIDERS, missingFolderLine } from "./bots/record.ts";
@@ -167,6 +169,8 @@ const BUILT_IN: Record<string, Decider> = {
   ...SETTING_CHANGE_DECIDERS,
   ...COMPUTER_NAME_DECIDERS,
   ...COMPUTER_ADD_DECIDERS,
+  ...INSTALL_LINE_DECIDERS,
+  ...ASKED_UPDATE_DECIDERS,
   ...BOT_COMMANDS_DECIDERS,
   ...BOT_TEAM_DECIDERS,
   ...BOT_TEAM_CHAT_DECIDERS,

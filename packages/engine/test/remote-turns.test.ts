@@ -75,6 +75,8 @@ import {
 } from "../src/remote.ts";
 import { ACCESS_TOOLS } from "../src/tools/access-settings.ts";
 import { SETTING_CHANGE_TOOLS } from "../src/tools/change-setting.ts";
+import { installAgent } from "../src/tools/install-agent.ts";
+import { UPDATE_TOOLS } from "../src/tools/update-clawtrate.ts";
 import { PROGRESS_MS } from "../src/tools/server.ts";
 import { botFile, FILES_ELSEWHERE } from "../src/tools/tool.ts";
 import { HARD_FRAME_BYTES } from "../src/server.ts";
@@ -805,7 +807,12 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
   it("#3873: a remote session can't change this computer's own settings or its bot's access, and isn't told of the tools", async () => {
     const { client, instructions } = await reading();
     const tools = (await client.listTools()).tools;
-    for (const { name } of [...SETTING_CHANGE_TOOLS, ...ACCESS_TOOLS]) {
+    for (const { name } of [
+      ...SETTING_CHANGE_TOOLS,
+      ...ACCESS_TOOLS,
+      ...UPDATE_TOOLS,
+      installAgent,
+    ]) {
       expect(JSON.stringify(tools), name).not.toContain(name);
       expect(instructions, name).not.toContain(name);
     }

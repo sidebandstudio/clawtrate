@@ -152,8 +152,29 @@ describe("the engine's own tool rows", () => {
       "Reading the models again",
       "Read the models again",
     ],
+    [
+      "remove_subscription",
+      "remove a subscription",
+      "Removing a subscription",
+      "Removed a subscription",
+    ],
+    [
+      "rename_subscription",
+      "rename a subscription",
+      "Renaming a subscription",
+      "Renamed a subscription",
+    ],
     ["add_subscription", "add a subscription", "Adding a subscription", "Added a subscription"],
+    ["install_agent", "install an agent", "Waiting for an agent to install", "Installed an agent"],
     ["sign_in_agent", "sign in to an agent", "Waiting for you to sign in", "Signed in to an agent"],
+    ["check_for_update", "look for an update", "Looking for an update", "Looked for an update"],
+    [
+      "update_clawtrate",
+      "set Clawtrate to update",
+      "Setting Clawtrate to update",
+      "Set Clawtrate to update",
+    ],
+    ["cancel_update", "call off the update", "Calling off the update", "Called off the update"],
     ["list_computers", "list your computers", "Listing your computers", "Listed your computers"],
     [
       "connect_computer_again",
@@ -301,6 +322,22 @@ describe("the engine's own tool rows", () => {
     const unnamed = { ...own("t", "sign_in_agent"), args: { agent: "someone@example.com" } };
     const said = classed(drawn(unnamed, engine), "action-object")[0]!.children;
     expect(said).toEqual(["Signed in to an agent"]);
+  });
+
+  it("#3873: an install's row names the agent in every state, and a stopped run only stopped waiting for it", () => {
+    const label = (change: Partial<ActionCall>) =>
+      classed(
+        drawn({ ...own("t", "install_agent"), engineTitle: "Codex", ...change }, engine),
+        "action-object",
+      )[0]!.children;
+    expect(label({ status: "running", text: null })).toEqual(["Waiting for Codex to install"]);
+    expect(label({ status: "stopped" })).toEqual(["Stopped waiting for Codex to install"]);
+    expect(label({})).toEqual(["Installed Codex"]);
+    expect(label({ existed: true })).toEqual(["Already installed Codex"]);
+    // Its installer may still run after 15 minutes, or after a Stop: never "Couldn't".
+    expect(label({ isError: true, text: "It may still finish by itself." })).toEqual([
+      "Tried to install Codex",
+    ]);
   });
 
   it("#4471: a saved draft's row says who the engine recorded it is to, never whom the call named", () => {

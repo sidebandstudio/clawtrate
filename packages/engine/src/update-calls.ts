@@ -19,6 +19,11 @@ import { VERSION_PATTERN } from "./version.ts";
  */
 export const IN_APP_UPDATE: boolean = true;
 
+/** The person's own call that updates, whose scope is the right a bot's card for it needs. */
+export const UPDATE_CALL = "engine.update";
+/** The key of a bot's line and card for it (`asked-update.ts`), as a setting's: what, and of what. */
+export const UPDATE_KEY = "engine-update:engine";
+
 /** What either call answers, from what `clawtrate-engine update --json` printed. */
 export type UpdateOutcome =
   | { result: "available"; current: string; newest: string }

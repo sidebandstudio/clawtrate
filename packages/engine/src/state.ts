@@ -9,6 +9,7 @@ import { MAC_LEVEL_PROJECTORS } from "./bots/mac-level.ts";
 import { OWN_SETTING_PROJECTORS } from "./bots/own-settings.ts";
 import { RUN_SETTING_PROJECTORS } from "./bots/run-settings.ts";
 import { SETTING_CHANGE_PROJECTORS, settingChangeView } from "./setting-changes.ts";
+import { askedUpdateView } from "./asked-update.ts";
 import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView } from "./bots/record.ts";
 import { BOT_TEAM_CHAT_PROJECTORS, botTeamChatView } from "./bots/team-chat.ts";
@@ -780,6 +781,7 @@ export function stateView(
     ...settingsView(db),
     ...t3View(db),
     ...settingChangeView(db),
+    ...askedUpdateView(db),
     ...changesView(db),
   };
 }

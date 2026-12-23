@@ -9,15 +9,21 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
-import { ACCESS_SETTINGS } from "./bots/access-settings.ts";
-import { BOT_DECIDERS } from "./bots/record.ts";
+import { INSTALL_CALL, isInstallKey } from "./agents/install-line.ts";
+import { ACCESS_SETTINGS, NAMES_SHOWN } from "./bots/access-settings.ts";
+import { BOT_DECIDERS, type BotRow } from "./bots/record.ts";
 import { ENGINE_CARD } from "./chat/tables.ts";
 import { isComputerName, renameUndone } from "./computer-renames.ts";
 import { SETTING_CHANGE_CHANGED_SINCE, settingKey } from "./setting-written.ts";
 import { SETTINGS_DECIDERS } from "./settings.ts";
-import { subscriptionDeciders, subscriptionName } from "./subscriptions/record.ts";
+import {
+  subscriptionDeciders,
+  subscriptionName,
+  type Subscription,
+} from "./subscriptions/record.ts";
 import { personBegan } from "./turns/run-limit.ts";
 import { ownersTurn } from "./turns/speaker.ts";
+import { UPDATE_CALL, UPDATE_KEY } from "./update-calls.ts";
 import type {
   Command,
   Decider,
@@ -26,6 +32,8 @@ import type {
   Payload,
   Projector,
   StateView,
+  Task,
+  Turn,
 } from "./types.ts";
 import type { BotAgent, SettingChange } from "./wire/frames.ts";
 import { AGENT_NAMES } from "./wire/subscription-name.ts";
@@ -55,6 +63,8 @@ export interface SettingWords {
   readonly card: string;
   /** The whole of what the card shows only part of, which it opens to. */
   readonly whole?: string;
+  /** What the card's names stand for, where the record can change it and leave the words the same. */
+  readonly standsFor?: readonly string[];
 }
 
 export interface SettingEntry {
@@ -65,7 +75,9 @@ export interface SettingEntry {
   /** What the setting `of` is now; undefined when there is no such one. */
   read(state: StateView, of: string): unknown;
   /** The person's own command's payload that sets `of`, which is `from`, to `value`. */
-  write(of: string, value: unknown, from: unknown): Payload;
+  write(of: string, value: unknown, from: unknown, state: StateView): Payload;
+  /** It can't be undone: it always asks on a card, and its line has no Undo from the start. */
+  final?: true;
   /** How Undo puts `was` back, for a setting whose own command only ever takes away. */
   putBack?(state: StateView, of: string, was: unknown, commandId: string): Decision;
   /**
@@ -81,6 +93,24 @@ export interface SettingEntry {
 const minutes = (count: number) => `${count} ${count === 1 ? "minute" : "minutes"}`;
 
 const isAgent = (of: string): of is BotAgent => Object.hasOwn(AGENT_NAMES, of);
+
+/**
+ * Where a subscription's bots go when it is removed, as its Remove in Settings has it (`movesTo` in
+ * the app): where its agent's new bots start, or, when that is this one, its agent's own.
+ */
+const botsGoTo = (state: StateView, { id, agent }: Pick<Subscription, "id" | "agent">): string => {
+  const starts = state.newBotSubscription(agent);
+  return starts === null || starts === id ? agent : starts;
+};
+
+/** "Ana and Kit", "Ana, Kit, 2 more and 1 deleted bot": every one of `on`, named or counted. */
+function moving(on: readonly BotRow[], deleted: number): string {
+  const parts = on.filter((bot) => bot.status !== "removed").map((bot) => bot.name);
+  if (parts.length > NAMES_SHOWN) parts.splice(2, Infinity, `${parts.length - 2} more`);
+  if (deleted > 0) parts.push(deleted === 1 ? "1 deleted bot" : `${deleted} deleted bots`);
+  const last = parts.pop()!;
+  return parts.length === 0 ? last : `${parts.join(", ")} and ${last}`;
+}
 
 /** The person's own deciders of the settings below, which take no options; made at first use. */
 let OWN: Record<string, Decider> | undefined;
@@ -128,6 +158,53 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
       };
     },
   },
+  /**
+   * A named subscription taken off Clawtrate's list, its bots moved off it: `of` is its id, the
+   * value "there" or "gone". Nothing puts it back, as its folder may go with it.
+   */
+  "subscription-removed": {
+    command: "subscription.remove",
+    place: "Settings › Providers",
+    final: true,
+    read: (state, of) => (state.subscription(of) === undefined ? "gone" : "there"),
+    write(of, _value, _from, state) {
+      const found = state.subscription(of);
+      // A deleted bot that can still come back is on it too, and would keep it there.
+      const moves = found !== undefined && state.bots().some((bot) => bot.subscription === of);
+      return { subscriptionId: of, ...(moves && { moveBotsTo: botsGoTo(state, found) }) };
+    },
+    words(state, of, _from, to) {
+      const found = state.subscription(of);
+      const next = found && state.subscription(botsGoTo(state, found));
+      if (found === undefined || next === undefined || to !== "gone") return undefined;
+      const on = state.bots().filter((bot) => bot.subscription === of);
+      const [name, there] = [subscriptionName(found), subscriptionName(next)];
+      const deleted = on.filter((bot) => bot.status === "removed");
+      const bots = on.length === 1 ? "1 bot" : `${on.length} bots`;
+      const agent = AGENT_NAMES[found.agent];
+      const startsHere = state.newBotSubscription(found.agent) === of;
+      return {
+        said: (bot) =>
+          `${bot} removed ${name}${on.length === 0 ? "" : `; ${bots} moved to ${there}`}.`,
+        // Never said: it can't be undone.
+        undone: "",
+        card:
+          `Remove ${name}?` +
+          (on.length === 0
+            ? ""
+            : ` ${moving(on, deleted.length)} ${on.length === 1 ? "moves" : "move"} to ${there}.`) +
+          (startsHere ? ` New ${agent} bots start on ${agent} again.` : "") +
+          " This can't be undone. Sign-in data may stay on the bot's computer.",
+        // Each by name where the sentence only counts it.
+        ...((on.length - deleted.length > NAMES_SHOWN || deleted.length > 0) && {
+          whole: `Moving to ${there}: ${on
+            .map((bot) => (bot.status === "removed" ? `${bot.name} (deleted)` : bot.name))
+            .join(", ")}`,
+        }),
+        standsFor: [next.id, ...on.map((bot) => bot.id)],
+      };
+    },
+  },
   /** How long any bot's reply may take before it is stopped, in minutes; of every bot at once. */
   "turn-limit": {
     command: "settings.set",
@@ -157,11 +234,15 @@ export function settingOf(
 }
 
 /**
- * The command whose right a change of the setting `key` and its Undo need; none for one unknown. A
- * computer's name is put back by the person's app, with the right of the Undo itself.
+ * The command, or for an agent's install the call, whose right a change of the setting `key` and
+ * its Undo need; none for one unknown. A computer's name is put back by the person's app, with the
+ * right of the Undo itself.
  */
-export const settingCommand = (key: string): string | undefined =>
-  isComputerName(key) ? "setting.undo" : settingOf(key)?.entry.command;
+export const settingCommand = (key: string): string | undefined => {
+  if (isComputerName(key)) return "setting.undo";
+  if (key === UPDATE_KEY) return UPDATE_CALL;
+  return isInstallKey(key) ? INSTALL_CALL : settingOf(key)?.entry.command;
+};
 
 /** An engine's own card, as its other tools', so a yes to it lets nothing into its chat (`letInByYes`). */
 const CARD = `${ENGINE_CARD}setting:`;
@@ -230,6 +311,19 @@ export function settingChangeView(db: DatabaseSync): SettingChangeView {
   };
 }
 
+/** The bot, its task and the run going there that a change of a bot's names; or why it changes nothing. */
+export function runOf(
+  state: StateView,
+  { botId, taskId, turnId }: Payload,
+): { refused: string } | { bot: BotRow; task: Task; turn: Turn } {
+  const bot = typeof botId === "string" ? state.bot(botId) : undefined;
+  const task = typeof taskId === "string" ? state.task(taskId) : undefined;
+  if (bot === undefined || task === undefined || task.botId !== bot.id) return NOT_THE_BOTS;
+  const turn = typeof turnId === "string" ? state.turn(turnId) : undefined;
+  if (turn?.taskId !== task.id || turn.status !== "running" || turn.stopRequested) return RUN_OVER;
+  return { bot, task, turn };
+}
+
 export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
   /**
    * The engine's, for a bot's change of the setting `setting` of `of` to `to` from its task
@@ -240,13 +334,10 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
    * neither a person's message nor a routine began: another bot's, or its reply.
    */
   "setting.change.bot"(state, command, newId) {
-    const { botId, taskId, turnId, setting, of, to } = command.payload;
-    const bot = typeof botId === "string" ? state.bot(botId) : undefined;
-    const task = typeof taskId === "string" ? state.task(taskId) : undefined;
-    if (bot === undefined || task === undefined || task.botId !== bot.id) return NOT_THE_BOTS;
-    const turn = typeof turnId === "string" ? state.turn(turnId) : undefined;
-    if (turn?.taskId !== task.id || turn.status !== "running" || turn.stopRequested)
-      return RUN_OVER;
+    const { setting, of, to } = command.payload;
+    const run = runOf(state, command.payload);
+    if ("refused" in run) return run;
+    const { bot, task, turn } = run;
     const entry =
       typeof setting === "string" && Object.hasOwn(SETTINGS, setting)
         ? SETTINGS[setting]
@@ -262,7 +353,7 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
     const from = entry.read(state, of);
     if (from === undefined) return NO_SUCH_SETTING;
     if (isDeepStrictEqual(from, to)) return { events: [], effects: [] };
-    const put = own(state, command, entry, entry.write(of, to, from), newId);
+    const put = own(state, command, entry, entry.write(of, to, from, state), newId);
     if ("refused" in put) return put;
     // Read after the write's own checks: a value it refused never gets here.
     const words = entry.words(state, of, from, to);
@@ -274,6 +365,8 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
       from,
       to,
       undone: false,
+      // Said to be replaced by itself, so every app that knows such a line offers no Undo.
+      ...(entry.final && { replacedBy: command.id }),
     };
     const said: NewEvent = {
       kind: "message.sent",
@@ -308,7 +401,7 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
       return { events: [{ kind: "setting.undone", taskId, payload }], effects: [] };
     }
     const kept = found && settingOf(found.change.setting);
-    if (found === undefined || kept === undefined || found.change.undone) {
+    if (found === undefined || kept === undefined || kept.entry.final || found.change.undone) {
       return { refused: SETTING_CHANGE_NOTHING_TO_UNDO };
     }
     const { change } = found;
@@ -319,7 +412,7 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
     const { entry, of } = kept;
     const put =
       entry.putBack?.(state, of, change.from, command.id) ??
-      own(state, command, entry, entry.write(of, change.from, change.to), newId);
+      own(state, command, entry, entry.write(of, change.from, change.to, state), newId);
     if ("refused" in put) return put;
     const words = entry.words(state, of, change.from, change.to);
     if (words === undefined) return { refused: SETTING_CHANGE_NOTHING_TO_UNDO };
