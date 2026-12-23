@@ -16,6 +16,7 @@ import {
   type WaitForYes,
 } from "./devices/devices.ts";
 import { briefOf } from "./devices/brief.ts";
+import { botChangers, botChanges, isOwnersLine } from "./bots/changes.ts";
 import {
   markFromTerminal,
   markRequests,
@@ -667,6 +668,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         record.view((state) => state.team()),
       ),
     }),
+    "bot.changes": ({ botId }: Payload, _signal?: AbortSignal, caller?: Caller) => ({
+      value: caller?.owner ? record.view((state) => botChanges(state, String(botId))) : [],
+    }),
+    "bots.changers": (_payload: Payload, _signal?: AbortSignal, caller?: Caller) => ({
+      value: caller?.owner ? record.view(botChangers) : [],
+    }),
     "machines.list": () => ({ value: devices.list(deviceConnected, "machines") }),
     // Today is the engine's clock's, as it is where a run is stopped.
     "bot.runs": (payload: Payload) => recordReads["bot.runs"]!({ ...payload, now: clock.now() }),
@@ -1169,8 +1176,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   /** A snapshot or a page of history as the connection is sent it. */
   const heldFor = <T extends Parameters<typeof callsFor>[0]>(given: T, to: Connection): T => {
-    const held = callsFor(given, to);
     const viewer = viewerOf(to);
+    const all = callsFor(given, to);
+    const held = viewer.owner
+      ? all
+      : { ...all, messages: all.messages.filter(({ line }) => !isOwnersLine(line)) };
     if (!record.view((state) => state.team())) {
       if (!given.requests?.some(opensTheirs)) return held;
       const requests = record.view((state) =>
@@ -1230,6 +1240,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     ((kind === "request.changed" && opensTheirs(payload)) || record.view((state) => state.team()))
       ? viewerOf(to)
       : undefined;
+  /** Whether the connection is sent the event at all: a line for the owner only if it is theirs. */
+  const isSent = ({ payload }: StoredEvent, to: Connection): boolean =>
+    !isOwnersLine(payload.line) || viewerOf(to).owner;
   /** An event as the connection is sent it: a request's or a message's with its people now. */
   const eventFor = (given: StoredEvent, to: Connection, viewer = eventViewer(given, to)) => {
     const event = viewEvent(given, to);
@@ -1948,7 +1961,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const { events } = result;
       connection.tasks.set(taskId, events.at(-1)?.sequence ?? frame.after ?? 0);
       const sent = events
-        .filter((event) => sentTo(event, connection))
+        .filter((event) => sentTo(event, connection) && isSent(event, connection))
         .map((event) => eventFor(event, connection));
       send(connection, { t: "task.events", taskId, events: sent });
       // A device marked, or no longer, while it was away: no event says so, so its open email
@@ -2896,7 +2909,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const last = connection.tasks.get(event.taskId);
       if (last === undefined || event.sequence <= last) continue;
       connection.tasks.set(event.taskId, event.sequence);
-      if (!sentTo(event, connection)) continue;
+      if (!sentTo(event, connection) || !isSent(event, connection)) continue;
       const taskId = event.taskId;
       const viewer = eventViewer(event, connection);
       const key = `${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}:${connection.mailFiles}:${connection.t3Code}:${JSON.stringify(viewer)}`;

@@ -1500,6 +1500,22 @@ it("#4187: a page read in one thread closes the accounts in that chat alone, unt
   expect(await uses(one)).toBe("completed");
 });
 
+it("#3617: with a team, what someone else changed of the bot is said in the first chat that can use the accounts", async () => {
+  const { f, linked } = await atWork({ team: true });
+  const { turnId, taskId } = f.ask(linked, page());
+  await f.press(turnId, "allow_once");
+  await f.over(turnId);
+  f.commit("bot.update", { botId: "maple", rules: { deny: ["web"] } }, SAM);
+  const next = f.ask(linked);
+  await f.over(next.turnId);
+  expect(next.taskId).toBe(taskId);
+  expect(f.lines(taskId)).not.toContain("Maple was changed.");
+  f.chat.newChat(linked.id, null);
+  const fresh = f.ask(linked);
+  await f.over(fresh.turnId);
+  expect(f.lines(fresh.taskId)).toContain("Maple was changed.");
+});
+
 it("#4187: a new chat can use the accounts again", async () => {
   const { f, linked } = await atWork();
   const first = f.ask(linked, page());

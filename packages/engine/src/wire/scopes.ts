@@ -102,6 +102,9 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.memory.change": "read",
   // What a bot has of what a person gave it, and the text of one file it was given (#3857).
   "bot.references": "read",
+  // Who last changed each part of what a bot goes by, and who else may, to the owner alone.
+  "bot.changes": "read",
+  "bots.changers": "read",
   "bot.reference": "read",
   // How the files an answer read stand now, for those named alone (#3867).
   "bot.references.check": "read",

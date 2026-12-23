@@ -2,6 +2,8 @@
 import {
   CHAT_SERVICES,
   type AnsweredQuestion,
+  type BotChangedPart,
+  type BotChangesSaid,
   boundHistoryBriefs,
   type BriefRow,
   type BriefSource,
@@ -38,6 +40,7 @@ import type {
   AgentRequest,
   Call,
   Brief,
+  BotChangesSaid as WireChangesSaid,
   Message,
   Task,
   TaskFile,
@@ -144,6 +147,28 @@ export function handedFile(
       };
 }
 
+const CHANGED_PARTS: ReadonlySet<string> = new Set<BotChangedPart["what"]>([
+  "instructions",
+  "job",
+  "memory",
+  "skill",
+  "file",
+  "rules",
+  "allowed",
+  "asking",
+]);
+
+/** What a `bot-changed` line says, of the parts this build names; a newer engine's others are counted. */
+function changesSaid(said: WireChangesSaid): BotChangesSaid {
+  const { people, others = 0, unknown = false, since, at } = said;
+  const changes = said.changes.filter(({ what }) => CHANGED_PARTS.has(what));
+  const more = said.changes.reduce(
+    (sum, { what, count = 1 }) => (CHANGED_PARTS.has(what) ? sum : sum + count),
+    0,
+  );
+  return { people, others, unknown, changes, more, since, at };
+}
+
 /**
  * The line a system message carries, as this build draws it; null for a kind it does not draw,
  * which is left out, never shown as its fallback text. A kind it draws is one case more here.
@@ -167,6 +192,10 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
     case "bot-renamed": {
       const { botId, renameId, from, to, undone } = line;
       return { kind: line.kind, botId, renameId, from, to, undone };
+    }
+    case "bot-changed": {
+      const { kind, botId, runs } = line;
+      return { kind, botId, ...changesSaid(line), ...(runs && { runs: changesSaid(runs) }) };
     }
     case "skill-learned": {
       const { botId, changeId, name, change, noUndo, undone } = line;

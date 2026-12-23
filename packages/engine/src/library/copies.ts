@@ -34,6 +34,7 @@ import {
   writeNewFile,
   type Folder,
 } from "../bots/files.ts";
+import { keepShared } from "../bots/changes.ts";
 import { BOT_COPY_MAX_BYTES, linkBotSkills, readBotFile } from "../bots/index.ts";
 import { SKILLS_FILES_MAX, SKILLS_LISTED_MAX, unlinkSkill } from "../bots/learned.ts";
 import {
@@ -967,7 +968,7 @@ export function createCopies(options: {
       const { deleted, name } = rows.skill(skillId) as { deleted: boolean; name: string };
       if (deleted || !isHere(botId)) throw new BotError("invalid", asMessage(NO_REMOVED_SKILL));
       if (isTaken(botId, name)) throw new BotError("invalid", asMessage(skillBackTaken(name)));
-      rows.switchBot(skillId, botId, true, from, at);
+      keepShared(record, rows, () => rows.switchBot(skillId, botId, true, from, at), { from, at });
       // A run that is going would be told it learned it: the bot's next one gets it then.
       const running = record.view((state) =>
         state

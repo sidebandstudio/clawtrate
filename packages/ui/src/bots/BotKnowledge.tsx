@@ -81,6 +81,7 @@ import {
   type ReferenceUse,
 } from "./knowledge-words.ts";
 import { usePageDraft, usePageGives, type DraftKind } from "./page-drafts.ts";
+import type { ShownChanges } from "./use-changes.ts";
 import "./knowledge.css";
 
 /** The longest file a bot is given here, and the longest memory item, as the engine takes them. */
@@ -221,6 +222,7 @@ export function KnowledgePage({
   activity,
   show,
   onShow,
+  changes,
 }: {
   botId: string;
   name: string;
@@ -240,6 +242,7 @@ export function KnowledgePage({
   /** A file to open now, asked for from under an answer that read it; `onShow` once it is opening. */
   show: { name: string } | null;
   onShow: () => void;
+  changes: ShownChanges;
 }) {
   const bridge = useBridge();
   const ids = useId().replace(/[^\w-]/g, "");
@@ -894,6 +897,17 @@ export function KnowledgePage({
           <p className="b-hint">{notRemovedWords(notRemoved)}</p>
         )}
         {empty && <p className="b-hint">{NOTHING_GIVEN}</p>}
+        {read !== null &&
+          changes
+            .gone(
+              "file",
+              files.map((each) => each.name),
+            )
+            .map((line) => (
+              <p key={line} className="b-hint">
+                {line}
+              </p>
+            ))}
         {read !== null && !empty && (
           <ul className="kn-list">
             {files.map((each) => {
@@ -916,6 +930,7 @@ export function KnowledgePage({
                       <span className="kn-line">
                         {rowLine(FILE_KIND, name, null)}
                         {each.imported && ` · ${CAME_WITH_IMPORT}`}
+                        {changes.by("file", each.name) && ` · ${changes.by("file", each.name)}`}
                       </span>
                       {each.missing && (
                         <span className="kn-line" data-tone="warn">

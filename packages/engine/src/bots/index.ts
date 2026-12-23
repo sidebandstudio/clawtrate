@@ -158,7 +158,8 @@ const REMOVED = ".removed";
 const CREATING = ".creating-";
 /** An entry of `.removed`: the bot's folder, a dash and the time it was removed. */
 const REMOVED_ENTRY = /^([a-z0-9]+(?:-[a-z0-9]+)*)-(\d+)$/;
-const CLAUDE_MD = "@AGENTS.md\n";
+/** What the engine writes in a bot's `CLAUDE.md`, and puts back when the file is gone. */
+export const CLAUDE_MD = "@AGENTS.md\n";
 /** The bot's own files at the top of its folder; `memory/` and `skills/` below it are its own too. */
 export const BOT_OWN_FILES = [
   "AGENTS.md",
