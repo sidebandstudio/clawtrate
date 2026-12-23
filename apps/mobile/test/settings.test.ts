@@ -24,7 +24,17 @@ import {
 } from "@clawtrate/core";
 import { NotAvailable } from "@clawtrate/engine-client";
 import { asOf, LIMITS_ERROR, readWhen } from "../../../packages/ui/src/usage/words.ts";
-import { createElement, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
+import { NavigationStack } from "@expo/ui/swift-ui";
+import {
+  Children,
+  createElement,
+  Fragment,
+  isValidElement,
+  useSyncExternalStore,
+  type ComponentProps,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -1222,6 +1232,42 @@ const twoPlans = {
     logoutSupported: false,
   })),
 };
+
+/** A page as Settings' stack holds it: iOS slides a page in and out drawn as it is then (#3220). */
+function onStack(renderer: ReactTestRenderer, value: string) {
+  const stack = renderer.root.findByType(NavigationStack);
+  const page = Children.toArray(stack.props.children as ReactNode).find(
+    (child): child is ReactElement<{ value: string; children: ReactNode }> =>
+      isValidElement<{ value: string }>(child) && child.props.value === value,
+  );
+  let drawn!: ReactTestRenderer;
+  act(() => {
+    drawn = create(createElement(Fragment, null, page?.props.children));
+  });
+  return drawn;
+}
+
+it("#3220: a Settings page slides in with its title and Close, and slides out with what it showed", () => {
+  const { renderer } = settings(vi.fn(async () => ({})));
+  const licenses = () => onStack(renderer, "licenses").root;
+  expect(titles(onStack(renderer, "licenses"))).toEqual(["Licenses"]);
+  expect(licenses().findAllByProps({ testID: "settings-close" })).toHaveLength(1);
+  expect(licenses().findAllByProps({ testID: "licenses" })).toHaveLength(0);
+
+  press(renderer, "licenses-open");
+  const opened = renderer.root.findByProps({ testID: "licenses" });
+  back(renderer);
+  expect(licenses().findAllByProps({ testID: "licenses" })).toHaveLength(1);
+
+  press(renderer, "licenses-open");
+  expect(renderer.root.findByProps({ testID: "licenses" })).not.toBe(opened);
+  back(renderer);
+  // Once another page opens, the one popped before it waits again, as it did before its push.
+  press(renderer, "conversation-open");
+  expect(licenses().findAllByProps({ testID: "licenses" })).toHaveLength(0);
+  expect(licenses().findAllByProps({ testID: "settings-close" })).toHaveLength(1);
+  act(() => renderer.unmount());
+});
 
 const stackPaths = (renderer: ReactTestRenderer) =>
   renderer.root
