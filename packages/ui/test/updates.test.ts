@@ -327,7 +327,7 @@ it("#309: only a copy refused for a quote in its folder says to run the new inst
   });
   expect(failed.html).toContain(steps);
   expect(failed.actions).toEqual(["Check for updates"]);
-  // Afterwards the copy stays refused, so it offers no Download it couldn't install.
+  // A new check finds the update, and the copy stays refused, so it offers no Download.
   const install = { kind: "unavailable-in-this-build", reason: "windows-folder-quote" } as const;
   const offer = render(
     { kind: "offered", version: "1.1.0", offerId: "shown", releaseDate: "2026-11-01" },

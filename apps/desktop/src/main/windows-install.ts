@@ -166,7 +166,7 @@ export function windowsInstaller(
 ): UpdateInstaller {
   const inspect = async (file: VerifiedArtifact): Promise<UpdateInstallRefusal | null> =>
     file.path.toLowerCase().endsWith(".exe") ? null : "no-installer-path";
-  return {
+  const installer: UpdateInstaller = {
     unavailable: null,
     inspect,
     async launch(file, signal) {
@@ -190,8 +190,10 @@ export function windowsInstaller(
       const answer = stdout.trim();
       if (answer === "started") return null;
       if (answer === "elsewhere") return "no-installer-path";
-      if (answer === "quoted") return "windows-folder-quote";
+      // The running copy's folder can't change, so every later update would be refused the same way.
+      if (answer === "quoted") return (installer.unavailable = "windows-folder-quote");
       return answer === "changed" ? "artifact-changed" : "installer-failed";
     },
   };
+  return installer;
 }

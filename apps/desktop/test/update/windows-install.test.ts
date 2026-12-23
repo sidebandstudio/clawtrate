@@ -224,5 +224,7 @@ it.each([
   async (answer, outcome) => {
     const installer = windowsInstaller(runner(answer), perUser);
     expect(await installer.launch(file, new AbortController().signal, () => {})).toBe(outcome);
+    // Only the folder's quote holds for as long as this copy runs.
+    expect(installer.unavailable).toBe(answer === "quoted" ? outcome : null);
   },
 );

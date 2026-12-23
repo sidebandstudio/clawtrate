@@ -16,6 +16,7 @@ import { basename, join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { UpdateEngine } from "../../src/main/update/engine.ts";
 import { DesktopUpdateService } from "../../src/main/update/service.ts";
+import { windowsInstaller, type RunScript } from "../../src/main/windows-install.ts";
 import { bytes, feedFor, feedServer, json, payload, tempDir, type FeedServer } from "./harness.ts";
 
 vi.mock(import("node:child_process"), async (original) => {
@@ -1196,6 +1197,44 @@ it("#4005: the quit after a Windows installer starts is recorded as the handoff'
     quit: "finished",
     quitMs: expect.any(Number),
   });
+});
+
+it("#309: a copy refused for a quote in its folder stays refused after a new check and downloads nothing again", async () => {
+  server.route(
+    "/stable",
+    json({
+      ...document("1.1.0", "stable"),
+      files: {
+        "win-x64": {
+          url: `${server.origin}/files/app.exe`,
+          size: fixture.body.length,
+          sha512: fixture.sha512,
+        },
+      },
+    }),
+  );
+  server.route("/files/app.exe", bytes(fixture.body));
+  const run = vi.fn<RunScript>(async () => ({ stdout: "quoted\r\n" }));
+  const service = await start({
+    platform: "win32",
+    arch: "x64",
+    installer: windowsInstaller(run),
+  });
+  const id = await offer(service);
+  // Background downloads fetch what a check of the app's own finds, unless nothing could install it.
+  await service.setBackgroundDownload(true);
+  await vi.waitFor(() => expect(service.get().install.kind).toBe("restart-available"));
+  const install = { kind: "unavailable-in-this-build", reason: "windows-folder-quote" };
+  expect((await service.restart(id)).snapshot).toMatchObject({
+    state: { kind: "handoff-failed", reason: "windows-folder-quote" },
+    install,
+  });
+  await service.checkQuietly();
+  expect(service.get()).toMatchObject({ state: { kind: "offered" }, install });
+  await offer(service);
+  expect(service.get()).toMatchObject({ state: { kind: "offered" }, install });
+  expect(feedRequests()).toEqual(["/stable", "/files/app.exe", "/stable", "/stable"]);
+  expect(run).toHaveBeenCalledOnce();
 });
 
 it.each([
