@@ -19,6 +19,7 @@ import {
   pressOf,
   InstallationRoom,
   outcome,
+  TOLD_MS,
   wait,
   type Hold,
   type Link,
@@ -44,7 +45,6 @@ import { LINES } from "./words.ts";
 const STATUS_MS = 1_200;
 /** A quick engine's own answer comes first, so nothing shows "working" that isn't. */
 const QUICK_MS = 250;
-const TOLD_MS = 60 * MINUTE;
 /** Slack takes answers to an "Ask" or a press this long. */
 const RESPONSE_MS = 30 * MINUTE;
 export const ASK_CALLBACK = "ask";
@@ -68,6 +68,14 @@ interface SignIn {
   /** The engine that was told it isn't over yet, and waits to hear that it is. */
   waits?: string;
 }
+/** What an engine is still to hear about a sign-in that was this room's: nobody else knows. */
+interface Tell {
+  at: number;
+  word: "revoked" | "unrevoked";
+  workspaceId: string;
+  tries: number;
+  next: number;
+}
 /** Where something happened, and how a line of the service's own gets there. */
 interface Spot {
   channel: string;
@@ -89,6 +97,7 @@ export class SlackRoom extends InstallationRoom {
     "offer:": KEEP_MS,
     "upload:": KEEP_MS,
     "told:": TOLD_MS,
+    "tell:": KEEP_MS,
     "response:": RESPONSE_MS,
   };
   readonly #slack: Slack;
@@ -129,6 +138,9 @@ export class SlackRoom extends InstallationRoom {
   /** The sign-in is someone's again. */
   override async link(given: Parameters<InstallationPort["link"]>[0]): Promise<boolean> {
     const linked = await super.link(given);
+    // That was of the sign-in before this one.
+    const old = `tell:${given.engineId}`;
+    if (linked && this.host.kept.get<Tell>(old)?.word === "unrevoked") this.host.kept.delete(old);
     const signIn = linked && this.host.kept.get<SignIn>("sign-in");
     if (signIn && signIn.waits !== undefined) {
       const { waits: _, ...theirs } = signIn;
@@ -138,13 +150,34 @@ export class SlackRoom extends InstallationRoom {
     return linked;
   }
   #tellRevoked({ waits, workspaceId }: SignIn): void {
-    if (waits === undefined) return;
+    if (waits !== undefined) this.#tell(waits, "revoked", workspaceId);
+  }
+  #tell(engineId: string, word: Tell["word"], workspaceId: string): void {
+    this.#tryTell(`tell:${engineId}`, { at: this.parts.now(), word, workspaceId, tries: 0 });
+  }
+  /** Kept until that engine's room has it, and tried again in a while. */
+  #tryTell(name: string, tell: Omit<Tell, "next">): void {
+    const { kept } = this.host;
+    const tries = tell.tries + 1;
+    const next = this.parts.now() + tries * MINUTE;
+    kept.put(name, { ...tell, tries, next } satisfies Tell);
+    this.plan(next);
+    const engine = this.parts.engine(name.slice("tell:".length));
     this.host.background(
-      this.parts
-        .engine(waits)
-        .revoked("slack", workspaceId)
-        .catch(() => {}),
+      engine[tell.word]("slack", tell.workspaceId).then(
+        () => {
+          // Not a newer one.
+          if (kept.get<Tell>(name)?.at === tell.at) kept.delete(name);
+        },
+        () => {},
+      ),
     );
+  }
+  override async wake(): Promise<void> {
+    await super.wake();
+    for (const [name, tell] of this.host.kept.list<Tell>("tell:"))
+      if (tell.next > this.parts.now()) this.plan(tell.next);
+      else this.#tryTell(name, tell);
   }
 
   /** With no link and nobody linking, the sign-in is revoked at Slack and deleted here. */
@@ -177,11 +210,7 @@ export class SlackRoom extends InstallationRoom {
     kept.delete("sign-in");
     this.parts.log("A Slack sign-in wasn't revoked.");
     for (const engine of new Set([last, asked.waits]))
-      if (engine !== undefined)
-        await this.parts
-          .engine(engine)
-          .unrevoked("slack", signIn.workspaceId)
-          .catch(() => {});
+      if (engine !== undefined) this.#tell(engine, "unrevoked", signIn.workspaceId);
     return null;
   }
 
@@ -201,7 +230,8 @@ export class SlackRoom extends InstallationRoom {
   ): Promise<CallAnswer> {
     const signIn = this.host.kept.get<SignIn>("sign-in");
     const token = signIn && (await this.parts.seal.open(signIn.sealed, this.id));
-    if (!token) return { ok: false, why: "sign-in-ended" };
+    // One that can't be opened any more may well live on at Slack.
+    if (!token) return { ok: false, why: method === "auth.revoke" ? "refused" : "sign-in-ended" };
     const answer = await this.#slack(method, body, {
       token,
       ...(timeoutMs !== undefined && { timeoutMs }),
@@ -312,7 +342,9 @@ export class SlackRoom extends InstallationRoom {
     if (hold && spot.audience === "shared") {
       const { workspaceId } = hold[1];
       const chosen = await this.choose(hold, spot.channel, workspaceId, Number(ts) * 1000 || now);
-      return this.#say(spot, chosen ? LINES.chosen() : LINES.chosenElsewhere());
+      const replaces = this.at(spot.channel, spot.user) !== undefined;
+      const line = replaces ? LINES.chosenLinked() : LINES.chosen();
+      return this.#say(spot, chosen ? line : LINES.chosenElsewhere());
     }
     const told = `told:${digest(`${this.id} ${spot.user}`)}`;
     const before = kept.get<{ at: number }>(told);
@@ -322,9 +354,9 @@ export class SlackRoom extends InstallationRoom {
     await this.#say(spot, LINES.notLinked());
   }
 
-  /** Once a day, and always to a press or an "Ask": whoever made one is looking for an answer. */
+  /** Once an hour, and always to a press or an "Ask": whoever made one is looking for an answer. */
   async #usedUp(whose: "over" | "full", spot: Spot, link?: Link): Promise<void> {
-    const first = whose === "full" ? this.tellFull(spot.user) : this.tellUsedUp(spot.user);
+    const first = this.tellUsedUp(spot.user, whose);
     const line = whose === "full" ? LINES.full("Slack") : LINES.today();
     if (first || spot.response !== undefined) await this.#say(spot, line, link);
   }

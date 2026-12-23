@@ -84,8 +84,7 @@ export class DiscordRoom extends InstallationRoom {
       link: (placeId, senderId) => this.at(placeId, senderId),
       links: () => host.kept.list<Link>("link:").map(([, link]) => link),
       taken: (user, one, full) => this.taken(user, one, full),
-      tellUsedUp: (user) => this.tellUsedUp(user),
-      tellFull: (user) => this.tellFull(user),
+      tellUsedUp: (user, whose) => this.tellUsedUp(user, whose),
       events: (linkId) => this.events(linkId),
       named: (files) => this.#named(files),
       hand: (link, delivery) =>

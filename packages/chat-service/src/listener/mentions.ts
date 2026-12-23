@@ -70,8 +70,7 @@ export interface Room {
   link(placeId: string, senderId: string): Link | undefined;
   links(): Link[];
   taken(user: string, id: string, full: boolean): "new" | "before" | "over" | "full";
-  tellUsedUp(user: string): boolean;
-  tellFull(user: string): boolean;
+  tellUsedUp(user: string, whose: "over" | "full"): boolean;
   events(linkId: string): boolean;
   named(files: unknown[]): ChatServiceFile[];
   hand(link: Link, delivery: Omit<ChatDelivery, "service">): Promise<Delivered>;
@@ -131,22 +130,17 @@ export class Mentions {
     if (!theirs) return room.host.background(this.#stranger(message));
     const came = room.taken(user, id, full);
     if (came === "new") room.host.background(this.#take(link, message, Boolean(known)));
-    else if (came === "over" && room.tellUsedUp(user))
-      room.host.background(
-        this.#usedUp(message, server === null ? LINES.today() : LINES.serverCouldnt()),
-      );
-    else if (came === "full" && room.tellFull(user))
-      room.host.background(this.#usedUp(message, LINES.full("Discord")));
+    else if (came !== "before" && room.tellUsedUp(user, came)) {
+      const theirs = came === "over" ? LINES.today() : LINES.full("Discord");
+      const content = server === null ? theirs : LINES.serverCouldnt();
+      room.host.background(this.#call({ call: "post", channel, content }));
+    }
   }
 
   /** One line an hour for someone with no link here. In a server everyone can read it. */
   async #stranger({ user, channel, server }: Heard): Promise<void> {
     const content = server === null ? LINES.notLinked() : LINES.serverNotLinked(named(user));
     await this.#call({ call: "post", channel, content, hourly: user });
-  }
-
-  async #usedUp({ channel }: Heard, content: string): Promise<void> {
-    await this.#call({ call: "post", channel, content });
   }
 
   async #take(link: Link, message: Heard, inThread: boolean): Promise<void> {
