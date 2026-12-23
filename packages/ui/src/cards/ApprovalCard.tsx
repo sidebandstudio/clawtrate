@@ -436,7 +436,7 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
           {outcome.saved && <p>{outcome.saved}</p>}
           <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} />
           <SentWhole view={view} />
-          {!card.byOwner && !view.ownSetting && (
+          {!view.saysAll && !view.ownSetting && (
             <FullRequest view={view} card={card} whole={null} open />
           )}
           <CardFoot disclosure={raw} raw={approvalRaw(card, on)} />
@@ -816,7 +816,12 @@ function PendingApproval({
         </p>
       )}
       <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} />
-      {view.reason && <p className="request-reason">{view.reason}</p>}
+      {view.reason &&
+        (view.saysAll ? view.reason.split("\n") : [view.reason]).map((line) => (
+          <p className="request-reason" key={line}>
+            {line}
+          </p>
+        ))}
       {view.askerLine && <p className="request-asker">{view.askerLine}</p>}
       {view.warnings.length > 0 && (
         <ul className="request-warnings">
@@ -834,7 +839,7 @@ function PendingApproval({
         </p>
       )}
       <SentWhole view={view} />
-      {!card.byOwner && !view.ownSetting && (
+      {!view.saysAll && !view.ownSetting && (
         <FullRequest view={view} card={card} whole={whole} open={fullOpen} onToggle={setFullOpen} />
       )}
       {readOnly ? (

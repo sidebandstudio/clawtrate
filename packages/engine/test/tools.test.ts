@@ -2712,6 +2712,8 @@ if (process.argv[2] === "serve") {
       "list_computers",
       "connect_computer_again",
       "rename_computer",
+      "add_computer",
+      "remove_computer",
     ]);
     // Its one other bot is the one kept out: it names none whose own messages change.
     expect(Object.keys(setMessagesFrom.input)).toEqual(["on", "bot"]);

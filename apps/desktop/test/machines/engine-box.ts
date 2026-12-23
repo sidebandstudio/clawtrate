@@ -409,9 +409,10 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
       if (say.check && step === (say.check.at ?? "status")) {
         const { link, answered } = say.check;
         const signal = options.signal!;
-        options.onCheck?.(link);
         const outcome = await new Promise<"approved" | "expired">((resolve, reject) => {
           signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          // Told once the stop is listened for, as the app's transport does: it may stop the call.
+          options.onCheck?.(link);
           void answered.then(resolve);
         });
         if (outcome === "expired") return answer({ code: null, timedOut: true });

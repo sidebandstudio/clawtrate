@@ -398,6 +398,9 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   list_subscriptions: {},
   refresh_models: { subscription: "claude" },
   list_computers: {},
+  // The engine puts its own card up, which says the computer's address.
+  add_computer: { computer: "mini-2" },
+  remove_computer: { computer: "c0123456789ab" },
   list_t3_threads: { project: "/work/site" },
   read_t3_thread: { thread: "thread-a" },
   set_job: { job: "Plans the garden." },

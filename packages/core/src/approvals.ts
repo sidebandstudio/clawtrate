@@ -248,6 +248,18 @@ export function firstUnseen(text: string): string | undefined {
 const codeOf = (char: string): string =>
   `[U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`;
 
+/**
+ * The lines of the engine's own card to its owner: what is asked, then what a yes does. None for
+ * any other request, and for one that says it in one line.
+ */
+export function ownersLines(
+  { ownerOnly, byOwner }: { ownerOnly?: true; byOwner?: true },
+  prompt: string,
+): string[] {
+  const lines = prompt.split("\n");
+  return byOwner || (ownerOnly && lines.length > 1) ? lines : [];
+}
+
 /** The last part of a path: "notes.md". */
 export const fileName = (path: string): string => path.split(/[\\/]/u).pop() || path;
 

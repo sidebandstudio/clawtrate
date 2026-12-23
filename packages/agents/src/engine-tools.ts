@@ -146,6 +146,11 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   // Takes the bot's own control of its Mac down to looking, with a line the person can undo. Up, it
   // puts a card of its own to the person, and only their press gives it.
   "set_mac_level",
+  // Has the person's Mac app add a computer it finds. The engine puts up its own card for it, with the
+  // computer's address, which the call doesn't have, wherever one is needed.
+  "add_computer",
+  // Has it remove one, always after the engine's own card.
+  "remove_computer",
   // Lists the bot's own routines; it changes nothing.
   "list_routines",
   // Stop one of the bot's own routines, with a line in the task the person can undo. Turning one
@@ -356,6 +361,11 @@ export function engineToolPrompt(
     case "rename_computer":
       // As connect_computer_again: the engine says which.
       return "Rename one of your computers";
+    case "add_computer":
+      return `Add ${quoted(input.computer) ?? "a computer"} to your computers`;
+    case "remove_computer":
+      // As connect_computer_again: the engine says which.
+      return "Remove one of your computers";
     case "list_t3_threads":
       return `List the T3 Code threads in ${quoted(input.project) ?? "a project"}`;
     case "read_t3_thread":

@@ -119,13 +119,19 @@ const WEB_PAGE_TOOL = "WebFetch";
 /** One line of an agent's words, cut at a word: what an `asking` carries of them. */
 const cutLine = (text: unknown, max: number): string => cutAtWord(oneLine(String(text)), max);
 
-/** The engine's own question to its owner: the question on one line, and on the next what a yes does. */
+/** The engine's own question to its owner: what is asked on one line, and on the next what a yes does. */
 function ownersQuestion(prompt: string): string {
   const [question, ...rest] = prompt.split("\n");
   const allows = cutLine(rest.join(" "), ASKING_PROMPT_MAX_CHARS / 2);
   if (allows === "") return cutLine(question, ASKING_PROMPT_MAX_CHARS);
   return `${cutLine(question, ASKING_PROMPT_MAX_CHARS - allows.length - 1)}\n${allows}`;
 }
+
+/** Whether a card is the engine's own to its owner, with what a yes does under what is asked. */
+const asksInLines = (
+  kept: { ownerOnly?: true; byOwner?: true } | undefined,
+  prompt: string,
+): boolean => kept?.byOwner === true || (kept?.ownerOnly === true && prompt.includes("\n"));
 
 /**
  * A request's words, cut. The address in a request to open a web page keeps its site and its end:
@@ -221,7 +227,7 @@ function openRequests(db: DatabaseSync): {
       turnId: String(row.turn_id),
       kind: approval ? "approval" : "question",
       // A question's words, taken before the cut: cut inside a link, its Markdown shows the address.
-      prompt: kept?.byOwner
+      prompt: asksInLines(kept, prompt)
         ? ownersQuestion(prompt)
         : approval
           ? askedPrompt(prompt, action)

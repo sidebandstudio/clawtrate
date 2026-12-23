@@ -77,8 +77,9 @@ export const SETTINGS_RULES = settingsRules(
     "rename_subscription gives a named one another name; set_run_time_limit sets how many minutes " +
     "any bot's reply may take before it is stopped. " +
     "list_computers lists the person's other computers as Clawtrate on their Mac shows them, and " +
-    "connect_computer_again connects one of them again, and rename_computer gives one a name: that " +
-    "app does it, only when the owner asks.",
+    "connect_computer_again connects one of them again, rename_computer gives one a name, and " +
+    "add_computer adds one found on that Mac, and remove_computer removes one, after a card the " +
+    "person allows: that app does it, only when the owner asks.",
 );
 
 /**

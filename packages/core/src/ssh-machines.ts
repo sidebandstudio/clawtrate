@@ -90,6 +90,25 @@ export function wayBack(
   return computer.kind === "ssh" ? "connect-again" : "setup-code";
 }
 
+/** The package's removal steps that come once the service there is off and nothing runs. */
+const AFTER_SERVICE: readonly unknown[] = ["root", "home", "link", "program"];
+
+/**
+ * Where a removal that didn't finish stopped, by the package's `at`. `list`: only the write of the
+ * list here failed. `unknown`: the answer was lost, or a press's own answer never came
+ * (`unconfirmed`), so it may have been done. `reach`: that computer wasn't reached, which says
+ * nothing of what is still there. `half`: the service there is off, and what was left failed.
+ * `there`: nothing was taken off.
+ */
+export type RemovalStop = "list" | "unknown" | "reach" | "half" | "there";
+export function removalStop(result: MachineResult): RemovalStop {
+  if (result.state === "save-failed") return "list";
+  const { at } = result as { at?: unknown };
+  if (result.state === "unconfirmed" || at === "no-answer") return "unknown";
+  if (at === "reach") return "reach";
+  return AFTER_SERVICE.includes(at) ? "half" : "there";
+}
+
 /** The machines on the connection the window draws. */
 export type MachineState = {
   /** The machine in use, else the first kept. */

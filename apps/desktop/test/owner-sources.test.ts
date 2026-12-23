@@ -26,6 +26,8 @@ const ALLOWED: Record<string, string> = {
   // Capped: what the app keeps of the Computers requests an engine sent it (#3873).
   "apps/desktop/src/host/computer-requests.ts:carryOn>kept":
     "capped, the last MAX_KEPT_REQUESTS request ids of one engine, gone with its client",
+  "apps/desktop/src/host/computer-requests.ts:carryOn>running":
+    "at most one entry for each kind of change (TURN_OF), out again once it has ended",
   "apps/desktop/src/host/computer-requests.ts:carryComputers>carrying":
     "one entry for each engine client the app holds, gone with that client",
   // Static: built once from constants, never grown.
@@ -41,9 +43,29 @@ const ALLOWED: Record<string, string> = {
     "static, the fields a request must have",
   "apps/desktop/src/host/computer-requests.ts:CARRIED.rename.may":
     "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.find.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.find.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.add.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.add.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:ADD_CALLS":
+    "static, the calls an add makes, in order",
   "packages/core/src/claude-code.ts:CLAUDE_PLANS": "static, the plan names Claude Code reports",
   "packages/core/src/bridge.ts:SERVICE_WAIT_DECISIONS":
     "static, the answers to what waits from Slack and Discord",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.removal.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.removal.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.remove.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.remove.may":
+    "static, the fields a request may have",
+  "packages/core/src/ssh-machines.ts:AFTER_SERVICE":
+    "static, the steps of a removal once the service there is off",
   "packages/core/src/starter-bots.ts:STARTER_BOTS":
     "static, the four starter bots first setup offers",
   "packages/core/src/des.ts:IP": "static, DES's initial permutation",

@@ -2065,6 +2065,11 @@ export interface AgentRequest {
   textCut?: true;
   /** Only a connection that holds `owner` may allow it; any that may answer it may decline. */
   ownerOnly?: true;
+  /**
+   * On the engine's card for a computer to add: where `ssh` goes for it. Never sent as this field:
+   * the owner's own devices have it as the last line of `prompt`, and no other connection is sent it.
+   */
+  address?: string;
   /** It was asked because the bot asks about this tool before each use (`ShellBot.askFirst`). */
   ruleAsked?: true;
   /** An approval nobody answered before its run ended, so what it asked for never ran. */
@@ -3167,7 +3172,8 @@ export interface ShellOpenRequest {
 
 /**
  * The longest request words a waiting task's `asking` carries, one line, cut at a word. A question
- * to the owner alone (`byOwner`) keeps its two: what is asked, then what a yes allows. A web
+ * to the owner alone (`byOwner`, or an `ownerOnly` one in lines) keeps two: what is asked, then what
+ * a yes allows. A web
  * address a bot asks to open is cut in its middle, never in its site.
  */
 export const ASKING_PROMPT_MAX_CHARS = 240;
@@ -3904,8 +3910,11 @@ export interface BotPurged {
 /**
  * A change to the person's computers a bot asked for, sent to one app of the owner's that said it
  * carries them (#3873): an action, and for one about a computer that app's own id for it. A rename
- * has the name, null for the computer's own, and its Undo the name that must still stand, `was`. The
- * app decides what it does, and answers with `computers.answer`.
+ * has the name, null for the computer's own, and its Undo the name that must still stand, `was`. An
+ * add has the name the app's own list gave of a computer it finds, `found`, and where the person was
+ * asked first, the `address` the app gave of it for the card. A removal has the `kind` of computer
+ * it is, which says what a removal does. The app decides what it does, and answers with
+ * `computers.answer`.
  */
 export interface ComputersRequest {
   requestId: string;
@@ -3913,6 +3922,9 @@ export interface ComputersRequest {
   computer?: string;
   name?: string | null;
   was?: string | null;
+  found?: string;
+  address?: string;
+  kind?: string;
 }
 
 /** The most characters of a device's name. */

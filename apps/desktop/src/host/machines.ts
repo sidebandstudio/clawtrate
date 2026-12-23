@@ -57,6 +57,7 @@ import {
   isName,
   keepRunning,
   look,
+  placeOf,
   phoneCode,
   reach,
   remove,
@@ -272,12 +273,25 @@ export type MachinesOptions = {
 export type MachinesRuntime = OtherComputerRuntime & {
   found(): ReturnType<typeof foundMachines>;
   /**
+   * Where `ssh` goes for a machine found, in one line: its host, with the user when it isn't this
+   * Mac's own and the port when it isn't 22. Read from the person's settings, with nothing dialled;
+   * null when `ssh` can't say.
+   */
+  addressOf(machine: { name: string; names: readonly string[] }): Promise<string | null>;
+  /**
    * Adds the machine named `name`, beside any others, or sets up again the one kept by that name,
    * then switches to it as Switch does; its progress is on `connection.machine.run`. `by`: the
    * window that pressed it. `busy`, with nothing done and nothing kept for later, while another
    * change runs; else `started`.
    */
   add(name: string, by?: string): MachineResult;
+  /**
+   * The same add for a caller that is no window, as a bot's request: the app stays on the computer it
+   * is on. Resolves once it has ended, with its run, or with null when it started none, as for a
+   * machine kept by that name already. `stop` ends it. Null, with nothing done, while another change
+   * runs.
+   */
+  addStaying(name: string, stop: AbortSignal): Promise<MachineRun | null> | null;
   /**
    * Connects the machine `homeId` names (as `remove` names it) again over SSH, pairing again when
    * that engine ended this device, as the change that runs: which computer is in use stays as it
@@ -1831,13 +1845,19 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
 
   /**
    * Adds `name`, in the setup it holds. Once its one write landed, the machine is switched to as the
-   * Switch button does; one that couldn't be is still kept, its run saying so.
+   * Switch button does; one that couldn't be is still kept, its run saying so. `staying`, which ends
+   * it: `addStaying`'s, with no switch. Says its run once that ended; null when it started none.
    */
-  const add = async (name: string, release?: () => void) => {
+  const add = async (
+    name: string,
+    release?: () => void,
+    staying?: AbortSignal,
+  ): Promise<MachineRun | null> => {
     // The kept list first: this machine may be in it.
     if (!atLaunch.here) await atLaunch.ready.catch(() => {});
-    if (!atLaunch.here) return;
-    if (closed || run?.status === "running") return;
+    if (!atLaunch.here) return null;
+    if (closed || staying?.aborted || run?.status === "running") return null;
+    if (staying !== undefined && machines.some((each) => each.name === name)) return null;
     // The machine kept by this name is set up again; any other name is a machine of its own.
     let machine = machines.find((each) => each.name === name) ?? null;
     if (machine === null) {
@@ -1845,6 +1865,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       adding = machine;
     }
     const added = machine;
+    const end = () => void endRun(added);
+    staying?.addEventListener("abort", end, { once: true });
     await setUp(added, () =>
       start(
         added,
@@ -1888,14 +1910,16 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             note("connect", failed);
             return false;
           }
-          if (!(await openAdded(added.id, signal)) && run !== null) run = { ...run, opened: false };
+          if (staying === undefined && !(await openAdded(added.id, signal)) && run !== null)
+            run = { ...run, opened: false };
           // Done once the switch's own write has landed too.
           await written();
           return true;
         },
         release,
       ),
-    );
+    ).finally(() => staying?.removeEventListener("abort", end));
+    return run;
   };
 
   /**
@@ -2546,11 +2570,28 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       // This computer, by its host name, is This Mac's own row.
       return foundMachines(transport, { here: deviceName });
     },
+    async addressOf({ name, names }) {
+      refuseClosed();
+      const place = await placeOf(transport, name);
+      if (place === null) return null;
+      const { user, hostName, port } = place;
+      // Settings that give no host of its own say the name again: Tailscale's full one says more.
+      const full = names.find((each) => each.toLowerCase().startsWith(`${name.toLowerCase()}.`));
+      const host = hostName.toLowerCase() === name.toLowerCase() ? (full ?? hostName) : hostName;
+      const as = user === transport.localUser ? "" : `${user}@`;
+      const at = host.includes(":") && port !== 22 ? `[${host}]` : host;
+      return `${as}${at}${port === 22 ? "" : `:${port}`}`;
+    },
     add(name, by) {
       refuseClosed();
       // One change at a time: a press while one runs starts nothing, and the run shown stays.
       if (run?.status === "running") return BUSY;
       return computers.setup.run(by, (release) => add(name, release)) === null ? BUSY : STARTED;
+    },
+    addStaying(name, stop) {
+      refuseClosed();
+      if (run?.status === "running") return null;
+      return computers.setup.run(undefined, (release) => add(name, release, stop));
     },
     connectAgain(homeId, by) {
       refuseClosed();
