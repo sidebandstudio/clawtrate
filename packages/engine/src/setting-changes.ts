@@ -8,10 +8,14 @@
 // (`settingWritten`), whoever sent it, a person in Settings too.
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
+import { ACCESS_SETTINGS } from "./bots/access-settings.ts";
+import { BOT_DECIDERS } from "./bots/record.ts";
 import { ENGINE_CARD } from "./chat/tables.ts";
 import { settingKey } from "./setting-written.ts";
 import { SETTINGS_DECIDERS } from "./settings.ts";
 import { subscriptionDeciders, subscriptionName } from "./subscriptions/record.ts";
+import { personBegan } from "./turns/run-limit.ts";
 import { ownersTurn } from "./turns/speaker.ts";
 import type {
   Command,
@@ -31,6 +35,10 @@ export const SETTING_CHANGE_CHANGED_SINCE =
   "That was changed again since, so it was left as it is.";
 const NOT_THE_BOTS = { refused: "That task is not the bot's." };
 const NO_SUCH_SETTING = { refused: "That is not a setting a bot changes." };
+/** As its limits' refusal (`LIMIT_NOT_ASKED` in `bots/run-settings.ts`), but for a routine's run. */
+const NOT_ASKED = {
+  refused: "You can change this only when the person asks you to in the chat. Nothing was changed.",
+};
 const RUN_OVER = { refused: "That run was stopped or ended, so it changes nothing." };
 /** As a subscription a bot adds (`ADD_REFUSALS.notTheOwner`): the original owner's alone to ask for. */
 export const settingNotTheOwner = (place: string) =>
@@ -45,6 +53,8 @@ export interface SettingWords {
   readonly undone: string;
   /** The card, when the change asks first: the change, and what the person chose before, if any. */
   readonly card: string;
+  /** The whole of what the card shows only part of, which it opens to. */
+  readonly whole?: string;
 }
 
 export interface SettingEntry {
@@ -54,8 +64,16 @@ export interface SettingEntry {
   readonly place: string;
   /** What the setting `of` is now; undefined when there is no such one. */
   read(state: StateView, of: string): unknown;
-  /** The person's own command's payload that sets `of` to `value`. */
-  write(of: string, value: unknown): Payload;
+  /** The person's own command's payload that sets `of`, which is `from`, to `value`. */
+  write(of: string, value: unknown, from: unknown): Payload;
+  /** How Undo puts `was` back, for a setting whose own command only ever takes away. */
+  putBack?(state: StateView, of: string, was: unknown, commandId: string): Decision;
+  /**
+   * Whether the change gives the bot more access than it has, which always asks on a card, or less,
+   * which never asks only because the bot asks before changes. Absent for a setting of neither. One
+   * that says is refused in a run another bot's message began (`NOT_ASKED`).
+   */
+  access?(from: unknown, to: unknown): "more" | "less";
   /** The sentences of a change of `of` from `from` to `to`; undefined when `to` isn't one there is. */
   words(state: StateView, of: string, from: unknown, to: unknown): SettingWords | undefined;
 }
@@ -125,6 +143,7 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
       };
     },
   },
+  ...ACCESS_SETTINGS,
 };
 
 /** The entry and what it is of, for a line's key; undefined for one this engine doesn't know. */
@@ -164,7 +183,7 @@ const own = (
   payload: Payload,
   newId: () => string,
 ): Decision => {
-  OWN ??= { ...subscriptionDeciders(), ...SETTINGS_DECIDERS };
+  OWN ??= { ...subscriptionDeciders(), ...SETTINGS_DECIDERS, ...BOT_DECIDERS };
   return OWN[entry.command]!(state, { ...command, payload }, newId);
 };
 
@@ -213,7 +232,8 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
    * `taskId`, in the run `turnId`; no client sends it. The person's own command for it, then the
    * line that says it, in one commit. Nothing is written when the setting is already `to`, and it
    * is refused once that run ended or its Stop was asked for, and in a run with words that aren't the
-   * original owner's (`ownersTurn`).
+   * original owner's (`ownersTurn`). A change of the bot's own access is refused too in a run that
+   * neither a person's message nor a routine began: another bot's, or its reply.
    */
   "setting.change.bot"(state, command, newId) {
     const { botId, taskId, turnId, setting, of, to } = command.payload;
@@ -229,10 +249,16 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
         : undefined;
     if (entry === undefined || typeof of !== "string") return NO_SUCH_SETTING;
     if (!ownersTurn(state, turn.id)) return { refused: settingNotTheOwner(entry.place) };
+    if (
+      entry.access !== undefined &&
+      !personBegan(state, turn) &&
+      state.message(turn.messageId)?.checkInId == null
+    )
+      return NOT_ASKED;
     const from = entry.read(state, of);
     if (from === undefined) return NO_SUCH_SETTING;
-    if (from === to) return { events: [], effects: [] };
-    const put = own(state, command, entry, entry.write(of, to), newId);
+    if (isDeepStrictEqual(from, to)) return { events: [], effects: [] };
+    const put = own(state, command, entry, entry.write(of, to, from), newId);
     if ("refused" in put) return put;
     // Read after the write's own checks: a value it refused never gets here.
     const words = entry.words(state, of, from, to);
@@ -275,12 +301,15 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
     }
     const { change } = found;
     if (change.replacedBy !== undefined) return { refused: SETTING_CHANGE_CHANGED_SINCE };
-    if (kept.entry.read(state, kept.of) !== change.to) {
+    if (!isDeepStrictEqual(kept.entry.read(state, kept.of), change.to)) {
       return { refused: SETTING_CHANGE_CHANGED_SINCE };
     }
-    const put = own(state, command, kept.entry, kept.entry.write(kept.of, change.from), newId);
+    const { entry, of } = kept;
+    const put =
+      entry.putBack?.(state, of, change.from, command.id) ??
+      own(state, command, entry, entry.write(of, change.from, change.to), newId);
     if ("refused" in put) return put;
-    const words = kept.entry.words(state, kept.of, change.from, change.to);
+    const words = entry.words(state, of, change.from, change.to);
     if (words === undefined) return { refused: SETTING_CHANGE_NOTHING_TO_UNDO };
     const undone: NewEvent = {
       kind: "setting.undone",

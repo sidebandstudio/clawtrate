@@ -19,6 +19,7 @@ import { rememberTool, replaceMemoryTool } from "../packages/engine/src/tools/me
 import { setMacLevel } from "../packages/engine/src/tools/mac-level.ts";
 import { setAsking, setInstructions, setJob } from "../packages/engine/src/tools/own-settings.ts";
 import { RUN_SETTING_TOOLS } from "../packages/engine/src/tools/run-settings.ts";
+import { ACCESS_TOOLS } from "../packages/engine/src/tools/access-settings.ts";
 import { SETTING_CHANGE_TOOLS } from "../packages/engine/src/tools/change-setting.ts";
 import { COMPUTERS_TOOLS } from "../packages/engine/src/tools/computers.ts";
 import { TOOLS } from "../packages/engine/src/tools/server.ts";
@@ -40,6 +41,7 @@ const SETTINGS_TOOLS = [
   replaceMemoryTool,
   // The settings a bot changes with one line and one Undo for all (`setting-changes.ts`).
   ...SETTING_CHANGE_TOOLS,
+  ...ACCESS_TOOLS,
 ];
 /** What the engine offers: its own list, and what it adds on a Mac its bots may use. */
 const OFFERED = [...TOOLS, setMacLevel];
@@ -71,14 +73,14 @@ const OTHER_SCREENS = ["Messages.tsx", "TaskModel.tsx", "RailActions.tsx", "Thre
 
 // How many actions still wait for a tool. A change that gives one its tool lowers this number in
 // the same commit; an action put on the list instead of given a tool fails here.
-const NOT_YET = 47;
+const NOT_YET = 44;
 
 interface Parity {
   // A tool may do only the half a bot is allowed: `set_asking` turns Ask before changes on, and only
   // the person turns it off; `set_fast_mode` turns fast mode off, and only the person turns it on;
   // `set_run_limit` lowers the daily run limit, and only the person raises it or turns it off, as
   // `set_week_limit` does the weekly one; `set_mac_level` puts it on View only at once, and asks the
-  // person for more.
+  // person for more; `ask_again` takes an action off what it does without asking, and never adds one.
   readonly tools: Readonly<Record<string, string>>;
   /** The actions the Mac app carries out itself when a bot's tool asks it (#3873), and that tool. */
   readonly hostTools: Readonly<Record<string, string>>;

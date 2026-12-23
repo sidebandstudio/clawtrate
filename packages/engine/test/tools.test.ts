@@ -86,6 +86,7 @@ import {
   replyTurnText,
 } from "../src/turns/handoff.ts";
 import { browserPath } from "../src/tools/page-preview.ts";
+import { setMessagesFrom } from "../src/tools/access-settings.ts";
 import {
   CALL_TURN_HEADER,
   MAX_CALLS_HELD,
@@ -2616,7 +2617,7 @@ if (process.argv[2] === "serve") {
     }
   });
 
-  it("gives a bot no tool that closes a bot, its own included, to other bots", () => {
+  it("#3873: gives a bot no tool that closes another bot to messages, only itself", () => {
     expect(TOOLS.map((tool) => tool.name)).toEqual([
       "rename_bot",
       "set_bot_picture",
@@ -2652,6 +2653,9 @@ if (process.argv[2] === "serve") {
       "set_fast_mode",
       "set_run_limit",
       "set_week_limit",
+      "set_messages_from",
+      "set_reads_about_you",
+      "ask_again",
       "list_subscriptions",
       "set_bot_model",
       "refresh_models",
@@ -2663,6 +2667,8 @@ if (process.argv[2] === "serve") {
       "list_computers",
       "connect_computer_again",
     ]);
+    // Its one other bot is the one kept out: it names none whose own messages change.
+    expect(Object.keys(setMessagesFrom.input)).toEqual(["on", "bot"]);
     for (const tool of TOOLS) {
       expect(Object.keys(tool.input).join(" "), tool.name).not.toMatch(/closed/i);
       expect(tool.description, tool.name).not.toMatch(/closed/i);
@@ -2683,6 +2689,9 @@ if (process.argv[2] === "serve") {
       "change_routine_message",
       "make_bot",
       "set_effort",
+      "set_messages_from",
+      "set_reads_about_you",
+      "ask_again",
       "set_bot_model",
       "add_subscription",
       "sign_in_agent",

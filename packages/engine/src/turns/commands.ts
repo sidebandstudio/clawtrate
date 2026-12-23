@@ -4,8 +4,6 @@ import {
   ALLOW_ON,
   ALLOW_ONCE,
   DECLINES,
-  ALLOWED_LIST_CHARS,
-  ALLOWED_MAX,
   allowedOf,
   CARD_TEXT_MAX_CHARS,
   cleanText,
@@ -16,6 +14,7 @@ import {
 } from "@clawtrate/agents";
 import { runsCommand } from "../bots/agent-commands.ts";
 import { ownerTold } from "../bots/changes.ts";
+import { putOnAllowed } from "../bots/allowed.ts";
 import { macControlRefusal } from "../bots/mac-level.ts";
 import { answerStopAsking, stopAskingRefusal } from "../bots/stop-asking.ts";
 import { CALL_OVER, finishedCut, NO_CALL } from "../calls/record.ts";
@@ -613,9 +612,6 @@ function refusedForWork(
   if (person !== work.person) return ONLY_THEIRS;
   return always === undefined ? undefined : NOT_FOR_GOOD;
 }
-const allowedFull = (name: string) =>
-  `${name}'s list of what it does without asking is full. Remove one in Rules first.`;
-
 /**
  * "Always allow": the request's action added to its bot's list, when the answer is the option
  * that allows it once and the action is one exact thing (`allowedOf`). The agent itself is only
@@ -625,6 +621,7 @@ function allowingForGood(
   state: StateView,
   request: AgentRequest,
   answer: Answer,
+  commandId: string,
 ): { events: NewEvent[] } | { refused: string } {
   const allowed = allowedOf(request.action);
   const bot = state.bot(state.task(request.taskId)?.botId ?? "");
@@ -637,14 +634,7 @@ function allowingForGood(
   ) {
     return { refused: NOT_FOR_GOOD };
   }
-  if (bot.allowed.some((each) => sameAllowed(each, allowed))) return { events: [] };
-  const payload = { botId: bot.id, allowed: [...bot.allowed, allowed] };
-  if (
-    payload.allowed.length > ALLOWED_MAX ||
-    JSON.stringify(payload.allowed).length > ALLOWED_LIST_CHARS
-  )
-    return { refused: allowedFull(bot.name) };
-  return { events: [{ kind: "bot.allowed", payload }] };
+  return putOnAllowed(state, bot, allowed, commandId);
 }
 
 /**
@@ -1717,7 +1707,7 @@ const PERSON: Record<string, Decider> = {
         given.optionId === ALLOW_ALWAYS &&
         command.from !== undefined &&
         command.from.allowed !== "operate");
-    const listed = asked ? allowingForGood(state, request, answer) : { events: [] };
+    const listed = asked ? allowingForGood(state, request, answer, command.id) : { events: [] };
     if ("refused" in listed && !older) return listed;
     const always = asked && !("refused" in listed);
     const forGood = "refused" in listed ? { events: [] } : listed;

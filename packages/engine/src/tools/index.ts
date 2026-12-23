@@ -91,6 +91,11 @@ const toolsRules = (elsewhere: boolean) =>
   "set_fast_mode turns your own fast mode off, never on; set_run_limit lowers your own daily run " +
   "limit when the person asks you to, never raises it, and set_week_limit does the same for your " +
   "weekly limit in tokens; " +
+  (elsewhere
+    ? ""
+    : "set_messages_from stops another bot messaging you, set_reads_about_you stops you reading " +
+      "About you, and ask_again makes you ask again before something the person always allowed; " +
+      "to give back what the first two took, each asks the person on a card; ") +
   (elsewhere ? "" : "send_file hands the person a file from your folder in this task; ") +
   "ask_question asks the person something and waits for the answer; start_task starts a new " +
   "task of yours; message_bot sends a message to another bot; read_task reads one of your tasks, " +
