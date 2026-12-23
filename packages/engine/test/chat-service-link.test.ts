@@ -101,19 +101,10 @@ it("#4187: the place is the one the person used the app in, and stays that one",
   await soon(() =>
     expect(engine.links()?.linking).toMatchObject({ step: "confirm", place: "#boats" }),
   );
-  // The service names the first again after each cut: no other place yet.
-  service.frame({ t: "place", request, place: CHANNEL, name: "#boats", at: Date.now() });
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(engine.links()?.linking).toMatchObject({ laterIgnored: false });
   const other = { ...CHANNEL, placeId: "C2" };
   service.frame({ t: "place", request, place: other, name: "#other", at: Date.now() });
-  await soon(() =>
-    expect(engine.links()?.linking).toMatchObject({
-      step: "confirm",
-      place: "#boats",
-      laterIgnored: true,
-    }),
-  );
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(engine.links()?.linking).toMatchObject({ step: "confirm", place: "#boats" });
   await expect(
     engine.call("confirm", { request, placeId: "C2", botId: "maple", replaces: null }),
   ).rejects.toThrow("can't be finished");
