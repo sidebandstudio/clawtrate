@@ -228,17 +228,19 @@ if ($frames.Count -eq 1) {
     } catch {}
     $dialogs.Add([pscustomobject]@{ kind = $kind; name = $name })
   }
-  # A dialog in the page, by the role the page gives it.
-  $ignoreCase = [Windows.Automation.PropertyConditionFlags]::IgnoreCase
-  $roles = [Windows.Automation.Condition[]]@(
-    (New-Object Windows.Automation.PropertyCondition($ae::LocalizedControlTypeProperty, 'dialog', $ignoreCase)),
-    (New-Object Windows.Automation.PropertyCondition($ae::LocalizedControlTypeProperty, 'alert dialog', $ignoreCase)))
-  $inPage = [Windows.Automation.AndCondition]::new([Windows.Automation.Condition[]]@(
-    $own, [Windows.Automation.NotCondition]::new($window), [Windows.Automation.OrCondition]::new($roles)))
+  # A dialog in the page. Chromium gives the dialog and alertdialog roles the Window control type,
+  # in any language, and no other element it draws (ui/accessibility/platform/ax_platform_node_win.cc).
+  # An element of the page has no window handle of its own; a window the app window owns does, and
+  # was looked at above.
+  $inPage = [Windows.Automation.AndCondition]::new([Windows.Automation.Condition[]]@($own, $window))
   foreach ($each in @($frame.FindAll($scope::Descendants, $inPage))) {
     if ($dialogs.Count -ge ${MAX_DIALOGS}) { break }
     $name = ''
-    try { $name = [string]$each.Current.Name } catch {}
+    try {
+      # A read that fails gives no handle, so the element still counts.
+      if ([int]$each.Current.NativeWindowHandle -ne 0) { continue }
+      $name = [string]$each.Current.Name
+    } catch {}
     $dialogs.Add([pscustomobject]@{ kind = 'page'; name = $name })
   }
   $all = $frame.FindAll($scope::Descendants, $own)

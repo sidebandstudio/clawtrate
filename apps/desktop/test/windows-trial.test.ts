@@ -938,11 +938,16 @@ describe("the first window after the installer reopens the app", () => {
       "if ($each.Current.ProcessId -eq 4242) { $kind = 'window'; $name = [string]$each.Current.Name }",
     );
     expect(script).toContain("$kind = 'other'");
-    expect(script).toContain("LocalizedControlTypeProperty, 'dialog', $ignoreCase");
-    expect(script).toContain("LocalizedControlTypeProperty, 'alert dialog', $ignoreCase");
+    // A dialog in the page by the control type Chromium gives its role, not by a localized name,
+    // and only an element with no window of its own, so an owned window isn't counted twice.
     expect(script).toContain(
-      "$own, [Windows.Automation.NotCondition]::new($window), [Windows.Automation.OrCondition]::new($roles)",
+      "$inPage = [Windows.Automation.AndCondition]::new([Windows.Automation.Condition[]]@($own, $window))",
     );
+    expect(script).not.toContain("LocalizedControlType");
+    expect(script).not.toContain("NotCondition");
+    const handle = script.indexOf("if ([int]$each.Current.NativeWindowHandle -ne 0) { continue }");
+    expect(handle).toBeGreaterThan(inPage);
+    expect(handle).toBeLessThan(script.indexOf("$dialogs.Add([pscustomobject]@{ kind = 'page'"));
     expect(script.split("if ($dialogs.Count -ge 10) { break }")).toHaveLength(3);
     // The walk reads this process's elements alone, and at most 4000 of them.
     expect(script).not.toContain("TrueCondition");
