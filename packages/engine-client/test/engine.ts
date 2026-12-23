@@ -102,7 +102,9 @@ export async function engine(
     workHome?: string;
   } = {},
 ) {
-  const home = options.home ?? join(tempDir("engine-client-"), "home");
+  // A control socket's path has to be short: macOS's own temporary folder is long.
+  const parent = options.control && process.platform === "darwin" ? "/tmp" : undefined;
+  const home = options.home ?? join(tempDir("engine-client-", parent), "home");
   const agent = new ScriptedAgent({ ...options.agent, turns });
   if (options.look !== undefined) Object.assign(agent, { look: options.look });
   const clock = manualClock();
