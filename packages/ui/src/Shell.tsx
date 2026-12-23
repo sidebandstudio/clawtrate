@@ -1600,6 +1600,8 @@ export function Shell({
           gatewayId: state.connection.gatewayId,
           taskKey: task.key,
           text: task.words,
+          // Pressed again before sending: the box holds them once.
+          over: [task.words],
         });
       if (onePane) setView("detail");
     };

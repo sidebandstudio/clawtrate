@@ -3224,6 +3224,8 @@ export const BOT_TEAM_NAME_MAX_CHARS = 80;
 export const BOT_TEAM_GOAL_MAX_CHARS = 300;
 /** The most characters of what a bot does in a team. */
 export const BOT_TEAM_ROLE_MAX_CHARS = 128;
+/** The most bot teams an engine keeps: an app shows no more. */
+export const BOT_TEAMS_MAX = 100;
 
 /**
  * How a bot team talks: `lead`, through its lead, or `open`, where a bot asked from the team's chat
