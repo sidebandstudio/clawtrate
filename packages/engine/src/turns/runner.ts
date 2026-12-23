@@ -105,7 +105,8 @@ import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
 import type { ReplyFiles } from "../tools/reply-files.ts";
 import type { TaskFiles } from "./files.ts";
 import type { UsageReading } from "./usage.ts";
-import { briefHandoff, lateRepliesHandoff, taskHandoff } from "./handoff.ts";
+import { chatNoteText, taskHistory } from "./chat-note.ts";
+import { briefHandoff, lateRepliesHandoff } from "./handoff.ts";
 import { TaskAnswer } from "./task-result.ts";
 import type { LimitedTurn } from "../chat/limited.ts";
 import type { Live } from "./live.ts";
@@ -2253,12 +2254,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // one holds it already, and its agent gives the program none of it.
     const history = onlyAnswers
       ? undefined
-      : taskHandoff(record, {
+      : taskHistory(record, {
           taskId: task.id,
           before: messageId,
           timeZone,
           readTask: granted !== undefined,
           elsewhere,
+          asks: opensAsking(bot) === true,
         });
     const earlier = messages.slice(
       0,
@@ -2587,6 +2589,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const give = async (turn: Running, begun: Begun): Promise<void> => {
     const { task, messages, message, bot, adapter, choice, machine, resuming, resumedOn } = begun;
     const { briefIds } = begun;
+    const asks = briefIds.asksChanges === true;
     const { whenEnded } = turn;
     try {
       checkHome(turn, bot);
@@ -2700,16 +2703,22 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const history = command
         ? undefined
         : held.history !== undefined && givenBefore
-          ? taskHandoff(record, {
+          ? taskHistory(record, {
               taskId: task.id,
               before: message.id,
               timeZone,
               readTask: held.revoke !== undefined,
               elsewhere,
+              asks,
               without: new Set(replies),
             })
           : held.history;
       const owing = history !== undefined && held.resumedOwing;
+      // What was said in the bot team's open chat it was asked from goes first, on its own.
+      const chatNote = late.find((each) => each.chatGiven !== undefined);
+      const chatText =
+        chatNote &&
+        record.view((state) => chatNoteText(state, chatNote.id, { timeZone, elsewhere, asks }));
       // Another bot's brief, or its reply that came back, goes in a handoff of its own, ahead of
       // the note: never that bot's conversation.
       const brief = briefHandoff(record, {
@@ -2718,12 +2727,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         timeZone,
         readTask: held.revoke !== undefined,
         machine: held.machine,
+        withChat: chatText !== undefined,
       });
+      const cameBack = late.filter((each) => each !== chatNote);
       const lateHandoff =
-        late.length === 0
+        cameBack.length === 0
           ? undefined
           : lateRepliesHandoff(record, {
-              replies: late,
+              replies: cameBack,
               timeZone,
               readRepliesFrom: held.revoke !== undefined ? held.machine : undefined,
             });
@@ -2757,6 +2768,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const context = [
         owing ? history : undefined,
         assignment,
+        chatText,
         brief?.handoff,
         lateHandoff,
         briefRoutine && briefRunText(briefRoutine),

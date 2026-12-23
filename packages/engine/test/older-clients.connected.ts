@@ -2662,6 +2662,46 @@ describe.each(PINNED)(
       });
       expect(older.errors()).not.toMatch(/TypeError|is not a function/);
     });
+
+    it("#4322: shows a bot team's open chat, and a bot's task it started, as ordinary tasks, and sends there", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      addBot(e.path, "bo", "codex");
+      const members = [{ botId: "ada" }, { botId: "bo" }];
+      const team = { name: "Garden", leadBotId: "ada", members, route: "open" };
+      const teamId = e.ok("botTeam.create", team).receipt.made[0];
+      const chat = e.ok("botTeam.chat", { teamId }).receipt.made[0]!;
+      e.ok("message.send", { taskId: chat, text: "Plan the beds" });
+      const lead = e.turns(chat)[0]!.id;
+      e.ok("turn.begin", { turnId: lead, subscriptionId: "codex" });
+      const [asked] = e.ok("task.start", {
+        botId: "bo",
+        text: "Which soil?",
+        startedBy: { botId: "ada", taskId: chat, turnId: lead, tool: "message_bot" },
+        replyBack: true,
+      }).receipt.made;
+      const line = e.record().snapshot(asked!).messages.at(-1)!;
+      expect(line.chatGiven).toMatchObject({ messages: 1 });
+      const { port } = await serve(e.record());
+      for (const taskId of [chat, asked!]) {
+        const older = await app(dir, port, taskId);
+        const all = e.record().snapshot(taskId).messages;
+        const last = taskId === chat ? all[0]! : line;
+        await older.look((seen) => [...seen.history, ...seen.outbox].includes(last.id));
+        const { words } = (await older.ask("words")) as { words: { role: string; text: string }[] };
+        expect(words.at(-1)).toEqual({
+          role: last.role === "system" ? "system" : "user",
+          text: last.text,
+        });
+        const { sent } = (await older.ask("send And the beans?")) as {
+          sent?: { messageId: string };
+        };
+        expect(e.record().snapshot(taskId).messages.at(-1)).toMatchObject({
+          ...{ id: sent?.messageId, text: "And the beans?" },
+        });
+        expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+      }
+    });
   },
 );
 

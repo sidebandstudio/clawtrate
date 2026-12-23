@@ -41,7 +41,7 @@ export const BOT_TEAM_TOO_MANY = "A team has at most six bots.";
 export const BOT_TEAM_LEAD_REFUSED = "Choose a lead from the bots on the team.";
 /** The lead was removed or deleted for good, and the change names no other. */
 export const BOT_TEAM_LEAD_GONE = "Choose a new lead";
-export const BOT_TEAM_OPEN_REFUSED = "Team chat isn't available yet.";
+export const BOT_TEAM_ROUTE_REFUSED = "Choose how the team talks.";
 export const botTeamClosed = (bot: string, lead: string): string =>
   `${bot} doesn't take messages from ${lead}. Allow them in ${bot}'s settings first.`;
 
@@ -141,7 +141,8 @@ function settingsOf(
   if (goal === undefined) return { refused: BOT_TEAM_GOAL_REFUSED };
   const example = text(given.example ?? "", BOT_TEAM_GOAL_MAX_CHARS, false);
   if (example === undefined) return { refused: BOT_TEAM_EXAMPLE_REFUSED };
-  if (given.route !== "lead") return { refused: BOT_TEAM_OPEN_REFUSED };
+  const { route } = given;
+  if (route !== "lead" && route !== "open") return { refused: BOT_TEAM_ROUTE_REFUSED };
 
   const listed: unknown[] = Array.isArray(given.members) ? given.members : [];
   if (listed.length < BOT_TEAM_MIN_BOTS) return { refused: BOT_TEAM_TOO_FEW };
@@ -182,7 +183,7 @@ function settingsOf(
     name,
     goal: goal || null,
     leadBotId: leader.id,
-    route: "lead",
+    route,
     example: example || null,
     members,
   };
