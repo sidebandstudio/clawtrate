@@ -389,9 +389,13 @@ export interface TurnRunnerOptions {
    * pictures (`chat/limited.ts`). Without it such a turn fails.
    */
   onlyAnswers?(turn: LimitedTurn): LimitedInput;
-  /** Looks at a bot's own files as a turn begins, and keeps what the turn changed as it ends. */
+  /**
+   * Looks at a bot's own files as a turn begins, and keeps what the turn changed as it ends.
+   * `outside`, before it begins, keeps what changed while no turn ran, and hands on what it saw.
+   */
   changes?: {
-    look(botId: string, turnId: string): ReturnType<typeof lookAt>;
+    outside(botId: string): ReturnType<typeof lookAt>;
+    look(botId: string, turnId: string, seen: ReturnType<typeof lookAt>): ReturnType<typeof lookAt>;
     keep(before: ReturnType<typeof lookAt>, turnId: string, beside: string[]): void;
   };
   /** Runs a turn on the machine it was sent for. Without it such a turn fails. */
@@ -2741,6 +2745,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // What a restart's attempt resumes on, as the record has it now: held to it again before its
     // input goes, whatever changed while its session opened.
     const resumedOn = record.view((state) => settingsOf(state, task.id, task.botId));
+    const looked = onlyAnswers ? undefined : changes?.outside(task.botId);
     const begun = resuming
       ? mustCommit(turn.taskId, `${turn.prefix}:${++turn.count}`, "turn.resume", on)
       : mustCommit(turn.taskId, `${turn.prefix}:${++turn.count}`, "turn.begin", {
@@ -2784,7 +2789,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const seen = onlyAnswers ? undefined : readSkills(task.botId);
     if (seen !== undefined) turn.skillsBefore = { botId: task.botId, skills: seen };
     // One that only answers has nothing to write to the bot's files with.
-    turn.filesBefore = onlyAnswers ? undefined : changes?.look(task.botId, turn.id);
+    turn.filesBefore = onlyAnswers
+      ? undefined
+      : changes?.look(task.botId, turn.id, placing ? undefined : looked);
     for (const other of turn.filesBefore === undefined ? [] : active.values()) {
       if (other === turn || other.filesBefore?.botId !== task.botId) continue;
       other.beside.add(turn.id);

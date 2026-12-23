@@ -1186,6 +1186,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
     botId: ID,
     ...changesSaid,
     runs: object<BotChangesSaid>()(changesSaid),
+    outside: FLAG,
   }),
   "skill-learned": object<Extract<EngineLine, { kind: "skill-learned" }>>()({
     kind: ENUM,

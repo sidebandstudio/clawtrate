@@ -978,7 +978,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     ).run(value(event, "turnId"));
     // Its bot is told the task's name here, which stays in what it was given when it changes later.
     db.prepare(
-      `UPDATE turns SET read_unproven = 1 WHERE id = ? AND EXISTS (SELECT 1 FROM tasks
+      `UPDATE turns SET read_unproven = MAX(read_unproven, 1) WHERE id = ? AND EXISTS (SELECT 1 FROM tasks
          WHERE tasks.id = turns.task_id AND title_person IS NOT NULL AND title_person IS NOT ?)`,
     ).run(value(event, "turnId"), localPerson(db));
     // Given again, in a new conversation that holds them too: what was given late with the turn's

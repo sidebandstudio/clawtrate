@@ -79,6 +79,8 @@ export const LOADED_FOLDERS: readonly string[] = [
   ".kiro",
   ".github",
 ];
+/** The instructions a program also reads from a folder further down once it works on a file there. */
+export const LOADED_BELOW: readonly string[] = ["AGENTS.md", "CLAUDE.md", "CLAUDE.local.md"];
 
 /** Settings, hooks and tool servers in those folders, and the commands Codex's rules allow. */
 const LOADED_SETTINGS =
@@ -108,6 +110,22 @@ export function loadedAs(
  */
 export const writtenByProgram = (path: string): boolean =>
   path === ".claude/worktrees" || path === ".claude/scheduled_tasks.lock";
+
+/**
+ * What a settings file has a program run: the text beside such a name, in JSON or TOML. Every value
+ * found is taken, ended or not, so no part of the text is gone through twice.
+ */
+const RUN_BY_SETTINGS =
+  /\b(?:command|args|bash|powershell|notify|script|\w+Helper)["']?\s*[:=]\s*("(?:[^"\\]|\\.){0,2000}|'[^']{0,2000}|\[[^\]]{0,2000})/g;
+/** The folder the program works in, as a command names it, up to the next part of the path. */
+const WORK_FOLDER = /\$\{?(?:CLAUDE_PROJECT_DIR|PWD)\}?(?:\\?["'])?\//g;
+
+/** The words of what a settings file's text has a program run, any of which may name a script. */
+export function* wordsRun(text: string): Generator<string> {
+  for (const [, value] of text.matchAll(RUN_BY_SETTINGS))
+    for (const word of value!.replace(WORK_FOLDER, "./").split(/[\s"'`=,;:()[\]{}|&<>\\]+/))
+      if (word !== "") yield word;
+}
 
 /** `path` read from `cwd`, kept as written (`..`, `.` and links are for `systemPath`). */
 export function fromFolder(cwd: string, path: string, home?: string): string {

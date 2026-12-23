@@ -1695,7 +1695,8 @@ export type BotChangedPart = {
 };
 /**
  * The last change of a part, for the owner; `by` absent when it isn't known who made it. With `run`
- * only that it came during a run is known, and `run.by` is who started it.
+ * only that it came during a run is known, and `run.by` is who started it; with `outside` only that
+ * it came while no run went.
  */
 export type BotChange = BotChangedPart & {
   at: number;
@@ -1703,6 +1704,7 @@ export type BotChange = BotChangedPart & {
   removed?: boolean;
   by?: { name?: string; owner?: boolean; you?: boolean };
   run?: { by?: { name?: string; owner?: boolean; you?: boolean } };
+  outside?: boolean;
 };
 /**
  * What a `bot-changed` line says of some changes: at most two `people` by name and how many `others`,
@@ -1783,10 +1785,15 @@ export type EngineLine =
    * `bot-changed`: what others changed of what the bot `botId` goes by, said once, to the owner's
    * devices alone. `people` by name; `unknown` when some of it is from nobody known. `runs` are
    * those of which only that they came during runs is known, by the `people` who started the runs;
-   * with those alone, `people` and `changes` are empty. The first change was at `since`, the last
-   * at `at`.
+   * with those alone, `people` and `changes` are empty. With `outside`, all of it came while no run
+   * went. The first change was at `since`, the last at `at`.
    */
-  | ({ kind: "bot-changed"; botId: string; runs?: BotChangesSaid } & BotChangesSaid)
+  | ({
+      kind: "bot-changed";
+      botId: string;
+      runs?: BotChangesSaid;
+      outside?: boolean;
+    } & BotChangesSaid)
   /**
    * `skill-learned`: the task's bot made (`made`) or changed (`changed`) its own skill `name` in a
    * turn; `undoLearnedSkill` naming `changeId` archives it. `undone` once the record says so.

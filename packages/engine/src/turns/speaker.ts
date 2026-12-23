@@ -26,6 +26,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { Outside } from "../chat/tables.ts";
 import { localPerson } from "../connections/record.ts";
 import { retriedTurns } from "../tools/tool.ts";
+import { senderOf } from "./sender.ts";
 import type { HandedSource } from "../briefs/state.ts";
 import type { Command, NewEvent, StateView } from "../types.ts";
 import type { ChatService, Message, Payload, Scope, TaskLine, Turn } from "../wire/frames.ts";
@@ -37,6 +38,13 @@ export type Allowed = "owner" | "manage" | "operate";
  * Slack or Discord counts as this. No person's reference is ever this.
  */
 export const SEVERAL = "several";
+
+/**
+ * What a turn's `read_unproven` keeps of what it was given of other chats, over the 1 for anything
+ * not known to be the owner's: with a team, someone else's words, or a Member's among them.
+ */
+export const READ_OTHERS = 2;
+export const READ_MEMBERS = 3;
 
 /** What each service a message can come through is called. */
 export const SERVICE_NAMES: Readonly<Record<ChatService, string>> = {
@@ -193,8 +201,8 @@ const NAMES_WHO: ReadonlySet<string> = new Set([
  */
 export function stamped(kind: string, from: From | undefined, event: NewEvent): NewEvent {
   if (from === undefined) return event;
-  const { allowed, owner, person } = from;
-  const who = owner ? { owner: true } : person === undefined ? {} : { person };
+  const { allowed, person } = from;
+  const who = senderOf({ from });
   if (event.kind === "task.titled")
     return { ...event, payload: { ...event.payload, titledBy: who } };
   if (event.kind === "task.created" && !kind.startsWith("checkin.")) {
@@ -366,6 +374,18 @@ export const routinesOf = (sources: readonly HandedSource[]): string[] =>
  */
 export const readService = (state: StateView, turn: Turn): boolean =>
   [...retriedTurns(state, turn), turn.id].some((id) => state.readService(id));
+
+/** `StateView.readOthers`, of the turn and those it runs again. */
+export function readOthers(state: StateView, turn: Turn): "manage" | "operate" | undefined {
+  const read = [...retriedTurns(state, turn), turn.id].map((id) => state.readOthers(id));
+  return read.includes("operate") ? "operate" : read.find((each) => each !== undefined);
+}
+
+/** With a team, what a turn given these chats keeps of whose words they hold; undefined for the owner's. */
+export function othersRead(state: StateView, taskIds: readonly string[]): number | undefined {
+  if (!state.team() || othersIn(state, taskIds) === undefined) return undefined;
+  return memberIn(state, taskIds) === undefined ? READ_OTHERS : READ_MEMBERS;
+}
 
 /** Whether the turn, or one it runs again, used one of the owner's connected accounts. */
 export function usedAccount(state: StateView, turnId: string): boolean {
@@ -624,7 +644,8 @@ export function wordsMayJoin(
  * every word (`peopleBehind`), and its lowest right, at most `manage`, a word with nothing recorded
  * counting as `manage`. Undefined when nothing of the turn was recorded, or there is no such turn.
  * What a turn hands on after it was given words from Slack or Discord (`readService`) can hold them,
- * so it is from `SEVERAL` too, with what such a message is allowed. Where the turn's chat holds
+ * so it is from `SEVERAL` too, with what such a message is allowed; so it is after it read a chat
+ * someone else wrote in (`readOthers`), with no more than those words were allowed. Where the turn's chat holds
  * anything not known to be that person's (`allFrom`), a press on a question's option among it, what
  * it hands on says so (`unproven`).
  */
@@ -634,13 +655,14 @@ export function carriedFrom(state: StateView, turnId: string | undefined): Paylo
   const owner = state.ownerPerson();
   if (readService(state, turn)) return speakerMark({ person: SEVERAL, allowed: "operate" }, owner);
   const words = wordsOf(state, turn);
-  const person = peopleBehind(state, turn, written(words));
+  const read = readOthers(state, turn);
+  const person = read === undefined ? peopleBehind(state, turn, written(words)) : SEVERAL;
   const unproven = person !== null && !state.allFrom(turn.taskId, person);
-  if (words.every((each) => each.allowed === null))
+  if (read === undefined && words.every((each) => each.allowed === null))
     return speakerMark({ person, allowed: null, unproven }, owner);
   const allowed = words.reduce<Allowed>(
     (low, each) => lower(low, each.allowed ?? "manage"),
-    "manage",
+    read ?? "manage",
   );
   return speakerMark({ person, allowed, unproven }, owner);
 }

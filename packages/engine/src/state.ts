@@ -45,6 +45,8 @@ import { RETRY_PROJECTORS, retryMayCome, retryView } from "./turns/retry.ts";
 import { ROUTINE_SKIPPED_LINE, runLimitView } from "./turns/run-limit.ts";
 import { keepWeekTold, weekLimitView } from "./turns/week-limit.ts";
 import {
+  READ_MEMBERS,
+  READ_OTHERS,
   SEVERAL,
   speakerColumns,
   speakerFrom,
@@ -482,7 +484,7 @@ const SQL_NOT_FROM = `SELECT 1 FROM messages
            WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
              AND (person_id IS NOT ?2 OR unproven IS NOT 0)
            UNION ALL SELECT 1 FROM turns
-           WHERE task_id = ?1 AND (read_unproven = 1 OR read_service = 1)
+           WHERE task_id = ?1 AND (read_unproven > 0 OR read_service = 1)
            UNION ALL SELECT 1 FROM tasks
            WHERE id = ?1 AND title_person IS NOT NULL AND title_person IS NOT ?2
            LIMIT 1`;
@@ -676,6 +678,11 @@ export function stateView(
     },
     readService: (turnId) =>
       stmt(db, "SELECT 1 FROM turns WHERE id = ? AND read_service = 1").get(turnId) !== undefined,
+    readOthers: (turnId) => {
+      const read = stmt(db, "SELECT read_unproven FROM turns WHERE id = ?").get(turnId);
+      const kept = Number(read?.read_unproven ?? 0);
+      return kept >= READ_MEMBERS ? "operate" : kept >= READ_OTHERS ? "manage" : undefined;
+    },
     usedAccount: (turnId) =>
       stmt(db, "SELECT 1 FROM turns WHERE id = ? AND used_account = 1").get(turnId) !== undefined,
     workOf(messageId) {
