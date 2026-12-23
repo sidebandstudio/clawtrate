@@ -5,6 +5,7 @@
 
 import {
   accountWord,
+  EFFORT_CHANGED_ELSEWHERE,
   listedBots,
   type AccountsState,
   type Bot,
@@ -770,8 +771,10 @@ export function BotSettings({
         });
         announce(EFFORT_SAVED);
       } catch (failure) {
+        const said = failure instanceof Error ? failure.message : String(failure);
+        // Electron puts its own words before the host's: only the sentence is said.
         setError(
-          `Couldn't save the effort: ${failure instanceof Error ? failure.message : String(failure)}`,
+          `Couldn't save the effort: ${said.endsWith(EFFORT_CHANGED_ELSEWHERE) ? EFFORT_CHANGED_ELSEWHERE : said}`,
         );
       }
     };

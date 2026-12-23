@@ -9,6 +9,9 @@ export const CONNECTION_CHANGED =
   "The connection changed since this screen was read, so nothing was sent. Look again, then try again.";
 /** The same refusal on the engine, where there is no gateway to name. */
 export const CHANGED_WHILE_CHOOSING = "This changed while you were choosing. Choose again.";
+/** What the Effort menu says when the bot's effort was changed elsewhere since it was drawn. */
+export const EFFORT_CHANGED_ELSEWHERE =
+  "The effort was changed elsewhere. Choose again if you still want yours.";
 /** A change to a bot's settings that was refused, or didn't go, with nothing more to say. */
 export const CHANGE_NOT_SAVED = "That change wasn't saved.";
 /** A Create answered again under its id, as after a lost answer, whose bot was removed since. */

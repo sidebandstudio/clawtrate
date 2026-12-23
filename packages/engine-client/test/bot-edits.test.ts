@@ -1,8 +1,12 @@
 // A change to one of a bot's lists sends only what the person added or removed, so what another
 // device changed in between stays: against a real engine in this process, two devices on it.
 import type { BridgeCommand, ConnectionState } from "@clawtrate/core";
-import { CHANGED_WHILE_CHOOSING, initialState, parseBridgeCommand } from "@clawtrate/core";
-import { BOT_EFFORT_CHANGED } from "@clawtrate/engine/wire";
+import {
+  CHANGED_WHILE_CHOOSING,
+  EFFORT_CHANGED_ELSEWHERE,
+  initialState,
+  parseBridgeCommand,
+} from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { OutcomeUnknownError } from "../src/errors.ts";
 import { welcomed } from "../src/fold/connection.ts";
@@ -402,11 +406,21 @@ describe("#1707: the effort menu's choice", () => {
     await until(phone.client, () => phone.client.bot(ada)?.effort === "low");
     // Sent at once, as when the phone hasn't yet heard of the other device's choice.
     await choose(mac, ada, "medium", "low");
-    await expect(choose(phone, ada, "high", "low")).rejects.toThrow(BOT_EFFORT_CHANGED);
+    await expect(choose(phone, ada, "high", "low")).rejects.toThrow(EFFORT_CHANGED_ELSEWHERE);
     await until(phone.client, () => phone.client.bot(ada)?.effort === "medium");
     expect(mac.client.bot(ada)?.effort).toBe("medium");
     // Held to the effort it shows now, it is taken.
     await choose(phone, ada, "high", "medium");
+    await until(mac.client, () => mac.client.bot(ada)?.effort === "high");
+  });
+
+  it("#1707: an effort chosen again after its reply was lost is taken, though the menu still shows the old one", async () => {
+    const { phone, mac, ada } = await twoDevices();
+    await choose(mac, ada, "low", null);
+    await until(phone.client, () => phone.client.bot(ada)?.effort === "low");
+    await choose(phone, ada, "high", "low");
+    // The reply never reached the menu, so the second tap sends the effort it still shows.
+    await choose(phone, ada, "high", "low");
     await until(mac.client, () => mac.client.bot(ada)?.effort === "high");
   });
 

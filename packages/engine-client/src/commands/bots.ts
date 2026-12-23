@@ -4,6 +4,7 @@ import {
   cleanJob,
   CHANGE_NOT_SAVED,
   CHANGED_WHILE_CHOOSING,
+  EFFORT_CHANGED_ELSEWHERE,
   JOB_CHANGED,
   isJobDocument,
   MAX_INSTRUCTION_EDIT_BYTES,
@@ -34,6 +35,7 @@ import {
   type TurnContext,
 } from "@clawtrate/core";
 import {
+  BOT_EFFORT_CHANGED,
   BOT_NAME_CHANGED,
   isKnown,
   KNOWN_AGENTS,
@@ -260,7 +262,13 @@ export const BOT_COMMANDS = {
     heldTo(client, command.stamp);
     const { botId, effort, shownEffort } = command;
     // Held to the effort the menu showed, as the engine has it: one chosen since stays.
-    await client.command("bot.update", { botId, effort, effortWas: shownEffort });
+    await client
+      .command("bot.update", { botId, effort, effortWas: shownEffort })
+      .catch((error: unknown) => {
+        if (error instanceof EngineRefusal && error.reason === BOT_EFFORT_CHANGED)
+          throw new Error(EFFORT_CHANGED_ELSEWHERE);
+        throw error;
+      });
   },
   async setBotComputer(command, { client }) {
     heldTo(client, command.stamp);

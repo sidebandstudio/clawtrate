@@ -1308,8 +1308,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if ("labelWas" in payload && payload.labelWas !== row.label) {
         return { refused: BOT_LABEL_CHANGED };
       }
-      // `effortWas`, the effort the menu showed (null for none): another device's choice stays.
-      if ("effortWas" in payload && payload.effortWas !== row.effort) {
+      // `effortWas`, the effort the menu showed (null for none): another device's choice stays. One
+      // the bot already has is taken, as a second tap after a lost reply sends.
+      if (
+        "effortWas" in payload &&
+        payload.effortWas !== row.effort &&
+        change.effort !== row.effort
+      ) {
         return { refused: BOT_EFFORT_CHANGED };
       }
       // A newer build's bot on an agent this one doesn't offer: its row is never changed here, a
