@@ -788,6 +788,11 @@
   background: none;
 }
 
+/* An answer drawn as a reply: its blocks set their own lines. */
+.peer-line-body .exchange-text > .md {
+  white-space: normal;
+}
+
 .peer-line-body > .card-actions {
   row-gap: 6px;
   padding-top: 8px;
