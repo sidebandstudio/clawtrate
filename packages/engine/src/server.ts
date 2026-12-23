@@ -37,6 +37,8 @@ import {
 import {
   CHANGES_WHOSE,
   chatFor,
+  endsAccounts,
+  lineFor,
   notTheirs,
   putFor,
   waitsElsewhere,
@@ -618,6 +620,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       sessionsChanged?.();
       queueShell();
       for (const machineId of machines) machineGone(machineId);
+      queueEnded();
     },
     sharingChanged: () => queueShell(),
     joinsChanged: () => queueShell(),
@@ -642,11 +645,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ]);
       for (const connection of connections) {
         if (connection.deviceId !== id || connection.refused) continue;
-        for (const taskId of new Set(open))
-          if (connection.tasks.has(taskId))
+        for (const taskId of [...connection.tasks.keys()])
+          if (open.includes(taskId))
             sendSnapshot(connection, taskId, record.snapshot(taskId, FOLLOW_PAGE), true);
       }
+      queueEnded();
     },
+    renamed: () => queueEnded(),
   });
   const notifier =
     push === undefined
@@ -1077,11 +1082,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     t3Code,
   }: Connection): Viewer => {
     const role = standing(most, deviceId);
+    const owner = isOwners(most, deviceId);
+    const person = deviceId === undefined ? null : devices.person(deviceId);
     return {
       standing: role,
       scopes: scopesFor(role, most),
-      owner: isOwners(most, deviceId),
-      person: deviceId === undefined ? null : devices.person(deviceId),
+      owner,
+      person,
+      ...(deviceId !== undefined && !owner && person === null && { nobodys: deviceId }),
       mail,
       mailFiles,
       t3Code,
@@ -1218,7 +1226,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
     const said = held.messages.filter(({ role }) => role === "person").map(({ id }) => id);
     const whose = record.view((state) => whoseMessages(state, said, viewer));
-    const messages = held.messages.map((message) => ({ ...message, ...whose.get(message.id) }));
+    const messages = record.view((state) =>
+      held.messages.map((message) => ({
+        ...message,
+        ...whose.get(message.id),
+        ...lineFor(state, message.id, message.line, viewer, devices),
+      })),
+    );
     const { requests } = held;
     if (requests === undefined) return { ...held, messages };
     // By the request as given: an email is left out of `held` for an app that can't show one.
@@ -1254,14 +1268,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     };
   };
   /**
-   * With a team, the viewer an event of a request, or of a person's message or file, is told apart
-   * for, and without one that of a card only some may allow, as it opens; undefined for any other.
+   * With a team, the viewer an event of a request, of a person's message or file, or of a line
+   * about the owner's accounts is told apart for, and without one that of a card only some may
+   * allow, as it opens; undefined for any other.
    */
   const eventViewer = ({ kind, payload }: StoredEvent, to: Connection): Viewer | undefined =>
     (kind === "request.changed" ||
       kind === "request.answered" ||
       kind === "file.put" ||
-      (kind === "message.sent" && payload.role === "person")) &&
+      (kind === "message.sent" && (payload.role === "person" || endsAccounts(payload.line)))) &&
     ((kind === "request.changed" && opensTheirs(payload)) || record.view((state) => state.team()))
       ? viewerOf(to)
       : undefined;
@@ -1280,6 +1295,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { ...event, payload: record.view((state) => putFor(state, given, viewer)) };
     if (event.kind === "message.sent") {
       const id = String(event.payload.messageId);
+      if (event.payload.role !== "person") {
+        const line = record.view((state) =>
+          lineFor(state, id, event.payload.line, viewer, devices),
+        );
+        return { ...event, payload: { ...event.payload, ...line } };
+      }
       const whose = record.view((state) => whoseMessages(state, [id], viewer)).get(id);
       return { ...event, payload: { ...event.payload, ...whose } };
     }
@@ -1364,6 +1385,29 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return; // The record was closed after the commit: there is nothing more to tell.
       }
       for (const connection of followers) sendText(connection, texts.get(shellKey(connection))!);
+    });
+  };
+  let endedQueued = false;
+  /**
+   * An open chat whose `accounts-ended` line names a device is sent anew, on any device, once one
+   * was marked, renamed or removed: the line goes by how the devices stand now.
+   */
+  const queueEnded = (): void => {
+    if (endedQueued) return;
+    endedQueued = true;
+    queueMicrotask(() => {
+      endedQueued = false;
+      if (closing !== undefined) return;
+      try {
+        for (const connection of connections) {
+          if (connection.refused) continue;
+          for (const taskId of [...connection.tasks.keys()])
+            if (record.view((state) => state.endedByDevice(taskId)) !== undefined)
+              sendSnapshot(connection, taskId, record.snapshot(taskId, FOLLOW_PAGE), true);
+        }
+      } catch (error) {
+        lastError = error;
+      }
     });
   };
 
@@ -1990,10 +2034,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         .map((event) => eventFor(event, connection));
       send(connection, { t: "task.events", taskId, events: sent });
       // A device marked, or no longer, while it was away: no event says so, so its open email
-      // or card for the owner alone does.
-      const waits = ({ unansweredMail, ownersCards }: StateView) =>
-        unansweredMail().some((each) => each.taskId === taskId) || ownersCards().includes(taskId);
-      if (connection.deviceId !== undefined && record.view(waits))
+      // or card for the owner alone does, and to anyone a line that names a device.
+      const waits = (state: StateView) =>
+        state.endedByDevice(taskId) !== undefined ||
+        (connection.deviceId !== undefined &&
+          (state.unansweredMail().some((each) => each.taskId === taskId) ||
+            state.ownersCards().includes(taskId)));
+      if (record.view(waits))
         sendSnapshot(connection, taskId, record.snapshot(taskId, limit), true);
       return;
     }

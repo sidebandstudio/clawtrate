@@ -298,6 +298,26 @@ describe("the words of the engine's lines", () => {
     expect(words(line)).toBe("How hard Pip thinks is back as it was.");
   });
 
+  it("#3617: says whose words ended the use of the owner's accounts, and of a phone nobody marked, where to mark it", () => {
+    expect(said({ kind: "accounts-ended", name: "Noor" })).toBe(
+      "Noor wrote here, so this chat can't use the owner's connected accounts any more. A new chat can.",
+    );
+    expect(said({ kind: "accounts-ended", answered: true })).toBe(
+      "Someone else answered here, so this chat can't use the owner's connected accounts any more. A new chat can.",
+    );
+    const line = { kind: "accounts-ended", device: "Phone", mark: "can" } as const;
+    expect(engineLineWords(line, "Otto", false, "otto", "this Mac")?.before).toBe(
+      "Phone isn't marked as yours, so Otto can't use your connected accounts in this chat. Mark it on this Mac, then start a new chat.",
+    );
+    expect(said(line)).toMatch(/ Mark it on your computer, then start a new chat\.$/);
+    expect(said({ kind: "accounts-ended", device: "Phone", works: "marked" })).toMatch(
+      / in this chat\. Start a new chat on a device that's marked as yours\.$/,
+    );
+    expect(said({ ...line, mark: "done" })).toMatch(
+      /^This chat has messages from before Phone was marked as yours, .+ here\. Start a new chat\.$/,
+    );
+  });
+
   it("gives nothing for a kind it doesn't know", () => {
     expect(engineLineWords({ kind: "made-up" } as unknown as EngineLine, "Ada")).toBeNull();
   });

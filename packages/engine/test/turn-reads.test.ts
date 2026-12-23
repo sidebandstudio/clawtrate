@@ -9,7 +9,7 @@ import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { readLine } from "../src/briefs/commands.ts";
@@ -32,7 +32,7 @@ import {
 } from "../src/turns/speaker.ts";
 import { googleServer } from "./google-server.ts";
 import { addDevice, addPerson, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
-import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
+import { connect, markOwn, owner, serve, type Frame, type Peer } from "./socket.ts";
 
 const DESK = "desk@example.com";
 const BOT = "bot-1";
@@ -250,6 +250,7 @@ async function engine({ asks = true, before }: { asks?: boolean; before?: Before
     shown,
     question,
     files,
+    server,
   };
 }
 
@@ -1356,3 +1357,369 @@ for (const team of [false, true]) {
     );
   });
 }
+
+describe("#3617: a phone nobody marked", () => {
+  /**
+   * The engine, the phone's own connection and its command's answer; with a team, unless `alone`,
+   * and with a second such phone for `two`.
+   */
+  async function onPhone({ alone = false, two = false } = {}) {
+    const e = await engine();
+    if (!alone) {
+      addPerson(e.db);
+      addPerson(e.db, "kit", "manager");
+    }
+    const [unmarked, kits] = [null, "kit"].map((person) =>
+      addDevice(e.record, e.db, person, ["read", "operate", "manage"]),
+    );
+    const second = two ? addDevice(e.record, e.db, null, ["read", "operate"]) : undefined;
+    e.db.prepare("UPDATE devices SET name = 'Tablet' WHERE rowid > 2").run();
+    const server = await serve(e.record);
+    const { port } = server;
+    const me = await owner(port);
+    const join = async (credential: string, at = port) => {
+      const peer = await connect(at);
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+      return peer;
+    };
+    const phone = await join(unmarked!);
+    const kit = () => join(kits!);
+    const other = () => join(second!);
+    const command = async (peer: Peer, kind: string, payload: Frame) => {
+      const id = randomUUID();
+      peer.send({ t: "command", id, kind, payload });
+      for (;;) {
+        const frame = await peer.next();
+        if (frame.t !== "result" || frame.id !== id) continue;
+        expect(frame, String(frame.reason)).toMatchObject({ ok: true });
+        return frame.made as string[];
+      }
+    };
+    /** Each way its person's words come into a chat whose turn runs. */
+    const words = {
+      message: ({ taskId }: { taskId: string }, queue = false) =>
+        command(phone, "message.send", { taskId, text: "Friday", ...(queue && { queue }) }),
+      "written answer": ({ turnId }: { turnId: string }) => {
+        const answer = { turnId, requestId: e.question(turnId), answer: { text: "Friday" } };
+        return command(phone, "request.answer", answer);
+      },
+    };
+    const linesOf = (messages: Frame[]) =>
+      messages.flatMap(({ line }) => (line === null ? [] : [line as Frame]));
+    const lines = async (peer: Peer, taskId: string) =>
+      linesOf((await e.shown(peer, taskId)).messages);
+    /** The chat open in another window of the owner's: its next lines, as it is sent anew. */
+    const opened = async (taskId: string) => {
+      const window = await owner(port);
+      window.send({ t: "follow", stream: "task", taskId });
+      const next = async () => {
+        for (;;) {
+          const frame = await window.next();
+          if (frame.t === "task.snapshot") return linesOf(frame.messages as Frame[]);
+        }
+      };
+      await next();
+      return next;
+    };
+    /** A new chat with its first message, as its app starts one, and its tools once it runs. */
+    const start = async () => {
+      const [taskId] = await command(phone, "task.create", { botId: BOT, text: "Plan" });
+      const { turns } = e.record.snapshot(taskId!);
+      e.commit("turn.begin", { turnId: turns[0]!.id, subscriptionId: "codex", canSteer: true });
+      return { taskId: taskId!, turnId: turns[0]!.id, ...(await e.session(taskId!)) };
+    };
+    /** Another bot, which may read the owner's Calendar too. */
+    const secondBot = () => {
+      e.db.exec(
+        `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
+         VALUES ('bot-2', 'Bo', 'null', 'codex', 'ask', 0, 'ready', 'codex')`,
+      );
+      const grant = { connectionId: e.desk, botId: "bot-2", capability: "calendar-read" };
+      e.commit("grant.set", { ...grant, mode: "allow", reviewed: e.record.shell().sequence });
+      return "bot-2";
+    };
+    /** Something only the owner's app may ask, on its own connection. */
+    const ask = async (kind: string, payload: Frame) => {
+      const id = randomUUID();
+      me.send({ t: "call", id, kind, payload });
+      for (;;) if ((await me.next()).id === id) return;
+    };
+    const unmarkedId = () =>
+      String(
+        e.db.prepare("SELECT id FROM devices WHERE person_id IS NULL AND name = 'Phone'").get()!.id,
+      );
+    /** Everything closed, as the engine ends. */
+    const stop = async () => {
+      await Promise.all([server, e.server].map((each) => each.close()));
+      e.record.close();
+    };
+    const said = { command, words, lines, opened, start, ask };
+    return { ...e, me, phone, kit, other, ...said, secondBot, unmarkedId, unmarked, join, stop };
+  }
+
+  it.each(["message", "written answer"] as const)(
+    "#3617: with no team, a %s from it leaves the owner's accounts to the bot",
+    async (how) => {
+      const e = await onPhone({ alone: true });
+      const mine = await e.mine();
+      await e.words[how](mine);
+      expect(await mine.calendar()).toMatchObject(OK);
+      expect(await e.lines(e.me, mine.taskId)).toEqual([]);
+    },
+  );
+
+  it.each(["Phone", "iPhone"])(
+    "#3617: on an engine that only one person uses, none of this appears and nothing changes, also not for their iPhone (%s)",
+    async (name) => {
+      const e = await onPhone({ alone: true });
+      const deviceId = e.unmarkedId();
+      await e.ask("device.rename", { deviceId, name });
+      const mine = await e.mine();
+      const second = e.secondBot();
+      const chats = [mine.taskId];
+      const same = async (tools: { calendar: () => Promise<Frame> }) => {
+        expect(await tools.calendar()).toMatchObject(OK);
+        for (const taskId of chats)
+          for (const peer of [e.me, e.phone]) expect(await e.lines(peer, taskId)).toEqual([]);
+      };
+      await e.words["written answer"](mine);
+      await same(mine);
+      // One the running turn takes, and two that wait.
+      await e.words.message(mine);
+      await same(mine);
+      const [first] = await e.words.message(mine, true);
+      const [waits] = await e.words.message(mine, true);
+      await e.command(e.phone, "queued.cancel", { messageId: first });
+      await same(mine);
+      await e.command(e.phone, "queued.cancel", { messageId: waits });
+      const handed = { taskId: mine.taskId, botId: second, text: "Plan Friday" };
+      const [kept] = await e.command(e.phone, "task.handTo", handed);
+      const { messages } = e.record.snapshot(mine.taskId);
+      chats.push(String(messages.find(({ id }) => id === kept)!.handedTo!.taskId));
+      await same(mine);
+      const started = await e.start();
+      chats.push(started.taskId);
+      await same(started);
+      // Marked, renamed and removed, it changes nothing there either.
+      await markOwn(e.me, e.phone, deviceId);
+      await markOwn(e.me, e.phone, deviceId, false);
+      await e.ask("device.rename", { deviceId, name: "Pocket" });
+      await same(started);
+      await e.ask("device.revoke", { deviceId });
+      expect(await started.calendar()).toMatchObject(OK);
+      for (const taskId of chats) expect(await e.lines(e.me, taskId)).toEqual([]);
+    },
+  );
+
+  it.each(["message", "written answer"] as const)(
+    "#3617: with a team, a %s from it ends the use of the owner's accounts, and the chat names the phone to all but the others",
+    async (how) => {
+      const e = await onPhone({ two: true });
+      const mine = await e.mine();
+      expect(await mine.calendar()).toMatchObject(OK);
+      const live = await e.kit();
+      live.send({ t: "follow", stream: "task", taskId: mine.taskId });
+      await e.words[how](mine);
+      expect(await mine.calendar()).toMatchObject({ refused: true });
+      const rest = how === "message" ? {} : { answered: true };
+      const line = { kind: "accounts-ended", device: "Phone", mark: "can", ...rest };
+      for (const peer of [e.me, e.phone]) expect(await e.lines(peer, mine.taskId)).toEqual([line]);
+      for (const peer of [await e.kit(), await e.other()])
+        expect(await e.lines(peer, mine.taskId)).toEqual([{ kind: "accounts-ended", ...rest }]);
+      // The same as it is told live.
+      for (;;) {
+        const { events } = (await live.next()) as { events?: { payload: Frame }[] };
+        const told = events?.map(({ payload }) => payload.line).find((each) => each != null);
+        if (told === undefined) continue;
+        expect(told).toEqual({ kind: "accounts-ended", ...rest });
+        break;
+      }
+    },
+  );
+
+  it("#3617: marked as the owner's, its chats from before stay without their accounts and say only that, and a new one has them", async () => {
+    const e = await onPhone();
+    const before = await e.start();
+    const line = { kind: "accounts-ended", device: "Phone", mark: "can" };
+    expect(await e.lines(e.me, before.taskId)).toEqual([line]);
+    expect(await before.calendar()).toMatchObject({ refused: true });
+
+    // A chat that is open says so at once.
+    e.phone.send({ t: "follow", stream: "task", taskId: before.taskId });
+    await markOwn(e.me, e.phone, e.unmarkedId());
+    const marked = { ...line, mark: "done" };
+    for (;;) {
+      const { t, messages } = (await e.phone.next()) as { t: string; messages?: Frame[] };
+      const told = t === "task.snapshot" && messages!.find((each) => each.line !== null)?.line;
+      if (told && (told as Frame).mark === "done") {
+        expect(told).toEqual(marked);
+        break;
+      }
+    }
+    expect(await e.lines(e.me, before.taskId)).toEqual([marked]);
+    expect(await e.lines(await e.kit(), before.taskId)).toEqual([{ kind: "accounts-ended" }]);
+
+    // What it says now is the owner's, and what it said before stays nobody's.
+    e.end(before.turnId);
+    const [next] = await e.command(e.phone, "message.send", {
+      taskId: before.taskId,
+      text: "Now?",
+    });
+    e.begin(next!);
+    expect(await before.calendar()).toMatchObject({ refused: true });
+    expect(await e.lines(e.me, before.taskId)).toEqual([marked]);
+    const after = await e.start();
+    expect(await after.calendar()).toMatchObject(OK);
+    expect(await e.lines(e.me, after.taskId)).toEqual([]);
+  });
+
+  it("#3617: a message it hands to another bot ends the accounts in the chat it left and the new one, each naming the phone", async () => {
+    const e = await onPhone();
+    const { taskId } = await e.mine();
+    const payload = { taskId, botId: e.secondBot(), text: "Plan Friday" };
+    const [kept] = await e.command(e.phone, "task.handTo", payload);
+    const { messages } = e.record.snapshot(taskId);
+    const handed = String(messages.find(({ id }) => id === kept)!.handedTo!.taskId);
+    const line = { kind: "accounts-ended", device: "Phone", mark: "can" };
+    expect(await e.lines(e.me, handed)).toEqual([line]);
+    expect(await e.lines(e.me, taskId)).toEqual([line]);
+  });
+
+  it("#3617: a routine whose words it changed names no device, though it pressed Run", async () => {
+    const e = await onPhone();
+    const schedule = { kind: "once", at: 86_400_000 };
+    const routine = { botId: BOT, name: "Morning", text: "Plan", target: "one-task", schedule };
+    const checkInId = e.commit("checkin.create", routine, OWNERS).receipt.made[0]!;
+    const ran = e.commit("checkin.run", { checkInId }, OWNERS);
+    const sent = ran.events.find(({ kind }) => kind === "message.sent")!;
+    e.end(e.begin(String(sent.payload.messageId)));
+    const taskId = String(sent.taskId);
+    expect(await e.lines(e.me, taskId)).toEqual([]);
+    await e.command(e.phone, "checkin.update", { checkInId, text: "Plan my day" });
+    await e.command(e.phone, "checkin.run", { checkInId });
+    expect(await e.lines(e.me, taskId)).toEqual([{ kind: "accounts-ended" }]);
+  });
+
+  const named = { kind: "accounts-ended", device: "Phone", mark: "can" };
+
+  it.each([
+    ["someone else", "kit", { name: "kit" }],
+    ["another such device", "other", { device: "Tablet", mark: "can" }],
+  ] as const)(
+    "#3617: taken back while %s wrote there too, its words leave no line that names it",
+    async (_, who, after) => {
+      const e = await onPhone({ two: who === "other" });
+      const { taskId } = await e.mine();
+      const theirs = await e[who]();
+      const send = async (peer: Peer) =>
+        (await e.command(peer, "message.send", { taskId, text: "Friday" }))[0]!;
+      const back = (peer: Peer, messageId: string) =>
+        e.command(peer, "queued.cancel", { messageId });
+      const phones = await send(e.phone);
+      const first = await send(theirs);
+      expect(await e.lines(e.me, taskId)).toEqual([named]);
+      // Theirs taken back, the phone's words are the only ones left.
+      await back(theirs, first);
+      expect(await e.lines(e.me, taskId)).toEqual([named]);
+      await send(theirs);
+      await back(e.phone, phones);
+      expect(await e.lines(e.me, taskId)).toEqual([{ kind: "accounts-ended", ...after }]);
+    },
+  );
+
+  it("#3617: a line that names it goes once a take-back leaves someone else's words beside its own", async () => {
+    const e = await onPhone();
+    const mine = await e.mine();
+    await e.words.message(mine);
+    const kits = await e.kit();
+    const send = () => e.command(kits, "message.send", { taskId: mine.taskId, text: "Friday" });
+    const [[first]] = [await send(), await send()];
+    await e.command(kits, "queued.cancel", { messageId: first });
+    expect(await e.lines(e.me, mine.taskId)).toEqual([{ kind: "accounts-ended" }]);
+  });
+
+  it("#3617: one of its two waiting messages taken back leaves the line as it is, and the last takes it along", async () => {
+    const e = await onPhone();
+    const mine = await e.mine();
+    const [first] = await e.words.message(mine);
+    const [second] = await e.words.message(mine);
+    await e.command(e.phone, "queued.cancel", { messageId: first });
+    expect(await e.lines(e.me, mine.taskId)).toEqual([named]);
+    await e.command(e.phone, "queued.cancel", { messageId: second });
+    expect(await e.lines(e.me, mine.taskId)).toEqual([]);
+  });
+
+  it("#3617: its answer that moves to a turn of its own keeps the line that names it", async () => {
+    const e = await onPhone();
+    const { taskId, turnId } = await e.mine();
+    const requestId = e.question(turnId);
+    const answer = { turnId, requestId, answer: { text: "Friday" } };
+    await e.command(e.phone, "request.answer", answer);
+    e.end(turnId);
+    e.commit("request.forward", { turnId, requestId });
+    const [waits] = await e.words.message({ taskId });
+    await e.command(e.phone, "queued.cancel", { messageId: waits });
+    expect(await e.lines(e.me, taskId)).toEqual([{ ...named, answered: true }]);
+  });
+
+  it("#3617: its line goes by its name now, and says it can be marked only where it can be", async () => {
+    const e = await onPhone();
+    const mine = await e.mine();
+    await e.words.message(mine);
+    const rename = (name: string) => e.ask("device.rename", { deviceId: e.unmarkedId(), name });
+    // An iPhone has no way to be marked yet. In a chat that is open it goes by that name at once.
+    const next = await e.opened(mine.taskId);
+    await rename("iPhone 17");
+    const line = { kind: "accounts-ended", device: "iPhone 17", works: "here" };
+    expect(await next()).toEqual([line]);
+    expect(await e.lines(e.me, mine.taskId)).toEqual([line]);
+  });
+
+  it("#3617: while it can't be marked, each app is told whether a new chat there has the owner's accounts, and else whether one on a marked device does", async () => {
+    const e = await onPhone();
+    const { taskId } = await e.mine();
+    await e.words.message({ taskId });
+    await e.ask("device.rename", { deviceId: e.unmarkedId(), name: "iPhone" });
+    const line = { kind: "accounts-ended", device: "iPhone" };
+    expect(await e.lines(e.me, taskId)).toEqual([{ ...line, works: "here" }]);
+    // Nothing is marked yet.
+    expect(await e.lines(e.phone, taskId)).toEqual([line]);
+    const macbook = addDevice(e.record, e.db, null, ["read", "operate"], true);
+    // An engine reads its devices as it starts.
+    const { port, close } = await serve(e.record);
+    const phone = await e.join(e.unmarked!, port);
+    expect(await e.lines(phone, taskId)).toEqual([{ ...line, works: "marked" }]);
+    expect(await e.lines(await e.join(macbook, port), taskId)).toEqual([
+      { ...line, works: "here" },
+    ]);
+    await close();
+  });
+
+  it("#3617: once it is removed, its line says someone else wrote there, as it can't be marked", async () => {
+    const e = await onPhone();
+    const mine = await e.mine();
+    await e.words.message(mine);
+    expect(await e.lines(e.me, mine.taskId)).toEqual([named]);
+    // In a chat that is open too, at once.
+    const next = await e.opened(mine.taskId);
+    await e.ask("device.revoke", { deviceId: e.unmarkedId() });
+    const gone = { kind: "accounts-ended" };
+    expect(await next()).toEqual([gone]);
+    expect(await e.lines(e.me, mine.taskId)).toEqual([gone]);
+  });
+
+  it("#3617: its line is the same after a restart, and goes as its words are taken back then", async () => {
+    const e = await onPhone();
+    const { taskId } = await e.mine();
+    const [phones] = await e.words.message({ taskId });
+    e.commit("message.send", { taskId, text: "Friday" }, KITS);
+    const path = e.db.location()!;
+    await e.stop();
+    const record = testRecord(path, { newId: randomUUID });
+    const me = await owner((await serve(record)).port);
+    expect(await e.lines(me, taskId)).toEqual([named]);
+    const command = { id: randomUUID(), kind: "queued.cancel", payload: { messageId: phones } };
+    expect(record.commit({ ...command, at: 9000 }).receipt.status).toBe("accepted");
+    expect(await e.lines(me, taskId)).toEqual([{ kind: "accounts-ended", name: "kit" }]);
+  });
+});

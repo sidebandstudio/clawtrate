@@ -282,6 +282,17 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
           : {};
       return { kind: line.kind, checkInId, messageId, name, change, ...kept, ...named, undone };
     }
+    case "accounts-ended": {
+      const { name, device, mark, works, answered } = line;
+      return {
+        kind: line.kind,
+        ...(name !== undefined && { name }),
+        ...(device !== undefined && { device }),
+        ...(mark !== undefined && { mark }),
+        ...(works !== undefined && { works }),
+        ...(answered && { answered }),
+      };
+    }
     default:
       return null;
   }

@@ -1144,11 +1144,19 @@ export type TaskLine =
   /**
    * `accounts-ended`: someone else's words came into the owner's chat, so its bot can't use the
    * owner's connected accounts there any more: a message, or with `answered` an answer they typed.
-   * `name` is theirs then; none for nobody's device, or several people.
+   * `name` is theirs then; none for nobody's device, or several people. `device` is what such a
+   * device is called now, with `mark` once the owner marked it as theirs (`done`), or while they can
+   * (`can`). Neither for one that can't be marked yet: then `works` says where a new chat has the
+   * accounts: with the device this is sent to (`here`), or only with one that is marked (`marked`),
+   * and without it there is none yet. Only the owner and that device are sent any of it, and no one
+   * once the device is removed.
    */
   | {
       kind: "accounts-ended";
       name?: string;
+      device?: string;
+      mark?: "can" | "done";
+      works?: "here" | "marked";
       answered?: true;
     }
   /**

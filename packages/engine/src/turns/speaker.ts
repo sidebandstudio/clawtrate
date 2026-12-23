@@ -27,7 +27,7 @@ import type { Outside } from "../chat/tables.ts";
 import { localPerson } from "../connections/record.ts";
 import { retriedTurns } from "../tools/tool.ts";
 import type { HandedSource } from "../briefs/state.ts";
-import type { NewEvent, StateView } from "../types.ts";
+import type { Command, NewEvent, StateView } from "../types.ts";
 import type { ChatService, Message, Payload, Scope, TaskLine, Turn } from "../wire/frames.ts";
 
 export type Allowed = "owner" | "manage" | "operate";
@@ -714,21 +714,56 @@ export function chatSpeaker(
 /** The events that can bring someone's words into a chat. */
 const BRINGS_WORDS: ReadonlySet<string> = new Set(["message.sent", "file.sent", "handoff.target"]);
 
+/** Whether these events' words were written on a device nobody marked, and not only carried by it. */
+export const sentUnmarked = (
+  { from, deviceId }: Pick<Command, "from" | "deviceId">,
+  events: readonly NewEvent[],
+): boolean =>
+  deviceId !== undefined &&
+  from !== undefined &&
+  !from.owner &&
+  from.person === undefined &&
+  events.some(({ kind, payload }) => kind === "message.sent" && payload.byClient === true);
+
+/**
+ * The one device nobody marked that all the words in a chat that aren't the owner's came from, and
+ * its name now; undefined when anyone else's are there too, or it isn't paired any more.
+ */
+function onlyDevice(state: StateView, taskId: string): { id: string; name: string } | undefined {
+  const owner = state.ownerPerson();
+  if (state.peopleIn(taskId).some((each) => each !== null && each !== owner)) return undefined;
+  const [id, ...more] = state.unknownFrom(taskId);
+  const name = id == null || more.length > 0 ? undefined : state.deviceName(id);
+  return name === undefined ? undefined : { id: id!, name };
+}
+
 /**
  * The chats these events may bring words into, while each still uses the owner's accounts: for
  * `accountsEnded` once they are written. One someone else started and nobody wrote in isn't among
- * them, as its first words take nothing from the owner.
+ * them, as its first words take nothing from the owner. One the command makes is among them only
+ * when it came from a device nobody marked (`unmarked`), which may well be the owner's.
  */
-export function chatsStillUsing(state: StateView, events: readonly NewEvent[]): string[] {
+export function chatsStillUsing(
+  state: StateView,
+  events: readonly NewEvent[],
+  unmarked: boolean,
+): string[] {
   const brought = events.flatMap(({ kind, taskId }) =>
     BRINGS_WORDS.has(kind) && taskId != null ? [taskId] : [],
   );
   if (brought.length === 0 || !state.team()) return [];
-  return [...new Set(brought)].filter(
-    (taskId) =>
-      chatUsesOwners(state, taskId) &&
-      (state.chatFrom(taskId) === null || state.peopleIn(taskId).length > 0),
-  );
+  const uses = (taskId: string) =>
+    chatUsesOwners(state, taskId) &&
+    (state.chatFrom(taskId) === null || state.peopleIn(taskId).length > 0);
+  const made = (taskId: string) =>
+    unmarked &&
+    events.some(
+      (each) =>
+        each.kind === "task.created" &&
+        each.taskId === taskId &&
+        state.usesOwnersAccounts(String(each.payload.botId)),
+    );
+  return [...new Set(brought)].filter((taskId) => uses(taskId) || made(taskId));
 }
 
 /**
@@ -746,29 +781,39 @@ export function accountsEnded(
   if (others.length === 0) return undefined;
   const [only] = others;
   const name = others.length === 1 && only != null ? state.person(only)?.name : undefined;
+  const from = onlyDevice(state, taskId);
   return {
     text: `${name ?? "Someone else"} ${answered ? "answered" : "wrote"} here, so this chat can't use the owner's connected accounts any more. A new chat can.`,
     line: {
       kind: "accounts-ended",
       ...(name !== undefined && { name }),
+      ...(from !== undefined && { device: from.name }),
       ...(answered && { answered: true as const }),
     },
-    // Whose words it is about, for `untrueEnding`. No app is sent it.
+    // Whose words it is about, for `untrueEnding`, or for `lineFor` the device they came from. No
+    // app is sent it.
     ...(name !== undefined && { speaker: { person: only } }),
+    ...(from !== undefined && { speaker: { person: from.id } }),
   };
 }
 
 /**
  * That line's id once the words it speaks of were taken back while they waited: nobody else's are
- * in the chat now, or not those of the person it is about, whatever their name is now.
+ * in the chat now, or not those of the person it is about, whatever their name is now. One that
+ * names a device goes too once anyone else wrote there.
  */
 export function untrueEnding(state: StateView, taskId: string): string | undefined {
   const said = state.messages(taskId).find(({ line }) => line?.kind === "accounts-ended");
-  if (said === undefined) return undefined;
+  if (said?.line?.kind !== "accounts-ended") return undefined;
   const { person } = state.speakerOf(said.id);
   const owner = state.ownerPerson();
   const others = state.peopleIn(taskId).filter((each) => each !== owner);
-  const holds = person === null ? others.length > 0 : others.includes(person);
+  const holds =
+    said.line.device !== undefined
+      ? onlyDevice(state, taskId)?.id === person
+      : person === null
+        ? others.length > 0
+        : others.includes(person);
   return holds ? undefined : said.id;
 }
 

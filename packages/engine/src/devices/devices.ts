@@ -189,6 +189,8 @@ export interface DevicesOptions {
   waitForYes?: WaitForYes;
   /** The owner said a device is theirs, or no longer is. */
   marked?(id: string, ownerDevice: boolean): void;
+  /** A device goes by another name. */
+  renamed?(): void;
 }
 
 /** The host a socket came in by, and whether only a device session may use it. */
@@ -276,6 +278,10 @@ export interface Devices {
    * nobody's yet, not marked, able to act. Undefined for any other, and while sharing is off.
    */
   markable(id: string): { name: string; createdAt: number } | undefined;
+  /** The mark of a live device pairing; undefined for one of a person of the team, and for none. */
+  markOf(id: string): DeviceMark | undefined;
+  /** Whether there is a device whose words count as the owner's by its mark. */
+  hasOwners(): boolean;
   /** Holds only while the same pairing and the same ownership mark remain in force. */
   ownerApproval(id: string): () => boolean;
   /**
@@ -315,6 +321,14 @@ export interface Devices {
 
 /** `setTimeout` takes no longer wait; a later expiry is waited for in turns. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** How the owner's mark stands on a device that is nobody else's (`Devices.markOf`). */
+export interface DeviceMark {
+  /** The device's name now. */
+  name: string;
+  /** It is on the device, or the owner can put it there now. Neither for one that has no way yet. */
+  mark?: "done" | "can";
+}
 
 /**
  * An iPhone: the only app that gives an address for notifications, and by its first name, the one
@@ -373,6 +387,13 @@ export function createDevices(options: DevicesOptions): Devices {
       ? Math.max(session.lastSeenAt, session.lastUse) + DEVICE_SESSION_TTL_MS
       : session.createdAt + UNCLAIMED_SESSION_MS;
   const expired = (session: Session): boolean => now() > endsAt(session);
+  /** Whether the owner's mark holds on it now. */
+  const holdsMark = (session: Session): boolean =>
+    session.ownerDevice &&
+    session.personId === null &&
+    !expired(session) &&
+    !isMachine(session) &&
+    session.scopes.includes("operate");
 
   /** The one way a session ends: its row goes, its sockets are closed, the shell is told. */
   const end = (ids: readonly string[]): void => {
@@ -645,6 +666,7 @@ export function createDevices(options: DevicesOptions): Devices {
       if (session === undefined) return false;
       session.name = name;
       rows.rename(id, name);
+      options.renamed?.();
       return true;
     },
     setOwnerDevice(id, ownerDevice) {
@@ -670,6 +692,16 @@ export function createDevices(options: DevicesOptions): Devices {
         return undefined;
       return { name: session.name, createdAt: session.createdAt };
     },
+    markOf(id) {
+      // Read while the record is, so it ends no session past its time.
+      const session = sessions.get(id);
+      if (session === undefined || expired(session) || isMachine(session)) return undefined;
+      if (session.personId !== null) return undefined;
+      const { name, ownerDevice } = session;
+      if (ownerDevice) return { name, mark: "done" };
+      return { name, ...(!isIPhone(session) && { mark: "can" as const }) };
+    },
+    hasOwners: () => [...sessions.values()].some(holdsMark),
     ownerApproval(id) {
       const session = sessions.get(id);
       const version = session?.markVersion;
@@ -677,12 +709,8 @@ export function createDevices(options: DevicesOptions): Devices {
         sharing &&
         session !== undefined &&
         sessions.get(id) === session &&
-        session.ownerDevice &&
-        session.personId === null &&
         session.markVersion === version &&
-        !expired(session) &&
-        !isMachine(session) &&
-        session.scopes.includes("operate");
+        holdsMark(session);
     },
     setPush(id, address, given, givenKey = null) {
       const session = live().find((each) => each.id === id);

@@ -1290,6 +1290,14 @@ const engineLine = union<EngineLine, "kind">("kind")({
     back: LINE_EFFORT,
     undone: FLAG,
   }),
+  "accounts-ended": object<Extract<EngineLine, { kind: "accounts-ended" }>>()({
+    kind: ENUM,
+    name: LINE_NAME,
+    device: LINE_NAME,
+    mark: ENUM,
+    works: ENUM,
+    answered: FLAG,
+  }),
 });
 const briefSource = union<BriefSource, "kind">("kind")({
   task: object<Extract<BriefSource, { kind: "task" }>>()({

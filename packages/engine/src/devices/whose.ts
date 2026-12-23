@@ -6,8 +6,11 @@
 import { takenBack } from "../bots/team-stop.ts";
 import { waitsFor } from "../tools/put.ts";
 import type { StateView, StoredEvent } from "../types.ts";
-import type { Message, Payload, PersonShown, Task } from "../wire/frames.ts";
+import type { Message, Payload, PersonShown, Task, TaskLine } from "../wire/frames.ts";
+import type { Devices } from "./devices.ts";
 import { shown, type Viewer } from "./people.ts";
+
+type AccountsEnded = Extract<TaskLine, { kind: "accounts-ended" }>;
 
 /** Why a Member's change of someone else's message is refused. */
 export const MESSAGE_REFUSED = "Only a Manager or the owner can change this message.";
@@ -117,6 +120,37 @@ export function putFor(state: StateView, given: StoredEvent, viewer: Viewer): Pa
   if (payload.requestId !== undefined) return payload;
   const { owner, person = null } = (speaker ?? {}) as { owner?: true; person?: string };
   return seesWaiting(state, owner ? state.ownerPerson() : person, viewer) ? payload : {};
+}
+
+/** Whether a message's line says that the owner's accounts ended in its chat. */
+export const endsAccounts = (line: unknown): line is AccountsEnded =>
+  (line as TaskLine | null | undefined)?.kind === "accounts-ended";
+
+/**
+ * That line as the viewer is told it, with the device it names as it is now (`markOf`): its name,
+ * and whether the owner marked it since or can mark it. For one that can't be marked yet, also where
+ * a new chat has the accounts (`works`): with the viewer, or with a marked device, if there is one,
+ * which isn't named. Only the owner and that device itself are told which it is, so to anyone else,
+ * another device nobody marked too, it was someone else who wrote, as to everyone once that device
+ * is removed. Empty for any other line,
+ * which stays as kept.
+ */
+export function lineFor(
+  state: StateView,
+  id: string,
+  line: unknown,
+  { owner, nobodys }: Viewer,
+  devices: Pick<Devices, "markOf" | "hasOwners">,
+): { line?: AccountsEnded } {
+  if (!endsAccounts(line) || line.device === undefined) return {};
+  const from = state.speakerOf(id).person ?? "";
+  const now = owner || nobodys === from ? devices.markOf(from) : undefined;
+  const { device: _, ...rest } = line;
+  if (now === undefined) return { line: rest };
+  const { name, mark } = now;
+  if (mark !== undefined) return { line: { ...rest, device: name, mark } };
+  const works = owner ? "here" : devices.hasOwners() ? "marked" : undefined;
+  return { line: { ...rest, device: name, ...(works && { works }) } };
 }
 
 /** What a Member's app is told it can't do with a chat. */

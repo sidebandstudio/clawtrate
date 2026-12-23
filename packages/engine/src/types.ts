@@ -239,6 +239,15 @@ export interface StateView
   person(id: string): { name: string; role: Role; removed: boolean } | undefined;
   /** The people in the team now besides the original owner, in the order they were added. */
   people(): { id: string; name: string; role: Role }[];
+  /**
+   * Where the words in a chat that aren't known to be anyone's came from, each once: a device by its
+   * id, null for any others.
+   */
+  unknownFrom(taskId: string): (string | null)[];
+  /** The device a chat's `accounts-ended` line names, by its id; undefined with none. */
+  endedByDevice(taskId: string): string | undefined;
+  /** The name of a paired device; undefined for one that isn't paired now. */
+  deviceName(id: string): string | undefined;
   /** The name the original owner gave themselves; undefined until they do. */
   ownerName(): string | undefined;
   /**
