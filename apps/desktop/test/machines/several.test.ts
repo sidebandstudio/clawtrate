@@ -422,6 +422,10 @@ describe("several computers", () => {
     const { box, mini, fakes, runtime } = await four();
     await connectedEach(runtime);
     await switchTo(runtime, "mini", "Bea");
+    const homeOf = () => runtime.client.state.botHomes!.find((home) => home.name === "box")!;
+    const engineId = homeOf().gatewayId;
+    expect(engineId).toEqual(expect.any(String));
+    expect(homeOf()).not.toHaveProperty("engineId");
 
     // Its forward drops, and its engine let this device go meanwhile: connecting again says so.
     const [onBox] = await box.devices();
@@ -440,6 +444,8 @@ describe("several computers", () => {
     expect(clients.get(idOf(runtime, "studio"))?.state.connection.status).toBe("connected");
     expect(clients.get(idOf(runtime, "office"))?.state.connection.status).toBe("connected");
     expect(clients.has(idOf(runtime, "box"))).toBe(false);
+    // Which engine it was is still said, so what was typed for it can go with it (#4124).
+    expect(homeOf()).toMatchObject({ ended: true, gatewayId: null, engineId });
     expect((await mini.devices()).length).toBe(1);
   });
 

@@ -292,6 +292,7 @@ function keptDetails(
   | "accountsClosed"
   | "address"
   | "ruleAsked"
+  | "secret"
   | "unanswered"
   | "byOwner"
   | "t3Code"
@@ -300,7 +301,7 @@ function keptDetails(
 > {
   if (json == null) return {};
   const kept = JSON.parse(String(json)) as Record<string, unknown>;
-  const { text, textCut, ownerOnly, accountsClosed, address, ruleAsked, ...more } = kept;
+  const { text, textCut, ownerOnly, accountsClosed, address, ruleAsked, secret, ...more } = kept;
   const { unanswered, byOwner, t3Code, stopAsking, files, ...action } = more;
   return {
     ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
@@ -310,6 +311,7 @@ function keptDetails(
     ...(accountsClosed === true ? { accountsClosed: true as const } : {}),
     ...(typeof address === "string" ? { address } : {}),
     ...(ruleAsked === true ? { ruleAsked: true as const } : {}),
+    ...(secret === true ? { secret: true as const } : {}),
     ...(unanswered === true ? { unanswered: true as const } : {}),
     ...(byOwner === true ? { byOwner: true as const } : {}),
     ...(t3Code === "send" || t3Code === "start" ? { t3Code } : {}),
@@ -332,6 +334,7 @@ function detailsJson(payload: Record<string, unknown>): string | null {
     // The engine's own: never from an action, which an agent's program words.
     address,
     ruleAsked: ruleAsked === true ? true : undefined,
+    secret: payload.secret === true ? true : undefined,
     unanswered: undefined,
     accountsClosed: undefined,
     t3Code,

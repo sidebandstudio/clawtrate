@@ -1018,6 +1018,8 @@ export type QuestionItem = {
   multiSelect: boolean;
   /** Free text is allowed; `ask_user` sets this on every question. */
   allowsOther: boolean;
+  /** Its answer is a secret, such as a key: what is typed for it is never kept past this window. */
+  secret?: true;
 };
 
 export type QuestionStatus =

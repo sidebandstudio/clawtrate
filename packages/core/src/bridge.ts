@@ -3326,6 +3326,8 @@ export type BotSkillRead = {
   text: string;
   hash: string;
   editable: boolean;
+  /** Which skill of that name it is: another one made later says another. An older engine says none. */
+  made?: string;
 };
 
 /** How a shared skill stands with one bot. */

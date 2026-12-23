@@ -184,6 +184,8 @@ import { addLinkWords } from "./link-words.ts";
 import { chatLinkTarget, LINK_WORDS, type ChatDelivery } from "./chat-links.ts";
 import { chatLinkUnready, chatLinkWaitsFor, useChatLinkWait } from "./chat-link-ready.ts";
 import { dropQuotes } from "./quotes.ts";
+import { taskDeleted } from "./unsent-here.ts";
+import { forgetWords } from "./kept-drafts.ts";
 import { dragThread } from "./thread-links.ts";
 import { useComputerQuestion } from "./joining/ComputerQuestion.tsx";
 import { useJoinQuestion } from "./joining/JoinQuestion.tsx";
@@ -1787,8 +1789,10 @@ export const Rail = memo(function Rail({
           key: task.key,
           stamp: await screenStamp(bridge, shown),
         });
-        // Its passages quoted with "Ask about this" go with it.
+        // Its passages quoted with "Ask about this" go with it, and what was typed in it.
         dropQuotes(shown.gatewayId, task.key);
+        forgetWords(shown.gatewayId, task.key);
+        taskDeleted(shown.gatewayId, task.key);
         setAnnouncement(TASK_SAID.deleted(task.title));
         if (listed) await afterRemoval(bot, task as Task, remaining, next);
         else {

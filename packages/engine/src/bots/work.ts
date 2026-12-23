@@ -46,6 +46,7 @@ import {
   listBots,
   moveBot,
   ownSkillFiles,
+  skillMade,
   ownSkills,
   purgeRemovedBot,
   readBot,
@@ -871,7 +872,11 @@ export function botReaders(options: {
       const read = file === undefined ? undefined : readBotFile(botsRoot, botId, file);
       if (read?.hash == null) throw new BotError("invalid", AGENTS_OWN_SKILL);
       const description = splitSkill(read.text).description || (entry?.description ?? "");
-      return { name, description, text: read.text, hash: read.hash, file };
+      const made = skillMade(botsRoot, botId, file!);
+      return {
+        ...{ name, description, text: read.text, hash: read.hash, file },
+        ...(made !== undefined && { made }),
+      };
     }),
     // One folder of the bot's folder a level at a time, and a piece of a file in it.
     // One read of a folder at a time a connection: a second is refused while the first reads.

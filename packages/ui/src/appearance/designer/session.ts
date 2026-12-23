@@ -6,6 +6,7 @@
 import type { AgentAskEnd, ClawtrateBridge, LongWait } from "@clawtrate/core";
 import { themePanel } from "../theme-panel.ts";
 import { haptic } from "../../haptics.ts";
+import { keepWords, keptWords } from "../../kept-drafts.ts";
 import type { ArtContrast } from "../art-contrast.ts";
 import { illustrateTheme, type ArtworkProgress } from "./illustration.ts";
 import { applyDesign, designRequest, UNCHANGED_ART } from "./design-request.ts";
@@ -274,11 +275,16 @@ export type AskOutcome =
   | { busy: true }
   | { empty: true };
 
+/** What the description being written is kept under, also across a restart. */
+const TYPED = "theme-question";
+
 export function createDesignerSession(
   bridge: Pick<ClawtrateBridge, "invoke">,
   clock: DesignerClock = SYSTEM_CLOCK,
+  /** What an earlier start left in the box. */
+  question = "",
 ) {
-  let state = EMPTY;
+  let state = { ...EMPTY, question };
   const views = new Set<() => boolean>();
   let notice: StudioNotice | null = null;
   let pendingFocus: string | undefined;
@@ -303,8 +309,9 @@ export function createDesignerSession(
   /** The question out now; null when none is. */
   let out: { stop(): void } | null = null;
   /**
-   * The words each of New and Refine had when the person went to the other, held for this window
-   * and never stored. Refine's go with the mark of the theme in use then, and come back only to it.
+   * The words each of New and Refine had when the person went to the other, held for this window:
+   * a restart keeps only one's (`TYPED`). Refine's go with the mark of the theme in use then, and
+   * come back only to it.
    */
   const draft = (): Draft => ({ question: state.question, references: state.references });
   let parked: { fresh: Draft; refine: (Draft & { mark: string }) | null } = {
@@ -320,6 +327,14 @@ export function createDesignerSession(
       delete state.fromChat;
       delete state.artwork;
     }
+    // The words in the box, or while it is empty those New or Refine put by. Sent ones aren't kept: a
+    // design that a restart ends is said to have stopped.
+    const words =
+      (state.asking ? "" : state.question) ||
+      parked.fresh.question ||
+      parked.refine?.question ||
+      "";
+    keepWords(TYPED, words);
     for (const listener of listeners) listener();
   };
 
@@ -846,7 +861,7 @@ const sessions = new WeakMap<object, DesignerSession>();
 export function designerSession(bridge: Pick<ClawtrateBridge, "invoke">): DesignerSession {
   let session = sessions.get(bridge);
   if (session === undefined) {
-    session = createDesignerSession(bridge);
+    session = createDesignerSession(bridge, SYSTEM_CLOCK, keptWords(TYPED));
     sessions.set(bridge, session);
   }
   return session;

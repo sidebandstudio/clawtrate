@@ -2262,6 +2262,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ...(event.textCut === true ? { textCut: true } : {}),
           ...(event.ownerOnly === true ? { ownerOnly: true } : {}),
           ...(event.ruleAsked === true ? { ruleAsked: true } : {}),
+          ...(event.secret === true ? { secret: true } : {}),
           ...(event.unanswered === true ? { unanswered: true } : {}),
         });
         return;

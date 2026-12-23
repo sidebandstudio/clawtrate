@@ -56,6 +56,7 @@ export function questionCard(request: AgentRequest): QuestionCard {
         multiSelect: false,
         // An approval drawn as a question is answered by its options alone.
         allowsOther: request.kind === "question",
+        ...(request.secret === true && { secret: true }),
       },
     ],
     createdAt: request.createdAt,

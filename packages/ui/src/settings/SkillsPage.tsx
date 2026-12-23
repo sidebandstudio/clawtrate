@@ -19,7 +19,13 @@ import { Avatar } from "../Avatar.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { SKILL_DRAFT } from "../bots/BotSkills.tsx";
 import { Confirm, Dialog } from "../bots/Dialog.tsx";
-import { movePageDraft, usePageDraft, type DraftKind } from "../bots/page-drafts.ts";
+import {
+  anotherSkill,
+  forgetSkillEdits,
+  movePageDraft,
+  usePageDraft,
+  type DraftKind,
+} from "../bots/page-drafts.ts";
 import { requestBotSettings } from "../bots/settings-request.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { BackIcon, ChevronIcon, FileIcon, SearchIcon } from "../icons.tsx";
@@ -78,7 +84,7 @@ type At =
   | { page: "skill"; row: SkillRow; diff?: string | undefined };
 const pageKey = (at: At) => (at.page === "skill" ? at.row.key : at.page);
 /** A skill's text as read, with what a save of it names: a version, or a bot's file's hash. */
-type Read = { revision: string; description: string; text: string };
+type Read = { revision: string; description: string; text: string; made?: string | undefined };
 /** What a person typed over a skill's text, and that text as it was when they began. */
 type Edit = { base: Read; description: string; text: string };
 /** Where on which page something is said: `of` is the page, with its engine. */
@@ -336,7 +342,7 @@ export function useSkillsSection({
   const [said, setSaid] = useState<Told | null>(null);
   const [draft, changeDraft] = usePageDraft(NEW_SKILL, connection, "");
   const key = at.page === "skill" ? at.row.key : null;
-  const [typed, changeEdit] = usePageDraft(EDIT_DRAFT, connection, editOf(at));
+  const [kept, changeEdit] = usePageDraft(EDIT_DRAFT, connection, editOf(at));
   // Another engine's skills: nothing of the one before stays.
   const [engine, setEngine] = useState(engineId);
   if (engine !== engineId) {
@@ -371,6 +377,7 @@ export function useSkillsSection({
       (answer) => {
         if (mine !== latest.current) return latest.current ?? null;
         setLibrary({ ...answer, of: engineId });
+        if (engineId !== null) endSkillEdits(engineId, answer, bridge.getState().bots);
         setUnread(null);
         return answer;
       },
@@ -488,11 +495,11 @@ export function useSkillsSection({
       const next: At = { ...at, row: as };
       movePageDraft(EDIT_DRAFT, connection, editOf(at), editOf(next));
       setAt(next);
-    } else if (!EDIT_DRAFT.typed(typed)) {
+    } else if (!EDIT_DRAFT.typed(kept)) {
       setAt({ page: "list" });
       setSaid({ of: placeOf("list"), at: "list", text: W.gone(was.skill.name) });
     }
-  }, [at, rows, now, busy, typed, connection, placeOf]);
+  }, [at, rows, now, busy, kept, connection, placeOf]);
 
   const lastRead = useRef(new Map<string, number>());
   /** The skill's text as it is now, for its page; of two reads the later one asked for counts. */
@@ -511,7 +518,7 @@ export function useSkillsSection({
         } else {
           const { botId, name } = of.skill;
           const answer = await bridge.invoke({ type: "readBotSkill", botId, name });
-          read = { revision: answer.hash, ...pick(answer) };
+          read = { revision: answer.hash, made: answer.made, ...pick(answer) };
         }
         if (isLast()) {
           setTexts((was) => ({ ...was, [its]: read }));
@@ -531,6 +538,14 @@ export function useSkillsSection({
     if (shown && now) showText(now);
   }, [shown, now, showText]);
   const read = texts[place] ?? null;
+  // A change over a bot's own skill is kept by the bot and the name. Another skill made there since
+  // may have that name: the change isn't shown over it, nor before the page has read which it is.
+  const which = now?.kind === "own" ? kept?.base.made : undefined;
+  const another = which !== undefined && read !== null && anotherSkill(kept!.base, read);
+  const typed = another || (which !== undefined && read === null) ? null : kept;
+  useEffect(() => {
+    if (another) changeEdit(() => null);
+  }, [another, changeEdit]);
   const comparing = beside && differs ? `${place} ${beside.id}` : null;
   const besideId = comparing === null ? undefined : beside!.id;
   const leftName = now?.kind === "own" ? W.whose(botsNamed(bots, [now.skill.botId])) : W.theShared;
@@ -982,7 +997,7 @@ export function useSkillsSection({
       flushSync(() =>
         changeEdit((was) => {
           open = was !== null && (was.text !== sent.text || was.description !== sent.description);
-          return open ? { ...was!, base: saved } : null;
+          return open ? { ...was!, base: { ...saved, made: over.made } } : null;
         }),
       );
       if (!open && here.current === place) focusOn('[data-edit-skill=""]');
@@ -1672,6 +1687,27 @@ const EDIT_DRAFT: DraftKind<Edit | null> = {
       : null;
   },
 };
+/** The engines whose skills this start has listed. */
+const listedOnce = new Set<string>();
+/**
+ * An engine's skills, first listed in this start: the change typed over one that isn't there any
+ * more goes, also for one removed by its bot or on another device. No Undo outlives a start.
+ */
+function endSkillEdits(
+  engineId: string,
+  { shared, own, deleted }: SkillLibrary,
+  bots: readonly Bot[],
+) {
+  if (listedOnce.has(engineId)) return;
+  listedOnce.add(engineId);
+  const there = new Set([
+    ...[...shared, ...deleted].map(({ id }) => `/${id}`),
+    ...own.map(({ botId, name }) => `${botId}/${name}`),
+  ]);
+  // A bot that works on another computer lists none here.
+  const away = (of: string) => bots.some((bot) => bot.worksOn && of.startsWith(`${bot.id}/`));
+  forgetSkillEdits(engineId, (of) => there.has(of) || away(of));
+}
 /** What a change is kept by: the shared skill, or the bot and its skill's name. */
 const editOf = (at: At): string =>
   at.page !== "skill"

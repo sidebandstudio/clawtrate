@@ -1066,6 +1066,7 @@ export const PROJECT: Record<string, Projector> = {
         ...(typeof payload.itemId === "string" ? { itemId: payload.itemId } : {}),
         ...(typeof payload.text === "string" ? { text: payload.text } : {}),
         ...(payload.textCut === true ? { textCut: true as const } : {}),
+        ...(payload.secret === true ? { secret: true as const } : {}),
         ...(payload.stopAsking === "asked" ? { stopAsking: "asked" as const } : {}),
         ...(payload.byOwner === true ? { byOwner: true as const } : {}),
         ...(payload.t3Code === "send" || payload.t3Code === "start"
