@@ -458,6 +458,8 @@ describe("the plan", () => {
     expect(pr(["packages/ui/test/docx-fixtures.ts"])["e2e-engine"]).toBe(true);
     expect(pr([file, "packages/ui/src/Shell.tsx"])).toEqual(pr(["packages/ui/src/Shell.tsx"]));
     expect(pr(["packages/engine/test/windows-attachments.test.ts"]).windows).toBe(true);
+    expect(pr(["packages/engine/test/windows-upgrade-recovery.test.ts"]).windows).toBe(true);
+    expect(pr(["packages/engine/test/waited-handoff.ts"]).windows).toBe(true);
     expect(pr(["test/temp-dir.ts"])["e2e-engine"]).toBe(true);
   });
 

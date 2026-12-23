@@ -490,6 +490,18 @@ jobs:
           if ($ran.numPassedTests -ne 20 -or $ran.numFailedTests -ne 0) {
             throw "Expected the 20 cases for a person's files on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
           }
+      # The desktop app's engine on a home a real engine ran, its record made again at the schema
+      # before the last migration: migrated and opened with the same data on two launches, a start
+      # whose note is refused followed by one that finishes, and its process killed while closed,
+      # once and three times in a row, until the next start puts its own copy back and holds. The
+      # count is checked, as above: each of the 4 must run and pass.
+      - name: Check a start that migrates an older record on Windows
+        run: |
+          pnpm exec vitest run ./packages/engine/test/windows-upgrade-recovery.test.ts --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\upgrade-recovery.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\upgrade-recovery.json" | ConvertFrom-Json
+          if ($ran.numPassedTests -ne 4 -or $ran.numFailedTests -ne 0) {
+            throw "Expected the 4 cases of a start that migrates an older record on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          }
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - uses: actions/cache@v6
         with:

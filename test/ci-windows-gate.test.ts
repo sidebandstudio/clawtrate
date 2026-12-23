@@ -60,6 +60,11 @@ const STEPS: { step: string; uses: string[] }[] = [
     // are in WINDOWS_PATHS whole; the desktop app's suites are walked.
     uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
   },
+  {
+    step: "vitest run ./packages/engine/test/windows-upgrade-recovery.test.ts",
+    // As above: the engine's suite and the files it imports from test/.
+    uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
+  },
   { step: "actions/cache", uses: [] },
   { step: "require('electron')", uses: ["apps/desktop/package.json"] },
   {
