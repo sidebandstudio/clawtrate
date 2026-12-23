@@ -435,20 +435,28 @@ export interface Walk extends Pace {
  * that was going. Each step is a check with what was seen; the walk ends at the first step that
  * fails. A window that is missing, shows an error or a dialog, or shows another or an empty data
  * folder fails, and so does a step with nothing to press, even when what it should show is there.
+ * A dialog fails the step in which any look saw it, even when a later look of that step is clean.
  */
 export async function walkWindow(walk: Walk): Promise<Seen[]> {
   const seen: Seen[] = [];
+  /** The first look that saw a dialog, which fails the step it came in and so ends the walk. */
+  let dialog: Look | null = null;
+  const look = async (press?: RegExp) => {
+    const last = await walk.look(press);
+    if (dialog === null && windowFault(last) === "a dialog is open") dialog = last;
+    return last;
+  };
   const record = (what: string, ok: boolean, last: Look | Failed) => {
     seen.push({ what: `${walk.which} ${what}`, ok, seen: summary(last) });
     return ok;
   };
   const until = (ms: number, done: (look: Look) => boolean) =>
-    lookUntil(() => walk.look(), ms, done, walk);
+    lookUntil(() => look(), ms, done, walk);
   /** Presses the first element matching `name`, then looks until `done`. Only a press counts. */
   const pressThen = async (name: RegExp, done: (look: Look) => boolean) => {
     let pressed: Look | Failed;
     try {
-      pressed = await walk.look(name);
+      pressed = await look(name);
     } catch (error) {
       pressed = failed(error);
     }
@@ -457,6 +465,8 @@ export async function walkWindow(walk: Walk): Promise<Seen[]> {
       return { error: "nothing it names could be pressed" };
     return until(walk.limits.press, done);
   };
+  /** The step's last look, or the look of a dialog it saw on the way, which then fails it. */
+  const step = (last: Look | Failed): Look | Failed => dialog ?? last;
   const answers = (look: Look | Failed): look is Look =>
     !("error" in look) && windowFault(look) === null;
   const holds = (look: Look | Failed) => !("error" in look) && look.held;
@@ -467,7 +477,11 @@ export async function walkWindow(walk: Walk): Promise<Seen[]> {
     walk.limits.show,
     (look) => answers(look) && look.held && shows(look, bot),
   );
-  const fine = record("is the app's one window, answering", answers(shown), shown);
+  const fine = record(
+    "is the app's one window, answering",
+    dialog === null && answers(shown),
+    step(shown),
+  );
   const ours = record("is on the data folder the upgrade began with", holds(shown), shown);
   const seeded = record(
     `shows ${walk.bot}, made before the update`,
@@ -480,8 +494,8 @@ export async function walkWindow(walk: Walk): Promise<Seen[]> {
   if (
     !record(
       `answers a press on ${walk.bot} with its task ${walk.task}`,
-      answers(tasks) && shows(tasks, task),
-      tasks,
+      dialog === null && answers(tasks) && shows(tasks, task),
+      step(tasks),
     )
   )
     return seen;
@@ -499,8 +513,8 @@ export async function walkWindow(walk: Walk): Promise<Seen[]> {
   if (
     !record(
       `answers a press on ${walk.task} with its messages`,
-      answers(opened) && messages(opened),
-      opened,
+      dialog === null && answers(opened) && messages(opened),
+      step(opened),
     )
   )
     return seen;

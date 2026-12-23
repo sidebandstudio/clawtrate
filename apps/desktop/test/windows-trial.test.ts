@@ -687,6 +687,52 @@ describe("the first window after the installer reopens the app", () => {
     ]);
   });
 
+  it("#4005: a dialog the first window shows while it opens, or after a press, fails that step even once it has gone", async () => {
+    /** `base`'s window, with `dialog` in the looks numbered `at`, counted from 0. */
+    const flashing = (at: number[], dialog: Partial<Look>) => {
+      const base = window();
+      let looks = 0;
+      return async (press?: RegExp) => {
+        const seen = await base.look(press);
+        return at.includes(looks++) ? { ...seen, ...dialog } : seen;
+      };
+    };
+    // Each covers what the step waits for, so only a later, clean look shows it.
+    const box = {
+      windows: [
+        { className: "Chrome_WidgetWin_1", name: "Clawtrate" },
+        { className: "#32770", name: "Clawtrate couldn't start" },
+      ],
+      names: ["Clawtrate couldn't start", "OK"],
+    };
+    // A start that first asks for a first bot, as on an empty data folder, then shows the bot.
+    const empty = {
+      dialogs: [{ kind: "page", name: "Make your first bot" }],
+      names: ["Close", "Make your first bot", "New bot"],
+    };
+    const owned = { dialogs: [{ kind: "window", name: "Clawtrate" }], names: ["Close"] };
+    for (const dialog of [box, empty, owned]) {
+      const opening = await walk(flashing([0], dialog));
+      expect(failing(opening)).toEqual(["the first window is the app's one window, answering"]);
+      // What was seen is the look with the dialog, not the clean one after it.
+      expect((opening[0]!.seen as { fault: string }).fault).toBe("a dialog is open");
+      expect(opening).toHaveLength(3);
+    }
+    // Look 0 is the first window, 1 the press on the bot, then its answers until one shows the task.
+    const afterPress = await walk(flashing([2], box));
+    expect(failing(afterPress)).toEqual([
+      "the first window answers a press on Fern with its task Trial",
+    ]);
+    expect((afterPress.at(-1)!.seen as { fault: string }).fault).toBe("a dialog is open");
+    // Look 2 shows the task, and 3 is the press on it, whose answer comes in look 4.
+    const onPress = await walk(flashing([3], empty));
+    expect(failing(onPress)).toEqual([
+      "the first window answers a press on Trial with its messages",
+    ]);
+    // With no dialog in any look, the same window passes every step.
+    expect(failing(await walk(flashing([], box)))).toEqual([]);
+  });
+
   it("#4005: a step passes only on a real press, never because what it should show is already there", async () => {
     // Everything already shows, and nothing in the window can be pressed.
     const all = [...VIEWS.task, "Main"];
