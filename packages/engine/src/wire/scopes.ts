@@ -142,6 +142,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "library.skills": "read",
   "library.skill": "read",
   "library.history": "read",
+  // Each bot's own skills, none of them a copy of a shared one.
+  "library.own": "read",
   // What became of a removed subscription's folder, and where it is on the engine's computer.
   "subscription.removal": "manage",
 };

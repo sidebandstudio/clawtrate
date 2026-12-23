@@ -1564,7 +1564,18 @@ The limits: 100 files and 8 MB a skill, 1 MB for its `SKILL.md`, 200 skills that
 
 A bot deleted for good (`bot.purged`) leaves the library: its switches stay in each skill's history with no bot named, its copies go, and no version names it as where it came from. A bot made later under its id has none of them.
 
-Reads, scope `read` as `bot.skill`: `library.skills` `{ deleted? }` answers `{ skills }`, each `{ id, name, versionId, size, changedAt, files, on, description }`; `library.skill` `{ skillId, versionId? }` answers one version with its `files` (`{ path, size, executable }`), `text` (its `SKILL.md`, null once its text is gone), `current`, `deleted` and `on`; `library.history` `{ skillId }` answers `{ entries }`, its newest 500 changes and switches, each with `sequence`, `change`, `at`, `allowed` and `owner: true` when the original owner did it.
+A welcome with `library: true` offers these to a connection that may read. An app asks for none of them without it.
+
+Reads, scope `read` as `bot.skill`. The first two look in the bots' folders, one skill at a time with other work between, and name only ready bots that work on this computer.
+
+- `library.skills` `{ deleted? }` answers `{ skills }`, each `{ id, name, versionId, hash, size, changedAt, files, on, bots, description }`. `bots` has each bot the skill is on for or whose folder still holds a copy: `on`; `current`, its folder was given the current version, so until then the bot has it from its next run; and `changed`, the bot changed its copy and keeps it. With `deleted`, `on` is empty and `wasOn` has the bots it was on for, in place of `bots`.
+- `library.own` `{ botId? }` answers `{ skills }`, every bot's own skills or one bot's, none of them a copy of a shared one: `{ botId, name, editable, description, hash }`. `editable` is for one in `skills/`, which can be shared. Two skills with one `hash` are the same in every file.
+
+What a copy or an own skill holds is compared as it is now, not as the last run found it. A skill whose files are listed as they were the last time isn't read again. One read reads at most 2,000 files and folders and 40 MB (`lookRoom`): past that `changed` or `hash` is null, not known, and the next read goes on from there.
+
+`library.skill` `{ skillId, versionId? }` answers one version with its `files` (`{ path, size, executable }`), `text` (its `SKILL.md`, null once its text is gone), `current`, `deleted` and `on`; `library.history` `{ skillId }` answers `{ entries }`, its newest 500 changes and switches, each with `sequence`, `change`, `at`, `allowed` and `owner: true` when the original owner did it.
+
+**When the bot has its own skill of that name.** A share or a switch on is refused with `kind: "own-skill"` and the `botIds` that have one, and nothing changes: a bot can have only one skill of a name, wherever it keeps it and in any case. A copy of a shared skill is none of its own. `library.restore` asks nothing: a bot with its own of that name by then keeps it, as above.
 
 Calls, scope `manage` as `bot.skill.add`. Who did each is the connection's (`Caller.from`), whatever the payload says.
 
