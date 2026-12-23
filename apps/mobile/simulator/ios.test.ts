@@ -5515,6 +5515,36 @@ describe("the iOS app", () => {
   );
 
   it(
+    "#3383: folding the Duo after open leaves the bar with only the folded screen's items, and opening brings Bots and Routines back",
+    { tags: ["engine"] },
+    async ({ skip }) => {
+      if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
+      const { otto } = await engineGarden();
+      const bots = { tab: "Bots" };
+      const routines = { tab: "Routines" };
+      const foldedBar = [
+        see(chatMore),
+        notSee({ text: "Bots" }),
+        notSee({ text: "Routines" }),
+        notSee({ text: "Hide list" }),
+      ];
+      await openEngineDuoChat(otto);
+      await steps("engine-duo-bar-folded", foldedBar);
+      try {
+        await duoPosture("wide");
+        await waitForDuoLabels(bots, routines, /^Hide list$/);
+        await duoPosture("folded");
+        await steps("engine-duo-bar-folded-after-open", [waitFor(chatMore), ...foldedBar]);
+        await shoot("engine-duo-bar-folded-after-open");
+        await duoPosture("wide");
+        await waitForDuoLabels(bots, routines, /^Hide list$/);
+      } finally {
+        await reset(() => duoPosture("folded"), stopDuoTouch);
+      }
+    },
+  );
+
+  it(
     "on the engine: F-667: a task under another bot opens directly from the conversation list",
     { tags: ["engine"] },
     async ({ skip }) => {
