@@ -8096,7 +8096,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: #1837: on iPhone at the largest text size, New bot opens with the keyboard closed, takes a typed name, and with the keyboard up still reaches Magenta and makes the bot in it",
+    "on the engine: #1837: on iPhone at the largest text size, New bot opens with the keyboard closed, Name takes typing, and the picker reaches Magenta and makes the bot in it",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -8142,6 +8142,10 @@ describe("the iOS app", () => {
           ms: 60_000,
         });
         await steps("1837-magenta", [
+          // The job field's Done puts the keyboard away. With it up, the pinned Next sits at the
+          // screen's middle, where Maestro starts each scroll.
+          { pressKey: "Enter" },
+          still,
           scrollTo({ id: "new-bot-picture" }, "UP", LARGEST_TEXT_SCROLL_MS),
           tap({ id: "new-bot-picture" }),
           {
