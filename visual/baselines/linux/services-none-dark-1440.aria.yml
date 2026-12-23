@@ -24,7 +24,7 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "Devbox, running."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Connections":

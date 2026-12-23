@@ -38,9 +38,5 @@
     - button "Allow in Slack, Your direct messages with Clawtrate": Allow in Slack
     - button "Unlink, Your direct messages with Clawtrate": Unlink
     - paragraph: To link a channel, mention Clawtrate there, then choose the bot here.
-  - group "What a linked bot can do":
-    - heading "What a linked bot can do" [level=4]
-    - text: Answer from its own files Its answers go to Slack. Ask my bot On any message in Slack, open “…”, then Connect to apps. It works in every channel, and you alone see the answer. Send and get files Up to 32 MB each, both ways. Use its own name Answers in Slack carry the bot's name and one of Clawtrate's pictures.
-    - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.
   - status
 - status

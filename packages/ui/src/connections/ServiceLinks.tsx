@@ -1,8 +1,8 @@
 // Slack and Discord in Settings › Connections (#4187): a row on the list for each workspace or
 // server while the engine keeps a link there, also one that ended or is still being removed, and
-// Add an app for a service with none; a page for each, with
-// its links, Change bot and Unlink, and what a linked bot can do there; and linking, one step at a
-// time, as the engine says it stands. Nothing shows unless the engine offers the service.
+// Add an app for a service with none; a page for each, with its links, Change bot and Unlink, and,
+// while one answers, what a linked bot can do there; and linking, one step at a time, as the engine
+// says it stands. Nothing shows unless the engine offers the service.
 
 import type {
   Bot,
@@ -917,42 +917,44 @@ export function useServiceLinks({
             <SettingsCard testId="service-links">{group.links.map(linkRow)}</SettingsCard>
             {answerLine}
           </SettingsGroup>
-          <SettingsGroup heading={SERVICE_WORDS.canDo} foot={transit}>
-            <SettingsCard testId="service-can-do">
-              <SettingsRow
-                icon={<FileIcon />}
-                title={SERVICE_WORDS.answerName}
-                line={SERVICE_WORDS.answerLine(service)}
-              />
-              <SettingsRow
-                icon={<ReplyIcon />}
-                title={SERVICE_WORDS.askName}
-                line={SERVICE_WORDS.askLine[service]}
-              />
-              <SettingsRow
-                icon={<DownloadIcon />}
-                title={SERVICE_WORDS.filesName}
-                line={SERVICE_WORDS.filesLine(service)}
-              />
-              <SettingsRow
-                icon={<PersonIcon />}
-                title={SERVICE_WORDS.faceName}
-                line={SERVICE_WORDS.faceLine[service]}
-              />
-              {live.some((each) => !each.direct) && (
+          {live.length > 0 && (
+            <SettingsGroup heading={SERVICE_WORDS.canDo} foot={transit}>
+              <SettingsCard testId="service-can-do">
                 <SettingsRow
-                  icon={<EyeIcon />}
-                  title={SERVICE_WORDS.channelName[service]}
-                  line={SERVICE_WORDS.channelLine[service]}
+                  icon={<FileIcon />}
+                  title={SERVICE_WORDS.answerName}
+                  line={SERVICE_WORDS.answerLine(service)}
                 />
-              )}
-              {onlyDirect && (
-                <SettingsRow icon={<EyeIcon />} title={SERVICE_WORDS.whoSees}>
-                  {SERVICE_WORDS.onlyYou}
-                </SettingsRow>
-              )}
-            </SettingsCard>
-          </SettingsGroup>
+                <SettingsRow
+                  icon={<ReplyIcon />}
+                  title={SERVICE_WORDS.askName}
+                  line={SERVICE_WORDS.askLine[service]}
+                />
+                <SettingsRow
+                  icon={<DownloadIcon />}
+                  title={SERVICE_WORDS.filesName}
+                  line={SERVICE_WORDS.filesLine(service)}
+                />
+                <SettingsRow
+                  icon={<PersonIcon />}
+                  title={SERVICE_WORDS.faceName}
+                  line={SERVICE_WORDS.faceLine[service]}
+                />
+                {live.some((each) => !each.direct) && (
+                  <SettingsRow
+                    icon={<EyeIcon />}
+                    title={SERVICE_WORDS.channelName[service]}
+                    line={SERVICE_WORDS.channelLine[service]}
+                  />
+                )}
+                {onlyDirect && (
+                  <SettingsRow icon={<EyeIcon />} title={SERVICE_WORDS.whoSees}>
+                    {SERVICE_WORDS.onlyYou}
+                  </SettingsRow>
+                )}
+              </SettingsCard>
+            </SettingsGroup>
+          )}
           {dialog}
           {over === "more" && (
             <MoreSheet

@@ -818,6 +818,7 @@ export function useConnectionsSection({
           {allAsked && !allGone && (
             <RemoveAllConfirm
               bot={pageBot.name}
+              googleOnly={placesOf(pageBot.id).length > 0}
               accounts={allHeld}
               busy={busy}
               onRemove={() => void removeAll()}

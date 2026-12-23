@@ -76,6 +76,7 @@ export function BotPage({
               <RemoveAllRow
                 bot={bot}
                 many={held.length > 1}
+                googleOnly={places.length > 0}
                 busy={busy}
                 onPress={() => onRemoveAll(held)}
               />
@@ -204,11 +205,13 @@ function BotOnAccount({
 function RemoveAllRow({
   bot,
   many,
+  googleOnly,
   busy,
   onPress,
 }: {
   bot: Bot;
   many: boolean;
+  googleOnly: boolean;
   busy: boolean;
   onPress: () => void;
 }) {
@@ -239,7 +242,7 @@ function RemoveAllRow({
       </span>
       <span className="sp-words">
         <span className="sp-title" id={`${id}-title`}>
-          {BY_WORDS.removeAll(bot.name)}
+          {BY_WORDS.removeAll(bot.name, googleOnly)}
         </span>
         <span className="sp-line" id={`${id}-line`}>
           {many ? BY_WORDS.removeAllLine : ACCESS_WORDS.removeLine}
@@ -252,12 +255,14 @@ function RemoveAllRow({
 /** The question before all of a bot's access is removed: it names each account. */
 export function RemoveAllConfirm({
   bot,
+  googleOnly,
   accounts,
   busy,
   onRemove,
   onCancel,
 }: {
   bot: string;
+  googleOnly: boolean;
   accounts: readonly GoogleAccount[];
   busy: boolean;
   onRemove: () => void;
@@ -265,7 +270,7 @@ export function RemoveAllConfirm({
 }) {
   return (
     <Confirm
-      title={BY_WORDS.removeAllTitle(bot)}
+      title={`${BY_WORDS.removeAll(bot, googleOnly)}?`}
       text={ACCESS_WORDS.removeBody(bot, listed(accounts.map((each) => each.address)))}
       action={ACCESS_WORDS.removeAction}
       busy={busy}

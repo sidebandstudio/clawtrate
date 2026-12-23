@@ -592,9 +592,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           await expect(page.getByRole("switch")).toHaveCount(0);
           // What Slack will ask for stands beside each button that opens it.
           await expect(link.getByText(PERMISSION)).toHaveCount(repair ? 1 : 0);
-          await expect(
-            page.getByTestId("service-can-do").getByText("Who sees the answers"),
-          ).toHaveCount(0);
+          await expect(page.getByTestId("service-can-do")).toHaveCount(0);
           await picture(page, name(scene));
           if (!repair) {
             await link.getByRole("button").click();
@@ -777,9 +775,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(row(page, "slack:T0HARBOUR")).toBeVisible();
         await expect(page.getByRole("button", { name: "Activity" })).toHaveCount(0);
         await page.getByRole("radio", { name: "By bot" }).click();
-        await expect(
-          page.getByTestId("connections-by-bot").getByRole("button", { name: "Otto" }),
-        ).toHaveText(/Slack$/);
+        const otto = page.getByTestId("connections-by-bot").getByRole("button", { name: "Otto" });
+        await expect(otto).toHaveText(/Slack$/);
+        await expect(otto.locator(".cx-uses img")).toHaveCount(1);
       });
 
       test("#4187: by bot, each bot's line names the services it answers in, and its page opens theirs", async ({
@@ -792,17 +790,20 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(bot("Otto")).toContainText("Calendar and Slack");
         await expect(bot("Pip")).toContainText("Gmail, Calendar and Discord");
         await expect(bot("Juniper")).toContainText("No access");
+        // A logo for each: Google's, then the service's.
+        await expect(bot("Otto").locator(".cx-uses img")).toHaveCount(2);
+        await expect(bot("Pip").locator(".cx-uses img")).toHaveCount(2);
+        await expect(bot("Juniper").locator(".cx-uses img")).toHaveCount(0);
         await picture(page, name("by-bot"));
         await bot("Pip").click();
         const places = page.getByTestId("bot-places");
         await expect(places.getByRole("button")).toHaveCount(1);
         await picture(page, name("bot"));
         // Not all of it goes with the accounts, and what is said after is true.
-        await page.getByRole("button", { name: "Remove all of Pip's access" }).click();
-        await page
-          .getByTestId("confirm")
-          .getByRole("button", { name: "Remove access", exact: true })
-          .click();
+        await page.getByRole("button", { name: "Remove all of Pip's Google access" }).click();
+        const ask = page.getByTestId("confirm");
+        await expect(ask.getByRole("heading")).toHaveText("Remove all of Pip's Google access?");
+        await ask.getByRole("button", { name: "Remove access", exact: true }).click();
         await expect(page.getByTestId("b-announcer")).toHaveText(
           "Pip's access to desk@example.com and club@example.com removed",
         );
@@ -844,6 +845,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           const link = page.getByTestId("link-link-slack");
           await expect(link).toContainText(said);
           await expect(link.getByRole("button")).toHaveText([...buttons]);
+          // No link here works, so nothing says what a linked bot can do.
+          await expect(page.getByTestId("service-can-do")).toHaveCount(0);
           await picture(page, name(scene));
           await link.getByRole("button", { name: /^Take off the list/ }).click();
           await expect(page.getByTestId("b-announcer")).toHaveText("Taken off the list");

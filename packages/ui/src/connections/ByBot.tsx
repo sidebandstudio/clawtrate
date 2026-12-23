@@ -9,6 +9,7 @@ import { AppsIcon, BotIcon } from "../icons.tsx";
 import { SettingsCard, SettingsGroup, SettingsOpenRow, SettingsPage } from "../settings/parts.tsx";
 import { botLine, BY_WORDS, type BotLine } from "./bot-words.ts";
 import { GoogleMark } from "./parts.tsx";
+import { ServiceMark } from "./service-marks.tsx";
 import { ACCESS_WORDS } from "./words.ts";
 import "./by-bot.css";
 
@@ -54,21 +55,24 @@ export function ByBot({
             foot={children ? undefined : ACCESS_WORDS.listNote}
           >
             <SettingsCard>
-              {bots.map((bot) => (
-                <SettingsOpenRow
-                  key={bot.id}
-                  icon={<Avatar bot={bot} className="cx-bot-face" />}
-                  tile
-                  title={
-                    <span className="cx-bot-name" title={bot.name}>
-                      {bot.name}
-                    </span>
-                  }
-                  line={uses(botLine(accounts, bot.id, offer, answersIn(bot.id)))}
-                  page={botPage(bot.id)}
-                  onOpen={() => onOpen(bot.id)}
-                />
-              ))}
+              {bots.map((bot) => {
+                const services = answersIn(bot.id);
+                return (
+                  <SettingsOpenRow
+                    key={bot.id}
+                    icon={<Avatar bot={bot} className="cx-bot-face" />}
+                    tile
+                    title={
+                      <span className="cx-bot-name" title={bot.name}>
+                        {bot.name}
+                      </span>
+                    }
+                    line={uses(botLine(accounts, bot.id, offer, services), services)}
+                    page={botPage(bot.id)}
+                    onOpen={() => onOpen(bot.id)}
+                  />
+                );
+              })}
             </SettingsCard>
           </SettingsGroup>
         ) : (
@@ -80,12 +84,18 @@ export function ByBot({
   );
 }
 
-/** What the bot can use, in one line, with Google's logo before what is on a Google account. */
-function uses(line: BotLine | null) {
+/**
+ * What the bot can use, in one line. The logos stand first: Google's for what is on a Google
+ * account, then that of each service it answers in.
+ */
+function uses(line: BotLine | null, services: readonly ChatServiceName[]) {
   if (!line) return undefined;
   return (
     <span className="cx-uses">
       {line.google && <GoogleMark size={14} />}
+      {services.map((service) => (
+        <ServiceMark key={service} service={service} size={14} />
+      ))}
       <span className="cx-needs" data-tone={line.amber ? "warn" : undefined}>
         {line.text}
       </span>

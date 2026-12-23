@@ -11,9 +11,10 @@ export const BY_WORDS = {
   bots: "Bots",
   turnedOff: "Turned off when its setup changed",
   noAccounts: "No Google account is connected.",
-  removeAll: (bot: string) => `Remove all of ${bot}'s access`,
+  /** Only what is on the Google accounts goes: said where the bot answers in Slack or Discord too. */
+  removeAll: (bot: string, googleOnly: boolean) =>
+    `Remove all of ${bot}'s ${googleOnly ? "Google access" : "access"}`,
   removeAllLine: "Keep these accounts connected for other bots.",
-  removeAllTitle: (bot: string) => `Remove all of ${bot}'s access?`,
   removedAll: (bot: string) => `All of ${bot}'s access removed`,
   removedFrom: (bot: string, addresses: readonly string[]) =>
     `${bot}'s access to ${listed(addresses)} removed`,
