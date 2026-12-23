@@ -1804,10 +1804,10 @@ const RUNNER: Record<string, Decider> = {
     if (status !== "finished" && status !== "stopped" && status !== "failed") {
       return { refused: "A turn ends finished, stopped or failed." };
     }
-    const { usage } = command.payload;
+    const { usage, ranModel } = command.payload;
     if (command.payload.delegated && status === "finished") {
       // Its program was ended as the task it started took over, so its last call may be cut.
-      const events = finishedDelegation(state, turn, runUsed(state, turn, usage, false));
+      const events = finishedDelegation(state, turn, runUsed(state, turn, usage, false, ranModel));
       if (events) return { events, effects: [] };
     }
     const detail =
@@ -1858,7 +1858,7 @@ const RUNNER: Record<string, Decider> = {
             ...why,
             ...ranOn(turn),
             handed: turn.handed,
-            ...runUsed(state, turn, usage, status === "finished"),
+            ...runUsed(state, turn, usage, status === "finished", ranModel),
           },
         },
         ...(status === "finished" ? [] : waitsLeft(state, turn)),

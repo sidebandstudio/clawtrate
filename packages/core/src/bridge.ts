@@ -230,6 +230,9 @@ import {
   type BudgetChange,
   type BudgetRoutine,
   type ProviderLimits,
+  USAGE_RANGES,
+  type UsageHistory,
+  type UsageRange,
   type WorkCounts,
   type UsagePeriod,
 } from "./usage.ts";
@@ -1514,6 +1517,8 @@ export type BridgeCommand =
   | { type: "readUsageLimits"; stamp: GatewayStamp }
   /** On the engine, the runs it started since `since`, by bot, routine and source; read now. */
   | { type: "readWorkCounts"; stamp: GatewayStamp; since: number }
+  /** On the engine, what runs used in each hour or day of `range` in `timeZone`; read now. */
+  | { type: "readUsageHistory"; stamp: GatewayStamp; range: UsageRange; timeZone: string }
   /**
    * The owner sets a bot's abilities on a Google account to Allow (one) or Off (any), on the
    * engine's state at `reviewed`.
@@ -2112,6 +2117,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   unlinkService: void;
   readUsageLimits: ProviderLimits;
   readWorkCounts: WorkCounts;
+  /** Null from an engine that doesn't keep it. */
+  readUsageHistory: UsageHistory | null;
   changeBudget: void;
   refreshUsage: void;
   listRoutines: BudgetRoutine[];
@@ -5394,6 +5401,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
         since: count(command.since, Number.MAX_SAFE_INTEGER, "time"),
       };
+    case "readUsageHistory": {
+      const range = USAGE_RANGES.find((each) => each === command.range);
+      const timeZone = validTimeZone(command.timeZone);
+      if (range === undefined || !timeZone) throw new Error("invalid usage range");
+      return {
+        type: "readUsageHistory",
+        stamp: gatewayStampOf(command.stamp),
+        range,
+        timeZone,
+      };
+    }
     case "setGoogleAccess": {
       const { abilities, mode } = command;
       if (
