@@ -1281,6 +1281,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       reconnect: false,
       fileLimits: ENGINE_SEND_LIMITS,
       showsFiles: true,
+      showsMailFiles: true,
       readsProgress: true,
       liveness: true,
     });

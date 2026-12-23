@@ -58,7 +58,7 @@ export interface ToolContext {
   readonly asksChanges?: boolean | "never";
   /** The folder of the person's profile, in the engine's home. */
   readonly profile: string;
-  readonly files: Pick<FileStore, "hold" | "release">;
+  readonly files: Pick<FileStore, "hold" | "release" | "read">;
   /** The folder the person's files in this task are given to the bot from (`turns/files.ts`). */
   readonly taskFiles: string;
   /**

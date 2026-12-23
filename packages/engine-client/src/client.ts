@@ -151,6 +151,12 @@ export type EngineClientOptions = {
    */
   showsFiles?: boolean;
   /**
+   * The app's email card lists the files that go with an email (`ApprovalMail.files`), and opens
+   * each. An app says so for itself: without it the engine sends an email with files as to an app
+   * that doesn't read emails, and takes no Send of it from here.
+   */
+  showsMailFiles?: boolean;
+  /**
    * The app reads which of a bot's words were on the way to its answer (`TranscriptItem.progress`),
    * as a call does to leave them out of what it reads aloud. An app says so for itself: without it
    * the engine marks none.
@@ -368,6 +374,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     fileLimits = null,
     shownComputer,
     showsFiles = false,
+    showsMailFiles = false,
     readsProgress = false,
     liveness = false,
     here,
@@ -661,6 +668,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // And that it shows an email a bot asks to send: an app that doesn't is never offered Send.
         // And whether it lists the files a yes would send: an app that doesn't is sent them as text.
         // And whether it reads the mark on words on the way to an answer: no other app is sent it.
+        // And whether its email card shows an email's files: no other app is sent them.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
         send({
           t: "call",
@@ -673,6 +681,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             mail: true,
             files: showsFiles,
             progress: readsProgress,
+            mailFiles: showsMailFiles,
           },
         });
         if (device && !saidHere) sayHere(frame.engineId);

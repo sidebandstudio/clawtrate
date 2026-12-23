@@ -794,6 +794,7 @@ export function pairByCode(options: {
       },
       reconnect: false,
       showsFiles: true,
+      showsMailFiles: true,
       readsProgress: true,
       here,
       waits: true,
@@ -1182,6 +1183,7 @@ export async function withOtherComputer(
       fileLimits: ENGINE_SEND_LIMITS,
       shownComputer: (name) => shownComputer(name),
       showsFiles: true,
+      showsMailFiles: true,
       readsProgress: true,
       liveness: true,
     });

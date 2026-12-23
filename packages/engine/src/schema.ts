@@ -11,6 +11,8 @@ export const BOT_TEAMS_MIGRATION = 100;
 export const CHAT_MIGRATION = 101;
 /** That of the channel service's own rows (`chat/service.ts`). */
 export const CHAT_SERVICE_MIGRATION = CHAT_MIGRATION + 1;
+/** The email card a file is kept for (`tools/put.ts`). */
+export const CARD_FILES_MIGRATION = 103;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -1996,6 +1998,12 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         until INTEGER
       );
     `,
+  },
+  {
+    version: CARD_FILES_MIGRATION,
+    // The email card a file is kept for (`tools/put.ts`): the engine's own copy, with no message.
+    // Null for every other file, as for each one from before.
+    sql: "ALTER TABLE files ADD COLUMN request_id TEXT;",
   },
 ];
 

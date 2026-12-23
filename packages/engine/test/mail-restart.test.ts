@@ -2,7 +2,7 @@
 // closes it before any app is let in, so it never takes a Send. Its work waits here for an update
 // that has not decided (`activation.ts`): apps are in, and the turn the card belongs to has not yet
 // been taken up. Nothing reaches the stand-in for Gmail.
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type AgentAdapter } from "@clawtrate/agents";
@@ -11,6 +11,7 @@ import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ENGINE_PROTOCOL, openRecord, SESSION_OPEN_WAIT_MS, startEngine } from "../src/index.ts";
 import { writeSwitch } from "../src/record-switch.ts";
+import { createFileStore } from "../src/tools/files.ts";
 import { SCHEMA_VERSION } from "../src/schema.ts";
 import { processStartedAt, UPDATE_LOCK } from "../src/update.ts";
 import { googleServer } from "./google-server.ts";
@@ -117,9 +118,9 @@ function requestEvents(home: string): number {
 /**
  * A home whose engine stopped while its bot's turn ran with an email card waiting ("mail-waiting")
  * and, when `sending`, one approved and on its way ("mail-sending"). The account is connected by
- * the owner, with Send at Ask for the bot.
+ * the owner, with Send at Ask for the bot. With `files`, each card has a file of its own.
  */
-async function stoppedWithEmail(options: { sending?: boolean } = {}) {
+async function stoppedWithEmail(options: { sending?: boolean; files?: boolean } = {}) {
   const remote = await googleServer();
   onTestFinished(remote.close);
   remote.fake.address = DESK;
@@ -212,10 +213,25 @@ async function stoppedWithEmail(options: { sending?: boolean } = {}) {
   let n = 0;
   const commit = (kind: string, payload: Frame) =>
     record.commit({ id: `left-${++n}`, kind, payload, at: clock.now() }).receipt.status;
+  const store = createFileStore(home);
+  /** The card opened, with a file that holds its own id. */
+  const opens = (requestId: string, subject: string) => {
+    const bytes = Buffer.from(requestId);
+    const file = { name: "note.txt", type: "text/plain", size: bytes.length };
+    const mailFiles = options.files && [{ ...file, hash: store.hold(bytes) }];
+    return commit("turn.request", {
+      ...card(requestId, subject),
+      ...(mailFiles && { mailFiles }),
+    });
+  };
+  const fileOf = (requestId: string) =>
+    record.snapshot(taskId).requests.find(({ id }) => id === requestId)?.action?.mail?.files?.[0]
+      ?.id;
+  let files: { sending: string | undefined; waiting: string | undefined };
   try {
     expect(record.snapshot(taskId).turns.at(-1)?.status).toBe("running");
     if (options.sending) {
-      expect(commit("turn.request", card("mail-sending", "Approved"))).toBe("accepted");
+      expect(opens("mail-sending", "Approved")).toBe("accepted");
       const approved = {
         turnId,
         requestId: "mail-sending",
@@ -224,7 +240,8 @@ async function stoppedWithEmail(options: { sending?: boolean } = {}) {
       };
       expect(commit("request.answer", approved)).toBe("accepted");
     }
-    expect(commit("turn.request", card("mail-waiting", "Hours"))).toBe("accepted");
+    expect(opens("mail-waiting", "Hours")).toBe("accepted");
+    files = { sending: fileOf("mail-sending"), waiting: fileOf("mail-waiting") };
   } finally {
     record.close();
   }
@@ -244,7 +261,7 @@ async function stoppedWithEmail(options: { sending?: boolean } = {}) {
     onTestFinished(() => engine.close());
     return engine;
   };
-  return { remote, home, taskId, turnId, botId, connectionId, start };
+  return { remote, home, taskId, turnId, botId, connectionId, files, start };
 }
 
 /** The owner's app, which reads emails, as the desktop app says as it connects. */
@@ -254,7 +271,7 @@ async function app(port: number): Promise<Peer> {
     t: "call",
     id: "reads-mail",
     kind: "connection.understands",
-    payload: { mail: true },
+    payload: { mail: true, mailFiles: true },
   });
   expect(await until(peer, (frame) => frame.id === "reads-mail")).toMatchObject({ ok: true });
   return peer;
@@ -359,4 +376,27 @@ it("#4348: a second restart changes nothing more about either email", async () =
   expect(requestEvents(s.home)).toBe(events);
   expect(s.remote.fake.sent).toEqual([]);
   expect(s.remote.fake.api).toEqual([]);
+}, 60_000);
+
+it("#4176: an engine that stops with emails that carry files starts with the waiting one's copy gone, and that of the one on its way kept and opening", async () => {
+  const s = await stoppedWithEmail({ sending: true, files: true });
+  const engine = await s.start();
+  const me = await app(engine.port);
+  expect((await shownTo(me, s.taskId)).requests).toEqual(SETTLED);
+  const read = async (fileId: string | undefined) => {
+    const id = `read-${++ids}`;
+    me.send({ t: "read", id, kind: "task.file", payload: { taskId: s.taskId, fileId } });
+    return until(me, (frame) => frame.t === "answer" && frame.id === id);
+  };
+  expect(await read(s.files.sending)).toMatchObject({
+    ok: true,
+    value: { name: "note.txt", bytes: Buffer.from("mail-sending").toString("base64") },
+  });
+  expect(s.files.waiting).toEqual(expect.any(String));
+  expect(await read(s.files.waiting)).toMatchObject({
+    ok: false,
+    reason: "That file is not in the task.",
+  });
+  // Its bytes are gone too: the store holds the other's alone.
+  expect(readdirSync(join(s.home, "files"))).toHaveLength(1);
 }, 60_000);

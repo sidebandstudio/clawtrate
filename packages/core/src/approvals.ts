@@ -103,6 +103,12 @@ export type ApprovalMail = {
     | "declined"
     | "refused";
   sentAt?: number;
+  /**
+   * The files that go with it, in order, each by its whole name and its size. One with an id opens
+   * as a file a bot handed over does: while the email waits or goes, and once it was sent or may
+   * have been. Once it ended any other way the engine keeps no copy, and each is its name and size.
+   */
+  files?: MessageFile[];
 };
 
 /** What an engine approval asks to do, as the engine recorded it from the agent's call. */

@@ -14,7 +14,7 @@ import {
   type WaitForYes,
 } from "./devices/devices.ts";
 import { briefOf } from "./devices/brief.ts";
-import { MAIL_UNSEEN, mailFor, mailRefused, type Viewer } from "./devices/people.ts";
+import { MAIL_UNSEEN, mailFor, mailRefused, seesMail, type Viewer } from "./devices/people.ts";
 import {
   answerableApproval,
   createPushNotifier,
@@ -28,6 +28,7 @@ import { LAN_HOST, type Lan } from "./lan/lan.ts";
 import { readHelp, type HelpThere } from "./help.ts";
 import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
+import { NOT_IN_TASK } from "./tools/files.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
 import type { Live } from "./turns/live.ts";
 import type { KeptWork } from "./keep-work.ts";
@@ -366,6 +367,13 @@ interface Connection {
    * (`older-view.ts`). Fixed as `retries` is.
    */
   progress: boolean;
+  /**
+   * It said it understands the files that go with an email (`connection.understands` with
+   * `mailFiles`), before anything of a task was sent to it; otherwise an email with files is sent
+   * to it as to an app that doesn't read emails (`older-view.ts`), and no Send of one is taken
+   * from it. Fixed as `retries` is.
+   */
+  mailFiles: boolean;
   /** Something of a task has been sent to it: what it understands is fixed. */
   delivered: boolean;
   /**
@@ -679,11 +687,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const isYours = (connection: Connection, startedBy: string | null | undefined): boolean =>
     isTheirCall(startedBy ?? null, connection.scopes ?? [], connection.deviceId);
   /** Who an email's card is for (`devices/people.ts`). */
-  const viewerOf = ({ scopes = [], deviceId, mail }: Connection): Viewer => ({
+  const viewerOf = ({ scopes = [], deviceId, mail, mailFiles }: Connection): Viewer => ({
     scopes,
     owner: isOwners(scopes, deviceId),
     person: deviceId === undefined ? null : devices.person(deviceId),
     mail,
+    mailFiles,
   });
   /** The send waiting on the request, for the email it shows. */
   const pendingOf = ({ id, turnId, action }: AgentRequest) => {
@@ -696,12 +705,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * when its app is sent the whole email. Declining sends nothing.
    */
   const mailSays = (state: StateView, request: AgentRequest, viewer: Viewer) => {
-    const { scopes, owner, mail } = viewer;
+    const { scopes, owner } = viewer;
     const pending = pendingOf(request);
     const theirs = pending !== undefined && state.connectedHere(pending.connectionId);
     const decline = scopes.includes("operate");
+    const whole = request.action?.mail !== undefined && seesMail(viewer, request.action.mail);
     return mailFor(viewer, {
-      answer: decline && mail && (scopes.includes("owner") || (owner && theirs)),
+      answer: decline && whole && (scopes.includes("owner") || (owner && theirs)),
       decline,
     });
   };
@@ -882,8 +892,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               reason: mailRefused(viewer, mail.from, names.own()),
             };
           }
-          // Nobody approves an email their app wasn't sent whole, whatever the command names.
-          if (chosen === MAIL_SEND && !viewer.mail) {
+          // Nobody approves an email, or its files, their app wasn't sent whole, whatever the command
+          // names.
+          if (chosen === MAIL_SEND && !seesMail(viewer, mail)) {
             refusedSend(request, deviceId);
             return { t: "result", id, ok: false, reason: MAIL_UNSEEN };
           }
@@ -1000,6 +1011,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     // A session without the scope must get the same refusal with or without the feature.
     if (needs !== undefined && !scopes.includes(needs))
       return { t: "answer", id, ok: false, reason: "not allowed" };
+    // A copy kept for an email's card opens only for an app that is sent the email whole.
+    if (frame.t === "read" && kind === "task.file" && !(connection.mail && connection.mailFiles)) {
+      const { fileId } = payload;
+      const card = record.view(
+        (state) =>
+          typeof fileId === "string" && (state.storedFile(fileId)?.requestId ?? null) !== null,
+      );
+      if (card) return { t: "answer", id, ok: false, reason: NOT_IN_TASK };
+    }
     const inventory = record.inventory;
     const answer =
       frame.t === "read" && kind === "skills.inventory" && inventory
@@ -1152,6 +1172,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.progress !== undefined && typeof payload.progress !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.mailFiles !== undefined && typeof payload.mailFiles !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     if (payload.computers !== undefined && typeof payload.computers !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
@@ -1184,6 +1207,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!connection.delivered && payload.progress !== undefined) {
       connection.progress = payload.progress;
     }
+    if (!connection.delivered && payload.mailFiles !== undefined) {
+      connection.mailFiles = payload.mailFiles;
+    }
     if (payload.computers === true) carries(connection);
     if (named !== undefined) {
       // Only kinds this engine knows: a newer app's others are never sent anyway.
@@ -1205,6 +1231,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(payload.mail === undefined ? {} : { mail: connection.mail }),
         ...(payload.files === undefined ? {} : { files: connection.files }),
         ...(payload.progress === undefined ? {} : { progress: connection.progress }),
+        ...(payload.mailFiles === undefined ? {} : { mailFiles: connection.mailFiles }),
         ...(payload.computers === undefined || computerRequests === undefined
           ? {}
           : { computers: connection.carrier !== undefined && isCarrier(connection) }),
@@ -1792,6 +1819,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       mail: false,
       files: false,
       progress: false,
+      mailFiles: false,
       delivered: false,
       kinds: new Set(KINDS_READ_UNNAMED),
     };
@@ -2140,7 +2168,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.tasks.set(event.taskId, event.sequence);
       if (!sentTo(event, connection)) continue;
       const taskId = event.taskId;
-      const key = `${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}`;
+      const key = `${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}:${connection.mailFiles}`;
       // A call's start says whether it is each person's own, and an email whether they may send it.
       let text = event.kind === "call.started" || opensCard(event) ? undefined : texts.get(key);
       if (text === undefined) {
