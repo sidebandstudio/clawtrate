@@ -5112,9 +5112,8 @@ describe("the iOS app", () => {
         waitGone(row, 20_000),
         scrollTo({ id: "archived-toggle" }, "DOWN"),
         still,
-        // The line with Undo stands above the Settled group for eight seconds. As it goes, the group
-        // moves up, and a tap on the way to a row lands below it.
-        waitGone({ id: "task-notice" }, 20_000),
+        // The line with Undo stays for eight seconds, floating over the list's foot: the taps below
+        // don't wait for it to go, and its going moves nothing they are on their way to (#4820).
         tap({ id: "archived-toggle" }),
         waitFor({ id: `archived-task-${disk}` }, 20_000),
         see({ id: "archived-count", text: "1" }),
