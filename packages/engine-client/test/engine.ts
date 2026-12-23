@@ -228,6 +228,7 @@ export async function peer(
     showsFiles?: boolean;
     /** Whether the client asks for the mark on a bot's progress notes; it does by default. */
     readsProgress?: boolean;
+    showsServiceWaits?: boolean;
     liveness?: boolean;
     /** The host's starts for this viewer's window (`createStartRecovery`). */
     recovery?: StartRecovery;
@@ -253,6 +254,7 @@ export async function peer(
     ...(options.fileLimits === undefined ? {} : { fileLimits: options.fileLimits }),
     ...(options.showsFiles === undefined ? {} : { showsFiles: options.showsFiles }),
     readsProgress: options.readsProgress ?? true,
+    ...(options.showsServiceWaits && { showsServiceWaits: true }),
     ...(options.liveness === undefined ? {} : { liveness: options.liveness }),
     open(url) {
       const socket = new WebSocket(url === address ? destination : url);

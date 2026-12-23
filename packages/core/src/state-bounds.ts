@@ -292,6 +292,7 @@ import type {
   TaskAskingAction,
   TaskContext,
   TaskRoutine,
+  TaskServiceWait,
   TaskStarter,
   TaskCreation,
   ToolResult,
@@ -417,6 +418,8 @@ export const MAX_ASKING_PROMPT_CHARS = 512;
 export const MAX_ASKING_CALL_CHARS = 256;
 /** A task's open requests, as the engine lists them; the client keeps no longer list. */
 export const MAX_OPEN_REQUEST_IDS = 16;
+/** What waits in a task from Slack or Discord: the engine takes no more than 5 at once for a link. */
+export const MAX_SERVICE_WAITS = 8;
 /** Connection and discovery messages, and the approve commands shown. */
 export const MAX_MESSAGE_LINE_CHARS = 2_048;
 /** The longest setup id or device id kept from the gateway. */
@@ -1351,6 +1354,7 @@ const item = flagged<TranscriptItem>()({
   sessionNotice: FLAG,
   sessionNoticeAfter: NUMBER,
   sender: ENUM,
+  via: ENUM,
   engineLine,
   missedRun,
   runsUsed: NUMBER,
@@ -1810,6 +1814,16 @@ const task = flagged<Task>()({
   // The engine lists at most 16 and leaves the list out past it. Each id is told apart by the same
   // digest as `asking.requestId`.
   openRequests: list(MAX_OPEN_REQUEST_IDS, id(MAX_ASKING_ID_CHARS)),
+  serviceWaits: list(
+    MAX_SERVICE_WAITS,
+    object<TaskServiceWait>()({
+      seq: NUMBER,
+      stands: ENUM,
+      service: ENUM,
+      place: NAME,
+      at: NUMBER,
+    }),
+  ),
   unreadMarker: NUMBER,
   context: object<TaskContext>()({ used: NUMBER, window: NUMBER, fresh: FLAG }),
   effort: NAME,

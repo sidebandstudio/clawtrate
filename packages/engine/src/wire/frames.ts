@@ -334,18 +334,73 @@ export interface ShellServiceLinks {
   /** Each bot that can't be linked: `codex`, its agent can't be held to only answering. */
   cannotLink: { botId: string; why: "codex" | "other" }[];
   linking: ServiceLinking | null;
+  /**
+   * What waits for the person this shell is for, or is going out for them, with no word of it:
+   * `serviceLinks.waiting` gives those. It changes with each step of one. An engine before this
+   * leaves it out.
+   */
+  waiting?: ServiceWaits[];
 }
 
-/** A message that waits for Start, or a reply for others to see that waits for its person's yes. */
+/** `start`: a late message waits for Start. `post`: a reply others would see waits for a yes. */
+export interface ServiceWaits {
+  seq: number;
+  linkId: string;
+  botId: string;
+  taskId: string;
+  stands: "start" | "post" | "posting";
+  /** When its message got here. */
+  at: number;
+}
+
+/** Why a post surely isn't there, as the channel service says it. */
+export type ServicePostFailure =
+  | "not-linked"
+  | "app-removed"
+  | "sign-in-ended"
+  | "permission-missing"
+  | "place-gone"
+  | "too-long"
+  | "too-late"
+  | "slow-down"
+  | "away"
+  | "refused";
+
+/**
+ * A message that waits for Start, or a reply for others to see that waits for its person's yes.
+ * Asked with a `taskId`, also what became of each reply they were asked about in that task.
+ */
 export interface ServiceWaiting {
   seq: number;
   linkId: string;
   service: ChatService;
+  /** What the place is called there; null when it has no name to say. */
+  place: string | null;
   botId: string;
   taskId: string;
   messageId: string;
-  /** The exact words and the files that go with them, and what a yes to them names. */
-  reply?: { text: string; files: TaskFile[]; digest: string };
+  /** The turn whose answer it is about; null before Start. */
+  turnId: string | null;
+  stands: ServiceWaits["stands"] | "posted" | "failed" | "uncertain" | "ended" | "expired";
+  /** When the message was sent, and when it got here. */
+  sentAt: number;
+  cameAt: number;
+  /**
+   * The words exactly as they are posted, the files of the answer, the ids of those that stay
+   * behind, and what a yes to all of it names.
+   */
+  reply?: {
+    text: string;
+    files: TaskFile[];
+    stay: string[];
+    digest: string;
+    /** Some of it is there, though not all. */
+    part?: true;
+    /** Why what failed isn't there; null when nothing says why, as when it was never sent. */
+    why?: ServicePostFailure | null;
+    /** What isn't there can go again. */
+    again?: true;
+  };
 }
 
 /** A brief's sections, in the order they are read. */

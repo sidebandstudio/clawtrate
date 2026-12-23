@@ -6,6 +6,7 @@
 // exists it stays out of the lists a person picks a bot from, unless "Show the gateway's own bot"
 // is on (F-562). Only what the app shows changes; on the gateway it keeps running.
 
+import { waitsForPerson } from "./service-waits.ts";
 import type { Bot, ClawtrateState, Task } from "./types.ts";
 
 /** What decides which bots and tasks the person sees. */
@@ -30,9 +31,7 @@ function leftOut(bot: Bot, state: ListedFrom, kept: string | null): boolean {
     bot.id !== kept &&
     gatewayBotHidden(bot, state.bots, state.showGatewayBot === true) &&
     // Own keys only: a bot id such as "constructor" names no inherited value.
-    !(Object.hasOwn(state.tasksByBot, bot.id) ? state.tasksByBot[bot.id]! : []).some(
-      (task) => task.status === "waiting",
-    )
+    !(Object.hasOwn(state.tasksByBot, bot.id) ? state.tasksByBot[bot.id]! : []).some(waitsForPerson)
   );
 }
 

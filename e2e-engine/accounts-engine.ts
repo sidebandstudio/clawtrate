@@ -41,6 +41,7 @@ import {
   type EngineSocket,
 } from "../packages/engine-client/src/index.ts";
 import { startEngine, type AwayChild, type SetUpEnd } from "../packages/engine/src/index.ts";
+import type { ChatServiceConfig } from "../packages/engine/src/chat/service-config.ts";
 import type { GoogleOptions } from "../packages/engine/src/connections/accounts.ts";
 import { AGENTS } from "../packages/engine/src/wire/frames.ts";
 import { lookingAgents } from "./machine-box.ts";
@@ -80,7 +81,8 @@ export type Play = (text: string) => ScriptStep[] | undefined;
 
 /**
  * `models` lets a check list models for each agent. Each agent uses its default otherwise.
- * `google` supplies the engine's stand-in for Google sign-in and Gmail. `signInHere` lets a
+ * `google` supplies the engine's stand-in for Google sign-in and Gmail, and `chat` the one for the
+ * service behind Slack and Discord, with agents that can be held to only answering. `signInHere` lets a
  * sign-in on this computer start, by a stand-in; without it, one that tries to throws.
  * `namedSignedIn`: whether a named subscription's folder is found signed in before the check signs
  * it in; it is unless false.
@@ -90,11 +92,13 @@ export async function startAccountsEngine(
   {
     models = {},
     google,
+    chat,
     signInHere = false,
     namedSignedIn = true,
   }: {
     models?: Partial<Record<Agent, readonly AgentModel[]>>;
     google?: GoogleOptions;
+    chat?: ChatServiceConfig;
     signInHere?: boolean;
     namedSignedIn?: boolean;
   } = {},
@@ -125,7 +129,10 @@ export async function startAccountsEngine(
 
   const adapterFor = (kind: string): AgentAdapter => ({
     kind: "scripted",
-    capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
+    capabilities: () => ({
+      ...new ScriptedAgent({ turns: [] }).capabilities(),
+      ...(chat && { answersOnly: true as const }),
+    }),
     // A named subscription's folder is signed in, unless `namedSignedIn` is false until the check
     // signs it in; the default is as the check says.
     look: async (input) => ({
@@ -254,6 +261,7 @@ export async function startAccountsEngine(
       agents: new Map(AGENTS.map((kind) => [kind, adapterFor(kind)])),
       env: { PATH: path },
       ...(google && { google }),
+      ...(chat && { chat }),
       computer: { host: COMPUTER, os: "macOS 26.1", arch: "arm64" },
       setUp: {
         start: startHere,

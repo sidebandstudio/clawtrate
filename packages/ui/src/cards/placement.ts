@@ -13,12 +13,14 @@
 // one still waiting for the person at the end.
 
 import {
+  serviceWaitId,
   type BotMessageCard,
   type InterSessionMessage,
   type LateQuestion,
   type McpCallCard,
   type QuestionCard,
   type SelectedCards,
+  type ServiceWaitCard,
   type StartedTaskCard,
   type TaskActivity,
   type TranscriptItem,
@@ -30,7 +32,8 @@ export type CardRef =
   | { kind: "bot-message"; id: string }
   | { kind: "t3-code"; id: string }
   | { kind: "started-task"; id: string }
-  | { kind: "late-question"; id: string };
+  | { kind: "late-question"; id: string }
+  | { kind: "service"; id: string };
 
 export type CardPlacement = {
   /** Every card of a run, in order, by run id: for a transcript that draws runs itself. */
@@ -59,6 +62,9 @@ export function coversQuestion(
   return late.gatewayIds.includes(card.id);
 }
 
+/** What waits from Slack and Discord, for its place; `seen`: it waited while the task was open. */
+type PlacedWait = Pick<ServiceWaitCard, "seq" | "messageId" | "turnId"> & { seen: boolean };
+
 /** Only T3 Code calls get a card of their own; other tool servers' calls stay steps. */
 export function codingCalls(selected: SelectedCards): McpCallCard[] {
   return selected.mcpCalls.filter((card) => card.codingAgent);
@@ -70,13 +76,17 @@ export function codingCalls(selected: SelectedCards): McpCallCard[] {
  * run's rows stamped at or before it, never grouped under the message that started its run; one
  * whose time is not known stays after that message. Without it, a run's cards follow that message,
  * in order.
+ *
+ * `services`: what waits, or what became of it, from Slack and Discord. A reply goes under the
+ * answer it is, and a late message's card under the message. With neither row loaded, only one the
+ * person has to see is drawn, at the end.
  */
 export function placeCards(
   input: PlacementInput,
   selected: SelectedCards,
   startedTasks: StartedTaskCard[] = [],
   lateQuestions: LateQuestion[] = [],
-  { inTime = false }: { inTime?: boolean } = {},
+  { inTime = false, services = [] }: { inTime?: boolean; services?: readonly PlacedWait[] } = {},
 ): CardPlacement {
   const items = new Set(input.items.map((item) => item.id));
   const afterItem = new Map<string, CardRef[]>();
@@ -194,6 +204,15 @@ export function placeCards(
     }
   }
 
+  for (const { messageId, seen, seq, turnId } of services) {
+    const ref: CardRef = { kind: "service", id: serviceWaitId(seq) };
+    const row =
+      (turnId === null ? undefined : input.items.findLast((item) => item.runId === turnId)) ??
+      input.items.find((item) => item.id === messageId);
+    if (row) after(row.id, ref);
+    else if (seen) trailing.push(ref);
+  }
+
   const incoming = new Map<string, InterSessionMessage>();
   for (const message of input.interSession) {
     const itemId = itemOf(message, input.items);
@@ -215,15 +234,20 @@ function itemOf(message: InterSessionMessage, items: TranscriptItem[]): string |
  * an approval only with approval access, a question only with question access.
  */
 export function oldestPending(
-  input: Pick<TaskActivity, "approvals" | "questions">,
+  input: PendingInput,
   may: { canApprove: boolean; canAnswer: boolean },
 ): CardRef | null {
   return pendingCards(input, may)[0] ?? null;
 }
 
+type PendingInput = Pick<TaskActivity, "approvals" | "questions"> & {
+  /** What waits from Slack and Discord: the engine tells of it only to who may answer it. */
+  services?: readonly { id: string; at: number }[];
+};
+
 /** The pending cards this connection can act on, the oldest first, as `oldestPending` picks from. */
 export function pendingCards(
-  input: Pick<TaskActivity, "approvals" | "questions">,
+  input: PendingInput,
   may: { canApprove: boolean; canAnswer: boolean },
 ): CardRef[] {
   return [
@@ -240,6 +264,10 @@ export function pendingCards(
         at: card.createdAt ?? 0,
         ref: { kind: "question", id: card.id } as CardRef,
       })),
+    ...(input.services ?? []).map(({ at, id }) => ({
+      at,
+      ref: { kind: "service", id } as CardRef,
+    })),
   ]
     .sort((a, b) => a.at - b.at)
     .map((each) => each.ref);
