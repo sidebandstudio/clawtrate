@@ -306,6 +306,31 @@ describe("#3548: Claude Code's hook holds a bot's rules", () => {
     ).toEqual({});
   });
 
+  it("#4320: Claude Code is told to ask about the connected tools a bot asks about, in full access and in a conversation taken up again", () => {
+    const callbacks = {
+      canUseTool: async () => ({ behavior: "allow" as const }),
+      beforeTool: async () => ({}),
+      stderr: () => {},
+    };
+    const input = { cwd: "/tmp/bot", instructions: "", env: {}, resumeSessionId: "s-1" };
+    const start = (askFirst: string[], more = {}) =>
+      queryOptions({ ...input, ...more, askFirst }, "/bin/claude", callbacks);
+    const asking = start(["mcp__mail__send", "mcp__clawtrate__message_bot", "mcp__docs"]);
+    expect(asking).toMatchObject({ permissionMode: "bypassPermissions", resume: "s-1" });
+    expect(asking.settings).toEqual({
+      fastMode: false,
+      permissions: { ask: ["mcp__mail__send", "mcp__docs"] },
+    });
+    expect(asking.hooks?.PreToolUse?.[0]?.hooks).toEqual([callbacks.beforeTool]);
+    // The engine asks about its own.
+    const own = start(["mcp__clawtrate__message_bot"]);
+    expect(own.settings).toEqual({ fastMode: false });
+    expect(own.hooks).toBeUndefined();
+    expect(start(["mcp__mail"], { ownFolderOnly: true }).settings).toMatchObject({
+      permissions: { ask: ["mcp__mail"], blockReadsOutsideWorkingDirectories: true },
+    });
+  });
+
   it("#3548: installs the hook in every mode for a bot with rules, and only then outside asking", () => {
     const input = { cwd: "/tmp/bot", instructions: "", env: {} };
     const callbacks = {
@@ -1111,6 +1136,24 @@ describe("#4320: a rule about Clawtrate's own tools", () => {
       await opening(OWN);
       expect(start).toHaveBeenCalledOnce();
     }
+  });
+
+  it("#4320: Codex, OpenCode, Copilot and Kiro don't start for a tool they can't be held to ask about", async () => {
+    const start = vi.fn(() => {
+      throw new Error("started");
+    });
+    const adapters = [OPENCODE, COPILOT, KIRO].map((agent) => ({
+      name: agent.name,
+      adapter: new AcpAdapter({ agent, version: "1", start }),
+    }));
+    const codex = { name: "Codex", adapter: new CodexAdapter({ version: "0.0.0", start }) };
+    for (const { name, adapter } of [codex, ...adapters]) {
+      const askFirst = ["mcp__mail__send"];
+      await expect(
+        adapter.openSession({ cwd: "/work", instructions: "", env: {}, model: "a/b", askFirst }),
+      ).rejects.toThrow(notHeldLine(name, ["asking before using mail's send"]));
+    }
+    expect(start).not.toHaveBeenCalled();
   });
 
   it("#4320: a bot on Codex starts with it, without Clawtrate's server for a rule about all, and Codex is asked nothing", async () => {
