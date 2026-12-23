@@ -13,12 +13,8 @@ import {
 } from "../src/listener/protocol.ts";
 import { SOCKETS_A_MINUTE } from "../src/handler.ts";
 import { LINES } from "../src/words.ts";
-import worker, {
-  EngineObject,
-  InstallationObject,
-  ListenerObject,
-  type Env,
-} from "../src/worker.ts";
+import type Service from "../src/worker.ts";
+import { EngineObject, InstallationObject, ListenerObject, type Env } from "../src/worker.ts";
 import {
   createDiscordStandIn,
   createSlackStandIn,
@@ -29,7 +25,6 @@ import {
 
 const ORIGIN = "https://chat.example.com";
 const APP = "900000000000000001";
-// The Worker keeps the settings of its first request.
 const discord = createDiscordStandIn();
 const listenerKey = generateKeyPairSync("ed25519");
 
@@ -123,10 +118,14 @@ function namespace(make: (state: ObjectState) => RoomObject) {
 
 let slack: ReturnType<typeof createSlackStandIn>;
 let env: Env;
+let worker: typeof Service;
 let engines: ReturnType<typeof namespace>;
 let installations: ReturnType<typeof namespace>;
 let listeners: ReturnType<typeof namespace>;
-beforeEach(() => {
+beforeEach(async () => {
+  // It keeps the settings and the rooms of its first request, so each test starts one of its own.
+  vi.resetModules();
+  ({ default: worker } = await import("../src/worker.ts"));
   slack = createSlackStandIn(discord.fetch);
   engines = namespace((state) => new EngineObject(state, env));
   installations = namespace((state) => new InstallationObject(state, env));
@@ -352,8 +351,7 @@ describe("the service on Cloudflare", () => {
   it("#4187: a service without all its settings isn't offered", async () => {
     const { SLACK_SIGNING_SECRET: _, ...rest } = env;
     const { path, init } = slackRequest("/slack/events", { type: "url_verification" }, Date.now());
-    const { default: fresh } = await import("../src/worker.ts?without" as "../src/worker.ts");
-    const answer = await fresh.fetch(new Request(`${ORIGIN}${path}`, init), rest);
+    const answer = await worker.fetch(new Request(`${ORIGIN}${path}`, init), rest);
     expect(answer.status).toBe(401);
   });
 

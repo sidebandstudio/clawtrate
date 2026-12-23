@@ -30,6 +30,8 @@ export interface NodeHost {
   settled(): Promise<void>;
   /** Runs what each room planned for a time that has come. */
   tick(): Promise<void>;
+  /** How many bytes of request bodies the service has taken so far. */
+  taken(): number;
   /** Everything kept, as text, for a test to search. */
   everything(): string;
   close(): Promise<void>;
@@ -141,9 +143,10 @@ export async function startNodeHost(options: {
     sockets: listening,
   };
   const handler = createHandler(parts);
+  let taken = 0;
 
   const server = createServer((request, response) => {
-    const asked = toRequest(request, settings.origin);
+    const asked = toRequest(request, settings.origin, (size) => (taken += size));
     const work = handler(asked, request.socket.remoteAddress ?? "")
       .then(async (answer) => {
         // Node cuts a connection whose request was answered unread, and the answer with it.
@@ -199,6 +202,7 @@ export async function startNodeHost(options: {
         else await (kind === "engine" ? engine(id).room : installation(id)).wake();
       }
     },
+    taken: () => taken,
     everything: () =>
       (db.prepare("SELECT * FROM kept").all() as object[])
         .map((row) => JSON.stringify(row))
@@ -225,13 +229,33 @@ function roomSocket(made: WebSocket): RoomSocket {
   };
 }
 
-function toRequest(request: IncomingMessage, origin: string): Request {
+function toRequest(
+  request: IncomingMessage,
+  origin: string,
+  took: (size: number) => void,
+): Request {
   const bodied = request.method !== "GET" && request.method !== "HEAD";
+  // One piece each time the service asks for one, so that what it took is known to the byte.
+  const pieces = bodied ? request[Symbol.asyncIterator]() : null;
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(out) {
+        const { done, value } = await pieces!.next();
+        if (done) return out.close();
+        took((value as Uint8Array).byteLength);
+        out.enqueue(value as Uint8Array);
+      },
+      async cancel() {
+        await pieces!.return?.();
+      },
+    },
+    { highWaterMark: 0 },
+  );
   return new Request(new URL(request.url ?? "/", origin), {
     method: request.method ?? "GET",
     headers: Object.entries(request.headers).flatMap(([name, value]) =>
       typeof value === "string" ? [[name, value] as [string, string]] : [],
     ),
-    ...(bodied && { body: Readable.toWeb(request) as ReadableStream, duplex: "half" }),
+    ...(bodied && { body, duplex: "half" }),
   });
 }

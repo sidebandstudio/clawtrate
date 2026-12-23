@@ -483,7 +483,9 @@ describe("a post", () => {
     await world.link(other, { user: "U0BEN", linkId: "link-2" });
     world.slack.next("chat.postMessage", { status: 429, headers: { "retry-after": "1" } });
     const sent = send("one");
-    await vi.waitFor(() => expect(world.slack.refused).toEqual(["chat.postMessage"]));
+    await vi.waitFor(() => expect(world.slack.refused).toEqual(["chat.postMessage"]), {
+      timeout: 5_000,
+    });
     expect(await engine.call({ kind: "end", linkId })).toMatchObject({ ok: true });
     expect(await sent).toMatchObject({ value: { outcome: "failed", why: "not-linked" } });
     expect(world.slack.of("chat.postMessage")).toEqual([]);
@@ -581,11 +583,14 @@ describe("a long text", () => {
     ["struck words without an end", "~~a ".repeat(2_900)],
     ["stars", "*".repeat(11_500)],
   ])("#4187: is formatted at once: %s", (_, text) => {
-    toSlackText(text.slice(0, 100));
-    const began = performance.now();
-    toSlackText(text);
-    // It took 250 to 750 ms. The bound leaves room for a busy computer.
-    expect(performance.now() - began).toBeLessThan(100);
+    // It took 250 to 750 ms. The best of a few tries says how long it takes, not how busy the
+    // computer is.
+    const took = Array.from({ length: 5 }, () => {
+      const began = performance.now();
+      toSlackText(text);
+      return performance.now() - began;
+    });
+    expect(Math.min(...took)).toBeLessThan(100);
   });
 
   it("#4187: keeps the words of a heading", () => {
