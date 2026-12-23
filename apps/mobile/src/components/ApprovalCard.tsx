@@ -22,10 +22,16 @@ import {
   allowLabel,
   resolvedView,
   sendableDecisions,
+  whoAllows,
 } from "../../../../packages/ui/src/cards/model.ts";
 import { macControlWords } from "../../../../packages/ui/src/cards/mac-control-words.ts";
 import { stopAskingWords } from "../../../../packages/ui/src/cards/stop-asking-words.ts";
-import { allowedOn, availableMac, engineMachine } from "../../../../packages/ui/src/format.ts";
+import {
+  allowedOn,
+  availableMac,
+  engineMachine,
+  machineName,
+} from "../../../../packages/ui/src/format.ts";
 import { macAsk } from "../../../../packages/ui/src/needs-you/words.ts";
 import { refusalWords, sendWait } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
@@ -98,6 +104,7 @@ export function ApprovalCard({
         taskKey={taskKey}
         opened={opened}
         enabled={enabled}
+        canApprove={connection.canApprove}
       />
     );
   const asked = card.plugin?.title ?? "";
@@ -171,6 +178,12 @@ export function ApprovalCard({
   }
 
   const decisions = sendableDecisions(card, false, connection);
+  // With a team, and on a card for the owner alone, the engine says what it takes from this device.
+  const { answer: mayAllow = true, decline: mayDecline = true } = card.you ?? {};
+  const cant =
+    asks && !mayChange(connection)
+      ? asks.notHere
+      : !mayAllow && whoAllows(card, allowedOn(connection) ?? machineName(connection));
   const decide = async (decision: ApprovalDecision) => {
     const state = client.store.get();
     if (
@@ -206,7 +219,7 @@ export function ApprovalCard({
       setBusy(null);
     }
   };
-  const always = decisions.has("allow-always");
+  const always = mayAllow && decisions.has("allow-always");
   const answer = (decision: ApprovalDecision, label: string, testID: string, primary = false) => (
     <Button
       testID={testID}
@@ -249,14 +262,18 @@ export function ApprovalCard({
           {details && mono("approval-call", call)}
         </View>
       )}
-      {asks && !mayChange(connection) && <Txt color="text-muted">{redact(asks.notHere)}</Txt>}
+      {cant && (
+        <Txt testID="approval-who" color="text-muted">
+          {redact(cant)}
+        </Txt>
+      )}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
-        {(!asks || mayChange(connection)) &&
+        {!cant &&
           decisions.has("allow-once") &&
           answer("allow-once", allowLabel({ always }), "approval-approve", true)}
         {always &&
           answer("allow-always", web?.site ? ALWAYS_ANY_SITE : "Always allow", "approval-always")}
-        {answer("deny", "Don't allow", "approval-deny")}
+        {mayDecline && answer("deny", "Don't allow", "approval-deny")}
       </View>
       {error && (
         <Txt accessibilityRole="alert" size={S["text-sm"]} color="danger">

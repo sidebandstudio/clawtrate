@@ -18,7 +18,7 @@ import {
   approvalView,
   decisionPhase,
   expiryLine,
-  ownerAllows,
+  whoAllows,
   resolvedView,
   sendableDecisions,
   type ApprovalView,
@@ -890,7 +890,7 @@ function PendingApproval({
           {notHere && <p className="request-ended">{notHere}</p>}
           {notOwners && (
             <p className="request-ended">
-              {ownerAllows(card, allowedOn(env.connection) ?? machineName(env.connection))}
+              {whoAllows(card, allowedOn(env.connection) ?? machineName(env.connection))}
             </p>
           )}
           {view.ends && <p className="request-foot">{view.ends}</p>}

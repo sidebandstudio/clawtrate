@@ -1,7 +1,7 @@
 // An email a bot asks to send (`send_gmail`), on the iPhone: the exact email and what became of it,
 // as the engine recorded them. A phone is a paired device, never the person who connected the
-// account (`maySend`), so it offers no Send: the card says where it can be sent from. Declining
-// sends nothing, so a phone that answers cards offers Don't send while the email waits.
+// account (`maySend`), so it offers no Send: the card says who can send it. Declining sends nothing,
+// so a phone that answers cards offers Don't send while the email waits, unless the engine says no.
 
 import type { ApprovalCard as Approval, ApprovalMail, Bot, GatewayStamp } from "@clawtrate/core";
 import { useRef, useState } from "react";
@@ -10,6 +10,7 @@ import {
   mailRows,
   mailShown,
   mailWords,
+  mayDecline,
   PRESS_LOST,
 } from "../../../../packages/ui/src/cards/mail-words.ts";
 import { useMachine } from "../machine.ts";
@@ -26,6 +27,7 @@ export function MailCard({
   taskKey,
   opened,
   enabled,
+  canApprove,
 }: {
   card: Approval;
   mail: ApprovalMail;
@@ -33,6 +35,7 @@ export function MailCard({
   taskKey: string;
   opened: GatewayStamp;
   enabled: boolean;
+  canApprove: boolean;
 }) {
   const { client, send, redact } = useRuntime();
   const machine = useMachine();
@@ -40,7 +43,9 @@ export function MailCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const shown = mailShown(card, mail);
-  const words = mailWords(shown, mail, bot.name, false, machine);
+  // This phone offers no Send, so an engine that would take one from it leaves the words as they were.
+  const whose = card.you?.answer === false ? card : {};
+  const words = mailWords(shown, mail, bot.name, false, machine, whose);
   const decline = async () => {
     const state = client.store.get();
     if (!enabled || pending.current || !state.connection.canApprove) return;
@@ -90,7 +95,7 @@ export function MailCard({
       </View>
       <Txt weight="strong">{redact(mail.subject) || "No subject"}</Txt>
       <Txt>{redact(mail.body)}</Txt>
-      {shown === "waiting" && (
+      {shown === "waiting" && mayDecline(card, false, canApprove) && (
         <View style={{ flexDirection: "row" }}>
           <Button
             testID="mail-decline"
