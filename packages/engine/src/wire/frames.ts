@@ -2017,6 +2017,8 @@ export interface MailSend {
   state: MailState;
   /** With `sent`: when Gmail said it was sent, by the engine's clock. */
   sentAt?: number;
+  /** With `refused`: its account needs to sign in again. An older engine never says so. */
+  signInEnded?: true;
 }
 
 export interface AgentRequest {

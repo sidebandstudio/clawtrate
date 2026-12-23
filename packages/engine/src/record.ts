@@ -124,7 +124,7 @@ export class EngineRecord {
       digest: string;
       connectionId: string;
       approvedBy?: "owner" | (() => boolean);
-      /** Ends the call's wait once a disconnect, or the owner turning sending off, closed its card. */
+      /** Ends the call's wait once the record closed its card: see `googleAccounts`. */
       stop?: () => void;
     }
   >();
