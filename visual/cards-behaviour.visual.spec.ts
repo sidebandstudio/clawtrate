@@ -652,7 +652,8 @@ test.describe("approval cards", () => {
     await expect(panel).toContainText(
       "This app does not keep the history row this message came from",
     );
-    await expect(panel.locator("pre")).toHaveCount(0);
+    // Its text is kept, so Raw has it to the letter.
+    await expect(panel.locator("pre")).toHaveText(/^Nov 16/);
   });
 
   test("F-163: a request this device can read but not answer has no decisions and offers Request access", async ({
