@@ -192,7 +192,7 @@ describe("a machine's state row", () => {
     expect(page(onCode())).toContain(">Remove studio from this Mac…<");
   });
 
-  it("lists where the bots live first, and the others with Switch", () => {
+  it("lists where the bots live first, then the others", () => {
     expect(machinesOf(onBox(), []).map(({ kind, current }) => [kind, current])).toEqual([
       ["ssh", true],
       ["here", false],

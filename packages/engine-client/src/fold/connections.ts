@@ -9,7 +9,7 @@ import {
   type GoogleAbility,
   type GoogleAccount,
 } from "@clawtrate/core";
-import type { ConnectionScope, Shell } from "@clawtrate/engine/wire";
+import type { ConnectionScope, Shell, ShellConnection } from "@clawtrate/engine/wire";
 
 /** The Google permission each ability needs, as the engine checks it. */
 const NEEDS: Record<GoogleAbility, ConnectionScope> = {
@@ -17,6 +17,13 @@ const NEEDS: Record<GoogleAbility, ConnectionScope> = {
   draft: "gmail.compose",
   "calendar-read": "calendar.events.readonly",
 };
+
+/**
+ * The Ask on drafts the engine sets beside a bot's Ask to send, and keeps once sending is off. It
+ * allows nothing and nobody chose it, so on its own it is no access.
+ */
+const leftBySend = ({ capability, mode }: ShellConnection["grants"][number]) =>
+  capability === "draft" && mode === "ask";
 
 /**
  * The accounts, for the owner alone: undefined for anyone else, or before an engine that sends
@@ -63,7 +70,7 @@ export function connectionsOf(
           allowed: allowedAs(false),
           renew: allowedAs(true),
           ...(send && { send: send.stale === true ? ("stale" as const) : ("ask" as const) }),
-          stored: true,
+          stored: grants.some((grant) => !leftBySend(grant)),
         },
       ];
     });

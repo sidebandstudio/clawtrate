@@ -221,7 +221,12 @@ export interface EngineServerOptions {
 
 type Answered =
   | { value: unknown }
-  | { refused: string; kind?: AskEndKind | RefusalKind; connectionId?: string };
+  | {
+      refused: string;
+      kind?: AskEndKind | RefusalKind;
+      connectionId?: string;
+      botIds?: string[];
+    };
 /** A call answered once its work ends; `signal` aborts when its socket closes first. */
 export type DirectCall = (
   payload: Payload,
@@ -942,6 +947,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             reason: answered.refused,
             ...(answered.kind !== undefined && { kind: answered.kind }),
             ...(answered.connectionId !== undefined && { connectionId: answered.connectionId }),
+            ...(answered.botIds !== undefined && { botIds: answered.botIds }),
           }
         : { t: "answer", id, ok: true, value: answered.value };
     try {
@@ -1421,6 +1427,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       // A machine's own bots may be moved here on its link (`move.ts`).
       ...(scopes.includes("work") && { moves: true as const }),
       ...(record.inventory && scopes.includes("read") && { skillInventory: true as const }),
+      ...(Object.hasOwn(readTable, "library.own") &&
+        scopes.includes("read") && { library: true as const }),
       ...(options.macComputer &&
         scopes.includes("manage") && {
           macComputer: true as const,

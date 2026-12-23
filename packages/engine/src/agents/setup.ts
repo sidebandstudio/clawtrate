@@ -35,6 +35,11 @@ import {
   type Subscription,
   subscriptionName,
 } from "../subscriptions/record.ts";
+import {
+  createLimitReads,
+  type LimitReads,
+  type LimitsAnswered,
+} from "../subscriptions/limit-reads.ts";
 import type { TurnClock } from "../turns/runner.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import {
@@ -440,6 +445,8 @@ export interface AgentWorkOptions {
   /** The engine's home: checks and sign-ins start in it, and installers' attempt folders are made in it. */
   cwd: string;
   clock: TurnClock;
+  /** When a program is asked for its plan's limits; shared with the turn runner. Its own when not given. */
+  limitReads?: LimitReads;
   /** Without it, nothing is installed and no sign-in is started. */
   setUp?: AgentSetUp;
 }
@@ -535,6 +542,8 @@ interface LookResult extends Looked {
   facts?: ReadFacts;
   /** The rule chose to read them, rather than the program giving them at every look. */
   chosen?: boolean;
+  /** Another account may be signed in, and this look didn't ask for its limits: they are asked for next. */
+  askLimits?: boolean;
 }
 
 /** What the engine last saw of an agent's default subscription. */
@@ -612,6 +621,25 @@ const stateOf = (look: Exclude<AgentLook, { couldNotLook: true }>): Looked =>
               : { signedOutBecause: look.signedOutBecause }),
           }
         : { state: "unknown" };
+
+/**
+ * Whether a finished look says another account may be signed in than at the look before (`was`, or
+ * `kept` from before this engine started): none is, one is again, or its plan is another.
+ */
+const anotherAccount = (
+  was: Looked | undefined,
+  kept: ReadFacts | null | undefined,
+  now: Looked,
+): boolean => {
+  if (now.state === "not-signed-in") return true;
+  if (now.state !== "ready") return false;
+  const before =
+    was === undefined || was.state === "unchecked"
+      ? kept
+      : { signedIn: was.state === "ready", plan: was.plan ?? null };
+  if (before == null) return false;
+  return before.signedIn !== true || before.plan !== (now.plan ?? null);
+};
 
 /** Runs a cleanup step; a step that fails leaves its thing as it is and stops nothing else. */
 const quietly = (step: () => void): void => {
@@ -708,6 +736,7 @@ export const canAskFirst = (agents: ReadonlyMap<string, AgentAdapter>, agent: un
 
 export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const { record, agents, env, cwd, clock, setUp } = options;
+  const limitReads = options.limitReads ?? createLimitReads({ record, clock });
   const platform = setUp?.platform ?? process.platform;
   /** Installs are offered where the desktop app's install has been proven: macOS. */
   const canInstallHere = setUp !== undefined && platform === "darwin";
@@ -998,8 +1027,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
    * One look at `target` at a time: a look asked while one runs gets that one's answer. `asked`:
    * a client asked for it (a shell follow, `agents.look`), so its row shows `looking` meanwhile.
    * `again`: a person asked to look again (`agents.look`), so its models are read again too.
+   * `forLimits`: it is made to ask for the plan's limits, so the program is opened as for its models.
    */
-  const look = (target: Target, asked = false, again = false): Promise<LookResult> => {
+  const look = (
+    target: Target,
+    asked = false,
+    again = false,
+    forLimits = false,
+  ): Promise<LookResult> => {
     const isDefault = target.home === undefined;
     if (asked && isDefault && !closed && !showing.has(target.agent)) {
       showing.add(target.agent);
@@ -1043,14 +1078,26 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       const kept = keptRead(target.id);
       let read = true;
       let seenThen: ReadFacts | undefined;
+      const was = isDefault ? defaults.get(target.agent) : namedSeen(target.id);
+      let forgot = false;
+      /** Another account's limits go as soon as the program says so: before it is asked for its own. */
+      const forgetOther = (now: Looked): void => {
+        if (forgot || adapter.readsLimits !== true || stale(target)) return;
+        if (!anotherAccount(was, kept?.seen, now)) return;
+        forgot = true;
+        limitReads.forget(target.id);
+      };
       const readModels = (given: Parameters<typeof seenOf>[0]): boolean => {
         seenThen = seenOf(given);
+        forgetOther(stateOf({ found: true, ...given }));
         const now = clock.now();
-        read = whyReadModels(kept, seenThen, { now, askedAgain: again }) !== undefined;
+        read = whyReadModels(kept, seenThen, { now, askedAgain: again || forLimits }) !== undefined;
         return read;
       };
+      const ask: { answered?: LimitsAnswered | undefined } = {};
+      const readLimits = (): boolean => (ask.answered = limitReads.take(target.id)) !== undefined;
       try {
-        const input = { env, cwd, signal: cut.signal, readModels };
+        const input = { env, cwd, signal: cut.signal, readModels, readLimits };
         const seen = adapter
           .look(isDefault ? input : { ...input, home: target.home! })
           .catch(() => "failed" as const);
@@ -1061,6 +1108,16 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (answer === "cut" || cut.signal.aborted) return unfinished("timed-out");
         if ("couldNotLook" in answer) return unfinished("could-not-look");
         const looked = stateOf(answer);
+        let askLimits = false;
+        if (answer.found && !stale(target)) {
+          const before = forgot;
+          forgetOther(looked);
+          // What this look was told is of the account now signed in, so it is kept as a new ask's.
+          if (forgot && !before && ask.answered !== undefined)
+            ask.answered = limitReads.take(target.id);
+          askLimits = forgot && looked.state === "ready" && ask.answered === undefined;
+          ask.answered?.(answer.limits);
+        }
         if (records !== undefined && looked.state !== "not-found")
           quietly(() => records.remove(before));
         // A list is kept unless the program said it is signed out; it never says it is signed in.
@@ -1068,10 +1125,19 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           answer.found && answer.signedIn !== false ? shellModels(answer.models) : null;
         const facts = seenThen ?? seenOf(answer.found ? answer : { signedIn: false });
         const chosen = seenThen !== undefined;
+        // Read only for the limits' sake, a list that didn't come leaves the one kept.
+        if (
+          forLimits &&
+          !models?.length &&
+          whyReadModels(kept, facts, { now: clock.now(), askedAgain: false }) === undefined
+        )
+          read = false;
         // The version is what the program told the look before its models were read, if it did.
         const version = facts.version === null ? {} : { version: facts.version };
-        return { ...looked, ...version, finished: true, models, read, facts, chosen };
+        return { ...looked, ...version, finished: true, models, read, facts, chosen, askLimits };
       } finally {
+        // An ask with no answer above had none.
+        ask.answered?.(undefined);
         cancel();
         cut.abort();
         closing.signal.removeEventListener("abort", stop);
@@ -1081,7 +1147,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     // checked against the folder when it comes, never the raw one.
     const guarded = looking.then((result) => (stale(target) ? STALE_LOOK : result));
     looks.set(key, guarded);
-    void looking.then(({ finished, models, read, facts, chosen, ...looked }) => {
+    void looking.then(({ finished, models, read, facts, chosen, askLimits, ...looked }) => {
       // Only its own: a look of a folder confirmed since may be under way under another key.
       if (looks.get(key) === guarded) looks.delete(key);
       if (closed) return;
@@ -1096,6 +1162,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (finished)
           named.set(target.id, { ...looked, lookedAt, identity: target.identity ?? null });
         changed();
+        if (askLimits === true) void look(target, false, false, true);
         return;
       }
       showing.delete(target.agent);
@@ -1106,6 +1173,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         : (before?.installUnfinished ?? false);
       defaults.set(target.agent, { ...looked, lookedAt, installUnfinished, finished });
       changed();
+      if (askLimits === true) void look(target, false, false, true);
     });
     // Its answer is of the folder it began on: once another is confirmed, its caller learns only
     // that the folder is not the one it looked at.
@@ -1151,6 +1219,29 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     // The identity the check left in the record: what this look is of.
     const identity = currentFolder(id)?.identity ?? null;
     return { id, agent: subscription.agent, home: subscription.home, identity };
+  };
+
+  /**
+   * Each program whose limits are due is asked for them, one after another, in a look that reads its
+   * models too, which is what opens a program to ask. One last found signed out or missing isn't
+   * started for it.
+   */
+  const readAllLimits = async (): Promise<void> => {
+    for (const each of record.view((state) => state.subscriptions())) {
+      const { id } = each;
+      if (agents.get(each.agent)?.readsLimits !== true) continue;
+      const found = signInOf(each)?.state;
+      if (found === "not-signed-in" || found === "not-found") continue;
+      // Twice, as a look already under way can end without having asked.
+      for (let tries = 0; tries < 2 && !closed && limitReads.due(id); tries += 1) {
+        const target = targetOf(id);
+        if (
+          typeof target === "string" ||
+          (await look(target, false, false, true)).state !== "ready"
+        )
+          break;
+      }
+    }
   };
 
   /** The target of a sign-in's payload: `{ agent }` for its default, or `{ subscription }`. */
@@ -1769,9 +1860,16 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           read: _read,
           facts: _facts,
           chosen: _chosen,
+          askLimits: _askLimits,
           ...state
         } = looked;
         return { value: subscriptionLook(target, state) };
+      },
+      // It answers at once: what the programs say comes with the shell.
+      async "limits.read"() {
+        if (closed) return CLOSING;
+        void readAllLimits().catch(() => undefined);
+        return { value: {} };
       },
       async "agent.install"(payload) {
         if (closed) return CLOSING;

@@ -1,28 +1,57 @@
-// The words of Settings › App access: each Google account, what each bot may do on it, and today's
-// attempts. Few and plain; a person is named "the owner".
-import type { GoogleAbility, GoogleAccount, GoogleActivity } from "@clawtrate/core";
+// The words of Settings › Connections: each Google account, what each bot may do on it, and
+// today's attempts. Few and plain; a person is named "the owner".
+import type {
+  Bot,
+  GoogleAbility,
+  GoogleAccount,
+  GoogleActivity,
+  GoogleSendActivity,
+} from "@clawtrate/core";
 
 export const ACCESS_WORDS = {
   section: "Connections",
   google: "Google",
-  account: "Account",
+  googleAccount: "Google account",
+  accounts: "Google accounts",
+  connectedApps: "Connected apps",
+  activity: "Activity",
+  more: "Manage Google",
+  switchAccount: "Switch",
+  permissions: "Permissions",
+  manageAccess: "Manage access",
+  noAccess: "No access",
+  listNote: "Access is separate for every bot and account. A new bot starts with everything off.",
   bot: "Bot",
-  access: "Access",
+  allBots: "All bots",
   today: "Today",
-  allowTo: (bot: string) => `Allow ${bot} to`,
   send: "Send email",
-  sendLine: "Not offered here.",
+  sendLine: "Not available yet.",
   off: "Off",
+  ask: "Ask",
+  sendApproval: "Requires your approval every time.",
+  sendNotHere: "This can't be turned on from here.",
+  sendRenew: (bot: string) =>
+    `Turned off when ${bot}'s setup changed. Choose Ask to turn it on again.`,
+  draftsOffTitle: "Turn off drafts and sending?",
+  draftsOffBody: (bot: string, address: string) =>
+    `Turning off Save drafts turns off Send email too. ${bot} can't do either from ${address}, and an email still waiting for you won't be sent.`,
+  draftsOffAction: "Turn off both",
   notHeld: "Connected without this permission.",
   renew: (bot: string) => `Turned off when ${bot}'s setup changed. Turn it on to allow it again.`,
-  why: "Why?",
-  close: "Close",
-  whyLine: "Google's draft permission can mention sending.",
   whyNote:
-    "Google words its draft permission as managing drafts and sending mail. Clawtrate only saves drafts here, and no bot can send.",
+    "Google words its draft permission as managing drafts and sending mail. Save drafts never sends. An email goes only when Send email is on Ask and you approve that email.",
+  approveLine:
+    "Only the person who connected this account can approve an email. Every send needs a separate review.",
+  startsOff: (bot: string) => `Everything here starts off. Choose only what ${bot} needs.`,
+  remove: (bot: string) => `Remove ${bot}'s access`,
+  removeTitle: (bot: string) => `Remove ${bot}'s access?`,
+  removeBody: (bot: string, address: string) =>
+    `${bot} will lose access to ${address}. Other bots keep their access.`,
+  removeAction: "Remove access",
+  removeLine: "Keep this account connected for other bots.",
+  removed: (bot: string) => `${bot}'s access removed`,
   cancel: "Cancel",
-  turnOff: "Turn off",
-  others: "Other bots keep theirs.",
+  close: "Close",
   disconnected: "Account disconnected",
   disconnectedLine: (address: string) =>
     `No bot has access to ${address}. Other accounts are unchanged.`,
@@ -33,40 +62,94 @@ export const ACCESS_WORDS = {
   signInAgainLine: (address: string) => `No bot can use ${address} until it's signed in again.`,
   chooseNeedsUpdate: "Update the engine to choose which bots can use this account.",
   noBots: "No bots yet. A new bot starts with all access off.",
-  noAttempts: "No attempts today",
-  noAttemptsLine: "When a bot tries to use this account, it shows here, allowed or refused.",
-  loading: "Reading today's attempts…",
-  readFailed: "Today's attempts couldn't be read.",
+  noActivity: "No activity today",
+  noActivityLine: "Allowed and refused actions will appear here.",
+  loading: "Reading today's activity…",
+  readFailed: (addresses: readonly string[]) =>
+    `Today's activity on ${listed(addresses)} couldn't be read.`,
   tryAgain: "Try again",
-  ownerOnly: "Only the owner sees this. It never shows mail, events or drafts.",
+  ownerOnly: "Only you can see this. It leaves out what was read or written.",
   removedBot: "A removed bot",
   unknown:
     "No answer came, so this may not have gone through. Check the access shown here before trying again.",
 } as const;
 
+/**
+ * Whether Send email can be set to Ask on the account's page. Off until the engine and the page
+ * offer it: then its row gets its choice, and the line about who approves an email shows.
+ */
+export const SEND_ASK_OFFERED = false;
+
+/** Whether the bot asks to send from the account, as the engine recorded it: `stale` is off. */
+export const sendOf = (account: GoogleAccount, botId: string): "ask" | "stale" | undefined =>
+  accessOf(account, botId)?.send;
+
+/** Whether the owner can set Ask there: the engine takes it, and the sign-in may send. */
+export const mayAsk = (account: GoogleAccount, canAsk: boolean): boolean =>
+  canAsk && account.offered.includes("draft");
+
+/** Send email's line: what is recorded, or else why it can't be set, or how. */
+export function sendWords(
+  account: GoogleAccount,
+  bot: Pick<Bot, "id" | "name">,
+  canAsk: boolean,
+): { text: string; renew: boolean } {
+  const send = sendOf(account, bot.id);
+  if (send === "ask") return { text: ACCESS_WORDS.sendApproval, renew: false };
+  if (!account.offered.includes("draft")) return { text: ACCESS_WORDS.notHeld, renew: false };
+  if (!canAsk) return { text: ACCESS_WORDS.sendNotHere, renew: false };
+  if (send === "stale") return { text: ACCESS_WORDS.sendRenew(bot.name), renew: true };
+  return { text: ACCESS_WORDS.sendApproval, renew: false };
+}
+
 /** The abilities in the order Settings lists them. */
 export const ABILITY_ORDER: readonly GoogleAbility[] = ["read", "draft", "calendar-read"];
 
-export const ABILITY_WORDS: Record<GoogleAbility, { name: string; line: string; doing: string }> = {
-  read: { name: "Read Gmail", line: "Find and read email.", doing: "reading Gmail" },
-  draft: {
-    name: "Save drafts",
-    line: "Write a draft in Gmail. It is never sent.",
-    doing: "saving drafts",
-  },
-  "calendar-read": {
-    name: "Read calendar",
-    line: "See events and their times.",
-    doing: "reading the calendar",
-  },
+export const ABILITY_WORDS: Record<GoogleAbility, { name: string; line: string }> = {
+  read: { name: "Read Gmail", line: "Find and read messages." },
+  draft: { name: "Save drafts", line: "Write drafts in Gmail without sending them." },
+  "calendar-read": { name: "Read calendar", line: "See events and their times." },
 };
 
-/** The account's state, under its name. */
-export function accountLine(account: GoogleAccount): string {
-  if (account.state === "disconnected") return "Disconnected";
-  if (!account.confirmed) return "Waiting to confirm";
-  if (account.state === "needs-reconnect") return "Needs to sign in again";
-  return "Connected";
+/** Names in a sentence: "Pip", "Pip and June", "Pip, June and Otto". */
+export function listed(names: readonly string[]): string {
+  if (names.length < 2) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+/** What the faces on an account's row say to a screen reader. */
+export const haveAccess = (names: readonly string[]): string =>
+  `${listed(names)} ${names.length === 1 ? "has" : "have"} access`;
+
+/**
+ * What an account needs, after its address on the list: nothing when it's well, or when an engine
+ * from before can't say. Amber when the owner has something to do.
+ */
+export function accountNeeds(account: GoogleAccount): { word: string; amber: boolean } | null {
+  if (!account.grantsKnown) return null;
+  if (account.state === "disconnected") return { word: "Disconnected", amber: false };
+  if (!account.confirmed) return { word: "Waiting to confirm", amber: true };
+  if (account.state === "needs-reconnect") return { word: "Needs to sign in again", amber: true };
+  return null;
+}
+
+/**
+ * What an account that no bot can use says in the permissions' place; none when their switches can
+ * be shown. An engine from before can't say which grants still work, nor truly whether the account
+ * is confirmed: no switch, count or state word could be true, so a line alone.
+ */
+export function accountState(
+  account: GoogleAccount,
+): { title: string | null; line: string } | null {
+  const { address } = account;
+  if (!account.grantsKnown) return { title: null, line: ACCESS_WORDS.chooseNeedsUpdate };
+  if (account.state === "disconnected")
+    return { title: ACCESS_WORDS.disconnected, line: ACCESS_WORDS.disconnectedLine(address) };
+  if (!account.confirmed)
+    return { title: ACCESS_WORDS.waiting, line: ACCESS_WORDS.waitingLine(address) };
+  if (account.state === "needs-reconnect")
+    return { title: ACCESS_WORDS.signInAgain, line: ACCESS_WORDS.signInAgainLine(address) };
+  return null;
 }
 
 /** What the bot holds on the account: its one entry, or none. */
@@ -81,24 +164,13 @@ export const allowedFor = (account: GoogleAccount, botId: string): GoogleAbility
 export const renewFor = (account: GoogleAccount, botId: string): GoogleAbility[] =>
   ABILITY_ORDER.filter((ability) => accessOf(account, botId)?.renew.includes(ability));
 
-/** What a bot may do on the account, in a few words, under the bot's name. */
-export function botLine(account: GoogleAccount, botId: string): string {
-  if (account.state === "disconnected") return "Account disconnected";
-  if (!account.confirmed) return "No access until confirmed";
-  // Any grant turned off by a change to the bot's setup is all the line says.
-  const stale = renewFor(account, botId).length;
-  if (stale > 0) return `${stale} to turn on again`;
-  const count = allowedFor(account, botId).length;
-  return count === 0 ? "All access off" : `${count} allowed · Sending off`;
-}
+/** The bot has access on the account that is in effect: something allowed, or sending on Ask. */
+export const hasAccess = (account: GoogleAccount, botId: string): boolean =>
+  allowedFor(account, botId).length > 0 || sendOf(account, botId) === "ask";
 
-/** The confirmation before one ability is turned off for a bot. */
-export function turnOffWords(bot: string, ability: GoogleAbility, address: string) {
-  return {
-    title: `Turn off ${ABILITY_WORDS[ability].name} for ${bot}?`,
-    body: `${bot} loses access to ${ABILITY_WORDS[ability].doing} on ${address}. ${ACCESS_WORDS.others}`,
-  };
-}
+/** The bot holds something on the account, whatever its value: Remove has something to take. */
+export const holds = (account: GoogleAccount, botId: string): boolean =>
+  accessOf(account, botId)?.stored === true;
 
 /**
  * What a change that failed says: the refusal's own words, or that no answer came. The desktop app
@@ -110,10 +182,14 @@ export function changeFailed(error: unknown): string {
   return lost || /didn't confirm|Lost the preview host/.test(text) ? ACCESS_WORDS.unknown : text;
 }
 
+/** What an attempt was, as its row names it. */
+export const attemptName = (ability: GoogleAbility | GoogleSendActivity["ability"]): string =>
+  ability === "send" ? ACCESS_WORDS.send : ABILITY_WORDS[ability].name;
+
 /** An attempt's outcome, as its row says it. Ask is refused at use. */
 export function outcomeWord(outcome: GoogleActivity["outcome"]): {
   word: string;
-  tone: "ok" | "refused" | "failed" | "pending";
+  tone: "ok" | "danger" | "off";
 } {
   switch (outcome) {
     case "ok":
@@ -121,11 +197,11 @@ export function outcomeWord(outcome: GoogleActivity["outcome"]): {
     case "blocked":
     case "denied":
     case "asked":
-      return { word: "Refused", tone: "refused" };
+      return { word: "Refused", tone: "off" };
     case "failed":
-      return { word: "Failed", tone: "failed" };
+      return { word: "Failed", tone: "danger" };
     case "pending":
-      return { word: "Trying", tone: "pending" };
+      return { word: "Trying", tone: "off" };
   }
 }
 
@@ -137,9 +213,8 @@ export function startOfDay(now: number): number {
 }
 
 /** Today's attempts, newest first. */
-export const todays = (activity: readonly GoogleActivity[], now: number): GoogleActivity[] =>
+export const todays = <Row extends Pick<GoogleActivity, "id" | "at">>(
+  activity: readonly Row[],
+  now: number,
+): Row[] =>
   activity.filter((each) => each.at >= startOfDay(now)).sort((a, b) => b.at - a.at || b.id - a.id);
-
-/** The tab's name, with how many attempts today. */
-export const todayTab = (count: number | null): string =>
-  count === null ? ACCESS_WORDS.today : `${ACCESS_WORDS.today} · ${count}`;

@@ -55,6 +55,24 @@
   margin: 17px 0 0 -12px;
 }
 
+/* A permission is missing: the button that sets it up, and the guide beside it. Ready, the guide
+   stands alone. */
+.cu-hero-actions {
+  display: contents;
+}
+
+.cu-hero-actions[data-offer] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 17px;
+}
+
+.cu-hero-actions[data-offer] .cu-guide {
+  margin: 0;
+}
+
 /* The Mac: a small picture, its colours its own in every theme, as a photo's are. */
 .cu-mac {
   position: relative;
@@ -222,5 +240,148 @@
 
   .cu-guide {
     margin-left: 0;
+  }
+
+  .cu-hero-actions {
+    justify-content: center;
+  }
+}
+
+/* The setup card: its steps, each with its number, or a tick in the same place once it is done. */
+@media (min-width: 688px) {
+  .b-dialog:has(.cu-steps) {
+    width: min(560px, calc(100vw - 48px));
+  }
+}
+
+.cu-steps {
+  display: grid;
+  gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cu-step {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.cu-step-mark {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--bg-bubble);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-muted);
+}
+
+.cu-step[data-done] .cu-step-mark {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.cu-step-mark .icon,
+.cu-given .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.cu-step-in {
+  min-width: 0;
+}
+
+.cu-step-in h3 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  line-height: 26px;
+}
+
+.cu-step-in > p {
+  margin: 0;
+  font-size: var(--text-md);
+  line-height: 1.45;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+
+.cu-step-in > .sp-card,
+.cu-step-in > .button,
+.cu-step-in > .sp-card ~ p {
+  margin-top: 10px;
+}
+
+/* The one that can be left out: the word stands where a number would, its title beside it, and the
+   rest under the other steps' words. */
+.cu-step[data-optional] {
+  display: block;
+}
+
+.cu-step[data-optional] .cu-step-mark {
+  float: left;
+  width: max-content;
+  margin-right: 12px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+}
+
+.cu-step[data-optional] h3 {
+  display: flow-root;
+}
+
+.cu-step[data-optional] .cu-step-in > :not(h3) {
+  clear: left;
+  margin-left: 38px;
+}
+
+.cu-step[data-optional] .cu-step-in > p {
+  margin-top: 4px;
+}
+
+.cu-step .sp-row {
+  padding: 9px 16px;
+}
+
+.cu-step .sp-icon:has(.avatar),
+.cu-step .sp-icon .avatar {
+  width: 30px;
+}
+
+.cu-step .sp-icon .avatar {
+  height: 30px;
+}
+
+.cu-step .sp-value {
+  max-width: none;
+}
+
+.cu-given {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cu-given .icon {
+  color: var(--accent);
+}
+
+/* On a phone, a permission's button goes under its words. */
+@media (max-width: 687px) {
+  .cu-step .sp-row:has(.sp-value .button) {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+
+  .cu-step .sp-row:has(.sp-value .button) .sp-words {
+    flex-basis: calc(100% - 35px);
+  }
+
+  .cu-step .sp-row:has(.sp-value .button) .sp-value {
+    margin-left: 35px;
   }
 }

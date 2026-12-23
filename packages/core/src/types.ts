@@ -554,6 +554,8 @@ export type TaskAsking = {
   live?: true;
   /** The bot asks to turn its own Ask before changes off (`ApprovalCard.stopAsking`). */
   stopAsking?: true;
+  /** A question's `prompt` is its words: the engine has read its Markdown. */
+  inWords?: true;
 };
 
 export type Task = {
@@ -2300,7 +2302,10 @@ export interface GoogleBotAccess {
    * sets it again. None: off.
    */
   send?: "ask" | "stale";
-  /** It holds some grant there, whatever its value (Allow, a stale Allow or Ask): Remove takes them all. */
+  /**
+   * It holds some grant there, whatever its value (Allow, a stale Allow or Ask): Remove takes them
+   * all. The Ask on drafts that is left once sending is turned off counts as none: it allows nothing.
+   */
   stored: boolean;
 }
 

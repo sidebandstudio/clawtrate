@@ -18,10 +18,9 @@ import {
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { filledUpdate, shownUpdateAction, Updates } from "./Updates.tsx";
 import { versionLabel } from "./version-label.ts";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
-import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
+import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { DICTATION_WORDS } from "./dictation.ts";
 import { useSpeechOn } from "./Dictation.tsx";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
@@ -30,10 +29,9 @@ import { defaultModelName } from "./bots/ModelsSection.tsx";
 import { useOpenClawPages } from "./bots/OpenClawSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
 import { useUsagePage } from "./settings/UsagePage.tsx";
-import { shownAccounts, useAppAccessSection } from "./connections/AppAccess.tsx";
+import { shownAccounts, useConnectionsSection } from "./connections/Connections.tsx";
 import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
-import { MACHINES_WORDS } from "./setup/machine-words.ts";
 import { AllowedSection } from "./bots/AllowedSection.tsx";
 import { ComputerUsePage, computerUseGone, computerUseShown } from "./settings/ComputerUsePage.tsx";
 import { QuietHoursRow } from "./bots/NotificationsRow.tsx";
@@ -41,20 +39,18 @@ import { useAnnouncer } from "./bots/parts.tsx";
 import { ALLOWED_LABEL } from "./bots/rule-words.ts";
 import { useLastVerified, useMachineChange } from "./machine-change.ts";
 import "./bots/bots.css";
-import {
-  OPENCLAW_UPDATES_HEADING,
-  OpenOpenClawUpdates,
-  UpdatesWithOpenClaw,
-} from "./bots/UpdateOpenClaw.tsx";
-import { machineName } from "./format.ts";
-import { useShowCommands, useShowThinking } from "./preferences.ts";
+import { OPENCLAW_UPDATES_HEADING, OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
 import { AppearanceModes, AppearanceSection } from "./appearance/AppearanceSection.tsx";
 import { CloseSettings } from "./settings-close.ts";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { CreditsPane } from "./CreditsPane.tsx";
+import { AdvancedPage } from "./settings/AdvancedPage.tsx";
+import { GeneralPage } from "./settings/GeneralPage.tsx";
 import { PageActionSlot, TitleRow } from "./settings/parts.tsx";
+import { UpdatesPage } from "./settings/UpdatesPage.tsx";
 import {
-  BackIcon,
+  ArrowBackIcon,
+  AudioLinesIcon,
   BellIcon,
   BlocksIcon,
   ChevronIcon,
@@ -62,13 +58,12 @@ import {
   DevicesIcon,
   NodesIcon,
   PaletteIcon,
-  RefreshIcon,
-  ScreenIcon,
+  ScreenPointerIcon,
   SearchIcon,
   SettingsIcon,
   ShieldIcon,
   TrendIcon,
-  WaveIcon,
+  UpdatesIcon,
 } from "./icons.tsx";
 
 // The width below which a section replaces the list instead of sitting beside it (bots.css).
@@ -148,7 +143,7 @@ function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
     case "allowed":
       return <ShieldIcon />;
     case "computer-use":
-      return <ScreenIcon />;
+      return <ScreenPointerIcon />;
     case "general":
       return <SettingsIcon />;
     case "appearance":
@@ -156,9 +151,9 @@ function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
     case "notifications":
       return <BellIcon />;
     case "voice":
-      return <WaveIcon />;
+      return <AudioLinesIcon />;
     case "updates":
-      return <RefreshIcon />;
+      return <UpdatesIcon />;
     // Not the gear: that is the Settings button's own mark (#3888).
     case "advanced":
       return <CommandIcon />;
@@ -298,38 +293,6 @@ function SwitchRow({
   );
 }
 
-/** "Show thinking" and "Show commands", both off by default (conversation.md, 7.11). */
-function ShownSwitches({ announce }: { announce: (text: string) => void }) {
-  const [commands, setCommands] = useShowCommands();
-  const [thinking, setThinking] = useShowThinking();
-  return (
-    <>
-      <SwitchRow
-        id="show-thinking"
-        label="Show thinking"
-        line="A bot's reasoning, when its model shares it."
-        note="Shows a bot's reasoning: Thought lines in the conversation, and its thinking while it works."
-        on={thinking}
-        onToggle={() => {
-          setThinking(!thinking);
-          announce(thinking ? "Thinking hidden" : "Thinking shown");
-        }}
-      />
-      <SwitchRow
-        id="show-commands"
-        label="Show commands"
-        line="Each action a bot takes, in the chat. Off, you see only what it says and asks."
-        note="When on, each action shows as a card with its command or call, in the chat and in the Computer tab."
-        on={commands}
-        onToggle={() => {
-          setCommands(!commands);
-          announce(commands ? "Commands hidden" : "Commands shown");
-        }}
-      />
-    </>
-  );
-}
-
 /**
  * Settings opened at a row: its control, in view. A control that can't take focus (switched off)
  * leaves focus on the page's title, the row still in view.
@@ -361,95 +324,6 @@ function DictateSwitch({ announce }: { announce: (text: string) => void }) {
       on={on}
       onToggle={() => choice.set(!on)}
     />
-  );
-}
-
-/**
- * How long a bot's turn may run before Clawtrate stops it, in minutes; 50 by default (F-100),
- * edited in place on its row.
- */
-function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
-  const send = useCommand();
-  const state = useClawtrateState();
-  const minutes = state.turnLimitMinutes ?? 50;
-  // On the engine the limit is the engine's, for every turn whichever device started it.
-  const engine = state.connection.engine === true;
-  const [draft, setDraft] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const commit = () => {
-    if (draft === null) return;
-    const next = Number(draft);
-    if (!Number.isInteger(next) || next < 1 || next > 1440) {
-      setError("Use a whole number of minutes from 1 to 1440.");
-      return;
-    }
-    setError(null);
-    setDraft(null);
-    if (next === minutes) return;
-    void send({ type: "setTurnLimit", minutes: next }).then(
-      () => announce(`Replies stop after ${next} minutes`),
-      (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)),
-    );
-  };
-  return (
-    <>
-      <div className="b-row">
-        <span className="b-row-main">
-          <span>
-            <label htmlFor="turn-limit-input" id="turn-limit-label">
-              Stop a reply that runs longer than
-            </label>
-            <InfoTip id="turn-limit-note" about="stopping a long reply" />
-          </span>
-          <small>
-            {engine
-              ? "For every bot, whichever device started the reply."
-              : "For replies started on this device."}
-          </small>
-        </span>
-        <span className="turn-limit-field">
-          <input
-            id="turn-limit-input"
-            className="input"
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={1440}
-            step={1}
-            value={draft ?? String(minutes)}
-            data-testid="turn-limit"
-            // Its unit is part of its name: "minutes" beside it is hidden from a screen reader.
-            aria-labelledby="turn-limit-label turn-limit-unit"
-            aria-describedby="turn-limit-note"
-            aria-invalid={error ? true : undefined}
-            onChange={(event) => setDraft(event.target.value)}
-            onBlur={commit}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") commit();
-              // An edit Escape drops puts the saved value back, and Settings stays open.
-              if (event.key === "Escape" && draft !== null) {
-                event.preventDefault();
-                setDraft(null);
-                setError(null);
-              }
-            }}
-          />
-          <span aria-hidden="true" id="turn-limit-unit">
-            minutes
-          </span>
-        </span>
-      </div>
-      <InfoCard id="turn-limit-note">
-        {engine
-          ? `At the limit Clawtrate stops the reply so it doesn't hang. The reply ends with a note naming the limit; send a message to pick up where it left off. It applies to every reply on ${machineName(state.connection)}, whichever device started it.`
-          : "At the limit Clawtrate asks the gateway to stop the reply, so it doesn't hang. Once the gateway confirms, the reply ends with a note naming the limit. Send a message to pick up where it left off. It applies to replies this device starts."}
-      </InfoCard>
-      {error && (
-        <div className="form-error" role="alert">
-          {error}
-        </div>
-      )}
-    </>
   );
 }
 
@@ -721,7 +595,7 @@ export function Settings({
         requestAnimationFrame(() => find('.b-nav-item[aria-current="page"]')?.focus());
       }}
     >
-      <BackIcon />
+      <ArrowBackIcon />
     </button>
   );
   const backToChats = (
@@ -733,7 +607,7 @@ export function Settings({
       title={slots ? "Back to chats (Esc)" : "Back (Esc)"}
       onClick={onClose}
     >
-      <BackIcon />
+      <ArrowBackIcon />
     </button>
   );
 
@@ -760,7 +634,16 @@ export function Settings({
     toNav,
     shown: section === "accounts",
     initialShown: initialAccount,
+    asked: fromUsage,
+    onAskedBack: () => {
+      const { account } = fromUsage!;
+      setSection("usage");
+      // The row that opened it: on the page, or on a bot's own.
+      const row = CSS.escape(account);
+      find(`[data-plan="${row}"], [data-page="usage-${row}"]`)?.focus();
+    },
     onClose,
+    onUsage: () => setSection("usage"),
   });
   const showGatewayBot = useClawtrateState().showGatewayBot === true;
   const openClawPages = useOpenClawPages({
@@ -789,7 +672,7 @@ export function Settings({
     toNav,
     onOpenAccount: (account) => setSection("accounts", false, account),
   });
-  const appAccess = useAppAccessSection({
+  const connections = useConnectionsSection({
     bots,
     back: toNav,
     announce,
@@ -803,7 +686,7 @@ export function Settings({
       aria-label={`Back to ${sectionName(section, SETTINGS_SECTIONS.find(([id]) => id === section)?.[1] ?? ACCESS_WORDS.section)}`}
       onClick={closePage}
     >
-      <BackIcon />
+      <ArrowBackIcon />
     </button>
   );
   // On the engine this section is Machines: where the bots live, the other machines, and phones.
@@ -821,6 +704,7 @@ export function Settings({
     announce,
     initialMachine,
     phoneAsk,
+    onPhone: () => setSection("gateway", true),
   });
 
   // This copy's version, beside Updates in the list and on its page. A Beta build numbered with
@@ -864,14 +748,7 @@ export function Settings({
         return {
           title: "General",
           back: toNav,
-          body: (
-            <div className="settings-cards settings-general">
-              <h4 className="b-group">Conversation</h4>
-              <div className="facts settings-card">
-                <TurnLimitRow announce={announce} />
-              </div>
-            </div>
-          ),
+          body: <GeneralPage announce={announce} />,
           foot: null,
         };
       case "notifications":
@@ -903,12 +780,12 @@ export function Settings({
       case "usage":
         return engine ? usagePage : usageSection;
       case "access":
-        return appAccess;
+        return connections;
       case "computer-use":
         return {
           title: COMPUTER_USE_TITLE,
           back: toNav,
-          body: <ComputerUsePage announce={announce} />,
+          body: <ComputerUsePage announce={announce} openBot={onOpenBot} />,
           foot: null,
         };
       case "allowed":
@@ -923,41 +800,10 @@ export function Settings({
           title: "Updates",
           back: toNav,
           foot: null,
-          body: (
-            <UpdatesWithOpenClaw
-              filled={
-                filledUpdate(shownUpdateAction(updateReading.snapshot, updateReading.pending)) ===
-                "openclaw"
-              }
-              app={
-                <Updates
-                  waitingMessages={waitingMessages}
-                  version={footVersion}
-                  {...updateReading}
-                />
-              }
-            />
-          ),
+          body: <UpdatesPage waitingMessages={waitingMessages} {...updateReading} />,
         };
       case "gateway":
-        if (!engine) return { title: "Gateway", back: toNav, body: null, foot: null };
-        // Your iPhone, first on the list of computers: it opens the bots' computer at its code.
-        if (enginePane.back !== toNav) return enginePane;
-        return {
-          ...enginePane,
-          body: (
-            <>
-              <div className="facts settings-card settings-your-phone">
-                <OpenRow
-                  name={MACHINES_WORDS.yourPhone}
-                  testId="settings-your-phone"
-                  onOpen={() => setSection("gateway", true)}
-                />
-              </div>
-              {enginePane.body}
-            </>
-          ),
-        };
+        return engine ? enginePane : { title: "Gateway", back: toNav, body: null, foot: null };
       // Show thinking and Show commands, in a section of their own after Updates (#3888), with
       // the credits.
       case "advanced":
@@ -965,19 +811,7 @@ export function Settings({
           title: "Advanced",
           back: toNav,
           foot: null,
-          body: (
-            <div className="settings-cards settings-advanced">
-              <div className="facts settings-card">
-                <ShownSwitches announce={announce} />
-                <OpenRow
-                  name={SETTINGS_PAGES.credits[1]}
-                  page="credits"
-                  onOpen={() => openPage("credits")}
-                  testId="credits-open"
-                />
-              </div>
-            </div>
-          ),
+          body: <AdvancedPage announce={announce} onOpenCredits={() => openPage("credits")} />,
         };
     }
   };

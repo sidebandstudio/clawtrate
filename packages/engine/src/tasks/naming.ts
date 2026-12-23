@@ -194,6 +194,7 @@ export function createNamer(options: NamerOptions): Namer {
         env,
         ...(bot.home === undefined ? {} : { home: bot.home }),
         cwd: bot.folder,
+        ...(bot.botRules === undefined ? {} : { rules: bot.botRules }),
         signal,
         maxChars,
         ...(bot.model === undefined ? {} : { model: bot.model }),

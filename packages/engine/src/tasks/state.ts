@@ -20,7 +20,9 @@ import {
   type ShellOpenRequest,
 } from "../wire/frames.ts";
 import { keepDeletedRuns } from "../turns/run-limit.ts";
+import { readMadeOn } from "../turns/made-on.ts";
 import { ITEMS, toItem } from "../turns/state.ts";
+import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes } from "./commands.ts";
 import { drawnWords } from "./words.ts";
 
@@ -56,7 +58,8 @@ export const toTask = (row: Row): Task => ({
   status: String(row.status),
   waitingFor: row.waiting_for === null ? null : String(row.waiting_for),
   agentSessionId: row.agent_session_id === null ? null : String(row.agent_session_id),
-  agentSubscription: row.agent_subscription == null ? null : String(row.agent_subscription),
+  agentSubscription:
+    row.agent_subscription == null ? null : readMadeOn(String(row.agent_subscription)).subscription,
   titleSource: row.title_source === null ? null : String(row.title_source),
   pinned: row.pinned === 1,
   unread: row.unread === 1,
@@ -176,11 +179,15 @@ function openRequests(db: DatabaseSync): {
             stopAsking?: string;
           });
     const action = askedAction(kept);
+    const approval = row.kind === "approval";
+    const prompt = String(row.prompt);
     asks.set(taskId, {
       requestId: String(row.id),
       turnId: String(row.turn_id),
-      kind: row.kind === "approval" ? "approval" : "question",
-      prompt: cutLine(row.prompt, ASKING_PROMPT_MAX_CHARS),
+      kind: approval ? "approval" : "question",
+      // A question's words, taken before the cut: cut inside a link, its Markdown shows the address.
+      prompt: cutLine(approval ? prompt : questionStart(prompt), ASKING_PROMPT_MAX_CHARS),
+      ...(!approval && { inWords: true }),
       createdAt: Number(row.created_at),
       ...(action === undefined ? {} : { action }),
       ...(kept?.ownerOnly === true && { ownerOnly: true }),
@@ -342,6 +349,7 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
     for (const table of [
       "files",
       "task_changes",
+      "bot_team_chats",
       "items",
       "requests",
       "turns",

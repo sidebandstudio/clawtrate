@@ -14,8 +14,11 @@ export const BEFORE_CHAT_SERVICE = `DROP TABLE chat_cards; DROP TABLE chat_posts
 /** Before their migration (`CHAT_MIGRATION`), no record kept Slack or Discord chats. */
 export const BEFORE_CHATS = `${BEFORE_CHAT_SERVICE} DROP TABLE chat_events; DROP TABLE chat_threads; DROP TABLE chat_links;
   DROP INDEX messages_by_service; ALTER TABLE messages DROP COLUMN via;`;
+/** No bot team was kept before its migration (`BOT_TEAMS_MIGRATION`). */
+export const BEFORE_BOT_TEAMS = `${BEFORE_CHATS}
+  DROP TABLE bot_team_chats; DROP TABLE bot_team_members; DROP TABLE bot_teams;`;
 /** Before migration 99, no record kept when a waiting call was given its reply. */
-export const BEFORE_GIVEN_AT = `${BEFORE_CHATS} ALTER TABLE handoffs DROP COLUMN given_at;`;
+export const BEFORE_GIVEN_AT = `${BEFORE_BOT_TEAMS} ALTER TABLE handoffs DROP COLUMN given_at;`;
 /** Before migration 98, what a run used was kept only beside its task. */
 export const BEFORE_RUN_USE = `${BEFORE_GIVEN_AT} DROP TABLE run_use;`;
 /** Before migration 97, no record kept a team's people, nor whose a device, a reply, a chat, an answer or a file was. */

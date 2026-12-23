@@ -2,7 +2,7 @@
 - region "Computers":
   - button "Back to settings"
   - heading "Computers" [level=3]
-  - button "Your iPhone"
+  - button "Add computer"
   - status:
     - text: Removed Clawtrate from homelab. Your bots and their files stay there.
     - button "About Removed Clawtrate from homelab. Your bots and their files stay there." [expanded]
@@ -10,10 +10,14 @@
       - text: "Lingering stays on. Other programs may use it. To turn it off:"
       - code: loginctl disable-linger sam
       - button "Copy"
-  - button "This MacYour bots Your bots live here"
-  - text: Running
-  - button "Add a computer To run your bots, or over SSH"
-  - button "Phones and other apps Connect a phone to this Mac"
+  - group "Where your bots live":
+    - heading "Where your bots live" [level=4]
+    - button "This MacYour bots This device · main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands"
+    - text: Running
+  - group "Paired with this Mac":
+    - heading "Paired with this Mac" [level=4]
+    - button "Phones and other apps Paired": Phones and other apps iPhone Paired
+    - paragraph: Open a computer to check its connection or switch to it.
   - link "Get the iPhone app on TestFlight":
     - /url: https://testflight.apple.com/join/eHGeScRV
   - button "Show QR code"

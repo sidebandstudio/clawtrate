@@ -4,7 +4,7 @@
 
 import type { AgentModel, DeviceSignIn, DeviceSignInStart } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
-import { MODELS_READ_MS } from "../models.ts";
+import { LIMITS_READ_MS, MODELS_READ_MS } from "../models.ts";
 import type { AgentTransport } from "../transport.ts";
 import type { Account } from "./protocol/v2/Account.ts";
 import type { GetAccountRateLimitsResponse } from "./protocol/v2/GetAccountRateLimitsResponse.ts";
@@ -17,7 +17,7 @@ import type { CodexProcess } from "./transport.ts";
 export interface CodexAccount {
   readonly signedIn: boolean;
   readonly account: Account | null;
-  /** Null when Codex has none to give, as with an API key or no sign-in. */
+  /** Null when Codex has none to give, as with an API key or no sign-in, or wasn't asked. */
   readonly limits: RateLimitSnapshot | null;
   /** Null when Codex gave no list: not signed in, an older Codex, an error, or none in time. */
   readonly models: AgentModel[] | null;
@@ -43,6 +43,7 @@ export async function readCodexAccount(
   transport: AgentTransport,
   version = "0.0.0",
   clock: Clock = SYSTEM_CLOCK,
+  readLimits: () => boolean = () => true,
 ): Promise<CodexAccount> {
   const rpc = new Rpc(transport, { notification() {}, request() {}, exit() {} }, clock);
   try {
@@ -51,12 +52,20 @@ export async function readCodexAccount(
       await rpc.request<GetAccountResponse>("account/read", {}),
     );
     const signedIn = account !== null || !requiresOpenaiAuth;
-    const limits = signedIn
-      ? await rpc.request<GetAccountRateLimitsResponse>("account/rateLimits/read", undefined).then(
-          ({ rateLimits }) => rateLimits,
-          () => null,
-        )
-      : null;
+    // A slow answer, or one of another shape, is none: it never holds the look up or fails it.
+    const limits =
+      signedIn && readLimits()
+        ? await Promise.race([
+            rpc
+              .request<Partial<GetAccountRateLimitsResponse> | null>(
+                "account/rateLimits/read",
+                undefined,
+              )
+              .then((answer) => answer?.rateLimits ?? null)
+              .catch(() => null),
+            clock.sleep(LIMITS_READ_MS).then(() => null),
+          ])
+        : null;
     // The models are waited for only `MODELS_READ_MS`; the look's end stops the program.
     const models = signedIn
       ? await Promise.race([

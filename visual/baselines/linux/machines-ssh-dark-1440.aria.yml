@@ -28,12 +28,16 @@
 - separator "Sidebar width"
 - region "Computers":
   - heading "Computers" [level=3]
-  - button "Your iPhone"
-  - button "homelabYour bots Over SSH"
-  - text: Connected This Mac Bots here work while this Mac is on.
-  - button "Switch"
-  - button "Add a computer To run your bots, or over SSH"
-  - button "Phones and other apps Connect a phone to homelab"
+  - button "Add computer"
+  - group "Where your bots live":
+    - heading "Where your bots live" [level=4]
+    - button "homelab Your bots SSH · main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands"
+    - text: Connected
+    - button "This Mac Bots here work while this Mac is on."
+  - group "Paired with homelab":
+    - heading "Paired with homelab" [level=4]
+    - button "Phones and other apps Paired": Phones and other apps iPhone Paired
+    - paragraph: Open a computer to check its connection or switch to it.
   - link "Get the iPhone app on TestFlight":
     - /url: https://testflight.apple.com/join/eHGeScRV
   - button "Show QR code"

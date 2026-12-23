@@ -270,6 +270,8 @@ export function buildTurnNote(input: {
   readonly told: Told | undefined;
   /** The names of the threads the person unlinked since a note last told of an unlink. */
   readonly unlinked?: readonly string[];
+  /** The bot's instructions, "" for none, once they are no longer those its conversation was given. */
+  readonly instructions?: string;
 }): string {
   const { current, told } = input;
   const lines = [when(input.now, input.timeZone)];
@@ -284,6 +286,10 @@ export function buildTurnNote(input: {
   if (told === undefined || others !== othersText(told.others)) lines.push(others);
   for (const name of input.unlinked ?? []) {
     lines.push(`The person unlinked the thread "${value(name)}": you can no longer read it.`);
+  }
+  if (input.instructions === "") lines.push("Your instructions were removed.");
+  else if (input.instructions !== undefined) {
+    lines.push(`Your instructions have changed. They now are:\n${guardMark(input.instructions)}`);
   }
   return [NOTE_OPEN, ...lines, NOTE_CLOSE].join("\n");
 }
@@ -346,13 +352,14 @@ export interface Situation {
   /**
    * The note ahead of a turn's message, from the task as it is now, what the session knows once it
    * has it, and the unlinks it tells, which are told once. `title`: what stands for the task's
-   * title in a preview, when it has none yet.
+   * title in a preview, when it has none yet. `instructions`: the bot's, when they changed.
    */
   note(
     task: Task,
     told: Told | undefined,
     machine: string | undefined,
     title?: string,
+    instructions?: string,
   ): { context: string; told: Told; unlinked?: readonly UntoldUnlink[] };
 }
 
@@ -436,7 +443,7 @@ export function createSituation(options: {
       ];
       return { text: joinParts(parts), parts, told: facts };
     },
-    note(task, last, machine, title) {
+    note(task, last, machine, title, instructions) {
       // The task as it is now: its title may have changed while the session opened.
       const now = record.snapshot(task.id, 1).task ?? task;
       const current = told(title === undefined ? now : { ...now, title }, machine);
@@ -451,6 +458,7 @@ export function createSituation(options: {
         current,
         told: last,
         unlinked: unlinked.map((link) => link.name),
+        ...(instructions !== undefined && { instructions }),
       });
       return { context, told: current, unlinked };
     },

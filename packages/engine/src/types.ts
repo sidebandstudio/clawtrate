@@ -2,6 +2,7 @@ import type { UsageCount } from "@clawtrate/agents";
 import type { DatabaseSync } from "node:sqlite";
 import type { MakeView } from "./bots/make.ts";
 import type { BotView } from "./bots/record.ts";
+import type { BotTeamView } from "./bots/teams.ts";
 import type { BriefView } from "./briefs/state.ts";
 import type { RunLimitView } from "./turns/run-limit.ts";
 import type { CallView } from "./calls/record.ts";
@@ -147,6 +148,7 @@ export interface StateView
     BriefView,
     RunLimitView,
     MakeView,
+    BotTeamView,
     CheckInView,
     CallView,
     ConnectionView,
@@ -287,6 +289,11 @@ export interface StateView
    * when its session was opened; null on a default, and for a conversation kept before this was.
    */
   agentHome(taskId: string): string | null;
+  /**
+   * The hash of the bot's instructions as the task's saved conversation was last given them, where
+   * the engine gives them for its program (`givenInstructions`); null for any other.
+   */
+  agentGiven(taskId: string): string | null;
   /**
    * The running total the task's agent conversation was left at, `{}` for one that only began;
    * undefined when none is known (`turns/usage.ts`).

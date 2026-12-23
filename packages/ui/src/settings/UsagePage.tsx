@@ -48,7 +48,7 @@ import {
   SettingsPage,
   SettingsRow,
 } from "./parts.tsx";
-import { Choice, useNow, useWindowShown } from "../usage/parts.tsx";
+import { Choice, useLimitsRead, useNow, useWindowShown } from "../usage/parts.tsx";
 import { planCards, type UseGrouping } from "../usage/plan-use.ts";
 import { PRICE_SOURCES } from "../usage/prices.ts";
 import {
@@ -57,6 +57,7 @@ import {
   limitsErrorOn,
   limitsNone,
   noLimitsLine,
+  noReadingYet,
   plansOf,
   planState,
   quietAgents,
@@ -976,7 +977,7 @@ function PlanLimits({
         </p>
       </SettingsGroup>
     );
-  const plans = plansOf(accounts, limits).map(({ account, windows: read }) => {
+  const plans = plansOf(accounts, limits).map(({ account, windows: read, none, endedAt }) => {
     const name = providerName(account, accounts);
     const windows = read.map((each) =>
       each.readAt === undefined && limits.updatedAt !== null
@@ -998,6 +999,9 @@ function PlanLimits({
         provider: account.provider,
         status: account.status,
         windows: live.length > 0 ? live : windows,
+        none,
+        noReading: noReadingYet(account.provider),
+        endedAt,
         online: state.connection.status === "connected",
         machine: machineName(state.connection),
         now,
@@ -1351,6 +1355,7 @@ export function useUsagePage({
   const [bot, setBot] = useState<string | null>(null);
   if (!active && !away && bot !== null) setBot(null);
   const read = useHistory(range, active, shown);
+  useLimitsRead(active && shown);
   const { history } = read;
   const zone = deviceTimeZone();
   const known = subscriptionGroups(state.accounts.accounts).flatMap((group) => group.accounts);

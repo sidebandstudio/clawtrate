@@ -1359,7 +1359,7 @@ describe("limits", () => {
     const record = testRecord();
     const reset = at + 3600000;
     const current = { ...window("primary", 100), resetsAt: new Date(reset).toISOString() };
-    const earlier = { ...window("primary", 3), resetsAt: new Date(reset - 1000).toISOString() };
+    const earlier = { ...window("primary", 3), resetsAt: new Date(reset - 60_001).toISOString() };
     report(record, at, { windows: [current, window("secondary", 0)] });
     expect(report(record, at + 1, { windows: [earlier] })).toEqual([]);
     expect(storedOf(record, reset - 1)?.windows[0]).toEqual({

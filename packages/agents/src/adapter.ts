@@ -140,6 +140,8 @@ export interface NameTaskInput {
   readonly home?: string;
   /** The folder the program runs in. */
   readonly cwd: string;
+  /** The bot's rules: they decide which settings the program runs with, as in a session. */
+  readonly rules?: BotRules;
   /** How long the program has to answer; `NAME_DEADLINE_MS` when not given. */
   readonly deadlineMs?: number;
   /** Ends the program the call started and rejects. */
@@ -234,6 +236,8 @@ export interface AgentAdapter {
    * Nothing the program printed is in the answer.
    */
   look?(input: LookInput): Promise<AgentLook>;
+  /** A look can ask the program for its plan's limits (`LookInput.readLimits`). */
+  readonly readsLimits?: true;
   /**
    * The agent program's own sign-in, with no flags, of the program a session would start, on
    * `home` when one is given; undefined when there is no program. It starts nothing. With `away`,
@@ -283,6 +287,11 @@ export interface LookInput {
    * the look would not otherwise start: whether to read them now. Not given: they are read.
    */
   readonly readModels?: (seen: ProgramSeen) => boolean;
+  /**
+   * Asked at most once, when the program is running and could be asked for its plan's limits:
+   * whether to ask it now. Not given: it isn't asked.
+   */
+  readonly readLimits?: () => boolean;
 }
 
 /** What a look found of the program before reading its models. */
@@ -314,6 +323,8 @@ export type AgentLook =
       readonly signedOutBecause?: "unreachable";
       readonly plan?: string;
       readonly models?: readonly AgentModel[];
+      /** Only when `readLimits` said to ask and the program answered. */
+      readonly limits?: AgentLimits;
     };
 
 /** What a look answers when the program is there but could not be looked at. */
@@ -419,6 +430,11 @@ export interface AgentSession {
   interruptTurn(): Promise<void>;
   respond(input: { readonly requestId: string; readonly answer: RequestAnswer }): Promise<void>;
   close(): Promise<void>;
+  /**
+   * Asks the running program for its plan's limits, sending nothing to a model. Undefined when it
+   * gives none, refuses or is slow; it never rejects and never disturbs a turn.
+   */
+  readLimits?(): Promise<AgentLimits | undefined>;
 }
 
 export type SessionStatus = "starting" | "ready" | "closed";
@@ -580,10 +596,16 @@ export interface LimitWindow {
   /** An ISO 8601 time. */
   readonly resetsAt?: string;
   readonly windowMinutes?: number;
+  /** What the program calls it, for a window of one model. */
+  readonly name?: string;
 }
 
 export interface AgentLimits {
   readonly windows: readonly LimitWindow[];
+  /** The program gives no plan limits for this sign-in; the plan can still have some. */
+  readonly none?: true;
+  /** In an answer to being asked: these are all the windows it has, so any other is over. */
+  readonly whole?: true;
   /** The plan's name, when the program says it. */
   readonly plan?: string;
 }

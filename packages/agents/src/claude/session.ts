@@ -16,6 +16,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import type {
   AgentEvent,
+  AgentLimits,
   AgentSession,
   LimitWindow,
   OpenSessionInput,
@@ -52,6 +53,7 @@ import {
   type QueryLike,
   type RunQuery,
 } from "./launch.ts";
+import { readClaudeLimits } from "./limits.ts";
 import { AsyncQueue } from "./queue.ts";
 import { conversationUsed, loopUsed } from "./usage.ts";
 import type { Clock } from "../clock.ts";
@@ -155,6 +157,9 @@ export interface SessionDeps {
   /** Gives each call of the engine's tool its ticket; `CLAUDE_ENGINE_TICKETS` when not given. */
   readonly engineTickets?: boolean;
 }
+
+/** The windows an event names that count extra usage, in part or alone. */
+const EXTRA_USAGE = ["overage", "seven_day_overage_included"];
 
 export class ClaudeSession implements AgentSession {
   readonly #input: OpenSessionInput;
@@ -381,6 +386,12 @@ export class ClaudeSession implements AgentSession {
     readonly answer: RequestAnswer;
   }): Promise<void> {
     this.#asks.answer(input.requestId, input.answer);
+  }
+
+  async readLimits(): Promise<AgentLimits | undefined> {
+    const query = this.#query;
+    if (query === null) return undefined;
+    return this.#secrets.value(await readClaudeLimits(query, this.#deps.clock));
   }
 
   async close(): Promise<void> {
@@ -704,10 +715,13 @@ export class ClaudeSession implements AgentSession {
     });
   }
 
-  /** Reports the one window the event tells of, when it is new or a value in it changed. */
+  /**
+   * Reports the one window the event tells of, when it is new or a value in it changed. One with no
+   * share used is no reading, and one of extra usage is not the plan's: neither is reported.
+   */
   #learnLimits(info: SDKRateLimitInfo) {
     const window = limitWindow(info);
-    if (window === undefined) return;
+    if (window?.usedPercent === undefined || EXTRA_USAGE.includes(window.id)) return;
     const known = this.#windows.get(window.id);
     if (known !== undefined && JSON.stringify(known) === JSON.stringify(window)) return;
     this.#windows.set(window.id, window);

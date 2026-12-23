@@ -188,6 +188,7 @@ const WINDOWS_SHARED = [
   "packages/ui/src/appearance/theme-panel-place.ts",
   "packages/ui/src/appearance/theme-panel.css",
   "packages/ui/src/Menu.tsx",
+  "packages/ui/src/settings/UpdatesPage.tsx",
   "packages/ui/src/TitleBar.tsx",
   "packages/ui/src/open-over-window.ts",
   "packages/ui/src/styles/titlebar.css",
@@ -293,6 +294,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/memory/items.ts",
   // The skill page splits and joins a skill's front matter with the engine's own code.
   "packages/engine/src/bots/skill-file.ts",
+  // A question's card and its words elsewhere read its Markdown with the engine's own code.
+  "packages/engine/src/question-words.ts",
   // The brief fixture works out a routine's next run as the engine does.
   "packages/engine/src/checkins/schedule.ts",
   // Routines says a schedule in the words a routine's approval card has.

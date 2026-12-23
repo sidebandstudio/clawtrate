@@ -97,6 +97,10 @@ textarea {
   stroke-linejoin: round;
 }
 
+.icon-24 {
+  stroke-width: 1.82;
+}
+
 /* Controls ---------------------------------------------------------------- */
 
 /* Every icon control is a circle with a fill, so it reads as a target. */
@@ -3809,22 +3813,6 @@ button.thread-link:hover {
   font-weight: var(--weight-regular);
   line-height: 1.4;
   color: var(--text-muted);
-}
-
-.settings-card fieldset[role="radiogroup"] {
-  display: flex;
-  flex: none;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.settings-card fieldset[role="radiogroup"] label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  font-size: var(--text-md);
 }
 
 /* As an "i"'s card in a card is inset. */

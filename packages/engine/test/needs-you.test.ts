@@ -91,6 +91,7 @@ describe("asking", () => {
         turnId,
         kind: "question",
         prompt: "Which bed should I water?",
+        inWords: true,
         createdAt: expect.any(Number),
       },
     });
@@ -134,6 +135,29 @@ describe("asking", () => {
     expect(Array.from(listed(record, wordy)?.asking?.prompt ?? "").length).toBeLessThanOrEqual(
       ASKING_PROMPT_MAX_CHARS,
     );
+  });
+
+  it("#4731: a question goes in the list as its words, and says so; an approval as it is written", () => {
+    const record = testRecord();
+    const link = `[the guide](https://plants.example.com/${"seedlings".repeat(70)})`;
+    const asks = newTask(record);
+    request(record, started(record, asks), "q1", "question", `Read ${link}. Move the pots?`);
+    expect(listed(record, asks)?.asking).toMatchObject({
+      prompt: "Read the guide. Move the pots?",
+      inWords: true,
+    });
+
+    const short = newTask(record);
+    request(record, started(record, short), "q2", "question", "Rename `__init__.py` **now**?");
+    expect(listed(record, short)?.asking).toMatchObject({
+      prompt: "Rename __init__.py now?",
+      inWords: true,
+    });
+
+    const approves = newTask(record);
+    request(record, started(record, approves), "a1", "approval", `Open ${link}?`);
+    expect(listed(record, approves)?.asking?.prompt).toMatch(/^Open \[the guide\]\(https:/);
+    expect(listed(record, approves)?.asking).not.toHaveProperty("inWords");
   });
 
   it("#4299: an approval only the owner may allow says so in the list, and one without the mark sends nothing new", () => {

@@ -2,17 +2,18 @@
 - region "Computers":
   - button "Back to settings"
   - heading "Computers" [level=3]
-  - button "Your iPhone"
-  - button "This MacYour bots Your bots live here"
-  - text: Running
-  - button "studio Setup code · Connected"
-  - button "Switch to studio": Switch
-  - button "mac-mini Over SSH · Connected"
-  - button "Switch to mac-mini": Switch
-  - button "mac-studio Over SSH · Connected"
-  - button "Switch to mac-studio": Switch
-  - button "Add a computer To run your bots, or over SSH"
-  - button "Phones and other apps Connect a phone to This Mac"
+  - button "Add computer"
+  - group "Where your bots live":
+    - heading "Where your bots live" [level=4]
+    - button "This MacYour bots This device · main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands"
+    - text: Running
+    - button "studio Setup code · No bots yet Connected"
+    - button "mac-mini SSH · No bots yet Connected"
+    - button "mac-studio SSH · No bots yet Connected"
+  - group "Paired with This Mac":
+    - heading "Paired with This Mac" [level=4]
+    - button "Phones and other apps Paired": Phones and other apps iPhone Paired
+    - paragraph: Open a computer to check its connection or switch to it.
   - link "Get the iPhone app on TestFlight":
     - /url: https://testflight.apple.com/join/eHGeScRV
   - button "Show QR code"

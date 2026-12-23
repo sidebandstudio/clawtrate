@@ -1,0 +1,61 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Computer use"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Computer use":
+  - heading "Computer use" [level=3]
+  - region "Set up this Mac":
+    - heading "Set up this Mac" [level=4]
+    - paragraph: Give Clawtrate two macOS permissions, so your bots can ask to use this Mac. You stay in control of each session.
+    - button "Get started"
+    - link "How it works":
+      - /url: https://clawtrate.dev/docs/#watch-a-bot-s-computer
+  - group "Bots on this Mac":
+    - heading "Bots on this Mac" [level=4]
+    - text: main Ask every time
+    - switch "main"
+    - text: Juniper Ask every time
+    - switch "Juniper"
+    - text: Marlow Ask every time
+    - switch "Marlow"
+    - text: Otto Ask every time
+    - switch "Otto"
+    - text: Pip Ask every time
+    - switch "Pip"
+    - text: Quartermaster of the Family Calendar and Errands Ask every time
+    - switch "Quartermaster of the Family Calendar and Errands"
+  - group "Mac permissions":
+    - heading "Mac permissions" [level=4]
+    - button "Screen Recording Off": Screen Recording See what’s on the screen. Off
+    - button "Accessibility Off": Accessibility Move the pointer, click and type. Off
+    - paragraph: Only you can approve a macOS permission. Choose one to open it in System Settings.
+  - group "During a session":
+    - heading "During a session" [level=4]
+    - text: Watch, take over or stop Open Computer beside a bot’s chat to watch. Use Take control to pause a bot immediately. Stop computer use, in the menu bar, ends its session.
+  - status
+- status

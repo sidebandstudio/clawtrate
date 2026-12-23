@@ -122,6 +122,7 @@
     - group: Cua Driver (ported code) MIT
     - group: T3 Code (ported code) MIT
     - group: "Rune Icons: server, laptop and plus (ported code) Apache-2.0"
+    - group: Lucide (ported code) ISC
     - group: T3 Code logo (T3 Code) MIT
     - group: Lobe Icons (OpenAI, xAI) MIT
     - group: GitHub Primer Octicons (GitHub Copilot) MIT
@@ -136,6 +137,7 @@
     - group: Kiro logo, from Lobe Icons (Kiro) MIT
     - group: GitHub Copilot logo, from Lobe Icons (GitHub Copilot) MIT
     - group: OpenClaw logo (OpenClaw) MIT
+    - group: Google, Gmail and Google Calendar logos (Google, Gmail, Google Calendar) Trademark
     - group: Figtree (@fontsource-variable/figtree 5.3.0) OFL-1.1
     - group: JetBrains Mono (@fontsource-variable/jetbrains-mono 5.3.0) OFL-1.1
     - group: Electron and Chromium MIT and Chromium open-source licenses
