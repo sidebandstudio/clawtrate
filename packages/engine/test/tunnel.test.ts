@@ -1008,6 +1008,59 @@ describe("what the shell shows while it looks or works", () => {
     expect(await me.next()).toMatchObject({ t: "shell", tunnel: { on: false } });
   });
 
+  it("#5015: a device is sent only whether Tailscale is on and available, and the owner all of it", async () => {
+    const state = stand();
+    const { engine, me } = await engineWith(state);
+    const made = await ask(me, "device.code.create");
+    const { peer: phone } = await pairThrough(engine.port, (made.value as { code: string }).code);
+    const available = (tunnel: ShellTunnel) => tunnel.available;
+    const on = (tunnel: ShellTunnel) => tunnel.on;
+    phone.send({ t: "follow", stream: "shell" });
+    expect(await shellUntil(phone, available)).toEqual({ on: false, available: true });
+    expect(await ask(phone, "tunnel.look")).toEqual({
+      value: { tunnel: { on: false, available: true } },
+    });
+    // Turned on while the device is connected.
+    me.send({ t: "follow", stream: "shell" });
+    await ask(me, "tunnel.on");
+    expect(await shellUntil(phone, on)).toEqual({ on: true, available: true });
+    expect(await ask(phone, "tunnel.look")).toEqual({
+      value: { tunnel: { on: true, available: true } },
+    });
+    // No shell on the way there said more either.
+    const sent = phone.texts.map((text) => JSON.parse(text) as Frame);
+    for (const { tunnel } of sent.filter(({ t }) => t === "shell"))
+      expect(Object.keys(tunnel as Frame).sort()).toEqual(["available", "on"]);
+    expect(phone.texts.join("\n")).not.toContain(NAME);
+    const all = {
+      looking: false,
+      working: false,
+      available: true,
+      on: true,
+      host: NAME,
+      ours: true,
+      command: `tailscale serve --bg --https=443 http://127.0.0.1:${engine.port}`,
+    };
+    me.send({ t: "follow", stream: "shell" });
+    expect(await shellUntil(me, (tunnel) => tunnel.on && !tunnel.working)).toEqual(all);
+    expect(await ask(me, "tunnel.look")).toEqual({ value: { tunnel: all } });
+  });
+
+  it("#5015: a device is told by one word that Tailscale isn't available, never why", async () => {
+    const lookOf = async (given: Parameters<typeof stand>[0]) => {
+      const { engine, me } = await engineWith(stand(given));
+      const made = await ask(me, "device.code.create");
+      const { peer } = await pairThrough(engine.port, (made.value as { code: string }).code);
+      return ask(peer, "tunnel.look");
+    };
+    const tunnel = { on: false, available: false };
+    const known = { value: { tunnel: { ...tunnel, reason: "unavailable" } } };
+    expect(await lookOf({ found: false })).toEqual(known);
+    expect(await lookOf({ backend: "NeedsLogin" })).toEqual(known);
+    // A look that failed doesn't know.
+    expect(await lookOf({ backend: "Unheard-of" })).toEqual({ value: { tunnel } });
+  });
+
   it("lets a device look, and refuses it on and off", () => {
     expect(CALL_SCOPES["tunnel.look"]).toBe("read");
   });

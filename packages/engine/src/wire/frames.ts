@@ -3688,7 +3688,7 @@ export interface Shell {
   /** With a team, whose device this connection's is; none for nobody's. */
   you?: PersonShown;
   /** Tailscale on the engine's computer, as last looked at; absent from an engine that cannot look. */
-  tunnel?: ShellTunnel;
+  tunnel?: ShellTunnel | DeviceTunnel;
   /** The engine on the local network; absent from an engine that cannot listen there. */
   lan?: ShellLan;
   /**
@@ -3832,7 +3832,8 @@ export type TunnelReason =
  * dials (the name, with the port unless it is 443) and whether the engine added it (`ours`; one it
  * did not is removed only by hand). `command`: what a person runs by hand to add the entry, as text
  * to show. `leftover`: an entry the engine added for another of its ports, which it never removes,
- * with the command that removes it by hand.
+ * with the command that removes it by hand. Only to the owner, who alone may turn it on and off;
+ * a device gets `DeviceTunnel`.
  */
 export interface ShellTunnel {
   looking: boolean;
@@ -3844,6 +3845,17 @@ export interface ShellTunnel {
   ours?: boolean;
   command: string;
   leftover?: { httpsPort: number; command: string };
+}
+
+/**
+ * What a device is sent of Tailscale on the engine's computer: whether it is on and available.
+ * `reason` is one word for every reason, there only once a look found it not available: apps tell
+ * that by it from a look that failed or hasn't ended.
+ */
+export interface DeviceTunnel {
+  on: boolean;
+  available: boolean;
+  reason?: "unavailable";
 }
 
 export interface Sharing {

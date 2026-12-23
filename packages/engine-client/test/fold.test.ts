@@ -1330,7 +1330,9 @@ describe("the shell and the connection", () => {
   it("#4124: carries whether Tailscale serves the engine and could, once the engine has looked", () => {
     const tunnelOf = (state: typeof initialState) => state.connection.tunnel;
     const with$ = (
-      tunnel: { on: boolean; available: boolean; reason?: "not-found" | "failed" } | undefined,
+      tunnel:
+        | { on: boolean; available: boolean; reason?: "not-found" | "failed" | "unavailable" }
+        | undefined,
       from = initialState,
     ) =>
       foldShell(
@@ -1345,6 +1347,8 @@ describe("the shell and the connection", () => {
     expect(with$({ on: false, available: false }).connection).not.toHaveProperty("tunnel");
     const missing = with$({ on: false, available: false, reason: "not-found" });
     expect(tunnelOf(missing)).toEqual({ on: false, available: false });
+    // As a paired device is told it (#5015).
+    expect(with$({ on: false, available: false, reason: "unavailable" }, missing)).toBe(missing);
     const ready = with$({ on: false, available: true }, missing);
     expect(tunnelOf(ready)).toEqual({ on: false, available: true });
     expect(with$({ on: false, available: true }, ready)).toBe(ready);
