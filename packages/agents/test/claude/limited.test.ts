@@ -262,7 +262,7 @@ describe("a session that answers from what it is given alone", () => {
 
   it("#4187: that address is left out whatever characters it has", async () => {
     const { commands } = STARTED;
-    for (const email of ["a&b@example.com", "ada+boats$(1)@example.com", "ada@[10.0.0.1]"]) {
+    for (const email of ["a&b@example.com", "ada+boats$(1)@example.com", "ada@[192.0.2.1]"]) {
       const frames = [init(), says(`It is ${email}, not b@example.com.`), result()];
       const started = async () => ({ commands, account: { email } });
       const { events } = await turnOf([], {
