@@ -29,6 +29,7 @@ import {
   OtherJoin,
   RemovedThere,
   updateFirst,
+  type Moved,
   type OwnBots,
 } from "./move.ts";
 import { MOVE_ALLOW_MS, MOVE_BOTS_MAX } from "./remote.ts";
@@ -210,14 +211,18 @@ export function keepWork(options: {
    * a person there can allow it only while this computer is linked, and the allowance ends with
    * the link.
    */
-  const moveOne = async (work: Work, botId: string, moving: ShellMove): Promise<void> => {
+  const moveOne = async (
+    work: Work,
+    botId: string,
+    moving: ShellMove,
+  ): Promise<Moved | undefined> => {
     const began = clock.now();
     let refusedSince: number | undefined;
     for (;;) {
       try {
-        await work.move([botId]);
+        const [moved] = await work.move([botId]);
         delete moving.waitsForAllow;
-        return;
+        return moved;
       } catch (error) {
         const said = error instanceof Said ? error.message : undefined;
         const now = clock.now();
@@ -248,7 +253,8 @@ export function keepWork(options: {
       });
       for (const bot of moving.bots) {
         try {
-          await moveOne(work, bot.id, moving);
+          const moved = await moveOne(work, bot.id, moving);
+          if (moved?.closedToAll) bot.closedToAll = true;
         } catch (error) {
           // Its move ended there, and the bots after it go on.
           if (error instanceof RemovedThere) bot.removedThere = true;

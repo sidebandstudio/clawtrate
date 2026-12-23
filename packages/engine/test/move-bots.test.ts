@@ -2072,6 +2072,64 @@ describe("moving this computer's bots from the app, on a link held only while th
     expect(await named(mac.me)).toEqual([]);
   });
 
+  it("#4320: the shell says of a bot closed to some bots here that it takes messages from no other bot there, and of no other", async () => {
+    const { home, mac, allowed } = await fromTheApp({ joined: true });
+    const otto = await readyBot(mac.me, "Otto");
+    const bots: { id: string; name: string }[] = [];
+    for (const [name, closedTo] of [
+      ["Wren", [otto]],
+      ["Pip", "all"],
+      ["Finn", []],
+    ] as const) {
+      const id = await readyBot(mac.me, name);
+      const closed = await command(mac.me, "bot.update", { botId: id, closedTo });
+      expect(closed).toMatchObject({ ok: true });
+      bots.push({ id, name });
+    }
+    const id = await moving(
+      mac.me,
+      bots.map((bot) => bot.id),
+    );
+    await allowed(3);
+    await settle(async () =>
+      expect((await workOf(mac.me))?.move).toEqual({
+        id,
+        bots: [{ ...bots[0], closedToAll: true }, bots[1], bots[2]],
+        moved: 3,
+        state: "moved",
+      }),
+    );
+    const there = ((await shellNow(home.me)).bots as Frame[]).map((bot) => [
+      bot.name,
+      bot.closedTo,
+    ]);
+    expect(Object.fromEntries(there)).toEqual({ Wren: "all", Pip: "all", Finn: undefined });
+  });
+
+  it("#4320: a move finished after a restart says so too, unless a person there has let bots message it since", async () => {
+    for (const opened of [false, true]) {
+      const at = await thisComputerAndHome({ joined: true });
+      await limitWren(at, ["closedTo"]);
+      const landing = await cutAfterDrop(at);
+      if (opened)
+        expect(
+          await command(at.home.me, "bot.update", { botId: landing.id, closedTo: [] }),
+        ).toMatchObject({ ok: true });
+      await at.restartMac(undefined, true);
+      const id = await moving(at.mac.me, [at.wren]);
+      await at.allowed();
+      const wren = { id: at.wren, name: "Wren", ...(!opened && { closedToAll: true }) };
+      await settle(async () =>
+        expect((await workOf(at.mac.me))?.move).toEqual({
+          id,
+          bots: [wren],
+          moved: 1,
+          state: "moved",
+        }),
+      );
+    }
+  });
+
   it("#4529: the home says a computer brings bots while the app moves them, and no more once the move has ended or stopped", async () => {
     const { home, mac, allowed } = await fromTheApp({ joined: true });
     const wren = await readyBot(mac.me, "Wren");

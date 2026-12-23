@@ -3730,8 +3730,16 @@ export interface ShellMove {
    * Each bot asked for, with its name as the move began. `removedThere`: it had left here, and a
    * person on the engine this computer joined removed it since, so it is in neither place.
    * `otherJoin`: this join cannot confirm the arrival. Check on the original computer.
+   * `closedToAll`: it moved, and was closed to some of this engine's bots; there it takes messages
+   * from no other bot.
    */
-  bots: { id: string; name: string; removedThere?: true; otherJoin?: string }[];
+  bots: {
+    id: string;
+    name: string;
+    removedThere?: true;
+    otherJoin?: string;
+    closedToAll?: true;
+  }[];
   moved: number;
   state: "moving" | "moved" | "stopped";
   /** The engine this computer joined has yet to allow the bot moving now: the move waits for it. */
