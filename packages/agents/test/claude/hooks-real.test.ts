@@ -601,7 +601,8 @@ describe.skipIf(PROGRAM === "")("what a session kept to the bot's folder loads a
   for (const where of ["the person's message", "a skill's text", "a skill's arguments"]) {
     it.each([
       { ownFolderOnly: true, what: "isn't read" },
-      { ownFolderOnly: false, what: "is" },
+      // Not every version reads one in a skill's arguments in an ordinary session.
+      ...(where === "a skill's arguments" ? [] : [{ ownFolderOnly: false, what: "is" }]),
     ])(
       `#4187: with ownFolderOnly $ownFolderOnly, a file elsewhere named with @ in ${where} $what`,
       { timeout },
