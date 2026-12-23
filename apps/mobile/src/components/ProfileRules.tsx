@@ -27,6 +27,7 @@ import {
   foregroundStyle,
   frame,
   listRowBackground,
+  multilineTextAlignment,
   scrollContentBackground,
   shapes,
   tint,
@@ -401,7 +402,12 @@ export function ProfileRules({
             const lines = (
               <HStack spacing={12}>
                 <UIImage systemName="plus.circle.fill" color={c.accent} />
-                <VStack alignment="leading" spacing={2}>
+                {/* A menu's label centres the lines of a text that wraps. */}
+                <VStack
+                  alignment="leading"
+                  spacing={2}
+                  modifiers={[multilineTextAlignment("leading")]}
+                >
                   <Words>{line.title}</Words>
                   {line.detail !== null && (
                     <Words color="text-muted" sub>
