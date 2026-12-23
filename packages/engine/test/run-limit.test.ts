@@ -650,7 +650,7 @@ describe("a one-time routine past its bot's daily run limit", () => {
     });
   });
 
-  it("#4808: each has a line of its own, which is the day's; Run now runs it, and one set to another time is no longer marked", () => {
+  it("#4808: each has a line of its own, apart from the day's, which still comes once; Run now runs it, and one set to another time is no longer marked", () => {
     const e = engine();
     const from = bookedInRun(e);
     const first = booked(e, from);
@@ -658,12 +658,23 @@ describe("a one-time routine past its bot's daily run limit", () => {
     const second = booked(e, from);
     e.limit(1);
     for (const id of [first, second]) expect(e.fire(id).status).toBe("skipped-run-limit");
-    const said = () => e.told().map(({ text }) => text.replace(/^.*, so /u, ""));
-    const named = [first, second].map((id) => `${e.checkIn(id).name} didn't run.`);
+    const said = () => e.told().map(({ text }) => text);
+    const named = [first, second].map(
+      (id) => `Otto reached its daily run limit, so ${e.checkIn(id).name} didn't run.`,
+    );
     expect(said()).toEqual(named);
-    // The day's line was said with the first: a repeating routine skipped since says nothing more.
-    expect(e.fire(e.routine(HOURLY)).status).toBe("skipped-run-limit");
-    expect(said()).toEqual(named);
+    // Read back after a restart, each is still a line of its own, with no line an app draws.
+    e.reopen();
+    expect(e.told().map(({ line, runsUsed }) => ({ line, runsUsed }))).toEqual([
+      { line: null, runsUsed: 1 },
+      { line: null, runsUsed: 1 },
+    ]);
+    // A repeating routine skipped later says the day's line, and nothing after it says it again.
+    const hourly = e.routine(HOURLY);
+    expect(e.fire(hourly).status).toBe("skipped-run-limit");
+    expect(said()).toEqual([...named, LINE("1 run")]);
+    e.fire(hourly);
+    expect(said()).toEqual([...named, LINE("1 run")]);
     e.commit("checkin.run", { checkInId: first });
     expect(row(e, first)).toMatchObject({ enabled: false, lastStatus: "sent" });
     expect(row(e, first).notRun).toBeUndefined();

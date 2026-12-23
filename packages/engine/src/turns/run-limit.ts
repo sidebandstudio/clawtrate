@@ -65,6 +65,9 @@ export interface RunLimitView {
   runsUsedTold(botId: string, runs: number, since: number): boolean;
 }
 
+/** The kind a one-time routine's own line keeps, so it is never taken for the day's line. */
+export const ROUTINE_SKIPPED_LINE = "run-limit-routine-skipped";
+
 export const runLimitView = (db: DatabaseSync): RunLimitView => ({
   runsBetween: (botId, { from, to }) =>
     Number(db.prepare(RUNS_BETWEEN).get({ bot: botId, from, to })?.runs),
@@ -72,7 +75,8 @@ export const runLimitView = (db: DatabaseSync): RunLimitView => ({
     db
       .prepare(
         `SELECT 1 FROM messages JOIN tasks ON tasks.id = messages.task_id
-         WHERE messages.runs_used >= ? AND messages.created_at >= ? AND tasks.bot_id = ? LIMIT 1`,
+         WHERE messages.runs_used >= ? AND messages.created_at >= ? AND tasks.bot_id = ?
+           AND messages.line_json IS NULL LIMIT 1`,
       )
       .get(runs, since, botId) !== undefined,
 });
@@ -150,9 +154,10 @@ export function personBegan(state: StateView, turn: Turn | undefined): boolean {
 /**
  * The line in the bot's main chat that says its runs are used, the first time that stops something
  * in a day, and once more when a limit raised since is used too. A one-time routine skipped there
- * (`once`) has no other run, so each has a line of its own that names it, as at the weekly limit,
- * and that line counts as the day's. `runsUsed` tells an app what the line is; `line` stays empty,
- * since an app from before hides a kind it doesn't know.
+ * (`once`) has no other run, so each has a line of its own that names it, apart from the day's, as
+ * at the weekly limit: it keeps `ROUTINE_SKIPPED_LINE` as its line, which no app is sent.
+ * `runsUsed` tells an app what the line is; `line` stays empty, since an app from before hides a
+ * kind it doesn't know.
  */
 export function runsUsedLine(
   state: StateView,
@@ -174,6 +179,9 @@ export function runsUsedLine(
       : `${bot.name} has used its ${runs(bot)} for today. ` +
         "Routines and other bots can start it again tomorrow.",
     runsUsed: bot.runsADay,
+    ...(once && {
+      routineSkipped: { kind: ROUTINE_SKIPPED_LINE, checkInId: once.id, name: once.name },
+    }),
   };
   return [{ kind: "message.sent", taskId: main.id, payload }];
 }
