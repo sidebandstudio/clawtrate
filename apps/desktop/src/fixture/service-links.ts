@@ -28,7 +28,7 @@
 //   browser    offered, and Slack open in the browser
 //   confirm    offered, and back from Slack with Harbour Press, to choose a bot and link
 //   move       as linked, and back from Slack in Harbour Press again: linking moves Otto's link
-//   command    offered, and Discord allowed: waiting for /clawtrate link
+//   direct     offered, and back from Discord, to choose a bot for the direct messages there
 //   place      offered, and /clawtrate link used in #rota, to confirm
 //   made       Otto linked to your Slack messages, before this window opened
 //   admin      offered, and Slack said before then that its admin has to approve the app first
@@ -80,7 +80,7 @@ const SCENES = [
   "browser",
   "confirm",
   "move",
-  "command",
+  "direct",
   "place",
   "made",
   "admin",
@@ -141,7 +141,7 @@ const RAES: ServiceLink = {
   botId: "quartermaster",
   by: "Rae",
 };
-const DESK: OwnLink = {
+export const DESK: OwnLink = {
   ...SLACK,
   id: "link-desk",
   placeId: "C0DESK",
@@ -212,6 +212,14 @@ const BACK_FROM_SLACK: Confirming = {
   step: "confirm",
   request: "request-slack",
   ...placeOf(SLACK),
+  chosenAt: null,
+  laterIgnored: false,
+};
+/** Who the person is there is all Discord says: that alone gives their direct messages. */
+const BACK_FROM_DISCORD: Confirming = {
+  step: "confirm",
+  request: "request-discord",
+  ...placeOf(ANSWERS.discord),
   chosenAt: null,
   laterIgnored: false,
 };
@@ -306,8 +314,8 @@ function sceneState(scene: ServicesScene, bots: readonly { id: string }[]): Serv
       return { ...base, linking: BACK_FROM_SLACK };
     case "move":
       return { ...base, links: [SLACK, DISCORD], linking: BACK_FROM_SLACK };
-    case "command":
-      return { ...base, linking: { step: "command", service: "discord", person: "sam.rows" } };
+    case "direct":
+      return { ...base, linking: BACK_FROM_DISCORD };
     case "place":
       return {
         ...base,
@@ -384,8 +392,9 @@ export function servicesStep(
 }
 
 /**
- * The link commands, answered as an engine would: Slack opens in the browser and comes back with
- * its workspace; Discord waits for its command; a link is made, moved or ended at once.
+ * The link commands, answered as an engine would: the person comes back from Slack with its
+ * workspace, and from Discord with their direct messages there; a link is made, moved or ended at
+ * once.
  */
 export function servicesCommand(
   command: BridgeCommand,
@@ -406,7 +415,7 @@ export function servicesCommand(
             ? says === "wait"
               ? { step: "browser", service: "slack" }
               : BACK_FROM_SLACK
-            : { step: "command", service: "discord", person: "sam.rows" },
+            : BACK_FROM_DISCORD,
       });
       return Promise.resolve();
     case "linkServiceChannel":

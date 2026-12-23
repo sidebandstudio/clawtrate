@@ -4,7 +4,13 @@
 // it. On a Mac the app stays in the Dock after its last window closes, with bots here or without.
 // Windows and Linux quit when their last window closes.
 
-import { noticeName, type ClawtrateState, type NoticeTarget } from "@clawtrate/core";
+import {
+  noticeName,
+  openServiceWaits,
+  waitsForPerson,
+  type ClawtrateState,
+  type NoticeTarget,
+} from "@clawtrate/core";
 import type { ComputerActivity } from "@clawtrate/engine";
 import type { EngineClient } from "@clawtrate/engine-client";
 import type { MachinesRuntime } from "../host/machines.ts";
@@ -229,7 +235,7 @@ export function menuBarOf(
   const working = engines.flatMap(workingBotIds).length;
   const waiting = engines.flatMap(({ bots, tasksByBot, connection }) =>
     bots.flatMap((bot) => {
-      const task = tasksByBot[bot.id]?.find((task) => task.status === "waiting");
+      const task = tasksByBot[bot.id]?.find(waitsForPerson);
       return task ? [{ bot, task, gatewayId: connection.gatewayId }] : [];
     }),
   );
@@ -248,7 +254,8 @@ export function menuBarOf(
         botId: bot.id,
         taskKey: task.key,
         sessionId: first.task.sessionId,
-        card: task.waitingFor ?? null,
+        // What waits from Slack or Discord is a yes or a no too (#4187).
+        card: task.waitingFor ?? (openServiceWaits(task).length > 0 ? "approval" : null),
       },
     });
   }

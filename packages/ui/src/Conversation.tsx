@@ -36,13 +36,16 @@ import {
   LIVE_UPDATES_NOT_STARTED,
   mainTaskKey,
   noReplyWords,
+  openServiceWaits,
   readingContextOf,
   saidErrorRows,
+  serviceWaitId,
   starterAsk,
   unansweredMessage,
   updateNoticeLine,
   updateNoticeScope,
   userMessageAfter,
+  waitsForPerson,
 } from "@clawtrate/core";
 import { refreshNoteWords } from "./StatusStrip.tsx";
 import { holdFiles } from "./unsent-here.ts";
@@ -109,9 +112,15 @@ import {
   focusPending,
   oldestPending,
   OpenTaskContext,
+  openWaits,
   pendingCards,
+  ServiceWaitsContext,
   TrailingCards,
+  useServiceWaits,
 } from "./cards/index.ts";
+import { waitTitle } from "./cards/service-card-words.ts";
+import type { ShownWait } from "./cards/service-waits.ts";
+import { SERVICE_NAMES } from "./connections/service-words.ts";
 import { approvalView, questionName } from "./cards/model.ts";
 import { cardDomId } from "./cards/placement.ts";
 import {
@@ -291,6 +300,11 @@ const Turn = memo(function Turn({
     >
       {item.replyTo && <ReplyQuote item={item} />}
       {item.answers && <QuestionQuote item={item} />}
+      {item.via && (
+        <div className="msg-caption" data-over="" data-testid="message-via">
+          <span>From {SERVICE_NAMES[item.via]}</span>
+        </div>
+      )}
       {role === "assistant" ? (
         <>
           <ItemFeed itemId={item.id} />
@@ -1758,6 +1772,8 @@ type LiveOptions = {
   may: { canApprove: boolean; canAnswer: boolean };
   /** Ask for the interactive tier; null where the host never asks (pinned read-only). */
   onRequestAccess: (() => void) | null;
+  /** What waits for the person here from Slack and Discord (`openWaits`). */
+  services?: ReturnType<typeof openWaits>;
   /** Bring the running action's card into view; false when there is none. */
   onShowAction: (callId: string) => boolean;
   onReview: () => void;
@@ -2052,7 +2068,8 @@ export function buildLive(
   if (nextAt !== null)
     endingsBefore.set(nextAt, [...(endingsBefore.get(nextAt) ?? []), ...liveBlock]);
 
-  const needsYou = oldestPending(transcript, options.may) !== null;
+  const { services = [] } = options;
+  const needsYou = oldestPending({ ...transcript, services }, options.may) !== null;
   return {
     bot,
     foot,
@@ -2080,9 +2097,14 @@ function needsYouOf(
   may: { canApprove: boolean; canAnswer: boolean },
   /** On a device that isn't the owner's, the computer the bots live on (`allowedOn`). */
   on: string | undefined,
+  waits: readonly ShownWait[],
 ): { line: NeedsYou; title: string } | null {
   if (!transcript) return null;
-  const oldest = oldestPending(transcript, may);
+  const oldest = oldestPending({ ...transcript, services: openWaits(waits) }, may);
+  if (oldest?.kind === "service") {
+    const text = waitTitle(waits.find((wait) => serviceWaitId(wait.seq) === oldest.id)!);
+    return { line: { kind: "approval", text }, title: text };
+  }
   if (oldest?.kind === "approval") {
     const card = transcript.approvals.find((card) => card.id === oldest.id)!;
     if (card.action?.computer) {
@@ -2543,14 +2565,25 @@ export function Conversation({
 
   const active = currentRun(transcript);
   const { canApprove, canAnswer } = connection;
+  // What waits here from Slack and Discord, beside the run's own requests (#4187).
+  const serviceLinks = useClawtrateSelector((s) => s.serviceLinks);
+  const serviceWaits = useServiceWaits(task, transcript?.runs, connection, serviceLinks);
+  const services = useMemo(() => openWaits(serviceWaits.waits), [serviceWaits.waits]);
   const review = useCallback(() => {
-    const oldest = transcript ? oldestPending(transcript, { canApprove, canAnswer }) : null;
+    const oldest = transcript
+      ? oldestPending({ ...transcript, services }, { canApprove, canAnswer })
+      : null;
     if (oldest) focusPending(oldest);
-  }, [transcript, canApprove, canAnswer]);
+  }, [transcript, services, canApprove, canAnswer]);
   // While the approval itself is on screen, the "Needs you" pill doesn't repeat it. The strip
   // above the box stays, so the card doesn't move as it comes into view (#3576).
-  const oldestCard = transcript ? oldestPending(transcript, { canApprove, canAnswer }) : null;
-  const approvalDomId = oldestCard?.kind === "approval" ? cardDomId(oldestCard) : null;
+  const oldestCard = transcript
+    ? oldestPending({ ...transcript, services }, { canApprove, canAnswer })
+    : null;
+  const approvalDomId =
+    oldestCard?.kind === "approval" || oldestCard?.kind === "service"
+      ? cardDomId(oldestCard)
+      : null;
   const [approvalInView, setApprovalInView] = useState(false);
   useEffect(() => {
     setApprovalInView(false);
@@ -2568,8 +2601,11 @@ export function Conversation({
   // task, or once the task is read and no longer waits on that card.
   const cardArrival = useRef<CardArrival | null>(null);
   const arrivalKey = task?.key ?? null;
-  const taskWaits = task?.status === "waiting";
-  const askingId = task?.asking?.requestId;
+  const taskWaits = task !== null && waitsForPerson(task);
+  const askingIds = [
+    task?.asking?.requestId,
+    ...(task ? openServiceWaits(task).map(({ seq }) => serviceWaitId(seq)) : []),
+  ];
   useEffect(() => {
     const taken = arrivalKey === null ? null : takeCardArrival(arrivalKey);
     if (taken) cardArrival.current = taken;
@@ -2579,7 +2615,9 @@ export function Conversation({
       return;
     }
     const { requestId } = cardArrival.current;
-    const pending = transcript ? pendingCards(transcript, { canApprove, canAnswer }) : [];
+    const pending = transcript
+      ? pendingCards({ ...transcript, services }, { canApprove, canAnswer })
+      : [];
     const card =
       requestId === undefined ? pending[0] : pending.find((each) => each.id === requestId);
     if (card) {
@@ -2587,7 +2625,7 @@ export function Conversation({
       requestAnimationFrame(() => focusPending(card));
     } else if (
       transcript?.status === "ready" &&
-      (requestId === undefined ? !taskWaits : askingId !== requestId)
+      (requestId === undefined ? !taskWaits : !askingIds.includes(requestId))
     )
       cardArrival.current = null;
   });
@@ -2606,6 +2644,7 @@ export function Conversation({
       current,
       interactive,
       may: { canApprove, canAnswer },
+      services,
       onRequestAccess: mayRequestAccess
         ? () => void send({ type: "requestAccess" }).catch(() => {})
         : null,
@@ -2623,6 +2662,7 @@ export function Conversation({
       interactive,
       canApprove,
       canAnswer,
+      services,
       mayRequestAccess,
       send,
       onShowAction,
@@ -2641,10 +2681,18 @@ export function Conversation({
     shallowEqual,
   );
   const needs =
-    bot && needsYouOf(bot, bots, transcript, { canApprove, canAnswer }, allowedOn(connection));
+    bot &&
+    needsYouOf(
+      bot,
+      bots,
+      transcript,
+      { canApprove, canAnswer },
+      allowedOn(connection),
+      serviceWaits.waits,
+    );
   const lifecycle = bot ? lifecycleWords(bot, active, ended, needs?.title) : null;
   const waiting = useMemo(
-    () => bots.filter((each) => tasksByBot[each.id]?.some((task) => task.status === "waiting")),
+    () => bots.filter((each) => tasksByBot[each.id]?.some(waitsForPerson)),
     [bots, tasksByBot],
   );
   const announcer = useAnnouncer(
@@ -2685,6 +2733,8 @@ export function Conversation({
       : connection.upgrade.status === "pending"
         ? "Access requested"
         : null,
+    // No run waits on it, so the run's own words never say it.
+    oldestCard?.kind === "service" ? (needs?.title ?? null) : null,
   ];
   const finished = ended?.state === "completed" && ended.outcomeKnown ? ended : null;
   const now = {
@@ -3025,7 +3075,9 @@ export function Conversation({
         wrap={setTranscriptWrap}
       >
         <ReplyFiles taskKey={task.key} transcript={transcript} connection={connection}>
-          <ChatDocuments transcript={transcript}>{body}</ChatDocuments>
+          <ServiceWaitsContext.Provider value={serviceWaits}>
+            <ChatDocuments transcript={transcript}>{body}</ChatDocuments>
+          </ServiceWaitsContext.Provider>
           {folder && (
             <MissingFolder
               botId={bot.id}
