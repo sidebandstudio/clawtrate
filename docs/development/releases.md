@@ -260,7 +260,7 @@ The first Windows beta has no public predecessor. Its trial starts from a privat
 
 ### What's new on the download page
 
-The same lists reach the app: the site also writes them to `whats-new.json` beside each Beta feed, which Settings → Updates reads when someone checks for an update, to show what the offered build and any skipped ones add.
+The site writes the lists to `whats-new.json` beside each Beta feed. It leaves off the closing pull request numbers in that file and keeps the links on the download page. When someone checks for an update, Settings → Updates reads the file to show what the offered build and any skipped ones add.
 
 The download page lists what each of the newest betas added, in a section a visitor opens. It reads that from each release's page on GitHub: the last line reading `What's new:` and the `- ` lines after it, so the list goes at the end of the notes. `pnpm release:beta` does not write that list, so whoever publishes a beta adds it to the release's notes afterwards (one line per change a person would notice, ending with the pull request's number as `(#123)`; at most 30 lines of at most 200 characters are read), then runs `gh workflow run site.yml --ref main` so the page is assembled again. A release with no such list is left off the page.
 
