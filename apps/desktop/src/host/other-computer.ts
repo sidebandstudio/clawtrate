@@ -701,7 +701,7 @@ export function botHome(
   current: boolean,
   state: ClawtrateState,
 ): BotHome {
-  const { connection, discovery, engineUpdate, bots, tasksByBot, sidebar } = state;
+  const { connection, discovery, engineUpdate, bots, cantMakeBots, tasksByBot, sidebar } = state;
   const connected = connection.status === "connected" && connection.gatewayId !== null;
   const { tasksRead } = discovery;
   const read =
@@ -718,6 +718,7 @@ export function botHome(
     ...(connected && connection.serverVersion && { engineVersion: connection.serverVersion }),
     ...(engineUpdate && { engineUpdate }),
     ...(sidebar && { sidebar }),
+    ...(cantMakeBots && { cantMakeBots }),
     bots: connected ? bots : bots.map(savedBot),
     tasksByBot: connected
       ? tasksByBot

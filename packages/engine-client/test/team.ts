@@ -1,0 +1,63 @@
+// A real engine with a team, for the tests of what each person may do: stand-in people, no real ones.
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type { ScriptStep } from "@clawtrate/agents";
+import type { ClawtrateState } from "@clawtrate/core";
+import { addDevice, addPerson, testRecord } from "../../engine/test/helpers.ts";
+import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
+
+const WAITS: ScriptStep[] = [{ type: "pause", ms: 600_000 }];
+const sleep = () => new Promise<void>(() => {});
+
+/** An engine with one bot, on which the owner has a chat, and the owner's app there. */
+export async function alone() {
+  const e = await engine([[{ type: "say", pieces: ["Done."] }]]);
+  const me = await peer(e.address);
+  const botId = await bot(me);
+  const { key } = await me.apply({ type: "newTask", botId, label: "Plan" });
+  await say(me, key, "Go");
+  await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
+  return { e, me, botId, key };
+}
+
+export async function say(who: Peer, key: string, text: string) {
+  await who.apply({ type: "openSession", key });
+  await who.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+}
+
+/**
+ * The same engine with a team: the owner's app, and Sam's, a Member or a Manager, whose own chat is
+ * `own`. With `asks` false the bot's program can't be held to ask first, so no Member can use it.
+ */
+export async function team(asks = true, role: "member" | "manager" = "member") {
+  const { e, me, botId, key } = await alone();
+  me.client.stop();
+  await e.close();
+  const path = join(e.home, "record.sqlite");
+  const record = testRecord(path);
+  const db = new DatabaseSync(path);
+  addPerson(db, "sam", role);
+  const credential = addDevice(record, db, "sam", [
+    "read",
+    "operate",
+    ...(role === "manager" ? (["manage"] as const) : []),
+  ]);
+  /** One of the owner's kind of devices, from before the team, that nobody was given. */
+  const unmarked = addDevice(record, db, null, ["read", "operate"]);
+  db.close();
+  record.close();
+  const agent = { clock: { sleep }, capabilities: { asksEveryTime: asks } };
+  const shared = await engine([WAITS, WAITS], { home: e.home, agent });
+  const [owner, sam] = [await peer(shared.address), await peer(shared.address, { credential })];
+  await connected(owner.client);
+  await connected(sam.client);
+  const { key: own } = await sam.apply({ type: "newTask", botId, label: "Mine" });
+  await until(sam.client, (state) => row(state, own));
+  return { address: shared.address, owner, sam, credential, unmarked, botId, key, own };
+}
+
+/** A chat as the sidebar has it. */
+export const row = (state: ClawtrateState, key: string) =>
+  Object.values(state.tasksByBot)
+    .flat()
+    .find((task) => task.key === key);

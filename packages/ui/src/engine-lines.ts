@@ -402,6 +402,10 @@ export function engineLineWords(
       return plain(routineLineWords(line, bot, working));
     case "accounts-ended":
       return plain(accountsEndedWords(line, bot, machine));
+    case "run-stopped":
+      return plain(
+        `${line.you ? "You" : (line.name ?? (line.owner ? "The owner" : "Someone else"))} stopped this.`,
+      );
     default:
       return null;
   }

@@ -1057,6 +1057,8 @@ export type PersonShown = {
   owner?: true;
   /** The person this connection's device belongs to. */
   you?: true;
+  /** Nobody known: a message came from a device nobody marked. */
+  unknown?: true;
 };
 
 export type TranscriptItem = {
@@ -1943,9 +1945,10 @@ export type EngineLine =
     }
   /**
    * `run-stopped`: with a team, who stopped the run `turnId`: the owner (`owner`), or the person
-   * `name` was then. Its item has no time: it belongs to the run.
+   * `name` was then, with `you` when it was this person. Its item has no time: it belongs to the
+   * run.
    */
-  | { kind: "run-stopped"; turnId: string; name?: string; owner?: true };
+  | { kind: "run-stopped"; turnId: string; name?: string; owner?: true; you?: true };
 
 /**
  * What a press on a proposal's card wrote (`brief-proposed` `receipt`): a brief turned on, or the
@@ -2166,6 +2169,8 @@ export type BotHome = {
   /** Where that engine's own update stands, as `engineUpdate` says it where the bots live. */
   engineUpdate?: EngineUpdateState;
   bots: Bot[];
+  /** This person makes no bot there (`ClawtrateState.cantMakeBots`). */
+  cantMakeBots?: true;
   tasksByBot: Record<string, Task[]>;
   sidebar?: SidebarState;
 };
@@ -2231,6 +2236,8 @@ export type ClawtrateState = {
   workMachines?: WorkMachine[];
   /** On such an engine, only once it says its bots can work on one: nothing offers that before. */
   botsElsewhere?: true;
+  /** With a team, this person makes no bot on this engine, also where it has none yet. */
+  cantMakeBots?: true;
   /** On the engine, the import running there, while one runs. */
   engineImport?: EngineImport;
   /** On an engine that moves this computer's bots to another it joined: whether it has, and the move. */

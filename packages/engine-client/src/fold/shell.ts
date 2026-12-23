@@ -448,6 +448,7 @@ export function foldShell(
   const tunnel = looked ? { on, available } : undefined;
   const sameTunnel = JSON.stringify(tunnel) === JSON.stringify(state.connection.tunnel);
   const ownersDevice = shell.ownersDevice === true;
+  const makesNone = shell.cantMakeBots === true;
   const sameOwner = ownersDevice === (state.connection.ownersDevice === true);
   // The Google accounts, to the engine's owner alone.
   const connections = connectionsOf(state, shell, bots);
@@ -469,6 +470,7 @@ export function foldShell(
     sameOwner &&
     sameMachines &&
     elsewhere === (state.botsElsewhere === true) &&
+    makesNone === (state.cantMakeBots === true) &&
     sameWork &&
     sameJoining
   )
@@ -476,7 +478,7 @@ export function foldShell(
   // An import that ended leaves the state, and so does work an engine no longer sends.
   const { connections: _accounts, serviceLinks: _links, workMachines: _machines, ...base } = state;
   const { engineImport: _ended, engineWork: _work, joining: _joins, ...others } = base;
-  const { botTeams: _teams, botsElsewhere: _elsewhere, ...rest } = others;
+  const { botTeams: _teams, botsElsewhere: _elsewhere, cantMakeBots: _none, ...rest } = others;
   const { lan: _gone, tunnel: _tunnel, ownersDevice: _was, ...connection } = state.connection;
   return {
     ...rest,
@@ -485,6 +487,7 @@ export function foldShell(
     ...(botTeams && { botTeams: sameTeams ? state.botTeams! : botTeams }),
     ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
     ...(elsewhere && { botsElsewhere: true as const }),
+    ...(makesNone && { cantMakeBots: true as const }),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
     discovery: sameDiscovery ? held : discovery,

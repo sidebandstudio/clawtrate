@@ -136,6 +136,7 @@ import {
   removeQuote,
   takeQuotes,
   useQuotes,
+  type QuotePlace,
 } from "./quotes.ts";
 import { QuoteAction } from "./ReplyQuotes.tsx";
 import { QuoteChips, QUOTE_WORDS } from "./SentQuotes.tsx";
@@ -153,6 +154,7 @@ import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLin
 import { draggedThread } from "./thread-links.ts";
 import type { PageRequest } from "./work/InteractivePage.tsx";
 import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
+import { namedAfter, takesChats } from "./whose.ts";
 import { chatScope } from "./appearance/designer/theme-chat.ts";
 import {
   THEME_ROW,
@@ -249,6 +251,35 @@ export function followDraft(
   keepFiles(scope, from, []);
   moveQuotes(gatewayId, from, to);
   return true;
+}
+
+/**
+ * A message taken back while its chat has no composer: its words, tasks, files and passages go into
+ * the draft kept there, ahead of what it holds, as the composer puts them (`onTakenBack`).
+ */
+export function keepTakenBack(
+  scope: string | null,
+  place: QuotePlace,
+  message: OutgoingMessage,
+  back: { text: string; attachments: AttachmentInfo[]; links?: string[] },
+): void {
+  const home = draftHome(`${scope ?? ""}|${place.taskKey}`);
+  const taken = recalled(back.text);
+  bringBack(place, taken.quotes, message.quotes);
+  const typed = { text: readDraft(home), handTo: readDraftHandTo(home) };
+  const kept = givenBack({ text: taken.words, handTo: null }, typed);
+  writeDraft(home, kept.typed.trim() ? `${kept.refused}\n\n${kept.typed}` : kept.refused);
+  writeDraftHandTo(home, kept.handTo);
+  writeDraftTasks(home, [...new Set([...readDraftTasks(home), ...(back.links ?? [])])]);
+  const task = home.slice(home.indexOf("|") + 1);
+  const ids = back.attachments.map(({ id }) => id);
+  keepFiles(scope, task, [
+    ...keptFilesOf(scope, task).filter((file) => !file.info || !ids.includes(file.info.id)),
+    ...back.attachments.map((info) => ({ ...attachedAs(info), onEngine: true as const })),
+  ]);
+  // A composer drawn again meanwhile reads them.
+  draftWritten(home);
+  draftWritten(`files:${home}`);
 }
 
 function readDraftList(key: string): string[] {
@@ -1306,10 +1337,11 @@ export function Composer({
    * refuses it, the words and files come back, ahead of anything typed since. `pastWeek`: Send
    * once anyway, past its bot's weekly limit.
    */
+  const newTasks = takesChats(bot);
   const sendAs = useCallback(
     async (how: SendMode | "new-task", quoteOnly = false, pastWeek = false) => {
       // While the message goes to another bot, no new task of this one is offered, by its keys too.
-      if (how === "new-task" && handTo !== null) return;
+      if (how === "new-task" && (handTo !== null || !newTasks)) return;
       // `/theme` at the very start of the box, with nothing else to send, where the engine can
       // ask a question: never a message. Anywhere else it is sent as any message is.
       const theme =
@@ -1702,6 +1734,7 @@ export function Composer({
       bridge,
       bot.id,
       bot.name,
+      newTasks,
       taskKey,
       draftKey,
       setText,
@@ -2012,7 +2045,9 @@ export function Composer({
     }
     // A bot chosen at the very start goes in front as the bot the message goes to, its "@" and
     // what was typed after it leaving the words.
-    const goesTo = handToOf(row, picker, text, handToOffered && tokens.length === 0 && !handTo);
+    const named = bots.find((each) => each.id === row.botId);
+    const offered = handToOffered && tokens.length === 0 && !handTo;
+    const goesTo = handToOf(row, picker, text, offered && (!named || takesChats(named)));
     if (goesTo !== null) {
       setText(text.slice(caret).replace(/^\s+/, ""));
       caretAt.current = 0;
@@ -2440,11 +2475,12 @@ export function Composer({
           ? holdLabel
           : sendName(view.mode);
   const shelf = shelfMessages(transcript);
-  for (const message of shelf) {
+  for (const [index, message] of shelf.entries()) {
     rows.push(
       <ShelfRow
         key={message.id}
         message={message}
+        by={namedAfter(message, shelf[index - 1])}
         machines={workMachines}
         taskKey={taskKey}
         stopping={view.stopping}
@@ -2677,7 +2713,7 @@ export function Composer({
     menu === "send" || view.menu === "idle" || handTo !== null
       ? [
           { kind: "item", label: "Send", hint: "↵", onSelect: () => pick("send") },
-          ...(handTo !== null
+          ...(handTo !== null || !newTasks
             ? []
             : [
                 {
@@ -2721,12 +2757,16 @@ export function Composer({
                   onSelect: () => pick("queue"),
                 },
               ]),
-          {
-            kind: "item",
-            label: "Start as new task",
-            hint: "⇧⌘↵",
-            onSelect: () => pick("new-task"),
-          },
+          ...(newTasks
+            ? [
+                {
+                  kind: "item" as const,
+                  label: "Start as new task",
+                  hint: "⇧⌘↵",
+                  onSelect: () => pick("new-task"),
+                },
+              ]
+            : []),
         ];
 
   function pick(how: SendMode | "new-task") {
@@ -3320,6 +3360,7 @@ function isLive(run: Run): boolean {
  */
 export function ShelfRow({
   message,
+  by = null,
   machines,
   taskKey,
   stopping,
@@ -3330,8 +3371,11 @@ export function ShelfRow({
   onNotice,
   engine = false,
   offline = false,
+  closed = false,
 }: {
   message: OutgoingMessage;
+  /** With a team, someone else's name, over the first of their messages in a row. */
+  by?: string | null;
   machines?: readonly WorkMachine[] | undefined;
   taskKey: string;
   stopping: boolean;
@@ -3348,6 +3392,8 @@ export function ShelfRow({
    * cannot hold the message it answers, so its words would go back without it.
    */
   engine?: boolean;
+  /** The bot takes none of this person's messages: nothing sends one, now or again. */
+  closed?: boolean;
   /** Runs an action whose control then goes away, keeping focus somewhere useful. */
   act: (action: () => unknown) => void;
   /** Edit: the held message's words and files, held again, back where it was written. */
@@ -3387,7 +3433,7 @@ export function ShelfRow({
           <span>{message.text}</span>
         </span>
         {/* Its files are gone: Send could only fail. The words say how to send it again. */}
-        {message.notSentReason !== "files-unavailable" && (
+        {message.notSentReason !== "files-unavailable" && !closed && (
           <button
             type="button"
             className="button"
@@ -3421,15 +3467,17 @@ export function ShelfRow({
           <b>Couldn't start</b> {message.error && <span>{message.error}</span>}{" "}
           <span>{message.text}</span>
         </span>
-        <button
-          type="button"
-          className="button"
-          data-size="sm"
-          {...writing}
-          onClick={() => send("retryMessage")}
-        >
-          Try again
-        </button>
+        {!closed && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            {...writing}
+            onClick={() => send("retryMessage")}
+          >
+            Try again
+          </button>
+        )}
         <button
           type="button"
           className="button"
@@ -3487,6 +3535,11 @@ export function ShelfRow({
     <div className="shelf-row" data-kind={message.status} data-testid="shelf-row">
       <span className="glyph" data-state="queued" aria-hidden="true" />
       <span className="shelf-text">
+        {by !== null && (
+          <span className="shelf-from" data-testid="message-from">
+            {by}
+          </span>
+        )}
         {wait?.removed ? (
           <b role="status" id={reasonId} data-wrap="">
             {label}
@@ -3498,25 +3551,31 @@ export function ShelfRow({
           {message.quotes?.map((q) => q.comment || q.text).join(" ")} {message.text}
         </span>
       </span>
-      {!going && canEdit && edit}
-      {!held && !stopping && !asking && steers && !wait?.removed && (
-        <button
-          type="button"
-          className="button"
-          data-size="sm"
-          {...writing}
-          onFocus={() => {
-            steering.current = true;
-          }}
-          onBlur={() => {
-            steering.current = false;
-          }}
-          onClick={() => send("sendQueuedNow")}
-        >
-          Tell it now
-        </button>
-      )}
-      {!going && (
+      {!going && canEdit && !message.cantChange && edit}
+      {!held &&
+        !message.cantChange &&
+        !stopping &&
+        !asking &&
+        steers &&
+        !closed &&
+        !wait?.removed && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            {...writing}
+            onFocus={() => {
+              steering.current = true;
+            }}
+            onBlur={() => {
+              steering.current = false;
+            }}
+            onClick={() => send("sendQueuedNow")}
+          >
+            Tell it now
+          </button>
+        )}
+      {!going && !message.cantChange && (
         <button
           type="button"
           className="button"

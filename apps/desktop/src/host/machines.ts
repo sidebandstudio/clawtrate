@@ -360,6 +360,7 @@ export function withCarried(own: ClawtrateState, held: ClawtrateState): Clawtrat
   return {
     ...own,
     ...(held.joining && { joining: held.joining }),
+    ...(held.cantMakeBots && { cantMakeBots: true }),
     bots: held.bots,
     tasksByBot: held.tasksByBot,
     transcripts,
@@ -1009,6 +1010,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           home.replaced !== last.replaced ||
           home.connecting !== last.connecting ||
           home.bots !== last.bots ||
+          home.cantMakeBots !== last.cantMakeBots ||
           home.tasksByBot !== last.tasksByBot ||
           home.sidebar !== last.sidebar
         );

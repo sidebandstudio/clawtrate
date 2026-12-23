@@ -36,6 +36,7 @@ import { ThemeEditor, chooseTheme, type ThemeEditorHandle } from "./appearance/t
 import { appearanceStore, SESSION_LINE } from "./appearance/store.ts";
 import { RailNoticeLine, useActionRunner } from "./RailActions.tsx";
 import { couldnt } from "./task-menu.ts";
+import { makesBots, makesBotsSomewhere } from "./whose.ts";
 import { StudioNotice } from "./appearance/designer/StudioNotice.tsx";
 import { useBridge, useCommand } from "./bridge.tsx";
 import { Conversation } from "./Conversation.tsx";
@@ -640,7 +641,8 @@ export function Shell({
   });
   // Another machine can still make a bot while this one is offline or read-only.
   const multipleHomes = !!state.botHomes;
-  const canOpenNewBot = interactive || multipleHomes;
+  const makesHere = makesBots(state);
+  const canOpenNewBot = (interactive || multipleHomes) && makesBotsSomewhere(state);
   const [newBot, setNewBot] = useState<"first" | "regular" | null>(null);
   const [firstPromptedTarget, setFirstPromptedTarget] = useState<number | null>(null);
   const focusCreatedComposer = useRef<{ botId: string; target: number } | null>(null);
@@ -2645,9 +2647,11 @@ export function Shell({
           engineRestarting={state.engineUpdate?.phase === "restarting"}
           settingsKeys={mac ? "⌘," : "Ctrl+,"}
           onNewBot={canOpenNewBot ? openNewBot : null}
-          onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
+          onDuplicateBot={
+            makesHere ? (each) => setDuplicating({ id: each.id, name: each.name }) : null
+          }
           onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
-          onImportBot={() => setImporting(true)}
+          onImportBot={makesHere ? () => setImporting(true) : null}
           importReason={importUnavailable(copyOffer(state.connection), state.connection)}
           duplicateReason={(name) =>
             copyUnavailable(name, copyOffer(state.connection), engineMachine(state.connection))
@@ -2889,7 +2893,11 @@ export function Shell({
                       : () => void send({ type: "requestAccess" }).catch(() => {})
                   }
                   onDeleteBot={askDelete}
-                  onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
+                  onDuplicateBot={
+                    makesHere
+                      ? (each) => setDuplicating({ id: each.id, name: each.name })
+                      : undefined
+                  }
                   onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
                   onMessageBot={messageFromPane}
                   onRoutines={(botId) => openRoutines({ ...ROUTINES_HOME, bot: botId })}
@@ -2919,7 +2927,7 @@ export function Shell({
             </PanelBoundary>
           )}
         </div>
-        {shortcuts && <ShortcutList onClose={() => setShortcuts(false)} />}
+        {shortcuts && <ShortcutList newBot={canOpenNewBot} onClose={() => setShortcuts(false)} />}
         {/* Above every screen, so an edit survives moving between them. */}
         <ThemePanel onSaved={sayInAppearance} />
         {searchOpen && (

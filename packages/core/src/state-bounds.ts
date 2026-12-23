@@ -852,7 +852,7 @@ const replyQuote = object<ReplyQuote>()({
   cut: FLAG,
   from: NAME,
 });
-const person = object<PersonShown>()({ name: NAME, owner: FLAG, you: FLAG });
+const person = object<PersonShown>()({ name: NAME, owner: FLAG, you: FLAG, unknown: FLAG });
 export const OUTGOING: Bound = object<OutgoingMessage>()({
   id: ID,
   retryGatewayId: ID,
@@ -1314,6 +1314,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
     turnId: ID,
     name: LINE_NAME,
     owner: FLAG,
+    you: FLAG,
   }),
 });
 const briefSource = union<BriefSource, "kind">("kind")({
@@ -2759,6 +2760,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     }),
   ),
   botsElsewhere: FLAG,
+  cantMakeBots: FLAG,
   connections: object<ConnectionsState>()({
     reviewed: NUMBER,
     accounts: list(

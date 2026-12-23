@@ -172,6 +172,7 @@ import {
   UNDO_SETTLE,
 } from "./task-menu.ts";
 import { isUnread } from "./unread.ts";
+import { makesBots, takesChats } from "./whose.ts";
 import {
   footWords,
   loadingWord,
@@ -877,6 +878,8 @@ function TaskRows({
     const settling = local?.settling.has(task.key) === true;
     // Something runs, is queued or waits: the circle settles nothing, and says why.
     const busy = isActive(task);
+    const offered = taskMenuItems(task, actions !== null);
+    const renames = !task.isMain && offered.includes("rename");
     // Under its routine's name, a run is told by when it ran, unless it has a name of its own:
     // runs from before the engine told whose name it is all have the routine's old one.
     const own =
@@ -920,19 +923,12 @@ function TaskRows({
               : `Last activity ${task.status === "running" ? "now" : rowTime(task.updatedAt, now)}`
           }
           onClick={() => !offline && onOpenTask(task)}
-          onDoubleClick={actions && !task.isMain ? () => actions.onRename(task) : undefined}
+          onDoubleClick={renames ? () => actions?.onRename(task) : undefined}
           onKeyDown={(event) => {
-            if (
-              event.key !== "F2" ||
-              event.altKey ||
-              event.metaKey ||
-              event.ctrlKey ||
-              !actions ||
-              task.isMain
-            )
+            if (event.key !== "F2" || event.altKey || event.metaKey || event.ctrlKey || !renames)
               return;
             event.preventDefault();
-            actions.onRename(task);
+            actions?.onRename(task);
           }}
           // Dragged onto a composer, the row links its thread there.
           draggable={linkOf(task) !== null}
@@ -978,7 +974,7 @@ function TaskRows({
             ) : null}
           </span>
         </button>
-        {actions && !task.isMain && (
+        {actions && offered.includes("archive") && (
           <button
             type="button"
             className="task-settle"
@@ -1229,6 +1225,7 @@ export const Rail = memo(function Rail({
 }) {
   const send = useCommand();
   const bridge = useBridge();
+  const cantMakeBots = useClawtrateSelector((state) => state.cantMakeBots);
   const now = useSyncExternalStore(railClock.minutes, railClock.minute, railClock.minute);
   /**
    * A bot's routine runs listed under it: every recent one with "Show sessions from other tools"
@@ -1613,6 +1610,7 @@ export const Rail = memo(function Rail({
 
   /** New task (F-054): an empty task under the bot, selected, with focus in its composer. */
   const newTask = (bot: Bot) => {
+    if (!takesChats(bot)) return;
     if (allBots.open) allBots.close();
     setMenu(null);
     // One create per activation: a second press while one is on its way does nothing.
@@ -1637,7 +1635,7 @@ export const Rail = memo(function Rail({
   /** After a task left the list: F-424's Main when it was the last, then focus where it was. */
   const afterRemoval = async (bot: Bot, task: Task, remaining: Task[], next: string | null) => {
     if (bridge.getState().botHomeId !== botHomeId) return;
-    if (remaining.length === 0) {
+    if (remaining.length === 0 && !bot.cantStartMain) {
       const { key } = await bridge.invoke({ type: "newMainTask", botId: bot.id });
       if (bridge.getState().botHomeId !== botHomeId) return;
       selection.selectTask(bot.id, key);
@@ -2147,7 +2145,8 @@ export const Rail = memo(function Rail({
         !event.shiftKey &&
         ((command && !event.altKey) || (event.altKey && !command)) &&
         interactive &&
-        selection.bot
+        selection.bot &&
+        takesChats(selection.bot)
       ) {
         event.preventDefault();
         newTask(selection.bot);
@@ -2508,8 +2507,9 @@ export const Rail = memo(function Rail({
     };
     const unreadTasks = tasks.filter((each) => isUnread(each, selection.unreadSeen));
     const only = tasks.length === 1 ? tasks[0]! : null;
+    const onlyItems = only ? taskMenuItems(only, interactive) : [];
     return tidy([
-      ...(interactive
+      ...(interactive && takesChats(bot)
         ? [
             {
               kind: "item" as const,
@@ -2590,7 +2590,7 @@ export const Rail = memo(function Rail({
                 },
           ]
         : []),
-      ...(interactive && only
+      ...(only && onlyItems.includes("rename")
         ? [
             {
               kind: "item" as const,
@@ -2691,7 +2691,7 @@ export const Rail = memo(function Rail({
             },
           ]
         : []),
-      ...(interactive && only && !only.isMain
+      ...(only && onlyItems.includes("archive")
         ? [
             { kind: "rule" as const },
             {
@@ -2705,6 +2705,10 @@ export const Rail = memo(function Rail({
                 archive(bot, only, trigger);
               },
             },
+          ]
+        : []),
+      ...(only && onlyItems.includes("delete")
+        ? [
             {
               kind: "item" as const,
               label: "Delete task…",
@@ -2916,30 +2920,39 @@ export const Rail = memo(function Rail({
   const archivedEntries = (task: ArchivedTask, shown: ShownStamp): MenuEntry[] => {
     const bot = bots.find((each) => each.id === task.botId);
     const trigger = menu?.trigger ?? null;
-    if (archivedMenuItems(interactive).length === 0 || !bot)
+    const items = archivedMenuItems(interactive, task);
+    if (items.length === 0 || !bot)
       return [{ kind: "head", title: task.title, lines: [SETTLED_WORDS.group] }];
-    return [
-      {
-        kind: "item",
-        label: TASK_MENU_WORDS.restore,
-        icon: <RestoreIcon />,
-        onSelect: () => {
-          setMenu(null);
-          restore(task);
-        },
-      },
+    return tidy([
+      ...(items.includes("restore")
+        ? [
+            {
+              kind: "item" as const,
+              label: TASK_MENU_WORDS.restore,
+              icon: <RestoreIcon />,
+              onSelect: () => {
+                setMenu(null);
+                restore(task);
+              },
+            },
+          ]
+        : []),
       { kind: "rule" },
-      {
-        kind: "item",
-        label: TASK_MENU_WORDS.delete,
-        icon: <TrashIcon />,
-        tone: "danger",
-        onSelect: () => {
-          setMenu(null);
-          remove(bot, task, trigger, false, shown);
-        },
-      },
-    ];
+      ...(items.includes("delete")
+        ? [
+            {
+              kind: "item" as const,
+              label: TASK_MENU_WORDS.delete,
+              icon: <TrashIcon />,
+              tone: "danger" as const,
+              onSelect: () => {
+                setMenu(null);
+                remove(bot, task, trigger, false, shown);
+              },
+            },
+          ]
+        : []),
+    ]);
   };
 
   const gatewayName = engineAt
@@ -3354,15 +3367,27 @@ export const Rail = memo(function Rail({
               }}
             />
           )}
-          {inline && !offline && (!!away || interactive) && (
-            <NewTaskButton
-              bot={bot}
-              machine={home?.name}
-              onNew={() => {
-                if (!request(bot, { action: "create" })) newTask(bot);
-              }}
-            />
-          )}
+          {inline &&
+            !offline &&
+            (!!away || interactive) &&
+            (takesChats(bot) ? (
+              <NewTaskButton
+                bot={bot}
+                machine={home?.name}
+                onNew={() => {
+                  if (!request(bot, { action: "create" })) newTask(bot);
+                }}
+              />
+            ) : (
+              // Its space stays, so the rows line up.
+              <span
+                className="icon-button rail-new-task"
+                data-variant="quiet"
+                data-testid="new-task-space"
+                style={{ visibility: "hidden" }}
+                aria-hidden="true"
+              />
+            ))}
         </div>
         {inline && renderChats(bot, unfolded)}
       </li>
@@ -3440,7 +3465,9 @@ export const Rail = memo(function Rail({
     </button>
   );
   // The "+" adds a bot. While the kept view of a machine syncs it stays in its place, dimmed.
-  const canAdd = Boolean(onNewBot || saved);
+  const canAdd = Boolean(
+    onNewBot || (saved && makesBots({ bots, ...(cantMakeBots && { cantMakeBots }) })),
+  );
   const pinnedFirst = inline && combined.pinned.length > 0;
   const visibleBots = showHidden ? [...ordered, ...combined.hidden] : ordered;
   const anyOpen = visibleBots.some((bot) => selection.isOpen(bot.id, homes.get(bot)));
@@ -3518,7 +3545,7 @@ export const Rail = memo(function Rail({
           {pictures && fold}
           {find}
           {!pictures && fold}
-          {pictures && interactive && openBot && !settings && (
+          {pictures && interactive && openBot && takesChats(openBot) && !settings && (
             <button
               type="button"
               className="icon-button rail-new-task-picture"

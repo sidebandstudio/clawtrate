@@ -11,6 +11,7 @@ import type { Devices } from "./devices.ts";
 import { shown, type Viewer } from "./people.ts";
 
 type AccountsEnded = Extract<TaskLine, { kind: "accounts-ended" }>;
+type RunStopped = Extract<TaskLine, { kind: "run-stopped" }>;
 
 /** Why a Member's change of someone else's message is refused. */
 export const MESSAGE_REFUSED = "Only a Manager or the owner can change this message.";
@@ -122,12 +123,20 @@ export function putFor(state: StateView, given: StoredEvent, viewer: Viewer): Pa
   return seesWaiting(state, owner ? state.ownerPerson() : person, viewer) ? payload : {};
 }
 
-/** Whether a message's line says that the owner's accounts ended in its chat. */
-export const endsAccounts = (line: unknown): line is AccountsEnded =>
-  (line as TaskLine | null | undefined)?.kind === "accounts-ended";
+const isLine = <K extends TaskLine["kind"]>(
+  line: unknown,
+  kind: K,
+): line is Extract<TaskLine, { kind: K }> => (line as TaskLine | null | undefined)?.kind === kind;
+
+/** Whether a message's line is told apart for whoever it is sent to (`lineFor`). */
+export const isToldApart = (line: unknown): line is AccountsEnded | RunStopped =>
+  isLine(line, "accounts-ended") || isLine(line, "run-stopped");
 
 /**
- * That line as the viewer is told it, with the device it names as it is now (`markOf`): its name,
+ * Such a line as the viewer is told it. Who stopped a run is told it was them (`you`), by whose the
+ * line is and never by its name, which can change.
+ *
+ * That the owner's accounts ended comes with the device it names as it is now (`markOf`): its name,
  * and whether the owner marked it since or can mark it. For one that can't be marked yet, also where
  * a new chat has the accounts (`works`): with the viewer, or with a marked device, if there is one,
  * which isn't named. Only the owner and that device itself are told which it is, so to anyone else,
@@ -139,10 +148,14 @@ export function lineFor(
   state: StateView,
   id: string,
   line: unknown,
-  { owner, nobodys }: Viewer,
+  { owner, nobodys, person }: Viewer,
   devices: Pick<Devices, "markOf" | "hasOwners">,
-): { line?: AccountsEnded } {
-  if (!endsAccounts(line) || line.device === undefined) return {};
+): { line?: AccountsEnded | RunStopped } {
+  if (isLine(line, "run-stopped")) {
+    const own = line.owner ? owner : person !== null && state.speakerOf(id).person === person;
+    return own ? { line: { ...line, you: true } } : {};
+  }
+  if (!isLine(line, "accounts-ended") || line.device === undefined) return {};
   const from = state.speakerOf(id).person ?? "";
   const now = owner || nobodys === from ? devices.markOf(from) : undefined;
   const { device: _, ...rest } = line;
@@ -151,6 +164,20 @@ export function lineFor(
   if (mark !== undefined) return { line: { ...rest, device: name, mark } };
   const works = owner ? "here" : devices.hasOwners() ? "marked" : undefined;
   return { line: { ...rest, device: name, ...(works && { works }) } };
+}
+
+/** With a team, the messages a search found as the viewer is told them: who sent each person's. */
+export function hitsFor<T extends { messageId: string }>(
+  state: StateView,
+  hits: readonly T[],
+  viewer: Viewer,
+): (T & Pick<Message, "from">)[] {
+  const ids = hits.map(({ messageId }) => messageId);
+  const whose = whoseMessages(state, ids, viewer);
+  return hits.map((hit) => {
+    const from = whose.get(hit.messageId)?.from;
+    return { ...hit, ...(from && { from }) };
+  });
 }
 
 /** What a Member's app is told it can't do with a chat. */
@@ -174,6 +201,8 @@ export function whoseMessages(
   const names = new Map<string | null | undefined, PersonShown | undefined>();
   for (const sender of senders)
     if (sender !== undefined) names.set(sender, shown(state, sender, viewer));
+  // One from nobody's device is no one's own while there are others it could be of.
+  if (names.has(null) && state.severalPeople()) names.set(null, { unknown: true });
   return new Map(
     messageIds.map((id) => {
       const { person = null, sender } = writers.get(id) ?? {};

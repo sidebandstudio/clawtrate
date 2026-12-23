@@ -61,6 +61,7 @@ import { BriefReply } from "./brief/BriefReply.tsx";
 import { drawnBrief } from "./brief/words.ts";
 import { SentFiles } from "./SentFiles.tsx";
 import { arrivesWhole, seenWriting } from "./whole-reply.ts";
+import { isElses, takesChats } from "./whose.ts";
 import { transcriptInSync } from "./live-flags.ts";
 
 const NOT_SENT_AGAIN = "Couldn't send it again.";
@@ -516,6 +517,8 @@ function RunEndingCard({
   };
   const ending = endingOf(run, transcript);
   if (!ending) return null;
+  // With a team, a message is sent again only by the one who sent it, to a bot that takes theirs.
+  const elses = isElses(transcript, run.anchorItemId) || !takesChats(bot);
   // On the engine nothing is sent again while the connection is away or this chat hasn't caught up
   // on it: a press then would be kept and go later, without a press.
   const behind =
@@ -530,7 +533,8 @@ function RunEndingCard({
   if (ending.kind === "stopped" && (run.restarted || restart) && restart?.kind !== "resumed") {
     // A run with no message of its own here (one a history window began inside) has nothing to send.
     // Only a run whose message never reached its agent offers to send it again.
-    const messageId = restart === undefined || restart.sendAgain ? run.anchorItemId : null;
+    const messageId =
+      (restart === undefined || restart.sendAgain) && !elses ? run.anchorItemId : null;
     const handoffs = run.handoffs ? handoffLines(run.handoffs, nameOfBot(bots)) : [];
     const sendAgain = (pastWeek = false) => {
       if (behind || !messageId) return;
@@ -727,8 +731,11 @@ function RunEndingCard({
   // On the engine, Try again sends the run's own message again, with its links and files, from
   // what the engine holds: what this device still holds of it doesn't matter there.
   const again = connection?.engine === true && run.anchorItemId ? run.anchorItemId : null;
-  const resend: Resend | null =
-    again === null ? planned.resend : { kind: "again", messageId: again };
+  const resend: Resend | null = elses
+    ? null
+    : again === null
+      ? planned.resend
+      : { kind: "again", messageId: again };
   const retry = again === null ? planned.retry : null;
   if (resentAway) return null;
   // Try again: the run's message sent again, as this card's button and the used-up card's send it.

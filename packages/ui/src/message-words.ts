@@ -9,6 +9,7 @@ import {
   saidErrorRows,
   textBlockCut,
   type MessageReaction,
+  type PersonShown,
   type ReplyReference,
   type Transcript,
   type TranscriptItem,
@@ -33,6 +34,8 @@ export type MessageRef = {
   messageId: string;
   role: "user" | "assistant";
   text: string;
+  /** With a team, who sent a person's message. */
+  from?: PersonShown | undefined;
   /** The message is drawn only in part (#1257): Copy and the thread read it whole first. */
   cut?: CutRef | undefined;
 };
@@ -101,7 +104,13 @@ export function messageOf(
   for (const item of transcript.items) {
     if (hidden.has(item.id)) continue;
     if (item.role === "user" && item.messageId === messageId)
-      return { messageId, role: "user", text: itemText(item), cut: userCut(item) };
+      return {
+        messageId,
+        role: "user",
+        text: itemText(item),
+        cut: userCut(item),
+        ...(item.from && { from: item.from }),
+      };
     if (item.role !== "assistant") continue;
     for (const [index, block] of item.blocks.entries()) {
       if (block.kind !== "text" || block.messageId !== messageId) continue;
