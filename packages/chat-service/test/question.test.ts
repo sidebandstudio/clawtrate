@@ -1,0 +1,238 @@
+// What one question and its answer cost of the host's day, from what the person writes to the last
+// change of a message. The engine asks for what a real one does. A change that makes one dearer has
+// to say so here.
+import { chatFilePath } from "@clawtrate/core";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { DAY, MINUTE } from "../src/room.ts";
+import { engineKey, type EngineKey, type StandInEngine } from "./stand-ins.ts";
+import { createWorld, FACE, type World } from "./world.ts";
+
+const BEA = "800000000000000001";
+const CHANNEL = "600000000000000001";
+/** Questions through a day, for what is only deleted later. */
+const MANY = 20;
+
+const COST = {
+  slack: { plain: {}, reads: {}, gives: {}, posts: {} },
+  discord: { plain: {}, reads: {}, gives: {}, posts: {} },
+};
+
+let world: World;
+let own: EngineKey;
+let engine: StandInEngine;
+let number: number;
+beforeEach(async () => {
+  world = await createWorld();
+  own = engineKey();
+  engine = await world.engine({}, own);
+  number = 0;
+});
+afterEach(() => world.close());
+
+const costs = () => ({
+  worker: world.host.asked(),
+  rooms: world.host.requests(),
+  ...world.host.rows(),
+});
+type Costs = ReturnType<typeof costs>;
+const since = (before: Costs, times = 1): Costs => {
+  const now = costs();
+  const one = (kind: keyof Costs) => Math.round(((now[kind] - before[kind]) / times) * 100) / 100;
+  return { worker: one("worker"), rooms: one("rooms"), read: one("read"), written: one("written") };
+};
+const later = async (ms: number) => {
+  world.pass(ms);
+  await world.host.tick();
+  await world.host.settled();
+};
+/** One by itself, and one of many with everything that is deleted after them. */
+const measure = async (question: () => Promise<void>) => {
+  await later(3 * DAY);
+  await question();
+  await world.host.settled();
+  let before = costs();
+  await question();
+  await world.host.settled();
+  const alone = since(before);
+  await later(3 * DAY);
+  await later(3 * DAY);
+  before = costs();
+  for (let i = 0; i < MANY; i += 1) {
+    await question();
+    await later(30 * MINUTE);
+  }
+  for (let i = 0; i < 4; i += 1) await later(DAY);
+  const cost = { alone, everything: since(before, MANY) };
+  console.log("COST", expect.getState().currentTestName, JSON.stringify(cost));
+  return cost;
+};
+const send = async (threadId: string, what: object, reply?: string) => {
+  const answer = await engine.call({
+    kind: "send",
+    sendId: world.sendId(),
+    linkId: "link-1",
+    threadId,
+    at: world.now(),
+    ...(reply !== undefined && { reply }),
+    what,
+  });
+  expect(answer).toMatchObject({ value: { outcome: "posted" } });
+};
+/** The last thing the engine was handed, once it has it. */
+const handed = async () => {
+  await world.host.settled();
+  return engine.deliveries.at(-1)!;
+};
+const DONE = { as: "status", status: "done" };
+const ANSWER = { as: "post", text: "the answer" };
+const answered = async (threadId: string, reply?: string) => {
+  await send(threadId, ANSWER, reply);
+  await send(threadId, DONE, reply);
+};
+const read = async (id: string) => {
+  const file = await world.file(own, "GET", chatFilePath("link-1", id));
+  expect(file.status).toBe(200);
+  await file.arrayBuffer();
+};
+
+describe("one question in Slack", () => {
+  const ask = async (more: object = {}) => {
+    const message = world.direct("What's next?", more);
+    await world.post(world.event(message));
+    expect(await handed()).toMatchObject({ threadId: message.ts });
+    return message.ts;
+  };
+
+  it("#4187: plain", async () => {
+    await world.link(engine);
+    expect(await measure(async () => answered(await ask()))).toMatchObject(COST.slack.plain);
+  });
+
+  it("#4187: with a file, which the bot reads", async () => {
+    await world.link(engine);
+    const question = async () => {
+      const id = `F0IN${(number += 1)}`;
+      const files = [{ id, name: "plan.pdf", mimetype: "application/pdf", size: 5 }];
+      const thread = await ask({ subtype: "file_share", files });
+      await read(id);
+      await answered(thread);
+    };
+    expect(await measure(question)).toMatchObject(COST.slack.reads);
+  });
+
+  it("#4187: answered with a file", async () => {
+    await world.link(engine);
+    const question = async () => {
+      const thread = await ask();
+      await send(thread, ANSWER);
+      const given = { name: "plan.pdf", size: "5" };
+      const file = await world.file(own, "POST", chatFilePath("link-1"), given, "hello");
+      const { id } = (await file.json()) as { id: string };
+      world.pass(3_000);
+      await send(thread, { as: "files", files: [id] });
+      await send(thread, DONE);
+    };
+    expect(await measure(question)).toMatchObject(COST.slack.gives);
+  });
+
+  it("#4187: in a channel, with Post", async () => {
+    const { request } = await world.signIn(engine);
+    await world.post(world.event(world.mention("here")));
+    await engine.seen("place");
+    const link = { kind: "link", linkId: "link-1", request, placeId: "C0GENERAL", face: FACE };
+    expect(await engine.call(link)).toMatchObject({ ok: true });
+    const question = async () => {
+      const mention = world.mention("What's next?");
+      await world.post(world.event(mention));
+      await handed();
+      const card = `card-${(number += 1)}`;
+      await send(mention.ts, { as: "card", card, text: "the answer" });
+      await send(mention.ts, DONE);
+      await world.post(
+        world.slackAction({
+          type: "block_actions",
+          channel: { id: "C0GENERAL" },
+          response_url: `https://hooks.slack.com/actions/T0/2/press${number}`,
+          actions: [{ action_id: "post", value: `link-1 ${card}`, action_ts: world.stamp() }],
+        }),
+      );
+      expect(await handed()).toMatchObject({ kind: "press", card });
+      await send(mention.ts, ANSWER);
+      await send(mention.ts, { as: "card-gone", card, posted: true });
+    };
+    expect(await measure(question)).toMatchObject(COST.slack.posts);
+  });
+});
+
+describe("one command at Discord", () => {
+  const ask = async (file?: string) => {
+    const option = { type: 3, name: "question", value: "What's next?" };
+    const attachment = {
+      id: file,
+      filename: "plan.pdf",
+      size: 5,
+      url: "https://cdn.discordapp.com/attachments/1/2/plan.pdf",
+    };
+    const data = {
+      type: 1,
+      name: "ask",
+      options: [option, ...(file ? [{ type: 11, name: "file", value: file }] : [])],
+      ...(file && { resolved: { attachments: { [file]: attachment } } }),
+    };
+    expect(await world.discordCommand(BEA, data)).toMatchObject({ type: 5 });
+    const { threadId, reply } = await handed();
+    return { threadId, reply: reply!.token };
+  };
+
+  it("#4187: plain", async () => {
+    await world.linkDiscord(engine, BEA);
+    const question = async () => {
+      const { threadId, reply } = await ask();
+      await answered(threadId, reply);
+    };
+    expect(await measure(question)).toMatchObject(COST.discord.plain);
+  });
+
+  it("#4187: with a file, which the bot reads", async () => {
+    await world.linkDiscord(engine, BEA);
+    const question = async () => {
+      const id = `4${String((number += 1)).padStart(17, "0")}`;
+      const { threadId, reply } = await ask(id);
+      await read(id);
+      await answered(threadId, reply);
+    };
+    expect(await measure(question)).toMatchObject(COST.discord.reads);
+  });
+
+  it("#4187: answered with a file", async () => {
+    await world.linkDiscord(engine, BEA);
+    const question = async () => {
+      const { threadId, reply } = await ask();
+      await send(threadId, ANSWER, reply);
+      const given = {
+        name: "plan.pdf",
+        size: "5",
+        send: JSON.stringify({ sendId: world.sendId(), at: world.now(), threadId, reply }),
+      };
+      const file = await world.file(own, "POST", chatFilePath("link-1"), given, "hello");
+      expect(await file.json()).toEqual({ outcome: "posted" });
+      await send(threadId, DONE, reply);
+    };
+    expect(await measure(question)).toMatchObject(COST.discord.gives);
+  });
+
+  it("#4187: in a server, with Post", async () => {
+    await world.linkDiscord(engine, BEA, CHANNEL);
+    const question = async () => {
+      const { threadId, reply } = await ask();
+      const card = `card-${(number += 1)}`;
+      await send(threadId, { as: "card", card, text: "the answer" }, reply);
+      const press = { component_type: 2, custom_id: `post ${card}` };
+      expect(await world.discordCommand(BEA, press, { type: 3 })).toMatchObject({ type: 6 });
+      expect(await handed()).toMatchObject({ kind: "press", card });
+      await send(threadId, ANSWER, reply);
+      await send(threadId, { as: "card-gone", card, posted: true }, reply);
+    };
+    expect(await measure(question)).toMatchObject(COST.discord.posts);
+  });
+});
