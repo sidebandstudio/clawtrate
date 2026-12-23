@@ -322,6 +322,7 @@
   justify-content: space-between;
   gap: var(--space-3);
   min-height: 63px;
+  padding-block: 14px;
   margin-right: -7px;
 }
 
