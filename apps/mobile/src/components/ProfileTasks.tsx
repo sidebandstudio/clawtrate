@@ -8,6 +8,7 @@ import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { profileTasks, TASKS_FAILED, taskRows, unreadSeenOnPhone } from "../lists.ts";
 import { COMPOSER_WORDS } from "../presentation/composer.ts";
 import { TASK_WORDS } from "../presentation/summary.ts";
+import { prepareChat } from "../prepare-chat.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { Avatar } from "./Avatar.tsx";
@@ -35,7 +36,8 @@ export function ProfileTasks({
   onAll,
 }: ProfileTaskActions & { bot: Bot; state: ClawtrateState }) {
   const { c } = useTheme();
-  const { redact } = useRuntime();
+  const runtime = useRuntime();
+  const { redact } = runtime;
   const listed = profileTasks(bot, state.tasksByBot[bot.id]);
   const current = state.connection.status === "connected" && state.discovery.status === "ready";
   const rows =
@@ -63,6 +65,7 @@ export function ProfileTasks({
               testID={`profile-task-${key}`}
               accessibilityRole="button"
               accessibilityLabel={redact(row.spoken)}
+              onPressIn={() => prepareChat(runtime, { botId: bot.id, key: row.task.key })}
               onPress={() => onOpen(row.task.key)}
               style={({ pressed }) => ({
                 minHeight: TOUCH.taskRow,
