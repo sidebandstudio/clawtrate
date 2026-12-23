@@ -62,6 +62,7 @@ const MERELY_UNAVAILABLE: readonly string[] = [
   "build-not-signed",
   "windows-install-pending-trial",
   "no-installer-path",
+  "windows-folder-quote",
 ];
 export function showUpdateFooter(s: DesktopUpdateSnapshot | null, pending = s?.pendingTrack) {
   if (!s || pending || !sourceFor(s)) return false;

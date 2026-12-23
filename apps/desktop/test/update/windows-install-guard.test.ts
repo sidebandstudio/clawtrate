@@ -72,6 +72,8 @@ type Case = {
    * whether it finds the stand-in, and expects it to exactly when the guard lets the update start.
    */
   launch?: (at: Folders) => string;
+  /** A refusal that names the quote, the one a person can act on by running the installer. */
+  quoted?: true;
   /** Why the case can't show anything on this computer, or null. It then fails with that reason. */
   unmet?: (at: Folders) => string | null;
   allowed: boolean | [boolean, boolean];
@@ -307,6 +309,7 @@ const cases: Case[] = [
     machine: null,
     user: s((at) => at.quote),
     launch: program((at) => at.quote),
+    quoted: true,
     allowed: false,
   },
   {
@@ -314,6 +317,7 @@ const cases: Case[] = [
     machine: null,
     user: s((at) => at.curly),
     launch: program((at) => at.curly),
+    quoted: true,
     allowed: false,
   },
 ];
@@ -471,6 +475,7 @@ for ($i = 0; $i -lt $cases.Count; $i++) {
   $u = if ($c.closed -eq 'user') { $closed } else { $user }
   $app = $c.app
   $seen = @()
+  $why = $null
   $found = $null
   $module = $null
   $failed = $null
@@ -484,10 +489,11 @@ for ($i = 0; $i -lt $cases.Count; $i++) {
       $module = [IO.File]::ReadAllText($said)
       $app = $module.Substring(0, $module.LastIndexOf('\\'))
     }
-    $seen = @([UpdateLaunch]::InPlace($m, $u, $key, $app))
+    $why = [UpdateLaunch]::Refusal($m, $u, $key, $app)
+    $seen = @($null -eq $why)
     if ($null -ne $c.then) {
       Put $machine $key $c.then
-      $seen += [UpdateLaunch]::InPlace($m, $u, $key, $app)
+      $seen += $null -eq [UpdateLaunch]::Refusal($m, $u, $key, $app)
     }
     if ($null -ne $c.check) {
       $ask = New-Object Diagnostics.ProcessStartInfo($plan.shell, $c.check)
@@ -510,7 +516,7 @@ for ($i = 0; $i -lt $cases.Count; $i++) {
       } finally { [TestProgram]::Close($running) }
     }
   }
-  $result = @{ i = $i; answers = $seen; found = $found; module = $module; failed = $failed }
+  $result = @{ i = $i; answers = $seen; why = $why; found = $found; module = $module; failed = $failed }
   "case $(ConvertTo-Json -Compress -InputObject $result)"
 }
 `;
@@ -538,6 +544,8 @@ async function helper(): Promise<{ script: string; source: string }> {
 /** What the driver saw for one case: the guard's answers and, for a launch, the installer's. */
 type Seen = {
   answers: boolean[];
+  /** The guard's reason at the first look: null when it lets the update start. */
+  why: "elsewhere" | "quoted" | null;
   found: boolean | null;
   module: string | null;
   failed: string | null;
@@ -624,14 +632,16 @@ describe.runIf(process.platform === "win32")("the update helper's install guard 
     }
   });
 
-  it.each(cases)("#309: $name", ({ name, allowed, launch }) => {
+  it.each(cases)("#309: $name", ({ name, allowed, launch, quoted }) => {
     const result = seen.get(name);
+    const answers = Array.isArray(allowed) ? allowed : [allowed];
     // For a launch the installer must find the app exactly when the guard lets the update start.
     expect(
-      { answers: result?.answers, found: result?.found, failed: result?.failed },
+      { answers: result?.answers, why: result?.why, found: result?.found, failed: result?.failed },
       JSON.stringify(result),
     ).toEqual({
-      answers: Array.isArray(allowed) ? allowed : [allowed],
+      answers,
+      why: answers[0] ? null : quoted ? "quoted" : "elsewhere",
       found: launch ? allowed === true : null,
       failed: null,
     });

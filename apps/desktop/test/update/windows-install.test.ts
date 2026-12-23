@@ -169,7 +169,9 @@ it("#309: the helper checks the registration last, with the bytes held, before i
   const run = runner("started");
   await windowsInstaller(run, perUser).launch(file, new AbortController().signal, () => {});
   const [script] = run.mock.calls[0]!;
-  const guard = script.indexOf('if (!InPlace(machine, user, key, app)) return "elsewhere";');
+  const guard = script.indexOf(
+    "var refused = Refusal(machine, user, key, app);\n          if (refused != null) return refused;",
+  );
   expect(guard).toBeGreaterThan(script.indexOf("ComputeHash"));
   expect(guard).toBeLessThan(script.indexOf("Process.Start"));
   // The guard gets the computer's two hives in the installer's view. What it decides from them
@@ -181,16 +183,16 @@ it("#309: the helper checks the registration last, with the bytes held, before i
     "using (var user = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64))",
   );
   // Those are the only hives it opens, and it is handed them in that order.
-  expect(script.match(/RegistryHive\.|RegistryView\.|InPlace\(/g)).toEqual([
-    "InPlace(",
+  expect(script.match(/RegistryHive\.|RegistryView\.|Refusal\(/g)).toEqual([
+    "Refusal(",
     "RegistryHive.",
     "RegistryView.",
     "RegistryHive.",
     "RegistryView.",
-    "InPlace(",
+    "Refusal(",
   ]);
   expect(script).toContain(
-    "public static bool InPlace(RegistryKey machine, RegistryKey user, string key, string app)",
+    "public static string Refusal(RegistryKey machine, RegistryKey user, string key, string app)",
   );
 });
 
@@ -212,6 +214,7 @@ it("#309: a copy the installer wouldn't update in place is refused before anythi
 
 it.each([
   ["elsewhere", "no-installer-path"],
+  ["quoted", "windows-folder-quote"],
   ["started", null],
   ["Elsewhere", "installer-failed"],
   ["elsewhere started", "installer-failed"],

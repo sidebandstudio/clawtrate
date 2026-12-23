@@ -94,23 +94,26 @@ public static class UpdateLaunch {
     return ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z'))
       && path[1] == ':' && path[2] == '\\\\';
   }
-  // True only when the installer will update the copy in the folder app, in place and for this
-  // user alone, given the hives it reads: machine for HKLM and user for HKCU. Anything it can't
-  // read counts against it.
-  public static bool InPlace(RegistryKey machine, RegistryKey user, string key, string app) {
+  // Null only when the installer will update the copy in the folder app, in place and for this
+  // user alone, given the hives it reads: machine for HKLM and user for HKCU. Otherwise "quoted"
+  // when a quote in the registered path is all that stands in the way, else "elsewhere". Anything
+  // it can't read counts against it.
+  public static string Refusal(RegistryKey machine, RegistryKey user, string key, string app) {
     try {
       RegistryValueKind kind;
-      if (Location(machine, key, out kind) != null) return false;
+      if (Location(machine, key, out kind) != null) return "elsewhere";
       var path = Location(user, key, out kind) as string;
-      if (!Whole(path, kind)) return false;
-      // The installer's PowerShell holds the path in single quotes, which any of these would end.
-      if (path.IndexOfAny(new[] { '\\'', '\\u2018', '\\u2019', '\\u201A', '\\u201B' }) >= 0)
-        return false;
-      if (!(app.TrimEnd('\\\\') + "\\\\").StartsWith(path, StringComparison.CurrentCultureIgnoreCase)) return false;
+      if (!Whole(path, kind)) return "elsewhere";
+      if (!(app.TrimEnd('\\\\') + "\\\\").StartsWith(path, StringComparison.CurrentCultureIgnoreCase)) return "elsewhere";
       var running = Folder(app);
-      return running != null && running == Folder(path);
+      if (running == null || running != Folder(path)) return "elsewhere";
+      // The installer's PowerShell holds the path in single quotes, which any of these would end,
+      // so it wouldn't find this app to close it.
+      if (path.IndexOfAny(new[] { '\\'', '\\u2018', '\\u2019', '\\u201A', '\\u201B' }) >= 0)
+        return "quoted";
+      return null;
     } catch {
-      return false;
+      return "elsewhere";
     }
   }
   public static string Launch(string path, long expected, string identity, string sha512, string args,
@@ -130,7 +133,8 @@ public static class UpdateLaunch {
         // as the installer reads them after SetRegView 64.
         using (var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
         using (var user = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64)) {
-          if (!InPlace(machine, user, key, app)) return "elsewhere";
+          var refused = Refusal(machine, user, key, app);
+          if (refused != null) return refused;
         }
         // The shell starts it without this helper's handles, so its output pipe closes now.
         var start = new ProcessStartInfo(path, args);
@@ -186,6 +190,7 @@ export function windowsInstaller(
       const answer = stdout.trim();
       if (answer === "started") return null;
       if (answer === "elsewhere") return "no-installer-path";
+      if (answer === "quoted") return "windows-folder-quote";
       return answer === "changed" ? "artifact-changed" : "installer-failed";
     },
   };
