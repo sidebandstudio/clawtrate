@@ -1,0 +1,717 @@
+/* A bot team's open chat (team-chat/): each bot's words under its name, what the lead asked in one
+   line, its closing answer in a box, and the line at the foot that says who works. */
+
+.team-said {
+  position: relative;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  column-gap: 12px;
+  margin-top: 24px;
+  scroll-margin-top: calc(var(--header-height) + 10px);
+}
+
+.team-said[data-under] {
+  margin-top: 0;
+}
+
+/* The face stays beside the words, so a long answer always says whose it is. */
+.team-said > .avatar {
+  position: sticky;
+  top: calc(var(--header-height) + 10px);
+  align-self: start;
+  width: 28px;
+  height: 28px;
+}
+
+.team-body {
+  position: relative;
+  min-width: 0;
+  max-width: 640px;
+}
+
+.team-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  min-height: 28px;
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-regular);
+  line-height: 28px;
+  color: var(--text-muted);
+}
+
+.team-meta:focus {
+  outline: none;
+}
+
+.team-meta:focus-visible {
+  border-radius: 6px;
+  outline: 2px solid var(--accent-line);
+  outline-offset: 3px;
+}
+
+.team-meta > bdi {
+  font-weight: var(--weight-strong);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.team-meta > time,
+.team-meta > button,
+.team-meta > span {
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.team-meta > button,
+.team-open > button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  line-height: 24px;
+  color: inherit;
+  cursor: pointer;
+}
+
+.team-open > button {
+  font-size: var(--text-sm);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.team-meta > button:hover,
+.team-open > button:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.team-body > .card {
+  margin-top: 4px;
+}
+
+.team-quiet {
+  margin: 0;
+  font-size: var(--text-md);
+  line-height: 1.5;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+
+/* Every bot's words stand under its name, which has the space above them already. */
+.team-body .turn {
+  margin-top: 0;
+}
+
+.team-body .msg[data-role="assistant"] > .bubble {
+  padding: 0;
+}
+
+.team-body .turn > :first-child,
+.team-body .turn > :first-child > .msg:first-child {
+  margin-top: 0;
+}
+
+/* What follows a bot's words is another turn. */
+.team-said + .turn,
+.team-list + .turn {
+  margin-top: 32px;
+}
+
+/* Taken to from another row: its place is lit, once. */
+.team-said::before {
+  content: "";
+  position: absolute;
+  inset: -10px -14px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-hover);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.team-said[data-found]::before {
+  animation: team-found 1400ms var(--ease-out) both;
+}
+
+@keyframes team-found {
+  0%,
+  35% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* What the lead asked, however many bots at once. */
+.team-asked {
+  margin-top: 16px;
+}
+
+.team-faces {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+}
+
+.team-faces > .avatar {
+  width: 18px;
+  height: 18px;
+}
+
+.team-asked-words {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.peer-line.team-asked > .peer-line-body {
+  width: min(100%, 640px);
+}
+
+/* Another bot's long answer shows its first lines until the rest is asked for. */
+.team-body .bubble[data-folded] {
+  max-height: 194px;
+  overflow: hidden;
+  mask: linear-gradient(#000 72%, transparent);
+}
+
+.team-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.team-more:hover {
+  color: var(--text);
+}
+
+.team-more > .icon {
+  width: 12px;
+  height: 12px;
+  transform: rotate(90deg);
+  transition: transform var(--dur-quick) var(--ease-out);
+}
+
+.team-more[aria-expanded="true"] > .icon {
+  transform: rotate(-90deg);
+}
+
+/* The lead's answer to a message others answered too: the one surface among open words. */
+.team-closing {
+  padding: 10px 18px 16px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-bubble);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.team-said[data-closing] > .avatar {
+  margin-top: 11px;
+}
+
+/* What it comes to, first and larger. */
+.team-closing .turn:first-of-type .md > p:first-child {
+  font-size: calc(17em / 15);
+  line-height: 1.5;
+}
+
+.team-also {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.team-also > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 3px 11px 3px 6px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--bg-selected);
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.team-also > button:hover {
+  background: color-mix(in srgb, var(--bg-selected), var(--text) 8%);
+}
+
+.team-also > button > .avatar {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.team-also > .team-out {
+  flex-basis: 100%;
+}
+
+/* What a Stop found, bot by bot. */
+.team-list {
+  max-width: 640px;
+  margin: 28px 0 0 40px;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--bg-bubble);
+}
+
+.team-list > h2 {
+  margin: 0;
+  padding: 13px 16px 7px;
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+}
+
+.team-list > h2 > time {
+  margin-left: 6px;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+  color: var(--text-muted);
+}
+
+.team-list > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-list > ul > li > * {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) minmax(0, auto);
+  align-items: center;
+  gap: 2px 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 7px 16px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--text-md);
+  text-align: left;
+  color: var(--text);
+}
+
+.team-list > ul > li > button {
+  cursor: pointer;
+}
+
+.team-list > ul > li > button:hover {
+  background: var(--bg-hover);
+}
+
+.team-list .avatar {
+  width: 24px;
+  height: 24px;
+}
+
+.team-list bdi {
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.team-list small {
+  font-size: var(--text-sm);
+  text-align: right;
+  text-wrap: pretty;
+  color: var(--text-muted);
+}
+
+.team-list > p {
+  margin: 0;
+  padding: 7px 16px 14px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.team-switched {
+  margin-left: 0;
+  padding: 13px 16px 16px;
+}
+
+.team-switched > h2,
+.team-switched > p {
+  padding: 0;
+  text-wrap: pretty;
+}
+
+.team-switched > p {
+  margin-top: 4px;
+}
+
+.team-switched > .button {
+  margin-top: 12px;
+}
+
+/* A team's chat with nothing in it. */
+.team-start-faces {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.team-start .team-start-faces > .avatar {
+  width: 44px;
+  height: 44px;
+  margin: 0;
+}
+
+.team-start p {
+  text-wrap: balance;
+}
+
+/* The message box: who answers, beside Send, and one Stop for everyone. */
+.composer-answers {
+  display: grid;
+  flex: none;
+  align-items: center;
+  height: 34px;
+  margin-right: 2px;
+}
+
+/* As tall as Send. */
+[data-input="touch"] .composer-answers {
+  height: 40px;
+}
+
+/* Over a wallpaper each bot's name and words are on one surface, and a card has its own. */
+.conversation:has(> .conversation-wallpaper, > .chat-landscape > canvas) {
+  .team-body:not(:has(> .team-closing, .card)) {
+    padding: 8px 15px 10px;
+    border-radius: 20px;
+    background: var(--bg-bubble);
+  }
+
+  .team-body:has(.card) > .team-meta,
+  .team-asked > summary {
+    width: fit-content;
+    max-width: 100%;
+    padding-inline: 9px;
+    border-radius: 10px;
+    background: var(--bg-pane);
+  }
+
+  .team-body .msg[data-role="assistant"] > .bubble.bubble.bubble.bubble {
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  /* Nothing fades out behind the line: the picture goes on around it. */
+  .team-band {
+    background: none;
+  }
+
+  .team-said:not(:has(.team-closing, .card)) > .avatar {
+    margin-top: 8px;
+  }
+}
+
+/* "@" there lists the chat's bots, and what naming each one does. */
+.composer-menu[data-team] .composer-menu-tag {
+  display: none;
+}
+
+.composer-menu[data-team] .composer-menu-description {
+  display: block;
+  grid-column: 2 / -1;
+  text-align: right;
+  text-wrap: pretty;
+  white-space: normal;
+}
+
+.composer-shelf .shelf-row:is([data-testid="hand-to"], [data-testid="team-first"]) .shelf-text {
+  text-wrap: pretty;
+}
+
+.composer-answers > .avatar {
+  width: 22px;
+  height: 22px;
+  animation: team-mark-in var(--dur-quick) var(--ease-out) both;
+}
+
+.composer-box .stop-button[data-all] {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: auto;
+  padding: 0 14px 0 12px;
+  border-radius: 17px;
+  font: inherit;
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+}
+
+/* Who works: after the last row, and in view above the message box while the reader scrolls. */
+.team-band {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  margin: 0 -8px;
+  padding: 22px 8px 12px;
+  background: linear-gradient(transparent, var(--bg-pane) 34px);
+  pointer-events: none;
+}
+
+/* The way back to the end stands over the line, however tall that is. */
+.transcript-wrap:has(.team-band) .jump-latest {
+  margin-bottom: calc(var(--team-line, 44px) + 12px);
+}
+
+.team-roll {
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 22px;
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-raised);
+  pointer-events: auto;
+  animation: rise var(--dur-base) var(--ease-out) both;
+}
+
+.team-roll[data-open] {
+  width: min(480px, 100%);
+}
+
+.team-roll > button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 14px 6px 12px;
+  border: 0;
+  border-radius: 22px;
+  background: none;
+  font: inherit;
+  font-size: var(--text-md);
+  line-height: 1.4;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.team-roll[data-open] > button {
+  padding-left: 16px;
+}
+
+.team-roll > button > .icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--text-muted);
+  transform: rotate(-90deg);
+  transition: transform var(--dur-quick) var(--ease-out);
+}
+
+.team-roll[data-open] > button > .icon {
+  transform: rotate(90deg);
+}
+
+.team-roll > button > time {
+  flex: none;
+  margin-left: auto;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.team-marks {
+  display: inline-flex;
+  flex: none;
+  gap: 11px;
+  padding: 0 3px;
+}
+
+.team-mark {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+}
+
+.team-roll .presence {
+  --size: 24px;
+  --presence-surface: var(--bg-raised);
+}
+
+.team-mark > i {
+  position: absolute;
+  right: -4px;
+  bottom: -3px;
+  display: grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg-raised);
+  color: var(--accent-on);
+  animation: team-mark-in var(--dur-quick) var(--ease-out) both;
+}
+
+.team-mark > i[data-tone="off"] {
+  background: var(--text-faint);
+  color: var(--bg);
+}
+
+.team-mark > i > .icon {
+  width: 9px;
+  height: 9px;
+  stroke-width: 2.6;
+}
+
+@keyframes team-mark-in {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+
+.team-words {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.team-words > b {
+  font-weight: var(--weight-medium);
+}
+
+.team-words > [data-tone="warn"],
+.team-roll small[data-tone="warn"] {
+  color: var(--warn);
+}
+
+.team-words > span {
+  color: var(--text-muted);
+}
+
+.team-roll > ul {
+  max-height: 50vh;
+  margin: 0;
+  padding: 8px 8px 6px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border);
+  list-style: none;
+}
+
+.team-roll > ul > li > * {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 40px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  font: inherit;
+  font-size: var(--text-md);
+  text-align: left;
+  color: var(--text);
+}
+
+.team-roll > ul > li > button {
+  cursor: pointer;
+}
+
+.team-roll > ul > li > button:hover {
+  background: var(--bg-hover);
+}
+
+.team-roll-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-width: 0;
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.team-lead {
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  font-size: 11.7px;
+  font-weight: 490;
+  color: var(--text-muted);
+}
+
+.team-roll small {
+  flex: none;
+  max-width: 60%;
+  margin-left: auto;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--text-muted);
+}
+
+@container app (max-width: 687px) {
+  .composer-answers > .avatar {
+    width: 19px;
+    height: 19px;
+  }
+
+  /* The named bot's face is in the box already. */
+  .composer-answers[data-named] {
+    display: none;
+  }
+
+  .team-list {
+    margin-left: 0;
+  }
+
+  .team-list small {
+    grid-column: 2 / -1;
+    text-align: left;
+  }
+
+  /* More than four faces stand over the words. */
+  .team-roll > button:has(> [data-many]) {
+    flex-wrap: wrap;
+    padding-block: 10px;
+  }
+
+  .team-marks[data-many] {
+    flex-basis: 100%;
+  }
+
+  .team-marks[data-many] + .team-words {
+    flex: 1;
+  }
+}
+
+/* The one bot a message named, before its words. */
+.team-named {
+  float: left;
+  margin-right: 0.35em;
+  font-weight: var(--weight-strong);
+}

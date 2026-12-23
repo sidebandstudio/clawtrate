@@ -1,0 +1,311 @@
+// Slack and Discord in Settings › Connections: which links show, and the words a link is named by.
+import type { ServiceLink, ServiceLinking, ServiceLinksState } from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import { ownLinkAt } from "../src/connections/ServiceDialogs.tsx";
+import { groupNeeds, serviceGroups, stepKey } from "../src/connections/ServiceLinks.tsx";
+import {
+  askUseMeans,
+  endedNote,
+  filesWords,
+  movedWords,
+  needsWords,
+  noBotsLine,
+  placeName,
+  placeTitle,
+  placeWords,
+  SERVICE_WORDS,
+  troubleLine,
+  workspaceTitle,
+} from "../src/connections/service-words.ts";
+
+const link = (over: Partial<ServiceLink>): ServiceLink => ({
+  id: "link-1",
+  service: "slack",
+  workspaceId: "T0HARBOUR",
+  workspace: "Harbour Press",
+  placeId: "D0HARBOUR",
+  place: null,
+  direct: true,
+  audience: "private",
+  botId: "otto",
+  by: null,
+  linkedAt: 0,
+  use: "off",
+  read: null,
+  trouble: null,
+  ...over,
+});
+
+const state = (over: Partial<ServiceLinksState>): ServiceLinksState => ({
+  reviewed: 1,
+  offered: ["slack", "discord"],
+  reachable: true,
+  links: [],
+  cannotLink: [],
+  linking: null,
+  ...over,
+});
+
+describe("#4187: Slack and Discord in Connections", () => {
+  it("#4187: shows links only for a service the engine offers, one row for each workspace", () => {
+    expect(serviceGroups(undefined)).toEqual([]);
+    const links = [
+      link({ id: "a" }),
+      link({
+        id: "b",
+        service: "discord",
+        workspaceId: "880000000000000001",
+        place: "#rota",
+        direct: false,
+      }),
+      link({ id: "c", by: "Rae", botId: "quartermaster" }),
+    ];
+    const groups = serviceGroups(state({ links }));
+    expect(groups.map((group) => [group.service, group.links.map((each) => each.id)])).toEqual([
+      ["slack", ["a", "c"]],
+      ["discord", ["b"]],
+    ]);
+    expect(serviceGroups(state({ links, offered: ["discord"] })).map((g) => g.service)).toEqual([
+      "discord",
+    ]);
+    expect(serviceGroups(state({ links, offered: [] }))).toEqual([]);
+  });
+
+  it("#4187: names a link by its place, and the person's own conversation in Slack", () => {
+    expect(placeTitle(link({}))).toBe("Your direct messages with Clawtrate");
+    expect(placeTitle(link({ by: "Rae" }))).toBe("Rae's direct messages with Clawtrate");
+    expect(placeTitle(link({ service: "discord", place: "#rota", direct: false }))).toBe("#rota");
+    expect(placeTitle(link({ service: "discord" }))).toBe("A direct message");
+    expect(placeWords(link({}))).toBe("your Slack messages");
+    expect(placeWords(link({}), true)).toBe("your Slack messages in Harbour Press");
+    expect(placeWords(link({ workspace: null }), true)).toBe("your Slack messages");
+    expect(placeWords(link({ service: "discord", place: "#rota", direct: false }))).toBe(
+      "#rota in Discord",
+    );
+    expect(movedWords(link({}), "Otto", "Pip")).toBe(
+      "Your Slack messages now go to Pip, not Otto.",
+    );
+    expect(
+      movedWords(link({ service: "discord", place: "#rota", direct: false }), "Pip", "Otto"),
+    ).toBe("#rota in Discord now goes to Otto, not Pip.");
+  });
+
+  it("#4187: a channel Slack gave no name for is named by when it was linked, with the day once that isn't today", () => {
+    const linkedAt = new Date(2026, 11, 22, 22, 10).getTime();
+    const tonight = new Date(2026, 11, 22, 23, 5).getTime();
+    const channel = link({ direct: false, placeId: "C0DESK", linkedAt });
+    // The clock's own space before AM or PM is a narrow one.
+    const said = (words: string) => words.replace(/\s/gu, " ");
+    expect(said(placeTitle(channel, tonight))).toBe("Channel you linked at 10:10 PM");
+    expect(said(placeName(channel, tonight))).toBe("the channel you linked at 10:10 PM");
+    expect(said(placeTitle({ ...channel, by: "Rae" }, tonight))).toBe(
+      "Channel Rae linked at 10:10 PM",
+    );
+    const next = new Date(2026, 11, 23, 0, 1).getTime();
+    expect(said(placeTitle(channel, next))).toBe("Channel you linked on Dec 22 at 10:10 PM");
+    const later = new Date(2027, 0, 2, 9, 0).getTime();
+    expect(said(placeTitle(channel, later))).toBe("Channel you linked on Dec 22, 2026 at 10:10 PM");
+    // One linked a minute later is another by name, and a name Slack gave wins.
+    expect(placeTitle({ ...channel, linkedAt: linkedAt + 60_000 }, tonight)).not.toBe(
+      placeTitle(channel, tonight),
+    );
+    expect(placeTitle({ ...channel, place: "#desk" }, tonight)).toBe("#desk");
+    expect(placeName({ ...channel, place: "#desk" }, tonight)).toBe("#desk");
+    // Nobody linked a place still to be confirmed.
+    expect(placeName({ place: null, direct: false })).toBe("a channel");
+  });
+
+  it('#4187: "You" linked a place from another computer only on the person\'s own link', () => {
+    expect(troubleLine(link({ trouble: "moved" }), "Otto")).toBe(
+      "You linked this place from another computer, so Otto no longer answers there.",
+    );
+  });
+
+  it('#4187: another person\'s place linked from another computer is said without "you"', () => {
+    expect(troubleLine(link({ trouble: "moved", by: "Rae" }), "Otto")).toBe(
+      "This place was linked from another computer, so Otto no longer answers there.",
+    );
+    // Nor are they told to link it again.
+    expect(troubleLine(link({ trouble: "ended", by: "Rae" }), "Otto")).toBe(
+      "This link ended, so Otto no longer answers there.",
+    );
+  });
+
+  it("#4187: a reason, an end or a step this app doesn't know is said plainly, and breaks nothing", () => {
+    for (const made of ["resting", "toString"]) {
+      const trouble = made as ServiceLink["trouble"];
+      expect(troubleLine(link({ trouble }), "Otto")).toBe("Otto can't answer there right now.");
+      const needs = groupNeeds(state({}), [link({ trouble })]);
+      expect(needs && needsWords(needs)).toBe("Can't answer there");
+      const ended = { step: "ended", service: "slack", why: made } as unknown as ServiceLinking;
+      expect(endedNote(ended, "slack")).toBe("Nothing was linked.");
+    }
+    expect(stepKey({ step: "resting", service: "slack" } as unknown as ServiceLinking)).toBeNull();
+    expect(stepKey({ step: "browser", service: "slack" })).toBe("browser:slack");
+  });
+
+  it("#4187: says how messages travel, and why linking ended with nothing changed", () => {
+    expect(SERVICE_WORDS.transit).toBe(
+      "Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.",
+    );
+    expect(endedNote({ step: "ended", service: "slack", why: "admin" }, "slack")).toBe(
+      "Not linked. Your Slack admin has to approve Clawtrate first.",
+    );
+    expect(endedNote({ step: "ended", service: "slack", why: "expired" }, "slack")).toBe(
+      "The time ran out. Nothing was linked.",
+    );
+    expect(endedNote({ step: "ended", service: "slack", why: "cancelled" }, "discord")).toBeNull();
+    expect(endedNote({ step: "browser", service: "slack" }, "slack")).toBeNull();
+  });
+
+  it("#4187: while a service's page is open in the browser, says what to press there by its own name", () => {
+    expect(SERVICE_WORDS.waitBrowser).toEqual({
+      slack: "Press Allow in your browser, then Go back to Clawtrate.",
+      discord: "Press Authorize in your browser, then Go back to Clawtrate.",
+    });
+  });
+
+  it("#4187: names the place a page is for, and calls Discord's direct messages no server", () => {
+    expect(workspaceTitle(link({}))).toBe("Harbour Press");
+    expect(workspaceTitle(link({ workspace: null }))).toBe("A Slack workspace");
+    expect(workspaceTitle(link({ service: "discord", workspace: null }))).toBe(
+      "Direct messages in Discord",
+    );
+    expect(workspaceTitle(link({ service: "discord", workspace: null, direct: false }))).toBe(
+      "A Discord server",
+    );
+  });
+
+  it("#4187: says why no bot can be linked, and nothing while one can", () => {
+    const bots = [{ id: "otto" }, { id: "marlow" }];
+    const codex = { botId: "marlow", why: "codex" } as const;
+    expect(noBotsLine(state({ cannotLink: [codex] }), bots)).toBeNull();
+    expect(noBotsLine(state({ cannotLink: [codex] }), [{ id: "marlow" }])).toBe(
+      "Your bots run on Codex. Not available here yet.",
+    );
+    expect(noBotsLine(state({ cannotLink: [codex, { botId: "otto", why: "other" }] }), bots)).toBe(
+      "None of your bots can be linked right now.",
+    );
+    expect(noBotsLine(state({}), [])).toBe("None of your bots can be linked right now.");
+  });
+
+  it("#4187: says why a bot can't use its tools there yet, and names Codex only for a bot on it", () => {
+    expect(SERVICE_WORDS.useCodex).toBe("Not possible with Codex yet.");
+    expect(SERVICE_WORDS.useUpdate).toBe(
+      "Claude Code on this bot's computer needs an update first.",
+    );
+  });
+
+  it("#4187: every end has its own sentence, and a button for what can be repaired, and never a code", () => {
+    const repaired = ["app-removed", "sign-in-ended", "permission-missing"] as const;
+    const said = [...repaired, "place-gone" as const].map((each) =>
+      SERVICE_WORDS.trouble[each]("slack", "Otto"),
+    );
+    expect(said).toEqual([
+      "Clawtrate was removed in Slack, so Otto no longer answers there.",
+      "Clawtrate's sign-in to Slack ended, so Otto no longer answers there.",
+      "Clawtrate is missing a permission in Slack, so Otto can't answer there.",
+      "This place is gone in Slack, so Otto no longer answers there.",
+    ]);
+    expect(SERVICE_WORDS.trouble.moved("slack", "Otto")).toBe(
+      "You linked this place from another computer, so Otto no longer answers there.",
+    );
+    expect(SERVICE_WORDS.trouble.ended("discord", "Otto")).toBe(
+      "This link ended, so Otto no longer answers there. Link it again to go on.",
+    );
+    expect(SERVICE_WORDS.trouble.unrevoked("slack")).toBe(
+      "Unlinked, but Slack didn't confirm that Clawtrate's sign-in there ended. Remove Clawtrate in Slack to be sure.",
+    );
+    expect(SERVICE_WORDS.repair.ended("discord")).toBe("Add to Discord");
+    expect(repaired.map((each) => SERVICE_WORDS.repair[each]("slack"))).toEqual([
+      "Add to Slack",
+      "Sign in again",
+      "Allow in Slack",
+    ]);
+  });
+
+  it("#4187: a workspace's row says what the person's own links need, and nothing of another's", () => {
+    const fine = [link({})];
+    expect(groupNeeds(state({}), fine)).toBeNull();
+    expect(groupNeeds(state({ reachable: false }), fine)).toBe("unreachable");
+    // Once every link there has ended nothing is left to reach, so the row says what ended it.
+    const over = link({ trouble: "sign-in-ended" });
+    expect(groupNeeds(state({ reachable: false }), [over])).toBe("sign-in-ended");
+    expect(groupNeeds(state({ reachable: false }), [over, link({})])).toBe("unreachable");
+    // Slack answers in the person's own conversation again: the channel has only to be linked again.
+    const channel = link({ direct: false, trouble: "sign-in-ended" });
+    expect(groupNeeds(state({}), [link({ service: "slack", direct: true }), channel])).toBe(
+      "ended",
+    );
+    expect(
+      groupNeeds(state({}), [link({ service: "slack", direct: true, by: "Rae" }), channel]),
+    ).toBe("sign-in-ended");
+    expect(groupNeeds(state({}), [link({}), link({ trouble: "place-gone" })])).toBe("place-gone");
+    expect(groupNeeds(state({}), [link({ by: "Rae", trouble: "app-removed" })])).toBeNull();
+    expect(groupNeeds(state({}), [link({ trouble: "cleanup" })])).toBeNull();
+    expect(groupNeeds(state({}), [link({ trouble: "unrevoked" })])).toBe("unrevoked");
+  });
+
+  const at = { ...link({}), placeId: "D0HARBOUR" };
+  it("#4187: a place with no bot left keeps its row while the engine keeps it, and an unlinked one is never taken over from", () => {
+    for (const trouble of ["cleanup", "unrevoked", "moved", "ended"] as const) {
+      const kept = state({ links: [link({ trouble })] });
+      expect(serviceGroups(kept)).toHaveLength(1);
+      expect(ownLinkAt(kept, at) !== undefined, trouble).toBe(
+        trouble === "moved" || trouble === "ended",
+      );
+    }
+    // Another person's link says no place, which is never the same place.
+    const { placeId: _, ...theirs } = link({ by: "Rae" });
+    expect(ownLinkAt(state({ links: [theirs] }), at)).toBeUndefined();
+    expect(ownLinkAt(state({ links: [{ ...theirs, by: null }] }), at)).toBeUndefined();
+  });
+
+  it("#4187: the question before a switch goes on holds what it means, and Slack's own line only for Slack", () => {
+    const { askUse, useLine, toolsMeans, askRead, readMeans } = SERVICE_WORDS;
+    expect(useLine).toBe(
+      "It asks on your own device before a change, a command, a web address or an email.",
+    );
+    expect(askUse("Otto", "discord")).toBe("Let Otto use its tools and accounts from Discord?");
+    expect(toolsMeans("Otto", "discord")).toEqual([
+      "The first use of a connected account in a request asks too.",
+      "Once a chat there has run a command or read something another person wrote, Otto can't use your accounts in it. Start a new chat to use them again.",
+      "Settings, other bots, saved logins and the computer's screen are never used from there.",
+    ]);
+    expect(toolsMeans("Otto", "slack")).toEqual([
+      ...toolsMeans("Otto", "discord"),
+      "Whoever runs your Slack workspace may be able to read this chat.",
+    ]);
+    expect(askUseMeans("Otto", "slack")).toEqual([
+      "It asks on your own device before a change, a command, a web address or an email, and the first time a request uses a connected account.",
+      ...toolsMeans("Otto", "slack").slice(1),
+    ]);
+    expect(askUseMeans("Otto", "discord")).toEqual(askUseMeans("Otto", "slack").slice(0, 3));
+    expect(askRead("Otto", "#desk")).toBe("Let Otto read #desk?");
+    // A bot has no account to use in a channel, read or not.
+    expect(readMeans("#desk")).toEqual([
+      "Slack will ask to let Clawtrate view every public channel it was added to, with its messages. Your bot reads only #desk.",
+    ]);
+  });
+
+  it("#4187: a bot that only answers reads files, and one that may use its tools sends them too", () => {
+    const only = {
+      name: "Send files",
+      line: "It reads the pictures and text files you attach yourself.",
+    };
+    expect(filesWords("slack", [])).toEqual(only);
+    expect(filesWords("slack", [link({}), link({ use: null })])).toEqual(only);
+    expect(filesWords("slack", [link({ use: "codex" })])).toEqual(only);
+    const both = "Send and get files";
+    expect(filesWords("slack", [link({ use: "on" })])).toEqual({
+      name: both,
+      line: "Up to 32 MB each, both ways.",
+    });
+    expect(filesWords("discord", [link({ use: "on" })]).line).toBe("Up to 20 MB each, both ways.");
+    // In a channel it still only answers.
+    expect(filesWords("slack", [link({ use: "on" }), link({ use: null })])).toEqual({
+      name: both,
+      line: "Up to 32 MB each, both ways, in your direct messages.",
+    });
+  });
+});

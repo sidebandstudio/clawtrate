@@ -1,5 +1,9 @@
 // Puts the engine together in its home: the record, the bots, the turns, the worker and the socket.
+import { limitedInput } from "./chat/limited.ts";
+import type { ChatServiceConfig } from "./chat/service-config.ts";
+import { chatCallers, ChatServices } from "./chat/service.ts";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import type { AgentAdapter } from "@clawtrate/agents";
@@ -24,6 +28,7 @@ import {
 import { PROFILE_FOLDER, watchMemory } from "./memory/index.ts";
 import { createCheckInScheduler, type CheckInScheduler } from "./checkins/scheduler.ts";
 import type { WaitForYes } from "./devices/devices.ts";
+import type { TerminalWay } from "./devices/mark.ts";
 import { pushUrlAllowed, PUSH_URL_UNUSABLE_LINE } from "./devices/push.ts";
 import { startControlSocket, type ControlOptions, type ControlSocket } from "./control.ts";
 import { prepareHome } from "./home.ts";
@@ -53,6 +58,7 @@ import {
   retireGatewayGuides,
   type ImportFrom,
 } from "./import/work.ts";
+import { engineKey } from "./lan/key.ts";
 import { createLan, LAN_NOT_AVAILABLE, type Lan, type LanSetUp } from "./lan/lan.ts";
 import { EngineRecord } from "./record.ts";
 import type { Payload } from "./wire/frames.ts";
@@ -94,13 +100,18 @@ import {
   type TurnClock,
   type TurnRunner,
 } from "./turns/runner.ts";
+import { createLimitReads } from "./subscriptions/limit-reads.ts";
 import type { Command, CommitResult } from "./types.ts";
 import { IN_APP_UPDATE, updateCallers, type StartUpdate } from "./update-calls.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type Worker } from "./worker.ts";
+import { findT3 } from "./t3code/find.ts";
+import { T3_CODE_OFFERED, type T3CodeReach } from "./tools/t3code.ts";
 import { DIAL_MS, RECONNECT_MAX_MS } from "./work.ts";
 
 export interface StartEngineOptions {
   google?: GoogleOptions;
+  /** The channel service, as the build names it; without it neither Slack nor Discord is offered. */
+  chat?: ChatServiceConfig;
   /** The engine's folder, made when missing. One engine at a time may run in it. */
   home: string;
   /**
@@ -117,6 +128,10 @@ export interface StartEngineOptions {
   waitForYes?: WaitForYes;
   /** What the administrator types to let a device in with no yes (`servedCommand`). */
   administratorCommand?: string;
+  /** Whether the administrator's Terminal can confirm a device as the owner's (`sudoTerminal`). */
+  markTerminal?: () => Promise<TerminalWay>;
+  /** The program the administrator runs for that, by its absolute path (`servedProgram`). */
+  markProgram?: string;
   /** This engine's version; `ENGINE_VERSION`, but for tests. */
   version?: string;
   /**
@@ -156,6 +171,8 @@ export interface StartEngineOptions {
   computer?: Computer;
   /** The app or packaged engine’s private channel to this Mac. */
   computerHost?: ComputerHost;
+  /** Whether calls can be started here: `CALLS`, and only a test says otherwise. */
+  calls?: boolean;
   /**
    * The person's Trash, where a bot deleted for good goes. Without it, or where it has no Trash,
    * the bot's folder is deleted.
@@ -167,10 +184,16 @@ export interface StartEngineOptions {
    */
   setUp?: AgentSetUp;
   /**
+   * How the bots reach T3 Code on this computer (#49). Without it, an engine with `setUp`, started
+   * for the person at this computer, finds T3 Code's command in their home and on its PATH, once
+   * `T3_CODE_OFFERED` is on; any other engine offers no T3 Code tools.
+   */
+  t3Code?: T3CodeReach;
+  /**
    * Listens on `<home>/control.sock` as well, where the person at this computer may make a code,
    * read the status and turn sharing off, as the owner. Only `serve` asks for it.
    */
-  control?: Pick<ControlOptions, "platform" | "proof">;
+  control?: Pick<ControlOptions, "platform" | "terminal">;
   /**
    * Lets the engine look at Tailscale on this computer and add or remove its own entry there
    * (`tunnel.on`, `tunnel.off`, `tunnel.look`), for an engine started for the person at this
@@ -246,7 +269,7 @@ export interface Engine {
   close(): Promise<void>;
 }
 
-const SYSTEM_CLOCK: TurnClock = {
+export const SYSTEM_CLOCK: TurnClock = {
   now: Date.now,
   after(ms, fn) {
     const timer = setTimeout(fn, ms);
@@ -479,6 +502,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let lan: Lan | undefined;
   let own: OwnBots | undefined;
   let ownWork: KeptWork | undefined;
+  let chats: ChatServices | undefined;
+  const chatsChanged = new Set<() => void>();
   // What the control socket says of this start (`ControlEngine`).
   const start = randomUUID();
   let running = false;
@@ -510,6 +535,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     try {
       // No check-in fires once the close has begun.
       scheduler?.stop();
+      // Nothing more comes in or is posted.
+      chats?.close();
       const controlClosed = control?.close();
       // Name calls end first and at once: none is waited on, and none touches the record after.
       namer?.close();
@@ -646,8 +673,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     }
     // Before any app is let in, and while no call of this process can send: an email the process
     // that ended left sending had no answer from Gmail recorded, and ends as not confirmed. A card
-    // it left waiting has no call to send it, and closes unanswered.
-    if (record.view((state) => state.sendingMail().length + state.unansweredMail().length > 0))
+    // it left waiting has no call to send it, and closes unanswered. Each email's entry in the access
+    // log that it left under way ends as its card did.
+    if (
+      record.sendsPending() ||
+      record.view((state) => state.sendingMail().length + state.unansweredMail().length > 0)
+    )
       record.commit({
         id: `mail-restarted:${randomUUID()}`,
         kind: "mail.restarted",
@@ -680,8 +711,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     accounts = googleAccounts(record, options.google);
     const { setUp } = options;
     // Before the tools: a bot's Subscriptions tools reach the programs as the app's calls do.
+    const limitReads = createLimitReads({ record, clock });
     programs = createAgentWork({
       record,
+      limitReads,
       agents,
       env: { ...env },
       cwd: folder,
@@ -689,6 +722,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(setUp === undefined ? {} : { setUp }),
     });
     const names = computerNames(record.deviceRows(), options.computer?.host);
+    const t3Code =
+      options.t3Code ??
+      (T3_CODE_OFFERED &&
+        setUp !== undefined && {
+          find: () => findT3({ env, home: setUp.home, platform: process.platform }),
+          env: { ...env, HOME: setUp.home },
+          cwd: setUp.home,
+        });
     tools = createToolEndpoint({
       record,
       programs,
@@ -704,8 +745,15 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           ? { computerHost: null }
           : {}),
       computerName: names.own,
+      ...(t3Code && { t3Code }),
     });
     const held = record;
+    /** The bytes of a file in a task. */
+    const fileBytes = (taskId: string, fileId: string): Uint8Array | undefined => {
+      const found = held.readers()["file.stored"]!({ taskId, fileId });
+      const row = "value" in found ? (found.value as { hash: string } | null) : null;
+      return row === null ? undefined : readFileSync(files.path(row.hash));
+    };
     uploads = createUploads({
       record,
       files,
@@ -720,6 +768,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       store: createFileStore(folder, { under: "library", log: log ?? fileNotRemovedToStderr }),
       now: clock.now,
     });
+    /** When each machine's link last closed. */
+    const lostAt = new Map<string, number>();
     const machines =
       options.remoteTurns === true &&
       createMachineHub({
@@ -749,6 +799,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
             // The record was closed first: the next start's `turns.recover` starts them.
           }
         },
+        lost: (machineId) => lostAt.set(machineId, clock.now()),
         land: moveLander({ record, botsRoot, now: clock.now }),
       });
     own = ownBots({
@@ -799,10 +850,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         released: settlePort,
       });
     }
+    const key = engineKey(folder, record);
+    const found = key.now();
+    if ("refused" in found) log?.(found.refused);
     if (options.lan !== undefined) {
       lan = createLan({
         setUp: options.lan,
-        home: folder,
+        key,
         record,
         engineId: record.engineId,
         clock,
@@ -816,12 +870,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     server = await startEngineServer({
       record,
       ownerSecret,
+      key,
       ...(options.host === undefined ? {} : { host: options.host }),
       ...(port === undefined ? {} : { port }),
       ...(options.allowedHosts === undefined ? {} : { allowedHosts: options.allowedHosts }),
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
       ...(options.computer === undefined ? {} : { computer: options.computer }),
       ...(screen && { virtualScreen: true as const }),
+      ...(options.calls === undefined ? {} : { calls: options.calls }),
       lowOnSpace: () => lowOnSpace(folder),
       google: accounts.offered,
       ...(options.control?.platform === "darwin" &&
@@ -872,8 +928,18 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         "bots.move": async () => ({ refused: moveWords(names.own())(MOVE_NOT_JOINED) }),
         // A move drops bots from the record: only on the engine an update ends on.
         ...(ownWork && heldUntilWorking(ownWork.callers)),
+        ...(options.chat && heldUntilWorking(chatCallers(() => chats))),
         ...(tunnel?.callers ?? TUNNEL_UNAVAILABLE_CALLERS),
         ...(lan?.callers ?? LAN_UNAVAILABLE_CALLERS),
+        // The local network left on listens again with the new key, as at a start: why it can't is in
+        // the shell, and a taken port is tried again.
+        async "key.renew"() {
+          const made = key.renew();
+          if ("refused" in made) return made;
+          if ("byHand" in made) return { value: made };
+          await lan?.start();
+          return { value: { key: made.pin } };
+        },
         ...(IN_APP_UPDATE &&
           updateCallers({
             record,
@@ -889,6 +955,15 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(tunnel === undefined ? {} : { tunnel }),
       ...(lan === undefined ? {} : { lan }),
       ...(ownWork && { ownWork }),
+      ...(options.chat && {
+        serviceLinks: {
+          shown: (from) => chats?.shown(from),
+          subscribe: (changed) => {
+            chatsChanged.add(changed);
+            return () => chatsChanged.delete(changed);
+          },
+        },
+      }),
       sessionsChanged: settlePort,
       ...(machines && { machines }),
       computers,
@@ -897,6 +972,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.administratorCommand && {
         administratorCommand: options.administratorCommand,
       }),
+      ...(options.markTerminal && { markTerminal: options.markTerminal }),
+      ...(options.markProgram !== undefined && { markProgram: options.markProgram }),
     }).catch((error: unknown) => {
       const taken = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
       const fixed = kept ?? (fixedPort === undefined ? undefined : port);
@@ -910,7 +987,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // Only once the home's lock is held: a socket file left in the home is then this engine's.
     if (options.control !== undefined) {
       const { port, owner } = server;
-      const { platform, proof } = options.control;
+      const { platform, terminal } = options.control;
       control = await startControlSocket(
         folder,
         {
@@ -922,7 +999,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           turnsRunning: () => record!.turnsRunning(),
           version,
         },
-        { clock, platform, ...(proof && { proof }) },
+        { clock, platform, ...(terminal && { terminal }) },
       );
     }
     // Last, once nothing else can fail, and only on the engine an update ends on: what changes the
@@ -950,6 +1027,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       const situation = createSituation({ record, botsRoot, clock, ...(computer && { computer }) });
       runner = createTurnRunner({
         record,
+        limitReads,
         agents,
         resolveBot,
         live,
@@ -969,6 +1047,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           read: (botId) => readSkills(botsRoot, botId),
           place: shared.place,
         },
+        onlyAnswers: (turn) => limitedInput(made.record, botsRoot, turn, fileBytes),
         ...(machines && { machines, machineName: names.machine }),
       });
       const turns = runner;
@@ -1005,16 +1084,45 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         recheckBot: (botId) => recheckFolder(record, botsRoot, botId),
         ...(machines && {
           away: (botId) => {
-            // Until a machine has had time to dial again after the home starts (its longest wait
-            // between dials, and the dial), a routine's run waits for it as a message does.
-            if (clock.now() - scheduledFrom < RECONNECT_MAX_MS + DIAL_MS) return undefined;
             const machine = record.view((state) => state.bot(botId)?.worksOn ?? null);
-            if (machine === null || machines.linked(machine)) return undefined;
+            if (machine === null || machines.connected(machine)) return undefined;
+            // Until a machine has had time to dial again after the home starts or its link is lost
+            // (its longest wait between dials, and the dial), a routine's run waits for it as a
+            // message does.
+            const since = lostAt.get(machine) ?? scheduledFrom;
+            if (clock.now() - since < RECONNECT_MAX_MS + DIAL_MS) return undefined;
             return names.machine(machine) ?? ITS_MACHINE;
           },
         }),
       });
       scheduler.start();
+      const { chat } = options;
+      if (chat) {
+        chats = new ChatServices({
+          config: chat,
+          home: folder,
+          record,
+          db: opened.db,
+          clock,
+          onlyAnswers: (agent) => agents.get(agent)?.capabilities().answersOnly === true,
+          works: (agent) => {
+            const can = agents.get(agent)?.capabilities();
+            return can?.ownFolderOnly === true && (can.asksEveryTime ?? false);
+          },
+          uploads: uploads!,
+          bytes: fileBytes,
+          // What waits for a yes, or an answer that is in Clawtrate alone.
+          notify: ({ taskId, what }, personId) => {
+            if (personId !== undefined)
+              server?.notifyPerson(personId, taskId, what === "here" ? "finished" : "approval");
+          },
+          changed: () => {
+            for (const changed of chatsChanged) changed();
+          },
+          ...(log && { log }),
+        });
+        for (const changed of chatsChanged) changed();
+      }
       markWorking();
     };
     if (mayRunWork(folder, version, options.programRoot)) runWork();

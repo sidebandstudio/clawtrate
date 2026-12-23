@@ -31,6 +31,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, win32 } from "node:path";
+import { takeConnections } from "../apps/desktop/packaging/connections.ts";
 import { APP_ID } from "../apps/desktop/src/main/identity.ts";
 import { gatedSpawn, processIdentity } from "../e2e/processes.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
@@ -63,6 +64,8 @@ const noInstance = (instance: string) => {
  * machine's architecture, made now in a temporary folder removed at exit.
  */
 export function packagedApp(): string {
+  // Only the app's packaging gets a release's Google sign-in settings, never the bundler or a check.
+  const given = takeConnections(process.env);
   if (process.env.CLAWTRATE_PACKAGED_APP) return process.env.CLAWTRATE_PACKAGED_APP;
   if (process.platform === "win32") return join(ROOT, "apps/desktop/dist/win-unpacked");
   const folder = process.arch === "arm64" ? "mac-arm64" : "mac";
@@ -72,6 +75,7 @@ export function packagedApp(): string {
   execFileSync("pnpm", ["run", "build"], { cwd, stdio: "inherit" });
   execFileSync(process.execPath, ["packaging/build.ts", "mac", "--check", output], {
     cwd,
+    env: given,
     stdio: "inherit",
   });
   return join(output, folder, "Clawtrate.app");

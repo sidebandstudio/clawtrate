@@ -813,13 +813,38 @@ describe("assembling the site", () => {
     expect(JSON.parse(text)).toEqual({
       format: 1,
       builds: [
-        { version, items: ["Settings shows what an update adds (#457)"] },
-        { version: "0.1.1-beta.20261120.1", items: ["A change in between (#2)"] },
-        { version: "0.1.1-beta.20261118.1", items: ["An older change (#1)"] },
+        { version, items: ["Settings shows what an update adds"] },
+        { version: "0.1.1-beta.20261120.1", items: ["A change in between"] },
+        { version: "0.1.1-beta.20261118.1", items: ["An older change"] },
       ],
     });
     // The app reads it as the site wrote it.
     expect(parseWhatsNew(text)).toEqual(JSON.parse(text).builds);
+  });
+
+  it("#4751: the app leaves out a closing pull request number and the download page keeps its link", async () => {
+    fixture();
+    await assembleSite(
+      source,
+      output,
+      withBodies({
+        [version]:
+          "What's new:\n\n- Open a task (#12) from search (#457)\n- Keep 3 days\n- Zoom (125%)\n",
+        "0.1.1-beta.20261118.1": "What's new:\n\n- (#7)\n",
+      }),
+      undefined,
+      null,
+    );
+    for (const folder of [BETA_FOLDER, LEGACY_BETA_FOLDER]) {
+      const file = readFileSync(join(output, folder, "whats-new.json"), "utf8");
+      expect(parseWhatsNew(file)).toEqual([
+        { version, items: ["Open a task (#12) from search", "Keep 3 days", "Zoom (125%)"] },
+      ]);
+      expect(file).not.toContain("(#457)");
+      expect(file).not.toContain("(#7)");
+    }
+    const page = readFileSync(join(output, "download/mac/index.html"), "utf8");
+    expect(page).toContain('href="https://github.com/sidebandstudio/clawtrate/pull/457">#457</a>');
   });
 
   it("F-554: writes whats-new.json with no builds when no page lists anything, and the feed's files exactly as before", async () => {
@@ -875,7 +900,7 @@ describe("assembling the site", () => {
     const text = readFileSync(join(output, "updates/beta/whats-new.json"), "utf8");
     expect(text).not.toMatch(/__CLAWTRATE_/);
     expect(parseWhatsNew(text)).toEqual([
-      { version, items: ["Document __CLAWTRATE_BETA_VERSION__ (#3)"] },
+      { version, items: ["Document __CLAWTRATE_BETA_VERSION__"] },
     ]);
   });
 

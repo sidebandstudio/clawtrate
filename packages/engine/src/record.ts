@@ -7,14 +7,19 @@ import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./sch
 import type { GivenReference } from "./bots/references.ts";
 import { movedBefore } from "./bots/index.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
+import { macLevelOf } from "./bots/mac-level.ts";
 import { markClientUse } from "./bots/make.ts";
 import { listBotRows, toShellBot } from "./bots/record.ts";
+import { withTeamChats } from "./bots/team-chat.ts";
+import { shellBotTeams } from "./bots/teams.ts";
 import * as access from "./connections/log.ts";
 import { bindConnectionSubject, connectionHash, shellConnections } from "./connections/record.ts";
+import type { ConnectionCapability } from "./wire/frames.ts";
 import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { memoryRows, type MemoryRows } from "./memory/rows.ts";
 import { libraryRows, type LibraryRows } from "./library/rows.ts";
 import { shellImport } from "./import/record.ts";
+import { endedCardFiles } from "./tools/put.ts";
 import { CALL_SETTLED } from "./calls/record.ts";
 import { SETTLED_LINE } from "./import/started.ts";
 import { withCheckIns } from "./checkins/state.ts";
@@ -23,7 +28,7 @@ import { shellSubscriptions } from "./subscriptions/record.ts";
 import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
 import { shellTasks, withArchivedTasks } from "./tasks/state.ts";
-import { stamped } from "./turns/speaker.ts";
+import { accountsEnded, chatsStillUsing, stamped, untrueEnding } from "./turns/speaker.ts";
 import type {
   Command,
   CommitResult,
@@ -68,6 +73,8 @@ const PORT = "port";
 /** The meta keys of whether the local network is on ("1") and of its port, kept once it had one. */
 const LAN_ON = "lan_on";
 const LAN_PORT = "lan_port";
+/** The meta key of the pin of the engine's own key. */
+const KEY_PIN = "key_pin";
 /** Before a new connection's id: its sign-in is being kept, and no account shows it yet. */
 const SIGN_IN = "sign_in:";
 
@@ -84,10 +91,25 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
   refusedKind:
     row.refused_kind === "active-run" ||
     row.refused_kind === "undo-blocked" ||
-    row.refused_kind === "group-unavailable"
+    row.refused_kind === "group-unavailable" ||
+    row.refused_kind === "week-limit"
       ? row.refused_kind
       : null,
+  refusedDetail:
+    row.refused_detail_json == null
+      ? null
+      : (JSON.parse(String(row.refused_detail_json)) as Payload),
 });
+
+/**
+ * Keeps on a turn that it was given words from Slack or Discord, or ones not known to be the
+ * owner's, or used an account; or takes it back.
+ */
+export type MarkTurn = (
+  turnId: string,
+  what: "read_service" | "read_unproven" | "used_account",
+  on?: boolean,
+) => void;
 
 export class EngineRecord {
   /** Made when the record was created and kept with it. */
@@ -142,6 +164,19 @@ export class EngineRecord {
   }
 
   /**
+   * `view`, for a call that may give a turn words from Slack or Discord of another chat, or use an
+   * account in it: `mark` keeps that on the turn, in the same transaction. One it can't keep throws,
+   * so the call does neither.
+   */
+  viewMarking<T>(read: (state: StateView, mark: MarkTurn) => T): T {
+    return this.view((state) =>
+      read(state, (turnId, what, on = true) => {
+        this.#db.prepare(`UPDATE turns SET ${what} = ? WHERE id = ?`).run(Number(on), turnId);
+      }),
+    );
+  }
+
+  /**
    * Decides the command and, in one transaction, writes its receipt, its events, the state rows
    * they change and its effects. A command id already decided writes nothing and returns the
    * earlier result. Reusing an account or grant command id for another operation gives a conflict instead.
@@ -149,6 +184,11 @@ export class EngineRecord {
    */
   commit(command: Command): CommitResult {
     return this.#commit(command, () => {});
+  }
+
+  /** `commit`, with `alsoInside` in the same transaction: whatever it throws undoes both. */
+  commitWith(command: Command, alsoInside: (result: CommitResult) => void): CommitResult {
+    return this.#commit(command, alsoInside);
   }
 
   /** Which of `commandIds` were decided already, read in one query a few hundred at a time. */
@@ -221,17 +261,26 @@ export class EngineRecord {
       this.#db,
       () => ({
         sequence: log.headSequence(this.#db),
-        tasks: shellTasks(this.#db),
+        tasks: withTeamChats(
+          this.#db,
+          stateView(this.#db, this.#botsRoot, this.pendingMail),
+          shellTasks(this.#db, computer),
+        ),
         bots: withArchivedTasks(
           this.#db,
           withCheckIns(
             this.#db,
             listBotRows(this.#db, this.#botsRoot).map((bot) => ({
               ...toShellBot(bot),
-              ...(computer && bot.worksOn === null && { canUseMac: bot.canUseMac }),
+              ...(computer &&
+                bot.worksOn === null && {
+                  canUseMac: bot.canUseMac,
+                  macLevel: macLevelOf(bot),
+                }),
             })),
           ),
         ),
+        botTeams: shellBotTeams(this.#db),
         ...shellImport(this.#db),
         connections: shellConnections(this.#db),
         subscriptions: shellSubscriptions(this.#db, at),
@@ -258,9 +307,63 @@ export class EngineRecord {
     return finish;
   }
 
-  /** The device sessions and the sharing switch, which no command or event touches. */
+  /** Someone's refused press on an email's Send, one entry for each email and device. */
+  logRefusedPress(press: access.RefusedPress): void {
+    transaction(this.#db, () => access.logPress(this.#db, press));
+    this.#accessExpiry.schedule();
+  }
+
+  /** Whether an email's entry in the access log is still under way (`mail.restarted` ends it). */
+  sendsPending(): boolean {
+    return access.sendsPending(this.#db);
+  }
+
+  /** A bot's refused try on an account that isn't connected (`connections/log.ts`). */
+  logUnknownAccount(botId: string, capability: ConnectionCapability): void {
+    transaction(this.#db, () => access.logUnknown(this.#db, botId, capability));
+    this.#accessExpiry.schedule();
+  }
+
+  /**
+   * The device sessions and the sharing switch, which no command or event touches; a mark is
+   * written with what it turns off (`markDevice`).
+   */
   deviceRows(): DeviceRows {
-    return deviceRows(this.#db);
+    return { ...deviceRows(this.#db), setOwnerDevice: (id, mine) => this.markDevice(id, mine) };
+  }
+
+  /**
+   * The one way a device is marked as the owner's own, or with `ownerDevice` false no longer: its
+   * row, every bot's Send turned off with a mark (`device.mark`), and a line in each account's access
+   * log, in one commit. False for no such device, and then nothing is written.
+   */
+  markDevice(id: string, ownerDevice: boolean): boolean {
+    const db = this.#db;
+    const noDevice = new Error("No such device.");
+    const command = {
+      id: `device-mark:${randomUUID()}`,
+      kind: "device.mark",
+      payload: { deviceId: id, ownerDevice },
+      at: Date.now(),
+    };
+    try {
+      this.#commit(command, ({ receipt }) => {
+        const marked = db
+          .prepare("UPDATE devices SET owner_device = ? WHERE id = ?")
+          .run(ownerDevice ? 1 : 0, id);
+        if (receipt.status !== "accepted" || marked.changes !== 1) throw noDevice;
+        access.logMark(db, id, ownerDevice);
+      });
+    } catch (error) {
+      if (error === noDevice) return false;
+      throw error;
+    }
+    return true;
+  }
+
+  /** The devices marked as the owner's own since `at`, from the accounts' access log. */
+  devicesMarkedSince(at: number): string[] {
+    return access.markedSince(this.#db, at);
   }
 
   /** Who saved each memory item and when, which no command or event touches either. */
@@ -424,6 +527,19 @@ export class EngineRecord {
     const port = Number(readMeta(this.#db, LAN_PORT));
     const valid = Number.isInteger(port) && port > 0 && port <= 65_535;
     return { on: readMeta(this.#db, LAN_ON) === "1", port: valid ? port : undefined };
+  }
+
+  /**
+   * The pin of the engine's own key (`lan/key.ts`), and whether it ever had one. Before every engine
+   * made one, only one that had listened on the local network did: it keeps that port, and no pin.
+   */
+  keyKept(): { had: boolean; pin: string | undefined } {
+    const pin = readMeta(this.#db, KEY_PIN);
+    return { had: pin !== undefined || this.lanKept().port !== undefined, pin };
+  }
+
+  keepKey(pin: string): void {
+    if (readMeta(this.#db, KEY_PIN) !== pin) writeMeta(this.#db, KEY_PIN, pin);
   }
 
   /** Keeps whether the local network is on, and its port when one is given. */
@@ -604,6 +720,7 @@ export class EngineRecord {
           made: [],
           refusedFor: null,
           refusedKind: null,
+          refusedDetail: null,
         };
         return { result: { committed: false, receipt, events: [] }, queued: false };
       }
@@ -615,19 +732,21 @@ export class EngineRecord {
     if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
     // The ids the decider made are kept on the receipt, so a repeat can answer with them after pruning.
     const made: string[] = [];
-    const decision = decide(stateView(db, this.#botsRoot, this.pendingMail), command, () => {
+    const state = stateView(db, this.#botsRoot, this.pendingMail);
+    const decision = decide(state, command, () => {
       const id = this.#newId();
       made.push(id);
       return id;
     });
     const settle = db.prepare(
       `UPDATE receipts SET status = ?, error = ?, result_sequence = ?, made_json = ?,
-         refused_for = ?, refused_kind = ? WHERE command_id = ?`,
+         refused_for = ?, refused_kind = ?, refused_detail_json = ? WHERE command_id = ?`,
     );
     if ("refused" in decision) {
-      const { refused, refusedFor = null, refusedKind = null } = decision;
+      const { refused, refusedFor = null, refusedKind = null, refusedDetail } = decision;
       const head = log.headSequence(db);
-      settle.run("refused", refused, head, "[]", refusedFor, refusedKind, command.id);
+      const detail = refusedDetail === undefined ? null : JSON.stringify(refusedDetail);
+      settle.run("refused", refused, head, "[]", refusedFor, refusedKind, detail, command.id);
       return {
         result: { committed: true, receipt: this.#receipt(command.id), events: [] },
         queued: false,
@@ -650,11 +769,32 @@ export class EngineRecord {
         call ? CALL_SETTLED : SETTLED_LINE,
       );
     }
+    const using = chatsStillUsing(state, decision.events);
     // Who sent a client's messages and routines is the server's word, never the payload's.
     const events = decision.events.map((event) =>
       this.#append(command, stamped(command.kind, command.from, event)),
     );
+    // A line about words taken back goes as a waiting message does, so every app drops it.
+    for (const { kind, taskId } of decision.events) {
+      if (kind !== "turn.cancelled" || taskId == null || !state.team()) continue;
+      const lineId = untrueEnding(state, taskId);
+      if (lineId === undefined) continue;
+      const payload = { turnId: lineId, messageId: lineId };
+      events.push(this.#append(command, { kind, taskId, payload }));
+      if (state.usesOwnersAccounts(state.task(taskId)?.botId ?? "")) using.push(taskId);
+    }
+    for (const taskId of using) {
+      const ended = accountsEnded(state, taskId, command.kind === "request.answer");
+      if (ended === undefined) continue;
+      const ordinal = (state.messages(taskId).at(-1)?.ordinal ?? 0) + 1;
+      const said = { messageId: this.#newId(), role: "system", status: "whole", ordinal, ...ended };
+      events.push(this.#append(command, { kind: "message.sent", taskId, payload: said }));
+    }
+    // An email's card that ended without its email going keeps no files, in the same commit.
+    events.push(...endedCardFiles(db, events).map((event) => this.#append(command, event)));
     if (command.kind === "connection.record") bindConnectionSubject(db, command.payload);
+    // The access log's own entries follow the cards this settled, in the same commit.
+    if (command.kind === "mail.restarted") access.settleSends(db);
     markClientUse(db, command, events);
     for (const effect of decision.effects) {
       if (effect.kind === "bot.remove") effect.payload.removedBy = command.deviceId ?? "owner";
@@ -665,6 +805,7 @@ export class EngineRecord {
       null,
       log.headSequence(db),
       JSON.stringify(made),
+      null,
       null,
       null,
       command.id,
@@ -700,6 +841,7 @@ export class EngineRecord {
         String(event.payload.botId),
         String(command.payload.removedBy ?? "owner"),
       );
+    if (event.kind === "task.deleted") access.keepMayHaveGone(this.#db, String(event.taskId));
     project(this.#db, stored);
     return stored;
   }

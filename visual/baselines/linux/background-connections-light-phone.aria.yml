@@ -1,0 +1,7 @@
+- status
+- region "Connections":
+  - button "Back to settings"
+  - heading "Connections" [level=3]
+  - paragraph: Bots that run in the background can't use Google accounts yet.
+  - status
+- status

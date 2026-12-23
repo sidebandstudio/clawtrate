@@ -3,6 +3,7 @@ import type { ComputerHost, ComputerSession } from "../computer.ts";
 import { startDriver } from "./driver.ts";
 import { macComputer } from "./host.ts";
 import { keyboardOf, outsideClawtrate, type HeldKeyboard } from "./own-window.ts";
+import { inputUse } from "./person.ts";
 import { macPipe, screenPreview } from "./preview.ts";
 
 function availability(reply: string) {
@@ -24,6 +25,8 @@ export function installedComputer(
   helpers: string,
   userStopped: () => void,
   held?: HeldKeyboard,
+  /** Whether the engine knows what it means that a bot waits for the person. */
+  waits: () => boolean = () => true,
 ): ComputerHost {
   const helper = { paired: join(helpers, "ClawtrateConsole") };
   const start = (signal: AbortSignal) =>
@@ -32,6 +35,7 @@ export function installedComputer(
   // Each controller has a separate driver. Permission checks and setup never start one.
   function session(viewer: boolean): ComputerSession {
     const probe = macPipe(helper, "check");
+    const use = inputUse(probe);
     let sharing: ReturnType<typeof macPipe> | undefined;
     const host = macComputer(
       async (botInput) => {
@@ -80,6 +84,7 @@ export function installedComputer(
           },
       viewer,
       viewer ? undefined : keyboardOf(held, probe),
+      viewer ? undefined : async (signal) => (waits() ? use(signal) : undefined),
     );
     return {
       perform: host.perform,

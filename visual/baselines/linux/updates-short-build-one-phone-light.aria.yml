@@ -2,16 +2,20 @@
   - button "Back to settings"
   - heading "Updates" [level=3]
   - heading "Clawtrate on this device" [level=4]
-  - paragraph: This build can't install updates itself.
   - group "Update status":
-    - text: Clawtrate Beta · 0.2.2 Not checked yet.
-    - button "Check for Updates"
+    - text: Clawtrate Version 0.2.2 · Not checked yet.
+    - button "Check for updates"
   - group:
-    - text: Build details
+    - text: Build details Beta
+    - paragraph: This copy is a Beta build.
     - paragraph: Checks beta.updates.example for a newer build.
     - term: Built
     - definition: 2026-12-01 10:00 UTC
     - term: Commit
     - definition:
       - code: 0123456789abcdef0123456789abcdef01234567
+  - paragraph: This build can't install updates itself.
   - status: Not checked yet. This build can't install updates itself.
+  - group "Your computers":
+    - heading "Your computers" [level=4]
+    - text: This Mac Engine 0.1.0

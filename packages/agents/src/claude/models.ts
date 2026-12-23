@@ -2,8 +2,8 @@
 // ask: its prompt never gives a message, so nothing reaches a model, and it is closed at once.
 
 import type { ModelInfo, Options, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { AgentModel } from "../adapter.ts";
-import type { RunQuery } from "./launch.ts";
+import type { AgentLimits, AgentModel } from "../adapter.ts";
+import type { QueryLike, RunQuery } from "./launch.ts";
 
 /** Claude Code's entry that points at its own default model; it is not a model of its own. */
 const DEFAULT_ENTRY = "default";
@@ -39,13 +39,15 @@ async function* silent(signal: AbortSignal): AsyncGenerator<SDKUserMessage> {
 
 /**
  * Opens a query with `options`, asks it for its models, and closes it. Rejects when it gives none
- * or `signal` aborts first, an abort before the call included.
+ * or `signal` aborts first, an abort before the call included. `readLimits` asks the same query for
+ * the plan's limits beside them.
  */
 export async function readClaudeModels(
   run: RunQuery,
   options: Options,
   signal: AbortSignal,
-): Promise<AgentModel[]> {
+  readLimits?: (query: QueryLike) => Promise<AgentLimits | undefined>,
+): Promise<{ models: AgentModel[]; limits: AgentLimits | undefined }> {
   const done = new AbortController();
   const stop = () => done.abort();
   signal.addEventListener("abort", stop, { once: true });
@@ -57,9 +59,12 @@ export async function readClaudeModels(
       done.signal.addEventListener("abort", () => reject(new Error("stopped")), { once: true });
     });
     stopped.catch(() => {});
-    const reported = await Promise.race([query.supportedModels(), stopped]);
+    const [reported, limits] = await Promise.race([
+      Promise.all([query.supportedModels(), readLimits?.(query)]),
+      stopped,
+    ]);
     if (!Array.isArray(reported)) throw new Error("Claude Code gave no list of models");
-    return claudeModels(reported);
+    return { models: claudeModels(reported), limits };
   } finally {
     signal.removeEventListener("abort", stop);
     done.abort();

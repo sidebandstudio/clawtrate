@@ -54,6 +54,8 @@ export interface MachineHub {
    */
   adapter(machineId: string, asked: RemoteFor): AgentAdapter | undefined;
   linked(machineId: string): boolean;
+  /** A session of the machine's is open, whether or not it has said what its agents can do yet. */
+  connected(machineId: string): boolean;
   /**
    * The state of each agent's own sign-in there, by kind, as the machine last said it on a link
    * that is ready; undefined while none is, or while it has said none, as an older build. An
@@ -528,6 +530,8 @@ export interface MachineHubOptions {
   ): Promise<Payload>;
   /** A link is ready, its machine having said what its agents can do: once a link. */
   back?(machineId: string): void;
+  /** The machine's newest link closed. */
+  lost?(machineId: string): void;
   /** The bot's own name now, for a card of its own settings: sent with each turn that has tools. */
   name?(botId: string): string | undefined;
 }
@@ -1033,7 +1037,10 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           link.closed = true;
           for (const settle of link.looks) settle(false);
           endMoves(link);
-          if (links.get(machineId) === link) links.delete(machineId);
+          if (links.get(machineId) === link) {
+            links.delete(machineId);
+            options.lost?.(machineId);
+          }
           for (const waiting of link.calls.values()) waiting.reject(new MachineGoneError());
           link.calls.clear();
           for (const remote of [...link.sessions.values()]) {
@@ -1043,6 +1050,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       };
     },
     linked: (machineId) => links.get(machineId)?.ready === true,
+    connected: (machineId) => links.has(machineId),
     signIns(machineId) {
       const link = links.get(machineId);
       return link?.ready === true ? link.signIns : undefined;

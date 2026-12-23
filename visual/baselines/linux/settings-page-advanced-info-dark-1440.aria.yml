@@ -1,0 +1,46 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Advanced":
+  - heading "Advanced" [level=3]
+  - group "Inside a run":
+    - heading "Inside a run" [level=4]
+    - text: Show thinking
+    - button "About Show thinking"
+    - text: A bot's reasoning, when its model shares it.
+    - switch "Show thinking"
+    - text: Show commands
+    - button "About Show commands" [expanded]
+    - text: See the commands behind a bot's actions.
+    - switch "Show commands"
+    - note: When on, each action shows as a card with its command or call, in the chat and in the Computer tab.
+  - group "About Clawtrate":
+    - heading "About Clawtrate" [level=4]
+    - button "Credits and licenses"
+  - status
+- status

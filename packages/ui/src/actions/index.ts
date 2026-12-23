@@ -2,11 +2,10 @@
 // (docs/design/conversation.md, sections 7 to 9).
 export {
   ActionScope,
-  ReplyUpdates,
   ItemFeed,
   TurnPictures,
   RunFeed,
-  LiveActions,
+  WorkingLine,
   RunLine,
   showAction,
 } from "./feed.tsx";

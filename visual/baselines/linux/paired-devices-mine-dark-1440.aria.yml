@@ -1,0 +1,48 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Connections"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "This Mac Your bots":
+  - button "Back to Computers"
+  - heading "This Mac Your bots" [level=3]
+  - text: Bots work while this Mac is on. Running
+  - button "Bring your bots over None found on this Mac yet"
+  - heading "Phones and other apps" [level=4]
+  - text: Connecting a phone isn't available yet.
+  - region "Paired devices":
+    - heading "Paired devices" [level=4]
+    - text: Phone Yours · Connected
+    - 'button "Not mine: Phone"': Not mine
+    - button "Rename Phone": Rename
+    - button "Remove Phone": Remove
+    - text: iPad Last seen Wed, Nov 11 5:40 PM
+    - button "Rename iPad": Rename
+    - button "Remove iPad": Remove
+  - button "Details"
+  - status: Phone is marked as yours
+- status

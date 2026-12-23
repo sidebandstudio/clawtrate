@@ -1,4 +1,4 @@
-import { barAction, barBack } from "../presentation/vertical-bar.ts";
+import { barAction } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import {
   gatewayStamp,
@@ -305,7 +305,7 @@ function RowContent(row: Row) {
  * Set where Settings' list opens its pages in the pane beside it: a link there would push on the
  * list's own stack, which keeps no page of its own, and SwiftUI would show that push blank.
  */
-const OpenBeside = createContext<((to: string) => void) | null>(null);
+const OpenBeside = createContext<{ shown: string | null; open: (to: string) => void } | null>(null);
 
 /**
  * Which push of a page on Settings' stack its body is drawn for: 0 while the page waits there with
@@ -322,8 +322,17 @@ function Body({ children }: { children: ReactNode }) {
 
 /** A row with the system's disclosure chevron: it pushes `to` on Settings' stack. */
 function LinkRow({ to, testID, ...row }: Row & { to: string; testID: string }) {
-  const open = useContext(OpenBeside);
-  if (open) return <ButtonRow {...row} testID={testID} onPress={() => open(to)} chevron />;
+  const beside = useContext(OpenBeside);
+  if (beside)
+    return (
+      <ButtonRow
+        {...row}
+        testID={testID}
+        onPress={() => beside.open(to)}
+        chevron
+        selected={beside.shown === to}
+      />
+    );
   return (
     <NavigationLink value={to} testID={testID} modifiers={[accessibilityLabel(spoken(row))]}>
       <RowContent {...row} />
@@ -335,11 +344,19 @@ function ButtonRow({
   testID,
   onPress,
   chevron = false,
+  selected = false,
   ...row
-}: Row & { testID: string; onPress: () => void; chevron?: boolean }) {
+}: Row & { testID: string; onPress: () => void; chevron?: boolean; selected?: boolean }) {
   const { c } = useTheme();
   return (
-    <UIButton testID={testID} onPress={onPress} modifiers={[accessibilityLabel(spoken(row))]}>
+    <UIButton
+      testID={testID}
+      onPress={onPress}
+      modifiers={[
+        accessibilityLabel(spoken(row)),
+        ...(selected ? [accessibilityAddTraits(["isSelected"])] : []),
+      ]}
+    >
       {chevron ? (
         <HStack spacing={8}>
           <RowContent {...row} />
@@ -946,10 +963,6 @@ export function Settings({
     seen();
     onClose();
   };
-  const backFromUsage = () => {
-    if (usage?.botId) setUsage({ ...usage, botId: null });
-    else setUsage(null);
-  };
   const follow = (next: string[]) => {
     setRoute(next.filter((value) => value !== "usage" && value !== "usage-bot"));
     if (!next.includes("usage")) setUsage(null);
@@ -983,10 +996,15 @@ export function Settings({
         </ToolbarItem>
       </Toolbar.Content>
     );
-  // Beside a page on the open Duo, Close is the page's alone.
+  // Beside a page on the open Duo, Close is the page's alone. The background reaches under the
+  // bars: a page React Native draws stops short of them, where the stack is black in dark mode.
   const titled = (title: string, body: ReactNode, top = false, canClose = true) => (
     <Toolbar
-      modifiers={[navigationTitle(title), navigationBarTitleDisplayMode(top ? "large" : "inline")]}
+      modifiers={[
+        navigationTitle(title),
+        navigationBarTitleDisplayMode(top ? "large" : "inline"),
+        background(c.bg),
+      ]}
     >
       <Body>{body}</Body>
       {closeButton(canClose)}
@@ -1351,17 +1369,28 @@ export function Settings({
         onBot={(next, botName) => setUsage({ ...selection, botId: next, botName })}
       />,
     );
+  const titles = {
+    bots: BOT_SETTINGS,
+    gateways: M.machines,
+    gateway: machine ?? W.gateway,
+    messages: MESSAGES,
+    notifications: NOTIFICATIONS,
+    conversation: W.conversation,
+    licenses: LICENSES_TITLE,
+    providers: PROVIDERS_TITLE,
+    usage: usageTitle,
+  };
   const pages: Record<string, (value: string) => ReactNode> = {
     bots: () =>
       titled(
-        BOT_SETTINGS,
+        titles.bots,
         <Form testID="settings-bot-list" modifiers={look}>
           <Group>{bots.map(profile)}</Group>
         </Form>,
       ),
     gateways: () =>
       titled(
-        M.machines,
+        titles.gateways,
         <Form testID="machines" modifiers={look}>
           <Group>
             {multiple ? machines.map(computerRow) : computerRow(home)}
@@ -1384,7 +1413,7 @@ export function Settings({
       return (
         (!machinePage || detail) &&
         titled(
-          (computer && machineLabel(computer)) ?? machine ?? W.gateway,
+          (computer && machineLabel(computer)) ?? titles.gateway,
           <GatewayDetails
             key={runtime.generation}
             connection={connection}
@@ -1396,7 +1425,7 @@ export function Settings({
     },
     messages: () =>
       titled(
-        MESSAGES,
+        titles.messages,
         <Form testID="messages-settings" modifiers={look}>
           <Hosted>
             <View
@@ -1456,14 +1485,14 @@ export function Settings({
     notifications: () =>
       push &&
       titled(
-        NOTIFICATIONS,
+        titles.notifications,
         <Form testID="notifications-settings" modifiers={look}>
           <NotificationSwitches push={push} pushKinds={connection.pushKinds === true} />
         </Form>,
       ),
     conversation: () =>
       titled(
-        W.conversation,
+        titles.conversation,
         <Form testID="conversation-settings" modifiers={look}>
           <Group>
             {DEVICE_SWITCHES.map((setting) => (
@@ -1478,7 +1507,7 @@ export function Settings({
       ),
     licenses: () =>
       titled(
-        LICENSES_TITLE,
+        titles.licenses,
         <Form testID="licenses" modifiers={look}>
           {[...FONT_LICENSES, ...DESKTOP_LICENSES, ...THIRD_PARTY_LICENSES].map((license) => (
             <Group key={license.name}>
@@ -1502,7 +1531,7 @@ export function Settings({
       ),
     providers: () =>
       titled(
-        PROVIDERS_TITLE,
+        titles.providers,
         hosted(
           <Providers
             state={state}
@@ -1517,15 +1546,15 @@ export function Settings({
           />,
         ),
       ),
-    usage: () => titled(usageTitle, usage && usageBody(usage, null)),
-    "usage-bot": () => titled(usageTitle, usage && usageBody(usage, usage.botId)),
+    usage: () => titled(titles.usage, usage && usageBody(usage, null)),
+    "usage-bot": () => titled(titles.usage, usage && usageBody(usage, usage.botId)),
   };
-  // A popped page that PageStack keeps stays on the computer it was drawn for.
-  const draw = (value: string) => (
-    <RuntimeContext.Provider value={runtime}>
-      {pages[value.startsWith("machine-") ? "gateway" : value]!(value)}
-    </RuntimeContext.Provider>
-  );
+  // A popped page that PageStack keeps stays on the computer it was drawn for. An empty page stays
+  // empty, so the pane beside Settings' list can tell it has nothing to show.
+  const draw = (value: string) => {
+    const page = pages[value.startsWith("machine-") ? "gateway" : value]!(value);
+    return page && <RuntimeContext.Provider value={runtime}>{page}</RuntimeContext.Provider>;
+  };
   const pageValues = [
     ...Object.keys(pages),
     ...machines.map((each) => `machine-${each.generation}`),
@@ -1553,28 +1582,20 @@ export function Settings({
       </PageStack>
     </Host>
   );
-  const backLabel: Partial<Record<Page, string>> = {
-    gateway: route.length > 1 ? M.backToMachines : M.backToSettings,
-    gateways: M.backToSettings,
+  // A page with nothing for the computer chosen since closes its pane: Notifications without
+  // notifications draws nothing, and Bot settings without bots only its title.
+  const beside = split && (path[0] !== "bots" || bots.length > 0) && draw(path[0]!);
+  if (split && !beside) follow([]);
+  // VoiceOver stays on the chosen row, so it hears which page opened beside the list.
+  const openBeside = (to: string) => {
+    follow([to]);
+    // A computer found by search opens its own page, under its own name.
+    const computer = machines.find((each) => to === `machine-${each.generation}`);
+    AccessibilityInfo.announceForAccessibilityWithOptions(
+      computer ? machineLabel(computer) : titles[to as keyof typeof titles],
+      { queue: true },
+    );
   };
-  const backId: Record<Page, string> = {
-    bots: "settings-bots-back",
-    gateway: "gateway-details-back",
-    gateways: "gateways-back",
-    messages: "messages-settings-back",
-    notifications: "notifications-back",
-    conversation: "conversation-settings-back",
-    licenses: "licenses-back",
-    providers: "providers-back",
-  };
-  // Beside the list, a page needs no Back, and one under it has its own pane's.
-  const backAction = split
-    ? null
-    : usage
-      ? barBack(usage.botId === null ? W.title : usageTitle, backFromUsage, "usage-back")
-      : page
-        ? barBack(backLabel[page] ?? W.title, goBack, backId[page])
-        : null;
   const content = (
     <RuntimeContext.Provider value={runtime}>
       <View
@@ -1583,20 +1604,12 @@ export function Settings({
         onAccessibilityEscape={inline ? close : undefined}
       >
         {/* The bar keeps the last items it was given, so Settings fills it whenever it shows, and
-          again each time a SwiftUI stack appears or resizes, which clears them. */}
+          again each time a SwiftUI stack appears or resizes, which clears them. A page's Back is
+          its stack's own. */}
         {vertical && (
           <VerticalBar
             key={laidOut}
-            actions={[
-              ...(backAction ? [backAction] : []),
-              barAction(
-                "settings-close",
-                "xmark",
-                W.close,
-                backAction ? "pinned" : "leading",
-                close,
-              ),
-            ]}
+            actions={[barAction("settings-close", "xmark", W.close, "leading", close)]}
           />
         )}
         <ScreenFrame
@@ -1608,7 +1621,9 @@ export function Settings({
             split && { left: split.list.x, width: split.list.width },
           ]}
         >
-          <OpenBeside.Provider value={splitLayout ? (to) => follow([to]) : null}>
+          <OpenBeside.Provider
+            value={splitLayout ? { shown: split ? path[0]! : null, open: openBeside } : null}
+          >
             {/* Beside a pane, the list's rows open their pages in it, so its own stack holds none. */}
             {stack(
               splitLayout ? [] : path,
@@ -1633,7 +1648,7 @@ export function Settings({
               },
             ]}
           >
-            {stack(path.slice(1), (next) => follow([path[0]!, ...next]), draw(path[0]!), true)}
+            {stack(path.slice(1), (next) => follow([path[0]!, ...next]), beside, true)}
           </ScreenFrame>
         )}
         {updateFor === runtime && updateWords && update && (

@@ -8,6 +8,7 @@ const ROOT = join(MANIFEST_PATH, "../../..");
 const PAGES = [
   "site/index.html",
   "site/download/mac/index.html",
+  "site/download/windows/index.html",
   "site/integrations/index.html",
   "site/pricing/index.html",
   "site/docs/index.html",
@@ -44,11 +45,9 @@ describe("link preview cards (run `pnpm brand:cards` to draw them)", () => {
     expect(template).toContain("<h1>Clawtrate<br />for Mac</h1>");
     for (const path of PAGES) {
       const page = readFileSync(join(ROOT, path), "utf8");
-      const alt = path.includes("/integrations/")
-        ? "Clawtrate. Ask in Slack or Discord."
-        : path.includes("/download/")
-          ? "Clawtrate for Mac. Apple silicon and Intel."
-          : "Clawtrate. Your agents, orchestrated.";
+      const alt = path.includes("/download/mac/")
+        ? "Clawtrate for Mac. Apple silicon and Intel."
+        : "Clawtrate. Your agents, orchestrated.";
       expect(meta(page, "og:image:alt"), path).toContain(alt);
       expect(meta(page, "twitter:image:alt"), path).toBe(meta(page, "og:image:alt"));
     }
@@ -57,11 +56,8 @@ describe("link preview cards (run `pnpm brand:cards` to draw them)", () => {
   it("are what each page of the website names as its preview", () => {
     for (const path of PAGES) {
       const page = readFileSync(join(ROOT, path), "utf8");
-      const id = path.includes("/integrations/")
-        ? "social-thread"
-        : path.includes("/download/")
-          ? "mac"
-          : "website";
+      // The integrations page has its own again (`social-thread`) once Slack or Discord is released.
+      const id = path.includes("/download/mac/") ? "mac" : "website";
       const card = CARDS.find((card) => card.id === id)!;
       expect(meta(page, "og:image"), path).toBe(
         "https://clawtrate.dev/" + card.path.slice("site/".length),

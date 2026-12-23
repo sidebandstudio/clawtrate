@@ -1,0 +1,12 @@
+- group "Notifications":
+  - alert:
+    - text: Couldn't send this message. Otto has used its 1,500,000 tokens this week. New work can start on Monday.
+    - button "Change limit"
+    - button "Send once anyway"
+    - button "Dismiss"
+- button "Attach files"
+- textbox "Message Otto": Clear the old logs
+- button "Dictate"
+- button "Call"
+- button "Send"
+- status: Call ended. The microphone is off.

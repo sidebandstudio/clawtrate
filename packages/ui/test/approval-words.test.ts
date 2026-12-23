@@ -50,6 +50,17 @@ describe("F-721: the desktop's approval card on the engine", () => {
     expect(approvalView(card(command, { kind: "command", command }), [], ada).reason).toBeNull();
   });
 
+  it("#4187: says what allowing it ends only where the engine does", () => {
+    const ends = (action: ApprovalCard["action"]) =>
+      approvalView(card("ls", action), [], ada, "this Mac").ends;
+    const command = { kind: "command", command: "ls" } as const;
+    expect(ends({ ...command, closesAccounts: true })).toBe(
+      "If you allow this, Ada can't use your accounts in this chat any more.",
+    );
+    expect(ends(command)).toBeNull();
+    expect(ends(undefined)).toBeNull();
+  });
+
   it("reads a request without an action as before", () => {
     const view = approvalView(card("rm -rf ~/Downloads/old-receipts"), [], ada, "this Mac");
     expect(view.title).toBe("Ada asks for approval");

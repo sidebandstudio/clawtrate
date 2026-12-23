@@ -1,6 +1,7 @@
-// The files a bot sends another bot with a message: files of its own folder, and files the person
-// gave it in this chat, which it names by the path it was told (`turns/files.ts`). Each is read
-// whole and known by the hash of its bytes, so what a card showed and what goes are the same file.
+// The files a bot sends another bot with a message, or with an email: files of its own folder, and
+// files the person gave it in this chat, which it names by the path it was told (`turns/files.ts`).
+// Each is read whole and known by the hash of its bytes, so what a card showed and what goes are
+// the same file.
 import { basename, isAbsolute, relative, sep } from "node:path";
 import { BotError, hashText, readBytes, walk } from "../bots/files.ts";
 import { shownName } from "../bots/index.ts";
@@ -12,7 +13,7 @@ import {
   type FilesRefused,
 } from "../wire/frames.ts";
 import { safeName } from "../turns/files.ts";
-import { nameRefusal } from "./put.ts";
+import { MAX_MAIL_FILE_BYTES, nameRefusal } from "./put.ts";
 import { typeOf } from "./send-file.ts";
 import { botFile, FILES_ELSEWHERE, refuse, type ToolContext } from "./tool.ts";
 
@@ -26,12 +27,33 @@ export interface OutgoingFile {
   readonly hash: string;
 }
 
-/** Why a message with files doesn't go: with one file refused, none goes, and no message. */
-const notSent = (words: string, why: FilesRefused["why"], name?: string): never =>
-  refuse(`${words} Nothing was sent.`, {
-    why,
-    ...(name !== undefined && { name: name.slice(0, MAX_FILE_NAME_BYTES) }),
-  });
+/** What the files go with, as "a message", and the most they may be together. */
+export interface Carrier {
+  readonly a: string;
+  readonly noun: string;
+  readonly most: number;
+}
+
+const MESSAGE: Carrier = { a: "a", noun: "message", most: MAX_TASK_FILE_BYTES };
+/** The files of an email: at most 25 MB together. */
+export const EMAIL: Carrier = { a: "an", noun: "email", most: MAX_MAIL_FILE_BYTES };
+
+/**
+ * Why a message or an email with files doesn't go: with one file refused, none goes. A message's
+ * refusal names the file for its card (`FilesRefused`); an email has none.
+ */
+const notSent = (
+  words: string,
+  why: FilesRefused["why"],
+  name?: string,
+  carrier: Carrier = MESSAGE,
+): never =>
+  carrier === MESSAGE
+    ? refuse(`${words} Nothing was sent.`, {
+        why,
+        ...(name !== undefined && { name: name.slice(0, MAX_FILE_NAME_BYTES) }),
+      })
+    : refuse(`${words} Nothing was sent.`);
 
 /** The file of this chat the person gave that `path` names, as the bot was told it; else none. */
 function givenAt(context: ToolContext, path: string) {
@@ -48,10 +70,15 @@ function givenAt(context: ToolContext, path: string) {
   });
 }
 
+/** The name the file at `path` goes by: a given file's own, else the last part of its path. */
+export const outgoingName = (context: ToolContext, path: string): string =>
+  givenAt(context, path)?.name ?? basename(path);
+
 /** The bytes of a file the person gave: never the ones given once the bot's copy of them changed. */
 function givenBytes(
   context: ToolContext,
   file: NonNullable<ReturnType<typeof givenAt>>,
+  carrier: Carrier,
 ): Uint8Array {
   let bytes: Uint8Array | undefined;
   try {
@@ -67,11 +94,12 @@ function givenBytes(
           "folder and send that.",
         "given-changed",
         file.name,
+        carrier,
       );
 }
 
 /** The bytes of a file of the bot's own folder. */
-function ownBytes(context: ToolContext, path: string): Uint8Array {
+function ownBytes(context: ToolContext, path: string, carrier: Carrier): Uint8Array {
   const file = basename(path);
   const name = shownName(file);
   try {
@@ -79,20 +107,23 @@ function ownBytes(context: ToolContext, path: string): Uint8Array {
   } catch (error) {
     if (!(error instanceof BotError)) throw error;
     if (error.code === "not-found") {
-      return notSent(`${name} isn't in your folder.`, "not-there", file);
+      return notSent(`${name} isn't in your folder.`, "not-there", file, carrier);
     }
     if (error.code === "too-large") {
       return notSent(
         `${name} is larger than ${MAX_SENT_FILE_BYTES / MB} MB, the most a file can be.`,
         "too-big",
         file,
+        carrier,
       );
     }
     return notSent(
-      `${name} can't go with a message. Only a plain file in your folder, by its path there such ` +
-        "as out/report.pdf, or a file the person gave you in this chat, by the path you were told.",
+      `${name} can't go with ${carrier.a} ${carrier.noun}. Only a plain file in your folder, by its path there ` +
+        "such as out/report.pdf, or a file the person gave you in this chat, by the path you were " +
+        "told.",
       "not-its-own",
       file,
+      carrier,
     );
   }
 }
@@ -105,30 +136,43 @@ export async function readOutgoing(
   context: ToolContext,
   paths: readonly string[],
   take?: (bytes: Uint8Array) => void,
+  carrier: Carrier = MESSAGE,
 ): Promise<OutgoingFile[]> {
-  if (context.elsewhere) return notSent(FILES_ELSEWHERE, "from-elsewhere");
-  if (context.ownAsk) return notSent(OWN_ASK, "own-asks");
+  const { a, noun, most } = carrier;
+  if (context.elsewhere) return notSent(FILES_ELSEWHERE, "from-elsewhere", undefined, carrier);
+  // An email's card is the engine's own, whatever the bot's program asks itself.
+  if (context.ownAsk && carrier === MESSAGE) return notSent(OWN_ASK, "own-asks");
   if (paths.length > MAX_MESSAGE_FILES) {
-    return notSent(`A message carries at most ${MAX_MESSAGE_FILES} files.`, "too-many");
+    const words = `${a === "a" ? "A" : "An"} ${noun} carries at most ${MAX_MESSAGE_FILES} files.`;
+    return notSent(words, "too-many", undefined, carrier);
   }
   const files: OutgoingFile[] = [];
   let total = 0;
+  // An email's files go by their names alone: two of one name would look the same to whoever gets it.
+  const names = new Set<string>();
   for (const [at, path] of paths.entries()) {
     const given = givenAt(context, path);
     const name = given?.name ?? basename(path);
     const shown = shownName(name);
-    if (paths.indexOf(path) !== at) return notSent(`${shown} is named twice.`, "named-twice", name);
-    const badName = nameRefusal(name);
+    if (paths.indexOf(path) !== at)
+      return notSent(`${shown} is named twice.`, "named-twice", name, carrier);
+    if (carrier !== MESSAGE && names.has(name.normalize("NFC")))
+      return notSent(`Two of the files are named ${shown}.`, "named-twice", name, carrier);
+    names.add(name.normalize("NFC"));
+    // An email's card shows each name whole: none with a character that doesn't show.
+    const hidden = carrier !== MESSAGE && /[\p{Default_Ignorable_Code_Point}\u2800]/u.test(name);
+    const badName = hidden ? HIDDEN_IN_NAME : nameRefusal(name);
     if (badName !== undefined) {
-      return notSent(`${shown} can't go with a message. ${badName}`, "bad-name", name);
+      return notSent(`${shown} can't go with ${a} ${noun}. ${badName}`, "bad-name", name, carrier);
     }
-    const bytes = given ? givenBytes(context, given) : ownBytes(context, path);
+    const bytes = given ? givenBytes(context, given, carrier) : ownBytes(context, path, carrier);
     total += bytes.byteLength;
-    if (total > MAX_TASK_FILE_BYTES) {
+    if (total > most) {
       return notSent(
-        `With ${shown}, these files are over ${MAX_TASK_FILE_BYTES / MB} MB, the most one message ` +
-          "can carry.",
+        `With ${shown}, these files are over ${most / MB} MB, the most one ${noun} ` + "can carry.",
         "too-big-together",
+        undefined,
+        carrier,
       );
     }
     const file = { name, type: typeOf(bytes, name), size: bytes.byteLength, hash: hashText(bytes) };
@@ -139,6 +183,9 @@ export async function readOutgoing(
   }
   return files;
 }
+
+/** Why a name with a character that is never drawn can't go: the same words as `nameRefusal`. */
+const HIDDEN_IN_NAME = "That file's name has a character a name can't have.";
 
 /** Why a bot whose program asks for itself sends no files: its card can't show them. */
 const OWN_ASK = "Files can't go with a message from this bot yet.";

@@ -40,7 +40,7 @@ import {
   useMinuteClock,
   type CardEnv,
 } from "../cards/context.tsx";
-import { readsOnly, QUESTION_WORDS } from "../cards/question-draft.ts";
+import { readsOnly, QUESTION_WORDS, titleWords } from "../cards/question-draft.ts";
 import { QuestionCardView } from "../cards/QuestionCard.tsx";
 import { clockTime, computerLabel, longDay, rowTime, shortDay } from "../format.ts";
 import { ChevronIcon, ClockIcon, DocumentIcon, FileIcon, LinkIcon, ReplyIcon } from "../icons.tsx";
@@ -181,7 +181,7 @@ function openSource(bridge: ClawtrateBridge, key: string): Hold {
 
 /** Borrow a task while another preview has it. If that preview lets go and the transcript
  * disappears, the quotes still on screen take their own hold. A refusal ends the wait. */
-function useHeldTask(taskId: string | null, missing: boolean): string | null {
+export function useHeldTask(taskId: string | null, missing: boolean): string | null {
   const bridge = useBridge();
   const shell = useContext(BriefShellContext);
   const [error, setError] = useState<string | null>(null);
@@ -229,7 +229,8 @@ function quoteOf(
     const card: QuestionCard | undefined = transcript.questions.find(
       (each) => each.id === `${source.turnId}:${source.requestId}`,
     );
-    const prompt = card?.questions[0]?.question ?? null;
+    const asked = card?.questions[0];
+    const prompt = card && asked ? titleWords(card, asked) : null;
     return {
       head: `${bot} asked`,
       when: card?.createdAt ? rowTime(card.createdAt) : "",

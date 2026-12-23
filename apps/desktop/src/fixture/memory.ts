@@ -3,6 +3,7 @@ import type {
   ContextPart,
   MemoryDocument,
   MemoryEntry,
+  MemoryItems,
   TurnContext,
 } from "@clawtrate/core";
 import { USER_TEMPLATES } from "@clawtrate/engine/memory-items";
@@ -189,12 +190,26 @@ export function memoryItemCommands(now: number) {
   ];
   const shown = ({ botId: _bot, ...item }: Kept): MemoryEntry => item;
   const mine = (botId: string) => (item: Kept) => item.botId === null || item.botId === botId;
-  return async (
+  const apply = async (
     command: Extract<
       BridgeCommand,
-      { type: "listMemoryItems" | "changeMemoryItem" | "addMemoryItem" }
+      {
+        type:
+          | "listMemoryItems"
+          | "changeMemoryItem"
+          | "addMemoryItem"
+          | "listProfileItems"
+          | "changeProfileItem"
+          | "addProfileItem";
+      }
     >,
-  ) => {
+  ): Promise<MemoryItems | void> => {
+    // The profile alone is read and changed as a bot with nothing of its own would.
+    if (command.type === "listProfileItems") return apply({ type: "listMemoryItems", botId: "" });
+    if (command.type === "changeProfileItem")
+      return apply({ ...command, type: "changeMemoryItem", botId: "" });
+    if (command.type === "addProfileItem")
+      return apply({ ...command, type: "addMemoryItem", botId: "", scope: "personal" });
     const { botId } = command;
     if (command.type === "listMemoryItems")
       return { items: items.filter(mine(botId)).map(shown), unread: [] };
@@ -232,4 +247,5 @@ export function memoryItemCommands(now: number) {
         updatedAt: now,
       });
   };
+  return apply;
 }

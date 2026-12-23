@@ -1,0 +1,15 @@
+- region "Waiting for approval":
+  - heading "Waiting for approval" [level=2]
+  - paragraph: Only the person who connected desk@example.com can send this email. If that's you, use Clawtrate on Studio, or mark this device as yours there.
+  - article "The email":
+    - term: From
+    - definition: desk@example.com
+    - term: To
+    - definition: ferry@example.com
+    - term: Cc
+    - definition: dock@example.com
+    - term: Bcc
+    - definition: keeper@example.com
+    - heading "Disk report for the week" [level=3]
+    - paragraph: Hi, The disks on the rack are at 71% after Tuesday's cleanup. The next check is on Monday. Otto
+  - button "Don’t send"

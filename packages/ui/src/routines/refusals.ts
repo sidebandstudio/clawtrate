@@ -2,7 +2,7 @@
 // A moved target (`changed`) and another gateway at the same address (`gateway`) are both a
 // connection that changed since the screen was opened; only `admin` is about access.
 
-import type { RoutineRestore, RoutineWrite } from "@clawtrate/core";
+import type { RoutineRestore, RoutineWrite, WeekLimitRefused } from "@clawtrate/core";
 import { ROUTINE_SAID } from "./words.ts";
 
 export type NotSentReason = "admin" | "offline" | "gateway" | "changed";
@@ -46,7 +46,8 @@ export function switchNote(word: "pause" | "resume", result: RoutineWrite): stri
 export type RunNote =
   | { status: "starting" }
   | { status: "already" }
-  | { status: "failed"; error: string }
+  /** `week`: refused at its bot's weekly limit. */
+  | { status: "failed"; error: string; week?: WeekLimitRefused }
   /** Sent and never settled: whether a run started isn't known. */
   | { status: "unknown"; error: string };
 

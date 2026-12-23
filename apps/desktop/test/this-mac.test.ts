@@ -4,7 +4,7 @@
 import { ScriptedAgent } from "@clawtrate/agents";
 import type { BackgroundEngineDrawn, BridgeCommand, ClawtrateState } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
-import { JOIN_WAIT_MS, startEngine, UNCLAIMED_SESSION_MS } from "@clawtrate/engine";
+import { JOIN_WAIT_MS, startEngine, UNCLAIMED_SESSION_MS, type LanSetUp } from "@clawtrate/engine";
 import { askControlWithin, controlPath } from "@clawtrate/engine/control";
 import {
   createEngineClient,
@@ -428,7 +428,7 @@ describe("joining this Mac's background engine", () => {
     expect((await devices())[0]).not.toHaveProperty("ownerDevice");
   });
 
-  it("#4325: the joined app tells the engine it lists the files a bot asks to send", async () => {
+  it("#4325 #4730 #4176: the joined app tells the engine it lists the files a bot asks to send, reads the mark on its notes and shows an email's files", async () => {
     const at = mac();
     await background(at.home);
     const said: unknown[] = [];
@@ -438,14 +438,15 @@ describe("joining this Mac's background engine", () => {
         const send = socket.send.bind(socket);
         socket.send = (data) => {
           const { kind, payload } = JSON.parse(String(data));
-          if (kind === "connection.understands") said.push(payload.files);
+          if (kind === "connection.understands")
+            said.push([payload.files, payload.progress, payload.mailFiles]);
           send(data);
         };
         return socket;
       },
     });
     await connected(client!);
-    expect(said.at(-1)).toBe(true);
+    expect(said.at(-1)).toEqual([true, true, true]);
   });
 
   it("#4124: ten starts leave one device", async () => {
@@ -1653,14 +1654,65 @@ describe("each state the background engine can be in", () => {
     rmSync(launcher);
     symlinkSync(join(at.person, "nowhere"), launcher);
     expect(await facts()).toEqual({ service: false, launcher: false });
-    // Told only while it is stopped.
+    // The service is told only while it is stopped; the link while it runs too, once it is there.
     const open = await background(at.home);
-    const opened = await start(at);
-    await connected(opened.client!);
-    expect(opened.here.shown()).not.toHaveProperty("service");
-    expect(opened.here.shown()).not.toHaveProperty("launcher");
-    await opened.quit();
+    const opened = async () => {
+      const app = await start(at);
+      await connected(app.client!);
+      const shown = app.here.shown();
+      await app.quit();
+      return shown;
+    };
+    expect(await opened()).toMatchObject({ state: "open", app: "on" });
+    expect(await opened()).not.toHaveProperty("launcher");
+    rmSync(launcher);
+    writeFileSync(launcher, "", { mode: 0o000 });
+    expect(await opened()).toMatchObject({ state: "open", launcher: true });
+    expect(await opened()).not.toHaveProperty("service");
     await open.close();
+  });
+
+  it("#4124: a phone's code from this Mac's background bots is for the Wi-Fi once a phone can get in, alone and beside the app's own", async () => {
+    const at = mac();
+    // Nothing is published, and the Wi-Fi is this computer alone.
+    const lan: LanSetUp = {
+      bonjour: {
+        publish: async (service) => ({ hostname: () => service.name, end: async () => {} }),
+        close: async () => {},
+      },
+      addresses: () => ["127.0.0.1"],
+      bindHost: "127.0.0.1",
+      firstPort: 0,
+    };
+    const { owner, port } = await background(at.home, { lan });
+    /** The app with only those bots: they are its one client, and no computer is in use beside. */
+    const alone = await start(at);
+    await connected(alone.client!);
+    const { runtime } = await withOwn(at, alone, {
+      local: {
+        client: alone.client!,
+        joined: { engineId: alone.here.engineId, device: () => null },
+      } as unknown as Parameters<typeof withOtherComputer>[0]["local"],
+    });
+    expect(alone.client!.state.connection).toMatchObject({ phoneCodes: true });
+    // Beside bots of the app's own, those are the ones in use.
+    const other = { ...mac(), home: at.home };
+    await ownWithABot(other);
+    const started = await start(other);
+    const beside = await withOwn(other, started, { background: started.here });
+    await connected(listedClient(beside));
+    await beside.runtime.use("other");
+    // No way in: no code, rather than one for an address only this Mac reaches.
+    for (const each of [runtime, beside.runtime])
+      expect(await each.phoneCode()).toEqual({ kind: "failed" });
+    const on = (await owner.call("lan.on", {})) as { port: number; pin: string };
+    expect(on.port).not.toBe(port);
+    for (const each of [runtime, beside.runtime]) {
+      const made = await each.phoneCode();
+      if (made.kind !== "made") throw new Error("no code");
+      expect(new URL(made.link).searchParams.get("host")).toBe(`127.0.0.1:${on.port}`);
+      expect(made.link).toContain(on.pin);
+    }
   });
 
   it("#4124: a start never waits longer than its limit, whatever the engine does", async () => {
@@ -1987,6 +2039,11 @@ describe("what the windows are told of this Mac's background engine", () => {
     expect(on.runtime.client.state.connection.otherComputer?.name).toBe("This Mac");
     // Settings › Computers tells its row by this, and by nothing of its address.
     expect(on.homes.map(({ thisMac }) => thisMac)).toEqual([undefined, true]);
+    // In use, it is known as this Mac's own for its mark, by its id in the list; the app's own isn't.
+    on.runtime.useBotHome(on.homes[0]!.id);
+    expect(on.runtime.devicesOn()).toEqual({ client: on.runtime.local, self: null });
+    on.runtime.useBotHome(on.homes[1]!.id);
+    expect(on.runtime.devicesOn()?.thisMac).toEqual({ homeId: on.homes[1]!.id });
     // A name the person gave it still wins.
     expect(await on.runtime.rename(on.homes[1]!.id, "Studio desk")).toEqual(RENAMED);
     expect(on.runtime.client.state.botHomes!.map(({ name }) => name)).toEqual([
@@ -2037,6 +2094,59 @@ describe("what the windows are told of this Mac's background engine", () => {
       "Studio",
     ]);
     expect("backgroundEngine" in none.connection).toBe(false);
+  });
+
+  it("#4146: the app on the background engine knows it as this Mac's own, by the id its page has", async () => {
+    const at = mac();
+    await background(at.home);
+    const started = await start(at);
+    const runtime = await withOtherComputer({
+      local: await started.here.engine!.started,
+      store: started.here.store,
+      open: started.open,
+      deviceName: "Studio Mac",
+      left: started.here.left,
+      background: started.here,
+    });
+    onTestFinished(() => runtime.client.stop());
+    await until(runtime.client.store, ({ connection }) => connection.status === "connected");
+    const on = runtime.devicesOn()!;
+    expect(on.self).not.toBeNull();
+    // The only computer the app has: it lists none, and says that one's id alone.
+    const { botHomeId, botHomes } = runtime.client.state;
+    expect(botHomes).toBeUndefined();
+    expect(on.thisMac).toEqual({ homeId: botHomeId });
+  });
+
+  it("#4146: an engine at another address isn't this Mac's own, whatever name and id it says", async () => {
+    const at = mac();
+    const { owner } = await background(at.home);
+    const { gatewayId } = owner.state.connection;
+    await sealedComputerStore(at.kept, fakeBox()).save({
+      host: "studio.example.com",
+      device: { id: "d-1", token: "token-1" },
+      name: "This Mac",
+      current: true,
+      engineId: gatewayId!,
+    });
+    const local = await startHostRuntime({
+      kind: "desktop",
+      displayName: "Clawtrate Desktop",
+      version: "0.2.0",
+      engine: { home: at.own, agents: agents(), env: {} },
+    });
+    onTestFinished(() => local.stop());
+    const runtime = await withOtherComputer({
+      local,
+      store: sealedComputerStore(at.kept, fakeBox()),
+      open: () => ({ readyState: 0, send() {}, close() {} }) as unknown as ReturnType<typeof dial>,
+      deviceName: "Studio Mac",
+      background: { engineId: gatewayId, shown: () => undefined, follow() {} },
+    });
+    onTestFinished(() => runtime.client.stop());
+    const on = runtime.devicesOn()!;
+    expect(on.self).toBe("d-1");
+    expect(on).not.toHaveProperty("thisMac");
   });
 
   it("#4124: no token, code or folder of this Mac's reaches the windows", async () => {

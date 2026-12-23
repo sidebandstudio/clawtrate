@@ -1,0 +1,19 @@
+- status
+- region "Connections":
+  - button "Back to settings"
+  - heading "Connections" [level=3]
+  - button "Activity"
+  - radiogroup "Show connections":
+    - radio "By app"
+    - radio "By bot" [checked]
+  - group "Bots":
+    - heading "Bots" [level=4]
+    - button "main": main No access
+    - button "Juniper": Juniper No access
+    - button "Marlow": Marlow Turned off when its setup changed
+    - button "Otto": Otto Calendar
+    - button "Pip": Pip Gmail and Calendar
+    - button "Quartermaster of the Family Calendar and Errands": Quartermaster of the Family Calendar and Errands No access
+    - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
+  - status
+- status

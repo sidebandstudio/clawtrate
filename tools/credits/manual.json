@@ -450,6 +450,23 @@
           "shipsIn": ["desktop"]
         }
       ]
+    },
+    {
+      "id": "lucide",
+      "name": "Lucide",
+      "sourceUrl": "https://github.com/lucide-icons/lucide",
+      "version": "0.503.0",
+      "license": "ISC",
+      "licenseText": "ISC License\n\nCopyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.\n\nPermission to use, copy, modify, and/or distribute this software for any\npurpose with or without fee is hereby granted, provided that the above\ncopyright notice and this permission notice appear in all copies.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL WARRANTIES\nWITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF\nMERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR\nANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES\nWHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN\nACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF\nOR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.",
+      "note": "packages/ui/src/icons.tsx draws ten of Lucide's icons, their paths unchanged and their stroke the app's.",
+      "shipsIn": ["desktop"],
+      "files": [
+        {
+          "repoPath": "packages/ui/src/icons.tsx",
+          "upstream": "icons/bell.svg, icons/audio-lines.svg, icons/blocks.svg, icons/refresh-ccw.svg, icons/shield-check.svg, icons/arrow-left.svg (0.503.0)",
+          "shipsIn": ["desktop"]
+        }
+      ]
     }
   ],
   "logos": [
@@ -642,6 +659,39 @@
       "license": "MIT",
       "copyright": "Copyright (c) 2026 OpenClaw Foundation",
       "shipsIn": ["desktop"]
+    },
+    {
+      "id": "google-marks",
+      "name": "Google, Gmail and Google Calendar logos",
+      "sourceUrl": "https://developers.google.com/identity/branding-guidelines",
+      "sourceDetail": "Google's own files from www.gstatic.com, unchanged: the \"G\" (googleg_gradient v1), Gmail and Calendar (2026, v2), listed in packages/ui/src/connections/logos/SOURCES.md",
+      "repoPath": "packages/ui/src/connections/logos",
+      "marks": ["Google", "Gmail", "Google Calendar"],
+      "license": "Trademark",
+      "note": "The Google, Gmail and Google Calendar marks belong to Google LLC. They appear unchanged in Settings › Connections, only to identify a Google account and what a permission on it is for.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "slack-mark",
+      "name": "Slack icon",
+      "sourceUrl": "https://slack.com/media-kit",
+      "sourceDetail": "Slack's own file SLA-Slack-icon-RGB.svg from its logo collection, unchanged, listed in packages/ui/src/connections/logos/SOURCES.md",
+      "repoPath": "packages/ui/src/connections/logos/slack.svg",
+      "marks": ["Slack"],
+      "license": "Trademark",
+      "note": "The Slack name and icon belong to Slack Technologies, LLC. The icon appears unchanged in Settings › Connections, beside the name, only to say a bot is linked to Slack.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "discord-mark",
+      "name": "Discord symbol",
+      "sourceUrl": "https://discord.com/branding",
+      "sourceDetail": "Discord's own file Discord-Symbol-Blurple.svg from its branding page, unchanged, listed in packages/ui/src/connections/logos/SOURCES.md",
+      "repoPath": "packages/ui/src/connections/logos/discord.svg",
+      "marks": ["Discord"],
+      "license": "Trademark",
+      "note": "The Discord name and symbol belong to Discord Inc. The symbol appears unchanged in Settings › Connections, beside the name, only to say a bot is linked to Discord.",
+      "shipsIn": ["desktop"]
     }
   ],
   "runtimeNotes": [
@@ -756,6 +806,17 @@
           "url": "https://github.com/websockets/ws",
           "license": "MIT / ISC",
           "credit": "ws (Einar Otto Stangvik), Undici (Matteo Collina and Node.js Undici contributors), JSON5 (Aseem Kishore and contributors), Croner (Hexagon), toqr (Phil Pluckthun), and @ungap/structured-clone (Andrea Giammarchi)."
+        }
+      ]
+    },
+    {
+      "title": "Pictures made for Clawtrate",
+      "items": [
+        {
+          "name": "Bot team banners",
+          "url": "https://github.com/sidebandstudio/clawtrate/tree/main/packages/ui/src/assets",
+          "license": "MIT",
+          "credit": "team-homes.webp, team-outreach.webp and team-release.webp were made for Clawtrate, painted by code from shapes and colors. They use no one else's pictures."
         }
       ]
     },

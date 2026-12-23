@@ -1,0 +1,67 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+      - button "Voice"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Voice":
+  - heading "Voice" [level=3]
+  - group "Dictation":
+    - heading "Dictation" [level=4]
+    - text: Language For Dictate and calls.
+    - combobox "Language":
+      - option "This Mac’s language" [selected]
+      - option "Deutsch"
+      - option "English (UK)"
+      - option "English (US)"
+      - option "Español"
+      - option "Français"
+    - text: Show microphone In testing
+    - button "About Show microphone"
+    - text: Dictated text appears as a draft for review.
+    - switch "Show microphone"
+  - group "Spoken replies":
+    - heading "Spoken replies" [level=4]
+    - text: Voice
+    - combobox "Voice":
+      - option "System voice" [selected]
+      - option "Ava"
+      - option "Samantha"
+      - option "Tom"
+      - option "Zoe"
+    - button "Play sample"
+    - paragraph: I found three nearby sales and added them to your report.
+    - text: Speed
+    - combobox "Speed":
+      - option "0.85×"
+      - option "1×" [selected]
+      - option "1.15×"
+      - option "1.3×"
+  - group "Privacy":
+    - heading "Privacy" [level=4]
+    - button "Where speech goes": Where speech goes Speech stays on this device.
+  - status
+- status

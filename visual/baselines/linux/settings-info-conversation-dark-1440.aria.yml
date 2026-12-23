@@ -25,11 +25,12 @@
 - separator "Sidebar width"
 - region "General":
   - heading "General" [level=3]
-  - heading "Conversation" [level=4]
-  - text: Stop a reply that runs longer than
-  - button "About stopping a long reply" [expanded]
-  - text: For replies started on this device.
-  - spinbutton "Stop a reply that runs longer than minutes": "50"
-  - note: At the limit Clawtrate asks the gateway to stop the reply, so it doesn't hang. Once the gateway confirms, the reply ends with a note naming the limit. Send a message to pick up where it left off. It applies to replies this device starts.
+  - group "Conversation":
+    - heading "Conversation" [level=4]
+    - text: Stop a reply that runs longer than
+    - button "About stopping a long reply" [expanded]
+    - text: For replies started on this device.
+    - spinbutton "Stop a reply that runs longer than minutes": "50"
+    - note: At the limit Clawtrate asks the gateway to stop the reply, so it doesn't hang. Once the gateway confirms, the reply ends with a note naming the limit. Send a message to pick up where it left off. It applies to replies this device starts.
   - status
 - status

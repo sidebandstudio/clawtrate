@@ -1,0 +1,30 @@
+- status
+- region "This Mac Your bots":
+  - button "Back to Computers"
+  - heading "This Mac Your bots" [level=3]
+  - text: Bots work while this Mac is on. Running
+  - button "Bring your bots over None found on this Mac yet"
+  - heading "Phones and other apps" [level=4]
+  - text: Connect a phone Makes a setup code to scan.
+  - button "Make a code"
+  - heading "Sharing" [level=4]
+  - text: Not reachable on your Wi-Fi right now. Clawtrate can't read the key your devices check. Restart this computer first. If that doesn't help, make a new key; every device then has to be added again.
+  - button "Make a new key"
+  - button "Turn off sharing…"
+  - alertdialog "Make a new key?":
+    - heading "Make a new key?" [level=2]
+    - paragraph: Devices that check the old key stop connecting. Each needs a new setup code.
+    - alert: Clawtrate can't move the old key. Run this in Terminal on this Mac, then press Try again.
+    - code: sudo mv /Volumes/Bots/engine/lan/key.pem /Volumes/Bots/engine/lan/key-unreadable-1.pem
+    - button "Copy command"
+    - status
+    - button "Cancel"
+    - button "Try again"
+  - region "Paired devices":
+    - heading "Paired devices" [level=4]
+    - text: iPhone Connected
+    - button "Rename iPhone": Rename
+    - button "Remove iPhone": Remove
+  - button "Details"
+  - status
+- status

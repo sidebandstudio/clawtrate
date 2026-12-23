@@ -25,9 +25,14 @@ export const COMPUTERS_WORDS = {
   gone: (mac: string | undefined) =>
     `${on(mac)} closed before it answered, so it isn't known whether that happened. ` +
     "Call list_computers before you try again.",
-  /** As for an email's card: `computer` is the engine's computer. */
-  notTheOwner: (computer: string | undefined) =>
-    `Only the owner can ask for this. If that's you, use Clawtrate on ${computer?.trim() || "this bot's computer"}.`,
+  /**
+   * As for an email's card: `computer` is the engine's computer. With the owner's app open there,
+   * that app marks a device; else the device asks for a code itself.
+   */
+  notTheOwner: (computer: string | undefined, appHere: boolean) =>
+    appHere
+      ? `Only the owner can ask for this. If that's you, use Clawtrate on ${computer?.trim() || "this bot's computer"}, or mark this device as yours there.`
+      : `Only the owner can ask for this, from a device marked as theirs. If that's you, open Clawtrate on your own computer, go to Settings › Computers, choose ${computer?.trim() || "this bot's computer"} and press Mark as yours.`,
   stopped: "This run was stopped. Nothing was asked.",
   ended: "This run ended before the app answered, so it isn't known whether that happened.",
   notAllowed: (mac: string | undefined) => `${on(mac)} doesn't let a bot do that.`,
@@ -71,14 +76,15 @@ function computersRefusal(
 ): { refused: string } | { words: readonly string[] } {
   const { turnId } = context;
   const turn = turnId === undefined ? undefined : context.record.view((s) => s.turn(turnId));
-  if (turn?.status !== "running")
-    return { refused: COMPUTERS_WORDS.notTheOwner(context.computerName?.()) };
+  const notTheOwner = () =>
+    COMPUTERS_WORDS.notTheOwner(context.computerName?.(), context.computers?.appHere() === true);
+  if (turn?.status !== "running") return { refused: notTheOwner() };
   if (turn.stopRequested) return { refused: COMPUTERS_WORDS.stopped };
   const kept = context.signInsOf(turn.id);
   const words = context.ownersWords?.(turn.id);
   if (kept.get(REFUSED_IN_TURN) === "refused" || words === undefined) {
     kept.set(REFUSED_IN_TURN, "refused");
-    return { refused: COMPUTERS_WORDS.notTheOwner(context.computerName?.()) };
+    return { refused: notTheOwner() };
   }
   return { words };
 }

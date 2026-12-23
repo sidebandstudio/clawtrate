@@ -9,6 +9,19 @@ export function readDraft(key: string): string {
     return "";
   }
 }
+/** The keys that start with `start` of the drafts kept here and in the browser. */
+export function draftKeys(start: string): string[] {
+  const keys = new Set(drafts.keys());
+  try {
+    for (let at = 0; at < localStorage.length; at += 1) {
+      const [, key] = /^clawtrate\.draft\.(.*)$/s.exec(localStorage.key(at) ?? "") ?? [];
+      if (key !== undefined) keys.add(key);
+    }
+  } catch {
+    // Storage may be unavailable: then none is kept there.
+  }
+  return [...keys].filter((key) => key.startsWith(start));
+}
 export function writeDraft(key: string, text: string): void {
   drafts.set(key, text);
   try {

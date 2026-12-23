@@ -15,7 +15,7 @@ import { CheckIcon, ChevronIcon } from "../icons.tsx";
 import { ProviderLogo } from "./logos/ProviderLogo.tsx";
 import { StateDot } from "./parts.tsx";
 import { KNOWN_PROVIDERS } from "./provider-tiles.ts";
-import { subscriptionName } from "./runs-on-words.ts";
+import { providerName as programName, providerPlan } from "./runs-on-words.ts";
 import {
   accountGroups,
   accountLine,
@@ -57,6 +57,7 @@ export function AccountTitle({
 function AccountText({
   account,
   title,
+  sub = account.detail,
   accounts,
   bots,
   now,
@@ -64,6 +65,8 @@ function AccountText({
   account: GatewayAccount;
   /** Its name in the host's own words; else its provider and label. */
   title: string | undefined;
+  /** Its grey line where the caller words it, null for none; else what the host says of it. */
+  sub: string | null | undefined;
   accounts: AccountsState;
   bots: readonly Bot[];
   now: number;
@@ -74,21 +77,23 @@ function AccountText({
       <span className="b-choice-title" title={title ?? accountName(account, accounts)}>
         {title ?? <AccountTitle account={account} accounts={accounts} />}
       </span>
-      <span className="b-choice-sub">
-        {account.detail ?? (
-          <>
-            {line.kind}
-            {line.state && (
-              <>
-                {" · "}
-                <span data-tone={line.state.tone ?? undefined}>{line.state.word}</span>
-              </>
-            )}
-            {" · "}
-            {line.users}
-          </>
-        )}
-      </span>
+      {sub !== null && (
+        <span className="b-choice-sub">
+          {sub ?? (
+            <>
+              {line.kind}
+              {line.state && (
+                <>
+                  {" · "}
+                  <span data-tone={line.state.tone ?? undefined}>{line.state.word}</span>
+                </>
+              )}
+              {" · "}
+              {line.users}
+            </>
+          )}
+        </span>
+      )}
     </span>
   );
 }
@@ -207,10 +212,12 @@ export function AccountChoices({
             {group.accounts.map((account) => {
               const line = accountLine(account, accounts, bots, now);
               const state = unready(account);
-              const title = plans ? subscriptionName(account, accounts.accounts) : account.title;
+              const title = plans ? programName(account, accounts.accounts) : account.title;
+              // Each plan's grey line is the plan itself, as on the Subscriptions page.
+              const sub = plans ? providerPlan(account) : account.detail;
               const name = (
                 title !== undefined
-                  ? [title, sayAlong(account.detail), state]
+                  ? [title, sayAlong(sub ?? undefined), state]
                   : [accountName(account, accounts), line.kind, line.state?.word, line.users]
               )
                 .filter(Boolean)
@@ -224,6 +231,7 @@ export function AccountChoices({
                     <AccountText
                       account={account}
                       title={title}
+                      sub={sub}
                       accounts={accounts}
                       bots={bots}
                       now={now}

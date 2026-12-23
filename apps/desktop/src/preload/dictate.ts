@@ -1,4 +1,4 @@
-import type { SpeechEvent, SpeechSource } from "@clawtrate/core";
+import type { SpeechEvent, SpeechLanguages, SpeechListening, SpeechSource } from "@clawtrate/core";
 import type { IpcRenderer } from "electron";
 import type { Report } from "../main/dictate.ts";
 
@@ -43,6 +43,7 @@ export function desktopSpeech(
   ipc: IpcRenderer,
   pressed: () => boolean,
   switched: () => boolean,
+  retried: () => boolean = () => false,
 ): SpeechSource {
   let on = false;
   const changed = new Set<() => void>();
@@ -56,12 +57,26 @@ export function desktopSpeech(
   let sequence = 0;
   let active: { id: number; report: (event: SpeechEvent) => void; finishing: boolean } | undefined;
   let hidden: (() => void) | undefined;
+  /** The questions about languages not yet answered. */
+  const asked = new Map<number, (read: SpeechLanguages) => void>();
+  ipc.on("clawtrate:dictate-languages", (_event, id: number, read: SpeechLanguages) => {
+    asked.get(id)?.(read);
+    asked.delete(id);
+  });
+  const languages = (command: "languages" | "language", value?: string | null) =>
+    new Promise<SpeechLanguages>((resolve) => {
+      const id = ++sequence;
+      asked.set(id, resolve);
+      ipc.send("clawtrate:dictate", command, id, value);
+    });
   ipc.on("clawtrate:dictation", (_event, id: number, update: Report) => {
     const mine = active;
     if (!mine || mine.id !== id) return;
     const live =
       update.kind === "ready" ||
       update.kind === "level" ||
+      update.kind === "limit" ||
+      update.kind === "sending" ||
       (update.kind === "words" && !update.final);
     if (!live) active = undefined;
     if (update.kind === "hidden") return hidden?.();
@@ -70,11 +85,44 @@ export function desktopSpeech(
     } catch {
       if (active === mine) {
         active = undefined;
-        ipc.send("clawtrate:dictate", "cancel", id);
+        ipc.send("clawtrate:dictate", "keep", id);
       }
+      return;
     }
     if (active === mine) ipc.send("clawtrate:dictate", "received", id);
+    // They are in the message now: a recording they came from has nothing left to wait for.
+    if (update.kind === "words" && update.final) ipc.send("clawtrate:dictate", "taken", id);
   });
+  /** `pressed`: a real press on the button that asks for it is under way. */
+  const open = (
+    command: "listen" | "again",
+    pressed: boolean,
+    report: (event: SpeechEvent) => void,
+  ): SpeechListening => {
+    if (!pressed || (active && !active.finishing)) {
+      // A recording asked for this way still waits.
+      const kept = command === "again" ? { kept: true as const } : {};
+      report({ kind: "failed", message: "The microphone didn’t start.", ...kept });
+      return { finish() {}, cancel() {} };
+    }
+    const mine = { id: ++sequence, report, finishing: false };
+    active = mine;
+    ipc.send("clawtrate:dictate", command, mine.id);
+    const leave = (how: "cancel" | "keep") => {
+      if (active !== mine) return;
+      active = undefined;
+      ipc.send("clawtrate:dictate", how, mine.id);
+    };
+    return {
+      finish() {
+        if (active !== mine || mine.finishing) return;
+        mine.finishing = true;
+        ipc.send("clawtrate:dictate", "finish", mine.id);
+      },
+      cancel: () => leave("cancel"),
+      keep: () => leave("keep"),
+    };
+  };
   return {
     onWindowHidden(listener) {
       hidden = listener;
@@ -82,27 +130,9 @@ export function desktopSpeech(
         if (hidden === listener) hidden = undefined;
       };
     },
-    listen(report) {
-      if (!pressed() || (active && !active.finishing)) {
-        report({ kind: "failed", message: "The microphone didn’t start." });
-        return { finish() {}, cancel() {} };
-      }
-      const mine = { id: ++sequence, report, finishing: false };
-      active = mine;
-      ipc.send("clawtrate:dictate", "listen", mine.id);
-      return {
-        finish() {
-          if (active !== mine || mine.finishing) return;
-          mine.finishing = true;
-          ipc.send("clawtrate:dictate", "finish", mine.id);
-        },
-        cancel() {
-          if (active !== mine) return;
-          active = undefined;
-          ipc.send("clawtrate:dictate", "cancel", mine.id);
-        },
-      };
-    },
+    listen: (report) => open("listen", pressed(), report),
+    again: (report) => open("again", retried(), report),
+    drop: () => ipc.send("clawtrate:dictate", "drop", ++sequence),
     openSettings(what) {
       if (what === "speech" || what === "microphone")
         ipc.send("clawtrate:dictate", "settings", what);
@@ -118,6 +148,10 @@ export function desktopSpeech(
           changed.delete(listener);
         };
       },
+    },
+    languages: {
+      read: () => languages("languages"),
+      choose: (language) => languages("language", language),
     },
   };
 }

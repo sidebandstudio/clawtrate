@@ -5,10 +5,11 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { type From } from "../src/turns/speaker.ts";
 import { createTurnRunner, Live, type CheckIn, type ListedRun } from "../src/index.ts";
 import { NOTE_OPEN, ROUTINE_REPLY_NOTE } from "../src/situation.ts";
 import { checkInText } from "../src/tools/record.ts";
-import { recordPath, testRecord } from "./helpers.ts";
+import { addPerson, recordPath, testRecord } from "./helpers.ts";
 
 const T0 = Date.UTC(2026, 11, 7, 9, 0);
 const HOUR = 60 * 60_000;
@@ -24,7 +25,7 @@ function engine(kind: "codex" | "claude", reply: ScriptStep[] = done) {
      VALUES ('ada', 'Ada', 'null', ?, 'full', 0, 'ready')`,
   ).run(kind);
   db.close();
-  const turns = [reply, done, done];
+  const turns = [reply, done, done, done];
   const agents = { codex: new ScriptedAgent({ turns }), claude: new ScriptedAgent({ turns }) };
   const clock = { now: () => T0, after: () => () => {} };
   const runner = createTurnRunner({
@@ -37,8 +38,13 @@ function engine(kind: "codex" | "claude", reply: ScriptStep[] = done) {
   onTestFinished(() => runner.close());
   const worker = record.startWorker({ handlers: runner.handlers, now: clock.now });
   let commands = 0;
-  const command = (kind: string, payload: Record<string, unknown>, id = `person-${++commands}`) => {
-    const result = record.commit({ id, kind, payload, at: T0 });
+  const command = (
+    kind: string,
+    payload: Record<string, unknown>,
+    id = `person-${++commands}`,
+    from: From | undefined = undefined,
+  ) => {
+    const result = record.commit({ id, kind, payload, at: T0, ...(from && { from }) });
     expect(result.receipt.error).toBeNull();
     return result;
   };
@@ -46,15 +52,20 @@ function engine(kind: "codex" | "claude", reply: ScriptStep[] = done) {
     (result.events.find((event) => event.kind === "checkin.created")?.payload.checkIn as CheckIn)
       .id;
   /** A routine the person makes, plain unless `more` makes it a brief. */
-  const routine = (more: Record<string, unknown> = {}) =>
+  const routine = (more: Record<string, unknown> = {}, from?: From) =>
     made(
-      command("checkin.create", {
-        botId: "ada",
-        name: "Morning",
-        text: "Plan the day.",
-        schedule: { kind: "every", ms: HOUR, anchor: T0 + HOUR },
-        ...more,
-      }),
+      command(
+        "checkin.create",
+        {
+          botId: "ada",
+          name: "Morning",
+          text: "Plan the day.",
+          schedule: { kind: "every", ms: HOUR, anchor: T0 + HOUR },
+          ...more,
+        },
+        undefined,
+        from,
+      ),
     );
   /** Runs the routine now; resolves once its turn has ended. */
   const run = async (checkInId: string) => {
@@ -63,6 +74,7 @@ function engine(kind: "codex" | "claude", reply: ScriptStep[] = done) {
     return String(record.view((state) => state.lastSentRun(checkInId))?.taskId);
   };
   return {
+    path,
     record,
     command,
     made,
@@ -161,4 +173,35 @@ describe.each(["codex", "claude"] as const)("a routine's run on %s", (kind) => {
     const runs = (read as { value: { runs: ListedRun[] } }).value.runs;
     expect(runs.map((each) => each.turn?.reply)).toEqual([paragraph]);
   });
+});
+
+it("#3617: the owner's routine in a chat it keeps is told at its next run that the owner's accounts are left out, once someone else wrote there", async () => {
+  const e = engine("codex");
+  const mine: From = { allowed: "owner", owner: true };
+  const db = new DatabaseSync(e.path);
+  onTestFinished(() => db.close());
+  const id = e.routine({ target: "one-task" }, mine);
+  const taskId = await e.run(id);
+  const person = e.record.view((state) => state.ownerPerson());
+  db.prepare(
+    `INSERT INTO connections (id, provider, address, connected_by, state, scopes_json,
+       connected_at, revision, reported)
+     VALUES ('desk', 'google', 'desk@example.com', ?, 'connected', '[]', 0, 1, 1)`,
+  ).run(person);
+  db.exec(`INSERT INTO connection_grants (connection_id, bot_id, capability, mode, since)
+           VALUES ('desk', 'ada', 'calendar-read', 'allow', 9999)`);
+  addPerson(db);
+  addPerson(db, "kit", "manager");
+  const note =
+    "This chat can't use the owner's connected accounts any more, because kit wrote in it.";
+  await e.run(id);
+  e.command("message.send", { taskId, text: "Hello" }, undefined, {
+    allowed: "manage",
+    owner: false,
+    person: "kit",
+  });
+  await e.drain();
+  await e.run(id);
+  const told = e.agent.started.map(({ context }) => context?.includes(note) === true);
+  expect(told).toEqual([false, false, false, true]);
 });

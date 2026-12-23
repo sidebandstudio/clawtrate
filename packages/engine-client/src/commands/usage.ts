@@ -64,6 +64,9 @@ function usedOf(
 export const USAGE_COMMANDS = {
   async readUsageLimits(command, { client }): Promise<SubscriptionLimits> {
     heldTo(client, command.stamp);
+    // Its programs are asked for limits read a while ago; what they say comes with the shell. An
+    // older engine refuses the call.
+    void client.call("limits.read", {}).catch(() => undefined);
     const subscriptions = await subscriptionsOf(client);
     // What came may be another engine's: the screen's stamp is checked again.
     heldTo(client, command.stamp);
@@ -114,6 +117,7 @@ export const USAGE_COMMANDS = {
       range: answer.range,
       starts: answer.starts,
       countedFrom: answer.countedFrom,
+      ...(answer.ran !== undefined && { ran: answer.ran }),
       ...(answer.cut !== undefined && { cut: answer.cut }),
       rows: answer.rows.map(({ subscriptionId, subscriptionName, ...row }) => {
         const subscription = subscriptions.find((each) => each.id === subscriptionId);

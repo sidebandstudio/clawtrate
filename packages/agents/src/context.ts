@@ -26,15 +26,16 @@ export const forConversation = <T extends Pick<TurnInput, "history">>(
  * agent reads with its own tools) named in a marked line, then the tasks the person linked in
  * another, then the person's words. A command's words come first, as written, and those lines
  * after them: a program runs a command only from the start of the text, and takes what follows its
- * name as the command's own.
+ * name as the command's own. `named` names the files, for a session that can open none.
  */
 export function turnText(
   input: SteerInput & Pick<TurnInput, "context" | "history" | "command">,
   files: readonly TurnFile[],
+  named: (text: string, files: readonly TurnFile[]) => string = withFiles,
 ): string {
   const text =
     input.command === true
       ? withLinks(withFiles(input.text, files, true), input.links, true)
-      : withFiles(withLinks(input.text, input.links), files);
+      : named(withLinks(input.text, input.links), files);
   return withContext({ ...input, text });
 }

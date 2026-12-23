@@ -24,7 +24,8 @@ export const isRunsADay = (value: unknown): value is number =>
  * The time zone of the engine's computer, as the bots' notes have it. Node reads it as the process
  * starts, so one changed in the system's settings is seen from the engine's next start.
  */
-const ownZone = (): string => usableTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+export const ownZone = (): string =>
+  usableTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
 
 /** The day that holds `at` in `timeZone`: from its midnight up to the next one. */
 export function dayOf(at: number, timeZone = ownZone()): { from: number; to: number } {

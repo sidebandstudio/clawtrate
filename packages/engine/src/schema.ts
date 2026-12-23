@@ -5,6 +5,36 @@ import { DatabaseSync } from "node:sqlite";
 export const LIBRARY_MIGRATION = 93;
 /** What each run used, kept apart from its task (`turns/use.ts`). */
 export const RUN_USE_MIGRATION = 98;
+/** The migration that made the bot teams' tables (`bots/teams.ts`). */
+export const BOT_TEAMS_MIGRATION = 100;
+/** The migration of Slack and Discord chats (`chat/`). Its number is given here alone. */
+export const CHAT_MIGRATION = 101;
+/** That of the channel service's own rows (`chat/service.ts`). */
+export const CHAT_SERVICE_MIGRATION = CHAT_MIGRATION + 1;
+/** The email card a file is kept for (`tools/put.ts`). */
+export const CARD_FILES_MIGRATION = 103;
+/** A bot's weekly limit in tokens (`turns/week-limit.ts`). */
+export const WEEK_LIMIT_MIGRATION = 104;
+/**
+ * Bots' tries on an account that isn't connected and which refusals came at once
+ * (`connections/log.ts`), and which carried words aren't known to be one person's. Its number is
+ * here alone.
+ */
+export const UNKNOWN_ACCOUNT_MIGRATION = 105;
+/** The migration that keeps a taken-back or refused message's files with it (`tools/put.ts`). */
+export const KEPT_FILES_MIGRATION = 106;
+/** That of the signs a thread there still shows (`chat/service.ts`). */
+export const CHAT_SIGNS_MIGRATION = 107;
+/** The access log's lines for a device marked as the owner's, or no longer (`connections/log.ts`). */
+export const DEVICE_MARK_MIGRATION = 108;
+/** The migration that made the record of bots' calls to T3 Code and its switch (`t3code/record.ts`). */
+export const T3_CODE_MIGRATION = 109;
+/** What a bot may do on its engine's Mac (`bots/mac-level.ts`). Its number is given here alone. */
+export const MAC_LEVEL_MIGRATION = 110;
+/** The one that let a private chat's messages start real work (`chat/work.ts`). */
+export const WORK_MIGRATION = 111;
+/** What became of a bot's email, in the access log (`connections/log.ts`). Its number is here alone. */
+export const MAIL_HISTORY_MIGRATION = 112;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -1816,6 +1846,376 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
           AND (messages.id IS NULL OR messages.source IS NULL)
           AND (turn_usage.turn_id IS NOT NULL OR (messages.handed_at IS NOT NULL
             AND runs.place = 1 AND runs.failure_kind IS NOT 'engine-restarted'));
+    `,
+  },
+  {
+    version: 99,
+    // When a call that waited was given the reply: whose words with no person are goes by it. Null
+    // for one given before this.
+    sql: "ALTER TABLE handoffs ADD COLUMN given_at INTEGER;",
+  },
+  {
+    version: BOT_TEAMS_MIGRATION,
+    // The bot teams (`bots/teams.ts`): each team, its bots with what each does there, and the chats
+    // begun with it. A team whose lead was deleted for good has none until a person chooses one. A
+    // chat keeps the bots and the way of talking it began with; its lead is its task's own bot.
+    sql: `
+      CREATE TABLE bot_teams (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        goal TEXT,
+        lead_bot_id TEXT,
+        route TEXT NOT NULL CHECK (route IN ('lead', 'open')),
+        example TEXT,
+        revision INTEGER NOT NULL DEFAULT 1,
+        removed_at INTEGER
+      );
+      CREATE TABLE bot_team_members (
+        team_id TEXT NOT NULL REFERENCES bot_teams (id),
+        bot_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        PRIMARY KEY (team_id, bot_id)
+      );
+      CREATE INDEX bot_team_members_by_bot ON bot_team_members (bot_id);
+      CREATE TABLE bot_team_chats (
+        task_id TEXT PRIMARY KEY,
+        team_id TEXT NOT NULL REFERENCES bot_teams (id),
+        route TEXT NOT NULL CHECK (route IN ('lead', 'open')),
+        members_json TEXT NOT NULL
+      );
+      CREATE INDEX bot_team_chats_by_team ON bot_team_chats (team_id);
+    `,
+  },
+  {
+    version: CHAT_MIGRATION,
+    // Slack and Discord chats (`chat/`), off in every release. Times are in ms. A link is never
+    // changed but for its bot, when its person moves it. `chat_threads` has the task each
+    // thread goes on in, `''` for what is in none, and when its last message came. It goes with its
+    // link or its task. `person_id` is who linked it: the original owner's reference
+    // (`local_person`) or one of `people`. `name` is what the place is called. `chat_events` keeps
+    // no foreign key to its link, so what became of a post outlives the link, and no words: those
+    // are the task's, by `message_id`. Its `provider_at` is the earliest the provider proves the
+    // message was sent, and `seq` is never used again. A message's `via` is the service it came
+    // through. A turn's `read_service` says it was given words from a service of another chat, by a
+    // tool or in a brief's list (`turns/speaker.ts`), and its `used_account` that it used one of the
+    // owner's connected accounts (`tools/turn-reads.ts`). Both go with the turn's row alone.
+    sql: `
+      ALTER TABLE messages ADD COLUMN via TEXT;
+      ALTER TABLE turns ADD COLUMN read_service INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE turns ADD COLUMN used_account INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX messages_by_service ON messages (task_id) WHERE via IS NOT NULL;
+
+      CREATE TABLE chat_links (
+        id TEXT PRIMARY KEY,
+        service TEXT NOT NULL CHECK (service IN ('slack', 'discord')),
+        installation_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        place_id TEXT NOT NULL,
+        thread_id TEXT,
+        sender_id TEXT NOT NULL,
+        person_id TEXT NOT NULL,
+        bot_id TEXT NOT NULL REFERENCES bots (id) ON DELETE CASCADE,
+        audience TEXT NOT NULL CHECK (audience IN ('private', 'shared')),
+        name TEXT NOT NULL,
+        linked_at INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX chat_links_private_slack ON chat_links (workspace_id, person_id)
+        WHERE service = 'slack' AND audience = 'private';
+      CREATE UNIQUE INDEX chat_links_place ON chat_links (service, workspace_id, place_id,
+        IFNULL(thread_id, ''), CASE audience WHEN 'shared' THEN '' ELSE sender_id END);
+      CREATE INDEX chat_links_by_bot ON chat_links (bot_id);
+
+      CREATE TABLE chat_threads (
+        link_id TEXT NOT NULL REFERENCES chat_links (id) ON DELETE CASCADE,
+        thread_id TEXT NOT NULL,
+        task_id TEXT NOT NULL UNIQUE REFERENCES tasks (id) ON DELETE CASCADE,
+        last_at INTEGER NOT NULL,
+        PRIMARY KEY (link_id, thread_id)
+      );
+
+      CREATE TABLE chat_events (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        link_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        event_id TEXT NOT NULL,
+        received_at INTEGER NOT NULL,
+        provider_at INTEGER NOT NULL,
+        reply_until INTEGER,
+        thread_id TEXT,
+        message_id TEXT NOT NULL,
+        turn_id TEXT,
+        answer_digest TEXT,
+        state TEXT NOT NULL
+          CHECK (state IN ('waiting', 'running', 'asking', 'claimed', 'settled')),
+        outcome TEXT
+          CHECK (outcome IN ('posted', 'failed', 'uncertain', 'ended', 'expired')),
+        UNIQUE (workspace_id, event_id),
+        CHECK ((state = 'settled') = (outcome IS NOT NULL))
+      );
+      CREATE INDEX chat_events_open ON chat_events (seq) WHERE state <> 'settled';
+      CREATE INDEX chat_events_by_link ON chat_events (link_id, received_at);
+    `,
+  },
+  {
+    version: CHAT_SERVICE_MIGRATION,
+    // What the engine keeps about the channel service (`chat/service.ts`). `chat_service_links`:
+    // each link the service may still have (`held`), its place as the service named it, and, once
+    // the service ended it, why (`ended`), until its person takes it off the list. `gone_at`: when
+    // the last one in a Slack workspace was unlinked and the app's sign-in there hadn't ended yet.
+    // `chat_posts`: each post of a reply, under the id it is sent with, written before it is sent;
+    // `digest` is of its words, which are the task's. `chat_cards`: each reply shown to its person for
+    // a yes, and when a copy they asked to see runs out (`until`). A message keeps who sees the reply
+    // to it (`audience`), its link's own when null, and whether its words or files are someone else's
+    // (`others`). `chat_files`: the files a message came with, as the service names them, and whether
+    // they wait (0), are being fetched (1) or came (2).
+    // `chat_offers`: each line that offered a new chat, or began one, by the id its button names.
+    sql: `
+      ALTER TABLE chat_events ADD COLUMN audience TEXT
+        CHECK (audience IN ('private', 'shared'));
+      ALTER TABLE chat_events ADD COLUMN others INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE chat_service_links (
+        id TEXT PRIMARY KEY,
+        service TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        workspace TEXT,
+        place_id TEXT NOT NULL,
+        place TEXT,
+        audience TEXT NOT NULL,
+        person_id TEXT NOT NULL,
+        bot_id TEXT NOT NULL,
+        linked_at INTEGER NOT NULL,
+        held INTEGER NOT NULL DEFAULT 1,
+        trouble TEXT CHECK (trouble IN ('app-removed', 'sign-in-ended', 'permission-missing',
+          'place-gone', 'moved', 'ended', 'unrevoked')),
+        gone_at INTEGER
+      );
+      CREATE TABLE chat_posts (
+        send_id TEXT PRIMARY KEY,
+        seq INTEGER NOT NULL REFERENCES chat_events (seq) ON DELETE CASCADE,
+        part INTEGER NOT NULL,
+        digest TEXT NOT NULL,
+        state TEXT NOT NULL
+          CHECK (state IN ('written', 'sending', 'posted', 'failed', 'uncertain')),
+        why TEXT,
+        UNIQUE (seq, part)
+      );
+      CREATE TABLE chat_files (
+        seq INTEGER PRIMARY KEY REFERENCES chat_events (seq) ON DELETE CASCADE,
+        files TEXT NOT NULL,
+        begun INTEGER NOT NULL
+      );
+      CREATE TABLE chat_offers (
+        card TEXT PRIMARY KEY,
+        link_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        seq INTEGER REFERENCES chat_events (seq) ON DELETE CASCADE,
+        line TEXT NOT NULL,
+        used INTEGER NOT NULL,
+        at INTEGER NOT NULL
+      );
+      CREATE TABLE chat_cards (
+        seq INTEGER PRIMARY KEY REFERENCES chat_events (seq) ON DELETE CASCADE,
+        gone INTEGER NOT NULL DEFAULT 0,
+        until INTEGER
+      );
+    `,
+  },
+  {
+    version: CARD_FILES_MIGRATION,
+    // The email card a file is kept for (`tools/put.ts`): the engine's own copy, with no message.
+    // Null for every other file, as for each one from before.
+    sql: "ALTER TABLE files ADD COLUMN request_id TEXT;",
+  },
+  {
+    version: WEEK_LIMIT_MIGRATION,
+    // A bot's weekly limit in tokens (`turns/week-limit.ts`): null for none; whether it pauses new
+    // work or only warns; for one week only, when that week ends. When its main chat was last told
+    // it reached the limit, and at what number, the same for a repeating routine skipped there, and
+    // when a run of it was last not counted, so each is said once a week. The time of a one-time
+    // routine that came at the limit and so didn't run. What a refusal a client acts on carries
+    // beside its words. The runs of a bot are read by bot and end, so a week's are read alone.
+    sql: `
+      ALTER TABLE bots ADD COLUMN week_tokens INTEGER
+        CHECK (week_tokens IS NULL OR week_tokens BETWEEN 1000 AND 1000000000000);
+      ALTER TABLE bots ADD COLUMN week_pause INTEGER NOT NULL DEFAULT 1 CHECK (week_pause IN (0, 1));
+      ALTER TABLE bots ADD COLUMN week_until INTEGER;
+      ALTER TABLE bots ADD COLUMN week_told_at INTEGER;
+      ALTER TABLE bots ADD COLUMN week_told_tokens INTEGER;
+      ALTER TABLE bots ADD COLUMN week_skipped_at INTEGER;
+      ALTER TABLE bots ADD COLUMN week_skipped_tokens INTEGER;
+      ALTER TABLE bots ADD COLUMN week_uncounted_at INTEGER;
+      ALTER TABLE check_ins ADD COLUMN week_skipped_slot INTEGER;
+      ALTER TABLE receipts ADD COLUMN refused_detail_json TEXT;
+      CREATE INDEX run_use_by_bot ON run_use (bot_id, ended_at) WHERE bot_id IS NOT NULL;
+    `,
+  },
+  {
+    version: UNKNOWN_ACCOUNT_MIGRATION,
+    // A bot's tries on an account that isn't connected, each refused (`connections/log.ts`). What
+    // the bot called the account isn't kept: it may be anything. And `unproven`: words the engine
+    // carried for a person hold others not known to be that person's, 1, or none, 0; NULL is from
+    // before it was kept. A turn's `read_unproven` says it was given such words of another chat
+    // (`turns/speaker.ts`). A routine the owner's own app made or worded last is theirs alone. A
+    // task's `title_person` is who gave it its name, `several` for nobody known; NULL for a name
+    // from before it was kept, and for one the engine made of the task's own words.
+    // A run from before that read other chats of the record, or was handed a brief, counts as given
+    // such words. A call with no `engine_tool` is known by the tool its title names. One of an agent
+    // that titles its calls in its own words (`toolItemId`) counts too, unless its title names
+    // another tool of the engine's or it read a file.
+    sql: `
+      ALTER TABLE messages ADD COLUMN unproven INTEGER;
+      ALTER TABLE handoffs ADD COLUMN unproven INTEGER;
+      ALTER TABLE check_ins ADD COLUMN unproven INTEGER;
+      ALTER TABLE turns ADD COLUMN read_unproven INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tasks ADD COLUMN title_person TEXT;
+      UPDATE check_ins SET unproven = 0 WHERE allowed = 'owner';
+      UPDATE turns SET read_unproven = 1 WHERE id IN (SELECT turn_id FROM brief_handoffs
+        UNION SELECT turn_id FROM items WHERE CASE
+          WHEN engine_tool IS NOT NULL
+            THEN engine_tool IN ('read_task', 'start_brief', 'list_tasks', 'list_routines')
+          ELSE kind = 'tool_call' AND (instr(title, 'read_task') OR instr(title, 'start_brief')
+            OR instr(title, 'list_tasks') OR instr(title, 'list_routines')
+            OR (instr(id, turn_id || ':tool:') = 1 AND NOT instr(title, 'clawtrate')
+              AND NOT (title = 'Read' AND detail_json <> 'null'))) END);
+      ALTER TABLE connection_log ADD COLUMN at_once INTEGER NOT NULL DEFAULT 0;
+
+      CREATE TABLE unknown_account_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        bot_id TEXT NOT NULL,
+        bot_sequence INTEGER NOT NULL,
+        agent TEXT NOT NULL,
+        capability TEXT NOT NULL CHECK (capability IN ('read', 'draft', 'send', 'calendar-read', 'calendar-change')),
+        occurred_at INTEGER NOT NULL
+      );
+    `,
+  },
+  {
+    version: KEPT_FILES_MIGRATION,
+    // Since when a file not sent is kept for its message, which was taken back or refused
+    // (`tools/put.ts`); null for one only put, and for one a message carries. One taken back
+    // before this has the time of its event, which its row was given then.
+    sql: `
+      ALTER TABLE files ADD COLUMN kept_at INTEGER;
+      UPDATE files SET kept_at = created_at WHERE message_id IS NULL AND EXISTS (
+        SELECT 1 FROM events WHERE events.task_id = files.task_id
+          AND kind = 'files.returned' AND occurred_at = files.created_at);
+    `,
+  },
+  {
+    version: CHAT_SIGNS_MIGRATION,
+    // Each message whose thread may still show that its bot works or waits, until the service has
+    // word that it is over: so an engine that starts again can end what the one before it left.
+    sql: `
+      CREATE TABLE chat_signs (
+        seq INTEGER PRIMARY KEY REFERENCES chat_events (seq) ON DELETE CASCADE
+      );
+      INSERT INTO chat_signs SELECT seq FROM chat_events WHERE state <> 'settled';
+    `,
+  },
+  {
+    version: DEVICE_MARK_MIGRATION,
+    // Each account's access log also says when a device was marked as the owner's own, or no
+    // longer: such a line names the device and no bot. Its ids go on from where they were.
+    sql: `
+      CREATE TABLE connection_log_next (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+        bot_id TEXT,
+        bot_sequence INTEGER,
+        agent TEXT,
+        removed_by TEXT,
+        device_id TEXT,
+        capability TEXT NOT NULL CHECK (capability IN ('read', 'draft', 'send', 'calendar-read',
+          'calendar-change', 'bot.remove', 'device.mark', 'device.unmark')),
+        outcome TEXT NOT NULL CHECK (outcome IN ('pending', 'ok', 'blocked', 'asked', 'denied', 'failed')),
+        occurred_at INTEGER NOT NULL,
+        item_count INTEGER NOT NULL CHECK (item_count >= 0),
+        item_ids_json TEXT NOT NULL,
+        at_once INTEGER NOT NULL DEFAULT 0,
+        CHECK ((capability IN ('device.mark', 'device.unmark')) = (device_id IS NOT NULL)),
+        CHECK ((device_id IS NULL) = (bot_id IS NOT NULL AND bot_sequence IS NOT NULL
+          AND agent IS NOT NULL))
+      );
+      INSERT INTO connection_log_next (id, connection_id, bot_id, bot_sequence, agent, removed_by,
+          capability, outcome, occurred_at, item_count, item_ids_json, at_once)
+        SELECT id, connection_id, bot_id, bot_sequence, agent, removed_by, capability, outcome,
+          occurred_at, item_count, item_ids_json, at_once FROM connection_log ORDER BY id;
+      DELETE FROM sqlite_sequence WHERE name = 'connection_log_next';
+      INSERT INTO sqlite_sequence (name, seq)
+        SELECT 'connection_log_next', seq FROM sqlite_sequence WHERE name = 'connection_log';
+      DROP TABLE connection_log;
+      ALTER TABLE connection_log_next RENAME TO connection_log;
+      CREATE INDEX connection_log_by_time ON connection_log (occurred_at);
+      CREATE INDEX connection_log_by_account ON connection_log (connection_id, id);
+    `,
+  },
+  {
+    version: T3_CODE_MIGRATION,
+    // Each message a bot sent to T3 Code, or thread it started there, written before T3 Code is
+    // asked and told how it ended after (`t3code/record.ts`), with its work item once known. And
+    // the owner's switch that lets the bots use T3 Code: null or 0 off, as it starts; 1 on.
+    sql: `
+      CREATE TABLE t3_calls (
+        id TEXT PRIMARY KEY,
+        turn_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        bot_id TEXT NOT NULL,
+        item_id TEXT,
+        tool TEXT NOT NULL CHECK (tool IN ('send', 'start')),
+        thread_id TEXT,
+        title TEXT,
+        project TEXT NOT NULL,
+        computer TEXT,
+        sent TEXT NOT NULL,
+        outcome TEXT NOT NULL CHECK (outcome IN ('unknown', 'sent', 'queued', 'answered',
+          'refused', 'failed')),
+        run_id TEXT,
+        reason TEXT,
+        at INTEGER NOT NULL
+      );
+      CREATE INDEX t3_calls_by_item ON t3_calls (turn_id, item_id);
+      CREATE INDEX t3_calls_by_task ON t3_calls (task_id);
+      ALTER TABLE settings ADD COLUMN t3_code INTEGER;
+    `,
+  },
+  {
+    version: MAC_LEVEL_MIGRATION,
+    // A bot that may only look at this Mac (`bots/mac-level.ts`), and the bot's own change that made
+    // it so, for its Undo: the line's message, null once anything changed the level since. A yes
+    // given while it may only look is kept in `can_use_mac` as 2, which no control ever reads as one.
+    sql: `
+      ALTER TABLE bots ADD COLUMN mac_view_only INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE bots ADD COLUMN mac_level_change TEXT;
+    `,
+  },
+  {
+    version: WORK_MIGRATION,
+    // Real work from a person's own private chat (`chat/work.ts`), off on every link until they turn
+    // it on. A link's `work` goes up by one at each change, so it is on while it is odd, and a
+    // message keeps the number it came under: one from before a change is never work of the next.
+    // `outside` is what brought someone else's words into a chat first, which its accounts are closed
+    // by from then on.
+    sql: `
+      ALTER TABLE chat_links ADD COLUMN work INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX chat_events_by_message ON chat_events (message_id);
+      ALTER TABLE messages ADD COLUMN work INTEGER;
+      CREATE INDEX turns_under_way ON turns (message_id) WHERE ended_at IS NULL;
+      ALTER TABLE tasks ADD COLUMN outside TEXT CHECK (outside IN ('page', 'command', 'words'));
+    `,
+  },
+  {
+    version: MAIL_HISTORY_MIGRATION,
+    // A `send` entry of the access log knows its email's card (`request_id`), so it can end as the
+    // card did. `pressed_by` is whose press on Send was refused there, a paired device's id or
+    // `owner`: null on the bot's own try. `unconfirmed` is 1 where Gmail never confirmed the send,
+    // which may have gone. An entry from before has none of them.
+    sql: `
+      ALTER TABLE connection_log ADD COLUMN request_id TEXT;
+      ALTER TABLE connection_log ADD COLUMN pressed_by TEXT;
+      ALTER TABLE connection_log ADD COLUMN unconfirmed INTEGER NOT NULL DEFAULT 0;
+      CREATE UNIQUE INDEX connection_log_by_press ON connection_log (request_id, pressed_by)
+        WHERE request_id IS NOT NULL AND pressed_by IS NOT NULL;
     `,
   },
 ];

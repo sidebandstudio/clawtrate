@@ -717,13 +717,34 @@ describe("a question asked of a subscription's agent", () => {
     const subscription = receipt.made[0]!;
     rmdirSync(home);
     const changed = {
-      refused:
-        "Your ChatGPT plan\u00a0·\u00a0Work's folder has moved or changed. Confirm it in Settings.",
+      refused: "Codex\u00a0·\u00a0Work's folder has moved or changed. Confirm it in Settings.",
       kind: "home-changed",
     };
     expect(await connection().ask({ subscription })).toEqual(changed);
     expect(record.view((state) => state.subscription(subscription)?.homeChanged)).toBe(true);
     expect(await connection().ask({ subscription })).toEqual(changed);
+    expect(question.asked).toHaveLength(0);
+  });
+
+  it("#4656: why a named subscription gave no answer names its program and its name", async () => {
+    const question = held();
+    const { record, connection } = engine(question.askOnce);
+    const { receipt } = record.commit({
+      id: randomUUID(),
+      kind: "subscription.add",
+      payload: {
+        agent: "codex",
+        name: "Work",
+        home: realpathSync.native(tempDir("ask-home-")),
+      },
+      at: 6000,
+    });
+    const subscription = receipt.made[0]!;
+    looked(record, false, null, subscription);
+    expect(await connection().ask({ subscription })).toEqual({
+      refused: "Codex\u00a0·\u00a0Work is signed out. Sign in to it in Settings.",
+      kind: "signed-out",
+    });
     expect(question.asked).toHaveLength(0);
   });
 

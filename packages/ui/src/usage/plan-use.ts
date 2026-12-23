@@ -2,7 +2,7 @@
 // last week's runs used, a card for each plan. A share is of one plan only: programs count what
 // they use differently, so nothing is added up or compared across plans.
 import type { GatewayAccount, WorkCounts, WorkUse } from "@clawtrate/core";
-import { subscriptionName } from "../bots/runs-on-words.ts";
+import { providerName } from "../bots/runs-on-words.ts";
 import { ENGINE_AGENT_NAMES } from "../bots/words.ts";
 import { full, RUNS_DAYS, runGroup, type RunGrouping, type RunNames } from "./words.ts";
 
@@ -191,7 +191,7 @@ export function planCards(
             machine !== null
               ? `${program ? `${program} on` : "On"} ${machine}`
               : account
-                ? subscriptionName(account, accounts)
+                ? providerName(account, accounts)
                 : "A removed subscription",
           agent: program ? there : (account?.provider ?? null),
           rows: rowsOf(rows, by, names),

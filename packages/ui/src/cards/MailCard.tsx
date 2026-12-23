@@ -1,13 +1,14 @@
 // An email a bot asks to send (`send_gmail`): the exact email, whole, in one card, and what became
-// of it as the engine recorded it. Send goes only from the app of the person who connected the
-// account, and names the email it showed; anywhere else the card says where it can be sent from,
-// and offers Don't send to a device that answers cards. "Sent" is drawn only when the engine
-// recorded Gmail's receipt.
+// of it as the engine recorded it. Send goes only from a device of the person who connected the
+// account, and names the email it showed; anywhere else the card says who can send it, and offers
+// Don't send to a device that answers cards. "Sent" is drawn only when the engine recorded Gmail's
+// receipt. Its files are drawn as any file a bot hands over, each by its whole name and size.
 
 import type { ApprovalCard as Approval, ApprovalDecision, ApprovalMail } from "@clawtrate/core";
 import { useState, type FocusEvent, type RefObject } from "react";
 import { useCardEnv } from "./context.tsx";
 import { mailRows, mailShown, mailWords, maySend, pressFailed } from "./mail-words.ts";
+import { MessageFiles } from "./MessageFiles.tsx";
 import { engineMachine } from "../format.ts";
 
 /** Whether an element's text runs onto a second line where it stands. */
@@ -71,12 +72,13 @@ export function MailCardView({
   const env = useCardEnv();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const mine = maySend(env.connection.scopes);
+  const mine = maySend(env.connection.scopes, card);
   const shown = mailShown(card, mail);
   const machine = engineMachine(env.connection);
-  const words = mailWords(shown, mail, env.bot?.name ?? "The bot", mine, machine);
-  // Declining sends nothing: any device that answers cards may.
-  const declinable = shown === "waiting" && (mine || env.connection.canApprove);
+  const words = mailWords(shown, mail, env.bot?.name ?? "The bot", mine, machine, card);
+  // Declining sends nothing: any device that answers cards may, unless the engine says otherwise.
+  const declinable =
+    shown === "waiting" && (card.you?.decline ?? (mine || env.connection.canApprove));
   const decide = async (decision: ApprovalDecision) => {
     if (busy) return;
     pressedHere = card.id;
@@ -141,6 +143,13 @@ export function MailCardView({
         </dl>
         <h3 className="mail-subject">{mail.subject || "No subject"}</h3>
         <p className="mail-body">{mail.body}</p>
+        {/* Part of the email. Each opens beside the chat while the engine keeps its copy; after,
+            it is its name and size. */}
+        {mail.files !== undefined && mail.files.length > 0 && (
+          <div className="mail-files" role="group" aria-label="Files">
+            <MessageFiles taskKey={env.taskKey} files={mail.files} />
+          </div>
+        )}
       </article>
       {declinable && (
         <div className="request-actions">

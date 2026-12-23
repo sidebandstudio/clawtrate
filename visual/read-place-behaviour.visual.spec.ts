@@ -5,7 +5,15 @@
 // No picture: nothing on screen is new. The scenes are the fixture's own, with
 // the workspace file made long here (all of it made up).
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  openRunActions,
+  OTTO_DISK,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 import { FILES, listed, openRow } from "./files-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -316,6 +324,7 @@ test("F-634: a file opened from a step and closed with Back stays closed after t
   page,
 }) => {
   await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed&commands=show`, "dark");
+  await openRunActions(page);
   const step = page.locator('.transcript [data-call="call_write_1"]');
   await step.locator(":scope > summary").click();
   await step.getByRole("button", { name: "Open reviews-draft.pdf in the Work pane" }).click();

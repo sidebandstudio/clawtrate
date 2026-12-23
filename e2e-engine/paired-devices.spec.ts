@@ -453,6 +453,30 @@ test("F-157: a phone paired here that went away, its code sheet closed and the a
     expect(writes()).toEqual([]);
     expect((await devicesOn(owner)).length).toBe(4);
 
+    // The owner says the garage tablet is theirs, with the code it shows, and that it isn't, at
+    // once (#4146).
+    const shown = (await garage.client.call("device.owner.ask", {})) as { code: string };
+    const mark = row(section, garage.id()).getByTestId("device-mark");
+    await mark.click();
+    const claim = page.getByRole("dialog", { name: "Is Garage tablet yours?" });
+    const typed = claim.getByRole("textbox", { name: "Code from Garage tablet" });
+    await expect(typed).toBeFocused();
+    await typed.fill(shown.code === "AAAAAAAA" ? "BBBBBBBB" : "AAAAAAAA");
+    await claim.getByRole("button", { name: "Yes, it's mine" }).click();
+    await expect(claim.getByRole("alert")).toHaveText(
+      "No device is waiting with that code. Nothing changed.",
+    );
+    await typed.fill(`${shown.code.slice(0, 4)} ${shown.code.slice(4)}`.toLowerCase());
+    await claim.getByRole("button", { name: "Yes, it's mine" }).click();
+    await expect(claim).toHaveCount(0);
+    await expect(row(section, garage.id())).toContainText("Yours · Connected");
+    expect(await listed(owner, garage.id())).toMatchObject({ ownerDevice: true });
+    await expect(mark).toHaveText("Not mine");
+    await mark.click();
+    await expect(mark).toHaveText("This is mine");
+    expect(await listed(owner, garage.id())).not.toHaveProperty("ownerDevice");
+    expect(writes()).toEqual([]);
+
     // 4. Rename the phone that went away, still away: a changed name not yet saved holds the other
     // rows back, as does the write and the list read after it; then the engine and the list both
     // have the new name for its id, and it is still not connected.

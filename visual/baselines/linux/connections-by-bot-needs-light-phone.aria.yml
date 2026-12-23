@@ -1,0 +1,8 @@
+- status
+- region "Pip":
+  - button "Back to Connections": Connections
+  - heading "Pip" [level=3]
+  - group "Google desk@example.com": Google desk@example.com This account needs to sign in again No bot can use desk@example.com until it's signed in again.
+  - group "Google club@example.com": Google club@example.com Waiting to confirm this account No bot gets access to club@example.com until Google confirms whose account it is.
+  - status
+- status

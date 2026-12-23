@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./avatar": "./src/avatar.ts",
+    "./chat-service": "./src/chat-service.ts",
     "./engine-scene": "./src/engine-scene/index.ts",
     "./node": "./src/node/index.ts"
   },

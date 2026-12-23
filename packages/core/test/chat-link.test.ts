@@ -220,6 +220,44 @@ describe("Clawtrate links", () => {
     expect(deliverChatLink(4, link("Hi", "&send=1"))).toEqual({ id: 4, status: "invalid" });
   });
 
+  it("#4187: opens Slack's or Discord's page in Settings for exactly its address, and takes nothing else from it", () => {
+    for (const service of ["slack", "discord"] as const)
+      expect(deliverChatLink(5, `clawtrate://connections/${service}`)).toEqual({
+        id: 5,
+        status: "connections",
+        service,
+      });
+    for (const raw of [
+      "clawtrate://connections",
+      "clawtrate://connections/",
+      "clawtrate://connections/google",
+      "clawtrate://connections/slack/",
+      "clawtrate://connections/slack?bot=marlow",
+      "clawtrate://connections/slack#link",
+      "clawtrate://connections/slack/link-1",
+      "clawtrate://connections/Slack",
+      "CLAWTRATE://connections/slack",
+      "clawtrate://connections/%73lack",
+      " clawtrate://connections/slack",
+      "https://connections/slack",
+    ])
+      expect(deliverChatLink(6, raw), raw).toEqual({ id: 6, status: "invalid" });
+  });
+
+  it("#4187: a way back from linking that nobody waits for is late, with nothing of what it held", () => {
+    expect(deliverChatLink(7, "clawtrate://chat-link?request=engine.one&code=c0de")).toEqual({
+      id: 7,
+      status: "connections",
+      service: null,
+    });
+    for (const raw of [
+      "clawtrate://chat-link",
+      "clawtrate://chat-link?request=engine.one",
+      "clawtrate://chat-link?request=engine.one&code=c0de&send=1",
+    ])
+      expect(deliverChatLink(8, raw), raw).toEqual({ id: 8, status: "invalid" });
+  });
+
   it("F-248: refuses a link without logging it or its text", () => {
     const logged = LOGS.map((name) => vi.spyOn(console, name).mockImplementation(() => {}));
     try {

@@ -26,9 +26,9 @@
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
-- region "Your ChatGPT plan · Side project":
+- region "Codex · Side project":
   - button "Back to Providers"
-  - heading "Your ChatGPT plan · Side project" [level=3]
+  - heading "Codex · Side project" [level=3]
   - button "Name Side project"
   - term: New bots start here
   - definition:
@@ -36,8 +36,8 @@
   - term: Bots on it
   - definition: None yet
   - button "Remove…"
-  - alertdialog "Remove your ChatGPT plan · Side project?":
-    - heading "Remove your ChatGPT plan · Side project?" [level=2]
+  - alertdialog "Remove Codex · Side project?":
+    - heading "Remove Codex · Side project?" [level=2]
     - paragraph: Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.
     - button "Cancel"
     - button "Remove"

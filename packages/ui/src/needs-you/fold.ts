@@ -2,7 +2,14 @@
 // then the open questions, then the rows no longer waiting; past `NEEDS_YOU_SHOWN`, a footer
 // folds the rest.
 
-import type { Bot, Task, TaskAsking } from "@clawtrate/core";
+import {
+  openServiceWaits,
+  serviceWaitId,
+  type Bot,
+  type Task,
+  type TaskAsking,
+} from "@clawtrate/core";
+import { waitTitle } from "../cards/service-card-words.ts";
 import { railTaskTitle } from "../rail-task-title.ts";
 import type { NeedsYouRow } from "./words.ts";
 
@@ -13,15 +20,27 @@ export function needsYouRows(
 ): NeedsYouRow[] {
   const rows: NeedsYouRow[] = [];
   for (const bot of bots)
-    for (const task of tasksByBot[bot.id] ?? [])
-      if (task.status === "waiting" && task.asking)
+    for (const task of tasksByBot[bot.id] ?? []) {
+      const from = {
+        botId: bot.id,
+        botName: bot.name,
+        taskKey: task.key,
+        taskTitle: railTaskTitle(task),
+      };
+      if (task.status === "waiting" && task.asking) rows.push({ asking: task.asking, ...from });
+      // What waits from Slack and Discord, whatever the task's own status is (#4187).
+      for (const service of openServiceWaits(task))
         rows.push({
-          asking: task.asking,
-          botId: bot.id,
-          botName: bot.name,
-          taskKey: task.key,
-          taskTitle: railTaskTitle(task),
+          asking: {
+            requestId: serviceWaitId(service.seq),
+            kind: "approval",
+            prompt: waitTitle(service),
+            createdAt: service.at,
+          },
+          service,
+          ...from,
         });
+    }
   return rows.sort((a, b) => a.asking.createdAt - b.asking.createdAt);
 }
 
@@ -65,18 +84,23 @@ export function settledAfter(
   statusOf: (row: NeedsYouRow) => Task["status"] | undefined,
 ): { settled: NeedsYouRow[]; aside: NeedsYouRow[] } {
   const asking = new Set(open.map((row) => row.asking.requestId));
-  const waiting = new Set(open.map((row) => `${row.botId}\n${row.taskKey}`));
+  // One of a task's run gives way to the next the run waits on. One from Slack or Discord stands by itself.
+  const taskOf = (row: NeedsYouRow) => `${row.botId}\n${row.taskKey}`;
+  const waiting = new Set(open.filter((row) => !row.service).map(taskOf));
   const left = [...before, ...aside]
     .filter((row) => !asking.has(row.asking.requestId))
     .filter((row, at, all) => all.findIndex((each) => same(each, row)) === at);
   const busy = (row: NeedsYouRow) => {
+    if (row.service) return false;
     const status = statusOf(row);
     return status === "waiting" || status === "running" || status === "queued";
   };
   return {
     settled: [...left.filter((row) => !busy(row)), ...settled]
       .filter((row, at, all) => all.findIndex((each) => same(each, row)) === at)
-      .filter((row) => !waiting.has(`${row.botId}\n${row.taskKey}`))
+      .filter(
+        (row) => !asking.has(row.asking.requestId) && (row.service || !waiting.has(taskOf(row))),
+      )
       .slice(0, MAX_SETTLED_SHOWN),
     aside: left.filter(busy).slice(0, MAX_ASIDE),
   };

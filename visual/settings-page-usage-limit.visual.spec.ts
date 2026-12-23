@@ -1,0 +1,383 @@
+// A bot's weekly limit in Settings › Usage (#4659): the button in the list of bots, the rows on a
+// bot's own page, and the dialog that sets, changes and removes it, in every state. The fixture
+// answers as the engine would (apps/desktop/src/fixture/usage.ts): Otto used 1,640,000 tokens this
+// week, Marlow 562,000 and the others none.
+import { test, type Page } from "@playwright/test";
+import type { BridgeCommand, ClawtrateState, WeekLimit } from "../packages/core/src/index.ts";
+import { contextFor, expect, picture, SIZES, type Theme } from "./fixture.ts";
+import { heading, openUsage, WIDE } from "./usage-helpers.ts";
+
+/** When the week that has `NOW`, a Monday, begins and ends. */
+const THIS_MONDAY = new Date("2026-11-16T00:00:00-05:00").getTime();
+const NEXT_MONDAY = new Date("2026-11-23T00:00:00-05:00").getTime();
+const LONG = "Quartermaster of the Family Calendar and Errands";
+
+const limit = (tokens: number, more: Partial<WeekLimit> = {}): WeekLimit => ({
+  tokens,
+  pause: true,
+  held: true,
+  ...more,
+});
+
+type Fixture = {
+  sent: BridgeCommand[];
+  invoke(command: { type: string }): Promise<unknown>;
+  setState(change: (state: ClawtrateState) => ClawtrateState): void;
+};
+
+/** Usage with every bot's limit known, as an engine that can hold one says it: none but `limits`. */
+async function openLimits(
+  page: Page,
+  limits: Record<string, WeekLimit> = {},
+  { theme = "dark" as Theme, week = "", admin = true } = {},
+) {
+  const usage = await openUsage(page, theme, week && `&week=${week}`);
+  await page.evaluate(
+    ({ limits, admin }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, canManage: admin },
+        bots: state.bots.map((bot) => ({ ...bot, weekLimit: limits[bot.id] ?? null })),
+        accounts: {
+          ...state.accounts,
+          bindings: state.accounts.bindings.map((binding) => {
+            const agent = binding.botId === "marlow" ? "claude" : "codex";
+            return { ...binding, provider: agent, account: `${agent}:${agent}` };
+          }),
+        },
+      }));
+    },
+    { limits, admin },
+  );
+  return usage;
+}
+
+const button = (page: Page, bot: string) =>
+  page.locator(`[data-testid="week-limit-open"][data-bot="${bot}"]`);
+const dialog = (page: Page) => page.getByTestId("week-limit");
+const says = (page: Page) => page.getByTestId("week-limit-says");
+const field = (page: Page) => dialog(page).getByLabel("Tokens a week");
+/** One of the dialog's two menus, by its name and what it shows. */
+const menu = (page: Page, name: string) => dialog(page).getByRole("button", { name });
+const notice = (page: Page) => page.locator(".u-page > .rail-notice");
+/** The limits sent to the engine, in order. */
+const sent = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.flatMap((command) =>
+      command.type === "setBotWeekLimit" ? [{ botId: command.botId, limit: command.limit }] : [],
+    ),
+  );
+/** Opens a bot's own page from the list. */
+async function openBot(page: Page, bot: string) {
+  await page.locator(`.u-bot[data-bot="${bot}"]`).click();
+  return page.getByTestId("week-limit-rows");
+}
+
+const PHONE = SIZES.find(({ name }) => name === "phone")!;
+
+for (const size of [WIDE, PHONE]) {
+  for (const theme of ["dark", "light"] as const) {
+    test.describe(`A bot's weekly limit at ${size.name}, ${theme}`, () => {
+      test.use(contextFor(size, theme));
+      const shot = (page: Page, name: string) =>
+        picture(page, `settings-page-usage-limit-${name}-${theme}-${size.name}.png`);
+
+      test(`#4659: each bot's button says Set limit, Edit limit or Paused (${theme}, ${size.name})`, async ({
+        page,
+      }) => {
+        const usage = await openLimits(
+          page,
+          { otto: limit(1_500_000), marlow: limit(4_000_000) },
+          { theme },
+        );
+        await expect(button(page, "otto")).toHaveText("Paused");
+        await expect(button(page, "otto")).toHaveAccessibleName(
+          "Edit limit for Otto, new work paused",
+        );
+        await expect(button(page, "marlow")).toHaveText("Edit limit");
+        await expect(button(page, "pip")).toHaveText("Set limit");
+        // One that used nothing is listed too, after those that did, so it can have a limit.
+        const idle = usage.locator('.u-bot[data-bot="quartermaster"]');
+        await expect(idle).toContainText(LONG);
+        await expect(idle.locator(".u-bot-total")).toHaveText("0");
+        await usage.getByTestId("usage-bots").scrollIntoViewIfNeeded();
+        await shot(page, "list");
+      });
+
+      test(`#4659: the dialog starts with no number, says what happens at the one typed, and saves it (${theme}, ${size.name})`, async ({
+        page,
+      }) => {
+        await openLimits(page, {}, { theme });
+        await button(page, "otto").click();
+        await expect(dialog(page)).toBeVisible();
+        await expect(field(page)).toBeFocused();
+        await expect(field(page)).toHaveValue("");
+        await expect(says(page)).toContainText("Choose how many tokens Otto can use in a week.");
+        await expect(says(page)).toContainText("1.64M used");
+        await expect(dialog(page).getByText(/^Used last week: (at least )?[\d,]+$/)).toBeVisible();
+        await expect(dialog(page).getByRole("button", { name: "Remove limit" })).toHaveCount(0);
+        await shot(page, "new");
+        await field(page).fill("5,000,000");
+        await expect(says(page)).toContainText("Otto can use up to 5,000,000 tokens.");
+        await expect(says(page)).toContainText("3,360,000 tokens left this week.");
+        await expect(page.getByTestId("week-limit-ends")).toHaveText(
+          /^Resets Mon, Nov 23, 12:00\sAM\. Runs that have already started, or are waiting, still finish\.$/,
+        );
+        await shot(page, "typed");
+        await dialog(page).getByRole("button", { name: "Set limit" }).click();
+        await expect(dialog(page)).toHaveCount(0);
+        expect(await sent(page)).toEqual([
+          { botId: "otto", limit: { tokens: 5_000_000, pause: true, once: false } },
+        ]);
+        await expect(button(page, "otto")).toHaveText("Edit limit");
+        await expect(button(page, "otto")).toBeFocused();
+        await expect(notice(page)).toContainText("Otto · Weekly limit saved");
+        await shot(page, "saved");
+      });
+
+      test(`#4659: a limit already used says new work pauses at once, in the dialog and on the bot's page (${theme}, ${size.name})`, async ({
+        page,
+      }) => {
+        await openLimits(page, { otto: limit(1_500_000) }, { theme });
+        const rows = await openBot(page, "otto");
+        await expect(rows).toContainText("New work paused");
+        await expect(rows).toContainText("1.64M of 1.5M tokens · Pause new work");
+        await expect(rows).toContainText("1,640,000 tokens");
+        await expect(button(page, "otto")).toHaveText("Edit limit");
+        await shot(page, "bot-paused");
+        await button(page, "otto").click();
+        await expect(field(page)).toHaveValue("1,500,000");
+        // It is paused already; only a change to its limit could pause it now.
+        const state = says(page).locator(".wl-state");
+        await expect(state).toHaveText("New work is paused.");
+        await expect(dialog(page).getByRole("button", { name: "Save changes" })).toBeVisible();
+        await shot(page, "paused");
+        await field(page).fill("1,200,000");
+        await expect(state).toHaveText("New work will pause immediately.");
+        await field(page).fill("1500000");
+        await expect(state).toHaveText("New work is paused.");
+      });
+    });
+  }
+
+  test.describe(`A bot's weekly limit, each state, at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test(`#4659: warning only, and a limit for this week alone, say so on the bot's page (${size.name})`, async ({
+      page,
+    }) => {
+      await openLimits(page, {
+        otto: limit(1_500_000, { pause: false }),
+        marlow: limit(4_000_000, { until: NEXT_MONDAY }),
+      });
+      // Warned, it still takes work: not Paused.
+      await expect(button(page, "otto")).toHaveText("Edit limit");
+      let rows = await openBot(page, "otto");
+      await expect(rows).toContainText("Limit reached");
+      await expect(rows).toContainText("1.64M of 1.5M tokens · Warn only");
+      await button(page, "otto").click();
+      await expect(menu(page, "At the limit: Warn me")).toBeVisible();
+      await expect(says(page)).toContainText("Warn me when Otto reaches 1,500,000 tokens.");
+      await expect(says(page)).toContainText("Otto has already used this many this week.");
+      await page.keyboard.press("Escape");
+      await expect(dialog(page)).toHaveCount(0);
+      await expect(button(page, "otto")).toBeFocused();
+      await page.getByRole("button", { name: "Back to Usage" }).click();
+      rows = await openBot(page, "marlow");
+      await expect(rows).toContainText("This week only");
+      await button(page, "marlow").click();
+      await expect(menu(page, "Duration: This week only")).toBeVisible();
+      await expect(page.getByTestId("week-limit-ends")).toHaveText(
+        /^Ends Mon, Nov 23, 12:00\sAM\. /,
+      );
+      await picture(page, `settings-page-usage-limit-once-dark-${size.name}.png`);
+    });
+
+    test(`#4659: a one-week limit says it replaces the weekly one (${size.name})`, async ({
+      page,
+    }) => {
+      await openLimits(page, { otto: limit(4_000_000) });
+      await button(page, "otto").click();
+      await menu(page, "Duration: Every week").press("Enter");
+      await page.getByRole("menuitemradio", { name: "This week only" }).press("Enter");
+      await expect(menu(page, "Duration: This week only")).toBeFocused();
+      await expect(page.getByTestId("week-limit-ends")).toContainText(
+        "This replaces its weekly limit.",
+      );
+      await dialog(page).getByRole("button", { name: "Save changes" }).click();
+      await expect(notice(page)).toContainText("Otto · Limited for this week");
+      expect(await sent(page)).toEqual([
+        { botId: "otto", limit: { tokens: 4_000_000, pause: true, once: true } },
+      ]);
+    });
+
+    test(`#4659: a one-week limit whose week is over is none (${size.name})`, async ({ page }) => {
+      await openLimits(page, { otto: limit(1_000_000, { until: THIS_MONDAY }) });
+      await expect(button(page, "otto")).toHaveText("Set limit");
+    });
+
+    test(`#4659: runs that weren't counted make every figure "At least" (${size.name})`, async ({
+      page,
+    }) => {
+      await openLimits(page, { otto: limit(4_000_000) }, { week: "uncounted" });
+      const rows = await openBot(page, "otto");
+      await expect(rows).toContainText("At least 1.64M of 4M tokens · Pause new work");
+      await expect(rows).toContainText("2 runs weren't counted");
+      await expect(rows).toContainText("At least 1,640,000 tokens");
+      await button(page, "otto").click();
+      await expect(says(page)).toContainText("At least 1.64M used");
+      await expect(says(page)).toContainText(
+        "At most 2,360,000 tokens left this week. 2 runs weren't counted.",
+      );
+      await picture(page, `settings-page-usage-limit-uncounted-dark-${size.name}.png`);
+    });
+
+    test(`#4659: a bot whose agent doesn't say its tokens has the button off, why, and the daily limit instead (${size.name})`, async ({
+      page,
+    }) => {
+      await openLimits(page, { marlow: limit(4_000_000, { held: false }) }, { week: "unreported" });
+      await expect(button(page, "otto")).toBeDisabled();
+      const why =
+        "Codex doesn't say how many tokens a run used, so a weekly limit can't be held there.";
+      await expect(button(page, "otto")).toHaveAccessibleDescription(why);
+      const rows = await openBot(page, "otto");
+      await expect(rows).toContainText(why);
+      await expect(button(page, "otto")).toBeDisabled();
+      await picture(page, `settings-page-usage-limit-unreported-dark-${size.name}.png`);
+      await page.getByRole("button", { name: "Back to Usage" }).click();
+      // One set before its bot moved to such an agent can only be taken off.
+      const kept = await openBot(page, "marlow");
+      await kept.getByRole("button", { name: "Remove limit" }).click();
+      await expect(kept).toContainText("No weekly limit");
+      expect(await sent(page)).toEqual([{ botId: "marlow", limit: null }]);
+      await kept.getByRole("button", { name: "daily run limit" }).click();
+      await expect(page.getByTestId("bot-settings")).toBeVisible();
+    });
+
+    test(`#4659: a Member sees the limits, no button, and who can change them (${size.name})`, async ({
+      page,
+    }) => {
+      const usage = await openLimits(page, { otto: limit(1_500_000) }, { admin: false });
+      await expect(page.getByTestId("week-limit-open")).toHaveCount(0);
+      await expect(usage.locator(".u-bot-state")).toHaveText("Paused");
+      const who = "Only an Owner or a Manager can change a bot's limit.";
+      await expect(usage).toContainText(who);
+      const rows = await openBot(page, "otto");
+      await expect(rows).toContainText("1.64M of 1.5M tokens · Pause new work");
+      await expect(usage).toContainText(who);
+      await expect(rows.getByRole("button")).toHaveCount(0);
+      await picture(page, `settings-page-usage-limit-member-dark-${size.name}.png`);
+    });
+
+    test(`#4659: a long name and the largest number fit, and a number past it is refused beside its field (${size.name})`, async ({
+      page,
+    }) => {
+      await openLimits(page, { quartermaster: limit(1_000_000_000_000) });
+      await button(page, "quartermaster").click();
+      await expect(field(page)).toHaveValue("1,000,000,000,000");
+      await expect(says(page)).toContainText(`${LONG} can use up to 1,000,000,000,000 tokens.`);
+      const fits = () => dialog(page).evaluate((shown) => shown.scrollWidth <= shown.clientWidth);
+      expect(await fits()).toBe(true);
+      expect(await field(page).evaluate((input) => input.scrollWidth <= input.clientWidth)).toBe(
+        true,
+      );
+      await picture(page, `settings-page-usage-limit-long-dark-${size.name}.png`);
+      for (const refused of ["1000000000001", "999", "1.5", "a few", "", "1,00"]) {
+        await field(page).fill(refused);
+        await field(page).press("Enter");
+        await expect(dialog(page).getByRole("alert")).toHaveText(
+          "Use a whole number from 1,000 to 1,000,000,000,000.",
+        );
+        await expect(field(page)).toBeFocused();
+      }
+      expect(await sent(page)).toEqual([]);
+    });
+
+    test(`#4659: from the keyboard alone: open, set, undo, set again, remove, undo (${size.name})`, async ({
+      page,
+    }) => {
+      await openLimits(page);
+      await button(page, "otto").focus();
+      await page.keyboard.press("Enter");
+      await expect(field(page)).toBeFocused();
+      await page.keyboard.type("4000000");
+      await page.keyboard.press("Enter");
+      await expect(dialog(page)).toHaveCount(0);
+      await expect(button(page, "otto")).toBeFocused();
+      await expect(button(page, "otto")).toHaveText("Edit limit");
+      await notice(page).getByRole("button", { name: "Undo" }).press("Enter");
+      await expect(button(page, "otto")).toHaveText("Set limit");
+      await button(page, "otto").press("Enter");
+      await field(page).fill("4,000,000");
+      await field(page).press("Enter");
+      await expect(button(page, "otto")).toHaveText("Edit limit");
+      await button(page, "otto").press("Enter");
+      await dialog(page).getByRole("button", { name: "Remove limit" }).press("Enter");
+      await expect(button(page, "otto")).toHaveText("Set limit");
+      await expect(notice(page)).toContainText("Otto's limit removed");
+      await expect(button(page, "otto")).toBeFocused();
+      await notice(page).getByRole("button", { name: "Undo" }).press("Enter");
+      await expect(button(page, "otto")).toHaveText("Edit limit");
+      const four = { tokens: 4_000_000, pause: true, once: false };
+      expect((await sent(page)).map((each) => each.limit)).toEqual([four, null, four, null, four]);
+    });
+
+    test(`#4659: Undo leaves a limit someone else has set since (${size.name})`, async ({
+      page,
+    }) => {
+      await openLimits(page);
+      await button(page, "otto").click();
+      await field(page).fill("4000000");
+      await field(page).press("Enter");
+      await expect(notice(page)).toBeVisible();
+      await page.evaluate((weekLimit) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          bots: state.bots.map((bot) => (bot.id === "otto" ? { ...bot, weekLimit } : bot)),
+        }));
+      }, limit(1_000_000));
+      await notice(page).getByRole("button", { name: "Undo" }).click();
+      await expect(notice(page)).toContainText("Its limit was changed since.");
+      expect(await sent(page)).toHaveLength(1);
+      await expect(button(page, "otto")).toHaveText("Paused");
+    });
+
+    test(`#4659: a limit the engine refuses stays in the dialog with its reason (${size.name})`, async ({
+      page,
+    }) => {
+      await openLimits(page);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+        clawtrateFixture.invoke = (command) =>
+          command.type === "setBotWeekLimit"
+            ? Promise.reject(new Error("The disk is full."))
+            : invoke(command);
+      });
+      await button(page, "otto").click();
+      await field(page).fill("4000000");
+      await dialog(page).getByRole("button", { name: "Set limit" }).click();
+      await expect(dialog(page).getByRole("alert")).toHaveText("The disk is full.");
+      await expect(field(page)).toHaveValue("4,000,000");
+      await expect(dialog(page).getByRole("button", { name: "Set limit" })).toBeEnabled();
+    });
+  });
+}
+
+test.describe("An engine that can't hold a weekly limit", () => {
+  test.use(contextFor(WIDE));
+
+  test("#4659: an older engine shows no button, no row and no bot that used nothing", async ({
+    page,
+  }) => {
+    const usage = await openUsage(page);
+    await expect(usage.getByTestId("usage-bots")).toBeVisible();
+    await expect(page.getByTestId("week-limit-open")).toHaveCount(0);
+    await expect(usage.locator('.u-bot[data-bot="quartermaster"]')).toHaveCount(0);
+    await page.locator('.u-bot[data-bot="otto"]').click();
+    await expect(heading(page)).toHaveText("Otto");
+    await expect(page.getByTestId("week-limit-rows")).toHaveCount(0);
+  });
+});

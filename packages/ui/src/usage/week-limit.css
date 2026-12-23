@@ -1,0 +1,311 @@
+/* A bot's weekly limit (WeekLimit.tsx): its dialog, and the notice after a change. Every colour is
+   the app's own token. */
+@media (min-width: 688px) {
+  .b-dialog:has(.wl-sheet) {
+    width: 462px;
+  }
+}
+
+/* Its title and its × are Review team's (bot-teams.css). */
+.wl-sheet {
+  --edge: 22px;
+}
+
+.wl-sheet > .b-body {
+  padding: 0 var(--edge) var(--space-5);
+}
+
+.wl-sheet > .b-foot {
+  padding: 0 var(--edge) var(--edge);
+}
+
+.wl-bot {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 4px 0 16px;
+}
+
+.wl-bot > .avatar {
+  flex: none;
+  width: 40px;
+  height: 40px;
+}
+
+.wl-bot > span {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.wl-bot b {
+  font-size: 15px;
+  font-weight: 520;
+}
+
+.wl-bot small {
+  font-size: 13.5px;
+  color: var(--text-muted);
+}
+
+.wl-box {
+  padding: 20px 22px 16px;
+  border-radius: 17px;
+  background: var(--bg-hover);
+}
+
+.wl-box p {
+  margin: 0;
+}
+
+.wl-box .wl-says {
+  margin-bottom: 18px;
+  font-size: 15px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.wl-says strong {
+  font-weight: var(--weight-strong);
+}
+
+.wl-bar {
+  height: 5px;
+  margin-bottom: 9px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+
+.wl-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width var(--dur-base) var(--ease-out);
+}
+
+.wl-used {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 1.4em;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.wl-box .wl-state {
+  margin-top: 15px;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.wl-state[data-now] {
+  color: var(--warn);
+}
+
+.wl-number {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 16px;
+  padding-top: 13px;
+  border-top: 1px solid var(--border);
+}
+
+.wl-number > label {
+  flex: none;
+  font-size: 14.5px;
+  font-weight: 520;
+}
+
+.wl-number > .input {
+  width: 188px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 16px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.wl-box .wl-last {
+  margin-top: 7px;
+  font-size: 12.5px;
+  text-align: right;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.wl-box .b-field-error {
+  margin-top: 8px;
+  padding: 0;
+}
+
+.wl-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 60px;
+  padding: 0 2px;
+  font-size: 15px;
+  font-weight: 520;
+}
+
+.wl-box + .wl-row {
+  margin-top: 8px;
+}
+
+.wl-row > .b-select {
+  min-height: 32px;
+  padding: 5px 29px 5px 12px;
+  border-radius: 9px;
+  background: var(--bg-hover);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.wl-row > .b-select:hover {
+  background: var(--bg-selected);
+}
+
+.wl-row > .b-select > .icon {
+  right: 9px;
+}
+
+[data-input="touch"] :is(.wl-row > .b-select, .wl-number > .input) {
+  min-height: 44px;
+}
+
+.wl-ends {
+  margin: 10px 2px 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+
+.wl-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.wl-actions > .button {
+  height: 36px;
+  padding: 0 16px;
+}
+
+/* A line in place of the red fill: what it says is red enough beside two filled buttons. */
+.wl-actions > .button[data-variant="danger"] {
+  background: var(--bg-hover);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.wl-actions > .button[data-variant="danger"]:hover {
+  background: var(--bg-selected);
+}
+
+[data-input="touch"] .wl-actions > .button {
+  height: 44px;
+}
+
+/* The notice stays in view at the foot of Settings, whichever row the change was on. */
+.u-page > .rail-notice {
+  position: sticky;
+  z-index: 6;
+  bottom: 14px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 20px auto 0;
+  background: linear-gradient(var(--danger-soft), var(--danger-soft)), var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+}
+
+.u-page > .rail-notice[data-tone="info"] {
+  background: var(--bg-raised);
+}
+
+/* A send refused at the limit (WeekLimitRefusal.tsx): its sentence whole, then its two buttons,
+   under it where there is no room beside it. */
+.week-refusal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  line-height: 1.45;
+}
+
+.week-refusal > .shelf-text {
+  flex: 1 1 240px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.week-refusal-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Its × is at the top right, however the words and the buttons wrap. */
+.week-refusal.shelf-row {
+  position: relative;
+  padding-block: 6px;
+  padding-right: 44px;
+}
+
+.week-refusal.shelf-row > .icon-button {
+  position: absolute;
+  top: 7px;
+  right: 6px;
+}
+
+/* In a failed run's card it leads the card's own row of buttons: its words, or the notice of a
+   change, over them all, and its two buttons among them. */
+.turn-error-actions:has(> .week-refusal, > .rail-notice) {
+  row-gap: 8px;
+  margin-top: 6px;
+}
+
+.turn-error-actions > .week-refusal,
+.turn-error-actions > .week-refusal > .week-refusal-acts {
+  display: contents;
+}
+
+.turn-error-actions > .week-refusal > .shelf-text {
+  flex: 1 0 100%;
+  line-height: 1.45;
+}
+
+.turn-error-actions > .rail-notice {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+/* Over a thread's reply field, clear of it. */
+.thread-reply > .week-refusal,
+.thread-reply > .rail-notice {
+  margin-bottom: 8px;
+}
+
+@media (max-width: 687px) {
+  .wl-sheet {
+    --edge: 16px;
+  }
+
+  .wl-row > .b-select {
+    min-height: 36px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wl-bar > i {
+    transition: none;
+  }
+}

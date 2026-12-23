@@ -37,8 +37,11 @@ import { THEMES } from "../appearance/themes.ts";
 import { THEME_DOTS } from "../appearance/theme-choice.ts";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
+import { useSpokenReplies } from "../call-offered.ts";
 import { gatewayLabel, rowTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, PaletteIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
+import { offersLanguage, useLanguages } from "../speech-languages.ts";
+import { useSpeechServices } from "../speech-services.ts";
 import { withoutSaidErrors } from "../live.ts";
 import { railAge, railClock } from "../railTime.ts";
 import { railTaskTitle } from "../rail-task-title.ts";
@@ -49,8 +52,10 @@ import {
   type SettingsShown,
 } from "../settings-meta.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
-import { shownAccounts } from "../connections/AppAccess.tsx";
+import { connectionsListed } from "../connections/Connections.tsx";
+import { useAboutYou } from "../settings/AboutYouPage.tsx";
 import { computerUseShown } from "../settings/ComputerUsePage.tsx";
+import { NOTIFICATIONS_DEVICE_LABELS } from "../notify.ts";
 import { shownStamp } from "../stamp.ts";
 import { dragThread } from "../thread-links.ts";
 import { findIn, indexLinks, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
@@ -232,21 +237,95 @@ const FOUND_AT: ReadonlyArray<[string, SettingsSection, string | null]> = [
   ["your plan", "usage", null],
   ["app access", "access", null],
   ["quiet hours", "notifications", "quiet-hours-switch"],
+  ["sound", "notifications", null],
   ["dictate", "voice", "dictate-switch"],
   ["dictation", "voice", "dictate-switch"],
+  ["microphone", "voice", "dictate-switch"],
   ["your phone", "gateway", "settings-your-phone"],
   ["your iPhone", "gateway", "settings-your-phone"],
 ];
 
-/** The row a section opens at for the words searched, when they are a row's old words. */
-export function settingRow(engine: boolean, section: SettingsSection, query: string) {
+/**
+ * Each page's own headings and rows, found by their names, as the page draws them on this
+ * engine's own computer. A row named by the computer itself names the computer: "This Mac".
+ */
+const PAGE_AT: typeof FOUND_AT = [
+  ["conversation", "general", null],
+  ["stop a reply that runs longer than", "general", null],
+  ["themes", "appearance", null],
+  ["studio", "appearance", null],
+  ["your messages", "appearance", null],
+  ["sidebar pictures", "appearance", null],
+  ...NOTIFICATIONS_DEVICE_LABELS.map((label): [string, SettingsSection, null] => [
+    label,
+    "notifications",
+    null,
+  ]),
+  ["privacy", "voice", null],
+  ["where speech goes", "voice", null],
+  ["show microphone", "voice", "dictate-switch"],
+  ["plan limits", "usage", null],
+  ["by bot", "usage", null],
+  ["connected apps", "access", null],
+  ["let bots use this Mac", "computer-use", null],
+  ["bots on this Mac", "computer-use", null],
+  ["Mac permissions", "computer-use", null],
+  ["during a session", "computer-use", null],
+  ["stop a session", "computer-use", null],
+  ["Clawtrate on this device", "updates", null],
+  ["your computers", "updates", null],
+  ["inside a run", "advanced", null],
+  ["show thinking", "advanced", null],
+  ["show commands", "advanced", null],
+  ["about Clawtrate", "advanced", null],
+];
+
+/** Voice's rows of spoken replies, found by their own words where the page has them. */
+const REPLIES_AT: typeof FOUND_AT = [
+  ["spoken replies", "voice", "voice-choice"],
+  ["sample", "voice", "voice-sample"],
+  ["speed", "voice", "voice-speed"],
+];
+
+/** Voice's Language row, found where the page has it. */
+const LANGUAGE_AT: typeof FOUND_AT = [["language", "voice", "voice-language"]];
+
+/** Voice's rows of the speech services a person can use with their own key, found where it has them. */
+const SERVICES_AT: typeof FOUND_AT = [
+  ["transcribe with", "voice", "voice-transcribe"],
+  ["privacy and billing", "voice", null],
+  ["use your own API", "voice", "voice-own-api"],
+  ["API key", "voice", "voice-own-api"],
+  ["OpenAI speech", "voice", "voice-own-api"],
+  ["ElevenLabs", "voice", "voice-own-api"],
+];
+
+/**
+ * The row a section opens at for the words searched, when they are a row's words. With Dictation
+ * Off its switch isn't there: what would turn it on again is.
+ */
+export function settingRow(
+  engine: boolean,
+  section: SettingsSection,
+  query: string,
+  dictationOff = false,
+) {
   if (!engine && section === "gateway") return null;
-  return FOUND_AT.find(([word, at, row]) => at === section && row && findIn(word, query))?.[2];
+  const row = [
+    ...FOUND_AT,
+    ...(engine ? PAGE_AT : []),
+    ...REPLIES_AT,
+    ...LANGUAGE_AT,
+    ...SERVICES_AT,
+  ].find(([word, at, row]) => at === section && row && findIn(word, query))?.[2];
+  return dictationOff && row === "dictate-switch" ? "voice-transcribe" : row;
 }
 
 const NONE_SHOWN: SettingsShown = {
   access: false,
   computerUse: false,
+  teams: false,
+  skills: false,
   notifications: false,
   voice: false,
 };
@@ -254,16 +333,23 @@ const NONE_SHOWN: SettingsShown = {
 /**
  * The Settings sections search offers, as Settings lists them here, each with the line it shows
  * and matches, if any, and the other words it is found by. On the engine, Computers stands in the
- * Gateway's place.
+ * Gateway's place. General is found by About you where it has that row (`aboutYou`).
  */
 export function settingEntries(
   engine: boolean,
   shown: SettingsShown = NONE_SHOWN,
+  aboutYou = false,
 ): Array<[SettingsSection, string, string | null, (readonly string[])?]> {
   const before = (section: SettingsSection) =>
-    FOUND_AT.filter(([, at]) => at === section && (engine || at !== "gateway")).map(
-      ([word]) => word,
-    );
+    [
+      ...FOUND_AT,
+      ...(engine ? PAGE_AT : []),
+      ...(shown.replies ? REPLIES_AT : []),
+      ...(shown.languages ? LANGUAGE_AT : []),
+      ...(shown.services ? SERVICES_AT : []),
+    ]
+      .filter(([, at]) => at === section && (engine || at !== "gateway"))
+      .map(([word]) => word);
   if (!engine)
     return sectionsOn(false, shown).map(([section, name, line]) =>
       section === "general"
@@ -282,19 +368,24 @@ export function settingEntries(
           section,
           sectionNameOn(true, section, name),
           ENGINE_NAME_ONLY.has(section) || line === "" ? null : line,
-          section === "general"
-            ? GENERAL_FOUND_BY
-            : section === "allowed"
-              ? ALLOWED_FOUND_BY
-              : section === "computer-use"
-                ? COMPUTER_USE_FOUND_BY
-                : before(section),
+          [
+            ...(section === "general"
+              ? [...GENERAL_FOUND_BY, ...(aboutYou ? ABOUT_YOU_FOUND_BY : [])]
+              : section === "allowed"
+                ? ALLOWED_FOUND_BY
+                : section === "computer-use"
+                  ? COMPUTER_USE_FOUND_BY
+                  : []),
+            ...before(section),
+          ],
         ],
   );
 }
 
 /** General's long-reply row went by Turn time limit: those words still find it. */
 const GENERAL_FOUND_BY = ["time limit", "turn"];
+/** General's row about the person, and where that list was: on a bot's Memory page. */
+const ABOUT_YOU_FOUND_BY = ["about you", "memory about you", "remember"];
 /** The button on an approval that puts a row there. */
 const ALLOWED_FOUND_BY = ["always allow"];
 /** What a bot's own settings call it, macOS's two permissions, and the button that pauses a bot. */
@@ -331,6 +422,13 @@ export function SearchPalette({
   onClose: () => void;
 }) {
   const bridge = useBridge();
+  const replies = useSpokenReplies(state.connection);
+  const services = useSpeechServices(bridge.speech?.services);
+  const speechServices = !!services?.offered.length;
+  const dictationOff = services?.dictation === "off";
+  const languages =
+    offersLanguage(useLanguages(bridge.speech?.languages)) &&
+    (!dictationOff || (state.connection.calls === true && bridge.callSpeech !== undefined));
   const dialogRef = useRef<HTMLDialogElement>(null);
   const fieldRef = useRef<HTMLInputElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -982,7 +1080,8 @@ export function SearchPalette({
 
   const links = useMemo(() => indexLinks(state.transcripts), [state.transcripts]);
 
-  const computerUse = computerUseShown(state);
+  const computerUse = computerUseShown(state, bridge);
+  const aboutYou = useAboutYou(state.connection, false)[0] !== null;
   const groups = useMemo((): Group[] => {
     if (themeFilter !== null) {
       const filter = themeFilter.trim();
@@ -1166,12 +1265,26 @@ export function SearchPalette({
     if (routinesAsked) out.push(routinesGroup());
 
     const engineHere = state.connection.engine === true;
-    const settingRows: Row[] = settingEntries(engineHere, {
-      access: engineHere && shownAccounts(state.connections?.accounts) !== null,
-      computerUse,
-      notifications: bridge.notifications !== undefined,
-      voice: bridge.speech?.choice !== undefined,
-    })
+    const settingRows: Row[] = settingEntries(
+      engineHere,
+      {
+        access: connectionsListed(
+          engineHere,
+          state.connection.google,
+          state.connections?.accounts,
+          state.serviceLinks?.offered,
+        ),
+        computerUse,
+        teams: state.connection.botTeams === true,
+        skills: state.connection.library === true,
+        notifications: bridge.notifications !== undefined,
+        voice: bridge.speech?.choice !== undefined || replies,
+        replies,
+        languages,
+        services: speechServices,
+      },
+      aboutYou,
+    )
       .filter(
         ([, name, line, also = []]) =>
           findIn(name, query) ||
@@ -1191,7 +1304,7 @@ export function SearchPalette({
         ...(line === null ? {} : { second: line }),
         hint: "Open",
         open: () => {
-          const row = settingRow(engineHere, section, query);
+          const row = settingRow(engineHere, section, query, dictationOff);
           onOpen({ kind: "setting", section, ...(row ? { row } : {}) });
         },
       }));
@@ -1468,10 +1581,19 @@ export function SearchPalette({
     listedBotsNow,
     state.discovery,
     state.connection.engine,
+    state.connection.google,
+    state.connection.botTeams,
+    state.connection.library,
     state.connections?.accounts,
+    state.serviceLinks?.offered,
     computerUse,
+    aboutYou,
     bridge.notifications,
     bridge.speech?.choice,
+    replies,
+    languages,
+    dictationOff,
+    speechServices,
     where,
     routinesAsked,
     tasks,

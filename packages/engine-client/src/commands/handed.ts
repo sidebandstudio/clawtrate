@@ -17,6 +17,7 @@ import {
 } from "@clawtrate/core";
 import { FILE_GONE, type HandedFile, type Message } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
+import { mailCopiesKept } from "../fold/cards.ts";
 import { isHandedPicture } from "../fold/transcript.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
@@ -35,8 +36,28 @@ const NO_MESSAGES: readonly Message[] = [];
  * a file of the task that message started. Else one of an exchange read here (`exchangedFile`).
  * Never one the person gave.
  */
-function shownFile(client: EngineClient, taskId: string, id: string): ShownFile | undefined {
+function shownFile(
+  client: EngineClient,
+  taskId: string,
+  id: string,
+): (ShownFile & { mail?: true; gone?: true }) | undefined {
   const record = client.record(taskId);
+  // The engine's copy of a file that goes with an email, read as its card shows it: once the card
+  // keeps none, it is gone.
+  for (const request of record?.requests ?? []) {
+    const file = request.action?.mail?.files?.find((each) => each.id === id);
+    if (file === undefined) continue;
+    const { name, type, size } = file;
+    return {
+      id,
+      name,
+      type,
+      size,
+      taskId,
+      mail: true,
+      ...(!mailCopiesKept(request) && { gone: true }),
+    };
+  }
   for (const message of record?.messages ?? NO_MESSAGES) {
     const files = message.role === "bot" ? [message.file] : message.fromBot ? message.files : [];
     const file = files.find((each) => each?.id === id);
@@ -109,6 +130,7 @@ export function handedForSave(
       ?.get(taskId)
       ?.find((each) => each.id === fileId);
   if (file === undefined) throw new Error(FILE_FAILED);
+  if (shown?.gone) throw new Error(FILE_GONE);
   const from = shown?.taskId ?? taskId;
   return {
     name: cleanFileName(file.name),
@@ -142,7 +164,7 @@ export const HANDED_COMMANDS = {
     heldTo(viewer.client, command.stamp);
     const key = shownIn(viewer, command.key, command.artifactId);
     const file = shownFile(viewer.client, key, command.artifactId);
-    if (file === undefined || !isHandedPicture(file)) {
+    if (file === undefined || file.gone || !isHandedPicture(file)) {
       return { status: "failed", message: PICTURE_FAILED };
     }
     if (isReducedPictureSize(file.size)) {
@@ -175,14 +197,18 @@ export const HANDED_COMMANDS = {
     const file =
       shown ?? (await allHanded(viewer.client, key)).find((each) => each.id === command.artifactId);
     if (file === undefined) return { status: "failed", message: FILE_FAILED };
+    // An email's file the engine no longer keeps, as its card ended without the email going.
+    const gone = { status: "failed", message: FILE_GONE, gone: true } as const;
+    if (shown?.gone) return gone;
     if (file.size > MAX_CHAT_FILE_BYTES) return { status: "too-large", limit: MAX_CHAT_FILE_BYTES };
     let bytes: Uint8Array | null;
     try {
       bytes = await readWhole(viewer.client, shown?.taskId ?? key, file.id, file.size);
     } catch (error) {
-      // Its bytes are no longer kept: it says so, and a second try would find nothing (#3864).
-      if (error instanceof EngineRefusal && error.reason === FILE_GONE)
-        return { status: "failed", message: FILE_GONE, gone: true };
+      // Its bytes are no longer kept: it says so, and a second try would find nothing (#3864). An
+      // email's that the card ended since it was drawn is not in the task any more.
+      if (error instanceof EngineRefusal && (error.reason === FILE_GONE || shown?.mail))
+        return gone;
       throw error;
     }
     if (bytes === null) return { status: "failed", message: FILE_FAILED };

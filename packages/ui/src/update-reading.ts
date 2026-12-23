@@ -272,11 +272,14 @@ export function useDesktopUpdateSnapshot(
   // A timeout can leave us disconnected, without a version to compare or a way back
   // to the explanation in the panel unless the failure itself keeps the button up.
   const engineFailed = repairFor(engineUpdate) === "failed";
+  // Older than the app, and still the newest there is: its check found nothing to update to.
+  const engineNewest = phase === "current";
   return {
     ...reading,
     ...(engine && { engine }),
     ...(engineUpdating && { engineUpdating }),
     ...(engineFailed && { engineFailed }),
+    ...(engineNewest && { engineNewest }),
     pending: reading.snapshot?.pendingTrack ?? reading.localChoice,
     retryRead: store.retryRead,
     check: store.check,

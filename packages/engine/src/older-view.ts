@@ -59,6 +59,10 @@ export interface View {
   mail: boolean;
   /** The files a bot asks to send another bot (`AgentRequest.files`). */
   files: boolean;
+  /** Which of a bot's words were on the way to its answer (`Message.progress`). */
+  progress: boolean;
+  /** The files that go with an email (`MailSend.files`). */
+  mailFiles: boolean;
 }
 
 /** The longest text of an approval that a released app shows whole. */
@@ -159,20 +163,66 @@ function withoutQuotes<T extends { text?: unknown; quotes?: unknown }>(message: 
   return { ...rest, text: withQuotes(String(message.text), quotes as Message["quotes"]) } as T;
 }
 
+/**
+ * A message as an app that doesn't ask for the mark is sent it: such an app may fold marked words
+ * away, and everything a bot says stays in the chat (#4730).
+ */
+function withoutProgress(message: Message): Message {
+  if (message.progress === undefined) return message;
+  const { progress: _progress, ...rest } = message;
+  return rest;
+}
+
+/** An event that puts or drops a file kept for an email's card (`tools/put.ts`). */
+const cardFile = ({ kind, payload }: StoredEvent): boolean =>
+  (kind === "file.put" || kind === "file.dropped") && payload.requestId !== undefined;
+
+/**
+ * Whether a connection with `view` is sent an event at all. Only one that asks is sent the mark; that
+ * a message isn't marked any more goes to all, as an app can hold marks an engine from before this
+ * sent it. An app that isn't sent an email's files whole is sent nothing of them, not even that
+ * there are any.
+ */
+export const sentTo = (event: StoredEvent, view: View): boolean =>
+  (view.progress || event.kind !== "message.progress" || event.payload.progress !== true) &&
+  ((view.mail && view.mailFiles) || !cardFile(event));
+
 /** A request, or its `request.changed` payload, as a connection with `view` is sent it. */
 function viewRequest<
   T extends { prompt?: unknown; options?: unknown; action?: unknown; files?: unknown },
 >(request: T, view: View): T {
-  const mailed = view.mail ? request : withoutMail(request);
+  // One that reads emails and not their files would show Send without what goes with it.
+  const { mail } = (request.action as RequestAction | undefined) ?? {};
+  const whole = view.mail && (view.mailFiles || mail?.files === undefined);
+  const mailed = whole ? request : withoutMail(request);
   return view.files ? mailed : withoutFiles(mailed);
 }
 
 /** An event as a connection with `view` is sent it. */
 export function viewEvent(given: StoredEvent, view: View): StoredEvent {
-  // Who said it (`turns/speaker.ts`) and the first message it came from (`turns/first-message.ts`)
+  // Who said it or named it and whose words a brief's list holds (`turns/speaker.ts`), the first
+  // message it came from (`turns/first-message.ts`), which instructions a conversation has
+  // (`turns/made-on.ts`) and which messages a bot is given of an open chat (`turns/chat-note.ts`)
   // are the engine's own record: no client is sent them.
-  const { speaker: _speaker, firstMessageId: _first, ...payload } = given.payload;
-  const own = "speaker" in given.payload || "firstMessageId" in given.payload;
+  const {
+    speaker: _speaker,
+    titledBy: _titled,
+    firstMessageId: _first,
+    givenHash: _given,
+    readService: _read,
+    readUnproven: _unproven,
+    chatNote: _note,
+    ...payload
+  } = given.payload;
+  const own = [
+    "speaker",
+    "titledBy",
+    "firstMessageId",
+    "givenHash",
+    "readService",
+    "readUnproven",
+    "chatNote",
+  ].some((key) => key in given.payload);
   const event = own ? { ...given, payload } : given;
   const kept = withoutUsed(event);
   const retried = view.retries ? kept : olderEvent(kept);
@@ -194,9 +244,10 @@ export function viewHeld<
       ? held
       : { ...held, requests: held.requests.map((request) => viewRequest(request, view)) };
   const retried = view.retries ? asked : olderTurns(asked);
-  const quoted = view.quotes
+  const marked = view.progress
     ? retried
-    : { ...retried, messages: retried.messages.map(withoutQuotes) };
+    : { ...retried, messages: retried.messages.map(withoutProgress) };
+  const quoted = view.quotes ? marked : { ...marked, messages: marked.messages.map(withoutQuotes) };
   if (view.recovery || !quoted.turns.some((turn) => turn.recovery?.outcome === "unknown")) {
     return quoted;
   }

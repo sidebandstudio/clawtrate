@@ -1,0 +1,148 @@
+// The rows of Slack and Discord chats (#4187). Nothing here is on in any release: no command,
+// socket or program reaches it. No message, answer or sign-in is kept in them, and nothing here is
+// an event of the record or a line of a log.
+import type { DatabaseSync } from "node:sqlite";
+import { DECLINES, QUIET_TOOLS, WEB_TOOLS } from "@clawtrate/agents";
+import type { AgentRequest } from "../wire/frames.ts";
+
+/** How someone else's words came into a chat: a web page, a command, or anything else. */
+export type Outside = "page" | "command" | "words";
+
+/**
+ * Keeps that a chat was given someone else's words, and how, the first time. Only of a chat that
+ * holds a message from Slack or Discord: from then on they count there as any other person's
+ * (`StateView.peopleIn`), so its bot can use no account in it again.
+ */
+export function broughtIn(db: DatabaseSync, taskId: string, how: Outside): void {
+  db.prepare(
+    `UPDATE tasks SET outside = ? WHERE id = ? AND outside IS NULL
+       AND EXISTS (SELECT 1 FROM messages WHERE task_id = tasks.id AND via IS NOT NULL)`,
+  ).run(how, taskId);
+}
+
+/**
+ * The engine's own tools that show a bot nothing said or done outside its chat. Any other counts, so
+ * a new one does until it is named here. What an account gives back closes nothing (`chat/work.ts`).
+ */
+export const ENGINE_INSIDE = [
+  "add_subscription",
+  "ask_question",
+  "change_routine_message",
+  "change_routine_schedule",
+  "connect_computer_again",
+  "forget",
+  "list_bot_teams",
+  "list_computers",
+  "list_routines",
+  "list_subscriptions",
+  "make_bot",
+  "message_task",
+  "pause_routine",
+  "preview_page",
+  "propose_bot_team",
+  "propose_brief",
+  "read_calendar",
+  "read_gmail",
+  "refresh_models",
+  "remember",
+  "remove_routine",
+  "rename_bot",
+  "render_page",
+  "replace_memory",
+  "resume_routine",
+  "schedule_check_in",
+  "send_file",
+  "send_gmail",
+  "set_asking",
+  "set_bot_model",
+  "set_bot_picture",
+  "set_effort",
+  "set_fast_mode",
+  "set_instructions",
+  "set_job",
+  "set_mac_level",
+  "set_run_limit",
+  "set_week_limit",
+  "sign_in_agent",
+];
+/** Claude Code's own tools that show nothing from outside the bot's folder and its session. */
+const INSIDE = [...QUIET_TOOLS].filter((tool) => !WEB_TOOLS.has(tool));
+const inList = (values: Iterable<string>): string =>
+  [...values].map((each) => `'${each}'`).join(", ");
+// The first of a turn's calls that showed its bot something from outside: a command, a web page or
+// another server's tool, or one of the engine's that may. What a command or another server's tool
+// showed can't be told, so each counts. One the person was asked about counts by their answer.
+const SQL_BROUGHT = `SELECT CASE WHEN kind = 'command' THEN 'command'
+    WHEN kind = 'search' OR title IN (${inList(WEB_TOOLS)}) THEN 'page' ELSE 'words' END AS how
+  FROM items WHERE turn_id = ?1 AND (?2 IS NULL OR id = ?2)
+    AND kind NOT IN ('file_change', 'thinking')
+    AND CASE WHEN engine_tool IS NOT NULL
+      THEN engine_tool NOT IN (${inList(ENGINE_INSIDE)})
+        AND (engine_tool <> 'read_task'
+          OR COALESCE(json_extract(input_json, '$.task_id'), task_id) <> task_id)
+      ELSE title NOT IN (${inList(INSIDE)})
+        AND NOT EXISTS (SELECT 1 FROM requests
+          WHERE requests.turn_id = items.turn_id AND requests.item_id = items.id) END
+  ORDER BY ordinal LIMIT 1`;
+
+/** Keeps what the turn's calls brought into its chat: those that ended, or `itemId`'s alone. */
+export function broughtByCalls(
+  db: DatabaseSync,
+  taskId: string,
+  turnId: string,
+  itemId: string | null = null,
+): void {
+  const how = db.prepare(SQL_BROUGHT).get(turnId, itemId)?.how;
+  if (how !== undefined) broughtIn(db, taskId, how as Outside);
+}
+
+/** The prefix of the id of a card the engine puts up for a call of one of its own tools. */
+export const ENGINE_CARD = "tool-";
+
+type Asked = Pick<AgentRequest, "id" | "kind" | "action" | "stopAsking">;
+
+/**
+ * What a yes to an approval lets into its chat; undefined for nothing. A changed file lets nothing
+ * in, and an engine's own tool counts as it is called.
+ */
+export function letInByYes({ id, kind, action, stopAsking }: Asked): Outside | undefined {
+  if (kind !== "approval" || stopAsking !== undefined) return undefined;
+  if (action === undefined && id.startsWith(ENGINE_CARD)) return undefined;
+  if (action?.kind === "file_change" || action?.kind === "access") return undefined;
+  if (action?.kind === "tool" && WEB_TOOLS.has(action.tool ?? "")) return "page";
+  return action?.kind === "command" ? "command" : "words";
+}
+
+/**
+ * Keeps what an approval the person gave lets into the chat, from that moment: the call it allows
+ * may read at once.
+ */
+export function broughtByYes(
+  db: DatabaseSync,
+  taskId: string,
+  { optionId, ...request }: Asked & { optionId: unknown },
+): void {
+  if (typeof optionId !== "string" || DECLINES.has(optionId)) return;
+  const how = letInByYes(request);
+  if (how !== undefined) broughtIn(db, taskId, how);
+}
+
+/**
+ * The bot was removed, or its folder is missing or can't be told to be its own: its links end, and
+ * with them the chats on them. In the commit that says so, as its row can outlive it: a restored bot,
+ * or another under its id, has no link. What was open on them ends as after any unlink, at the next
+ * `Chat.sweep`.
+ */
+export function forgetBotChat(db: DatabaseSync, botId: string): void {
+  db.prepare("DELETE FROM chat_links WHERE bot_id = ?").run(botId);
+}
+
+/**
+ * Ends the links of everyone removed from the team, and the chats on them. The row of a person
+ * says so and stays, so this reads the same whenever it is called again.
+ */
+export function forgetRemovedPeople(db: DatabaseSync): void {
+  db.prepare(
+    "DELETE FROM chat_links WHERE person_id IN (SELECT id FROM people WHERE removed_at IS NOT NULL)",
+  ).run();
+}

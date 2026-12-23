@@ -1,6 +1,7 @@
 // What a restart would lose: files added to a composer and passages chosen with "Ask about this"
 // live only in this window's memory. A draft's words are kept (Composer.tsx), so they are not
-// counted here; a shown composer's words still keep an update from installing by itself (#4317).
+// counted here; a shown composer's words still keep an update from installing by itself (#4317), and
+// so does a dictation under way or a recording that waits for its words.
 
 import { useSyncExternalStore } from "react";
 import { heldQuoteCount, onQuotes } from "./quotes.ts";
@@ -9,6 +10,7 @@ import { heldQuoteCount, onQuotes } from "./quotes.ts";
 const files = new Map<string, number>();
 /** The draft keys of shown composers holding words. */
 const words = new Set<string>();
+let recording = false;
 const listeners = new Set<() => void>();
 
 /** A composer's files not yet sent; zero when it is cleared or leaves the screen. */
@@ -24,6 +26,13 @@ export function holdWords(key: string, holds: boolean): void {
   if (words.has(key) === holds) return;
   if (holds) words.add(key);
   else words.delete(key);
+  for (const listener of [...listeners]) listener();
+}
+
+/** A dictation under way, or a recording that waits, on screen or for a draft that isn't. */
+export function holdRecording(holds: boolean): void {
+  if (recording === holds) return;
+  recording = holds;
   for (const listener of [...listeners]) listener();
 }
 
@@ -44,11 +53,11 @@ export function useUnsentHere(): { files: number; passages: number } {
   return { files: count!, passages: passages! };
 }
 
-/** Tells whether any composer holds words, files or passages not yet sent: now, then each change. */
+/** Tells whether words, files, passages or a recording wait to be sent: now, then each change. */
 export function followUnsent(tell: (holds: boolean) => void): () => void {
   let told: boolean | undefined;
   const look = () => {
-    const holds = words.size > 0 || files.size > 0 || heldQuoteCount() > 0;
+    const holds = recording || words.size > 0 || files.size > 0 || heldQuoteCount() > 0;
     if (holds !== told) tell((told = holds));
   };
   look();

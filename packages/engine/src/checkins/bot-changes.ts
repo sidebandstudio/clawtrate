@@ -21,7 +21,7 @@ import {
   type Schedule,
 } from "./schedule.ts";
 import { MAX_BOT_CHECKINS, REMOVED_KEEP_MS, type CheckIn, type KeptUndo } from "./state.ts";
-import { carriedFrom, keptSpeaker } from "../turns/speaker.ts";
+import { besideSender, carriedFrom, keptSpeaker } from "../turns/speaker.ts";
 import { MOVED_DURING_RUN } from "../tools/tool.ts";
 import { ownWritten, writtenFrom } from "../tools/written.ts";
 
@@ -307,7 +307,9 @@ export const BOT_CHANGE_DECIDERS: Record<string, Decider> = {
             ...event,
             payload: {
               ...event.payload,
-              ...(event.payload.speaker !== undefined && { speaker }),
+              ...(event.payload.speaker !== undefined && {
+                speaker: { ...speaker, ...besideSender(event.payload.speaker) },
+              }),
               ...(change === "schedule" && {
                 fields: { ...(event.payload.fields as Payload), askedFor },
               }),
@@ -401,17 +403,21 @@ export const LINE_UNDO_DECIDERS: Record<string, Decider> = {
     }
     if (made.events.length === 0) return { refused: NOTHING_TO_UNDO };
     // The words put back are from whoever they were from before the bot changed them. A change kept
-    // from before that was recorded is the choice of the person who pressed Undo (`SENDER`).
+    // from before that was recorded is the choice of the person who pressed Undo (`SENDER`). One
+    // that doesn't say whether all of them were known to be that person's holds some that weren't.
     const kept = state.undoOf(line.checkInId);
     const earlier = kept?.changeId === line.changeId ? kept.speaker : undefined;
-    const events =
-      earlier === undefined
-        ? made.events
-        : made.events.map((event) =>
-            event.kind === "checkin.changed" && event.payload.speaker !== undefined
-              ? { ...event, payload: { ...event.payload, speaker: earlier } }
-              : event,
-          );
+    const events = made.events.map((event) =>
+      event.kind === "checkin.changed" && event.payload.speaker !== undefined
+        ? {
+            ...event,
+            payload: {
+              ...event.payload,
+              speaker: { unproven: true, ...(earlier ?? (event.payload.speaker as Payload)) },
+            },
+          }
+        : event,
+    );
     const undone = {
       kind: "checkin.line.undone",
       taskId: message.taskId,

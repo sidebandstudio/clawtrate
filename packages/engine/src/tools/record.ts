@@ -11,10 +11,12 @@ import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
 import { chainFrom, chainOf, chainText, tidy } from "../tasks/chain.ts";
 import { personBegan, startPastLimit } from "../turns/run-limit.ts";
+import { startPastWeek } from "../turns/week-limit.ts";
 import { GAVE_UP, TASK_ONLY } from "../turns/task-result.ts";
 import {
   checkedMessage,
   lateReply,
+  nextOrdinal,
   replyRun,
   sendToTask,
   whyCommandRefused,
@@ -33,31 +35,33 @@ import type {
   TaskFile,
   Turn,
 } from "../types.ts";
-import {
-  MAX_MESSAGE_FILES,
-  MAX_SENT_FILE_BYTES,
-  MAX_TASK_FILE_BYTES,
-  reachesComputer,
-} from "../wire/frames.ts";
+import { MAX_MESSAGE_FILES, MAX_TASK_FILE_BYTES, reachesComputer } from "../wire/frames.ts";
 import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
 import { shownName } from "../bots/index.ts";
+import { macLevelOf } from "../bots/mac-level.ts";
 import { isClosedTo } from "../bots/bot.ts";
 import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
 import { MOVED_DURING_RUN, OTHER_COMPUTER, retriedTurns } from "./tool.ts";
-import type { OutgoingFile } from "./outgoing.ts";
-import { copyFiles, nameRefusal, type NamedFile } from "./put.ts";
+import { copyFiles, newFiles, type NamedFile } from "./put.ts";
+import { chatNoteEvents } from "../turns/chat-note.ts";
 import { firstMessageOf, MAX_TASKS_PER_MESSAGE, MESSAGE_FULL } from "../turns/first-message.ts";
 import { carried, chatOfTurn, speakerColumns } from "../turns/speaker.ts";
 import { ownWritten, turnDepth } from "./written.ts";
 
 /**
  * The reply of a handoff's first turn as it came back to the task that asked, once it has: never a
- * message the bot sent from that task with `message_task`.
+ * message the bot sent from that task with `message_task`, nor the engine's word that the run ended
+ * without finishing.
  */
 export const cameBack = (state: StateView, handoff: Handoff): Message | undefined =>
   state
     .messages(handoff.sourceTaskId)
-    .find((message) => message.fromTask === handoff.taskId && !ownWritten(state, message));
+    .find(
+      (message) =>
+        message.fromTask === handoff.taskId &&
+        message.unfinished === undefined &&
+        !ownWritten(state, message),
+    );
 
 /**
  * Whether the bot's own tool `start_task` started the task, from any task of the bot: the tasks a
@@ -107,8 +111,6 @@ function carriedFiles(state: StateView, turn: Turn): { files: NamedFile[]; left:
   return { files, left };
 }
 
-const HASH = /^[0-9a-f]{64}$/;
-
 /**
  * The files a bot sends another bot with its message, as `file.put` puts each in the new task; none
  * for no `given`. Their bytes are in the engine's store before the command (`outgoing.ts`).
@@ -119,26 +121,10 @@ function startedFiles(
   newId: () => string,
 ): { files: TaskFile[]; puts: { file: TaskFile; hash: string }[] } | { refused: string } {
   if (given === undefined) return { files: [], puts: [] };
-  const list = Array.isArray(given) ? (given as Partial<OutgoingFile>[]) : [];
-  const total = list.reduce((sum, { size }) => sum + Number(size), 0);
-  const whole = list.every(
-    ({ name, type, size, hash }) =>
-      nameRefusal(name) === undefined &&
-      typeof type === "string" &&
-      Number.isSafeInteger(size) &&
-      size! >= 0 &&
-      size! <= MAX_SENT_FILE_BYTES &&
-      HASH.test(String(hash)),
-  );
-  if (!takesFiles || !whole || list.length === 0 || list.length > MAX_MESSAGE_FILES) {
-    return { refused: "Bad files." };
-  }
-  if (total > MAX_TASK_FILE_BYTES) return { refused: "Bad files." };
-  const puts = (list as OutgoingFile[]).map(({ hash, name, type, size }) => ({
-    file: { id: newId(), name, type, size },
-    hash,
-  }));
-  return { files: puts.map(({ file }) => file), puts };
+  if (!takesFiles) return { refused: "Bad files." };
+  const made = newFiles(given, MAX_TASK_FILE_BYTES, newId);
+  if ("refused" in made) return made;
+  return { files: made.puts.map(({ file }) => file), puts: made.puts };
 }
 
 /**
@@ -223,21 +209,27 @@ export function toolView(
   "taskFileBytes" | "handedFile" | "handedAtPath" | "filesHandedIn" | "canUseMac" | "ownTasks"
 > {
   return {
-    ownTasks(botId, before, limit) {
+    ownTasks(botId, before, limit, from) {
+      const reached = `AND (tasks.id = ? OR tasks.started_by_task = ? OR tasks.id IN (
+          SELECT json_extract(link.value, '$.taskId') FROM messages
+            JOIN json_each(messages.links_json) AS link
+          WHERE messages.task_id = ? AND json_extract(link.value, '$.unlinkedAt') IS NULL))`;
+      const own = from === undefined ? [botId] : [botId, from, from, from];
       // Each task with the time it is ordered by: its last message's, else its own making.
       const listed = `WITH listed AS (
           SELECT tasks.id AS id, tasks.rowid AS row_id, last.created_at AS last_at,
             COALESCE(last.created_at, tasks.created_at) AS sort_at
           FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
             AND last.ordinal = (SELECT MAX(ordinal) FROM messages WHERE task_id = tasks.id)
-          WHERE tasks.bot_id = ? AND tasks.archived_at IS NULL)`;
+          WHERE tasks.bot_id = ? AND tasks.archived_at IS NULL
+            ${from === undefined ? "" : reached})`;
       const after = before === undefined ? "" : "WHERE sort_at < ? OR (sort_at = ? AND row_id < ?)";
       const keys = before === undefined ? [] : [before.at, before.at, before.row];
       const page = `${listed} SELECT * FROM listed ${after}
         ORDER BY sort_at DESC, row_id DESC LIMIT ?`;
-      const rows = db.prepare(page).all(botId, ...keys, limit);
+      const rows = db.prepare(page).all(...own, ...keys, limit);
       const count = `${listed} SELECT count(*) AS n FROM listed ${after}`;
-      const all = db.prepare(count).get(botId, ...keys);
+      const all = db.prepare(count).get(...own, ...keys);
       return {
         tasks: rows.map((row) => ({
           id: String(row.id),
@@ -254,7 +246,7 @@ export function toolView(
           .prepare(
             `SELECT 1 FROM bots JOIN tasks ON tasks.bot_id = bots.id
         WHERE bots.id = ? AND tasks.id = ? AND bots.works_on IS NULL AND bots.status = 'ready'
-        AND (bots.can_use_mac = 1 OR tasks.can_use_mac = 1)`,
+        AND (bots.can_use_mac > 0 OR tasks.can_use_mac > 0)`,
           )
           .get(botId, taskId) !== undefined
       );
@@ -408,7 +400,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       subscription: ownPartOf(state, found),
       models,
     };
-    const named = subscriptionName(state, found, "start");
+    const named = subscriptionName(found);
     const text =
       check === "signed-in" ? `${named} is signed in.` : `${named}'s models were read again.`;
     return {
@@ -456,7 +448,9 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       bot?.status !== "ready" ||
       bot.worksOn !== null ||
       (option !== "allow_once" && option !== "always_allow") ||
-      (reinstall && !bot.canUseMac)
+      (reinstall && !bot.canUseMac) ||
+      // A yes covers what its card asked for: the level changed since.
+      (action.macLevel ?? "control") !== macLevelOf(bot)
     )
       return {
         events: [{ kind: "request.closed", taskId, payload: { turnId, requestId } }],
@@ -482,8 +476,11 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
   },
 
   "computer.permission"(state, { payload }) {
-    const { botId, taskId, on } = payload;
+    const { botId, taskId, on, level } = payload;
     const bot = typeof botId === "string" ? state.bot(botId) : undefined;
+    // A yes to a card covers what the card asked for (`level`), so none once that changed.
+    if (level !== undefined && bot && level !== macLevelOf(bot))
+      return { refused: "That bot's level changed." };
     if (bot?.status !== "ready" || bot.worksOn !== null || typeof on !== "boolean")
       return { refused: "This bot can't use this Mac." };
     if (
@@ -491,7 +488,15 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       (typeof taskId !== "string" || state.task(taskId)?.botId !== bot.id)
     )
       return { refused: "That task is not this bot's." };
-    return { events: [{ kind: "computer.changed", payload }], effects: [] };
+    return {
+      events: [
+        {
+          kind: "computer.changed",
+          payload: { botId, on, ...(taskId !== undefined && { taskId }) },
+        },
+      ],
+      effects: [],
+    };
   },
   /**
    * A `message_bot` call that waited, its wait ended before the reply: the reply comes back to the
@@ -646,6 +651,11 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       persons: handoff !== undefined,
     });
     if (pastLimit !== undefined) return { refused: pastLimit };
+    const pastWeek = startPastWeek(state, target, command.at, {
+      fromBot: fromBot !== undefined,
+      persons: handoff !== undefined,
+    });
+    if (pastWeek !== undefined) return { refused: pastWeek };
     // A call that does not wait has the reply come back, unless the turn making it answers a reply
     // that came back: two bots never answer each other's replies on and on.
     const answering = source !== undefined && answersReply(state, source);
@@ -692,6 +702,19 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
           },
         ]
       : [];
+    // Asked from a bot team's open chat, it is given what was said there.
+    const chatNote =
+      tool !== "message_bot"
+        ? []
+        : chatNoteEvents(
+            state,
+            {
+              ...{ source: parent, target, taskId },
+              ordinal: Number(message.payload.ordinal) + 1,
+              chatOrdinal: nextOrdinal(state, parent.id),
+            },
+            newId,
+          );
     const events: NewEvent[] = [
       {
         kind: "task.created",
@@ -724,6 +747,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       fromBot === undefined ? message : { ...message, payload: { ...message.payload, fromBot } },
       ...rest,
       ...leftLine,
+      ...chatNote,
       {
         kind: "task.titled",
         taskId,
@@ -774,6 +798,11 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (turnDepth(state, source) + 1 > MAX_TASK_CHAIN) return { refused: WRITE_CHAIN_FULL };
     const checked = checkedMessage(state, target.id, { text: body });
     if ("refused" in checked) return checked;
+    // The bot's own new work: refused at its weekly limit, as a task it starts is.
+    const bot = state.bot(botId);
+    const pastWeek =
+      bot && startPastWeek(state, bot, command.at, { fromBot: false, persons: false });
+    if (pastWeek !== undefined) return { refused: pastWeek };
     return sendToTask(state, target.id, checked.body, newId, {
       fromBot: botId,
       fromTask: source.taskId,
@@ -979,11 +1008,15 @@ function firstPageVersion(messages: readonly Message[], file: TaskFile): string 
 export const TOOL_PROJECTORS: Record<string, Projector> = {
   "computer.changed"(db, { payload }) {
     const { botId, taskId, on } = payload;
+    // On View only a yes is for looking (2). One given for control before stays as it is (1).
+    const yes = `CASE WHEN ? = 0 THEN 0 WHEN can_use_mac = 1 THEN 1
+      ELSE 1 + (SELECT mac_view_only FROM bots WHERE id = ?) END`;
+    const given = [Number(on), String(botId)];
     if (typeof taskId === "string") {
-      db.prepare("UPDATE tasks SET can_use_mac = ? WHERE id = ?").run(Number(on), taskId);
+      db.prepare(`UPDATE tasks SET can_use_mac = ${yes} WHERE id = ?`).run(...given, taskId);
       return;
     }
-    db.prepare("UPDATE bots SET can_use_mac = ? WHERE id = ?").run(Number(on), String(botId));
+    db.prepare(`UPDATE bots SET can_use_mac = ${yes} WHERE id = ?`).run(...given, String(botId));
     if (!on) db.prepare("UPDATE tasks SET can_use_mac = 0 WHERE bot_id = ?").run(String(botId));
   },
   /**
@@ -1070,8 +1103,8 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
     };
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, file_json, created_at, ordinal,
-         from_task, person_id, allowed)
-       VALUES (?, ?, 'bot', ?, 'whole', ?, ?, ?, ?, ?, ?, ?)`,
+         from_task, person_id, allowed, unproven)
+       VALUES (?, ?, 'bot', ?, 'whole', ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       messageId,
       event.taskId,

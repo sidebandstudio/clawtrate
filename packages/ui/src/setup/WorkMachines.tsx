@@ -9,6 +9,7 @@ import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { clockTime } from "../format.ts";
+import { KEY_WORDS, keyLine, MakeNewKey, ownsEngine } from "../EngineKey.tsx";
 import { ChevronIcon } from "../icons.tsx";
 import { Code } from "./FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
@@ -222,8 +223,10 @@ const joinCommand = (code: Extract<WorkCode, { kind: "made" }>) =>
  */
 export function AddPage({ home, onSsh }: { home: string; onSsh: () => void }) {
   const bridge = useBridge();
+  const { connection } = useClawtrateState();
   const [code, setCode] = useState<WorkCode | null>(null);
   const [asking, setAsking] = useState(false);
+  const [askingKey, setAskingKey] = useState(false);
   const { copied, copy } = useCopied();
   const make = () => {
     if (asking) return;
@@ -238,14 +241,21 @@ export function AddPage({ home, onSsh }: { home: string; onSsh: () => void }) {
   };
   const made = code?.kind === "made" ? code : null;
   const command = made && joinCommand(made);
+  const noKey = code?.kind === "no-key" ? code : null;
+  // Only the person at the engine's own computer makes its key again.
+  const makesKey = noKey !== null && ownsEngine(bridge.info, connection);
   return (
     <div className="settings-cards mh-cards" data-testid="add-computer">
       <div className="facts settings-card" data-testid="work-code">
         <div className="settings-card-row">
           <span className="settings-card-text">
-            <span className="settings-card-title">{W.workTitle}</span>
+            <span className="settings-card-title other-wrap">{W.workTitle}</span>
             {code?.kind === "failed" ? (
               <small role="alert">{W.codeFailed}</small>
+            ) : noKey ? (
+              <small role="alert">
+                {makesKey ? keyLine(noKey) : KEY_WORDS.there[noKey.why](home)}
+              </small>
             ) : made ? (
               <small>{W.goodOnce(clockTime(made.expiresAt))}</small>
             ) : (
@@ -258,9 +268,9 @@ export function AddPage({ home, onSsh }: { home: string; onSsh: () => void }) {
               className="button"
               data-variant="primary"
               aria-disabled={asking || undefined}
-              onClick={make}
+              onClick={makesKey && !asking ? () => setAskingKey(true) : make}
             >
-              {asking ? W.making : code ? W.tryAgain : W.makeCode}
+              {asking ? W.making : makesKey ? KEY_WORDS.make : code ? W.tryAgain : W.makeCode}
             </button>
           )}
         </div>
@@ -297,6 +307,13 @@ export function AddPage({ home, onSsh }: { home: string; onSsh: () => void }) {
           <ChevronIcon className="mh-chev" aria-hidden="true" />
         </div>
       </div>
+      {askingKey && (
+        <MakeNewKey
+          here={connection.computer ?? "this Mac"}
+          onMade={make}
+          onClose={() => setAskingKey(false)}
+        />
+      )}
     </div>
   );
 }

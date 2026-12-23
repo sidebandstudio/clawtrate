@@ -64,6 +64,7 @@ import {
   type Transport,
 } from "@clawtrate/machines";
 import { windowSession } from "./engine-runtime.ts";
+import { deviceMarks } from "./device-marks.ts";
 import { throughSocket } from "./machine-socket.ts";
 import { keep as keepLatest } from "./phone-wifi.ts";
 import {
@@ -138,8 +139,8 @@ const STARTS_NEXT = new Set(["not-running", "no-session", "port-in-use", "keep-r
 const CONNECT_FAILED: ConnectResult = { state: "connect-failed", at: "pair" };
 
 /** A phone's link to the engine at `phone`, its host written as the engine's tunnel writes it. */
-const phoneLink = ({ host, port }: PhoneAddress, code: string) =>
-  engineLink(port === 443 ? host : `${host}:${port}`, code);
+const phoneLink = ({ host, port }: PhoneAddress, code: string, key?: string) =>
+  engineLink(port === 443 ? host : `${host}:${port}`, code, undefined, key);
 
 /**
  * What is kept of each machine: its names, this device's session on its engine, and its id. Nothing
@@ -854,6 +855,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     return homes;
   };
   const sidebars = new Map<string, Pick<SavedView, "engineId" | "bots" | "tasksByBot">>();
+  const marks = deviceMarks(() => refresh());
   let previous: BotHome[] | undefined;
   let work: ClawtrateState["workMachines"];
   /** The computers that run the bots, by their shown names; the same list while none changed. */
@@ -867,8 +869,21 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     if (JSON.stringify(next) !== JSON.stringify(work)) work = next;
     return { ...state, workMachines: work! };
   };
-  const snapshot = () => {
-    const state = withShownWork(shown());
+  /** With the next device marked as the owner's own to say, on the computer the app calls it. */
+  let saying: ClawtrateState["deviceMarked"];
+  const withMarked = (state: ClawtrateState): ClawtrateState => {
+    const mark = marks.next();
+    if (mark === null) return state;
+    const computer =
+      state.botHomes?.find((home) => home.id === mark.homeId)?.name ??
+      mark.client.state.connection.gatewayName ??
+      "";
+    if (saying?.id !== mark.id || saying.computer !== computer)
+      saying = { id: mark.id, name: mark.name, computer, app: mark.app };
+    return { ...state, deviceMarked: saying };
+  };
+  const snapshot = () => withMarked(withHomes(withShownWork(shown())));
+  const withHomes = (state: ClawtrateState): ClawtrateState => {
     const homes = state.botHomes;
     if (sidebars.size) {
       const clients = homeClients();
@@ -958,6 +973,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             each === client || each === local ? [] : (each.state.connection.gatewayName ?? []),
           ),
         ]);
+    marks.follow(clients);
     keepViews();
     store.set(snapshot());
   };
@@ -1060,6 +1076,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     policy: BridgePolicy;
     recovery: StartRecovery;
     reading: string | null;
+    /** The window is put away: the session it is given next is told too (#4760). */
+    away: boolean;
   };
   const sessions = new Set<WindowView>();
   const sessionOf = (policy: BridgePolicy, recovery: StartRecovery): BridgeSession => {
@@ -1085,6 +1103,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (!reopen) held.reading = null;
       held.inner.dispose();
       held.inner = sessionOf(held.policy, held.recovery);
+      if (held.away) held.inner.away?.(true);
       // Only the task the window shows is its own; the rest stay previews, read by no one (#4268).
       for (const key of open) {
         const preview = key !== held.reading && { preview: true as const };
@@ -1239,6 +1258,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       fileLimits: ENGINE_SEND_LIMITS,
       shownComputer: (name) => shownComputer(name),
       showsFiles: true,
+      showsMailFiles: true,
+      readsProgress: true,
+      showsServiceWaits: true,
     });
 
   /**
@@ -1418,6 +1440,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         reconnect: false,
         fileLimits: ENGINE_SEND_LIMITS,
         showsFiles: true,
+        showsMailFiles: true,
+        readsProgress: true,
+        showsServiceWaits: true,
       });
       const outcome = await joined(pairing, url, engineId, signal);
       if (outcome === "in" && paired !== null) {
@@ -1897,12 +1922,13 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (codeId !== undefined) keepLatest(machine.phoneCodes, codeId);
       return {
         kind: "made",
-        link: phoneLink(made.phone, made.code),
+        link: phoneLink(made.phone, made.code, made.key),
         expiresAtMs: Date.parse(made.expiresAt),
         host: made.phone.host,
         ...(codeId === undefined ? {} : { codeId }),
       };
     }
+    if (made.state === "no-key") return { kind: "no-key", why: made.why };
     return made.state === "phone-code-failed"
       ? { kind: "refused", state: made.state, at: made.at }
       : { kind: "refused", state: made.state };
@@ -2217,6 +2243,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         policy,
         recovery,
         reading: null,
+        away: false,
       };
       sessions.add(held);
       return {
@@ -2226,6 +2253,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             const { key, item, offset } = command;
             places.set(key, item === null ? null : { item, offset });
             keepViews();
+            return Promise.resolve(undefined as never);
+          }
+          if (command.type === "dismissDeviceMarked") {
+            marks.said(command.id);
             return Promise.resolve(undefined as never);
           }
           // Each window shows one task. The last one opened across the windows is
@@ -2253,6 +2284,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         },
         openTasks: () => held.inner.openTasks(),
         computerViewer: () => null,
+        away(on) {
+          held.away = on;
+          held.inner.away?.(on);
+        },
         dispose() {
           sessions.delete(held);
           held.inner.dispose();
@@ -2439,13 +2474,16 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     devicesOn: () => {
       const used = inUse();
       if (used === null) return computers.devicesOn();
-      return used.revoked ? null : { client: used.client!, self: used.kept!.device.id };
+      if (used.revoked) return null;
+      const ssh = { homeId: used.id, name: used.name };
+      return { client: used.client!, self: used.kept!.device.id, ssh };
     },
     async close() {
       closed = true;
       const limit = setTimeout(quitWaited.resolve, quitWaitMs);
       atLaunch.giveUp();
       unfollowComputers();
+      marks.stop();
       for (const machine of machines) machine.unfollow();
       computers.client.stop();
       // The last view is written beside the machines' own ending, never before it: a slow disk

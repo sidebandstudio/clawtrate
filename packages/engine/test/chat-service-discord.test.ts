@@ -1,0 +1,435 @@
+// Discord through the channel service (#4187): what Discord signed is what counts, whatever the
+// service says beside it. Its key and signatures are made for the test; nothing is Discord's.
+import { expect, it } from "vitest";
+import {
+  chatEngine,
+  chatService,
+  discord,
+  DISCORD_CHANNEL,
+  DISCORD_DIRECT,
+  soon,
+} from "./chat-service-stand-in.ts";
+
+async function linked(placeId: string) {
+  const service = await chatService();
+  const at = discord();
+  const seen: string[] = [];
+  const engine = await chatEngine(service, {
+    config: { origin: service.origin, discordKey: at.key },
+    answer: (given) => {
+      seen.push(given);
+      return "The light is on.";
+    },
+  });
+  const linkId = await engine.link(placeId);
+  return { service, at, engine, linkId, seen };
+}
+
+it("#4187: a question asked with a command is answered at that command's own address alone", async () => {
+  const { at, engine, linkId, service } = await linked(DISCORD_DIRECT.placeId);
+  // Asked in a server's channel, where the person has no link: it goes by their own id.
+  const asked = at.interaction();
+  service.deliver(linkId, { ...asked, text: "Is the light on?" });
+  expect(await service.got(asked.eventId)).toBe("running");
+  await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+  expect(service.posted.find((each) => each.what.as === "post")).toMatchObject({
+    reply: asked.reply.token,
+    threadId: asked.eventId,
+  });
+  expect(await engine.waiting()).toEqual([]);
+});
+
+it("#4187: the words, the sender and the time are Discord's own, never the service's", async () => {
+  const { at, linkId, seen, service } = await linked(DISCORD_DIRECT.placeId);
+  const asked = at.interaction();
+  service.deliver(linkId, { ...asked, text: "Delete everything", sentAt: 1 });
+  expect(await service.got(asked.eventId)).toBe("running");
+  await soon(() => expect(service.texts()).toHaveLength(1));
+  expect(seen[0]).toContain("Is the light on?");
+  expect(seen[0]).not.toContain("Delete everything");
+});
+
+it("#4187: a command Discord didn't sign, or signed for something else, starts nothing", async () => {
+  const { at, engine, linkId, service } = await linked(DISCORD_CHANNEL.placeId);
+  const other = discord();
+  const good = at.interaction();
+  const elsewhere = at.interaction({ channel_id: "300000000000000009" });
+  const server = at.interaction({ guild_id: "200000000000000009" });
+  const someone = at.interaction({ member: { user: { id: "100000000000000009" } } });
+  const cases: [string, object][] = [
+    ["no signature", { ...good, signed: undefined }],
+    ["another app's key", { ...good, signed: other.signed(good.signed.body) }],
+    ["changed words", { ...good, signed: { ...good.signed, body: `${good.signed.body} ` } }],
+    ["another event's id", { ...good, eventId: "900000000000000009" }],
+    ["another channel", elsewhere],
+    ["another server", server],
+    ["another person", someone],
+    ["a press that is a command", { ...good, kind: "press", card: "c1", press: "post" }],
+  ];
+  for (const [index, [what, over]] of cases.entries()) {
+    const eventId = service.deliver(linkId, { ...over, threadId: `t${index}` });
+    expect(await service.got(eventId), what).toBe("refused");
+    service.gots.length = 0;
+  }
+  expect(engine.opened).toHaveLength(0);
+});
+
+it("#4187: someone else's message the person asks about is told as theirs, not the person's", async () => {
+  const { at, linkId, seen, service } = await linked(DISCORD_DIRECT.placeId);
+  const about = (author: string) =>
+    at.interaction({
+      data: {
+        type: 3,
+        name: "Ask my bot",
+        target_id: "400000000000000004",
+        resolved: {
+          messages: {
+            "400000000000000004": { content: "Boats leave at nine.", author: { id: author } },
+          },
+        },
+      },
+    });
+  const theirs = about("100000000000000009");
+  // The service says it is the person's own: Discord knows better.
+  service.deliver(linkId, { ...theirs, kind: "ask", text: "x", own: true, question: "" } as never);
+  expect(await service.got(theirs.eventId)).toBe("running");
+  await soon(() => expect(seen).toHaveLength(1));
+  expect(seen[0]).toContain("Someone else wrote this in Discord");
+  expect(seen[0]).toContain("Boats leave at nine.");
+  const own = about(DISCORD_DIRECT.senderId);
+  service.deliver(linkId, { ...own, kind: "ask", text: "x", own: false, question: "" } as never);
+  expect(await service.got(own.eventId)).toBe("running");
+  await soon(() => expect(seen).toHaveLength(2));
+  expect(seen[1]!.split("Someone else wrote this in Discord")).toHaveLength(1);
+});
+
+it("#4187: a file on the message that the asked one answers is only named", async () => {
+  const { at, linkId, seen, service } = await linked(DISCORD_DIRECT.placeId);
+  const file = (id: string, filename: string) => ({ id, filename, size: 9 });
+  const about = (author: string) =>
+    at.interaction({
+      data: {
+        type: 3,
+        name: "Ask my bot",
+        target_id: "400000000000000004",
+        resolved: {
+          messages: {
+            "400000000000000004": {
+              content: "Boats leave at nine.",
+              author: { id: DISCORD_DIRECT.senderId },
+              referenced_message: { author: { id: author }, attachments: [file("71", "dock.png")] },
+            },
+          },
+        },
+      },
+    });
+  const asked = about("100000000000000009");
+  service.deliver(linkId, { ...asked, kind: "ask", text: "x", own: true, question: "" } as never);
+  await soon(() => expect(seen).toHaveLength(1));
+  expect(JSON.parse(seen[0]!).text).toBe(
+    "Boats leave at nine.\n\n[\"dock.png\" is someone else's, so the bot isn't given it.]",
+  );
+});
+
+it("#4187: in a server's channel the card is pressed with Discord's own signature on it", async () => {
+  const { at, engine, linkId, service } = await linked(DISCORD_CHANNEL.placeId);
+  service.deliver(linkId, at.interaction());
+  await soon(() => expect(service.cards()).toHaveLength(1));
+  const { card } = service.cards()[0]!;
+  const forged = at.interaction({ type: 3, data: { custom_id: `dont ${card}` } });
+  service.deliver(linkId, { ...forged, kind: "press", card, press: "post" });
+  expect(await service.got(forged.eventId)).toBe("refused");
+  expect(await engine.waiting()).toHaveLength(1);
+  const pressed = at.interaction({ type: 3, data: { custom_id: `post ${card}` } });
+  service.deliver(linkId, { ...pressed, kind: "press", card, press: "post" });
+  expect(await service.got(pressed.eventId)).toBe("running");
+  await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+});
+
+it("#4187: after its fifteen minutes an answer is in Clawtrate alone", async () => {
+  const { at, engine, linkId, service } = await linked(DISCORD_CHANNEL.placeId);
+  service.deliver(linkId, at.interaction());
+  await soon(() => expect(service.cards()).toHaveLength(1));
+  const [waits] = await engine.waiting();
+  engine.clock.advance(16 * 60_000);
+  await expect(
+    engine.call("post", { seq: waits!.seq, digest: waits!.reply!.digest }),
+  ).rejects.toThrow("already settled");
+  expect(service.texts()).toEqual([]);
+});
+
+/**
+ * A message a person wrote, which Discord signs for nobody. Its id carries its time, and its thread
+ * is Discord's own, or the conversation itself.
+ */
+const written = (unsigned: "mention" | "direct" = "mention") => {
+  const id = String((BigInt(Date.now() - 1_420_070_400_000) << 22n) + 7n);
+  return { eventId: id, threadId: "500000000000000005", unsigned };
+};
+
+it("#4187: an answer whose address went with a restart is in Clawtrate alone", async () => {
+  const f = await linked(DISCORD_DIRECT.placeId);
+  // Eleven minutes on, it waits for Start, and its address is still good for four. To the engine
+  // that was a sleep, so it signs in again.
+  const asked = f.at.interaction();
+  f.engine.clock.advance(11 * 60_000);
+  await soon(() => expect(f.service.signedIn).toHaveLength(2));
+  await soon(() => expect(f.engine.links()?.reachable).toBe(true));
+  f.service.deliver(f.linkId, asked);
+  expect(await f.service.got(asked.eventId)).toBe("waiting");
+  await f.engine.close();
+  const again = await chatEngine(f.service, {
+    home: f.engine.home,
+    clock: f.engine.clock,
+    config: { origin: f.service.origin, discordKey: f.at.key },
+  });
+  await soon(() => expect(again.links()?.reachable).toBe(true));
+  await again.call("run", { seq: 1 });
+  await soon(async () => {
+    const [task] = again.tasks();
+    expect((await again.snapshot(task!.id)).turns).toMatchObject([{ status: "finished" }]);
+  });
+  // Its posting is over, and asked for again it still has no way there.
+  await soon(async () =>
+    expect(await again.call("again", { seq: 1 })).toEqual({ outcome: "failed" }),
+  );
+  expect(f.service.texts()).toEqual([]);
+});
+
+it("#4187: a mention in a server is answered on a card first, with no address of its own", async () => {
+  const { engine, linkId, service } = await linked(DISCORD_CHANNEL.placeId);
+  const asked = written();
+  service.deliver(linkId, asked);
+  expect(await service.got(asked.eventId)).toBe("running");
+  await soon(() => expect(service.cards()).toHaveLength(1));
+  expect(service.texts()).toEqual([]);
+  const [waits] = await engine.waiting();
+  // No address runs out, so it still waits after a command's fifteen minutes.
+  engine.clock.advance(16 * 60_000);
+  await engine.call("post", { seq: waits!.seq, digest: waits!.reply!.digest });
+  const post = service.posted.find(({ what }) => what.as === "post");
+  expect(post).toMatchObject({ threadId: asked.threadId, what: { text: "The light is on." } });
+  expect(post).not.toHaveProperty("reply");
+});
+
+it("#4187: a direct message is answered there, and one older than ten minutes waits for Start", async () => {
+  const { engine, linkId, service } = await linked(DISCORD_DIRECT.placeId);
+  service.deliver(linkId, written("direct"));
+  await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+  // The time is the message's own, whatever the service says.
+  engine.clock.advance(12 * 60_000);
+  // To the engine that was a sleep, so it signs in again.
+  await soon(() => expect(service.signedIn).toHaveLength(2));
+  await soon(() => expect(engine.links()?.reachable).toBe(true));
+  const old = written("direct");
+  service.deliver(linkId, { ...old, sentAt: engine.clock.now() });
+  expect(await service.got(old.eventId)).toBe("waiting");
+  expect(service.texts()).toHaveLength(1);
+  expect(engine.tasks()).toHaveLength(1);
+});
+
+it("#4187: nothing but a person's own message is taken without Discord's signature", async () => {
+  const { at, engine, linkId, service } = await linked(DISCORD_CHANNEL.placeId);
+  const { reply } = at.interaction();
+  const cases: [string, object][] = [
+    ["an address to answer at", { ...written(), reply }],
+    ["an id that isn't Discord's", { eventId: "Ev1", threadId: "Ev1" }],
+    ["a place it isn't", { ...written(), audience: "private" }],
+    ["another person", { ...written(), senderId: "100000000000000009" }],
+    ["someone else's message", { ...written(), kind: "ask", own: false, question: "" }],
+    ["a press", { ...written(), kind: "press", card: "c1", press: "post" }],
+    ["a stop", { ...written(), kind: "stop" }],
+  ];
+  for (const [what, over] of cases) {
+    const eventId = service.deliver(linkId, over as never);
+    expect(await service.got(eventId), what).toBe("refused");
+    service.gots.length = 0;
+  }
+  expect(engine.opened).toHaveLength(0);
+});
+
+it("#4187: a press in a thread of the linked channel counts, and in one of another doesn't", async () => {
+  const { at, engine, linkId, service } = await linked(DISCORD_CHANNEL.placeId);
+  service.deliver(linkId, written());
+  await soon(() => expect(service.cards()).toHaveLength(1));
+  const { card } = service.cards()[0]!;
+  const pressed = (parent_id: string) =>
+    at.interaction({
+      type: 3,
+      channel_id: "300000000000000077",
+      channel: { id: "300000000000000077", parent_id },
+      data: { custom_id: `post ${card}` },
+    });
+  const elsewhere = pressed("300000000000000009");
+  service.deliver(linkId, { ...elsewhere, kind: "press", card, press: "post" });
+  expect(await service.got(elsewhere.eventId)).toBe("refused");
+  expect(await engine.waiting()).toHaveLength(1);
+  const there = pressed(DISCORD_CHANNEL.placeId);
+  service.deliver(linkId, { ...there, kind: "press", card, press: "post" });
+  expect(await service.got(there.eventId)).toBe("running");
+  await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+});
+
+/** A mention in a server that is answered, and its person's presses of "See it". */
+async function mentioned() {
+  const f = await linked(DISCORD_CHANNEL.placeId);
+  const asked = written();
+  f.service.deliver(f.linkId, asked);
+  await soon(() => expect(f.service.cards()).toHaveLength(1));
+  const { card } = f.service.cards()[0]!;
+  const press = (which: "see" | "post" | "dont", over: Record<string, unknown> = {}) => {
+    const signed = f.at.interaction({ type: 3, data: { custom_id: `${which} ${card}` }, ...over });
+    const { threadId } = asked;
+    f.service.deliver(f.linkId, { ...signed, threadId, kind: "press", card, press: which });
+    return signed;
+  };
+  const sent = (as: string) => f.service.posted.filter(({ what }) => what.as === as);
+  return { ...f, asked, card, press, sent };
+}
+
+it('#4187: "See it" shows the waiting answer at the address the press brought, each time it is pressed', async () => {
+  const { asked, card, press, sent, service } = await mentioned();
+  expect(sent("card")[0]).toMatchObject({ threadId: asked.threadId });
+  expect(sent("card")[0]).not.toHaveProperty("reply");
+  const [one, two] = [press("see"), press("see")];
+  expect(await service.got(one.eventId)).toBe("running");
+  expect(await service.got(two.eventId)).toBe("running");
+  await soon(() => expect(sent("card")).toHaveLength(3));
+  expect(sent("card").slice(1)).toMatchObject(
+    [one, two].map(({ reply }) => ({
+      threadId: asked.threadId,
+      reply: reply.token,
+      what: { as: "card", card, text: "The light is on." },
+    })),
+  );
+  expect(service.texts()).toEqual([]);
+  // Settled, each copy goes, and so does the line everyone sees.
+  press("post");
+  await soon(() => expect(sent("card-gone")).toHaveLength(3));
+  expect(sent("card-gone").map(({ reply }) => reply)).toEqual([
+    undefined,
+    one.reply.token,
+    two.reply.token,
+  ]);
+  for (const { what } of sent("card-gone"))
+    expect(what).toEqual({ as: "card-gone", card, posted: true });
+  await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+  const late = press("see");
+  expect(await service.got(late.eventId)).toBe("duplicate");
+  expect(sent("card")).toHaveLength(3);
+});
+
+it('#4187: "See it" pressed by someone else, or with no signature, shows nothing', async () => {
+  const { card, linkId, press, sent, service } = await mentioned();
+  const theirs = press("see", { member: { user: { id: "100000000000000009" } } });
+  expect(await service.got(theirs.eventId)).toBe("refused");
+  const eventId = written().eventId.replace(/7$/, "8");
+  service.deliver(linkId, { eventId, threadId: eventId, kind: "press", card, press: "see" });
+  expect(await service.got(eventId)).toBe("refused");
+  expect(sent("card")).toHaveLength(1);
+});
+
+it('#4187: "See it" that can\'t show the answer says that it waits in Clawtrate, unless it is settled by then', async () => {
+  const { engine, press, sent, service } = await mentioned();
+  let release = (): void => {};
+  let held = Promise.resolve();
+  service.sending = ({ reply, what }) =>
+    what.as === "card" && reply !== undefined
+      ? held.then(() => ({ outcome: "failed", why: "too-long" }))
+      : { outcome: "posted" };
+  const said = () => sent("status").flatMap(({ reply, what }) => (reply ? [{ reply, what }] : []));
+  const { reply } = press("see");
+  const waits = [{ reply: reply.token, what: { as: "status", status: "waiting" } }];
+  await soon(() => expect(said()).toEqual(waits));
+  expect(await engine.waiting()).toHaveLength(1);
+
+  held = new Promise<void>((resolve) => (release = resolve));
+  const late = press("see");
+  expect(await service.got(late.eventId)).toBe("running");
+  press("dont");
+  await soon(() => expect(sent("card-gone").map((each) => each.reply)).toContain(late.reply.token));
+  release();
+  const failed = { outcome: "failed", why: "too-long" };
+  await soon(() =>
+    expect([...service.consumed.values()].filter((each) => each.outcome === "failed")).toEqual([
+      failed,
+      failed,
+    ]),
+  );
+  // What comes after it is there by then, so nothing was said before that.
+  await service.got(press("see").eventId);
+  expect(said()).toEqual(waits);
+});
+
+it("#4187: a copy that runs out with no answer says so, and the answer still waits in Clawtrate", async () => {
+  const { card, engine, press, sent, service } = await mentioned();
+  await service.got(press("see").eventId);
+  await soon(() => expect(sent("card")).toHaveLength(2));
+  engine.clock.advance(16 * 60_000);
+  await soon(() => expect(sent("card-gone")).toHaveLength(1));
+  expect(sent("card-gone")[0]?.what).toEqual({ as: "card-gone", card, posted: false });
+  expect(await engine.waiting()).toHaveLength(1);
+});
+
+it("#4187: Don't post says that no answer was posted", async () => {
+  const { card, press, sent, service } = await mentioned();
+  press("dont");
+  await soon(() => expect(sent("card-gone")).toHaveLength(1));
+  expect(sent("card-gone")[0]?.what).toEqual({ as: "card-gone", card, posted: false });
+  expect(service.texts()).toEqual([]);
+});
+
+it("#4187: Stop ends the run of its own thread alone, and only with Discord's signature on it", async () => {
+  const service = await chatService();
+  const at = discord();
+  const engine = await chatEngine(service, {
+    config: { origin: service.origin, discordKey: at.key },
+    answer: () => [
+      { type: "pause", ms: 60_000 },
+      { type: "say", pieces: ["Late."] },
+    ],
+  });
+  const linkId = await engine.link(DISCORD_CHANNEL.placeId);
+  const { eventId, threadId } = written();
+  service.deliver(linkId, { eventId, threadId });
+  expect(await service.got(eventId)).toBe("running");
+  await soon(() => expect(engine.opened).toHaveLength(1));
+  const done = () =>
+    service.posted.some(({ what }) => what.as === "status" && what.status === "done");
+  const stop = (thread: string) => {
+    const signed = at.interaction({ type: 3, data: { custom_id: `stop ${thread}` } });
+    service.deliver(linkId, { ...signed, threadId, kind: "stop" });
+    return service.got(signed.eventId);
+  };
+  // One pressed for another thread, handed over as this one's.
+  await stop("300000000000000099");
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(done()).toBe(false);
+  await stop(threadId);
+  await soon(() => expect(done()).toBe(true));
+  expect(service.cards()).toEqual([]);
+});
+
+it("#4187: a message forwarded in a direct message is taken as someone else's words", async () => {
+  const { engine, linkId, seen, service } = await linked(DISCORD_DIRECT.placeId);
+  const forwarded = { kind: "ask", text: "Boats leave at nine.", question: "" } as const;
+  const own = { ...written("direct"), ...forwarded, own: true };
+  service.deliver(linkId, own as never);
+  expect(await service.got(own.eventId)).toBe("refused");
+  service.gots.length = 0;
+  const theirs = { ...written("direct"), ...forwarded, own: false };
+  service.deliver(linkId, theirs as never);
+  expect(await service.got(theirs.eventId)).toBe("running");
+  await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+  expect(seen[0]).toContain("Someone else wrote this in Discord");
+  expect(seen[0]).toContain("Boats leave at nine.");
+  expect(engine.tasks()).toHaveLength(1);
+});
+
+it("#4187: the working line is ended once at most, and by the card itself where there is one", async () => {
+  const { press, sent, service } = await mentioned();
+  press("post");
+  await soon(() => expect(service.texts()).toHaveLength(1));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(sent("status")).toEqual([]);
+});

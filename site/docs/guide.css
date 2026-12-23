@@ -1,4 +1,4 @@
-/* The guides keep their chapter list and the full earlier manual. */
+/* The site's bar, the page's opening and its short cuts. */
 .docs-page .mast {
   position: sticky;
   top: 0;
@@ -71,9 +71,6 @@
 .quick a:hover {
   background: var(--bg-hover);
   color: var(--accent-line);
-}
-.js[data-earlier] .quick {
-  display: none;
 }
 .docs-page .stage :where(h1, h2, h3, h4) {
   line-height: 1.13;

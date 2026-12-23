@@ -2,6 +2,7 @@
 // settings have and the same write; who may change them; and nothing read from macOS. Every name
 // is made up.
 import {
+  botMainConversationKey,
   initialState,
   type Bot,
   type BridgeCommand,
@@ -9,18 +10,25 @@ import {
   type ClawtrateState,
   type MacPermission,
   type MacPermissions,
+  type Task,
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { addLinkWords } from "../src/link-words.ts";
+import { SearchPalette } from "../src/search/SearchPalette.tsx";
+import { CoveredBot } from "../src/settings-close.ts";
 import {
   ComputerUsePage,
   computerUseGone,
   computerUseShown,
   computerUseWords as W,
 } from "../src/settings/ComputerUsePage.tsx";
+
+// What Try it hands a chat's message field is kept here in place of a drawn one.
+vi.mock("../src/link-words.ts", () => ({ addLinkWords: vi.fn() }));
 
 // A render that subscribes, as a window does, so a press can be made.
 const { create, act } = createRequire(import.meta.url)(
@@ -87,6 +95,12 @@ function draw(state: ClawtrateState, calls: BridgeCommand[] = []) {
     .replaceAll("&#x27;", "'")
     .replaceAll("&#x2019;", "’");
 }
+
+/** A host that is no Mac app, and the Mac app. */
+const BROWSER = {};
+const MAC_APP = { macPermissions: { read: async () => ({}), open: () => {} } };
+/** This Mac's own engine, which says that it has a Mac to offer. */
+const OFFERS = { macComputer: true };
 
 const PIP = bot("pip", "Pip", { canUseMac: true });
 const JUNE = bot("june", "June", { canUseMac: false });
@@ -224,19 +238,19 @@ describe("#4657: Settings › Computer use", () => {
   });
 
   it("#4657: Settings leaves the page only once another engine has said its bots can't use a Mac", () => {
-    expect(computerUseGone(stateOf([PIP, OTTO]))).toBe(false);
-    expect(computerUseGone(stateOf([OTTO]))).toBe(true);
+    expect(computerUseGone(stateOf([PIP, OTTO]), BROWSER)).toBe(false);
+    expect(computerUseGone(stateOf([OTTO]), BROWSER)).toBe(true);
     // Its bots aren't here yet, or it doesn't answer: nothing is known.
-    expect(computerUseGone(stateOf([]))).toBe(false);
-    expect(computerUseGone(stateOf([OTTO], OWNER, { status: "connecting" }))).toBe(false);
+    expect(computerUseGone(stateOf([]), BROWSER)).toBe(false);
+    expect(computerUseGone(stateOf([OTTO], OWNER, { status: "connecting" }), BROWSER)).toBe(false);
   });
 
   it("#4657: is listed only where the engine lets its bots use its Mac", () => {
-    expect(computerUseShown(stateOf([PIP, OTTO]))).toBe(true);
-    expect(computerUseShown(stateOf([OTTO]))).toBe(false);
-    expect(computerUseShown({ ...stateOf([PIP]), connection: initialState.connection })).toBe(
-      false,
-    );
+    expect(computerUseShown(stateOf([PIP, OTTO]), BROWSER)).toBe(true);
+    expect(computerUseShown(stateOf([OTTO]), BROWSER)).toBe(false);
+    expect(
+      computerUseShown({ ...stateOf([PIP]), connection: initialState.connection }, BROWSER),
+    ).toBe(false);
   });
 });
 
@@ -259,22 +273,53 @@ function macOf(answers: (MacPermissions | Error)[]) {
 
 type Node = { props: Record<string, unknown>; children: unknown[] };
 
-/** The page drawn as in a window, its reads answered; `focus` brings the window back. */
-async function mount(state: ClawtrateState, mac: ReturnType<typeof macOf>) {
+/**
+ * The page drawn as in a window, its reads answered. `focus` brings the window back, `press` presses
+ * the control with that test id, and `set` is what the engine says next.
+ */
+async function mount(
+  state: ClawtrateState,
+  mac: ReturnType<typeof macOf>,
+  more: {
+    openBot?: (botId: string) => void;
+    invoke?: ClawtrateBridge["invoke"];
+    /** The bot whose chat is open under Settings. */
+    covered?: string;
+  } = {},
+) {
   const listeners = new Set<() => void>();
+  const watchers = new Set<() => void>();
+  let now = state;
+  vi.stubGlobal("requestAnimationFrame", () => 0);
   vi.stubGlobal("document", { getElementById: () => ({}) });
   vi.stubGlobal("window", {
     addEventListener: (kind: string, listener: () => void) =>
       kind === "focus" && listeners.add(listener),
     removeEventListener: (_kind: string, listener: () => void) => listeners.delete(listener),
   });
-  const bridge = { ...bridgeOf(state), macPermissions: mac.macPermissions } as ClawtrateBridge;
+  const calls: BridgeCommand[] = [];
+  const bridge = {
+    ...bridgeOf(state, calls),
+    ...(more.invoke && { invoke: more.invoke }),
+    getState: () => now,
+    subscribe: (watcher: () => void) => {
+      watchers.add(watcher);
+      return () => watchers.delete(watcher);
+    },
+    macPermissions: mac.macPermissions,
+  } as unknown as ClawtrateBridge;
   let tree!: ReturnType<typeof create>;
   await act(async () => {
     tree = create(
       createElement(BridgeProvider, {
         bridge,
-        children: createElement(ComputerUsePage, { announce: () => {} }),
+        children: createElement(CoveredBot.Provider, {
+          value: more.covered ?? null,
+          children: createElement(ComputerUsePage, {
+            announce: () => {},
+            openBot: more.openBot ?? null,
+          }),
+        }),
       }),
     );
     await Promise.resolve();
@@ -286,6 +331,17 @@ async function mount(state: ClawtrateState, mac: ReturnType<typeof macOf>) {
   return {
     find,
     text,
+    calls,
+    press: (testId: string) =>
+      act(async () => {
+        (find(testId)[0]!.props.onClick as () => void)();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }),
+    set: (next: ClawtrateState) =>
+      act(() => {
+        now = next;
+        for (const watcher of watchers) watcher();
+      }),
     focus: () =>
       act(async () => {
         for (const listener of listeners) listener();
@@ -357,5 +413,413 @@ describe("#4657: Settings › Computer use's Mac permissions", () => {
     await page.focus();
     expect(page.find("computer-use-permissions")).toEqual([]);
     vi.unstubAllGlobals();
+  });
+});
+
+describe("#4657: Settings › Computer use's Set up this Mac", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.mocked(addLinkWords).mockClear();
+  });
+
+  const PIP_OFF = bot("pip", "Pip", { canUseMac: false });
+  const JUNE_ON = bot("june", "June", { canUseMac: true });
+  const NONE: MacPermissions = { recording: false, accessibility: false };
+  const BOTH: MacPermissions = { recording: true, accessibility: true };
+  type Page = Awaited<ReturnType<typeof mount>>;
+  const said = (page: Page, testId: string) => page.text(page.find(testId)[0]!);
+  const done = (page: Page, step: string) =>
+    page.find(`computer-use-setup-${step}`)[0]!.props["data-done"] === true;
+  const canTry = (page: Page) => page.find("computer-use-try")[0]!.props.disabled === false;
+
+  const ONE: MacPermissions = { recording: true, accessibility: false };
+  const order = (page: Page) =>
+    page.find("computer-use-setup")[0]!.children.flatMap(function steps(each): string[] {
+      if (typeof each === "string") return [];
+      const node = each as Node & { type: unknown };
+      return node.type === "li"
+        ? [node.props["data-testid"] as string]
+        : node.children.flatMap(steps);
+    });
+
+  it.each([
+    ["none given", NONE, W.setUp, W.getStarted],
+    ["one given", ONE, W.finish, W.continueSetup],
+    ["one missing and one it can't tell", { recording: false }, W.setUp, W.getStarted],
+  ])(
+    "#4657: the first card with %s, whether or not a bot is on",
+    async (_state, read, ...words) => {
+      const [title, button] = words;
+      for (const bots of [
+        [PIP_OFF, JUNE],
+        [PIP, JUNE],
+      ]) {
+        const page = await mount(stateOf(bots), macOf([read]));
+        const shown = said(page, "computer-use");
+        expect(shown).toContain(title);
+        expect(shown).toContain(W.setUpLine);
+        expect(shown).toContain(W.guide);
+        expect(shown).not.toContain(W.head("this Mac"));
+        expect(said(page, "computer-use-set-up")).toBe(button);
+        expect(page.find("computer-use-setup")).toEqual([]);
+      }
+    },
+  );
+
+  it("#4657: with no permission missing the page offers no setup, though every bot asks", async () => {
+    for (const bots of [[PIP_OFF, JUNE], [PIP]])
+      for (const read of [BOTH, { recording: true }, { accessibility: true }]) {
+        const page = await mount(stateOf(bots), macOf([read]));
+        expect(page.find("computer-use-set-up")).toEqual([]);
+        expect(said(page, "computer-use")).toContain(W.head("this Mac"));
+        expect(said(page, "computer-use")).toContain(W.lead("this Mac", true));
+      }
+  });
+
+  it("#4657: setup is offered only where the Mac permissions show", async () => {
+    for (const [state, read] of [
+      [stateOf([PIP_OFF]), {}],
+      [stateOf([PIP_OFF], MANAGER), NONE],
+      [stateOf([PIP_OFF], OWNER, ADDED), NONE],
+    ] as const) {
+      const page = await mount(state, macOf([read]));
+      expect(page.find("computer-use-permissions")).toEqual([]);
+      expect(page.find("computer-use-set-up")).toEqual([]);
+      expect(said(page, "computer-use")).not.toContain(W.setUp);
+    }
+  });
+
+  it("#4657: the permissions come first, then Try it, and letting a bot go ahead is optional and last", async () => {
+    const mac = macOf([ONE]);
+    const page = await mount(stateOf([PIP, JUNE]), mac, { openBot: () => {} });
+    await page.press("computer-use-set-up");
+    expect(order(page)).toEqual([
+      "computer-use-setup-permissions",
+      "computer-use-setup-try",
+      "computer-use-setup-bots",
+    ]);
+    expect(done(page, "permissions")).toBe(false);
+    expect(canTry(page)).toBe(false);
+    expect(said(page, "computer-use-setup-permissions")).toContain(W.turnOn);
+    expect(said(page, "computer-use-setup-permissions")).not.toContain("can’t tell");
+    expect(said(page, "computer-use-setup-recording")).toBe(
+      `${W.recording}${W.recordingLine}${W.on}`,
+    );
+    expect(page.find("computer-use-setup-recording-open")).toEqual([]);
+    // A bot is on already: the step says Optional still, never a tick.
+    expect(said(page, "computer-use-setup-bots")).toMatch(new RegExp(`^${W.optional}${W.goAhead}`));
+    expect(done(page, "bots")).toBe(false);
+    expect(page.find("computer-use-setup-pip-switch")[0]!.props["aria-checked"]).toBe(true);
+    expect(mac.opened).toEqual([]);
+    await page.press("computer-use-setup-accessibility-open");
+    expect(mac.opened).toEqual(["accessibility"]);
+    expect(page.calls).toEqual([]);
+  });
+
+  it("#4657: coming back to the window ticks the permissions, and Try it is ready with every bot asking", async () => {
+    const mac = macOf([NONE, BOTH, new Error("failed")]);
+    const page = await mount(stateOf([PIP_OFF, JUNE]), mac, { openBot: () => {} });
+    await page.press("computer-use-set-up");
+    expect(canTry(page)).toBe(false);
+    await page.focus();
+    expect(done(page, "permissions")).toBe(true);
+    expect(said(page, "computer-use-setup-permissions")).not.toContain(W.turnOn);
+    expect(canTry(page)).toBe(true);
+    expect(page.find("computer-use-set-up")).toEqual([]);
+    // A read that fails claims nothing: no tick is kept, it says so, and the card is still there.
+    await page.focus();
+    expect(done(page, "permissions")).toBe(false);
+    for (const permission of [W.recording, W.accessibility])
+      expect(said(page, "computer-use-setup-permissions")).toContain(W.unknown(permission));
+    expect(canTry(page)).toBe(false);
+  });
+
+  it("#4657: a permission the app can't tell is said to be so, never ticked, and Try it stays off", async () => {
+    const page = await mount(stateOf([PIP]), macOf([{ recording: false }, { recording: true }]), {
+      openBot: () => {},
+    });
+    await page.press("computer-use-set-up");
+    await page.focus();
+    // By its name: only the one that can't be told.
+    expect(said(page, "computer-use-setup-permissions")).toContain(W.unknown(W.accessibility));
+    expect(said(page, "computer-use-setup-permissions")).not.toContain(W.unknown(W.recording));
+    expect(done(page, "permissions")).toBe(false);
+    expect(page.find("computer-use-setup-accessibility-open")).toHaveLength(1);
+    expect(canTry(page)).toBe(false);
+  });
+
+  it("#4657: Try it is for a bot allowed already, else the one used last, else the first", async () => {
+    const line = async (bots: Bot[], covered?: string) => {
+      const page = await mount(stateOf(bots), macOf([NONE]), covered ? { covered } : {});
+      await page.press("computer-use-set-up");
+      return said(page, "computer-use-setup-try");
+    };
+    // Every bot asks: the one whose chat is under Settings, and the line says that it asks.
+    expect(await line([PIP_OFF, JUNE], "june")).toContain(W.tryLine("June", true));
+    expect(await line([PIP_OFF, JUNE])).toContain(W.tryLine("Pip", true));
+    // One that works on another computer can't use this Mac: the first that can.
+    expect(await line([PIP_OFF, JUNE, OTTO], "otto")).toContain(W.tryLine("Pip", true));
+    // One allowed goes before the one used last, and doesn't ask.
+    expect(await line([PIP_OFF, JUNE_ON], "pip")).toContain(W.tryLine("June", false));
+    // Several allowed: the one used last, else the first.
+    expect(await line([PIP, JUNE_ON], "june")).toContain(W.tryLine("June", false));
+    expect(await line([PIP, JUNE_ON])).toContain(W.tryLine("Pip", false));
+  });
+
+  it("#4657: of several allowed, the bot turned on last in the card is the one to try", async () => {
+    const opened: string[] = [];
+    const page = await mount(stateOf([PIP, JUNE]), macOf([NONE, BOTH]), {
+      openBot: (botId) => void opened.push(botId),
+      covered: "pip",
+    });
+    await page.press("computer-use-set-up");
+    await page.focus();
+    await page.press("computer-use-setup-june-switch");
+    await page.set(stateOf([PIP, JUNE_ON]));
+    expect(said(page, "computer-use-setup-try")).toContain(W.tryLine("June", false));
+    // Off again, and Pip too: every bot asks, and it is the one used last.
+    await page.set(stateOf([PIP_OFF, JUNE]));
+    expect(said(page, "computer-use-setup-try")).toContain(W.tryLine("Pip", true));
+    await page.press("computer-use-try");
+    expect(opened).toEqual(["pip"]);
+  });
+
+  /** The card open with both permissions on, and Pip asking first. */
+  const ready = async (opened: string[]) => {
+    const page = await mount(stateOf([PIP_OFF]), macOf([NONE, BOTH]), {
+      openBot: (botId) => void opened.push(botId),
+    });
+    await page.press("computer-use-set-up");
+    await page.focus();
+    return page;
+  };
+
+  it("#4657: Try it hands that chat the words for an empty message field only, and sends nothing", async () => {
+    const opened: string[] = [];
+    const page = await ready(opened);
+    await page.press("computer-use-try");
+    expect(vi.mocked(addLinkWords).mock.calls).toEqual([
+      [
+        {
+          gatewayId: "engine-1",
+          taskKey: botMainConversationKey("pip", undefined),
+          text: "Take a screenshot and tell me what you see.",
+          onlyEmpty: true,
+        },
+      ],
+    ]);
+    expect(opened).toEqual(["pip"]);
+    expect(page.calls).toEqual([]);
+  });
+
+  it("#4657: a switch in the card keeps the keyboard while it saves, and a refusal says so", async () => {
+    const answer = Promise.withResolvers<never>();
+    const page = await mount(stateOf([PIP_OFF]), macOf([NONE]), {
+      invoke: () => answer.promise,
+    });
+    const pip = () => page.find("computer-use-setup-pip-switch")[0]!.props;
+    await page.press("computer-use-set-up");
+    await page.press("computer-use-setup-pip-switch");
+    // Never disabled, which would drop the keyboard.
+    expect(pip()).toMatchObject({ disabled: false, "aria-busy": true });
+    await act(async () => {
+      answer.reject(new Error("refused"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(said(page, "computer-use-setup-bots")).toContain(W.failed);
+    expect(pip()).toMatchObject({ disabled: false, "aria-checked": false });
+    expect(pip()["aria-busy"]).toBeUndefined();
+  });
+
+  it("#4657: the card stays open and right as a bot is removed, and closes on another computer", async () => {
+    const page = await mount(stateOf([PIP, JUNE]), macOf([NONE]));
+    await page.press("computer-use-set-up");
+    await page.set(stateOf([JUNE]));
+    expect(page.find("computer-use-setup-pip-switch")).toEqual([]);
+    expect(page.find("computer-use-setup-june-switch")).toHaveLength(1);
+    expect(said(page, "computer-use-setup-try")).toContain(W.tryLine("June", true));
+    await page.set(stateOf([JUNE], OWNER, { gatewayId: "engine-2" }));
+    expect(page.find("computer-use-setup")).toEqual([]);
+    // Back on the first, it doesn't open by itself.
+    await page.set(stateOf([JUNE]));
+    expect(page.find("computer-use-setup")).toEqual([]);
+  });
+});
+
+describe("#4657: Settings › Computer use with no bot yet", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const read = { gatewayId: "engine-1", target: 0, connectedAt: null };
+  /** This Mac's own engine has answered with these bots. */
+  const answered = (bots: Bot[], more: Partial<ClawtrateState["connection"]> = {}) => {
+    const state = stateOf(bots, OWNER, { ...OFFERS, ...more });
+    const { target, connectedAt } = state.connection;
+    return {
+      ...state,
+      discovery: { ...state.discovery, botsRead: { ...read, target, connectedAt } },
+    } as ClawtrateState;
+  };
+  type Page = Awaited<ReturnType<typeof mount>>;
+  const said = (page: Page, testId: string) => page.text(page.find(testId)[0]!);
+
+  it.each<[string, ClawtrateState, Parameters<typeof computerUseShown>[1], boolean]>([
+    ["this Mac's own engine, in the Mac app", answered([]), MAC_APP, true],
+    ["it with every bot on another computer", answered([OTTO]), MAC_APP, true],
+    ["it before it has given its bots", stateOf([], OWNER, OFFERS), MAC_APP, true],
+    ["Linux, whose app and engine have no Mac", stateOf([]), BROWSER, false],
+    ["an engine with no Mac to offer, in the Mac app", stateOf([]), MAC_APP, false],
+    ["a browser", answered([]), BROWSER, false],
+    ["another computer, as its manager", stateOf([], MANAGER, ADDED), MAC_APP, false],
+    ["another computer, as its owner", stateOf([], OWNER, ADDED), MAC_APP, false],
+    ["a device that isn't the owner's", stateOf([], MANAGER, OFFERS), MAC_APP, false],
+  ])("#4657: with no bot of that Mac, on %s: listed and found %s", (_where, state, host, shown) => {
+    expect(computerUseShown(state, host)).toBe(shown);
+    // With a bot elsewhere, Settings leaves the page only where it isn't listed.
+    expect(computerUseGone({ ...state, bots: [OTTO] }, host)).toBe(!shown);
+    vi.stubGlobal("document", { getElementById: () => null });
+    for (const term of ["computer use", "mac access", "screen recording", "take control"]) {
+      const html = renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge: { ...bridgeOf(state), ...host } as ClawtrateBridge,
+          children: createElement(SearchPalette, {
+            state,
+            term,
+            mac: true,
+            onOpen: () => {},
+            onClose: () => {},
+          }),
+        }),
+      );
+      expect(html.includes('aria-label="Setting Computer use"'), term).toBe(shown);
+    }
+  });
+
+  it("#4657: says No bots yet in place of the switches, with the first card and the permissions as with bots", async () => {
+    const mac = macOf([{ recording: true, accessibility: false }]);
+    const page = await mount(answered([]), mac);
+    const text = said(page, "computer-use");
+    expect(text).toContain(`${W.bots("this Mac")}${W.noBots}`);
+    expect(text).toContain(W.finish);
+    expect(text).toContain(W.watch);
+    expect(said(page, "computer-use-recording")).toContain(W.on);
+    await page.press("computer-use-accessibility");
+    expect(mac.opened).toEqual(["accessibility"]);
+    const done = await mount(answered([]), macOf([{ recording: true, accessibility: true }]));
+    expect(said(done, "computer-use")).toContain(W.head("this Mac"));
+    expect(said(done, "computer-use")).toContain(W.lead("this Mac", true));
+  });
+
+  it("#4657: with every bot on another computer, it says that and never that there is no bot", async () => {
+    const page = await mount(answered([OTTO]), macOf([{ recording: false }]), {
+      openBot: () => {},
+    });
+    expect(said(page, "computer-use")).toContain(`${W.bots("this Mac")}${W.noneHere}`);
+    expect(said(page, "computer-use")).not.toContain(W.noBots);
+    await page.press("computer-use-set-up");
+    expect(said(page, "computer-use-setup-try")).toBe(`2${W.tryIt}${W.makeBotHere}${W.tryIt}`);
+    expect(page.find("computer-use-try")[0]!.props.disabled).toBe(true);
+    // The last of those deleted too: now there is none anywhere.
+    await page.set(answered([]));
+    expect(said(page, "computer-use")).toContain(W.noBots);
+    expect(said(page, "computer-use-setup-try")).toContain(W.makeBotFirst);
+  });
+
+  it("#4657: Settings leaves the page once a computer that isn't a Mac of its own has said it has no bots", () => {
+    expect(computerUseGone(answered([], ADDED), MAC_APP)).toBe(true);
+    expect(computerUseGone(answered([]), BROWSER)).toBe(true);
+    expect(computerUseGone(answered([]), MAC_APP)).toBe(false);
+    // Not said yet: nothing is known.
+    expect(computerUseGone(stateOf([], OWNER, ADDED), MAC_APP)).toBe(false);
+  });
+
+  it("#4657: says it only once this Mac's engine has given its bots, and never of another computer", async () => {
+    for (const state of [
+      stateOf([], OWNER, OFFERS),
+      answered([], { status: "reconnecting" }),
+      answered([], ADDED),
+    ])
+      expect(said(await mount(state, macOf([{}])), "computer-use")).not.toContain(W.noBots);
+  });
+
+  it("#4657: in the setup card the permissions work, Try it is off and says why, and no switches are offered", async () => {
+    const mac = macOf([
+      { recording: false, accessibility: false },
+      { recording: true, accessibility: true },
+    ]);
+    const page = await mount(answered([]), mac, { openBot: () => {} });
+    await page.press("computer-use-set-up");
+    const step = () => said(page, "computer-use-setup-try");
+    expect(step()).toBe(`2${W.tryIt}${W.makeBotFirst}${W.tryIt}`);
+    expect(page.find("computer-use-setup-bots")).toEqual([]);
+    await page.press("computer-use-setup-recording-open");
+    expect(mac.opened).toEqual(["recording"]);
+    await page.focus();
+    expect(page.find("computer-use-setup-permissions")[0]!.props["data-done"]).toBe(true);
+    expect(page.find("computer-use-try")[0]!.props.disabled).toBe(true);
+    // The first bot made: the card goes on with it.
+    await page.set(answered([JUNE]));
+    expect(step()).toContain(W.tryLine("June", true));
+    expect(page.find("computer-use-try")[0]!.props.disabled).toBe(false);
+    expect(page.find("computer-use-setup-june-switch")).toHaveLength(1);
+  });
+
+  it("#4657: as the last bot is deleted, the page and its open setup card stay and say so", async () => {
+    const page = await mount(answered([JUNE]), macOf([{ recording: false }]));
+    await page.press("computer-use-set-up");
+    expect(said(page, "computer-use")).not.toContain(W.noBots);
+    const state = answered([]);
+    await page.set(state);
+    expect(computerUseGone(state, MAC_APP)).toBe(false);
+    expect(said(page, "computer-use")).toContain(`${W.bots("this Mac")}${W.noBots}`);
+    expect(said(page, "computer-use-setup-try")).toContain(W.makeBotFirst);
+    expect(page.find("computer-use-setup-bots")).toEqual([]);
+  });
+});
+
+describe("#4657: Try it and what that chat already allows", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const chat = (id: string, more: Partial<Task> = {}) =>
+    ({ key: id, botId: "june", title: id, ...more }) as Task;
+  /** The line of Try it for June, whose chats are these. */
+  const line = async (june: Partial<Bot>, tasks: Task[]) => {
+    const state = {
+      ...stateOf([bot("june", "June", { canUseMac: false, macLevel: "control", ...june })]),
+      tasksByBot: { june: tasks },
+    };
+    const page = await mount(state, macOf([{ recording: false }]));
+    await page.press("computer-use-set-up");
+    return page.text(page.find("computer-use-setup-try")[0]!);
+  };
+  const main = chat("main", { isMain: true });
+  const allowed = chat("main", { isMain: true, mayUseMac: true });
+  const ASKS =
+    "Opens a chat with June. June asks before it uses this Mac. Nothing is sent until you press Send.";
+
+  it("#4657: a chat with its own yes says the bot may already use this Mac there", async () => {
+    expect(await line({}, [allowed])).toContain(
+      "Opens a chat with June. June may already use this Mac in that chat. Nothing is sent until you press Send.",
+    );
+  });
+
+  it("#4657: a View only bot may already see it there", async () => {
+    expect(await line({ macLevel: "view" }, [allowed])).toContain(
+      "Opens a chat with June. June may already see this Mac in that chat. Nothing is sent until you press Send.",
+    );
+  });
+
+  it("#4657: a chat with none, another chat's yes, or an engine that says nothing of it: the bot asks", async () => {
+    expect(await line({}, [main])).toContain(ASKS);
+    expect(await line({ macLevel: "view" }, [main])).toContain(ASKS);
+    expect(await line({}, [chat("other", { mayUseMac: true }), main])).toContain(ASKS);
+    expect(await line({}, [])).toContain(ASKS);
+  });
+
+  it("#4657: a bot that goes ahead everywhere has no such sentence, whatever its chat has", async () => {
+    for (const tasks of [[main], [allowed]])
+      for (const macLevel of ["control", "view"] as const)
+        expect(await line({ canUseMac: true, macLevel }, tasks)).toContain(
+          "Opens a chat with June. Nothing is sent until you press Send.",
+        );
   });
 });

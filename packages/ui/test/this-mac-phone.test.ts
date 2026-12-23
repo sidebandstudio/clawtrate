@@ -291,7 +291,12 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
       port: 4791,
     });
     expect(knownProblem({ on: true, listening: false, reason: "no-certificate" })).toEqual({
-      kind: "failed",
+      kind: "no-key",
+      why: "gone",
+    });
+    expect(knownProblem({ on: true, listening: false, reason: "key-unreadable" })).toEqual({
+      kind: "no-key",
+      why: "unreadable",
     });
     expect(knownProblem({ on: true, listening: false, reason: "failed" })).toEqual({
       kind: "failed",
@@ -367,7 +372,14 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
     expect(folded).not.toContain("A secure address for this Mac, if you have one");
     const fields = (text: string, state: "busy" | "failed" | null = null) =>
       render(
-        createElement(AddressFields, { here: "this Mac", text, state, onText() {}, onMake() {} }),
+        createElement(AddressFields, {
+          here: "this Mac",
+          text,
+          state,
+          onText() {},
+          onMake() {},
+          onNewKey() {},
+        }),
       );
     const empty = fields("");
     expect(empty).toContain('placeholder="A secure address for this Mac, if you have one"');

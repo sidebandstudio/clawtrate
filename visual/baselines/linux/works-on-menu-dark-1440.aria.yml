@@ -160,7 +160,7 @@
         - menuitemradio "Mac mini": Mac mini Connected
         - menuitemradio "MacBook Air": MacBook Air Connected
         - menuitemradio "Spare laptop": Spare laptop Last seen 5:31 PM
-      - button "Runs on, Your ChatGPT plan. Open.": Runs on Your ChatGPT plan
+      - button "Runs on, Codex. Open.": Runs on Codex
     - region "Model":
       - heading "Model" [level=3]
       - 'button "Model: Codex picks"': Codex picks

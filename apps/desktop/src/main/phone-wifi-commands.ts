@@ -1,5 +1,5 @@
-// A phone on the same Wi-Fi, Remove for the phone that joined, and Turn off sharing, on the desktop
-// host. A code is a credential and these open or close this computer to others, so they are
+// A phone on the same Wi-Fi, Remove for the phone that joined, Turn off sharing, and a new key for
+// the engine, on the desktop host. A code is a credential and these open or close this computer to others, so they are
 // answered here and not by a window's session: only for the app's own page while it is still there
 // (`caller`), on this computer's own engine, and always as a value with a kind. Nothing is thrown
 // out of the IPC handler.
@@ -9,7 +9,15 @@ import type { PhoneWifiHost } from "../host/phone-wifi.ts";
 
 export type PhoneWifiCommand = Extract<
   BridgeCommand,
-  { type: "phoneWifiCode" | "phoneWifiOn" | "phoneAddressCode" | "phoneRemove" | "sharingOff" }
+  {
+    type:
+      | "phoneWifiCode"
+      | "phoneWifiOn"
+      | "phoneAddressCode"
+      | "phoneRemove"
+      | "sharingOff"
+      | "engineKeyRenew";
+  }
 >;
 
 export const isPhoneWifiCommand = (command: BridgeCommand): command is PhoneWifiCommand =>
@@ -17,7 +25,8 @@ export const isPhoneWifiCommand = (command: BridgeCommand): command is PhoneWifi
   command.type === "phoneWifiOn" ||
   command.type === "phoneAddressCode" ||
   command.type === "phoneRemove" ||
-  command.type === "sharingOff";
+  command.type === "sharingOff" ||
+  command.type === "engineKeyRenew";
 
 /** One of them, on `phone`, this computer's own engine's; refused on a host without it. */
 export async function answerPhoneWifiCommand<C extends PhoneWifiCommand>(
@@ -36,6 +45,8 @@ export async function answerPhoneWifiCommand<C extends PhoneWifiCommand>(
       return (await phone.addressCode(command.address, caller)) as Answer;
     case "phoneRemove":
       return (await phone.remove(command.deviceId, caller)) as Answer;
+    case "engineKeyRenew":
+      return (await phone.renewKey(caller)) as Answer;
     default:
       return (await phone.sharingOff(caller)) as Answer;
   }

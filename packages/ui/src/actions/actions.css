@@ -476,6 +476,18 @@
   cursor: pointer;
 }
 
+/* A run's own line stands where its working line stood and is as tall, so nothing moves as the run
+   ends (#4730; `.status-line`, conversation.css). */
+.run-line[data-run] {
+  margin-top: 10px;
+}
+
+.run-line[data-run] > summary {
+  display: flex;
+  width: fit-content;
+  min-height: 40px;
+}
+
 .run-line > summary.event-line:hover {
   background: var(--bg-hover);
   color: var(--text);
@@ -539,22 +551,13 @@
   color: var(--text-faint);
 }
 
-/* Without commands shown (7.11): the run's actions, in plain words, under its line. */
+/* The run's block: its actions, under its line. */
 .run-actions {
   padding: 0 0 6px;
 }
 
 .run-actions > :first-child {
   margin-top: 4px;
-}
-
-/* A progress note the bot wrote on the way to its answer, quiet among the run's actions. */
-.run-note {
-  max-width: min(640px, 100%);
-  margin: 6px 0;
-  padding: 0 6px;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
 }
 
 .run-record {
@@ -804,8 +807,8 @@
 }
 
 /* A run that called a Clawtrate tool (feed.tsx, `Feeds.toolRuns`): its line is its fold, its
-   actions and the time it worked in one quiet pill, ending in a chevron that points down and turns
-   up as it opens. The tool row's live pill (conversation.css) is the same pill. */
+   actions and the time it worked in one quiet pill, ending in the chevron every run's line
+   has. The tool row's live pill (conversation.css) is the same pill. */
 .run-line[data-fold] > summary.tool-fold {
   padding: 0;
   gap: 8px;
@@ -880,11 +883,6 @@
 
 .run-line[data-fold] > summary .tool-pill > .chevron {
   margin-left: -2px;
-  transform: rotate(90deg);
-}
-
-.run-line[data-fold][open] > summary .tool-pill > .chevron {
-  transform: rotate(-90deg);
 }
 
 /* A live row opened (StatusLine.tsx): the action it is on, its name in bold and one plain

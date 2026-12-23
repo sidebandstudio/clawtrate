@@ -54,3 +54,20 @@ it("#3348: the local Stop action follows people without restarting the session o
     vi.useRealTimers();
   }
 });
+
+it("#4626: the Mac is told as a bot starts and stops waiting for the person, under the same Stop", () => {
+  const activity = vi.fn<NonNullable<ComputerHost["activity"]>>();
+  const active = computerActivity({ activity, perform: vi.fn(), close: vi.fn() }, vi.fn())!;
+  active.bot("Ada");
+  active.bot("Ada", true);
+  active.bot("Ada", true);
+  active.bot("Ada");
+  active.bot("Ada");
+  const stop = activity.mock.calls[0]![0]!.stop;
+  expect(activity.mock.calls).toEqual([
+    [{ kind: "bot", name: "Ada", stop }],
+    [{ kind: "bot", name: "Ada", waiting: true, stop }],
+    [{ kind: "bot", name: "Ada", stop }],
+  ]);
+  active.clear();
+});

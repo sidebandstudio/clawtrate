@@ -3,7 +3,14 @@
 // share them. An option is named by its place in the card, and sent as the engine names it
 // (`{ option: index }`). Pure.
 
-import type { QuestionAnswer, QuestionCard, QuestionItem } from "@clawtrate/core";
+import {
+  MAX_MARKDOWN_NESTING,
+  type QuestionAnswer,
+  type QuestionCard,
+  type QuestionItem,
+} from "@clawtrate/core";
+import { questionWords } from "@clawtrate/engine/question-words";
+import { nestingOf } from "../work/markdown-nesting.ts";
 
 /** One question's answer so far: the options chosen, by their place in the card, or typed text. */
 export type Draft = { picked: number[]; own: string };
@@ -98,6 +105,24 @@ export function itemTitle(item: QuestionItem): string {
   return item.question || item.header;
 }
 
+/**
+ * Whether a card asks for an approval: one whose options its approval card doesn't know is drawn
+ * as a question (`drawnAs`). Its text is shown as written, as an approval's is, with no Markdown
+ * read: a link's words could stand for another address.
+ */
+export function asksApproval(card: Pick<QuestionCard, "raw">): boolean {
+  return (card.raw as { kind?: unknown } | null)?.kind === "approval";
+}
+
+/** A question's words as its card draws them (`QuestionText`): nested too deep, as it was written. */
+export const wordsShown = (question: string): string =>
+  nestingOf(question) > MAX_MARKDOWN_NESTING ? question : questionWords(question);
+
+/** A question's title where only text can stand: its words, or an approval's text as written. */
+export function titleWords(card: Pick<QuestionCard, "raw">, item: QuestionItem): string {
+  return asksApproval(card) ? itemTitle(item) : wordsShown(itemTitle(item));
+}
+
 /** The count that leads each title when a card asks several: "1 of 3". */
 export function itemCount(number: number, total: number): string {
   return `${number + 1} of ${total}`;
@@ -129,7 +154,8 @@ export function progressWords(items: readonly QuestionItem[], drafts: Drafts): s
 
 /** The settled card's accessible name. */
 export function settledName(card: QuestionCard): string {
-  return `Question, ${card.status}: ${card.questions[0]?.question ?? ""}`;
+  const first = card.questions[0];
+  return `Question, ${card.status}: ${first ? titleWords(card, first) : ""}`;
 }
 
 /** The title of a question record this app shows but can't answer. */

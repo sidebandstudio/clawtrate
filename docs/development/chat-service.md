@@ -1,0 +1,82 @@
+# The channel service
+
+The channel service stands between Slack or Discord and a person's engine. It lives in [`packages/chat-service`](../../packages/chat-service). It isn't deployed, and nothing connects to it yet. What the two say to each other is in [`chat-service.ts`](../../packages/core/src/chat-service.ts). What may be kept and sent is in [the engine guide](../engine-v2.md#slack-and-discord).
+
+It has two kinds of rooms. An engine's room holds its socket, its links, the requests it began, the ids of its sends and those of what runs. An installation's room is one Slack workspace or one person on Discord. It holds which place belongs to which link, and Slack's sign-in, encrypted. On Cloudflare each room is a Durable Object ([`worker.ts`](../../packages/chat-service/src/worker.ts)). In the tests each is an object over one SQLite file ([`node-host.ts`](../../packages/chat-service/test/node-host.ts)).
+
+## Settings
+
+The host holds these by name. No value is in the repository. A service missing one of its own settings isn't offered.
+
+| Setting                  | What it is                                                               |
+| ------------------------ | ------------------------------------------------------------------------ |
+| `CHAT_ORIGIN`            | The service's own `https` address. An engine's signature is bound to it. |
+| `CHAT_SEAL_KEY`          | 32 random bytes in base64url. They encrypt Slack's sign-ins.             |
+| `SLACK_CLIENT_ID`        | The Slack app's client id.                                               |
+| `SLACK_CLIENT_SECRET`    | The Slack app's client secret.                                           |
+| `SLACK_SIGNING_SECRET`   | What Slack signs each event with.                                        |
+| `DISCORD_APPLICATION_ID` | The Discord app's id.                                                    |
+| `DISCORD_PUBLIC_KEY`     | The key Discord signs each command with, in hex.                         |
+| `DISCORD_CLIENT_SECRET`  | The Discord app's client secret.                                         |
+| `DISCORD_LISTENER_KEY`   | The listener's public key. Without it there is no listener.              |
+| `CHAT_DAY_REQUESTS`      | What the host allows in a day. Without it, the free plan's 100,000.      |
+
+Slack sends events to `/slack/events` and presses and shortcuts to `/slack/actions`. Its message shortcut has the callback id `ask`. Discord sends commands to `/discord/interactions` and webhook events to `/discord/events`. The return addresses are `/slack/return` and `/discord/return`. `/open/slack` is the page that a button in Slack leads to, since those open only web addresses. It opens `clawtrate://connections/slack` and says in words where that is. `/open` is the same for a line that says a bot waits, in Slack and in Discord. It opens `clawtrate://open`, which only brings Clawtrate forward.
+
+## Limits
+
+Cloudflare's free plan counts every row written in a day, for the whole service. One address may open 10 engine sockets a minute and 500 a day. An engine may make 2,000 calls a day that write something and begin 40 links. The last 50 of those calls are for what already runs: no new question is taken then, and "done" still goes through after them. Anyone can make an engine's key, so an engine that nothing is linked to may send 300 frames a day. Then its socket is closed, and it is refused until its day is over. A person may send 300 things a day in one Slack workspace, and 300 at Discord. Nothing is written before an engine has signed in, and a room that keeps nothing any more is deleted. The limit on sockets is kept in memory, so it slows one address down and doesn't stop many. Before the service is deployed, set a rate limit at Cloudflare for every path, since each plain request counts too. `/slack/` and `/discord/` need a higher one, because all of Slack's and Discord's own requests come there. Cloudflare's free plan has a single such rule, which counts and blocks for ten seconds at a time.
+
+What runs is kept with the engine's socket, where it costs no row, and in the store only while the engine is gone. A question that ends within two minutes costs two more written rows for the alarm and no request. A longer one costs one request and one written row every two minutes. An engine's room has one alarm, set for whatever comes first, and none of this while nothing runs. A run nobody ends is forgotten after 23 hours.
+
+Once Cloudflare's day is used up it turns every request away, and nobody can be told why. So each instance counts what it costs and tells one room, the day's, after each thousandth of the day. That count is a rough one. From 90% of the requests, the rows written or the rows read on, nothing new is started: each person reads once an hour that Clawtrate has reached its limit for today. In a Discord server, where everyone reads it, the line gives no reason. What already runs still gets its answer, and Stop and unlinking still work. Cloudflare's day begins at midnight UTC.
+
+The listener hears one person 40 times a minute and 100 times a day. Commands and presses have a limit of 300 a day together with those, so nobody can take a fifth of a day's rows or requests. Someone past a limit of the listener's reads once an hour that nothing runs. What everybody says together goes to the service at no more than 900 messages a minute. Of one engine or one person, one file goes to Discord through the listener at a time and one more waits.
+
+[`question.test.ts`](../../packages/chat-service/test/question.test.ts) measures what one question costs, and fails when a change makes it cost more or less. Rows written run out first. An engine that waits costs nothing: Cloudflare answers its pings, and its room sleeps. Cloudflare also counts the time a room is awake, and a room with a timer stays awake. So clear every timer once it isn't needed, and don't use `AbortSignal.timeout` in a room: its timer can't be cleared. The day's count doesn't include this time.
+
+## The listener
+
+Discord sends mentions and direct messages only over a connection that stays open, signed in as the app's bot. The listener is the small program that holds it ([`src/listener`](../../packages/chat-service/src/listener)). It connects out to Discord and to the service, and opens no port. It keeps no message: what the service hasn't taken yet waits in memory. The two ends check each other's words against [`protocol.ts`](../../packages/chat-service/src/listener/protocol.ts), which lists the only posts the service can ask for.
+
+A line that says a bot works, and the line of an answer that is ready, are kept with a nonce before they are posted, and with the message's id once Discord has said it. When nobody here heard that answer, the same post goes again with the same nonce: Discord then gives the message it already made. It knows a nonce for a few minutes only, so the room's alarm looks for such a line a minute after its post, and nobody asks for it after three. That is one more alarm for a line, also where the id came at once: a direct message costs one more request and six more written rows for it.
+
+It isn't set up anywhere yet. It needs Linux with systemd and Node 26.
+
+1. Build the one file it runs from:
+
+   ```bash
+   pnpm --filter @clawtrate/chat-service listener:build
+   ```
+
+   Put `packages/chat-service/dist/listener.mjs` at `/opt/clawtrate-listener/listener.mjs`, owned by root.
+
+2. Make a system user `clawtrate-listener` with no shell and no home. In `/etc/clawtrate-listener`, make `settings` with the line `CHAT_ORIGIN=` and the service's address, `discord-login` with the bot's login, and the listener's own key. The last two belong to that user with mode `0600`. The listener doesn't start when anyone else may read them.
+
+   ```bash
+   openssl genpkey -algorithm ed25519 -out key.pem
+   ```
+
+3. Put [`clawtrate-listener.service`](../../packages/chat-service/deploy/clawtrate-listener.service) in `/etc/systemd/system` and start it. Its first line gives the public key for `DISCORD_LISTENER_KEY`.
+
+To update it, replace the one file and restart the unit. Do that together with the service when `CHAT_PROTOCOL` went up: one of another version doesn't get in. Discord keeps what was said meanwhile for a few minutes, and the listener goes on where it was. An id and a number for that are in `/run`, in memory.
+
+Once a minute it writes one line of counts:
+
+```
+discord=1 service=1 heard=12 asked=31 waiting=0 dropped=0 megabytes=78
+```
+
+`discord` and `service` say whether each connection is up. `waiting` are messages the service hasn't taken, and `dropped` those that were given up. No line ever holds a message, a name or an id.
+
+The unit starts it again after a failure, but not when it ends with 78. Then a setting is wrong, or Discord refused the app and said why with a number: 4004 is a wrong login, also one that Discord stopped taking since, 4013 and 4014 a permission that isn't on for the app. Trying again by itself would only use up the 1,000 sessions a day that Discord allows.
+
+The app needs no message content permission. In a server its bot needs View Channels, Send Messages, Send Messages in Threads, Create Public Threads and Attach Files.
+
+## Tests
+
+```bash
+pnpm exec vitest run packages/chat-service
+```
+
+They use stand-ins alone. The Slack and Discord ones refuse any call the service isn't meant to make. The listener's tests are in [`test/listener`](../../packages/chat-service/test/listener), with a stand-in for Discord's gateway on loopback that cuts, refuses and repeats.

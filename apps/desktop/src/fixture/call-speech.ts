@@ -5,11 +5,13 @@
 //   &callspeech=refused         the system refuses the microphone on the first press
 //   &callspeech=speech-refused  the system refuses speech recognition
 //   &callspeech=failed          the microphone stops on its own 3 s after the call is on
+//   &callspeech=language        the language the person chose is gone from the device
 //   &callspeech=voice-failed    the voice can't read a reply
 //   &callspeech=later           the device answers late: Call comes once a check calls
 //                               `clawtrateCallSpeech.offer()`
 // The bot answers each thing said on the call as the engine would: its turn runs for WORK_MS, then
 // its reply is the task's message, tagged with the call.
+// The device's voices are VOICES; `&voices=unread`: they can't be read.
 //   &callbot=silent             its turn runs and ends with no reply
 //   &callbot=two                it answers with two replies, a moment apart
 //   &callbot=refuse             the engine refuses to start the call
@@ -22,7 +24,9 @@ import {
   type ClawtrateState,
   type ScriptedCallSpeech,
   type ScriptedVoice,
+  type VoiceSource,
 } from "@clawtrate/core";
+import { LANGUAGE_GONE } from "./speech.ts";
 
 /** How long the bot's turn runs after the person says something, before its reply is kept. */
 export const WORK_MS = 1_800;
@@ -39,6 +43,9 @@ export const REPLIES: Record<string, string> = {
 };
 const ANYTHING_ELSE = "Okay.";
 
+/** The scripted device's voices. */
+export const VOICES = ["Ava", "Samantha", "Tom", "Zoe"];
+
 export function fixtureCallSpeech(
   params: URLSearchParams,
   bridge: ClawtrateBridge & { setState(edit: (state: ClawtrateState) => ClawtrateState): void },
@@ -52,11 +59,21 @@ export function fixtureCallSpeech(
         ? { refuse: "speech" }
         : scene === "failed"
           ? { failAfter: { ms: 3_000, message: "The microphone was disconnected." } }
-          : {},
+          : scene === "language"
+            ? { failAfter: { ms: 0, ...LANGUAGE_GONE } }
+            : {},
   );
   const voice = scriptedVoice(
     scene === "voice-failed" ? { fail: "The voice stopped working." } : {},
   );
+  // The voices Settings offers, and a sample of one: read by the same scripted voice.
+  Object.assign(voice, {
+    voices: () =>
+      params.get("voices") === "unread"
+        ? Promise.reject(new Error("The voices couldn’t be read."))
+        : Promise.resolve(VOICES),
+    sample: voice.speak,
+  } satisfies Partial<VoiceSource>);
   if (scene === "later") {
     let on = false;
     const changed = new Set<() => void>();
@@ -75,31 +92,49 @@ export function fixtureCallSpeech(
     });
   }
   const bot = params.get("callbot");
-  bridge.speech = bridge.callSpeech = speech;
+  bridge.callSpeech = speech;
+  // Dictate keeps a source of its own where the address gives it one.
+  bridge.speech ??= speech;
   bridge.voice = voice;
   let made = 0;
   const invoke = bridge.invoke.bind(bridge);
   bridge.invoke = ((command: BridgeCommand) => {
     if (command.type === "startCall" && bot === "refuse")
       return Promise.reject(new Error("The engine couldn't start the call."));
-    // The bot's turn starts with what was said, as the engine starts it from the message.
-    if (command.type === "sendSpoken") startTurn(command.key);
     const answer = invoke(command);
-    if (command.type === "sendSpoken")
+    // The bot's turn starts from the message said in the call, and comes with it, as the engine's.
+    if (command.type === "sendSpoken") {
+      startTurn(command.key, command.callId);
       void answer.then(
         () => answerOnCall(command.key, command.callId, command.text),
-        () => {},
+        () => dropTurn(command.key),
       );
+    }
     return answer;
   }) as ClawtrateBridge["invoke"];
   const edit = (change: (state: ClawtrateState) => ClawtrateState) => bridge.setState(change);
-  /** The bot's turn for what is said next: running from now. */
-  function startTurn(key: string) {
+  /** What was said was refused: the bot's turn never started. */
+  function dropTurn(key: string) {
     const runId = `fixture-call-turn-${made + 1}`;
     edit((state) => {
       const held = state.transcripts[key];
       if (!held) return state;
-      const run = newRun(runId, { state: "running", origin: "gateway", bound: true }, Date.now());
+      const runs = held.runs.filter((run) => run.id !== runId);
+      return { ...state, transcripts: { ...state.transcripts, [key]: { ...held, runs } } };
+    });
+  }
+  /** The bot's turn for what is said next: running from now. */
+  function startTurn(key: string, callId: string) {
+    const runId = `fixture-call-turn-${made + 1}`;
+    edit((state) => {
+      const held = state.transcripts[key];
+      const said = held?.items.at(-1);
+      if (!held || said?.role !== "user" || said.callId !== callId) return state;
+      const run = newRun(
+        runId,
+        { state: "running", origin: "gateway", bound: true, anchorItemId: said.id },
+        Date.now(),
+      );
       return {
         ...state,
         transcripts: { ...state.transcripts, [key]: { ...held, runs: [...held.runs, run] } },

@@ -23,7 +23,7 @@ import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import { COMPUTERS_WORDS } from "../src/tools/computers.ts";
 import { TOOLS } from "../src/tools/server.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, markOwn, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const LIST = "List my computers";
 const AGAIN = "Connect mini-2 again";
@@ -208,7 +208,7 @@ describe("#3873: a bot's tools for the person's computers, carried out by their 
     // The app on the engine's computer, and the app of another Mac of the owner's, marked as theirs.
     const here = await carrier(e.engine.port);
     const { device: laptop, id } = await e.pairDevice();
-    await send(e.peer, "call", "device.owner.set", { deviceId: id, ownerDevice: true });
+    await markOwn(e.peer, laptop, id);
     expect(await send(laptop, "call", "connection.understands", { computers: true })).toMatchObject(
       {
         value: { computers: true },
@@ -300,9 +300,18 @@ describe("#3873: a bot's tools for the person's computers, carried out by their 
     const { device } = await e.pairDevice();
     await e.say(LIST, device);
     expect(replies(await e.ended(1))).toEqual([
-      "Only the owner can ask for this. If that's you, use Clawtrate on Studio.",
+      "Only the owner can ask for this. If that's you, use Clawtrate on Studio, or mark this device as yours there.",
     ]);
     expect(askedEver(app)).toBe(false);
+  });
+
+  it("#4146: with no app open on the engine's computer, the refusal says where this device gets a code", async () => {
+    const e = await engineWith({ [LIST]: [tool("list", "list_computers")] });
+    const { device } = await e.pairDevice();
+    await e.say(LIST, device);
+    expect(replies(await e.ended(1))).toEqual([
+      "Only the owner can ask for this, from a device marked as theirs. If that's you, open Clawtrate on your own computer, go to Settings › Computers, choose Studio and press Mark as yours.",
+    ]);
   });
 
   it("#3873: a routine of the owner's, with nobody there, is refused both tools", async () => {
@@ -324,7 +333,8 @@ describe("#3873: a bot's tools for the person's computers, carried out by their 
         await new Promise((resolve) => setTimeout(resolve, 5));
       }
     };
-    const refused = "Only the owner can ask for this. If that's you, use Clawtrate on Studio.";
+    const refused =
+      "Only the owner can ask for this. If that's you, use Clawtrate on Studio, or mark this device as yours there.";
     const shown = await snapshotWhen(e.peer, await ran(), turnsEnded(1));
     expect(replies(shown)).toEqual([refused, refused]);
     expect(askedEver(app)).toBe(false);
@@ -385,7 +395,7 @@ describe("#3873: a bot's tools for the person's computers, carried out by their 
   async function twoApps(e: Awaited<ReturnType<typeof engineWith>>) {
     const here = await carrier(e.engine.port);
     const { device: laptop, id } = await e.pairDevice();
-    await send(e.peer, "call", "device.owner.set", { deviceId: id, ownerDevice: true });
+    await markOwn(e.peer, laptop, id);
     expect(await send(laptop, "call", "connection.understands", { computers: true })).toMatchObject(
       {
         value: { computers: true },
@@ -473,7 +483,7 @@ describe("#3873: a bot's tools for the person's computers, carried out by their 
     const answer = { turnId: waiting.turnId, requestId: waiting.id, answer: { text: "Yes" } };
     expect(await send(e.peer, "command", "request.answer", answer)).toMatchObject({ ok: true });
     expect(replies(await e.ended(1)).at(-1)).toBe(
-      "Only the owner can ask for this. If that's you, use Clawtrate on Studio.",
+      "Only the owner can ask for this. If that's you, use Clawtrate on Studio, or mark this device as yours there.",
     );
     expect(askedEver(app)).toBe(false);
   });
@@ -610,8 +620,11 @@ describe("#3873: the engine's requests to the owner's apps", () => {
   });
 
   it("#3873: a refusal for someone else's words names the engine's computer, else the bot's", () => {
-    expect(COMPUTERS_WORDS.notTheOwner(undefined)).toBe(
-      "Only the owner can ask for this. If that's you, use Clawtrate on this bot's computer.",
+    expect(COMPUTERS_WORDS.notTheOwner(undefined, true)).toBe(
+      "Only the owner can ask for this. If that's you, use Clawtrate on this bot's computer, or mark this device as yours there.",
+    );
+    expect(COMPUTERS_WORDS.notTheOwner(" ", false)).toBe(
+      "Only the owner can ask for this, from a device marked as theirs. If that's you, open Clawtrate on your own computer, go to Settings › Computers, choose this bot's computer and press Mark as yours.",
     );
   });
 

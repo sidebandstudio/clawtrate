@@ -150,6 +150,39 @@ export const ALLOWED: Record<string, Partial<Record<LiteralKind, AllowedLiterals
       },
     },
   },
+  "bots/bots.css": {
+    shadow: {
+      reason: "A switch's knob: its slight lift, the same in every theme.",
+      literals: {
+        "rgba(0, 0, 0, 0.2)": 1,
+      },
+    },
+    paint: {
+      reason: "A switch's knob while it is off: white in every theme, over the switch's own fill.",
+      literals: {
+        "#fff": 1,
+      },
+    },
+  },
+  "connections/connect.css": {
+    shadow: {
+      reason: "The line of Google's own button (logos/SOURCES.md), the same in every theme.",
+      literals: {
+        "#747775": 1,
+        "#c4c7c5": 1,
+      },
+    },
+    paint: {
+      reason:
+        "Google's own button (logos/SOURCES.md): its fill and its letters, the same in every theme, since its mark goes on white alone.",
+      literals: {
+        "#1f1f1f": 1,
+        "#5f6368": 1,
+        "#f2f2f2": 1,
+        "#ffffff": 2,
+      },
+    },
+  },
   "cards/cards.css": {
     mask: {
       reason: "An alpha mask: only its opacity is used, and it is never painted.",
@@ -158,11 +191,31 @@ export const ALLOWED: Record<string, Partial<Record<LiteralKind, AllowedLiterals
       },
     },
   },
-  "routines/routines.css": {
-    paint: {
-      reason: "A switch's knob: white in every theme, over the switch's own fill.",
+  "settings/bot-teams.css": {
+    shadow: {
+      reason: "The edge of a team's banner and of the faces on it: a night picture in every theme.",
       literals: {
-        "#fff": 1,
+        "#9ccbd32e": 1,
+        "#ffffff1c": 1,
+      },
+    },
+    paint: {
+      reason:
+        "A team's banner: a night picture in every theme, with its own shade, words and button on it.",
+      literals: {
+        "#0a1a2591": 1,
+        "#0a1a25ae": 1,
+        "#0b172518": 1,
+        "#0d1c28fd": 1,
+        "#0e1922": 1,
+        "#0e1a21": 1,
+        "#0f1e28ef": 1,
+        "#1118273d": 1,
+        "#13222c": 1,
+        "#142633ea": 1,
+        "#d6e1e3": 1,
+        "#eff6f6": 1,
+        "#fff": 3,
       },
     },
   },
@@ -347,6 +400,14 @@ export const ALLOWED: Record<string, Partial<Record<LiteralKind, AllowedLiterals
         "rgba(17, 18, 19, 0.16)": 2,
         "rgba(255, 255, 255, 0.06)": 1,
         "rgba(255, 255, 255, 0.07)": 2,
+      },
+    },
+  },
+  "team-chat/open-chat.css": {
+    mask: {
+      reason: "An alpha mask: only its opacity is used, and it is never painted.",
+      literals: {
+        "#000": 1,
       },
     },
   },

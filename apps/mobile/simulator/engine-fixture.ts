@@ -28,6 +28,7 @@ import {
   type EngineSocket,
 } from "../../../packages/engine-client/src/index.ts";
 import { startEngine } from "../../../packages/engine/src/index.ts";
+import { askControlWithin } from "../../../packages/engine/src/control-client.ts";
 import type { StartUpdate } from "../../../packages/engine/src/update-calls.ts";
 import { pairLink } from "../../../packages/engine/src/serve.ts";
 import {
@@ -131,10 +132,10 @@ export const ENGINE_DRAFTER = "Drafts replies about the garden for other places.
 export const ENGINE_DRAFT_REPLY =
   "Here's one for the thread.\n\nDraft reply for X\n\nIn reply to Ivy Marsh (@ivy)\n\n> Raised beds aren't worth the wood. Change my mind.\n\nMine warm up a week sooner in spring, and the weeds gave up first.\n\nEnd draft\n\nWant it shorter?";
 
-/** The job of a bot that says nothing for `PONDER_MS` of each turn, then `ENGINE_REPLY`. */
-export const ENGINE_PONDERER = "Thinks a while before it answers.";
-// Longer than the check holds the engine's frames, on a hosted runner too.
-const PONDER_MS = 120_000;
+/** The job of a bot whose every turn says nothing until let go on (`engineGoOn`), then `ENGINE_REPLY`. */
+export const ENGINE_PONDERER = "Thinks until it is told to go on, then answers.";
+/** When a pondering turn nobody lets go on ends by itself: no check waits this long. */
+const PONDER_MS = 30 * 60_000;
 
 /** The job of a bot that answers each message with "Noted: " and the message. */
 export const ENGINE_NOTER = "Notes down what it is told.";
@@ -267,7 +268,7 @@ export const ENGINE_WORKED =
   "I listed my folder and read my instructions. Both steps are shown above.";
 /**
  * The job of a bot whose agent says a progress note before each of its two commands, then
- * `ENGINE_NARRATED`: the engine marks the notes (#3742).
+ * `ENGINE_NARRATED`: each note stays in the chat as a message of its own (#3742).
  */
 export const ENGINE_NARRATOR = "Says what it does as it goes.";
 export const ENGINE_NOTES = ["Reading my instructions first.", "Now my folder."] as const;
@@ -837,13 +838,6 @@ class LookedAgent extends ScriptedAgent {
       ],
     ],
   });
-  readonly #ponderer = new ScriptedAgent({
-    clock: { sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref()) },
-    turns: Array.from(
-      { length: 10 },
-      () => [{ type: "pause", ms: PONDER_MS }, say(ENGINE_REPLY)] as const,
-    ),
-  });
   readonly #drafter = new ScriptedAgent({
     turns: [[{ type: "say", pieces: [ENGINE_DRAFT_REPLY] }]],
   });
@@ -870,7 +864,7 @@ class LookedAgent extends ScriptedAgent {
     const own = input?.instructions.split("Other bots you can ask")[0] ?? "";
     if (own.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
     if (own.includes(ENGINE_DRAFTER)) return this.#drafter.openSession(input);
-    if (own.includes(ENGINE_PONDERER)) return this.#ponderer.openSession(input);
+    if (input !== undefined && own.includes(ENGINE_PONDERER)) return ponderer(input);
     if (input !== undefined && own.includes(ENGINE_CHANGER)) return changer(input);
     if (own.includes(ENGINE_REFUSER)) return this.#refuser.openSession(input);
     if (own.includes(ENGINE_THINKER)) return this.#thinker.openSession(input);
@@ -966,6 +960,44 @@ class LookedAgent extends ScriptedAgent {
     };
     return session;
   }
+}
+
+/** How many of its go-ons each ponderer has used, by its folder. */
+const pondered = new Map<string, number>();
+
+/**
+ * A ponderer's session: each turn waits for a go-on of its own (`engineGoOn`), then says
+ * `ENGINE_REPLY`. One that gets none within `PONDER_MS` fails, and says why.
+ */
+async function ponderer(input: OpenSessionInput): Promise<AgentSession> {
+  let timer: NodeJS.Timeout | undefined;
+  const sleep = (ms: number) =>
+    new Promise<void>((resolve, reject) => {
+      const used = pondered.get(input.cwd) ?? 0;
+      const end = Date.now() + ms;
+      timer = setInterval(() => {
+        if (goneOn(input.cwd) > used) {
+          pondered.set(input.cwd, used + 1);
+          clearInterval(timer);
+          resolve();
+        } else if (Date.now() > end) {
+          const why = `No check let this turn go on within ${ms / 60_000} minutes, so it ended by itself.`;
+          console.error(why);
+          reject(new Error(why));
+        }
+      }, 250);
+    });
+  const session = await new ScriptedAgent({
+    clock: { sleep },
+    turns: Array.from(
+      { length: 10 },
+      () => [{ type: "pause", ms: PONDER_MS }, say(ENGINE_REPLY)] as const,
+    ),
+  }).openSession(input);
+  session.subscribe((event) => {
+    if (event.type === "turn_ended") clearInterval(timer);
+  });
+  return session;
 }
 
 /** A noter's session: each turn says "Noted: " and its message, the turn's last line. */
@@ -1292,6 +1324,85 @@ export async function serveMachineEngine() {
   } catch (error) {
     link.abort();
     await linked?.done;
+    rmSync(home, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/** The administrator's command the engine of `serveJoinEngine` sends with a wait, as a packaged one does. */
+export const JOIN_COMMAND = "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine";
+
+/**
+ * An engine of a check's own whose devices wait for a yes once one has connected: its switch is on
+ * in this engine's home alone. `link` gives a code as `clawtrate-engine pair` does on its computer,
+ * through the control socket. `other` is a device let in first, which runs on another computer and
+ * says yes when asked; `join` is a device that gives a code and waits, until it is let in or not.
+ */
+export async function serveJoinEngine() {
+  const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-join-"));
+  const credential = randomBytes(32).toString("base64url");
+  const clients: EngineClient[] = [];
+  try {
+    const engine = await startEngine({
+      home: join(home, "engine"),
+      ownerSecret: credential,
+      agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),
+      env: {},
+      computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
+      waitForYes: "always",
+      administratorCommand: JOIN_COMMAND,
+      control: { platform: process.platform },
+    });
+    const at = `127.0.0.1:${engine.port}`;
+    const url = `ws://${at}/ws`;
+    const doorCode = async () => {
+      const made = await askControlWithin(
+        join(home, "engine"),
+        { request: "code", host: at },
+        process.platform,
+        WELCOME_MS,
+      );
+      if (!made.ok) throw new Error(`The engine made no code: ${made.reason}`);
+      return made.code as string;
+    };
+    /** A device on another computer that gives a code: welcomed, or the end of its wait. */
+    const device = async (name: string) => {
+      const client = createEngineClient({
+        open,
+        pair: { code: await doorCode(), name },
+        onPaired: () => {},
+        waits: true,
+        here: false,
+      });
+      clients.push(client);
+      await client.connect({ url });
+      const { status } = await settled(client, `${name} let in or not`, ({ connection }) =>
+        connection.status === "connected" || connection.status === "error" ? connection : null,
+      );
+      return { client, welcomed: status === "connected" };
+    };
+    const other = await device("Other phone");
+    if (!other.welcomed) throw new Error("The first device wasn't let in.");
+    return {
+      url,
+      credential,
+      link: async () => pairLink(at, await doorCode()),
+      /** The other device says yes to the one device that waits. */
+      letIn: async () => {
+        const [request] = await settled(other.client, "a device waiting", (state) =>
+          state.joining?.requests.length === 1 ? state.joining.requests : null,
+        );
+        await other.client.call("device.join.answer", { requestId: request!.id, yes: true });
+      },
+      join: async (name: string) => (await device(name)).welcomed,
+      close: async () => {
+        for (const client of clients) client.stop();
+        await engine.close();
+        rmSync(home, { recursive: true, force: true });
+      },
+    };
+  } catch (error) {
+    for (const client of clients) client.stop();
     rmSync(home, { recursive: true, force: true });
     throw error;
   }

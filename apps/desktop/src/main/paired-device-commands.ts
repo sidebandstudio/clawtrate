@@ -1,5 +1,5 @@
-// Paired devices on the desktop host (`host/paired-devices.ts`). Renaming or removing a device
-// changes who can open the engine's bots, so these are answered here and not by a window's
+// Paired devices on the desktop host (`host/paired-devices.ts`). Renaming, removing or marking
+// a device changes who can open the engine's bots, so these are answered here and not by a window's
 // session: only for the app's own page while it is still there (`caller`), and always as a value.
 // Nothing is thrown out of the IPC handler.
 
@@ -8,13 +8,14 @@ import type { PairedDevicesHost } from "../host/paired-devices.ts";
 
 export type PairedDeviceCommand = Extract<
   BridgeCommand,
-  { type: "pairedDevices" | "pairedDeviceRename" | "pairedDeviceRemove" }
+  { type: "pairedDevices" | "pairedDeviceRename" | "pairedDeviceRemove" | "pairedDeviceMark" }
 >;
 
 export const isPairedDeviceCommand = (command: BridgeCommand): command is PairedDeviceCommand =>
   command.type === "pairedDevices" ||
   command.type === "pairedDeviceRename" ||
-  command.type === "pairedDeviceRemove";
+  command.type === "pairedDeviceRemove" ||
+  command.type === "pairedDeviceMark";
 
 /** One of them, on `devices`; refused on a host without the engine. */
 export async function answerPairedDeviceCommand<C extends PairedDeviceCommand>(
@@ -38,6 +39,14 @@ export async function answerPairedDeviceCommand<C extends PairedDeviceCommand>(
           command.stamp,
           command.deviceId,
           command.name,
+          caller,
+        )) as Answer;
+      case "pairedDeviceMark":
+        return (await devices.mark(
+          command.stamp,
+          command.deviceId,
+          command.mine,
+          command.code,
           caller,
         )) as Answer;
       default:

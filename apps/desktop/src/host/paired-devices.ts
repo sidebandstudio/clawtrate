@@ -1,6 +1,6 @@
 // Settings › Machines › Paired devices, on the desktop host: the devices let in to the engine in
-// use, read with `devices.list`, and one of them renamed or removed (`device.rename`,
-// `device.revoke`). A rename or remove is sent only on the list it was pressed on: the same client,
+// use, read with `devices.list`, and one of them renamed, removed or marked as the owner's own
+// (`device.rename`, `device.revoke`, `device.owner.set`). A change is sent only on the list it was pressed on: the same client,
 // engine, target and connection (its welcome's count), the latest list read there, and a device
 // that list had, while this app's session there still manages devices. A reconnect, another
 // machine, a list read since, or a lost grant takes that away, and nothing is sent. This app's own
@@ -21,12 +21,14 @@ import {
   OutcomeUnknownError,
   type EngineClient,
 } from "@clawtrate/engine-client";
+import { MARK_WORDS } from "@clawtrate/engine/mark-words";
 
 /** The engine's refusals of a device command, by their exact words: only their kind crosses. */
 const NOT_ALLOWED = "not allowed";
 const REFUSALS: Record<string, DeviceRefusal> = {
   "No such device.": "gone",
   "That name can't be used.": "name",
+  [MARK_WORDS.wrongCode]: "code",
   [NOT_ALLOWED]: "not-allowed",
 };
 
@@ -35,7 +37,7 @@ const REFUSALS: Record<string, DeviceRefusal> = {
  * went (not connected, or a command it doesn't have), as refused; anything else, whether it went or
  * not, unknown.
  */
-const failedWith = (error: unknown): PairedDeviceChange =>
+export const failedWith = (error: unknown): PairedDeviceChange =>
   error instanceof EngineRefusal
     ? { kind: "failed", reason: REFUSALS[error.reason] ?? "other" }
     : error instanceof NotAvailable ||
@@ -47,9 +49,16 @@ const failedWith = (error: unknown): PairedDeviceChange =>
 
 /**
  * The client in use for the devices of its engine, and this app's own device there when the host
- * knows it for certain: none on this computer's own engine.
+ * knows it for certain: none on this computer's own engine. `ssh`: for a computer reached over SSH,
+ * its id in the app's list and the name `ssh` reaches it by. `thisMac`: for this Mac's background
+ * engine, as the host found it at this Mac's own address, its id in that list.
  */
-export type DevicesOn = { client: EngineClient; self: string | null };
+export type DevicesOn = {
+  client: EngineClient;
+  self: string | null;
+  ssh?: { homeId: string; name: string };
+  thisMac?: { homeId: string };
+};
 
 /** The host's side of Paired devices, each answered for the app's own page only (`caller`). */
 export interface PairedDevicesHost {
@@ -61,16 +70,27 @@ export interface PairedDevicesHost {
     caller: () => boolean,
   ): Promise<PairedDeviceChange>;
   remove(stamp: DevicesStamp, deviceId: string, caller: () => boolean): Promise<PairedDeviceChange>;
+  /**
+   * Only the engine says whether this app may: it is the owner's, on the engine's own computer.
+   * `code`: what that device shows, for `mine`, which the engine takes only with it.
+   */
+  mark(
+    stamp: DevicesStamp,
+    deviceId: string,
+    mine: boolean,
+    code: string | undefined,
+    caller: () => boolean,
+  ): Promise<PairedDeviceChange>;
 }
 
 /** Where `client` is: its engine, target and connection, while it is connected; else null. */
-type Connection = Omit<DevicesStamp, "list">;
-function connectionOf(client: EngineClient): Connection | null {
+export type Connection = Omit<DevicesStamp, "list">;
+export function connectionOf(client: EngineClient): Connection | null {
   const { status, gatewayId, target, hello } = client.state.connection;
   return status === "connected" && gatewayId !== null ? { gatewayId, target, hello } : null;
 }
 
-const sameConnection = (a: Connection, b: Connection) =>
+export const sameConnection = (a: Connection, b: Connection) =>
   a.gatewayId === b.gatewayId && a.target === b.target && a.hello === b.hello;
 
 /** Whether this app's session there may manage its devices, as its welcome said. */
@@ -79,11 +99,21 @@ const manages = (client: EngineClient) => client.state.connection.canManage;
 /** A device as the list gives it, every field checked; null for anything else. */
 function listedOf(value: unknown): ListedDevice | null {
   if (typeof value !== "object" || value === null) return null;
-  const { id, name, createdAt, lastSeenAt, connected } = value as Record<string, unknown>;
+  const { id, name, createdAt, lastSeenAt, connected, ownerDevice, mayMark, iphone } =
+    value as Record<string, unknown>;
   if (typeof id !== "string" || id === "" || typeof name !== "string") return null;
   if (typeof createdAt !== "number" || typeof lastSeenAt !== "number") return null;
   if (typeof connected !== "boolean") return null;
-  return { id, name, createdAt, lastSeenAt, connected };
+  return {
+    id,
+    name,
+    createdAt,
+    lastSeenAt,
+    connected,
+    ...(ownerDevice === true && { mine: true }),
+    ...((mayMark === "alone" || mayMark === "team") && { mayMark }),
+    ...(iphone === true && { iphone }),
+  };
 }
 
 /** Paired devices on the client `on` gives, as it is at each press. */
@@ -168,5 +198,13 @@ export function pairedDevicesHost(on: () => DevicesOn | null): PairedDevicesHost
         client.call("device.revoke", { deviceId }),
       );
     },
+    mark: (stamp, deviceId, mine, code, caller) =>
+      change(stamp, deviceId, caller, (client) =>
+        client.call("device.owner.set", {
+          deviceId,
+          ownerDevice: mine,
+          ...(code !== undefined && { code }),
+        }),
+      ),
   };
 }
