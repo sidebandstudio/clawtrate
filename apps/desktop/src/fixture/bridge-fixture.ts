@@ -145,7 +145,7 @@ import {
 import { callCommands } from "./calls.ts";
 import { botTeamsCommand } from "./bot-teams.ts";
 import { connectionsCommand } from "./connections.ts";
-import { servicesCommand } from "./service-links.ts";
+import { servicesBack, servicesCommand } from "./service-links.ts";
 import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands, memoryItemCommands, turnContext } from "./memory.ts";
@@ -2375,7 +2375,8 @@ export function createFixtureBridge(
       return () => linkListeners.delete(listener);
     },
     openLink(raw) {
-      const delivery = deliverChatLink(++linksOpened, raw);
+      const id = ++linksOpened;
+      const delivery = servicesBack(id, raw, state) ?? deliverChatLink(id, raw);
       for (const listener of linkListeners) listener(delivery);
     },
     badge: null,

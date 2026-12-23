@@ -10,6 +10,7 @@ import type {
   HelloStamp,
   ServiceLink,
   ServiceLinkChannel,
+  ServiceLinkOffer,
   ServiceLinking,
   ServiceLinksState,
 } from "@clawtrate/core";
@@ -49,6 +50,7 @@ import {
   Means,
   MoreSheet,
   MoveConfirm,
+  OpenInSlack,
   ownLinkAt,
   PickBot,
   TurnOnConfirm,
@@ -57,17 +59,26 @@ import { ServiceMark } from "./service-marks.tsx";
 import {
   askUseMeans,
   endedNote,
+  filesWords,
   movedWords,
+  needsWords,
   noBotsLine,
   placeName,
   placeTitle,
   placeWords,
   SERVICE_NAMES,
   SERVICE_WORDS,
+  troubleLine,
   workspaceTitle,
 } from "./service-words.ts";
 import { ACCESS_WORDS, changeFailed } from "./words.ts";
 import "./services.css";
+
+/**
+ * What a link opened Settings for: a service's page, or none for a way back that came too late.
+ * `back`: the way back a linking waited for, so how that ended is news here too.
+ */
+export type AskedService = { service: ChatServiceName | null; back?: boolean };
 
 /** A service's page: one workspace or server, or the service alone while nothing is linked there. */
 type ServicePage = { service: ChatServiceName; workspaceId: string | null };
@@ -141,23 +152,63 @@ export function linkableBots(state: ServiceLinksState, bots: readonly Bot[]) {
   return bots.filter((bot) => !state.cannotLink.some((each) => each.botId === bot.id));
 }
 
-/** A step of linking that is still under way: which one it is, until the next. Null once ended. */
-function stepKey(linking: ServiceLinking | null): string | null {
-  if (!linking || linking.step === "linked" || linking.step === "ended") return null;
-  return linking.step === "confirm"
-    ? `confirm:${linking.request}`
-    : `${linking.step}:${linking.service}`;
+/**
+ * A step of linking that is still under way: which one it is, until the next. Null once ended, and
+ * for a step this app doesn't know, as a newer engine may send.
+ */
+export function stepKey(linking: ServiceLinking | null): string | null {
+  switch (linking?.step) {
+    case "confirm":
+      return `confirm:${linking.request}`;
+    case "browser":
+    case "command":
+    case "linking":
+      return `${linking.step}:${linking.service}`;
+    default:
+      return null;
+  }
 }
+
+/** Whether the engine lets its person change this of a link: nothing it doesn't say is shown. */
+const offers = (link: ServiceLink, what: ServiceLinkOffer) => link.offers?.includes(what) === true;
+
+/** Another channel is chosen from the list that reading the linked one gives. */
+const choosesChannel = (link: ServiceLink) => offers(link, "read") && offers(link, "place");
+
+/** The person's own conversation in Slack, from which a channel there is linked. */
+const ownChat = (link: ServiceLink) =>
+  link.service === "slack" && link.direct && link.by === null && link.trouble === null;
+
+/**
+ * What stops a link, as it stands now. Once Slack answers in the person's own conversation there,
+ * the sign-in is back, and any other place has only to be linked again.
+ */
+const stoppedBy = ({ trouble }: ServiceLink, links: readonly ServiceLink[]) =>
+  (trouble === "app-removed" || trouble === "sign-in-ended") && links.some(ownChat)
+    ? "ended"
+    : trouble;
+
+/** Linking that ended because its time ran out. */
+const ranOut = (linking: ServiceLinking | null | undefined) =>
+  linking?.step === "ended" && linking.why === "expired";
 
 export function useServiceLinks({
   bots,
+  first,
   announce,
   shown,
+  asked: opened,
+  onServiceShown,
 }: {
   bots: readonly Bot[];
+  /** The bot the person came from, chosen as linking asks which. */
+  first: string | null;
   announce: (text: string) => void;
   /** Connections is the page of Settings that shows. */
   shown: boolean;
+  asked: AskedService | null;
+  /** Told the service whose page is on screen, and null for none. */
+  onServiceShown?: ((service: ChatServiceName | null) => void) | undefined;
 }): {
   /** On the list, a row for each of `places`. */
   rows: ReactNode;
@@ -177,10 +228,18 @@ export function useServiceLinks({
   const reviewed = links?.reviewed ?? 0;
   const meansId = useId();
 
-  const [page, setPage] = useState<ServicePage | null>(null);
+  const [page, setPage] = useState<ServicePage | null>(
+    opened?.service ? { service: opened.service, workspaceId: null } : null,
+  );
   const [over, setOver] = useState<Over>(null);
   const [busy, setBusy] = useState(false);
-  const [answer, setAnswer] = useState<string | null>(null);
+  // The person's own conversation a channel is being linked from, kept to start that again.
+  const [channelFrom, setChannelFrom] = useState<string | null>(null);
+  // Until the engine has asked Slack: it says no step before that.
+  const [asking, setAsking] = useState(false);
+  const [answer, setAnswer] = useState<string | null>(
+    opened?.service === null ? SERVICE_WORDS.lateReturn : null,
+  );
   // Said on the row of a service once its last link there was unlinked, until linking starts again.
   const [unlinked, setUnlinked] = useState<ChatServiceName | null>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
@@ -190,7 +249,10 @@ export function useServiceLinks({
   // The card the person closed on this device: a step, whatever the engine answered, or an ending.
   const [closed, setClosed] = useState<string | null>(null);
   // The engine on which this window saw a linking under way: only then is its ending news here.
-  const [sawOn, setSawOn] = useState<string | null>(null);
+  const [sawOn, setSawOn] = useState<string | null>(
+    // One already linked is said by its row: its button in the browser can be pressed again.
+    opened?.back && links?.linking?.step !== "linked" ? (gatewayId ?? "") : null,
+  );
 
   const offered = links?.offered ?? [];
   const linking = links?.linking && offered.includes(links.linking.service) ? links.linking : null;
@@ -209,10 +271,17 @@ export function useServiceLinks({
   const pageNow = useRef<ServicePage | null>(null);
   useEffect(() => {
     pageNow.current = shown ? page : null;
-    return () => {
-      pageNow.current = null;
-    };
+    onServiceShown?.(pageNow.current?.service ?? null);
   });
+  // None only once Settings is gone: between two draws of a page, a way back from the browser would
+  // find none open and open it again.
+  useEffect(
+    () => () => {
+      pageNow.current = null;
+      onServiceShown?.(null);
+    },
+    [onServiceShown],
+  );
 
   // A question stays only while its link is there.
   const turnOn = over !== null && typeof over === "object" && "turnOn" in over ? over : null;
@@ -238,23 +307,37 @@ export function useServiceLinks({
             each.placeId === turnOn.placeId &&
             each.by === null &&
             each.trouble === null &&
+            offers(each, turnOn.turnOn) &&
             each[turnOn.turnOn] === "off",
         )
       : undefined;
   const overHeld = turnOn
     ? turning !== undefined
-    : overLink === null || links?.links.some((each) => each.id === overLink);
+    : overLink === null ||
+      links?.links.some(
+        (each) =>
+          each.id === overLink &&
+          (choosesChannel(each) ||
+            !(typeof over === "object" && over !== null && ("channel" in over || "place" in over))),
+      );
   useEffect(() => {
     if (!overHeld) setOver(null);
   }, [overHeld]);
 
   const step = stepKey(linking);
+  const known = links !== undefined;
+  // While the engine still waits for the browser, a way back that came too late is said all the same.
+  const lateStands = opened?.service === null && linking?.step === "browser";
   useEffect(() => {
-    if (step === null) return setChoice(null);
+    if (step === null) {
+      // A dropped connection says no step: the same question is back after it, with the bot chosen.
+      if (known) setChoice(null);
+      return;
+    }
     setSawOn(gatewayId ?? "");
     setClosed(null);
-    setAnswer(null);
-  }, [step, gatewayId]);
+    if (!lateStands) setAnswer(null);
+  }, [step, gatewayId, known, lateStands]);
   const saw = sawOn === (gatewayId ?? "");
   const ending =
     !saw || !linking
@@ -267,28 +350,21 @@ export function useServiceLinks({
   // The card shown: a step the person hasn't closed here, or an ending they haven't seen yet.
   const showing = step ?? ending;
   const carded = linking !== null && showing !== null && showing !== closed ? linking : null;
-  // In the browser nothing is over the page, and Discord's link is only said.
+  // In the browser nothing is over the page. An end has a card where there is something to do about
+  // it.
   const overPage =
     shown &&
     carded !== null &&
     carded.step !== "browser" &&
-    (carded.step !== "ended" || carded.why === "admin") &&
-    !(carded.step === "linked" && carded.service === "discord");
+    (carded.step !== "ended" || carded.why === "admin" || carded.why === "expired");
 
-  const madeOnDiscord =
-    carded?.step === "linked" && carded.service === "discord"
-      ? links?.links.find((each) => each.id === carded.linkId)
-      : undefined;
-  useEffect(() => {
-    if (!madeOnDiscord) return;
-    setClosed(ending);
-    announce(SERVICE_WORDS.linkedIn(botName(madeOnDiscord.botId), placeName(madeOnDiscord)));
-  });
-
-  // How it ended is said as it is shown; the card that names the admin takes the keyboard itself.
+  // How it ended is said as it is shown; an end with a card takes the keyboard itself.
   const endedWords =
-    ending !== null && linking?.step === "ended" && linking.why !== "admin"
-      ? SERVICE_WORDS.ended[linking.why]
+    ending !== null &&
+    linking?.step === "ended" &&
+    linking.why !== "admin" &&
+    linking.why !== "expired"
+      ? endedNote(linking, linking.service)
       : null;
   const endSaid = useRef("");
   useEffect(() => {
@@ -298,6 +374,12 @@ export function useServiceLinks({
     announce(words);
     endSaid.current = words;
   });
+
+  // A Link pressed too late is refused as its time runs out: the card says it, whichever comes first.
+  const late = saw && ranOut(linking);
+  useEffect(() => {
+    if (late) setAnswer(null);
+  }, [late]);
 
   // The button that opened a card may have gone with it: the keyboard goes to the page's title.
   useEffect(() => {
@@ -342,19 +424,37 @@ export function useServiceLinks({
     }
   };
 
-  const start = (service: ChatServiceName) => {
+  const begin = (from: string | null, work: () => Promise<unknown>, button: string) => {
     setOver(null);
     setUnlinked(null);
     setChoice(null);
-    void run(() => bridge.invoke({ type: "startServiceLink", service, stamp }), null).then(
-      (started) => {
-        // A step closed here that the engine kept is this new linking's now.
-        if (started) setClosed((now) => (now === step ? null : now));
-        // The button pressed is Cancel now, and Add again after: the keyboard stays on it.
-        landOnTitle(`[data-testid="add-${service}"] button`);
-      },
-    );
+    setChannelFrom(from);
+    void run(work, null).then((started) => {
+      // A step closed here that the engine kept is this new linking's now.
+      if (started) setClosed((now) => (now === step ? null : now));
+      landOnTitle(button);
+    });
   };
+  const start = (service: ChatServiceName) =>
+    begin(
+      null,
+      () => bridge.invoke({ type: "startServiceLink", service, stamp }),
+      // The button pressed is Cancel now, and Add again after: the keyboard stays on it.
+      `[data-testid="add-${service}"] button`,
+    );
+  const linkChannel = (linkId: string) =>
+    begin(
+      linkId,
+      async () => {
+        setAsking(true);
+        try {
+          await bridge.invoke({ type: "linkServiceChannel", linkId, stamp });
+        } finally {
+          setAsking(false);
+        }
+      },
+      "[data-link-channel]",
+    );
   // Closed on this device at once, whatever is under way and whatever the engine answers; a
   // refusal then shows on the page.
   const cancel = () => {
@@ -367,7 +467,8 @@ export function useServiceLinks({
   };
 
   const linkable = linkableBots(links, bots);
-  // First the bot chosen here, then the one already linked to that place.
+  // First the bot chosen here, then the one already linked to that place, then the one the person
+  // came from, else the Main Bot.
   const request = linking?.step === "confirm" ? linking.request : null;
   const picked = choice && (choice.request ?? request) === request ? choice.botId : undefined;
   const there = linking?.step === "confirm" ? ownLinkAt(links, linking)?.botId : undefined;
@@ -375,6 +476,8 @@ export function useServiceLinks({
     (linking?.step === "linking" ? bots.find((bot) => bot.id === linking.botId) : undefined) ??
     linkable.find((bot) => bot.id === picked) ??
     linkable.find((bot) => bot.id === there) ??
+    linkable.find((bot) => bot.id === first) ??
+    linkable.find((bot) => bot.isDefault) ??
     linkable[0];
   const dialog = carded && overPage && (
     <LinkingDialog
@@ -402,7 +505,14 @@ export function useServiceLinks({
               stamp,
             }),
           null,
-        );
+        ).then((made) => {
+          if (!made && ranOut(bridge.getState().serviceLinks?.linking)) setAnswer(null);
+        });
+      }}
+      onAgain={() => {
+        const from = links.links.find((each) => each.id === channelFrom && ownChat(each));
+        if (from) linkChannel(from.id);
+        else start(carded.service);
       }}
       onClose={() => setClosed(ending)}
     />
@@ -412,8 +522,8 @@ export function useServiceLinks({
   const standing = (service: ChatServiceName): string | null => {
     if (linking?.service !== service) return null;
     if (step !== null && step !== closed) {
-      if (linking.step === "browser") return SERVICE_WORDS.waitBrowser(service);
-      if (linking.step === "command") return SERVICE_WORDS.waitCommand;
+      if (linking.step === "browser") return SERVICE_WORDS.waitBrowser[service];
+      if (linking.step === "command") return SERVICE_WORDS.waitCommand[service];
     }
     return ending && endedNote(linking, service);
   };
@@ -447,7 +557,7 @@ export function useServiceLinks({
                   <>
                     {" · "}
                     <span className="cx-needs" data-tone="warn">
-                      {SERVICE_WORDS.needs[needs]}
+                      {needsWords(needs)}
                     </span>
                   </>
                 )}
@@ -582,6 +692,23 @@ export function useServiceLinks({
   // Said only where the service guarantees it, for every link that answers.
   const onlyDirect =
     live.length > 0 && live.every((each) => each.direct && each.audience === "private");
+  const files = filesWords(
+    service,
+    live.filter((each) => each.by === null),
+  );
+  const chat = live.find(ownChat);
+  const linkMore = chat && (
+    <button
+      type="button"
+      className="button"
+      data-size="sm"
+      data-link-channel=""
+      disabled={busy || waiting || linkable.length === 0}
+      onClick={() => linkChannel(chat.id)}
+    >
+      {asking ? SERVICE_WORDS.linkChannelAsking : SERVICE_WORDS.linkChannel}
+    </button>
+  );
   const asked = (id: string) => group.links.find((each) => each.id === id);
 
   const set = (which: "use" | "read", linkId: string, on: boolean) =>
@@ -608,14 +735,14 @@ export function useServiceLinks({
 
   // Read channel, on a public Slack channel alone: a switch, or waiting for Slack's permission.
   const readRow = (link: ServiceLink) => {
-    if (link.read === null) return null;
+    if (link.read === null || !offers(link, "read")) return null;
     const place = placeName(link);
     if (link.read === "asking")
       return (
         <SettingsRow
           icon={<EyeIcon />}
           title={SERVICE_WORDS.readName}
-          line={SERVICE_WORDS.waitBrowser(service)}
+          line={SERVICE_WORDS.readAsking}
           testId={`read-${link.id}`}
         >
           <button
@@ -652,15 +779,13 @@ export function useServiceLinks({
   const linkRow = (link: ServiceLink) => {
     const bot = botName(link.botId);
     const face = bots.find((each) => each.id === link.botId);
-    const { trouble } = link;
+    const trouble = stoppedBy(link, group.links);
     const line =
-      trouble === "cleanup"
-        ? SERVICE_WORDS.cleanup(service)
-        : trouble !== null
-          ? SERVICE_WORDS.trouble[trouble](service, bot)
-          : link.by === null
-            ? SERVICE_WORDS.goesTo(bot)
-            : SERVICE_WORDS.othersGoesTo(bot, link.by);
+      trouble !== null
+        ? troubleLine({ ...link, trouble }, bot)
+        : link.by === null
+          ? SERVICE_WORDS.goesTo(bot)
+          : SERVICE_WORDS.othersGoesTo(bot, link.by);
     const own = link.by === null && trouble !== "cleanup";
     const mine = own && trouble === null;
     const repair =
@@ -668,7 +793,8 @@ export function useServiceLinks({
       (trouble === "app-removed" ||
         trouble === "sign-in-ended" ||
         trouble === "permission-missing" ||
-        trouble === "ended")
+        // With the person's own conversation there, "Link a channel" stands over the list.
+        (trouble === "ended" && !chat))
         ? trouble
         : null;
     // Over already: it is only listed still, so taking it off asks nothing.
@@ -678,6 +804,7 @@ export function useServiceLinks({
       <SettingsRow
         icon={face ? <Avatar bot={face} className="cx-link-face" /> : undefined}
         title={placeTitle(link)}
+        info={<OpenInSlack at={link} />}
         line={
           <>
             {line}
@@ -734,19 +861,22 @@ export function useServiceLinks({
         <Fragment key={link.id}>
           {row}
           {readRow(link)}
-          <SettingsOpenRow
-            icon={<HashIcon />}
-            title={SERVICE_WORDS.chooseName}
-            line={SERVICE_WORDS.chooseLine}
-            value={placeName(link)}
-            testId={`channel-${link.id}`}
-            onOpen={() => setOver({ channel: link.id })}
-          />
+          {choosesChannel(link) && (
+            <SettingsOpenRow
+              icon={<HashIcon />}
+              title={SERVICE_WORDS.chooseName}
+              line={SERVICE_WORDS.chooseLine}
+              value={link.place}
+              testId={`channel-${link.id}`}
+              onOpen={() => setOver({ channel: link.id })}
+            />
+          )}
         </Fragment>
       );
     // What the bot may use there, under the bot that answers: only the person's own to turn on,
     // and only in their own conversation.
-    if (!mine || !link.direct || link.use === null) return <Fragment key={link.id}>{row}</Fragment>;
+    if (!mine || !link.direct || link.use === null || !offers(link, "use"))
+      return <Fragment key={link.id}>{row}</Fragment>;
     const codex = link.use === "codex";
     const on = link.use === "on";
     const means = `${meansId}-${link.id}`;
@@ -771,7 +901,7 @@ export function useServiceLinks({
           />
           {!codex && (
             <InfoCard id={means} block>
-              <Means lines={SERVICE_WORDS.useMeans[service]} />
+              <Means lines={SERVICE_WORDS.toolsMeans(bot, service)} />
             </InfoCard>
           )}
         </div>
@@ -872,13 +1002,12 @@ export function useServiceLinks({
                 icon={<ServiceMark service={service} size={18} />}
                 tile
                 title={workspace}
+                // With no name the title says what it is.
                 line={
-                  group.links.every((each) => each.workspace === null && each.direct)
-                    ? undefined
-                    : SERVICE_WORDS.workspace[service]
+                  group.links[0]!.workspace === null ? undefined : SERVICE_WORDS.workspace[service]
                 }
               />
-              {!links.reachable && (
+              {outOfReach(links, group.links) && (
                 <SettingsRow
                   icon={<WarnIcon />}
                   title={SERVICE_WORDS.unreachable(service)}
@@ -910,31 +1039,20 @@ export function useServiceLinks({
               )}
             </SettingsCard>
           </SettingsGroup>
-          <SettingsGroup
-            heading={SERVICE_WORDS.links}
-            foot={service === "slack" ? SERVICE_WORDS.linkChannel : undefined}
-          >
+          <SettingsGroup heading={SERVICE_WORDS.links} action={linkMore}>
             <SettingsCard testId="service-links">{group.links.map(linkRow)}</SettingsCard>
             {answerLine}
           </SettingsGroup>
           {live.length > 0 ? (
             <SettingsGroup heading={SERVICE_WORDS.canDo} foot={transit}>
               <SettingsCard testId="service-can-do">
-                <SettingsRow
-                  icon={<FileIcon />}
-                  title={SERVICE_WORDS.answerName}
-                  line={SERVICE_WORDS.answerLine(service)}
-                />
+                <SettingsRow icon={<FileIcon />} title={SERVICE_WORDS.answerName} />
                 <SettingsRow
                   icon={<ReplyIcon />}
                   title={SERVICE_WORDS.askName}
                   line={SERVICE_WORDS.askLine[service]}
                 />
-                <SettingsRow
-                  icon={<DownloadIcon />}
-                  title={SERVICE_WORDS.filesName}
-                  line={SERVICE_WORDS.filesLine(service)}
-                />
+                <SettingsRow icon={<DownloadIcon />} title={files.name} line={files.line} />
                 <SettingsRow
                   icon={<PersonIcon />}
                   title={SERVICE_WORDS.faceName}
@@ -981,7 +1099,7 @@ export function useServiceLinks({
           )}
           {moving && over !== null && typeof over === "object" && "move" in over && (
             <MoveConfirm
-              service={service}
+              link={moving}
               title={SERVICE_WORDS.moveTitle(
                 placeWords(moving),
                 botName(moving.botId),
@@ -998,13 +1116,15 @@ export function useServiceLinks({
             <ChooseChannel
               link={choosing}
               bot={botName(choosing.botId)}
+              fallbackFocus={moreButton}
               onPick={(to) => setOver({ place: choosing.id, to })}
+              onLink={chat && linkable.length > 0 && !waiting ? () => linkChannel(chat.id) : null}
               onClose={() => setOver(null)}
             />
           )}
           {placing && over !== null && typeof over === "object" && "place" in over && (
             <MoveConfirm
-              service={service}
+              link={placing}
               title={SERVICE_WORDS.placeTitle(
                 botName(placing.botId),
                 placeName(placing),
@@ -1019,7 +1139,7 @@ export function useServiceLinks({
           )}
           {turnOn && turning && (
             <TurnOnConfirm
-              service={service}
+              link={turning}
               title={
                 turnOn.turnOn === "use"
                   ? SERVICE_WORDS.askUse(botName(turning.botId), service)
@@ -1027,7 +1147,7 @@ export function useServiceLinks({
               }
               lines={
                 turnOn.turnOn === "use"
-                  ? askUseMeans(service)
+                  ? askUseMeans(botName(turning.botId), service)
                   : SERVICE_WORDS.readMeans(placeName(turning))
               }
               busy={busy}
@@ -1041,7 +1161,11 @@ export function useServiceLinks({
                 botName(unlinking.botId),
                 placeWords(unlinking, true),
               )}
-              text={SERVICE_WORDS.unlinkLine}
+              text={
+                <>
+                  {SERVICE_WORDS.unlinkLine} <OpenInSlack at={unlinking} />
+                </>
+              }
               action={SERVICE_WORDS.unlink}
               busy={busy}
               fallbackFocus={moreButton}
@@ -1074,10 +1198,16 @@ function rowKey(page: { service: ChatServiceName; workspaceId: string | null }) 
   return page.workspaceId === null ? page.service : `${page.service}:${page.workspaceId}`;
 }
 
+/** Whether links that could answer can't be reached. Once all have ended, the engine leaves too. */
+const outOfReach = ({ reachable }: ServiceLinksState, links: readonly ServiceLink[]) =>
+  !reachable && links.some(({ trouble }) => trouble === null);
+
 /** What a workspace's links need, for its row on the list: the first of its own that doesn't answer. */
 export function groupNeeds(state: ServiceLinksState, links: readonly ServiceLink[]) {
-  if (!state.reachable) return "unreachable";
-  for (const { by, trouble } of links)
-    if (by === null && trouble !== null && trouble !== "cleanup") return trouble;
+  if (outOfReach(state, links)) return "unreachable";
+  for (const link of links) {
+    const trouble = stoppedBy(link, links);
+    if (link.by === null && trouble !== null && trouble !== "cleanup") return trouble;
+  }
   return null;
 }

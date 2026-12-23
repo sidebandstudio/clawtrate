@@ -13,6 +13,8 @@
 //   asking     as channel, and Slack open in the browser for Read channel's permission
 //   mention    as linked, and Clawtrate mentioned in Slack's #desk: to choose a bot and link
 //   unnamed    the same, in a channel Slack gave no name for
+//   mentioning  as linked, and waiting for the person to mention Clawtrate in Slack
+//   channels   as linked, and two more channels in Slack, which gave no name for either
 //   removed    as linked, with Clawtrate removed in Slack
 //   ended      as linked, with the sign-in to Slack ended
 //   permission as linked, with a permission missing in Slack
@@ -20,6 +22,7 @@
 //   moved      as linked, with Otto's place in Slack linked from another computer since
 //   over       as linked, with Otto's link in Slack ended and no reason given
 //   unrevoked  Discord as linked; Slack unlinked, and Slack never confirmed that its sign-in ended
+//   newer      as linked, with Otto not answering in Slack for a reason this app doesn't know
 //   unreachable  as linked, and Slack and Discord can't reach the bots
 //   cleanup    Discord as linked; Slack unlinked, and Slack hasn't confirmed the app is gone
 //   browser    offered, and Slack open in the browser
@@ -30,14 +33,19 @@
 //   made       Otto linked to your Slack messages, before this window opened
 //   admin      offered, and Slack said before then that its admin has to approve the app first
 //   codex      offered, and every bot runs on Codex
+//   answers    your own messages linked in Slack and Discord, where the engine lets a bot answer and
+//              nothing more, as an engine does today
+//   rooms      as answers, with a channel in each instead of Discord's messages, with no name given
 //   elsewhere  offered, and the person linking Slack on another device: nothing of it comes here
 // `servicesay=` says how it answers: `refuse`, every command is refused; `wait`, Slack stays open in
-// the browser. `clawtrateServices(step)` in the page has it take the next step: the person comes
-// `back` from Slack; the wait `expired`, was `refused` or needs the `admin`; a link was `made` on
+// the browser; `late`, a place's time runs out just before it is confirmed. `clawtrateServices(step)`
+// in the page has it take the next step: the person comes `back` from Slack, or `mentioned` Clawtrate
+// in a channel there; the wait `expired`, was `refused` or needs the `admin`; a link was `made` on
 // another device; or, from now on, it does `answer` or `refuse`.
 
 import type {
   BridgeCommand,
+  ChatLinkDelivery,
   ClawtrateState,
   ServiceLink,
   ServiceLinkChannel,
@@ -57,6 +65,8 @@ const SCENES = [
   "asking",
   "mention",
   "unnamed",
+  "mentioning",
+  "channels",
   "removed",
   "ended",
   "permission",
@@ -64,6 +74,7 @@ const SCENES = [
   "moved",
   "over",
   "unrevoked",
+  "newer",
   "unreachable",
   "cleanup",
   "browser",
@@ -74,6 +85,8 @@ const SCENES = [
   "made",
   "admin",
   "codex",
+  "answers",
+  "rooms",
   "elsewhere",
 ] as const;
 export type ServicesScene = (typeof SCENES)[number];
@@ -98,6 +111,7 @@ const SLACK: OwnLink = {
   botId: "otto",
   by: null,
   linkedAt: LINKED_AT,
+  offers: ["use"],
   use: "off",
   read: null,
   trouble: null,
@@ -114,6 +128,7 @@ const DISCORD: OwnLink = {
   botId: "pip",
   by: null,
   linkedAt: LINKED_AT,
+  offers: [],
   use: null,
   read: null,
   trouble: null,
@@ -134,9 +149,37 @@ const DESK: OwnLink = {
   direct: false,
   audience: "shared",
   botId: "quartermaster",
+  offers: ["read", "place"],
   use: null,
   read: "off",
 };
+/** As an engine says them that offers nothing beyond the bot: it reads no channel, named or not. */
+const ANSWERS: { slack: OwnLink; discord: OwnLink; desk: OwnLink; rota: OwnLink } = {
+  slack: { ...SLACK, offers: [] },
+  discord: {
+    ...DISCORD,
+    workspaceId: "@me",
+    workspace: null,
+    placeId: "880000000000000003",
+    place: null,
+    direct: true,
+    use: "off",
+  },
+  desk: { ...DESK, place: null, offers: [], read: null },
+  rota: { ...DISCORD, workspace: null, place: null, audience: "shared" },
+};
+/** Two channels Slack gave no name for, as while Read channel is off. */
+const UNNAMED: OwnLink[] = [
+  { ...DESK, place: null },
+  {
+    ...DESK,
+    id: "link-proofs",
+    placeId: "C0PROOF",
+    place: null,
+    botId: "pip",
+    linkedAt: LINKED_AT + 68 * 60_000,
+  },
+];
 /** The public channels Clawtrate was added to there. */
 const CHANNELS: ServiceLinkChannel[] = [
   { placeId: DESK.placeId, place: "#desk" },
@@ -232,11 +275,28 @@ function sceneState(scene: ServicesScene, bots: readonly { id: string }[]): Serv
       return { ...base, links: [SLACK, { ...DESK, read: "asking" }, DISCORD] };
     case "mention":
       return { ...base, links: [SLACK, DISCORD], linking: MENTIONED };
+    case "answers":
+      return { ...base, links: [ANSWERS.slack, ANSWERS.discord] };
+    case "rooms":
+      return { ...base, links: [ANSWERS.slack, ANSWERS.desk, ANSWERS.rota] };
     case "unnamed":
       return {
         ...base,
         links: [SLACK, DISCORD],
         linking: { ...MENTIONED, place: null, laterIgnored: true },
+      };
+    case "mentioning":
+      return {
+        ...base,
+        links: [SLACK, DISCORD],
+        linking: { step: "command", service: "slack", person: null },
+      };
+    case "channels":
+      return { ...base, links: [SLACK, ...UNNAMED, DISCORD] };
+    case "newer":
+      return {
+        ...base,
+        links: [{ ...SLACK, trouble: "resting" as ServiceLink["trouble"] }, DISCORD],
       };
     case "cleanup":
       return { ...base, links: [{ ...SLACK, trouble: "cleanup" }, DISCORD] };
@@ -269,20 +329,38 @@ function sceneState(scene: ServicesScene, bots: readonly { id: string }[]): Serv
   }
 }
 
+/** Whether the engine lets a link's person change more than its bot, as it says of each link. */
+let offersMore = true;
 export function servicesScene(scene: ServicesScene, state: ClawtrateState): ClawtrateState {
+  offersMore = scene !== "answers" && scene !== "rooms";
   return { ...state, serviceLinks: sceneState(scene, state.bots) };
 }
 
-const SAYS = ["refuse", "wait"] as const;
+const SAYS = ["refuse", "wait", "late"] as const;
 let says: (typeof SAYS)[number] | null = null;
 /** How the engine answers link commands from now on (`servicesay=`): at once, unless named. */
 export const servicesSay = (value: string | null) => {
   says = SAYS.find((each) => each === value) ?? null;
 };
 
+/**
+ * The browser's way back while Slack is being linked, as the desktop host hands it to the window:
+ * `clawtrate://chat-link?request=request-slack&code=…`. What the engine says next is `servicesStep`'s.
+ */
+export function servicesBack(
+  id: number,
+  raw: string,
+  { connection, serviceLinks }: ClawtrateState,
+): ChatLinkDelivery | null {
+  const { request, service } = BACK_FROM_SLACK;
+  if (!raw.startsWith(`clawtrate://chat-link?request=${request}&code=`)) return null;
+  if (serviceLinks?.linking?.service !== service) return null;
+  return { id, status: "connections", service, engine: connection.gatewayId ?? "" };
+}
+
 /** The engine's next step by itself, with no command from this device (`clawtrateServices`). */
 export function servicesStep(
-  step: "back" | "expired" | "refused" | "admin" | "made" | "answer" | "refuse",
+  step: "back" | "mentioned" | "expired" | "refused" | "admin" | "made" | "answer" | "refuse",
   state: ClawtrateState,
 ): ClawtrateState {
   const links = state.serviceLinks;
@@ -291,15 +369,17 @@ export function servicesStep(
   const next: Partial<ServiceLinksState> =
     step === "back"
       ? { linking: BACK_FROM_SLACK }
-      : step === "made"
-        ? { links: [...links.links, SLACK] }
-        : {
-            linking: links.linking && {
-              step: "ended",
-              service: links.linking.service,
-              why: step,
-            },
-          };
+      : step === "mentioned"
+        ? { linking: { ...MENTIONED, place: null } }
+        : step === "made"
+          ? { links: [...links.links, SLACK] }
+          : {
+              linking: links.linking && {
+                step: "ended",
+                service: links.linking.service,
+                why: step,
+              },
+            };
   return { ...state, serviceLinks: { ...links, ...next, reviewed: links.reviewed + 1 } };
 }
 
@@ -314,7 +394,7 @@ export function servicesCommand(
 ): Promise<unknown> | undefined {
   const links = get().serviceLinks;
   if (!links) return undefined;
-  if (says === "refuse" && /ServiceLink|ServiceChannels|unlinkService/.test(command.type))
+  if (says === "refuse" && /ServiceLink|ServiceChannel|unlinkService/.test(command.type))
     return Promise.reject(new Error("The engine refused that. Nothing changed."));
   const put = (next: Partial<ServiceLinksState>) =>
     set({ ...get(), serviceLinks: { ...links, ...next, reviewed: links.reviewed + 1 } });
@@ -329,6 +409,14 @@ export function servicesCommand(
             : { step: "command", service: "discord", person: "sam.rows" },
       });
       return Promise.resolve();
+    case "linkServiceChannel":
+      put({
+        linking:
+          says === "wait"
+            ? { step: "browser", service: "slack" }
+            : { step: "command", service: "slack", person: null },
+      });
+      return Promise.resolve();
     case "cancelServiceLink":
       if (links.linking)
         put({ linking: { step: "ended", service: links.linking.service, why: "cancelled" } });
@@ -336,6 +424,17 @@ export function servicesCommand(
     case "confirmServiceLink": {
       const { linking } = links;
       if (linking?.step !== "confirm") return Promise.reject(new Error("That request ended."));
+      if (says === "late") {
+        put({ linking: { step: "ended", service: linking.service, why: "expired" } });
+        // The refusal comes once the page has drawn that end.
+        return new Promise((_, refuse) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() =>
+              refuse(new Error("This can't be finished any more. Start again.")),
+            ),
+          ),
+        );
+      }
       const there = links.links.find(
         (each) =>
           each.by === null &&
@@ -350,8 +449,15 @@ export function servicesCommand(
         botId: command.botId,
         by: null,
         linkedAt: LINKED_AT,
+        offers: !offersMore
+          ? []
+          : linking.direct
+            ? ["use"]
+            : linking.service === "slack"
+              ? ["read", "place"]
+              : [],
         use: linking.direct ? "off" : null,
-        read: linking.service === "slack" && !linking.direct ? "off" : null,
+        read: offersMore && linking.service === "slack" && !linking.direct ? "off" : null,
         trouble: null,
       };
       put({
@@ -360,7 +466,12 @@ export function servicesCommand(
           ...links.links.filter((each) => each.by !== null || each.placeId !== made.placeId),
           made,
         ],
-        linking: { step: "linked", service: linking.service, linkId: made.id },
+        linking: {
+          step: "linked",
+          service: linking.service,
+          linkId: made.id,
+          ...(linking.service === "slack" && linking.direct && { appId: "A0CLAWTRATE" }),
+        },
       });
       return Promise.resolve();
     }
