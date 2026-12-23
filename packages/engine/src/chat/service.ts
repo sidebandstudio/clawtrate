@@ -188,7 +188,7 @@ export class ChatServices {
       origin: config.origin,
       key,
       clock,
-      wanted: () => this.#attempts.size > 0 || this.#held().length > 0,
+      wanted: () => this.#attempts.size > 0 || this.#ending.size > 0 || this.#held().length > 0,
       ready: (ready) => this.#ready(ready),
       heard: (frame) => this.#heard(frame),
       changed: options.changed,
@@ -261,6 +261,9 @@ export class ChatServices {
   }
 
   #ready({ ended, links }: Pick<ChatReady, "links" | "ended">): void {
+    // First, as once nothing is left here the engine leaves when each of these is answered.
+    const known = new Set(this.#held());
+    for (const id of links) if (!known.has(id)) this.#end(id);
     for (const each of ended as unknown[]) {
       const { linkId, why } = (each ?? {}) as Payload;
       if (!stable(linkId) || !isChatEnded(why)) continue;
@@ -270,9 +273,6 @@ export class ChatServices {
     }
     const there = new Set(links);
     for (const id of this.#held()) if (!there.has(id)) this.#over(id, "ended");
-    const known = new Set(this.#held());
-    for (const id of links) if (!known.has(id)) this.#end(id);
-    this.#ending.clear();
     this.#settle();
   }
 
@@ -299,7 +299,8 @@ export class ChatServices {
     this.#ending.add(linkId);
     this.#socket.call({ kind: "end", linkId }, (result) => {
       this.#ending.delete(linkId);
-      if (typeof result === "string" || !result.ok) return;
+      if (typeof result === "string") return;
+      if (!result.ok) return this.#socket.update();
       this.#db.prepare("DELETE FROM chat_service_links WHERE id = ? AND held = 1").run(linkId);
       this.#socket.update();
       this.#options.changed();

@@ -131,7 +131,11 @@ export type ChatCall =
       face: ChatFace;
     }
   | { t: "call"; id: string; kind: "face"; linkId: string; face: ChatFace }
-  /** Unlinked, or a request given up. The last link of an installation revokes its sign-in. */
+  /**
+   * Unlinked, or a request given up. The answer comes once the link is gone everywhere here, and the
+   * same for one that was gone already: ask again after a lost answer. The last link of an
+   * installation revokes its sign-in.
+   */
   | { t: "call"; id: string; kind: "end"; linkId: string }
   | { t: "call"; id: string; kind: "cancel"; request: string }
   | ChatSend;
@@ -213,8 +217,8 @@ export interface ChatGot {
   result: "running" | "waiting" | "refused" | "duplicate" | "full" | "gone";
 }
 /**
- * The answer to a `got` that came after `CHAT_GOT_MS`: the person was told this won't run. The
- * engine doesn't start it by itself.
+ * The answer to a `got` for what the service no longer has open, but never to a `duplicate`: the
+ * person was told this won't run. The engine stops it, and doesn't start it by itself.
  */
 export interface ChatLate {
   t: "late";

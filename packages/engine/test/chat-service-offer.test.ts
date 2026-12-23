@@ -80,6 +80,8 @@ it("#4187: the button counts from nobody else, and not after the bot was unlinke
   const f = await offered();
   expect(await f.service.got(f.press({ senderId: "U9" }))).toBe("refused");
   expect(await f.service.got(f.press({ card: "new-chat-99" }))).toBe("duplicate");
+  // Another link keeps the connection, on which one pressed just then still comes.
+  await f.engine.link(CHANNEL.placeId);
   await f.engine.call("unlink", { linkId: f.linkId });
   expect(await f.service.got(f.press())).toBe("gone");
   expect(f.tasks()).toHaveLength(1);

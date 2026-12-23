@@ -158,6 +158,9 @@ it("#4187: a direct message is answered there, and one older than ten minutes wa
   await soon(() => expect(service.texts()).toEqual(["The light is on."]));
   // The time is the message's own, whatever the service says.
   engine.clock.advance(12 * 60_000);
+  // To the engine that was a sleep, so it signs in again.
+  await soon(() => expect(service.signedIn).toHaveLength(2));
+  await soon(() => expect(engine.links()?.reachable).toBe(true));
   const old = written();
   service.deliver(linkId, { ...old, sentAt: engine.clock.now() });
   expect(await service.got(old.eventId)).toBe("waiting");

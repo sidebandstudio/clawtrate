@@ -143,3 +143,27 @@ it("#4187: both sides end what the other no longer has, and the person sees why"
   await engine.call("unlink", { linkId });
   await soon(() => expect(engine.links()?.links).toEqual([]));
 });
+
+it("#4187: what the person was told won't run is stopped, and nothing of it is posted", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service, {
+    answer: () => [
+      { type: "pause", ms: 1_000 },
+      { type: "say", pieces: ["The light is on."] },
+    ],
+  });
+  const linkId = await engine.link();
+  const first = service.deliver(linkId, { threadId: "100.1" });
+  expect(await service.got(first)).toBe("running");
+  const second = service.deliver(linkId, { threadId: "100.2" });
+  expect(await service.got(second)).toBe("running");
+  service.frame({ t: "late", linkId, eventId: first });
+  await soon(() => expect(service.texts()).toHaveLength(1));
+  const ends = await Promise.all(engine.tasks().map(({ id }) => engine.snapshot(id)));
+  expect(ends.map(({ turns }) => turns[0]!.status).sort()).toEqual(["finished", "interrupted"]);
+  expect(service.posted.find(({ what }) => what.as === "post")?.threadId).toBe("100.2");
+  // Once it was answered, there is nothing left to stop.
+  service.frame({ t: "late", linkId, eventId: second });
+  expect(await service.got(service.deliver(linkId))).toBe("running");
+  await soon(() => expect(service.texts()).toHaveLength(2));
+});

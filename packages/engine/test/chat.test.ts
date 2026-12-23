@@ -1429,7 +1429,7 @@ it("#4187: a shared reply waits for its person's approval of its exact words and
   const messageId = f.record.snapshot(taskId).messages[0]!.id;
   expect(waiting).toEqual({
     ...CHANNEL,
-    linkId: linked,
+    linkId: linked.id,
     threadId: "100.5",
     seq,
     botId: "maple",

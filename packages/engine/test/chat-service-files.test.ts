@@ -41,7 +41,7 @@ async function handing(files: Record<string, string | number>, placeId = DIRECT.
       at: Date.now(),
       payload: { taskId, name, type: "text/plain", size, hash },
     });
-    expect(receipt.error).toBeUndefined();
+    expect(receipt.error).toBeNull();
   };
   record.subscribe(({ kind, taskId }) => {
     if (kind !== "turn.began") return;

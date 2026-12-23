@@ -1049,6 +1049,8 @@ export class Chat {
       return undefined;
     }
     const sent = await this.#posted(claimed.reply, seq);
+    // Closing: it stays claimed, and the next process asks what became of it (`left`).
+    if (this.#stop.signal.aborted) return undefined;
     const outcome =
       sent === true ? "posted" : sent === false ? "failed" : sent === "ended" ? sent : "uncertain";
     this.#posting(seq, outcome);

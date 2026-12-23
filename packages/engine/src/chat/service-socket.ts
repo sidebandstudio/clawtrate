@@ -107,7 +107,7 @@ export class ChatSocket {
   /** Connects when there is something to connect for, and leaves when there no longer is. */
   update(): void {
     if (this.#closed) return;
-    if (!this.#options.wanted()) return this.#leave();
+    if (!this.#options.wanted()) return this.#leave((socket) => socket.close());
     if (this.#look === undefined) this.#watch(this.#options.clock.now(), this.#network());
     if (this.#socket === undefined && this.#retry === undefined) this.#dial();
   }
@@ -122,11 +122,12 @@ export class ChatSocket {
   }
 
   close(): void {
-    this.#leave();
+    this.#leave((socket) => socket.terminate());
     this.#closed = true;
   }
 
-  #leave(): void {
+  /** `end` closes the connection: at once, or once what was sent on it has gone. */
+  #leave(end: (socket: WebSocket) => void): void {
     this.#look?.();
     this.#look = undefined;
     this.#retry?.();
@@ -135,7 +136,7 @@ export class ChatSocket {
     const socket = this.#socket;
     if (socket !== undefined) {
       this.#gone(socket);
-      socket.terminate();
+      end(socket);
     }
     for (const wait of this.#waiting) wait(false);
   }

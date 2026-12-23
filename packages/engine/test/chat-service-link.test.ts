@@ -120,18 +120,21 @@ it("#4187: another bot answers in the place from the next message on, under its 
   const service = await chatService();
   const engine = await chatEngine(service);
   const linkId = await engine.link();
-  service.deliver(linkId);
-  await soon(() => expect(service.texts()).toHaveLength(1));
-  await engine.call("bot", { linkId, botId: "cedar", was: "maple" });
-  await soon(() => expect(service.faces.get(linkId)).toBe("Cedar"));
-  service.deliver(linkId);
-  await soon(() => expect(service.texts()).toHaveLength(2));
-  expect(
-    engine
+  const say = async (posted: number) => {
+    service.deliver(linkId, { threadId: "100.1" });
+    await soon(() => expect(service.texts()).toHaveLength(posted));
+    return engine
       .tasks()
       .map(({ botId }) => botId)
-      .sort(),
-  ).toEqual(["cedar", "maple"]);
+      .sort();
+  };
+  expect(await say(1)).toEqual(["maple"]);
+  await engine.call("bot", { linkId, botId: "cedar", was: "maple" });
+  await soon(() => expect(service.faces.get(linkId)).toBe("Cedar"));
+  expect(await say(2)).toEqual(["cedar", "maple"]);
+  // Back with the first, the thread doesn't go on where that one left it.
+  await engine.call("bot", { linkId, botId: "maple", was: "cedar" });
+  expect(await say(3)).toEqual(["cedar", "maple", "maple"]);
 });
 
 it("#4187: a device that isn't an Owner's sees no links and can change none", async () => {
