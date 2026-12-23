@@ -235,11 +235,12 @@ function Put($root, $key, $value) {
   $made = $root.CreateSubKey($key)
   try {
     if ($value.kind -eq 'Key') { return }
-    $data = switch ($value.kind) {
-      'MultiString' { [string[]]@($value.data) }
-      'DWord' { [int]1 }
-      'Binary' { [byte[]]@(1, 2) }
-      default { [string]$value.data }
+    # Each branch assigns: a switch's output would unroll the arrays, and SetValue refuses those.
+    switch ($value.kind) {
+      'MultiString' { $data = [string[]]@($value.data) }
+      'DWord' { $data = [int]1 }
+      'Binary' { $data = [byte[]]@(1, 2) }
+      default { $data = [string]$value.data }
     }
     $made.SetValue('InstallLocation', $data, [Microsoft.Win32.RegistryValueKind]$value.kind)
   } finally { $made.Dispose() }
