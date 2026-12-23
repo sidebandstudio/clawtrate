@@ -18,6 +18,7 @@ import {
   sameAllowed,
   TOOLS_MAX,
 } from "@clawtrate/agents";
+import { forgetBotChat } from "../chat/tables.ts";
 import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
 import { closedByChange } from "./stop-asking.ts";
@@ -1875,8 +1876,10 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     const is = payload.status;
     if ((is !== undefined && is !== was) || payload.unverified)
       db.prepare("UPDATE bots SET grant_since = ? WHERE id = ?").run(event.sequence, id);
-    if (is === "removed" || payload.failure === "missing" || payload.unverified)
+    if (is === "removed" || payload.failure === "missing" || payload.unverified) {
       db.prepare("DELETE FROM connection_grants WHERE bot_id = ?").run(id);
+      forgetBotChat(db, id);
+    }
     if (is === "removed" && was !== "removed") botChanged(db, id, "removed", event.occurredAt);
     if (is === "ready" && was === "removed") botChanged(db, id, "restored", event.occurredAt);
     // A copy's files the person gave its source: given to it in the commit it is ready in.

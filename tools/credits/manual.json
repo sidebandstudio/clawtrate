@@ -810,6 +810,17 @@
       ]
     },
     {
+      "title": "Pictures made for Clawtrate",
+      "items": [
+        {
+          "name": "Bot team banners",
+          "url": "https://github.com/sidebandstudio/clawtrate/tree/main/packages/ui/src/assets",
+          "license": "MIT",
+          "credit": "team-homes.webp, team-outreach.webp and team-release.webp were made for Clawtrate, painted by code from shapes and colors. They use no one else's pictures."
+        }
+      ]
+    },
+    {
       "title": "Contributors",
       "items": [
         {

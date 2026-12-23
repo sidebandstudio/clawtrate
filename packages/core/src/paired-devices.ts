@@ -1,5 +1,5 @@
 // Settings › Machines › the machine in use › Paired devices: the devices let in to that machine's
-// engine, renamed or removed one at a time. The desktop host answers these for the app's own page
+// engine, renamed, removed, or said to be the owner's own, one at a time. The desktop host answers these for the app's own page
 // only, on the engine it is connected to then; a window only says what was pressed and when it
 // read the list.
 
@@ -15,12 +15,18 @@ export type ListedDevice = {
   lastSeenAt: number;
   /** Whether it is connected now. */
   connected: boolean;
+  /** The owner said it is theirs. Only their app on the engine's own computer is told. */
+  mine?: true;
+  /** They may say so, there: with a `team`, it then does more than approve their bots' emails. */
+  mayMark?: "alone" | "team";
+  /** Beside `mayMark`: an iPhone, whose app can't send an email yet. */
+  iphone?: true;
 };
 
 /**
  * Which list a press was made on: the engine's identity, the host's target, the connection's
  * generation (its welcome's count, `hello`) and the host's own number for that read of the list. A
- * rename or remove carries it back, and the host sends nothing unless it is still the latest list
+ * change of a device carries it back, and the host sends nothing unless it is still the latest list
  * read, on that same connection.
  */
 export type DevicesStamp = { gatewayId: string; target: number; hello: number; list: number };
@@ -36,14 +42,14 @@ export type PairedDevicesRead =
   | { kind: "failed"; notAllowed?: true };
 
 /**
- * Why a rename or remove changed nothing, as a kind and never the engine's words: that device is
+ * Why a change of a device changed nothing, as a kind and never the engine's words: that device is
  * no longer paired, the name can't be used, this app's session can't manage devices there, or
  * anything else (refused, or never sent).
  */
 export type DeviceRefusal = "gone" | "name" | "not-allowed" | "other";
 
 /**
- * What became of a rename or remove: done; not sent, as the list it was pressed on is no longer
+ * What became of a change of a device: done; not sent, as the list it was pressed on is no longer
  * the one in use (a reconnect, another machine, or a device not on it); refused or never sent,
  * and why; or sent, with its answer lost, so what happened is not known.
  */

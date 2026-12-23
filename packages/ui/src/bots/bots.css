@@ -2111,6 +2111,11 @@ button.b-open > .icon {
   color: var(--text-muted);
 }
 
+[data-testid="delete-teams"] > .b-delete-lead {
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+
 .b-dialog[data-kind="delete"] .b-list,
 .b-delete-result {
   overflow-wrap: anywhere;

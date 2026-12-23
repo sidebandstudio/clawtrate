@@ -69,7 +69,7 @@ import { KEY_WORDS } from "../EngineKey.tsx";
 import { requestAgentsPage } from "./agents-page.ts";
 import { PairedDevices } from "./PairedDevices.tsx";
 import { useComputerName } from "./ComputerName.tsx";
-import { BACKGROUND_WORDS } from "../background-engine.ts";
+import { BACKGROUND_WORDS, notYetOf } from "../background-engine.ts";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { LaptopIcon, ServerIcon } from "./machine-icons.tsx";
 import { AllowMovesRow, MoveBotsRow } from "./MoveBots.tsx";
@@ -529,6 +529,23 @@ function NotYetRow() {
   );
 }
 
+/** What only a command in Terminal does on this Mac's background engine, and that command. */
+function TerminalCard({ title, line, run }: { title?: string; line: string; run: string }) {
+  return (
+    <div className="facts settings-card" data-testid="in-terminal">
+      <div className="settings-card-row">
+        <span className="settings-card-text">
+          {title && <span className="settings-card-title">{title}</span>}
+          <small>{line}</small>
+        </span>
+      </div>
+      <div className="other-code">
+        <CommandLine command={run} label="Copy command" />
+      </div>
+    </div>
+  );
+}
+
 /** A code the machine's engine didn't make: the package's `state`, or that its key is missing. */
 export type Refused =
   | Extract<OtherComputerPhoneCode, { kind: "refused" }>["state"]
@@ -797,15 +814,20 @@ export function MachinePage({
     machine.current &&
     (machine.state === "connected" || (machine.kind === "here" && !machine.homeId));
   const asked = { ask: phoneAsk, onAsked: onPhoneAsked };
-  const phoneRow = !live
-    ? null
-    : machine.kind === "code" && other
-      ? "code"
-      : machine.kind === "here" && wifiOffered(bridge.info, connection)
-        ? "here"
-        : machine.kind === "ssh"
-          ? "ssh"
-          : null;
+  // On this Mac's background bots: a command for what only the engine's own computer can do.
+  const { sharingOff, letIn } = notYetOf(connection, botHomes);
+  const phoneTo = machine.kind === "code" ? other : sharingOff === null ? null : { name: here };
+  const codes = machine.kind === "code" || connection.phoneCodes === true;
+  const phoneRow =
+    !live || letIn !== null
+      ? null
+      : codes && phoneTo
+        ? "code"
+        : machine.kind === "here" && wifiOffered(bridge.info, connection)
+          ? "here"
+          : machine.kind === "ssh"
+            ? "ssh"
+            : null;
   // An ask with no row to make its code is dropped: a row that comes later never makes one.
   useEffect(() => {
     if (phoneAsk !== 0 && phoneRow === null) onPhoneAsked();
@@ -942,8 +964,14 @@ export function MachinePage({
       {live && (
         <>
           <h4 className="b-group">{OTHER_WORDS.phones}</h4>
-          {phoneRow === "code" && other ? (
-            <OtherPhone other={other} {...asked} />
+          {letIn !== null ? (
+            <TerminalCard title={OTHER_WORDS.phone} line={BACKGROUND_WORDS.noWayIn} run={letIn} />
+          ) : phoneRow === "code" && phoneTo ? (
+            <OtherPhone
+              other={phoneTo}
+              {...(sharingOff !== null && { sharingOff: null })}
+              {...asked}
+            />
           ) : phoneRow === "here" ? (
             // This Mac's own engine: a code for the same Wi-Fi, then Sharing under it.
             <>
@@ -969,6 +997,9 @@ export function MachinePage({
             <div className="facts settings-card">
               <NotYetRow />
             </div>
+          )}
+          {sharingOff !== null && (
+            <TerminalCard line={BACKGROUND_WORDS.sharingOffLine} run={sharingOff} />
           )}
           <PairedDevices
             machine={machine.kind === "here" ? here : machine.name}

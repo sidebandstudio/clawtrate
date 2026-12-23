@@ -1,5 +1,5 @@
 import type { DatabaseSync, StatementSync } from "node:sqlite";
-import { ENGINE_ID, readMeta } from "./schema.ts";
+import { ENGINE_ID, readMeta, writeMeta } from "./schema.ts";
 import { BOT_COMMANDS_PROJECTORS } from "./bots/agent-commands.ts";
 import { LEARNED_PROJECTORS } from "./bots/learned.ts";
 import { OWN_SETTING_PROJECTORS } from "./bots/own-settings.ts";
@@ -32,8 +32,8 @@ import {
 } from "./turns/state.ts";
 import { RETRY_PROJECTORS, retryMayCome, retryView } from "./turns/retry.ts";
 import { runLimitView } from "./turns/run-limit.ts";
-import { speakerColumns, speakerFrom } from "./turns/speaker.ts";
-import { PRESSED, REPLY_GIVEN, unknownSince } from "./turns/task-result.ts";
+import { SEVERAL, speakerColumns, speakerFrom } from "./turns/speaker.ts";
+import { answerOf, PRESSED, REPLY_GIVEN, unknownSince } from "./turns/task-result.ts";
 import type {
   LinkState,
   Message,
@@ -44,7 +44,7 @@ import type {
   TaskLine,
   TaskLink,
 } from "./types.ts";
-import type { AnsweredRequest, Brief, HandedTo, MessageReply } from "./wire/frames.ts";
+import type { AnsweredRequest, Brief, ChatService, HandedTo, MessageReply } from "./wire/frames.ts";
 
 /** The question a `message.sent` event's message answers, as kept: its turn and its id, or null. */
 function answersOf(given: unknown): string | null {
@@ -274,6 +274,7 @@ const toMessage = (
   ...(row.heard_up_to == null ? {} : { heardUpTo: Number(row.heard_up_to) }),
   ...(row.progress === 1 ? { progress: true as const } : {}),
   ...(row.brief_json == null ? {} : { brief: JSON.parse(String(row.brief_json)) as Brief }),
+  ...(row.via == null ? {} : { via: row.via as ChatService }),
 });
 
 const SQL_TASK_BY_ID = "SELECT * FROM tasks WHERE id = ?";
@@ -319,12 +320,19 @@ const UNKNOWN_WORDS = `(messages.source IS NULL
              AND ${unknownSince("messages.person_id", "messages.created_at")})`;
 /** `unknownSince` of a reply a waiting call was given. */
 const UNKNOWN_REPLY = unknownSince("handoffs.person_id", "handoffs.given_at");
+// Whose words a message counts as holding: one from Slack or Discord, whose sender is known only
+// by that service's word, counts as `SEVERAL` whoever sent it.
+const WHOSE = `CASE WHEN messages.via IS NULL THEN messages.person_id ELSE '${SEVERAL}' END`;
+// Kept from the first such message on, as its words may stay in other chats once its own is deleted.
+const HEARD_SERVICE = "heard_service";
+const SQL_HEARD_SERVICE = `SELECT 1 FROM meta WHERE key = '${HEARD_SERVICE}'`;
+const SQL_VIA = "SELECT via FROM messages WHERE task_id = ? AND via IS NOT NULL LIMIT 1";
 const SQL_SPEAKER = "SELECT person_id, allowed FROM messages WHERE id = ?";
 // The turn's own message, every person's message in the turns given, and all its bot was given late:
 // with its message, by the mark they share (`SQL_LATE_REPLIES`); an answer that came back to a call
 // of these turns and was given to a retry's call (`handoff.take`); and one a call waited for. Oldest
 // first, each reply a call waited for at the end, under the id of the task that gave it.
-const SQL_WORDS_OF = `SELECT id, person_id, allowed, by_client,
+const SQL_WORDS_OF = `SELECT id, ${WHOSE} AS person_id, allowed, by_client,
              id <> ?2 AND turn_id IS NULL AS late, ${PRESSED} AS pressed, ordinal,
              ${UNKNOWN_WORDS} AS unknown FROM messages
            WHERE task_id = ?1 AND (id = ?2
@@ -345,13 +353,13 @@ const SQL_FIRST_MESSAGE = `SELECT COALESCE(first_message_id, id) AS first FROM m
            ORDER BY id = ?2, ordinal DESC LIMIT 1`;
 const SQL_TASKS_STARTED = "SELECT tasks FROM message_starts WHERE first_message_id = ?";
 const SQL_TEAM = "SELECT 1 FROM people LIMIT 1";
-const SQL_PEOPLE_IN = `SELECT person_id FROM messages
+const SQL_PEOPLE_IN = `SELECT ${WHOSE} AS person_id FROM messages
            WHERE task_id = ?1 AND (role = 'person' OR from_task IS NOT NULL) AND NOT ${PRESSED}
              AND (person_id IS NOT NULL OR ${UNKNOWN_WORDS})
            UNION SELECT person_id FROM handoffs
            WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
              AND (person_id IS NOT NULL OR ${UNKNOWN_REPLY})`;
-const SQL_MEMBERS_IN = `SELECT person_id FROM messages WHERE task_id = ?1 AND allowed = 'operate'
+const SQL_MEMBERS_IN = `SELECT ${WHOSE} AS person_id FROM messages WHERE task_id = ?1 AND allowed = 'operate'
              AND NOT ${PRESSED}
            UNION SELECT person_id FROM handoffs
            WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN} AND allowed = 'operate'`;
@@ -414,7 +422,7 @@ export function stateView(
       return toMessages(db, rows);
     },
     messageBotReply(sourceTaskId, taskId) {
-      return toMessages(db, stmt(db, SQL_MESSAGE_BOT_REPLY).all(sourceTaskId, taskId));
+      return answerOf(toMessages(db, stmt(db, SQL_MESSAGE_BOT_REPLY).all(sourceTaskId, taskId)));
     },
     message(id) {
       const row = stmt(db, SQL_MESSAGE_BY_ID).get(id);
@@ -485,6 +493,15 @@ export function stateView(
       const row = stmt(db, "SELECT name FROM people WHERE id = ?").get(id);
       return row && { name: String(row.name) };
     },
+    heardService: () => stmt(db, SQL_HEARD_SERVICE).get() !== undefined,
+    chatService(taskId) {
+      const via = stmt(db, SQL_VIA).get(taskId)?.via;
+      return via == null ? undefined : (via as ChatService);
+    },
+    readService: (turnId) =>
+      stmt(db, "SELECT 1 FROM turns WHERE id = ? AND read_service = 1").get(turnId) !== undefined,
+    usedAccount: (turnId) =>
+      stmt(db, "SELECT 1 FROM turns WHERE id = ? AND used_account = 1").get(turnId) !== undefined,
     chatFrom(taskId) {
       const person = stmt(db, "SELECT person_id FROM tasks WHERE id = ?").get(taskId)?.person_id;
       return person == null ? null : String(person);
@@ -638,8 +655,8 @@ export const PROJECTORS: Record<string, Projector> = {
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
          reply_json, calls_before, from_task, answers_json, quotes_json, call_id, missed_run_json,
-         person_id, allowed, runs_used, first_message_id, handed_to_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         person_id, allowed, runs_used, first_message_id, handed_to_json, via)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -669,8 +686,10 @@ export const PROJECTORS: Record<string, Projector> = {
       typeof runsUsed === "number" ? runsUsed : null,
       typeof event.payload.firstMessageId === "string" ? event.payload.firstMessageId : null,
       handed === undefined ? null : JSON.stringify(handed),
+      typeof event.payload.via === "string" ? event.payload.via : null,
     );
     if (handed !== undefined) handOff(db, event, handed);
+    if (typeof event.payload.via === "string") writeMeta(db, HEARD_SERVICE, 1);
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);
@@ -683,9 +702,13 @@ export const PROJECTORS: Record<string, Projector> = {
       db.prepare("UPDATE tasks SET unread = 1, marked_unread_at = NULL WHERE id = ?").run(
         event.taskId,
       );
-    // A check-in's message is sent by itself, not by a person reading the task.
+    // A check-in's message is sent by itself, and one from Slack or Discord is written there: not
+    // by a person reading the task.
     const byPerson =
-      event.payload.role === "person" && event.payload.checkInId === undefined && !late;
+      event.payload.role === "person" &&
+      event.payload.checkInId === undefined &&
+      event.payload.via === undefined &&
+      !late;
     if (byPerson) markRead(db, event);
     if (typeof startsTurn !== "string") return;
     queueTurn(db, event, startsTurn, text(event, "messageId"));

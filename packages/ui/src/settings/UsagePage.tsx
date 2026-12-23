@@ -642,7 +642,9 @@ function Report({
     now - at > OLD_READING_MS ? `Read ${readWhen(at, now)}` : null,
   ].filter((each) => each !== null);
   const nothing = empty
-    ? (["No recorded usage", "Try a different account or date range."] as const)
+    ? history.ran === false
+      ? (["Nothing used yet", "What your bots use shows here after their first reply."] as const)
+      : (["No recorded usage", "Try a different account or date range."] as const)
     : none[figure] === "unreported"
       ? (["Not reported", "The work in this range didn't report what it used."] as const)
       : none[figure] === "unpriced"

@@ -119,6 +119,12 @@ export function botDeleteCommands(params: BotDeleteParams) {
       folder: sharedWith.length > 0 ? "shared" : "own",
       sharedWith,
       sharedOmitted: 0,
+      // On the engine with bot teams (`teams=`): each one it leads, with three chats.
+      ...(state.botTeams && {
+        leads: state.botTeams
+          .filter((team) => team.leadBotId === botId)
+          .map((team) => ({ team: team.name, chats: 3 })),
+      }),
     };
   };
   /** A replacement or rename shown once: the second confirmation goes. */

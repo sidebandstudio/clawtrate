@@ -7,6 +7,10 @@ export const LIBRARY_MIGRATION = 93;
 export const RUN_USE_MIGRATION = 98;
 /** The migration that made the bot teams' tables (`bots/teams.ts`). */
 export const BOT_TEAMS_MIGRATION = 100;
+/** The migration of Slack and Discord chats (`chat/`). Its number is given here alone. */
+export const CHAT_MIGRATION = 101;
+/** That of the channel service's own rows (`chat/service.ts`). */
+export const CHAT_SERVICE_MIGRATION = CHAT_MIGRATION + 1;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -1857,6 +1861,140 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         members_json TEXT NOT NULL
       );
       CREATE INDEX bot_team_chats_by_team ON bot_team_chats (team_id);
+    `,
+  },
+  {
+    version: CHAT_MIGRATION,
+    // Slack and Discord chats (`chat/`), off in every release. Times are in ms. A link is never
+    // changed but for its bot, when its person moves it. `chat_threads` has the task each
+    // thread goes on in, `''` for what is in none, and when its last message came. It goes with its
+    // link or its task. `person_id` is who linked it: the original owner's reference
+    // (`local_person`) or one of `people`. `name` is what the place is called. `chat_events` keeps
+    // no foreign key to its link, so what became of a post outlives the link, and no words: those
+    // are the task's, by `message_id`. Its `provider_at` is the earliest the provider proves the
+    // message was sent, and `seq` is never used again. A message's `via` is the service it came
+    // through. A turn's `read_service` says it was given words from a service of another chat, by a
+    // tool or in a brief's list (`turns/speaker.ts`), and its `used_account` that it used one of the
+    // owner's connected accounts (`tools/turn-reads.ts`). Both go with the turn's row alone.
+    sql: `
+      ALTER TABLE messages ADD COLUMN via TEXT;
+      ALTER TABLE turns ADD COLUMN read_service INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE turns ADD COLUMN used_account INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX messages_by_service ON messages (task_id) WHERE via IS NOT NULL;
+
+      CREATE TABLE chat_links (
+        id TEXT PRIMARY KEY,
+        service TEXT NOT NULL CHECK (service IN ('slack', 'discord')),
+        installation_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        place_id TEXT NOT NULL,
+        thread_id TEXT,
+        sender_id TEXT NOT NULL,
+        person_id TEXT NOT NULL,
+        bot_id TEXT NOT NULL REFERENCES bots (id) ON DELETE CASCADE,
+        audience TEXT NOT NULL CHECK (audience IN ('private', 'shared')),
+        name TEXT NOT NULL,
+        linked_at INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX chat_links_private_slack ON chat_links (workspace_id, person_id)
+        WHERE service = 'slack' AND audience = 'private';
+      CREATE UNIQUE INDEX chat_links_place ON chat_links (service, workspace_id, place_id,
+        IFNULL(thread_id, ''), CASE audience WHEN 'shared' THEN '' ELSE sender_id END);
+      CREATE INDEX chat_links_by_bot ON chat_links (bot_id);
+
+      CREATE TABLE chat_threads (
+        link_id TEXT NOT NULL REFERENCES chat_links (id) ON DELETE CASCADE,
+        thread_id TEXT NOT NULL,
+        task_id TEXT NOT NULL UNIQUE REFERENCES tasks (id) ON DELETE CASCADE,
+        last_at INTEGER NOT NULL,
+        PRIMARY KEY (link_id, thread_id)
+      );
+
+      CREATE TABLE chat_events (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        link_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        event_id TEXT NOT NULL,
+        received_at INTEGER NOT NULL,
+        provider_at INTEGER NOT NULL,
+        reply_until INTEGER,
+        thread_id TEXT,
+        message_id TEXT NOT NULL,
+        turn_id TEXT,
+        answer_digest TEXT,
+        state TEXT NOT NULL
+          CHECK (state IN ('waiting', 'running', 'asking', 'claimed', 'settled')),
+        outcome TEXT
+          CHECK (outcome IN ('posted', 'failed', 'uncertain', 'ended', 'expired')),
+        UNIQUE (workspace_id, event_id),
+        CHECK ((state = 'settled') = (outcome IS NOT NULL))
+      );
+      CREATE INDEX chat_events_open ON chat_events (seq) WHERE state <> 'settled';
+      CREATE INDEX chat_events_by_link ON chat_events (link_id, received_at);
+    `,
+  },
+  {
+    version: CHAT_SERVICE_MIGRATION,
+    // What the engine keeps about the channel service (`chat/service.ts`). `chat_service_links`:
+    // each link the service may still have (`held`), its place as the service named it, and, once
+    // the service ended it, why (`ended`), until its person takes it off the list. `gone_at`: when
+    // the last one in a Slack workspace was unlinked and the app's sign-in there hadn't ended yet.
+    // `chat_posts`: each post of a reply, under the id it is sent with, written before it is sent; `digest` is of
+    // its words, which are the task's. `chat_cards`: each reply shown to its person for a yes, and
+    // when a copy they asked to see runs out (`until`). A
+    // message keeps who sees the reply to it (`audience`), its link's own when null, and whether its
+    // words or files are someone else's (`others`). `chat_files`: the files a message came with, as
+    // the service names them, and whether they wait (0), are being fetched (1) or came (2).
+    // `chat_offers`: each line that offered a new chat, or began one, by the id its button names.
+    sql: `
+      ALTER TABLE chat_events ADD COLUMN audience TEXT
+        CHECK (audience IN ('private', 'shared'));
+      ALTER TABLE chat_events ADD COLUMN others INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE chat_service_links (
+        id TEXT PRIMARY KEY,
+        service TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        workspace TEXT,
+        place_id TEXT NOT NULL,
+        place TEXT,
+        audience TEXT NOT NULL,
+        person_id TEXT NOT NULL,
+        bot_id TEXT NOT NULL,
+        linked_at INTEGER NOT NULL,
+        held INTEGER NOT NULL DEFAULT 1,
+        trouble TEXT CHECK (trouble IN ('app-removed', 'sign-in-ended', 'permission-missing',
+          'place-gone', 'moved', 'ended', 'unrevoked')),
+        gone_at INTEGER
+      );
+      CREATE TABLE chat_posts (
+        send_id TEXT PRIMARY KEY,
+        seq INTEGER NOT NULL REFERENCES chat_events (seq) ON DELETE CASCADE,
+        part INTEGER NOT NULL,
+        digest TEXT NOT NULL,
+        state TEXT NOT NULL
+          CHECK (state IN ('written', 'sending', 'posted', 'failed', 'uncertain')),
+        why TEXT,
+        UNIQUE (seq, part)
+      );
+      CREATE TABLE chat_files (
+        seq INTEGER PRIMARY KEY REFERENCES chat_events (seq) ON DELETE CASCADE,
+        files TEXT NOT NULL,
+        begun INTEGER NOT NULL
+      );
+      CREATE TABLE chat_offers (
+        card TEXT PRIMARY KEY,
+        link_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        seq INTEGER REFERENCES chat_events (seq) ON DELETE CASCADE,
+        line TEXT NOT NULL,
+        used INTEGER NOT NULL,
+        at INTEGER NOT NULL
+      );
+      CREATE TABLE chat_cards (
+        seq INTEGER PRIMARY KEY REFERENCES chat_events (seq) ON DELETE CASCADE,
+        gone INTEGER NOT NULL DEFAULT 0,
+        until INTEGER
+      );
     `,
   },
 ];

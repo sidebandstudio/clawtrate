@@ -110,6 +110,19 @@ export function googleCommands(side: GoogleSide) {
     const shown = side.shown();
     return caller() && connected(stamp) && shown !== null && drawnOn(stamp, shown.connection);
   };
+  /**
+   * The engine the window drew, but its connection was replaced since, or isn't back yet: a press
+   * on the one drawn next can be taken.
+   */
+  const moved = (stamp: HelloStamp) => {
+    const states = [side.own(), side.shown()];
+    return (
+      states.every((state) => state?.connection.gatewayId === stamp.gatewayId) &&
+      !states.every(
+        (state) => state?.connection.status === "connected" && drawnOn(stamp, state.connection),
+      )
+    );
+  };
   /** The question open is forgotten: no answer is taken for it, and its removal ends as a no. */
   const forget = () => {
     const open = question;
@@ -125,8 +138,11 @@ export function googleCommands(side: GoogleSide) {
   ): Promise<GoogleSignIn> {
     const host = side.host();
     // One at a time: a second press is refused, never queued.
-    if (host === null || signingIn !== null || !held(stamp, caller)) return { kind: "failed" };
-    if (ask.kind !== "connect" && !listed(ask.connectionId)) return { kind: "failed" };
+    if (host === null || signingIn !== null || !caller()) return { kind: "failed" };
+    if (!held(stamp, caller)) return { kind: moved(stamp) ? "moved" : "failed" };
+    if (ask.kind !== "connect" && !listed(ask.connectionId))
+      // A connection just made has its accounts a moment after it.
+      return { kind: side.own()?.connections ? "failed" : "moved" };
     const mine = { stamp, caller, stop: new AbortController(), dropped: false };
     signingIn = mine;
     try {

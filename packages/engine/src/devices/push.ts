@@ -97,7 +97,7 @@ export function pushBody(address: string, moment: PushMoment, key: PushKey | nul
  * approval card, and a turn's end is `finished` or `failed`. A stopped turn sends nothing. A
  * routine's own run that finished is `routine` when it left a reply, and nothing when it did not,
  * nor for a brief routine whose delivery leaves out the phone, nor for a brief's run whose routine
- * is no longer a brief.
+ * is no longer a brief. Nor does the answer to a message from Slack or Discord.
  */
 export function pushKindOf(event: StoredEvent, state: StateView): PushKind | undefined {
   const { kind, payload } = event;
@@ -114,6 +114,8 @@ export function pushKindOf(event: StoredEvent, state: StateView): PushKind | und
   if (typeof payload.delegatedTaskId === "string") return undefined;
   const turn = typeof payload.turnId === "string" ? state.turn(payload.turnId) : undefined;
   const message = turn === undefined ? undefined : state.message(turn.messageId);
+  // Its person has the answer where they asked, or is told what waits for them (`chat/`).
+  if (message?.via !== undefined) return undefined;
   if (turn === undefined || message?.checkInId == null) return "finished";
   // Only a list handed to the turn by its routine uses that routine's phone setting.
   // A plain run can call start_brief itself and still gets its ordinary notification.

@@ -128,7 +128,7 @@ export function editScript(
 }
 
 /** The same pieces of text as the same numbers, so they compare at once. */
-function numbered(...lists: string[][]): number[][] {
+function numbered(...lists: (readonly string[])[]): number[][] {
   const ids = new Map<string, number>();
   return lists.map((list) =>
     list.map((each) => {
@@ -185,12 +185,13 @@ export function changedWords(
 /**
  * The two texts compared line by line. The same text says so; past the lines or characters of
  * `limits` (both texts together) nothing is compared; past its steps, on the lines or the words
- * inside them, the comparison stops.
+ * inside them, the comparison stops. Two lines are the same where `keysOf` gives the same for them.
  */
 export function compareTexts(
   first: string,
   second: string,
   limits: CompareLimits = COMPARE_LIMITS,
+  keysOf: (lines: readonly string[]) => readonly string[] = (lines) => lines,
 ): Comparison {
   if (first === second) return { status: "same" };
   if (first.length + second.length > limits.chars) return { status: "too-long" };
@@ -200,7 +201,7 @@ export function compareTexts(
   if (a.length === b.length && a.every((line, at) => line === b[at]))
     return { status: "line-ends" };
   const budget = { left: limits.work };
-  const [left, right] = numbered(a, b);
+  const [left, right] = numbered(keysOf(a), keysOf(b));
   const steps = editScript(left!, right!, budget);
   if (!steps) return { status: "too-different" };
   const rows: Row[] = [];
@@ -214,7 +215,7 @@ export function compareTexts(
   let marksCut = false;
   while (at < steps.length) {
     if (steps[at] === "same") {
-      rows.push({ kind: "same", text: a[i]!, left: ++i, right: ++j });
+      rows.push({ kind: "same", text: b[j]!, left: ++i, right: ++j });
       at += 1;
       continue;
     }

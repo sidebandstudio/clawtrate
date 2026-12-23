@@ -19,6 +19,7 @@ export const RECORDINGS = [
   "resume_gone/codex_transcript.ndjson",
   "secrets_in_output/codex_transcript.ndjson",
   "limits_at_open/codex_transcript.ndjson",
+  "said_twice/codex_transcript.ndjson",
   "command_output_streaming/claude_transcript.ndjson",
   "tool_call_denied_write/claude_transcript.ndjson",
   "turn_interrupt_mid_tool/claude_transcript.ndjson",

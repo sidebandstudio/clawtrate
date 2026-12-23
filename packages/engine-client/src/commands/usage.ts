@@ -117,6 +117,7 @@ export const USAGE_COMMANDS = {
       range: answer.range,
       starts: answer.starts,
       countedFrom: answer.countedFrom,
+      ...(answer.ran !== undefined && { ran: answer.ran }),
       ...(answer.cut !== undefined && { cut: answer.cut }),
       rows: answer.rows.map(({ subscriptionId, subscriptionName, ...row }) => {
         const subscription = subscriptions.find((each) => each.id === subscriptionId);

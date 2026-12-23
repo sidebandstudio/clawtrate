@@ -1,0 +1,17 @@
+- status
+- region "Claude Code · Work":
+  - button "Back to Providers"
+  - heading "Claude Code · Work" [level=3]
+  - text: Its folder has moved or changed, and bots that run in the background can't confirm it yet. Choose another subscription for the bots on it.
+  - button "Name Work"
+  - term: Plan
+  - definition: Team
+  - term: New bots start here
+  - definition:
+    - switch "New bots start here"
+  - term: Bots on it
+  - definition: Marlow
+  - text: Marlow moves to Claude Code.
+  - button "Remove…"
+  - status
+- status

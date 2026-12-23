@@ -307,11 +307,18 @@ const withAccount = (state: ClawtrateState, account: GoogleAccount): ClawtrateSt
 
 const after = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
+/** The presses answered as made while the connection was replaced. */
+let moves = 0;
+
 async function signIn(
   ask: GoogleSignInAsk,
   get: () => ClawtrateState,
   set: (state: ClawtrateState) => void,
 ): Promise<GoogleSignIn> {
+  if (moves < Number(answers.get("moves") ?? 0)) {
+    moves += 1;
+    return { kind: "moved" };
+  }
   const ends = answers.get("ends");
   const moveOn = (state: ClawtrateState): ClawtrateState =>
     state.connections

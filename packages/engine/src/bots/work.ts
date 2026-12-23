@@ -87,11 +87,15 @@ import {
 } from "./references.ts";
 import {
   addItem,
+  addProfileItem,
   changeItem,
+  changeProfileItem,
   type ChangeRef,
   listMemory,
+  listProfile,
   memoryChange,
   type MemoryPlace,
+  profileHidden,
   profileShut,
   restore,
   revert,
@@ -558,6 +562,30 @@ function placeFor(
     : { record, botsRoot, shutProfile: profile };
 }
 
+/** A request about the person's profile alone; whoever may not see it is refused with `shut`. */
+function aboutProfile(
+  options: { record: EngineRecord; botsRoot: string; profile?: string },
+  shut: () => BotError,
+  answer: (place: MemoryPlace, payload: Payload) => unknown,
+): DirectRequest {
+  return (payload: Payload, _signal?: AbortSignal, caller?: Caller) => {
+    try {
+      if (!seesProfile(options.record, caller)) throw shut();
+      return { value: answer(options, payload) };
+    } catch (error) {
+      return refusalOf(error);
+    }
+  };
+}
+
+/** A memory item's new text, or null to remove it. */
+function itemTextOf({ text }: Payload): string | null {
+  if (text !== null && typeof text !== "string") {
+    throw new BotError("invalid", "the text is the item's new text, or null to remove it");
+  }
+  return text;
+}
+
 /** Why the file work refused, as a request's answer; any other failure is thrown again. */
 function refusalOf(error: unknown): { refused: string; kind?: RefusalKind } {
   if (error instanceof UndoUnfinished) {
@@ -710,6 +738,8 @@ export function botReaders(options: {
     "bot.memory": aboutReadyBot(record, (botId, _payload, caller) =>
       listMemory(placeFor(options, caller), botId),
     ),
+    // The person's profile alone, for the page about them in Settings (#4658).
+    "profile.memory": aboutProfile(options, profileHidden, listProfile),
     // What the bot has of what a person gave it (#3857).
     "bot.references": aboutReadyBot(record, (botId, _payload, caller) =>
       botReferences(placeFor(options, caller), botId),
@@ -954,7 +984,8 @@ function botReferences(
 /**
  * The calls on a ready bot's own files. `bot.file.write` is held to the hash the caller read:
  * when the file changed since, it is refused with `stale` and nothing is written. Its memory
- * items, and those `bot.memory.item` changes and `bot.memory.add` items, are the person's.
+ * items, and those `bot.memory.item` changes and `bot.memory.add` items, are the person's, as are
+ * those of their profile that `profile.memory.item` and `profile.memory.add` change.
  */
 export function botCallers(options: {
   record: EngineRecord;
@@ -988,10 +1019,7 @@ export function botCallers(options: {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
-      const { text } = payload;
-      if (text !== null && typeof text !== "string") {
-        throw new BotError("invalid", "the text is the item's new text, or null to remove it");
-      }
+      const text = itemTextOf(payload);
       changeItem(placeFor(options, caller), botId, payloadText(payload, "id"), text, Date.now());
       // As `bot.file.write`: a bot a bot made can no longer be undone once the person changed it.
       const id = `bot-file-written:${randomUUID()}`;
@@ -1033,6 +1061,15 @@ export function botCallers(options: {
       addItem(place, botId, scope, payloadText(payload, "text"), taskId, Date.now(), from);
       const id = `bot-file-written:${randomUUID()}`;
       record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
+      return {};
+    }),
+    // An item of the person's profile changed, removed or added, with no bot named (#4658).
+    "profile.memory.item": aboutProfile(options, profileShut, (place, payload) => {
+      changeProfileItem(place, payloadText(payload, "id"), itemTextOf(payload), Date.now());
+      return {};
+    }),
+    "profile.memory.add": aboutProfile(options, profileShut, (place, payload) => {
+      addProfileItem(place, payloadText(payload, "text"), Date.now());
       return {};
     }),
     // A new skill of the bot's own, from its settings: refused for a name it or its agent has.

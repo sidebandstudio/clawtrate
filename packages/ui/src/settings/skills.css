@@ -59,6 +59,56 @@
   opacity: 0.5;
 }
 
+/* A row that opens a skill with a button of its own beside it: all of it but the button opens. */
+.sk-join {
+  position: relative;
+}
+
+.sk-join:has(.sk-open:hover) {
+  background: var(--bg-hover);
+}
+
+.sk-open {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sk-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.sk-open:focus-visible {
+  outline: none;
+}
+
+.sk-open:focus-visible::after {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+  border-radius: var(--radius-sm);
+}
+
+.sk-join > .button {
+  position: relative;
+  flex: none;
+}
+
+.sk-delete {
+  margin: 24px 0 0 -8px;
+}
+
 .sk-lead {
   margin: 0 2px 14px;
   font-size: var(--text-md);
@@ -195,6 +245,123 @@
   text-wrap: pretty;
 }
 
+/* A bot that changed the skill for itself, over the skill's bots. */
+.sk-changed {
+  margin-bottom: 28px;
+}
+
+/* The way to What's different, in the question which of two a bot should use. */
+.sk-page .b-confirm .link-button {
+  font-size: inherit;
+  line-height: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.sk-page .b-confirm .b-field-error {
+  margin: 0 0 var(--space-4);
+}
+
+/* What's different: which sign is whose, then the comparison's lines (work/files.css) as prose,
+   each with its sign and no number. */
+.sk-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0 2px 20px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.sk-key > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sk-key i {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  font-style: normal;
+  color: var(--text);
+}
+
+.sk-key i[data-kind="del"] {
+  background: var(--diff-del);
+}
+
+.sk-key i[data-kind="add"] {
+  background: var(--diff-add);
+}
+
+.sk-diff .compare-lines {
+  border-radius: var(--radius-lg);
+}
+
+.sk-diff:not([data-code]) .compare-lines {
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+}
+
+.sk-diff .diff-line {
+  padding: 4px 16px 4px 4px;
+}
+
+.sk-diff .compare-lines .diff-line .ln {
+  display: none;
+}
+
+.sk-diff .compare-lines .diff-line .sign {
+  left: 0;
+  width: 26px;
+}
+
+.sk-diff .diff-line[data-kind="same"] .lc {
+  color: var(--text-muted);
+}
+
+.sk-diff .compare-lines .diff-line :is(del, ins) {
+  background: none;
+  font-weight: var(--weight-strong);
+  text-decoration: none;
+}
+
+.sk-diff[data-code] .compare-lines .diff-line :is(del, ins) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* What to do about it, always in view under the comparison. */
+.sk-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding-top: 12px;
+}
+
+.sk-foot > .b-field-error {
+  flex: 1 1 100%;
+  margin: 0 2px;
+}
+
+.sk-foot > p:not(.b-field-error) {
+  flex: 1;
+  margin: 0 2px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+
+.sk-foot > .b-actions {
+  flex: none;
+  flex-wrap: nowrap;
+}
+
 @media (max-width: 687px) {
   .sk-page .sp-row:has(.sk-whose) {
     padding-right: 43px;
@@ -202,6 +369,17 @@
 
   .sk-page .sp-row:has(.sk-whose) .sp-chevron {
     right: 16px;
+  }
+
+  .sk-foot > p:not(.b-field-error),
+  .sk-foot > .b-actions {
+    flex: 1 1 100%;
+  }
+
+  .sk-foot > .b-actions > .button {
+    flex: 1;
+    min-height: 44px;
+    padding-inline: 8px;
   }
 
   .sk-says {

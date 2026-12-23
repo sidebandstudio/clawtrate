@@ -68,6 +68,11 @@ export function notificationsDeviceLabel(platform: NotificationsSnapshot["platfo
   return `Notifications on ${DEVICE_NAME[platform]}`;
 }
 
+/** That label on every kind of device: Settings' search finds the switch by each. */
+export const NOTIFICATIONS_DEVICE_LABELS = Object.values(DEVICE_NAME).map(
+  (name) => `Notifications on ${name}`,
+);
+
 /** The announcement when the device-wide switch changes. */
 export function notificationsDeviceAnnouncement(
   platform: NotificationsSnapshot["platform"],

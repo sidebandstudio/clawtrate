@@ -37,8 +37,8 @@
     - text: Your direct messages with Clawtrate Goes to Marlow.
     - button "Change bot, Your direct messages with Clawtrate": Change bot
     - button "Unlink, Your direct messages with Clawtrate": Unlink
-    - text: Let Marlow use what it can use in Clawtrate Not possible with Codex yet.
-    - switch "Let Marlow use what it can use in Clawtrate" [disabled]
+    - text: Let Marlow use its tools and accounts Not possible with Codex yet.
+    - switch "Let Marlow use its tools and accounts" [disabled]
     - paragraph: To link a channel, mention Clawtrate there, then choose the bot here.
   - group "What a linked bot can do":
     - heading "What a linked bot can do" [level=4]

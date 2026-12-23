@@ -2,6 +2,7 @@
 // mapping.ts and runs.ts; nothing outside core needs to know the wire shapes.
 
 import type { ChatServiceName } from "./chat-service.ts";
+import type { BotTeam } from "./bot-teams.ts";
 import type { ReplyQuote } from "./quotes.ts";
 import type { HelpState } from "./diagnostics.ts";
 import type { NewBotLine } from "./bot-requests.ts";
@@ -150,6 +151,13 @@ export type ConnectionState = {
   routineRestore?: boolean;
   /** The engine proves creates by receipt and guards edits and removals against later changes. */
   routineGuards?: boolean;
+  /**
+   * The engine lets this device see and change Google accounts (its welcome's `connections`). False
+   * once it said hello without that; absent before.
+   */
+  googleAccounts?: boolean;
+  /** This device can have codes made that a phone can use (its welcome's `phoneCodes`). */
+  phoneCodes?: boolean;
   /** This engine lets paired managers use its Mac. Reset on every welcome. */
   macComputer?: boolean;
   /** A paired manager can grant bot access without a viewer. */
@@ -198,6 +206,8 @@ export type ConnectionState = {
    * False on an engine from before, which is sent the whole list.
    */
   botEdits?: boolean;
+  /** The engine keeps bot teams (its welcome's `botTeams`). False on an engine from before. */
+  botTeams?: boolean;
   /**
    * A message can be sent to wait for the running turn even when that turn would take it (its
    * welcome's `queueSends`). False on an engine from before, which steers such a message.
@@ -214,6 +224,11 @@ export type ConnectionState = {
    * `library`). False on an engine from before, where Settings has no Skills page.
    */
   library?: boolean;
+  /**
+   * There a bot's own skill can step aside for the shared one, what a bot changed can be read and
+   * shared, and both can be undone (its welcome's `libraryOwn`). False on an engine from before.
+   */
+  libraryOwn?: boolean;
   /**
    * True while the connection holds `operate`, so questions can be answered. On a gateway it is
    * `operator.questions`.
@@ -295,6 +310,11 @@ export type ConnectionState = {
   saved?: SavedMark;
   /** On the engine, to its owner: the engine on the local network; absent where it can't listen. */
   lan?: LanState;
+  /**
+   * On the engine: whether Tailscale serves it, and whether it could. Absent until the engine has
+   * looked, and from one that can't.
+   */
+  tunnel?: { on: boolean; available: boolean };
   /** On the engine, to its owner: the latest phone or app that joined with a code. */
   joined?: PhoneJoined;
   /** On the engine, this device's wait for a yes after it gave its code, and how it ended. */
@@ -1916,6 +1936,8 @@ export type ClawtrateState = {
   connections?: ConnectionsState;
   /** On the engine, to an Owner: Slack and Discord, where the engine offers them (`ServiceLinksState`). */
   serviceLinks?: ServiceLinksState;
+  /** On an engine that keeps them, the bot teams, in the order they were made. */
+  botTeams?: BotTeam[];
   /** On the engine, its own update from the app (`EngineUpdateState`). */
   engineUpdate?: EngineUpdateState;
   /**
@@ -2267,11 +2289,14 @@ export type GoogleSignInAsk =
  * How a Google sign-in ended, as the desktop host says it (`apps/desktop/src/host/google.ts`):
  * never an address, a Google identity or Google's words. `failed` also answers a press refused
  * before it started: another sign-in under way, a page or a computer other than the one asked on.
+ * `moved`: nothing was started, since the engine's connection was replaced under the press; the
+ * same press on the one drawn next can be taken.
  * With an account, `reviewed` is the engine's list that has it as the sign-in left it: a window whose
  * `ConnectionsState.reviewed` is lower still draws the account from before.
  */
 export type GoogleSignIn =
   | { kind: "connected" | "already-connected"; connectionId: string; reviewed: number }
+  | { kind: "moved" }
   | {
       kind:
         | "cancelled"
@@ -2401,8 +2426,10 @@ export interface ServiceLinkPlace {
 }
 
 /** One bot linked to one place at a service, by one person. */
-export interface ServiceLink extends ServiceLinkPlace {
+export interface ServiceLink extends Omit<ServiceLinkPlace, "placeId"> {
   id: string;
+  /** Only on this person's own links: of a private conversation it is the person's own id. */
+  placeId?: string;
   botId: string;
   /** Who linked it: null for the person this device is, else the name of another Owner. */
   by: string | null;
@@ -2421,10 +2448,21 @@ export interface ServiceLink extends ServiceLinkPlace {
   read: "off" | "asking" | "on" | null;
   /**
    * Why the bot no longer answers there. `app-removed`, `sign-in-ended`, `permission-missing` and
-   * `place-gone` are the channel service's own answers. `cleanup`: unlinked, and the service hasn't
-   * confirmed that the app is gone yet.
+   * `place-gone` are the channel service's own answers. `moved`: its person linked the place from
+   * another engine. `ended`: the service has the link no more and said no reason. `cleanup`:
+   * unlinked, and the service hasn't confirmed that the app is gone yet. `unrevoked`: unlinked, and
+   * Slack never confirmed the end of the app's sign-in: only removing the app there ends it.
    */
-  trouble: "app-removed" | "sign-in-ended" | "permission-missing" | "place-gone" | "cleanup" | null;
+  trouble:
+    | "app-removed"
+    | "sign-in-ended"
+    | "permission-missing"
+    | "place-gone"
+    | "moved"
+    | "ended"
+    | "cleanup"
+    | "unrevoked"
+    | null;
 }
 
 /** A public channel the app was added to, as Slack names it. */

@@ -18,6 +18,7 @@ import type {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
+import { BACKGROUND_WORDS, notYetOf } from "../background-engine.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { BackIcon, CheckIcon, ChevronIcon, PlusIcon } from "../icons.tsx";
 import { requestAgentsPage } from "../setup/agents-page.ts";
@@ -29,6 +30,7 @@ import { Confirm } from "./Dialog.tsx";
 import { PROVIDERS_NAME, USAGE_NAME } from "../settings-meta.ts";
 import { ENGINE_AGENT_NAMES } from "./words.ts";
 import { PROVIDERS_WORDS, ProvidersList } from "../settings/ProvidersPage.tsx";
+import { SettingsCard, SettingsGroup, SettingsPage, SettingsRow } from "../settings/parts.tsx";
 import {
   addRefusedWords,
   botNames,
@@ -93,7 +95,7 @@ export function useProvidersSection({
     void bridge.send({ type: "refreshAccounts", named: true }).catch(() => {});
   }, [open, connection.engine, connection.status, bridge]);
   // The engine's agent rows: first run's page opens only at an agent the record has a row for.
-  const { engineAgents, usage } = useClawtrateState();
+  const { engineAgents, usage, botHomes } = useClawtrateState();
   const [shown, setShown] = useState<string | null>(initialShown);
   // The ask this page was last opened for, once; its way back holds until the page is left.
   const [answered, setAnswered] = useState<typeof asked>(null);
@@ -333,34 +335,34 @@ export function useProvidersSection({
           }
           onUsage={onUsage}
         />
+      ) : // None at all: each agent with its Set up, which opens first run's page at that agent.
+      admin ? (
+        <SettingsPage>
+          <SettingsGroup heading={PROVIDERS_WORDS.subscriptions}>
+            <SettingsCard testId="no-subscriptions">
+              {SET_UP_AGENTS.map((agent) => (
+                <SettingsRow key={agent} agent={agent} title={ENGINE_AGENT_NAMES[agent]}>
+                  <button
+                    type="button"
+                    className="button"
+                    data-page="agents"
+                    data-agent={agent}
+                    aria-label={`${FIRST_RUN_WORDS.setUp} ${ENGINE_AGENT_NAMES[agent]}`}
+                    onClick={() => {
+                      if (requestAgentsPage(agent, "providers")) onClose();
+                    }}
+                  >
+                    {FIRST_RUN_WORDS.setUp}
+                  </button>
+                </SettingsRow>
+              ))}
+            </SettingsCard>
+          </SettingsGroup>
+        </SettingsPage>
       ) : (
-        // None at all: first run's page, with each agent's Set up or Sign in, is the way on.
-        <>
-          <p className="b-hint" data-testid="no-subscriptions">
-            {W.noSubscriptions}
-          </p>
-          {admin && (
-            <dl className="facts settings-card">
-              <div>
-                <button
-                  type="button"
-                  className="b-open settings-card-row"
-                  data-page="agents"
-                  onClick={() => {
-                    if (requestAgentsPage(null, "providers")) onClose();
-                  }}
-                >
-                  <span className="settings-card-text">
-                    <span className="settings-card-title">{FIRST_RUN_WORDS.again}</span>
-                  </span>
-                  <span className="settings-card-open" aria-hidden="true">
-                    <ChevronIcon />
-                  </span>
-                </button>
-              </div>
-            </dl>
-          )}
-        </>
+        <p className="b-hint" data-testid="no-subscriptions">
+          {W.noSubscriptions}
+        </p>
       )}
     </div>
   );
@@ -701,7 +703,9 @@ export function useProvidersSection({
             <div className="settings-card-row">
               <span className="settings-card-text">
                 <small id="b-home-changed" data-tone="warn">
-                  {W.homeChanged}
+                  {notYetOf(connection, botHomes).folder
+                    ? BACKGROUND_WORDS.folderNotYet
+                    : W.homeChanged}
                 </small>
               </span>
               {confirmButton(account, "b-home-changed")}
@@ -841,6 +845,8 @@ export function useProvidersSection({
 
 /** The agents a named subscription can be added for: those whose program takes a folder of its own. */
 type AddAgent = "claude" | "codex";
+/** The agents Providers offers to set up while there is no subscription at all. */
+const SET_UP_AGENTS: readonly AddAgent[] = ["claude", "codex"];
 
 const errorText = (failure: unknown) =>
   failure instanceof Error ? failure.message : String(failure);

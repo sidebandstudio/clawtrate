@@ -1010,3 +1010,70 @@ describe("#4124: both sides of this Mac", () => {
     expect(phonesLineOf(background, "this Mac")).toBe("Connect a phone to this Mac");
   });
 });
+
+describe("phones on this Mac's background bots", () => {
+  const LETS_IN = "Phones can't reach this Mac yet. To let them in, run this in Terminal:";
+  const TURNS_OFF =
+    "To remove every phone and app at once, including this one, run this in Terminal:";
+  const program = "~/.local/bin/clawtrate-engine";
+  const ELSEWHERE = "Turning sharing off is done on studio itself.";
+  const commands = (html: string) =>
+    [...html.matchAll(/<code>(.*?)<\/code>/g)].map(([, code]) => code!.replaceAll(/<[^>]+>/g, ""));
+  const backgroundEngine = { state: "open", launcher: true, app: "on" } as const;
+  const shut: Partial<ConnectionState> = {
+    scopes: ["read", "operate", "manage"],
+    phoneCodes: true,
+    tunnel: { on: false, available: true },
+    lan: { on: false, listening: false },
+    backgroundEngine,
+  };
+
+  it("#4124: with no way in, the command that opens one stands in place of the code; then the code", () => {
+    const html = page({ ...base, ...shut });
+    expect(html).toContain(LETS_IN);
+    expect(commands(html)).toEqual([`${program} tunnel on`, `${program} sharing off`]);
+    expect(html).not.toContain("Make a code");
+    expect(html).toContain(TURNS_OFF);
+    const open = page({ ...base, ...shut, tunnel: { on: true, available: true } });
+    expect(open).not.toContain(LETS_IN);
+    expect(open).toContain("Make a code");
+    expect(open).toContain(TURNS_OFF);
+    expect(open).not.toContain("Turning sharing off is done on");
+  });
+
+  it("#4124: listed beside the app's own bots it says the same, and never sends the person to another computer", () => {
+    const connection = {
+      ...onCode(shut),
+      backgroundEngine: { ...backgroundEngine, app: "beside" as const },
+      tunnel: { on: true, available: true },
+    };
+    const homes = [{ id: "a", name: "this Mac", kind: "code", thisMac: true, current: true }];
+    const html = page(connection, machine(connection), homes as unknown as BotHome[]);
+    expect(html).toContain("Make a code");
+    expect(html).toContain(TURNS_OFF);
+    expect(html).not.toContain("Turning sharing off is done on");
+  });
+
+  it("#4124: another computer keeps its own words whatever runs in the background here, and so does this Mac's own engine", () => {
+    const { backgroundEngine: _, ...before } = shut;
+    const other = page(onCode(shut));
+    expect(other).toBe(page(onCode(before)));
+    expect(other).toContain(ELSEWHERE);
+    const own = { ...base, ...shut, scopes: ["read", "operate", "manage", "owner"] };
+    const { backgroundEngine: __, ...alone } = own;
+    expect(page({ ...own, backgroundEngine: { ...backgroundEngine, app: "beside" } })).toBe(
+      page(alone),
+    );
+    expect(page(alone)).not.toContain("run this in Terminal");
+  });
+
+  it("#4124: without the program's link, or on an engine from before it could make a phone's code, today's page stands", () => {
+    const bare = { ...base, ...shut, backgroundEngine: { state: "open", app: "on" } as const };
+    const older = { ...base, ...shut, phoneCodes: false };
+    expect(page(bare)).not.toContain("run this in Terminal");
+    for (const each of [bare, older])
+      expect(page(each)).toContain("Connecting a phone isn't available yet.");
+    // Turning sharing off needs nothing of the engine.
+    expect(commands(page(older))).toEqual([`${program} sharing off`]);
+  });
+});

@@ -20,6 +20,7 @@ import {
   folderOption,
   newestOnly,
   LEFT_LINE,
+  leadLine,
   resultView,
   sharedLine,
 } from "../src/bots/delete-words.ts";
@@ -54,6 +55,19 @@ const answered = (over: Partial<Extract<BotDeleteOutcome, { kind: "answered" }>>
     listed: false,
     ...over,
   }) satisfies BotDeleteOutcome;
+
+describe("Delete bot…: a team's lead", () => {
+  it("#4322: the team stays and needs a new lead, and its chats go with the bot, however many", () => {
+    const line = (chats: number) => leadLine("Pip", { team: "Real estate", chats });
+    expect(line(0)).toBe("Pip leads the team Real estate. The team stays and needs a new lead.");
+    expect(line(1)).toBe(
+      "Pip leads the team Real estate. The team stays and needs a new lead, but its chat goes with Pip.",
+    );
+    expect(line(3)).toBe(
+      "Pip leads the team Real estate. The team stays and needs a new lead, but its 3 chats go with Pip.",
+    );
+  });
+});
 
 describe("Delete bot…: who may delete", () => {
   const connected = { status: "connected" as const, canManage: true };
