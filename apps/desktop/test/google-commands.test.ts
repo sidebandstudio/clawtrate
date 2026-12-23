@@ -773,7 +773,7 @@ describe("#4249: what the commands are held to, on a host of the test's own", ()
     ).toEqual({ kind: "failed" });
   });
 
-  it("#4249: only a result's kind and its account reach the window, and an error's words never do", async () => {
+  it("#4249: only a result's kind, its account and the list's number reach the window, and an error's words never do", async () => {
     const secret = "https://accounts.google.com/?code=never-shown";
     const more = held({
       signIn: async () =>
@@ -785,6 +785,7 @@ describe("#4249: what the commands are held to, on a host of the test's own", ()
     expect(await more.commands.answer(SIGN_IN, page)).toEqual({
       kind: "connected",
       connectionId: "desk",
+      reviewed: 7,
     });
     const fails = held({
       signIn: async () => {
