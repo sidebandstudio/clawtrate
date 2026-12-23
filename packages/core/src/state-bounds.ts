@@ -671,8 +671,9 @@ export const STEP: Bound = flagged<Step>()({
   }),
   startedTask: ID,
   // A tool's name is an id: a cut one would name another tool. The engine's are at most 64
-  // letters (`ENGINE_TOOL_NAME`), 66 JSON characters with its quotes, and a client drops a longer
-  // one. The title is the row's (`engineRowTitle`): 60 characters, whose JSON is at most 122.
+  // letters and digits (`ENGINE_TOOL_NAME`), 66 JSON characters with its quotes, and a client
+  // drops a longer one. The title is the row's (`engineRowTitle`): 60 characters, whose JSON is at
+  // most 122.
   engineTool: id(66),
   engineTitle: text(128),
   existed: FLAG,

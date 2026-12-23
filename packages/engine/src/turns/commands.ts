@@ -2085,7 +2085,7 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
     const { requestId, kind, prompt, options, status, action, itemId } = command.payload;
-    const { text: given, textCut, ownerOnly, stopAsking, files } = command.payload;
+    const { text: given, textCut, ownerOnly, byOwner, stopAsking, files } = command.payload;
     if (stopAsking === "asked" && status === "open") {
       const why = stopAskingRefusal(state, turn);
       if (why !== undefined) return { refused: why };
@@ -2123,6 +2123,7 @@ const RUNNER: Record<string, Decider> = {
       ...(typeof itemId === "string" ? { itemId } : {}),
       ...whole,
       ...(ownerOnly === true && { ownerOnly }),
+      ...(byOwner === true && { byOwner }),
       ...(stopAsking === "asked" && { stopAsking }),
       ...(Array.isArray(files) && { files }),
     };

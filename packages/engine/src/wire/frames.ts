@@ -1567,9 +1567,10 @@ export const MAX_ASKED_BOT_CHARS = 256;
 
 /**
  * An engine call's tool name, as `WorkItem.engineTool` gives it: the engine's own name for one of
- * its tools. A client drops one that is not.
+ * its tools. A client drops one that is not: an app from before digits were taken drops the T3 Code
+ * tools' names, and shows their calls as ordinary actions.
  */
-export const ENGINE_TOOL_NAME = /^[a-z][a-z_]{0,63}$/;
+export const ENGINE_TOOL_NAME = /^[a-z][a-z0-9_]{0,63}$/;
 /**
  * `WorkItem.engineTitle` is at most this long: the engine cuts a longer one, and a client drops it.
  * The app shortens a title for a row on its own.
@@ -1671,6 +1672,38 @@ export interface WorkItem {
    * of it, on an item kept before the engine kept them, or for a bot on another machine.
    */
   filesRead?: ReferenceRead[];
+  /**
+   * On a call of `send_to_t3_thread` or `start_t3_thread`: the engine's own record of it, so its card is
+   * drawn the same after a reload. An app that doesn't know it shows the call as an ordinary action.
+   */
+  t3Call?: T3Call;
+}
+
+/**
+ * How a message to T3 Code, or a thread started there, ended: `unknown` until T3 Code answered,
+ * and for good when it never did; `answered` when T3 Code took the message as the answer to what
+ * it was waiting on there.
+ */
+export type T3CallOutcome = "unknown" | "sent" | "queued" | "answered" | "refused" | "failed";
+
+/** A bot's message to a T3 Code thread, or a thread it started there, as the engine kept it. */
+export interface T3Call {
+  tool: "send" | "start";
+  /** The thread: none for a start T3 Code never answered. */
+  threadId?: string;
+  /** What the thread was called at the send; none for a start. */
+  title?: string;
+  /** The project, as T3 Code names it, or as the bot named it for a start. */
+  project: string;
+  /** The engine's computer, as the engine called it at the call. */
+  computer?: string;
+  /** What the bot sent, word for word: at most `MAX_ASKED_CHARS`. */
+  sent: string;
+  outcome: T3CallOutcome;
+  /** T3 Code's run for the message, when it said which. */
+  runId?: string;
+  /** Why it was refused or failed: T3 Code's own words without file paths, or the engine's. */
+  reason?: string;
 }
 
 /**
@@ -1801,6 +1834,12 @@ export interface AgentRequest {
   textCut?: true;
   /** Only a connection that holds `owner` may allow it; any that may answer it may decline. */
   ownerOnly?: true;
+  /**
+   * Only the original owner may allow it, by their credential or on a device they marked as theirs;
+   * any that may answer it may decline. The engine's cards for T3 Code (#49). An app from before it
+   * offers the yes, and the engine refuses it from anyone else.
+   */
+  byOwner?: true;
   /**
    * The engine's own card of a bot that asks to turn its Ask before changes off: `asked`, or
    * `changed` once a change to that setting made anywhere else closed it. Its `stop_asking` option
@@ -2726,6 +2765,11 @@ export interface EngineSettings {
    * person's Stop stops it, with `stopReason` `limit`.
    */
   turnLimitMinutes: number;
+  /**
+   * The owner let the bots on this computer use T3 Code with the engine's own tools. Absent while
+   * off, as it starts.
+   */
+  t3Code?: true;
 }
 
 /** A task as the list shows it. */

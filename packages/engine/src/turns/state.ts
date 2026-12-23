@@ -27,6 +27,7 @@ import { askedOfCall, keptInput, type Asked } from "./call-asked.ts";
 import { keptMadeOn, readMadeOn } from "./made-on.ts";
 import { conversationUsage, keepBegun, keepUsed } from "./usage.ts";
 import { keepRunUse } from "./use.ts";
+import { T3_CALL_OF_ITEM, toT3Call } from "../t3code/record.ts";
 import {
   recoveryOf,
   type ReferenceRead,
@@ -108,7 +109,7 @@ export const ITEMS = `SELECT items.*, (SELECT json_object(
     WHEN EXISTS (SELECT 1 FROM handoffs h WHERE h.task_id = items.started_task_id
       AND h.tool = 'message_bot' AND h.source_task_id = items.task_id) THEN 'asked'
     WHEN EXISTS (SELECT 1 FROM handoffs h WHERE h.task_id = items.started_task_id) THEN 'other'
-  END AS asked_handoff FROM items`;
+  END AS asked_handoff, ${T3_CALL_OF_ITEM} FROM items`;
 
 /** A row of `TURNS`. */
 export const toTurn = (row: Row): Turn => ({
@@ -254,6 +255,7 @@ export const toItem = (row: Row): WorkItem => ({
   ...(row.files_read_json == null
     ? {}
     : { filesRead: JSON.parse(String(row.files_read_json)) as ReferenceRead[] }),
+  ...(row.t3_call == null ? {} : { t3Call: toT3Call(JSON.parse(String(row.t3_call)) as Row) }),
 });
 
 export const toRequest = (row: Row): AgentRequest => ({
@@ -279,9 +281,12 @@ export const toRequest = (row: Row): AgentRequest => ({
  */
 function keptDetails(
   json: unknown,
-): Pick<AgentRequest, "action" | "text" | "textCut" | "ownerOnly" | "stopAsking" | "files"> {
+): Pick<
+  AgentRequest,
+  "action" | "text" | "textCut" | "ownerOnly" | "byOwner" | "stopAsking" | "files"
+> {
   if (json == null) return {};
-  const { text, textCut, ownerOnly, stopAsking, files, ...action } = JSON.parse(
+  const { text, textCut, ownerOnly, byOwner, stopAsking, files, ...action } = JSON.parse(
     String(json),
   ) as Record<string, unknown>;
   return {
@@ -289,6 +294,7 @@ function keptDetails(
     ...(typeof text === "string" ? { text } : {}),
     ...(textCut === true ? { textCut: true as const } : {}),
     ...(ownerOnly === true ? { ownerOnly: true as const } : {}),
+    ...(byOwner === true ? { byOwner: true as const } : {}),
     ...(stopAsking === "asked" || stopAsking === "changed" ? { stopAsking } : {}),
     ...(Array.isArray(files) ? { files: files as AskedFile[] } : {}),
   };
@@ -296,12 +302,13 @@ function keptDetails(
 
 /** `action_json` as `keptDetails` reads it, from a request's event. */
 function detailsJson(payload: Record<string, unknown>): string | null {
-  const { action, text, textCut, ownerOnly, stopAsking, files } = payload;
+  const { action, text, textCut, ownerOnly, byOwner, stopAsking, files } = payload;
   const kept = {
     ...(typeof action === "object" && action !== null ? action : {}),
     ...(typeof text === "string" ? { text } : {}),
     ...(textCut === true ? { textCut } : {}),
     ...(ownerOnly === true ? { ownerOnly } : {}),
+    ...(byOwner === true ? { byOwner } : {}),
     // The engine's own mark: never from an action, which an agent's program words.
     stopAsking,
     ...(Array.isArray(files) ? { files } : {}),

@@ -135,6 +135,9 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "refresh_models",
   // Reads the person's other computers as their Mac app lists them; it changes nothing.
   "list_computers",
+  // List a T3 Code project's threads and read one, on the bot's computer; they change nothing.
+  "list_t3_threads",
+  "read_t3_thread",
   // Change the bot's own job and instructions, with a line in the task the person can undo.
   "set_job",
   "set_instructions",
@@ -343,6 +346,20 @@ export function engineToolPrompt(
     case "connect_computer_again":
       // The engine says which (`tools/asking.ts`): its input is an id, which says nothing to a person.
       return "Connect one of your computers again";
+    case "list_t3_threads":
+      return `List the T3 Code threads in ${quoted(input.project) ?? "a project"}`;
+    case "read_t3_thread":
+      return `Read the T3 Code thread ${quoted(input.thread) ?? "it names"}`;
+    case "send_to_t3_thread":
+      return joined(
+        `Send a message to the T3 Code thread ${quoted(input.thread) ?? "it names"}`,
+        firstWords(input.message),
+      );
+    case "start_t3_thread":
+      return joined(
+        `Start a T3 Code thread in ${quoted(input.project) ?? "a project"}`,
+        firstWords(input.message),
+      );
     case "add_subscription": {
       const agent =
         input.agent === "claude" ? "Claude Code" : input.agent === "codex" ? "Codex" : undefined;
@@ -414,6 +431,10 @@ function wholeOf(tool: string, input: Record<string, unknown>): unknown {
     case "message_bot":
     case "message_task":
       return trimmed(input.message);
+    // Sent exactly as it is given.
+    case "send_to_t3_thread":
+    case "start_t3_thread":
+      return input.message;
     case "change_routine_message":
       return input.message;
     case "make_bot":
@@ -460,7 +481,12 @@ export function cardText(
 }
 
 /** The engine's tools whose card only the engine's owner may allow; anyone who may answer declines. */
-const OWNER_ONLY_CARDS: ReadonlySet<string> = new Set(["sign_in_agent", "connect_computer_again"]);
+const OWNER_ONLY_CARDS: ReadonlySet<string> = new Set([
+  "sign_in_agent",
+  "connect_computer_again",
+  "send_to_t3_thread",
+  "start_t3_thread",
+]);
 
 /** What a card for a call of the engine's tool carries beside its words; undefined for nothing. */
 export function cardDetails(

@@ -73,6 +73,7 @@ import { startBrief } from "./start-brief.ts";
 import { startTask } from "./start-task.ts";
 import { createTurnSignIns, signInAgent } from "./sign-in.ts";
 import { COMPUTERS_TOOLS } from "./computers.ts";
+import { T3_CODE_CHANGES, T3_CODE_TOOLS, type T3CodeReach } from "./t3code.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
 import { setBotModel, setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
 import { createTurnReads } from "./turn-reads.ts";
@@ -192,6 +193,8 @@ export interface ToolEndpointOptions {
   programs?: ToolPrograms;
   /** The owner's apps that carry out a change to their computers, for the Computers tools. */
   computers?: ComputerRequests;
+  /** How T3 Code is reached on this computer, for its tools; absent, they aren't offered (#49). */
+  t3Code?: T3CodeReach;
   botsRoot: string;
   /** The engine's own folder: handed-over files are stored under `files` in it. */
   home: string;
@@ -567,13 +570,29 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ownerOnly,
     ownersWords: (turnId) => record.view((state) => ownersWords(state, turnId)),
     ...(options.computerName && { computerName: options.computerName }),
+    ...(options.t3Code && { t3Code: options.t3Code }),
     stillAsks,
     turnReads,
   });
 
-  /** The tools a session is given: all this server registers for it. */
-  const offered = (elsewhere: boolean): readonly Tool[] =>
-    elsewhere ? TOOLS_ELSEWHERE : [...TOOLS, ...(computer ? [computer.tool] : []), ...google];
+  /**
+   * The tools a session is given: all this server registers for it. T3 Code's only at home, and a
+   * send or a start only to a bot whose rules let it run commands, as they are now.
+   */
+  const offered = (elsewhere: boolean, botId: string): readonly Tool[] =>
+    elsewhere
+      ? TOOLS_ELSEWHERE
+      : [
+          ...TOOLS,
+          ...(computer ? [computer.tool] : []),
+          ...google,
+          ...(options.t3Code === undefined ? [] : t3CodeTools(botId)),
+        ];
+  const t3CodeTools = (botId: string): readonly Tool[] => {
+    const deny = record.view((state) => state.bot(botId)?.rules?.deny) ?? [];
+    const commands = denyingRule(deny, "Bash") === undefined;
+    return T3_CODE_TOOLS.filter((tool) => commands || !T3_CODE_CHANGES.has(tool));
+  };
 
   /** The task's running turn, by the record; undefined for none. */
   const runningTurnOf = (taskId: string): string | undefined =>
@@ -759,6 +778,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           if (error instanceof ToolRefusal) {
             text = error.message;
             title = error.title;
+            placed = error.placed;
             // It refuses only before it starts a task, so the message went to no bot. When that is
             // how its card ended, the card says it.
             if (tool === messageBot && !(error instanceof NotAllowed)) {
@@ -799,7 +819,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           grant.onCall?.({ ...claim, tool: tool.name, ...titled });
         // The call's work item, to a tool that keeps what it did by it: now with a ticket, else as
         // its receipt is taken.
-        const told = isError ? undefined : placed;
+        // A refused call tells it only when the refusal kept what it did (`ToolRefusal.placed`).
+        const told = placed;
         if (claim !== undefined) tell(told, claim.itemId);
         const receipt =
           answering === undefined
@@ -869,7 +890,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     const context = contextFor(grant, call);
     const said = request.headers[CALL_TURN_HEADER];
     const madeIn = grant.elsewhere && typeof said === "string" ? said : undefined;
-    for (const tool of offered(grant.elsewhere)) register(server, tool, context, grant, madeIn);
+    for (const tool of offered(grant.elsewhere, grant.botId))
+      register(server, tool, context, grant, madeIn);
     // Plain JSON, but for a call that asks for its progress: an event stream, so there is something
     // to send while it waits, and its program doesn't give it up. A machine's link carries one
     // whole answer, so nothing is sent there before it (`remote.ts`).
@@ -922,7 +944,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             };
       return {
         toolServer: { url, bearerToken: token, ...ticket },
-        ...(grant.asks && { asks: offered(grant.elsewhere).map((tool) => tool.name) }),
+        ...(grant.asks && {
+          asks: offered(grant.elsewhere, grant.botId).map((tool) => tool.name),
+        }),
         revoke: () => {
           if (grants.get(hash.toString("hex")) === grant) end(grant);
         },

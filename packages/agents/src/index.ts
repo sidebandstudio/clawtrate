@@ -47,6 +47,8 @@ export {
 export {
   CantAnswerOnlyError,
   CantAskEveryTimeError,
+  isProgram,
+  pathOf,
   ProgramNotFoundError,
   programOnPath,
   SignInNeededError,
