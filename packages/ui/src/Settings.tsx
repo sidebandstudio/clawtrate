@@ -1,13 +1,12 @@
 // Settings, opened with the rail's gear or Cmd/Ctrl+, (bots.md section 7). A page, not a window:
 // the rail's list of bots gives way to "Back to chats" and the list of sections, and the chosen
 // section stands where the chat was. A section is rows; a row that holds more opens a page one
-// level down, with a way back. It opens on Your plan (Accounts on a gateway). Escape, or Back to
+// level down, with a way back. It opens on Usage (Accounts on a gateway). Escape, or Back to
 // chats, goes back to the chats, and focus returns to where it was. Where there is no rail (the
 // connection screen) it is the same two panes over the whole window.
 
 import type { AccountsState, Bot, ConnectionState, HostInfo } from "@clawtrate/core";
 import {
-  Fragment,
   useContext,
   useEffect,
   useId,
@@ -19,10 +18,9 @@ import {
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { filledUpdate, shownUpdateAction, Updates } from "./Updates.tsx";
 import { versionLabel } from "./version-label.ts";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
-import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
+import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { DICTATION_WORDS } from "./dictation.ts";
 import { useSpeechOn } from "./Dictation.tsx";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
@@ -30,47 +28,42 @@ import { useProvidersSection } from "./bots/ProvidersSection.tsx";
 import { defaultModelName } from "./bots/ModelsSection.tsx";
 import { useOpenClawPages } from "./bots/OpenClawSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
-import { shownAccounts, useAppAccessSection } from "./connections/AppAccess.tsx";
+import { useUsagePage } from "./settings/UsagePage.tsx";
+import { shownAccounts, useConnectionsSection } from "./connections/Connections.tsx";
 import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
-import { MACHINES_WORDS } from "./setup/machine-words.ts";
 import { AllowedSection } from "./bots/AllowedSection.tsx";
-import {
-  COMPUTER_USE_TITLE,
-  ComputerUsePage,
-  computerUseGone,
-  computerUseShown,
-} from "./settings/ComputerUsePage.tsx";
+import { ComputerUsePage, computerUseGone, computerUseShown } from "./settings/ComputerUsePage.tsx";
 import { QuietHoursRow } from "./bots/NotificationsRow.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { ALLOWED_LABEL } from "./bots/rule-words.ts";
 import { useLastVerified, useMachineChange } from "./machine-change.ts";
 import "./bots/bots.css";
-import {
-  OPENCLAW_UPDATES_HEADING,
-  OpenOpenClawUpdates,
-  UpdatesWithOpenClaw,
-} from "./bots/UpdateOpenClaw.tsx";
-import { machineName } from "./format.ts";
-import { useShowCommands, useShowThinking } from "./preferences.ts";
+import { OPENCLAW_UPDATES_HEADING, OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
 import { AppearanceModes, AppearanceSection } from "./appearance/AppearanceSection.tsx";
 import { CloseSettings } from "./settings-close.ts";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { CreditsPane } from "./CreditsPane.tsx";
+import { AdvancedPage } from "./settings/AdvancedPage.tsx";
+import { GeneralPage } from "./settings/GeneralPage.tsx";
 import { PageActionSlot, TitleRow } from "./settings/parts.tsx";
+import { UpdatesPage } from "./settings/UpdatesPage.tsx";
 import {
-  BackIcon,
+  ArrowBackIcon,
+  AudioLinesIcon,
+  BellIcon,
+  BlocksIcon,
   ChevronIcon,
-  EyeIcon,
-  LinkIcon,
-  MachineIcon,
+  CommandIcon,
+  DevicesIcon,
+  NodesIcon,
   PaletteIcon,
-  PhoneIcon,
-  RefreshIcon,
-  ScreenIcon,
+  ScreenPointerIcon,
+  SearchIcon,
   SettingsIcon,
   ShieldIcon,
-  UsageIcon,
+  TrendIcon,
+  UpdatesIcon,
 } from "./icons.tsx";
 
 // The width below which a section replaces the list instead of sitting beside it (bots.css).
@@ -89,8 +82,9 @@ function useNarrow(): boolean {
 }
 
 import {
+  COMPUTER_USE_TITLE,
   sectionNameOn,
-  sectionsOn,
+  settingsGroupsOn,
   SETTINGS_SECTIONS,
   SettingsSlotsContext,
   type SettingsSection,
@@ -135,29 +129,34 @@ export function gatewayWords(connection: ConnectionState): string {
 
 type Section = SettingsSection;
 
-/** Each section's mark in the list; on the engine the Gateway's place is Machines. */
+/** Each section's mark in the list; on the engine the Gateway's place is Computers. */
 function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
   switch (id) {
     case "accounts":
+      return <BlocksIcon />;
     case "access":
-      return <LinkIcon />;
+      return <NodesIcon />;
     case "usage":
-      return <UsageIcon />;
+      return <TrendIcon />;
     case "gateway":
-      return engine ? <MachineIcon /> : <ShieldIcon />;
+      return engine ? <DevicesIcon /> : <ShieldIcon />;
     case "allowed":
       return <ShieldIcon />;
     case "computer-use":
-      return <ScreenIcon />;
+      return <ScreenPointerIcon />;
     case "general":
       return <SettingsIcon />;
     case "appearance":
       return <PaletteIcon />;
+    case "notifications":
+      return <BellIcon />;
+    case "voice":
+      return <AudioLinesIcon />;
     case "updates":
-      return <RefreshIcon />;
+      return <UpdatesIcon />;
     // Not the gear: that is the Settings button's own mark (#3888).
     case "advanced":
-      return <EyeIcon />;
+      return <CommandIcon />;
   }
 }
 
@@ -294,36 +293,14 @@ function SwitchRow({
   );
 }
 
-/** "Show thinking" and "Show commands", both off by default (conversation.md, 7.11). */
-function ShownSwitches({ announce }: { announce: (text: string) => void }) {
-  const [commands, setCommands] = useShowCommands();
-  const [thinking, setThinking] = useShowThinking();
-  return (
-    <>
-      <SwitchRow
-        id="show-thinking"
-        label="Show thinking"
-        line="A bot's reasoning, when its model shares it."
-        note="Shows a bot's reasoning: Thought lines in the conversation, and its thinking while it works."
-        on={thinking}
-        onToggle={() => {
-          setThinking(!thinking);
-          announce(thinking ? "Thinking hidden" : "Thinking shown");
-        }}
-      />
-      <SwitchRow
-        id="show-commands"
-        label="Show commands"
-        line="Each action a bot takes, in the chat. Off, you see only what it says and asks."
-        note="When on, each action shows as a card with its command or call, in the chat and in the Computer tab."
-        on={commands}
-        onToggle={() => {
-          setCommands(!commands);
-          announce(commands ? "Commands hidden" : "Commands shown");
-        }}
-      />
-    </>
-  );
+/**
+ * Settings opened at a row: its control, in view. A control that can't take focus (switched off)
+ * leaves focus on the page's title, the row still in view.
+ */
+export function focusAtRow(row: HTMLElement, title: HTMLElement | null): void {
+  row.scrollIntoView?.({ block: "center" });
+  row.focus();
+  if (document.activeElement !== row) title?.focus({ preventScroll: true });
 }
 
 /** Dictate, on a host where it is the person's choice: off until they turn it on. */
@@ -350,95 +327,6 @@ function DictateSwitch({ announce }: { announce: (text: string) => void }) {
   );
 }
 
-/**
- * How long a bot's turn may run before Clawtrate stops it, in minutes; 50 by default (F-100),
- * edited in place on its row.
- */
-function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
-  const send = useCommand();
-  const state = useClawtrateState();
-  const minutes = state.turnLimitMinutes ?? 50;
-  // On the engine the limit is the engine's, for every turn whichever device started it.
-  const engine = state.connection.engine === true;
-  const [draft, setDraft] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const commit = () => {
-    if (draft === null) return;
-    const next = Number(draft);
-    if (!Number.isInteger(next) || next < 1 || next > 1440) {
-      setError("Use a whole number of minutes from 1 to 1440.");
-      return;
-    }
-    setError(null);
-    setDraft(null);
-    if (next === minutes) return;
-    void send({ type: "setTurnLimit", minutes: next }).then(
-      () => announce(`Replies stop after ${next} minutes`),
-      (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)),
-    );
-  };
-  return (
-    <>
-      <div className="b-row">
-        <span className="b-row-main">
-          <span>
-            <label htmlFor="turn-limit-input" id="turn-limit-label">
-              Stop a reply that runs longer than
-            </label>
-            <InfoTip id="turn-limit-note" about="stopping a long reply" />
-          </span>
-          <small>
-            {engine
-              ? "For every bot, whichever device started the reply."
-              : "For replies started on this device."}
-          </small>
-        </span>
-        <span className="turn-limit-field">
-          <input
-            id="turn-limit-input"
-            className="input"
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={1440}
-            step={1}
-            value={draft ?? String(minutes)}
-            data-testid="turn-limit"
-            // Its unit is part of its name: "minutes" beside it is hidden from a screen reader.
-            aria-labelledby="turn-limit-label turn-limit-unit"
-            aria-describedby="turn-limit-note"
-            aria-invalid={error ? true : undefined}
-            onChange={(event) => setDraft(event.target.value)}
-            onBlur={commit}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") commit();
-              // An edit Escape drops puts the saved value back, and Settings stays open.
-              if (event.key === "Escape" && draft !== null) {
-                event.preventDefault();
-                setDraft(null);
-                setError(null);
-              }
-            }}
-          />
-          <span aria-hidden="true" id="turn-limit-unit">
-            minutes
-          </span>
-        </span>
-      </div>
-      <InfoCard id="turn-limit-note">
-        {engine
-          ? `At the limit Clawtrate stops the reply so it doesn't hang. The reply ends with a note naming the limit; send a message to pick up where it left off. It applies to every reply on ${machineName(state.connection)}, whichever device started it.`
-          : "At the limit Clawtrate asks the gateway to stop the reply, so it doesn't hang. Once the gateway confirms, the reply ends with a note naming the limit. Send a message to pick up where it left off. It applies to replies this device starts."}
-      </InfoCard>
-      {error && (
-        <div className="form-error" role="alert">
-          {error}
-        </div>
-      )}
-    </>
-  );
-}
-
 export function Settings({
   connection,
   info,
@@ -448,6 +336,7 @@ export function Settings({
   initialSection,
   initialAccount = null,
   initialMachine = null,
+  initialRow = null,
   atOpenClaw = false,
   updateReading,
   onClose,
@@ -458,12 +347,14 @@ export function Settings({
   accounts: AccountsState;
   bots: readonly Bot[];
   waitingMessages: string;
-  /** The section to open on; otherwise Your plan (Accounts on a gateway). */
+  /** The section to open on; otherwise Usage (Accounts on a gateway). */
   initialSection: Section | null;
   /** With `initialSection` "accounts": the subscription whose page it opens on. */
   initialAccount?: string | null;
   /** With `initialSection` "gateway": the machine whose page it opens on. */
   initialMachine?: Machine["kind"] | null;
+  /** With `initialSection`: the row it opens at, by its test id, with focus on its control. */
+  initialRow?: string | null;
   /** With `initialSection` "updates": open at its OpenClaw section, with focus on its heading. */
   atOpenClaw?: boolean;
   updateReading: ReturnType<typeof useDesktopUpdateSnapshot>;
@@ -484,10 +375,17 @@ export function Settings({
     null;
   const holdsFocus = () => parts().some((part) => part?.contains(document.activeElement));
   const engine = connection.engine === true;
-  // App access: the engine's owner alone has accounts, and the section once there is one.
+  // Connections: the engine's owner alone has accounts, and the section once there is one.
   const googleAccounts = useClawtrateState().connections?.accounts;
-  const computerUse = computerUseShown(useClawtrateState());
   const accessShown = engine && shownAccounts(googleAccounts) !== null;
+  // A page is listed only where it has something in it: notifications and Dictate are the host's.
+  const bridge = useBridge();
+  const shown = {
+    access: accessShown,
+    computerUse: computerUseShown(useClawtrateState()),
+    notifications: bridge.notifications !== undefined,
+    voice: bridge.speech?.choice !== undefined,
+  };
   const [section, setSectionState] = useState<Section>(
     () => initialSection ?? (engine ? "usage" : "accounts"),
   );
@@ -514,10 +412,13 @@ export function Settings({
   };
   // Your iPhone's presses: each opens Computers at the bots' computer and presses its Make a code.
   const [phoneAsk, setPhoneAsk] = useState(0);
-  const setSection = (next: Section, phone = false) => {
+  // The subscription whose page Usage opened in Providers: its way back is to Usage.
+  const [fromUsage, setFromUsage] = useState<{ account: string } | null>(null);
+  const setSection = (next: Section, phone = false, fromUsage: string | null = null) => {
     // Focus the mounted heading during navigation, before the next key can reach a control.
     flushSync(() => {
       setSectionState(next);
+      setFromUsage(fromUsage === null ? null : { account: fromUsage });
       setPageState(null);
       setPane("section");
       if (phone) setPhoneAsk((n) => n + 1);
@@ -618,6 +519,9 @@ export function Settings({
       if (now !== opener && now !== null && now !== document.body) return;
       const current = find('.b-nav-item[aria-current="page"]');
       if (!sectionShown && current) return void current.focus();
+      // Opened at a row (search found it by its words): that row's control, in view.
+      const row = initialRow ? find(`[data-testid="${initialRow}"]`) : null;
+      if (row) return void focusAtRow(row, find("#b-section-title"));
       find("#b-section-title")?.focus();
     };
     if (typeof requestAnimationFrame !== "function") return void focusOpened();
@@ -691,18 +595,19 @@ export function Settings({
         requestAnimationFrame(() => find('.b-nav-item[aria-current="page"]')?.focus());
       }}
     >
-      <BackIcon />
+      <ArrowBackIcon />
     </button>
   );
   const backToChats = (
     <button
       type="button"
-      className="b-nav-back settings-close"
+      className="icon-button b-nav-back settings-close"
+      data-variant="quiet"
+      aria-label={slots ? "Back to chats" : "Back"}
       title={slots ? "Back to chats (Esc)" : "Back (Esc)"}
       onClick={onClose}
     >
-      <BackIcon />
-      {slots ? "Back to chats" : "Back"}
+      <ArrowBackIcon />
     </button>
   );
 
@@ -729,7 +634,16 @@ export function Settings({
     toNav,
     shown: section === "accounts",
     initialShown: initialAccount,
+    asked: fromUsage,
+    onAskedBack: () => {
+      const { account } = fromUsage!;
+      setSection("usage");
+      // The row that opened it: on the page, or on a bot's own.
+      const row = CSS.escape(account);
+      find(`[data-plan="${row}"], [data-page="usage-${row}"]`)?.focus();
+    },
     onClose,
+    onUsage: () => setSection("usage"),
   });
   const showGatewayBot = useClawtrateState().showGatewayBot === true;
   const openClawPages = useOpenClawPages({
@@ -749,7 +663,16 @@ export function Settings({
     toNav,
     shown: sectionShown,
   });
-  const appAccess = useAppAccessSection({
+  const usagePage = useUsagePage({
+    title: usageSection.title,
+    bots,
+    active: engine && section === "usage",
+    shown: sectionShown,
+    away: fromUsage !== null,
+    toNav,
+    onOpenAccount: (account) => setSection("accounts", false, account),
+  });
+  const connections = useConnectionsSection({
     bots,
     back: toNav,
     announce,
@@ -763,7 +686,7 @@ export function Settings({
       aria-label={`Back to ${sectionName(section, SETTINGS_SECTIONS.find(([id]) => id === section)?.[1] ?? ACCESS_WORDS.section)}`}
       onClick={closePage}
     >
-      <BackIcon />
+      <ArrowBackIcon />
     </button>
   );
   // On the engine this section is Machines: where the bots live, the other machines, and phones.
@@ -781,8 +704,12 @@ export function Settings({
     announce,
     initialMachine,
     phoneAsk,
+    onPhone: () => setSection("gateway", true),
   });
 
+  // This copy's version, beside Updates in the list and on its page. A Beta build numbered with
+  // three numbers shows its channel beside the number, as Updates does (F-561).
+  const footVersion = versionLabel(info.version, info.runningTrack ?? null);
   const sectionView = (): SectionView => {
     if (page !== null) {
       const title = SETTINGS_PAGES[page][1];
@@ -821,14 +748,29 @@ export function Settings({
         return {
           title: "General",
           back: toNav,
+          body: <GeneralPage announce={announce} />,
+          foot: null,
+        };
+      case "notifications":
+        return {
+          title: "Notifications",
+          back: toNav,
           body: (
-            <div className="settings-cards settings-general">
-              <h4 className="b-group">Conversation</h4>
+            <div className="settings-cards settings-notifications">
+              <QuietHoursRow announce={announce} />
+            </div>
+          ),
+          foot: null,
+        };
+      case "voice":
+        return {
+          title: "Voice",
+          back: toNav,
+          body: (
+            <div className="settings-cards settings-voice">
               <div className="facts settings-card">
-                <TurnLimitRow announce={announce} />
                 <DictateSwitch announce={announce} />
               </div>
-              <QuietHoursRow announce={announce} />
             </div>
           ),
           foot: null,
@@ -836,14 +778,14 @@ export function Settings({
       case "appearance":
         return { title: "Appearance", back: toNav, body: <AppearanceSection />, foot: null };
       case "usage":
-        return usageSection;
+        return engine ? usagePage : usageSection;
       case "access":
-        return appAccess;
+        return connections;
       case "computer-use":
         return {
           title: COMPUTER_USE_TITLE,
           back: toNav,
-          body: <ComputerUsePage announce={announce} />,
+          body: <ComputerUsePage announce={announce} openBot={onOpenBot} />,
           foot: null,
         };
       case "allowed":
@@ -858,15 +800,7 @@ export function Settings({
           title: "Updates",
           back: toNav,
           foot: null,
-          body: (
-            <UpdatesWithOpenClaw
-              filled={
-                filledUpdate(shownUpdateAction(updateReading.snapshot, updateReading.pending)) ===
-                "openclaw"
-              }
-              app={<Updates waitingMessages={waitingMessages} {...updateReading} />}
-            />
-          ),
+          body: <UpdatesPage waitingMessages={waitingMessages} {...updateReading} />,
         };
       case "gateway":
         return engine ? enginePane : { title: "Gateway", back: toNav, body: null, foot: null };
@@ -877,19 +811,7 @@ export function Settings({
           title: "Advanced",
           back: toNav,
           foot: null,
-          body: (
-            <div className="settings-cards settings-advanced">
-              <div className="facts settings-card">
-                <ShownSwitches announce={announce} />
-                <OpenRow
-                  name={SETTINGS_PAGES.credits[1]}
-                  page="credits"
-                  onOpen={() => openPage("credits")}
-                  testId="credits-open"
-                />
-              </div>
-            </div>
-          ),
+          body: <AdvancedPage announce={announce} onOpenCredits={() => openPage("credits")} />,
         };
     }
   };
@@ -931,71 +853,63 @@ export function Settings({
     </div>
   );
 
-  // A Beta build numbered with three numbers shows its channel beside the number, as Updates
-  // does (F-561).
-  const footVersion = versionLabel(info.version, info.runningTrack ?? null);
-
   // A one-pane window shows the list or the section: the shell is told which.
   const onPane = slots?.onPane;
   useLayoutEffect(() => onPane?.(pane), [onPane, pane]);
 
+  const searchKeys = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "") ? "⌘K" : "Ctrl+K";
   const nav = (
     <nav className="b-nav" aria-label="Settings" ref={navRef}>
-      {backToChats}
-      <h2 id="settings-title">Settings</h2>
-      {sectionsOn(engine).map(([id, label]) => (
-        <Fragment key={id}>
-          <button
-            type="button"
-            className="b-nav-item"
-            aria-current={id === section ? "page" : undefined}
-            onClick={() => setSection(id)}
-          >
-            <SectionIcon id={id} engine={engine} />
-            <span>{sectionName(id, label)}</span>
-            <ChevronIcon className="b-nav-chevron" />
-          </button>
-          {id === "accounts" && accessShown && (
+      <div className="b-nav-head">
+        {backToChats}
+        <h2 id="settings-title">Settings</h2>
+      </div>
+      {slots?.openSearch && (
+        <button
+          type="button"
+          className="b-nav-search"
+          aria-keyshortcuts={searchKeys === "⌘K" ? "Meta+K" : "Control+K"}
+          onClick={slots.openSearch}
+        >
+          <SearchIcon />
+          <span>Search settings</span>
+          <kbd aria-hidden="true">{searchKeys}</kbd>
+        </button>
+      )}
+      {settingsGroupsOn(engine, shown).map(([group, entries]) => (
+        <div
+          key={group}
+          className="b-nav-group"
+          role="group"
+          aria-labelledby={`settings-group-${group}`}
+        >
+          <h3 id={`settings-group-${group}`}>{group}</h3>
+          {entries.map(([id, label]) => (
             <button
+              key={id}
               type="button"
               className="b-nav-item"
-              aria-current={section === "access" ? "page" : undefined}
-              onClick={() => setSection("access")}
+              aria-current={id === section ? "page" : undefined}
+              aria-describedby={id === "updates" ? "settings-version-said" : undefined}
+              onClick={() => setSection(id)}
             >
-              <SectionIcon id="access" engine={engine} />
-              <span>{ACCESS_WORDS.section}</span>
+              <SectionIcon id={id} engine={engine} />
+              <span>{sectionName(id, label)}</span>
+              {id === "updates" && (
+                <>
+                  <span className="b-nav-version" data-testid="settings-version" aria-hidden="true">
+                    {footVersion}
+                  </span>
+                  <span id="settings-version-said" hidden>
+                    Version {footVersion}
+                  </span>
+                </>
+              )}
               <ChevronIcon className="b-nav-chevron" />
             </button>
-          )}
-          {id === "allowed" && computerUse && (
-            <button
-              type="button"
-              className="b-nav-item"
-              aria-current={section === "computer-use" ? "page" : undefined}
-              onClick={() => setSection("computer-use")}
-            >
-              <SectionIcon id="computer-use" engine={engine} />
-              <span>{COMPUTER_USE_TITLE}</span>
-              <ChevronIcon className="b-nav-chevron" />
-            </button>
-          )}
-          {engine && id === "gateway" && (
-            <button
-              type="button"
-              className="b-nav-item"
-              data-testid="settings-your-phone"
-              onClick={() => setSection("gateway", true)}
-            >
-              <PhoneIcon />
-              <span>{MACHINES_WORDS.yourPhone}</span>
-              <ChevronIcon className="b-nav-chevron" />
-            </button>
-          )}
-        </Fragment>
+          ))}
+        </div>
       ))}
-      <p className="b-nav-foot" data-testid="settings-version">
-        Clawtrate {footVersion}
-      </p>
     </nav>
   );
   const sectionPart = (

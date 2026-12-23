@@ -5,6 +5,8 @@ import { DatabaseSync } from "node:sqlite";
 export const LIBRARY_MIGRATION = 93;
 /** What each run used, kept apart from its task (`turns/use.ts`). */
 export const RUN_USE_MIGRATION = 98;
+/** The migration that made the bot teams' tables (`bots/teams.ts`). */
+export const BOT_TEAMS_MIGRATION = 100;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -1816,6 +1818,45 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
           AND (messages.id IS NULL OR messages.source IS NULL)
           AND (turn_usage.turn_id IS NOT NULL OR (messages.handed_at IS NOT NULL
             AND runs.place = 1 AND runs.failure_kind IS NOT 'engine-restarted'));
+    `,
+  },
+  {
+    version: 99,
+    // When a call that waited was given the reply: whose words with no person are goes by it. Null
+    // for one given before this.
+    sql: "ALTER TABLE handoffs ADD COLUMN given_at INTEGER;",
+  },
+  {
+    version: BOT_TEAMS_MIGRATION,
+    // The bot teams (`bots/teams.ts`): each team, its bots with what each does there, and the chats
+    // begun with it. A team whose lead was deleted for good has none until a person chooses one. A
+    // chat keeps the bots and the way of talking it began with; its lead is its task's own bot.
+    sql: `
+      CREATE TABLE bot_teams (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        goal TEXT,
+        lead_bot_id TEXT,
+        route TEXT NOT NULL CHECK (route IN ('lead', 'open')),
+        example TEXT,
+        revision INTEGER NOT NULL DEFAULT 1,
+        removed_at INTEGER
+      );
+      CREATE TABLE bot_team_members (
+        team_id TEXT NOT NULL REFERENCES bot_teams (id),
+        bot_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        PRIMARY KEY (team_id, bot_id)
+      );
+      CREATE INDEX bot_team_members_by_bot ON bot_team_members (bot_id);
+      CREATE TABLE bot_team_chats (
+        task_id TEXT PRIMARY KEY,
+        team_id TEXT NOT NULL REFERENCES bot_teams (id),
+        route TEXT NOT NULL CHECK (route IN ('lead', 'open')),
+        members_json TEXT NOT NULL
+      );
+      CREATE INDEX bot_team_chats_by_team ON bot_team_chats (team_id);
     `,
   },
 ];

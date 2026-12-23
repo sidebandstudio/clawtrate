@@ -2,24 +2,11 @@
 - region "General":
   - button "Back to settings"
   - heading "General" [level=3]
-  - heading "Conversation" [level=4]
-  - text: Stop a reply that runs longer than
-  - button "About stopping a long reply"
-  - text: For every bot, whichever device started the reply.
-  - spinbutton "Stop a reply that runs longer than minutes": "50"
-  - heading "Notifications" [level=4]
-  - text: Notifications on this Mac
-  - button "About Notifications on this Mac"
-  - text: System alerts for every bot and task.
-  - switch "Notifications on this Mac" [checked]
-  - text: Quiet hours
-  - button "About Quiet hours"
-  - text: No notifications on this device between two times.
-  - switch "Quiet hours" [checked]
-  - group "Quiet hours":
-    - text: From
-    - textbox "From": 22:00
-    - text: To
-    - textbox "To": 08:00
+  - group "Conversation":
+    - heading "Conversation" [level=4]
+    - text: Stop a reply that runs longer than
+    - button "About stopping a long reply"
+    - text: For every bot, whichever device started the reply.
+    - spinbutton "Stop a reply that runs longer than minutes": "50"
   - status
 - status

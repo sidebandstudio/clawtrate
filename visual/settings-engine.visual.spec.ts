@@ -7,6 +7,7 @@ import { test, type Page } from "@playwright/test";
 import {
   NO_FAST_MODE,
   type Bot,
+  type BotBinding,
   type ClawtrateState,
   type GatewayAccount,
 } from "../packages/core/src/index.ts";
@@ -119,6 +120,42 @@ async function onEngine(page: Page, bound = false, listed = false) {
       },
     }));
   }, shown);
+}
+
+/** Every bot runs on Codex's own, as each bot the engine has runs on one. */
+async function allOnCodex(page: Page) {
+  await page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        bindings: state.bots.map((bot) => ({
+          botId: bot.id,
+          primary: "codex/default@codex:codex",
+          provider: "codex",
+          model: "default",
+          account: "codex:codex",
+          mode: "account" as const,
+          fallbacks: null,
+          suffixLost: false,
+          accountMissing: false,
+          effort: null,
+          order: null,
+          evidence: {
+            status: "none",
+            error: null,
+            checkedAt: null,
+            lastMatchAt: null,
+            lostAt: null,
+          } as BotBinding["evidence"],
+          fallbacksUnwritten: false,
+        })),
+      },
+    }));
+  });
 }
 
 /** Otto's record says `permissions`; a write the fixture takes is the record's from then on. */
@@ -240,17 +277,10 @@ async function runLimit(page: Page, runsADay: number | null, used: number, later
 
 const openSettings = (page: Page, ...path: string[]) => inSettings(page, "dark", path);
 
-/** Your plan, with What used your plans open; `usage` names the fixture's answer. */
-async function openUse(page: Page, usage = "") {
-  const settings = await inSettings(page, "dark", ["Your plan"], `&usage=${usage}`);
-  await settings.getByRole("button", { name: "What used your plans", exact: true }).click();
-  await expect(settings.getByTestId("runs-note")).toBeVisible();
-  return settings;
-}
-
 async function inSettings(page: Page, theme: Theme, path: string[], more = "") {
   await openFixture(page, `${ADMIN}${more}`, theme);
   await onEngine(page);
+  if (path.includes("Providers")) await allOnCodex(page);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await expect(settings.first()).toBeVisible();
@@ -327,7 +357,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
 
     test("Subscriptions: an agent that couldn't be checked, with Check again", async ({ page }) => {
-      const settings = await openSettings(page, "Subscriptions");
+      const settings = await openSettings(page, "Providers");
       await page.evaluate(() => {
         const { clawtrateFixture } = window as unknown as {
           clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
@@ -358,7 +388,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("Subscriptions: Check again keeps focus while it looks, then gives it to the row", async ({
       page,
     }) => {
-      const settings = await openSettings(page, "Subscriptions");
+      const settings = await openSettings(page, "Providers");
       // Codex couldn't be checked, and the look Check again asks for waits until the test ends it.
       await page.evaluate(() => {
         const fixture = (window as unknown as { clawtrateFixture: Record<string, unknown> })
@@ -412,10 +442,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.locator('[data-account="codex:codex"]')).toBeFocused();
     });
 
-    test("#3706: Your plan: the limits alone, each plan's card beside its agent's logo", async ({
+    test("#3706: Usage: the limits alone, each plan's card beside its agent's logo", async ({
       page,
     }) => {
-      const settings = await openSettings(page, "Your plan");
+      const settings = await openSettings(page, "Usage");
       // The engine's subscriptions, as its client folds their limits.
       await page.evaluate(() => {
         const { clawtrateFixture } = window as unknown as {
@@ -448,63 +478,17 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           },
         }));
       });
-      await expect(settings.getByRole("heading", { name: "Limits" })).toBeVisible();
-      await expect(settings.getByText(/Budgets|By bot/)).toHaveCount(0);
+      await expect(settings.getByRole("heading", { name: "Plan limits" })).toBeVisible();
+      await expect(settings.getByText("Budgets")).toHaveCount(0);
       // One card, for the one plan the engine lists; Claude Code's limits belong to no plan here.
       const card = settings.getByTestId("limit");
       await expect(card).toHaveCount(1);
       await expect(card).toHaveAttribute("data-account", "codex:codex");
-      await expect(card.locator('.agent-tile[data-logo="codex"] svg')).toBeVisible();
-      await expect(card.locator(".c-limit-which")).toHaveText("Your ChatGPT plan");
-      await expect(card.locator(".c-limit-big")).toHaveText("64%");
+      await expect(card.locator('.sp-icon[data-logo="codex"] img')).toBeVisible();
+      await expect(card.locator(".u-plan-name b")).toHaveText("Codex");
+      // #4655: what is left of it, 36% of 64% used.
+      await expect(card.locator(".u-quota b")).toHaveText("36%");
       await picture(page, `settings-engine-usage-dark-${size.name}.png`);
-    });
-
-    test("#4318: What used your plans: each bot's, task's, routine's or source's share of a plan, and what reported nothing", async ({
-      page,
-    }) => {
-      const settings = await openUse(page);
-      const rows = settings.getByTestId("use-row");
-      await expect(settings.getByTestId("use-card")).toHaveCount(1);
-      await expect(settings.locator(".c-use-plan")).toHaveText("Your ChatGPT plan");
-      await expect(rows).toHaveText([
-        "Pip13 runs · 1 not reported62%",
-        "Otto10 runs · 1 reported only part38%",
-        "Marlow2 runsNot reported",
-      ]);
-      await picture(page, `settings-engine-use-bot-dark-${size.name}.png`);
-      const by = (name: string) => settings.getByRole("radio", { name, exact: true }).click();
-      await by("Task");
-      await expect(rows).toHaveCount(6);
-      await expect(rows.first()).toHaveText("Draft the spring newsletterPip · 9 runs43%");
-      // Apart from the count beside it, whichever way the name reads.
-      await expect(rows.first().locator("small bdi")).toHaveText("Pip");
-      await expect(rows.nth(4)).toHaveText("Rename the photo foldersOtto · 1 runUnder 1%");
-      await picture(page, `settings-engine-use-task-dark-${size.name}.png`);
-      await by("Source");
-      await expect(rows.first()).toHaveText("Your messages20 runs · 1 not reported74%");
-      await by("Routine");
-      await expect(rows).toHaveCount(2);
-    });
-
-    test("#4318: What used your plans, in its first week, says from when it counts", async ({
-      page,
-    }) => {
-      const settings = await openUse(page, "firstweek");
-      await expect(settings.getByTestId("runs-note")).toContainText(
-        /^Shares of what your bots used, not of your plan's limit\. Counted from [A-Z][a-z]{2} \d+, when Clawtrate started keeping this\./,
-      );
-      await picture(page, `settings-engine-use-first-week-dark-${size.name}.png`);
-    });
-
-    test("#4318: What used your plans, from an engine that doesn't keep it, counts the runs", async ({
-      page,
-    }) => {
-      const settings = await openUse(page, "countsonly");
-      await expect(settings.getByRole("radio")).toHaveText(["Bot", "Routine", "Source"]);
-      await expect(settings.getByTestId("run-row")).toHaveText(["Pip13", "Otto10", "Marlow2"]);
-      await expect(settings.getByTestId("plan-use")).toContainText("25 runs in the last 7 days");
-      await expect(settings.getByTestId("plan-use")).not.toContainText("%");
     });
 
     test("Updates: the app's own alone", async ({ page }) => {
@@ -738,8 +722,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("Subscriptions: each through its program, beside that program's logo", async ({
       page,
     }) => {
-      const settings = await inSettings(page, "light", ["Subscriptions"]);
-      await expect(settings.locator('.b-choice .agent-tile[data-logo="codex"] svg')).toBeVisible();
+      const settings = await inSettings(page, "light", ["Providers"]);
+      await expect(settings.locator('.b-choice [data-logo="codex"] img')).toBeVisible();
       await expect(settings.locator('.b-logo[data-logo="none"]')).toHaveCount(0);
       await picture(page, `settings-engine-accounts-light-${size.name}.png`);
     });

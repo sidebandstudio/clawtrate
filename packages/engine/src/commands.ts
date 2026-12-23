@@ -4,6 +4,7 @@ import { MAKE_DECIDERS } from "./bots/make.ts";
 import { OWN_SETTING_DECIDERS } from "./bots/own-settings.ts";
 import { RUN_SETTING_DECIDERS } from "./bots/run-settings.ts";
 import { BOT_DECIDERS, missingFolderLine } from "./bots/record.ts";
+import { BOT_TEAM_DECIDERS } from "./bots/teams.ts";
 import { BRIEF_DECIDERS } from "./briefs/commands.ts";
 import { PROPOSE_DECIDERS } from "./briefs/propose.ts";
 import { CALL_DECIDERS, finishedCut } from "./calls/record.ts";
@@ -147,6 +148,7 @@ const BUILT_IN: Record<string, Decider> = {
   ...OWN_SETTING_DECIDERS,
   ...RUN_SETTING_DECIDERS,
   ...BOT_COMMANDS_DECIDERS,
+  ...BOT_TEAM_DECIDERS,
   ...IMPORT_DECIDERS,
   ...IMPORT_WORK_DECIDERS,
   ...IMPORT_SETTLE_DECIDERS,

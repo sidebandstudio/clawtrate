@@ -135,6 +135,8 @@ export function App({
   );
   const [openSection, setOpenSection] = useState<SettingsSection | null>(null);
   const [atOpenClaw, setAtOpenClaw] = useState(false);
+  // The row search found it by, opened at.
+  const [openRow, setOpenRow] = useState<string | null>(null);
   // With Providers: the subscription whose page it opens on.
   const [openAccount, setOpenAccount] = useState<string | null>(null);
   // With Machines: the machine whose page it opens on.
@@ -151,19 +153,23 @@ export function App({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsOpened, setSettingsOpened] = useState(0);
   const settingsOpener = useRef<HTMLElement | null>(null);
-  const openSettings = useCallback((section?: SettingsSection, openClaw = false) => {
-    setOpenSection(section ?? null);
-    setAtOpenClaw(openClaw);
-    setOpenAccount(null);
-    setOpenMachine(null);
-    const active = document.activeElement as HTMLElement | null;
-    // Asked for again while it is shown: it opens afresh, and Back still returns to where it was.
-    setSettingsOpen((open) => {
-      if (!open) settingsOpener.current = active && active !== document.body ? active : null;
-      return true;
-    });
-    setSettingsOpened((n) => n + 1);
-  }, []);
+  const openSettings = useCallback(
+    (section?: SettingsSection, openClaw = false, row: string | null = null) => {
+      setOpenSection(section ?? null);
+      setAtOpenClaw(openClaw);
+      setOpenRow(row);
+      setOpenAccount(null);
+      setOpenMachine(null);
+      const active = document.activeElement as HTMLElement | null;
+      // Asked for again while it is shown: it opens afresh, and Back still returns to where it was.
+      setSettingsOpen((open) => {
+        if (!open) settingsOpener.current = active && active !== document.body ? active : null;
+        return true;
+      });
+      setSettingsOpened((n) => n + 1);
+    },
+    [],
+  );
   const closeSettings = useCallback(() => {
     setSettingsOpen(false);
     const opener = settingsOpener.current;
@@ -305,6 +311,7 @@ export function App({
       initialSection={openSection}
       initialAccount={openAccount}
       initialMachine={openMachine}
+      initialRow={openRow}
       atOpenClaw={atOpenClaw}
       onClose={closeSettings}
       onOpenBot={screen === "shell" ? openBot : null}

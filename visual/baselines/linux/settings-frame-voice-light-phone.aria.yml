@@ -1,0 +1,10 @@
+- status
+- region "Voice":
+  - button "Back to settings"
+  - heading "Voice" [level=3]
+  - text: Dictate
+  - button "About Dictate"
+  - text: "In testing: say a message instead of typing it, on this Mac."
+  - switch "Dictate"
+  - status
+- status

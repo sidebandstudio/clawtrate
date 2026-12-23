@@ -85,6 +85,9 @@ const READ_ONLY_COMMANDS = new Set([
   "readBotJob",
   "readExchange",
   "readStepRaw",
+  // Settings opens on Usage, which reads what the bots used.
+  "readUsageHistory",
+  "readUsageLimits",
   "refreshAccounts",
 ]);
 const allowedRead = (command: Sent) =>

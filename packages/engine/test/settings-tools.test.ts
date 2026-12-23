@@ -1,4 +1,4 @@
-// The Clawtrate tools of Settings › Subscriptions and a bot's model, run as the tool endpoint runs
+// The Clawtrate tools of Settings › Providers and a bot's model, run as the tool endpoint runs
 // them, on a record of their own and the engine's agents' programs over stand-ins: scripted agents
 // whose looks answer what the check says. Nothing is signed in, looked at or started for real.
 import { chmodSync, existsSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
@@ -212,7 +212,7 @@ async function settings(
   };
 }
 
-describe("a bot's tools for Settings › Subscriptions", () => {
+describe("a bot's tools for Settings › Providers", () => {
   it("#4093: lists each subscription with its sign-in, its models and the bots on it", async () => {
     const s = await settings({ claude: true, codex: false });
     const text = await s.run(listSubscriptions, {});
@@ -489,7 +489,7 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     await s.run(listSubscriptions, {});
     expect(await s.run(setBotModel, { subscription: "codex", model: "default" })).toBe(
       "Ada now runs on your ChatGPT plan\u00a0·\u00a0Default, Codex's own choice of model. Your ChatGPT plan\u00a0·\u00a0Default is not signed in, so Ada can't " +
-        "answer until the person signs it in from Settings › Subscriptions.",
+        "answer until the person signs it in from Settings.",
     );
   });
 
@@ -678,7 +678,7 @@ describe("a bot adds a named subscription", () => {
     const id = String(/, id (\S+), /.exec(String(text))?.[1]);
     expect(text).toBe(
       `Added your ChatGPT plan\u00a0·\u00a0Side, id ${id}, in a new, empty folder Clawtrate made for it. It isn't ` +
-        "signed in yet: the person signs it in from Settings › Subscriptions. No bot runs on it.",
+        "signed in yet: the person signs it in from Settings. No bot runs on it.",
     );
     // The one write, as Settings' Add sends it, but with the bot and its task.
     expect(s.committed).toEqual([
@@ -741,9 +741,7 @@ describe("a bot adds a named subscription", () => {
     // Words sign_in_agent doesn't take, as a paired device's or a routine's.
     const theirs = { ...s.context(), ownerOnly: () => false };
     const text = String(await s.run(addSubscription, { agent: "codex", name: "Side" }, theirs));
-    expect(text).toContain(
-      "It isn't signed in yet: the person signs it in from Settings › Subscriptions.",
-    );
+    expect(text).toContain("It isn't signed in yet: the person signs it in from Settings.");
     expect(text).not.toContain("sign_in_agent");
   });
 
@@ -766,13 +764,11 @@ describe("a bot adds a named subscription", () => {
       /so Ada can't answer until it is signed in: open its sign-in page with sign_in_agent\.$/,
     );
     expect(await move(false)).toMatch(
-      /so Ada can't answer until the person signs it in from Settings › Subscriptions\.$/,
+      /so Ada can't answer until the person signs it in from Settings\.$/,
     );
     // Nor where the engine can't start its sign-in here.
     s.canSign.delete("codex");
-    expect(await move(true)).toMatch(
-      /until the person signs it in from Settings › Subscriptions\.$/,
-    );
+    expect(await move(true)).toMatch(/until the person signs it in from Settings\.$/);
   });
 
   it("#4119: add_subscription adds at most one a turn, only in a turn the person's own message started", async () => {
@@ -978,7 +974,7 @@ describe("a bot adds a named subscription", () => {
     };
     expect(ADD_UNDO_REFUSALS.inUse("Your ChatGPT plan\u00a0·\u00a0Side")).toBe(
       "Your ChatGPT plan\u00a0·\u00a0Side is signed in or a bot has run on it since, so this can't be undone. Remove it in " +
-        "Settings › Subscriptions instead.",
+        "Settings instead.",
     );
     // A bot on it.
     const moved = s.commit("bot.update", { botId: "bo", agent: "codex", subscription: id });

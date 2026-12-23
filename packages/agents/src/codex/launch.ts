@@ -1,12 +1,12 @@
 // How Codex is started. Nothing else in the adapter decides it.
 
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { win32 } from "node:path";
 import type { AskOnceInput, NameTaskInput, OpenSessionInput } from "../adapter.ts";
 import { askPrompt } from "../ask.ts";
 import { isProgram, programOnPath } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
-import { type BotRules, canTurnOff, isAboutServer, ruleKind } from "../rules.ts";
+import { type BotRules, canTurnOff, isAboutServer, ownSettingsOnly, ruleKind } from "../rules.ts";
 import { TOOL_CALL_LIMIT_MS, TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { CODEX_STANDARD_TIER } from "./models.ts";
 import type { PlanType } from "./protocol/PlanType.ts";
@@ -136,6 +136,20 @@ export function codexRuleArgs(
 }
 
 /**
+ * For a bot with rules (`ownSettingsOnly`), the settings that keep Codex to the person's own, hooks
+ * included: the bot's folder is untrusted for this start alone, and no folder above it is searched.
+ * Codex looks a folder up by its real path first, then as it is written.
+ */
+function codexFolderArgs({ rules, cwd }: Pick<OpenSessionInput, "rules" | "cwd">): string[] {
+  if (!ownSettingsOnly("codex", rules)) return [];
+  const real = existsSync(cwd) ? realpathSync.native(cwd) : cwd;
+  const folders = [...new Set([real, cwd])].map(
+    (folder) => `${JSON.stringify(folder)}={trust_level="untrusted"}`,
+  );
+  return ["-c", `projects={${folders.join(",")}}`, "-c", "project_root_markers=[]"];
+}
+
+/**
  * `codex app-server` from the person's PATH (or `codexPath`), in the session's folder, with the
  * session's environment. Codex's home is set only when the session names one; otherwise it runs
  * on the person's own settings. With rules, `listed` is the person's enabled tool servers.
@@ -172,6 +186,7 @@ export function codexLaunch(
   }
   // After the engine's server, so a rule can turn it off too.
   args.push(...codexRuleArgs(input.rules, listed, input.toolServer !== undefined));
+  args.push(...codexFolderArgs(input));
   const command = codexPath ?? "codex";
   if (host.platform !== "win32") return { command, args, cwd: input.cwd, env };
   return {
@@ -227,7 +242,7 @@ const NO_PLUGINS = [
 ];
 
 /** Where a one-call program runs, and with what. */
-type CallPlace = Pick<NameTaskInput, "env" | "home" | "cwd">;
+type CallPlace = Pick<NameTaskInput, "env" | "home" | "cwd" | "rules">;
 
 /** `codex` with `args`, from the person's PATH (or `codexPath`), as this host starts it. */
 function codexCall(
@@ -258,7 +273,7 @@ export function codexToolServerList(
   host: LaunchHost = THIS_HOST,
   every = false,
 ): ProgramCall {
-  const args = [...(every ? [] : NO_PLUGINS), "mcp", "list", "--json"];
+  const args = [...(every ? [] : NO_PLUGINS), ...codexFolderArgs(input), "mcp", "list", "--json"];
   return codexCall(args, input, "", codexPath, host);
 }
 
@@ -311,7 +326,7 @@ export function codexNameCall(
   codexPath?: string,
   host: LaunchHost = THIS_HOST,
 ): ProgramCall {
-  const args = codexExecArgs(toolServers, codexNameModel(input), []);
+  const args = codexExecArgs(toolServers, codexNameModel(input), codexFolderArgs(input));
   return codexCall(args, input, namePrompt(input.text), codexPath, host);
 }
 

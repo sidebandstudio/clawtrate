@@ -153,6 +153,10 @@ export interface QueryLike extends AsyncIterable<SDKMessage> {
   /** Merges into the flag-tier settings of the live session: the effort and the fast mode here. */
   applyFlagSettings(settings: Parameters<Query["applyFlagSettings"]>[0]): Promise<void>;
   supportedModels(): Promise<ModelInfo[]>;
+  /** The data behind `/usage`. Experimental, so its answer is read as unknown. */
+  usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?(options: {
+    readonly skipBehaviors: true;
+  }): Promise<unknown>;
   /**
    * The answer to the start request the SDK sent when the query opened, kept by the SDK: asking
    * for it sends nothing more. Its `commands` are what Claude Code offers by name.

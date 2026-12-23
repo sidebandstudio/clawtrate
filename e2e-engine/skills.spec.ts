@@ -59,7 +59,7 @@ async function chooseSkill(page: Page, typed: string, name: string) {
   await expect(page.getByTestId("token-chip")).toContainText(`/${name}`);
 }
 
-test("F-071 F-070: / lists the bot's skills by name and its agent's commands, a chosen skill goes to the agent with the words, and @ lists the bots", async ({
+test("F-071 F-070: / lists the bot's skills by name and its agent's commands, a chosen skill goes to the agent with the words, and @ lists the other bots", async ({
   page,
 }) => {
   await ownTask(page, "Say hello");
@@ -106,7 +106,8 @@ test("F-071 F-070: / lists the bot's skills by name and its agent's commands, a 
     .getByRole("listbox", { name: "Mention a bot, routine or task" })
     .getByRole("option");
   await expect(mentions.filter({ hasText: "@Marlow" })).toContainText("Bot");
-  await expect(mentions.filter({ hasText: /Bot$/ })).toHaveText([/^@Otto/, /^@Marlow/]);
+  // Otto's own task: a message there reaches Otto already, so he isn't listed.
+  await expect(mentions.filter({ hasText: /Bot$/ })).toHaveText([/^@Marlow/]);
   await page.keyboard.press("Escape");
   await composer(page).fill("");
 });

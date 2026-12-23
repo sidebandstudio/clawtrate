@@ -1830,8 +1830,10 @@ describe.each(ROWS)(
       e.ok("turn.begin", { turnId: turn.id, subscriptionId: "codex" });
       e.ok("turn.hand", { turnId: turn.id });
       // Handed as the runner hands it, then published from what it was handed.
-      const handed = handBrief(e.record(), { botId: "ada", taskId, turnId: turn.id }, (payload) =>
-        e.ok("brief.hand", payload),
+      const handed = handBrief(
+        e.record(),
+        { botId: "ada", taskId, turnId: turn.id, asksChanges: false },
+        (payload) => e.ok("brief.hand", payload),
       );
       expect(handed?.overnight).toEqual([
         expect.objectContaining({
@@ -2466,6 +2468,42 @@ describe.each(PINNED)(
       };
       await check(older);
       await check(await app(dir, port, taskId));
+    });
+  },
+);
+
+// No release knows a bot team (#4322): one made, changed and removed while an app is connected
+// changes nothing it holds, and the lead's task goes on as any other.
+describe.each(PINNED)(
+  "$tag, connected while a bot team is made, changed and removed",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4322: keeps its bots and tasks as they are, throws nothing, and goes on with the lead's task", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      addBot(e.path, "bo", "codex");
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      const before = await holding(older);
+      const members = [
+        { botId: "ada", role: "Plans" },
+        { botId: "bo", role: "Digs" },
+      ];
+      const made = { name: "Garden", goal: "Grow beans.", leadBotId: "ada", members };
+      const teamId = e.ok("botTeam.create", made).receipt.made[0];
+      e.ok("botTeam.update", { teamId, revision: 1, goal: "Grow peas." });
+      e.ok("botTeam.remove", { teamId });
+      e.ok("botTeam.restore", { teamId });
+      // The message comes after all of it: once it is drawn, the app was sent whatever a team sends.
+      e.ok("message.send", { taskId, text: "Plan the beds" });
+      const sent = e.record().snapshot(taskId).messages[0]!.id;
+      await older.look((seen) => [...seen.history, ...seen.outbox].includes(sent));
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state).toEqual({ ...before, tasks: state.tasks });
+      expect(state.tasks.ada).toContain(taskId);
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
     });
   },
 );

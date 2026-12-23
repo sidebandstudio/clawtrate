@@ -123,7 +123,15 @@ function SentItem({
   );
 }
 
-function NoteItem({ lead, who, children }: { lead: ReactNode; who: string; children: ReactNode }) {
+export function NoteItem({
+  lead,
+  who,
+  children,
+}: {
+  lead: ReactNode;
+  who: string;
+  children: ReactNode;
+}) {
   return (
     <li className="exchange-item">
       {lead}
@@ -412,7 +420,7 @@ export function BotMessageCardView({
 }
 
 /** The folded line of a message between bots: a Clawling, the verb, who, the first line, the state. */
-function LineSummary({
+export function LineSummary({
   bot,
   face,
   verb,
@@ -454,7 +462,10 @@ function LineSummary({
  * Whether a line's recipient has just landed: it was in flight while this line was on screen and
  * an event has now confirmed where the message went. Never on a line that arrives already settled.
  */
-function useLanded(inFlight: boolean): { on: boolean; end: (event: AnimationEvent) => void } {
+export function useLanded(inFlight: boolean): {
+  on: boolean;
+  end: (event: AnimationEvent) => void;
+} {
   const [was, setWas] = useState(inFlight);
   const [on, setOn] = useState(false);
   if (was !== inFlight) {
@@ -877,7 +888,12 @@ export function takeArrival(taskKey: string): string | null {
   return runId;
 }
 
-function rememberReturn(taskKey: string, botId: string | null, domId: string, from: Element): void {
+export function rememberReturn(
+  taskKey: string,
+  botId: string | null,
+  domId: string,
+  from: Element,
+): void {
   const scroller = from.closest<HTMLElement>('[data-testid="transcript"]');
   returnPoint = { taskKey, botId, domId, scrollTop: scroller?.scrollTop ?? null };
 }

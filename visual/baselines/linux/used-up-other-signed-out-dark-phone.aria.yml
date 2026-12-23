@@ -71,7 +71,7 @@
     - group "You":
       - paragraph: Can you check the backup log from last night too?
     - paragraph: Your Claude plan · Max is used up until 7:20 PM.
-    - button "View in Subscriptions"
+    - button "View in Providers"
     - status
   - button "Attach files"
   - textbox "Message Otto"

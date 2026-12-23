@@ -150,19 +150,25 @@ export const ALLOWED: Record<string, Partial<Record<LiteralKind, AllowedLiterals
       },
     },
   },
+  "bots/bots.css": {
+    shadow: {
+      reason: "A switch's knob: its slight lift, the same in every theme.",
+      literals: {
+        "rgba(0, 0, 0, 0.2)": 1,
+      },
+    },
+    paint: {
+      reason: "A switch's knob while it is off: white in every theme, over the switch's own fill.",
+      literals: {
+        "#fff": 1,
+      },
+    },
+  },
   "cards/cards.css": {
     mask: {
       reason: "An alpha mask: only its opacity is used, and it is never painted.",
       literals: {
         "#000": 4,
-      },
-    },
-  },
-  "routines/routines.css": {
-    paint: {
-      reason: "A switch's knob: white in every theme, over the switch's own fill.",
-      literals: {
-        "#fff": 1,
       },
     },
   },
@@ -202,6 +208,16 @@ export const ALLOWED: Record<string, Partial<Record<LiteralKind, AllowedLiterals
         "#fff": 1,
         "#ffffff30": 1,
         "#ffffff63": 1,
+      },
+    },
+  },
+  "settings/usage-page.css": {
+    paint: {
+      reason:
+        "The usage chart's second line, a violet the chart's own colors lack: one shade in the dark, one in the light.",
+      literals: {
+        "#8050b8": 2,
+        "#ba9bff": 1,
       },
     },
   },

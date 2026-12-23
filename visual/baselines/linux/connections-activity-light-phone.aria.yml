@@ -1,0 +1,20 @@
+- status
+- region "Activity":
+  - button "Back to Connections": Connections
+  - heading "Activity" [level=3]
+  - combobox "Bot":
+    - option "All bots" [selected]
+    - option "main"
+    - option "Juniper"
+    - option "Marlow"
+    - option "Otto"
+    - option "Pip"
+    - option "Quartermaster of the Family Calendar and Errands"
+  - paragraph: Only you can see this. It leaves out what was read or written.
+  - group "Today":
+    - heading "Today" [level=4]
+    - list:
+      - listitem: Pip · Read Gmail desk@example.com · 5:36 PM Refused
+      - listitem: Otto · Read calendar desk@example.com · 5:29 PM Allowed
+  - status
+- status

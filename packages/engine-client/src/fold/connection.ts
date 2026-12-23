@@ -1,6 +1,12 @@
 // The connection's part of the state: what the engine said when it let this client in, or why it
 // did not.
-import type { ConnectionError, ConnectionState, SendLimits } from "@clawtrate/core";
+import {
+  GOOGLE_GROUPS,
+  type ConnectionError,
+  type ConnectionState,
+  type GoogleOffer,
+  type SendLimits,
+} from "@clawtrate/core";
 import {
   DEVICE_NAME_MAX_CHARS,
   ENGINE_PROTOCOL,
@@ -47,6 +53,21 @@ export function computerOf(
   return "this computer";
 }
 
+/**
+ * What the engine offers its owner on this computer for Google, as the welcome says it: only to
+ * the owner, and only the groups this app knows. Undefined for anyone else and from an engine
+ * before it.
+ */
+function googleOf(frame: Welcome): GoogleOffer | undefined {
+  const offer = frame.google;
+  if (offer === undefined || !frame.scopes.includes("owner")) return undefined;
+  const groups: unknown = offer.groups;
+  return {
+    groups: GOOGLE_GROUPS.filter((group) => Array.isArray(groups) && groups.includes(group)),
+    disconnect: offer.disconnect === true,
+  };
+}
+
 export function welcomed(
   connection: ConnectionState,
   frame: Welcome,
@@ -55,8 +76,11 @@ export function welcomed(
   shown?: (name: string) => string,
 ): ConnectionState {
   const operate = frame.scopes.includes("operate");
+  // Said again by each welcome: one that says nothing of it leaves none from before.
+  const { google: _before, ...held } = connection;
+  const google = googleOf(frame);
   return {
-    ...connection,
+    ...held,
     status: "connected",
     gatewayId: frame.engineId,
     serverVersion: frame.version,
@@ -74,10 +98,11 @@ export function welcomed(
     briefs: frame.briefs === true,
     briefRoutines: frame.briefRoutines === true,
     proposalReceipts: frame.proposalReceipts === true,
-    googleMail: frame.google?.groups.includes("mail") === true,
+    ...(google && { google }),
     pageRevisions: frame.pageRevisions === true,
     botEdits: frame.botEdits === true,
     queueSends: frame.queueSends === true,
+    handTo: operate && frame.handTo !== undefined,
     canAnswer: operate,
     canApprove: operate,
     canManage: frame.scopes.includes("manage"),

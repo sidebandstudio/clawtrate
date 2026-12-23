@@ -55,7 +55,7 @@ import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } fro
 const ASK = "Sign in to Codex";
 const NOT_THE_OWNER =
   "A sign-in page opens only when the owner asks for it in Clawtrate on the bot's computer. " +
-  "Ask there, or use Settings › Subscriptions.";
+  "Ask there, or use Settings.";
 const STOPPED = "The Codex sign-in was stopped.";
 /** What the server says of a command from the owner's own app. */
 const OWNERS: From = { allowed: "owner", owner: true };
@@ -1001,7 +1001,7 @@ describe("#4119: a bot signs in a named subscription", () => {
     expect(refusal(shown, "sign-0")).toBe(`${signIn} ended before it was finished.`);
     expect(refusal(shown, "sign-1")).toBe(
       `${signIn} was already ended in this turn, so it can't open again now. ` +
-        "The person can use Settings › Subscriptions.",
+        "The person can use Settings.",
     );
   });
 
@@ -1013,7 +1013,7 @@ describe("#4119: a bot signs in a named subscription", () => {
     await e.say(ASK);
     const shown = await e.ended(1);
     const moved =
-      "Your ChatGPT plan\u00a0·\u00a0Work's folder has moved or changed. Confirm it under Subscriptions.";
+      "Your ChatGPT plan\u00a0·\u00a0Work's folder has moved or changed. Confirm it in Settings.";
     expect(refusal(shown, "sign-0")).toBe(moved);
     expect(replies(shown)).toEqual([moved]);
     expect(lines(shown)).toEqual([]);
@@ -1043,7 +1043,7 @@ describe("#4127: a sign-in that didn't finish is a failed card with its reason",
           engineTitle: "Codex",
           detail:
             "The Codex sign-in was already ended in this turn, so it can't open again now. " +
-            "The person can use Settings › Subscriptions.",
+            "The person can use Settings.",
         },
       ]);
       expect(lines(shown)).toEqual([]);
@@ -1081,7 +1081,7 @@ describe("#4127: a sign-in that didn't finish is a failed card with its reason",
     await ask();
     expect(said).toEqual([
       "Codex isn't on the bot's computer.",
-      "This sign-in needs a code. Use Settings › Subscriptions.",
+      "This sign-in needs a code. Use Settings.",
       "The Codex sign-in couldn't start.",
     ]);
     expect(e.stand.launches).toEqual([]);

@@ -97,6 +97,10 @@ textarea {
   stroke-linejoin: round;
 }
 
+.icon-24 {
+  stroke-width: 1.82;
+}
+
 /* Controls ---------------------------------------------------------------- */
 
 /* Every icon control is a circle with a fill, so it reads as a target. */
@@ -3789,45 +3793,37 @@ button.thread-link:hover {
   container-type: inline-size;
 }
 
-/* General's cards: a row's name is its title, with its grey line under it; a field's error and the
-   quiet hours' times sit inside the card under their row. */
-.settings-general .settings-card > .b-row > span:first-child,
-.settings-general .settings-card button.b-open > span:first-child {
+/* General's, Notifications' and Voice's cards: a row's name is its title, with its grey line under
+   it; a field's error and the quiet hours' times sit inside the card under their row. */
+:is(.settings-general, .settings-notifications, .settings-voice)
+  .settings-card
+  > .b-row
+  > span:first-child,
+:is(.settings-general, .settings-notifications, .settings-voice)
+  .settings-card
+  button.b-open
+  > span:first-child {
   font-size: var(--text-base);
   font-weight: var(--weight-strong);
   line-height: 1.3;
 }
 
-.settings-general .settings-card small {
+:is(.settings-general, .settings-notifications, .settings-voice) .settings-card small {
   font-size: var(--text-sm);
   font-weight: var(--weight-regular);
   line-height: 1.4;
   color: var(--text-muted);
 }
 
-.settings-card fieldset[role="radiogroup"] {
-  display: flex;
-  flex: none;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.settings-card fieldset[role="radiogroup"] label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  font-size: var(--text-md);
-}
-
 /* As an "i"'s card in a card is inset. */
-.settings-general .settings-card > .form-error {
+:is(.settings-general, .settings-notifications, .settings-voice) .settings-card > .form-error {
   display: block;
   padding: 10px 12px;
 }
 
-.settings-general .settings-card > .quiet-hours-times {
+:is(.settings-general, .settings-notifications, .settings-voice)
+  .settings-card
+  > .quiet-hours-times {
   gap: 8px 20px;
 }
 

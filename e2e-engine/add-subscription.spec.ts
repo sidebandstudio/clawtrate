@@ -1,4 +1,4 @@
-// A named subscription added from Settings › Subscriptions, through the app, on an engine of its
+// A named subscription added from Settings › Providers, through the app, on an engine of its
 // own (accounts-engine.ts) with scripted agents: Add a subscription, Codex, a name, and Add make
 // one `subscription.add` with no folder named, so the engine makes a new, empty folder of its own;
 // the new one's page opens, no bot moves and new bots still start where they did. A name another of
@@ -41,10 +41,10 @@ test("#4119: Settings adds a named subscription in a new, empty folder the engin
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
     await settings
-      .getByRole("button", { name: /^Subscriptions/ })
+      .getByRole("button", { name: /^Providers/ })
       .first()
       .click();
-    await expect(settings.locator("#b-section-title")).toHaveText("Subscriptions");
+    await expect(settings.locator("#b-section-title")).toHaveText("Providers");
     // Offered once the engine has looked at both agents and can start their sign-ins here.
     await settings.locator('[data-page="add-subscription"]').click();
     await expect(settings.locator("#b-section-title")).toHaveText("Add a subscription");
@@ -72,7 +72,7 @@ test("#4119: Settings adds a named subscription in a new, empty folder the engin
     expect(added!.startsHere).toBeUndefined();
 
     // The same name again, in any case, is refused by the engine and said under the field.
-    await settings.getByRole("button", { name: "Back to Subscriptions" }).click();
+    await settings.getByRole("button", { name: "Back to Providers" }).click();
     await settings.locator('[data-page="add-subscription"]').click();
     await add.getByRole("radio", { name: "Codex" }).click();
     await add.getByRole("textbox", { name: "Name" }).fill("work");
@@ -156,7 +156,7 @@ test("#4119: a bot adds a named subscription with its tool, and its line's Undo 
     await expect(settings.locator("#b-section-title")).toHaveText("Your ChatGPT plan · Side");
     expect(readdirSync(folder)).toEqual([]);
     // Never signed in, as its row in the list says.
-    await settings.getByRole("button", { name: "Back to Subscriptions" }).click();
+    await settings.getByRole("button", { name: "Back to Providers" }).click();
     await expect(settings.locator(`[data-account="codex:${id}"] .b-choice-sub`)).toHaveText(
       "Not signed in yet.",
     );
@@ -196,7 +196,7 @@ test("#4119: one a bot added is signed in from its page: its row says Not signed
     expect(engine.asked.at(-1)).toEqual({ agent: "codex", home, away: false });
 
     // While its sign-in runs it has still never been signed in.
-    await settings.getByRole("button", { name: "Back to Subscriptions" }).click();
+    await settings.getByRole("button", { name: "Back to Providers" }).click();
     const row = settings.locator(`li:has([data-account="codex:${id}"])`);
     await expect(row).toContainText("Not signed in yet.");
     engine.here[0]!.finish("codex");

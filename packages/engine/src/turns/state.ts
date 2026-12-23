@@ -23,6 +23,7 @@ import type {
   WorkItem,
 } from "../types.ts";
 import { askedOfCall, keptInput, type Asked } from "./call-asked.ts";
+import { keptMadeOn, readMadeOn } from "./made-on.ts";
 import { conversationUsage, keepBegun, keepUsed } from "./usage.ts";
 import { keepRunUse } from "./use.ts";
 import {
@@ -312,6 +313,7 @@ export const requestsOf = (db: DatabaseSync, taskId: string): AgentRequest[] =>
 type TurnView = Pick<
   StateView,
   | "agentHome"
+  | "agentGiven"
   | "conversationUsage"
   | "turn"
   | "runningTurn"
@@ -356,6 +358,12 @@ export function turnView(db: DatabaseSync): TurnView {
     agentHome(taskId) {
       const row = db.prepare("SELECT agent_home FROM tasks WHERE id = ?").get(taskId);
       return row?.agent_home == null ? null : String(row.agent_home);
+    },
+    agentGiven(taskId) {
+      const row = db.prepare("SELECT agent_subscription FROM tasks WHERE id = ?").get(taskId);
+      return row?.agent_subscription == null
+        ? null
+        : readMadeOn(String(row.agent_subscription)).given;
     },
     conversationUsage: (taskId, conversation) => conversationUsage(db, taskId, conversation),
     turn: (id) => turn(`${TURNS} WHERE id = ?`, id),
@@ -1055,13 +1063,21 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     // following, reopening and pruning project nothing). Were events ever projected again later,
     // the folder read here would be the one confirmed then: the folder the session was opened in
     // would have to be carried to this write instead.
-    const { subscription, inFolder } = event.payload;
+    const { subscription, inFolder, givenHash } = event.payload;
     const named = typeof subscription === "string" ? subscription : null;
     db.prepare(
       `UPDATE tasks SET agent_session_id = ?, agent_subscription = ?,
          agent_home = CASE WHEN ? THEN (SELECT home_identity FROM subscriptions WHERE id = ?) END
        WHERE id = ?`,
-    ).run(value(event, "agentSessionId"), named, inFolder === true ? 1 : 0, named, event.taskId);
+    ).run(
+      value(event, "agentSessionId"),
+      named === null
+        ? null
+        : keptMadeOn(named, typeof givenHash === "string" ? givenHash : undefined),
+      inFolder === true ? 1 : 0,
+      named,
+      event.taskId,
+    );
     if (event.payload.begun === true)
       keepBegun(db, String(event.taskId), value(event, "agentSessionId"));
   },
@@ -1223,11 +1239,12 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   },
   // The target task's own event projects its state. This copy reaches the sender's followers, and
   // keeps that a call was given the reply, and whose words it holds, which nothing else says.
-  "handoff.target"(db, { payload }) {
+  "handoff.target"(db, { payload, occurredAt }) {
     if (payload.targetEnd !== "replied") return;
     db.prepare(
-      "UPDATE handoffs SET reply_back = ?, person_id = ?, allowed = ? WHERE task_id = ?",
-    ).run(REPLY_GIVEN, ...speakerColumns(db, payload.speaker), String(payload.taskId));
+      `UPDATE handoffs SET reply_back = ?, person_id = ?, allowed = ?, given_at = ?
+       WHERE task_id = ?`,
+    ).run(REPLY_GIVEN, ...speakerColumns(db, payload.speaker), occurredAt, String(payload.taskId));
   },
   /** What a Stop did to a started task's first turn, on the task of the turn that started it. */
   "handoff.stop"(db, event) {

@@ -307,6 +307,10 @@ export type ProviderLimit = {
   error: string | null;
   /** On the engine: the id of the account these limits are of (`GatewayAccount.id`). */
   account?: string;
+  /** On the engine: its program gives no plan limits for this sign-in. */
+  none?: true;
+  /** On the engine: when it was last read, once every window it had has reset. */
+  endedAt?: number;
 };
 
 /** What a row's runs used, as their programs reported it, on one subscription and in one task. */

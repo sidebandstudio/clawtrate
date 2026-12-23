@@ -11,18 +11,25 @@ import {
   OTTO_DISK,
   picture,
   settingsPage,
+  settle,
   SIZES,
   type Theme,
 } from "./fixture.ts";
-import type { Fixture } from "./link-chips-helpers.ts";
+import { TASK, type Fixture } from "./link-chips-helpers.ts";
 
 /**
- * The page with Otto allowed this Mac and the other bots not. The fixture turns a switch as the
- * engine does, and keeps what it was sent in `window.sent`.
+ * The page with Otto allowed this Mac, or no bot (`on` null), and the others not. The fixture turns
+ * a switch as the engine does, and keeps what it was sent in `window.sent`.
  */
-async function computerUse(page: Page, theme: Theme, query = "") {
+async function computerUse(
+  page: Page,
+  theme: Theme,
+  query = "",
+  on: string | null = "otto",
+  before = async () => {},
+) {
   await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on${query}`, theme);
-  await page.evaluate(() => {
+  await page.evaluate((on) => {
     type Command = { type: string; botId?: string; on?: boolean };
     const shown = window as unknown as {
       clawtrateFixture: Fixture & { invoke(command: Command): Promise<unknown> };
@@ -32,7 +39,7 @@ async function computerUse(page: Page, theme: Theme, query = "") {
     fixture.setState((state) => ({
       ...state,
       connection: { ...state.connection, scopes: ["read", "operate", "manage", "owner"] },
-      bots: state.bots.map((bot) => ({ ...bot, canUseMac: bot.id === "otto" })),
+      bots: state.bots.map((bot) => ({ ...bot, canUseMac: bot.id === on })),
     }));
     shown.sent = [];
     const invoke = fixture.invoke.bind(fixture);
@@ -46,13 +53,56 @@ async function computerUse(page: Page, theme: Theme, query = "") {
         ),
       }));
     };
-  });
+  }, on);
+  await before();
   await page.keyboard.press("ControlOrMeta+,");
   await settingsPage(page).getByRole("button", { name: "Computer use" }).click();
   const section = page.getByTestId("computer-use");
   await expect(section).toBeVisible();
   return section;
 }
+
+const TRY_WORDS = "Take a screenshot and tell me what you see.";
+const field = (page: Page) => page.getByTestId("composer-input");
+/** Every message the fixture was asked to send. */
+const sends = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent
+      .map((each) => each.type)
+      .filter((type) => type.startsWith("send")),
+  );
+
+/**
+ * The setup card open with no permission given and every bot asking. Otto's chat, its main one here,
+ * is open under Settings; `before` is what is done in it first.
+ */
+async function setUp(page: Page, theme: Theme, query = "", before = async () => {}) {
+  const section = await computerUse(page, theme, `&mac-permissions=${query}`, null, async () => {
+    await page.evaluate((task) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        tasksByBot: {
+          ...state.tasksByBot,
+          otto: state.tasksByBot.otto!.map((each) => ({ ...each, isMain: each.key === task })),
+        },
+      }));
+    }, TASK);
+    await before();
+  });
+  await section.getByRole("button", { name: "Get started" }).click();
+  return page.getByRole("dialog", { name: "Set up this Mac" });
+}
+
+/** Both permissions given in the stand-in for macOS, and the window come back to. */
+const give = (page: Page) =>
+  page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { macPermissions: { read(): Promise<unknown> } };
+    };
+    clawtrateFixture.macPermissions.read = async () => ({ recording: true, accessibility: true });
+    window.dispatchEvent(new Event("focus"));
+  });
 
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
   for (const theme of size.phone ? (["dark"] as const) : (["dark", "light"] as const)) {
@@ -124,6 +174,229 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           ),
         ).toEqual([["setBotComputer", "pip", true]]);
       });
+
+      test("#4657: while a permission is missing the first card offers to set this Mac up, and Get started opens the steps", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme, "&mac-permissions=", null);
+        await expect(section.getByRole("heading", { name: "Set up this Mac" })).toBeVisible();
+        await picture(page, name("not-ready"));
+        const start = section.getByRole("button", { name: "Get started" });
+        await start.focus();
+        await page.keyboard.press("Enter");
+        const card = page.getByRole("dialog", { name: "Set up this Mac" });
+        await expect(card.getByRole("button", { name: "Try it" })).toBeDisabled();
+        await expect(card.getByRole("switch", { name: "Otto" })).toHaveAttribute(
+          "aria-checked",
+          "false",
+        );
+        await picture(page, name("setup"));
+        // Escape closes the card alone, and the keyboard is back on the button.
+        await page.keyboard.press("Escape");
+        await expect(card).toHaveCount(0);
+        await expect(start).toBeFocused();
+      });
+
+      test("#4657: with both permissions on and every bot asking, Try it opens the chat used last with the words in its message field, unsent", async ({
+        page,
+      }) => {
+        const card = await setUp(page, theme);
+        await give(page);
+        await expect(
+          card.getByText("Opens a chat with Otto. Otto asks before it uses this Mac."),
+        ).toBeVisible();
+        await expect(card.getByText("Turn on Clawtrate in the list that opens.")).toHaveCount(0);
+        await picture(page, name("setup-done"));
+        await card.getByRole("button", { name: "Try it" }).click();
+        await expect(settingsPage(page)).toHaveCount(0);
+        await expect(field(page)).toHaveValue(TRY_WORDS);
+        await expect(field(page)).toBeFocused();
+        expect(await sends(page)).toEqual([]);
+      });
+
+      test("#4657: the last step lets a bot go ahead without asking, and Try it is then for that bot", async ({
+        page,
+      }) => {
+        const card = await setUp(page, theme);
+        await give(page);
+        const pip = card.getByRole("switch", { name: "Pip" });
+        await pip.focus();
+        await page.keyboard.press("Space");
+        await expect(pip).toHaveAttribute("aria-checked", "true");
+        await expect(pip).toBeFocused();
+        await expect(
+          card.getByText("Opens a chat with Pip. Nothing is sent until you press Send."),
+        ).toBeVisible();
+        await picture(page, name("setup-allowed"));
+      });
     });
   }
 }
+
+test.describe("#4657: the setup card and the keyboard", () => {
+  test.use({ ...contextFor(SIZES[0]!), reducedMotion: "reduce" });
+
+  test("#4657: as a permission's button goes, the keyboard moves to its step's heading", async ({
+    page,
+  }) => {
+    const card = await setUp(page, "dark");
+    const open = card.getByRole("button", { name: "Open System Settings for Accessibility" });
+    await open.focus();
+    await give(page);
+    await expect(open).toHaveCount(0);
+    const step = card.getByRole("heading", { name: "Give two macOS permissions" });
+    await expect(step).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(card.getByRole("button", { name: "Try it" })).toBeFocused();
+  });
+
+  test("#4657: closed once both permissions are on, the setup card leaves the keyboard on How it works", async ({
+    page,
+  }) => {
+    const card = await setUp(page, "dark");
+    await give(page);
+    await expect(card.getByRole("button", { name: "Try it" })).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await expect(card).toHaveCount(0);
+    const section = page.getByTestId("computer-use");
+    await expect(section.getByRole("heading", { name: "Let bots use this Mac" })).toBeVisible();
+    await expect(section.getByRole("link", { name: "How it works" })).toBeFocused();
+  });
+});
+
+test.describe("#4657: Try it and a draft", () => {
+  test.use({ ...contextFor(SIZES[0]!), reducedMotion: "reduce" });
+
+  const composer = (page: Page) => page.getByTestId("composer");
+  /** What Otto's chat holds as Settings opens over it, and how it looks once Try it is pressed. */
+  const held: Record<
+    string,
+    {
+      query?: string;
+      hold(page: Page): Promise<void>;
+      still(page: Page): Promise<void>;
+      words?: string;
+    }
+  > = {
+    "its words": {
+      hold: (page) => field(page).fill("My own words"),
+      still: async () => {},
+      words: "My own words",
+    },
+    "a file": {
+      hold: async (page) => {
+        await page.locator('.composer input[type="file"]').setInputFiles({
+          name: "timing.txt",
+          mimeType: "text/plain",
+          buffer: Buffer.from("Animation"),
+        });
+        await expect(page.locator(".attachments")).toContainText("timing.txt");
+      },
+      still: (page) => expect(page.locator(".attachments")).toContainText("timing.txt"),
+    },
+    "a skill's chip": {
+      hold: async (page) => {
+        await page.evaluate(() => {
+          const { clawtrateFixture: fixture } = window as unknown as {
+            clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+          };
+          const invoke = fixture.invoke.bind(fixture);
+          const row = {
+            kind: "skill",
+            name: "plan",
+            description: "Plan the work first",
+            insert: "/plan",
+            source: "agent",
+          };
+          fixture.invoke = async (command) =>
+            command.type === "readComposerMenu" ? [row] : invoke(command);
+        });
+        await field(page).click();
+        await page.keyboard.type("/");
+        await page.getByRole("option", { name: /plan/u }).click();
+        await expect(page.getByTestId("token-chip")).toHaveCount(1);
+      },
+      still: (page) => expect(page.getByTestId("token-chip")).toHaveCount(1),
+    },
+    "a quoted passage": {
+      hold: async (page) => {
+        await page.evaluate((task) => {
+          const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+          fixture.setState((state) => ({
+            ...state,
+            connection: { ...state.connection, replyQuotes: true },
+            transcripts: {
+              ...state.transcripts,
+              [task]: {
+                ...state.transcripts[task]!,
+                runs: [],
+                items: [
+                  {
+                    id: "first",
+                    messageId: "first",
+                    role: "assistant",
+                    timestamp: Date.now(),
+                    model: null,
+                    blocks: [{ kind: "text", text: "The disk is full.", messageId: "first" }],
+                  },
+                ],
+              },
+            },
+          }));
+        }, TASK);
+        await page.locator('[data-message="first"] .md').evaluate((reply) => {
+          const range = document.createRange();
+          range.selectNodeContents(reply.querySelector("p")!);
+          getSelection()!.removeAllRanges();
+          getSelection()!.addRange(range);
+        });
+        await page.getByRole("button", { name: "Quote", exact: true }).click();
+        await page.getByPlaceholder("Add an optional comment…").press("Enter");
+        await expect(page.locator(".composer .quoted-passage")).toHaveCount(1);
+      },
+      still: (page) => expect(page.locator(".composer .quoted-passage")).toHaveCount(1),
+    },
+    "a linked task": {
+      // Kept with the draft before the page opens, as "@" leaves one.
+      hold: (page) => expect(composer(page).getByTestId("thread-chip")).toHaveCount(1),
+      still: (page) => expect(composer(page).getByTestId("thread-chip")).toHaveCount(1),
+    },
+    "Dictate listening": {
+      query: "&speech=words&speechstep=1",
+      hold: async (page) => {
+        await composer(page).getByRole("button", { name: "Dictate", exact: true }).click();
+        await expect(composer(page).getByRole("group", { name: "Dictation" })).toBeVisible();
+      },
+      still: async (page) => {
+        const bar = composer(page).getByRole("group", { name: "Dictation" });
+        await expect(bar).toBeVisible();
+        await bar.getByRole("button", { name: "Discard", exact: true }).click();
+        await expect(bar).toHaveCount(0);
+      },
+    },
+  };
+
+  for (const [what, { query = "", hold, still, words = "" }] of Object.entries(held))
+    test(`#4657: Try it adds nothing to a chat that holds ${what}, and sends nothing`, async ({
+      page,
+    }) => {
+      if (what === "a linked task") {
+        await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on`);
+        await page.evaluate((task) => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          const { connection, tasksByBot } = clawtrateFixture.getState();
+          const other = tasksByBot.otto!.find((each) => each.key !== task)!.key;
+          const draft = `engine:${connection.gatewayId}|${task}`;
+          localStorage.setItem(`clawtrate.draft-tasks.${draft}`, JSON.stringify([other]));
+        }, TASK);
+      }
+      const card = await setUp(page, "dark", query, () => hold(page));
+      await give(page);
+      await card.getByRole("button", { name: "Try it" }).click();
+      await expect(settingsPage(page)).toHaveCount(0);
+      await settle(page);
+      await still(page);
+      await expect(field(page)).toHaveValue(words);
+      expect(await sends(page)).toEqual([]);
+    });
+});

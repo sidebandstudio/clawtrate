@@ -64,11 +64,12 @@ export const HAND_TO_DECIDERS: Record<string, Decider> = {
     const others = Array.isArray(links) ? links.filter((id) => id !== task.id) : links;
     const here = checkedMessage(state, task.id, { text, links: others });
     if ("refused" in here) return here;
+    const keptId = newId();
     const kept: NewEvent = {
       kind: "message.sent",
       taskId: task.id,
       payload: {
-        messageId: newId(),
+        messageId: keptId,
         role: "person",
         text: here.body,
         ordinal: nextOrdinal(state, task.id),
@@ -82,6 +83,7 @@ export const HAND_TO_DECIDERS: Record<string, Decider> = {
       taskId: handedId,
       payload: { botId: target.id, title: "" },
     };
-    return { events: [created, ...sent.events, kept], effects: sent.effects };
+    // The kept message is named first, as a sent message is: the one this task's client shows.
+    return { events: [created, ...sent.events, kept], effects: sent.effects, made: [keptId] };
   },
 };

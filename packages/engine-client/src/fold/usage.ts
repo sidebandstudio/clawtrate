@@ -31,6 +31,11 @@ export type SubscriptionLimits = ProviderLimits & { providers: SubscriptionLimit
 
 /** How long the windows are that an agent names without saying (Claude Code's). */
 const ID_MINUTES: Readonly<Record<string, number>> = { five_hour: 300, seven_day: 10080 };
+/** The model a window is of, when only its id says (Claude Code's). */
+const ID_NAMES: Readonly<Record<string, string>> = {
+  seven_day_opus: "Opus",
+  seven_day_sonnet: "Sonnet",
+};
 
 /** A window's name from its length: "5-hour", "Weekly". */
 function labelOf(minutes: number | undefined): string {
@@ -50,10 +55,11 @@ function limitOf(subscription: ShellSubscription): SubscriptionLimit {
     if (window.usedPercent === undefined) continue;
     const resetAt = window.resetsAt === undefined ? NaN : Date.parse(window.resetsAt);
     const minutes = Object.hasOwn(ID_MINUTES, window.id) ? ID_MINUTES[window.id] : undefined;
+    const name = Object.hasOwn(ID_NAMES, window.id) ? ID_NAMES[window.id] : undefined;
     // Its own time, else the subscription's, as an older record keeps it.
     const readAt = window.recordedAt ?? limits?.seenAt;
     windows.push({
-      label: labelOf(window.windowMinutes ?? minutes),
+      label: window.name ?? name ?? labelOf(window.windowMinutes ?? minutes),
       usedPercent: Math.max(0, Math.min(100, window.usedPercent)),
       resetAt: Number.isFinite(resetAt) ? resetAt : null,
       ...(readAt === undefined ? {} : { readAt }),
@@ -66,6 +72,8 @@ function limitOf(subscription: ShellSubscription): SubscriptionLimit {
     windows: windows.slice(0, MAX_LIMIT_WINDOWS),
     error: null,
     account: accountIdOf(subscription),
+    ...(limits?.none ? { none: true as const } : {}),
+    ...(limits?.ended ? { endedAt: limits.seenAt } : {}),
     subscription: subscription.id,
     plan: limits?.plan ?? null,
     seenAt: limits?.seenAt ?? null,
@@ -102,18 +110,22 @@ export function foldUsage(
   const { providers, ...rest } = limitsOf(subscriptions, offers);
   const limits: ProviderLimits = {
     ...rest,
-    providers: providers.map(({ provider, displayName, windows, error, account }) => ({
-      provider,
-      displayName,
-      windows: windows.map(({ label, usedPercent, resetAt, readAt }) => ({
-        label,
-        usedPercent,
-        resetAt,
-        ...(readAt === undefined ? {} : { readAt }),
-      })),
-      error,
-      ...(account === undefined ? {} : { account }),
-    })),
+    providers: providers.map(
+      ({ provider, displayName, windows, error, account, none, endedAt }) => ({
+        provider,
+        displayName,
+        windows: windows.map(({ label, usedPercent, resetAt, readAt }) => ({
+          label,
+          usedPercent,
+          resetAt,
+          ...(readAt === undefined ? {} : { readAt }),
+        })),
+        error,
+        ...(account === undefined ? {} : { account }),
+        ...(none ? { none } : {}),
+        ...(endedAt === undefined ? {} : { endedAt }),
+      }),
+    ),
   };
   const usage = state.usage ?? initialUsage;
   if (JSON.stringify(usage.limits) === JSON.stringify(limits)) return state;

@@ -1,8 +1,9 @@
-// Settings › App access on an engine of the check's own (#3635), with Google played by a stand-in
-// on this computer: two accounts and two bots. Every bot starts off; Wren is allowed to read the
-// calendar on one account and Moss is not; both try, and today's attempts show one allowed and one
-// refused. Turning Wren's access off names Wren first, and Wren is refused after. The other
-// account, whose identity was never confirmed, offers no access at all. No real account is used and nothing leaves this computer.
+// Settings › Connections on an engine of the check's own (#3635, #4249), with Google played by a
+// stand-in on this computer: two accounts and two bots. From the list to an account's page, every
+// bot starts off; Wren is allowed to read the calendar on one account and Moss is not; both try,
+// and Activity shows one allowed and one refused. Wren's switch turned off acts at once, and Wren
+// is refused after. The other account, whose identity was never confirmed, offers no access at
+// all. No real account is used and nothing leaves this computer.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -53,7 +54,7 @@ function readsCalendar(): AgentAdapter {
   };
 }
 
-test("#3635: the owner allows one bot one ability, sees today's attempts and turns it off, naming who loses access", async ({
+test("#3635: the owner allows one bot one ability, sees today's attempts and turns it off, and the bot is refused after", async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -165,11 +166,17 @@ test("#3635: the owner allows one bot one ability, sees today's attempts and tur
 
     const settings = settingsPage(page);
     await page.keyboard.press("ControlOrMeta+,");
-    await settings.getByRole("button", { name: "App access", exact: true }).click();
-    const access = page.getByTestId("app-access");
-    await expect(access.getByRole("combobox", { name: "Account" })).toHaveValue(desk);
-    const pick = (name: string) =>
-      access.getByRole("combobox", { name: "Bot" }).selectOption({ label: name });
+    await settings.getByRole("button", { name: "Connections", exact: true }).click();
+    const list = page.getByTestId("connections");
+    // The list: one row for each account, the unconfirmed one waiting, no bot with access yet.
+    const row = (address: string) => list.getByRole("button").filter({ hasText: address });
+    await expect(row(DESK)).toContainText("No access");
+    await expect(row(CLUB)).toContainText("Waiting to confirm");
+    await row(DESK).click();
+    const access = page.getByTestId("connections-account");
+    await expect(access.getByTestId("access-address")).toHaveText(DESK);
+    await expect(page.locator("#b-section-title")).toBeFocused();
+    const pick = (name: string) => page.getByRole("tab", { name, exact: true }).click();
     const ability = (name: string) => access.getByRole("switch", { name, exact: true });
     const abilities = ["Read Gmail", "Save drafts", "Read calendar"];
 
@@ -178,14 +185,16 @@ test("#3635: the owner allows one bot one ability, sees today's attempts and tur
       await pick(name);
       for (const each of abilities)
         await expect(ability(each)).toHaveAttribute("aria-checked", "false");
-      await expect(access.getByTestId("access-bot-line")).toHaveText("All access off");
+      await expect(
+        access.getByText(`Everything here starts off. Choose only what ${name} needs.`),
+      ).toBeVisible();
     }
 
     // Wren may read the calendar; Moss and the other abilities stay off.
     await pick("Wren");
     await ability("Read calendar").click();
     await expect(ability("Read calendar")).toHaveAttribute("aria-checked", "true");
-    await expect(access.getByTestId("access-bot-line")).toHaveText("1 allowed · Sending off");
+    await expect(access.getByRole("button", { name: "Remove Wren's access" })).toBeVisible();
     for (const each of ["Read Gmail", "Save drafts"])
       await expect(ability(each)).toHaveAttribute("aria-checked", "false");
     await pick("Moss");
@@ -213,45 +222,30 @@ test("#3635: the owner allows one bot one ability, sees today's attempts and tur
       [wren, "ok"],
     ]);
 
-    // Today's attempts, newest first, by bot and ability, with no content.
-    await access.getByRole("tab", { name: /^Today/ }).click();
-    const today = access.getByTestId("access-today").getByRole("listitem");
+    // Activity: today's attempts, newest first, by bot and ability, with no content.
+    await page.getByRole("button", { name: "Back to Connections" }).click();
+    await expect(row(DESK)).toBeFocused();
+    await expect(row(DESK).getByRole("img", { name: "Wren has access" })).toBeVisible();
+    await page.getByRole("button", { name: "Activity", exact: true }).click();
+    const today = page.getByTestId("access-today").getByRole("listitem");
     await expect(today).toHaveCount(2);
-    await expect(today.nth(0)).toContainText("Read calendar");
-    await expect(today.nth(0)).toContainText("Moss");
+    await expect(today.nth(0)).toContainText("Moss · Read calendar");
+    await expect(today.nth(0)).toContainText(DESK);
     await expect(today.nth(0)).toContainText("Refused");
     await expect(today.nth(1)).toContainText("Wren");
     await expect(today.nth(1)).toContainText("Allowed");
-    await expect(access.getByRole("tab", { name: "Today · 2" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    // The arrow keys move between the tabs, and focus with them.
-    await access.getByRole("tab", { name: "Access" }).click();
-    await access.getByRole("tab", { name: "Access" }).press("ArrowRight");
-    await expect(access.getByRole("tab", { name: /^Today/ })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    await expect(access.getByRole("tab", { name: /^Today/ })).toBeFocused();
-    // Today reads its attempts again as it opens: wait for them before the day turns.
-    await expect(today).toHaveCount(2);
     // Past midnight here, yesterday's attempts leave Today, though nothing was read again.
     await page.clock.fastForward("03:00");
     await expect(today).toHaveCount(0);
     expect(errors).toEqual([]);
 
-    // Turning Wren's access off asks first, naming Wren, then Wren is refused.
-    await access.getByRole("tab", { name: "Access" }).click();
+    // Turning Wren's access off acts at once, with no question, then Wren is refused.
+    await page.keyboard.press("Escape");
+    await row(DESK).click();
     await pick("Wren");
     await ability("Read calendar").click();
-    const ask = access.getByTestId("access-confirm");
-    await expect(ask.getByRole("heading")).toHaveText("Turn off Read calendar for Wren?");
-    await expect(ask).toContainText(`Wren loses access to reading the calendar on ${DESK}.`);
-    await expect(ability("Read calendar")).toHaveAttribute("aria-checked", "true");
-    await ask.getByRole("button", { name: "Turn off" }).click();
     await expect(ability("Read calendar")).toHaveAttribute("aria-checked", "false");
-    await expect(ask).toHaveCount(0);
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
     await tries(wren, 3);
     expect((await attempts())[0]).toMatchObject({ botId: wren, outcome: "blocked" });
 
@@ -262,7 +256,6 @@ test("#3635: the owner allows one bot one ability, sees today's attempts and tur
     await expect(ability("Read Gmail")).toHaveAttribute("aria-checked", "true");
     await owner.command("bot.update", { botId: moss, agent: "claude" });
     await expect(ability("Read Gmail")).toHaveAttribute("aria-checked", "false");
-    await expect(access.getByTestId("access-bot-line")).toHaveText("1 to turn on again");
     await expect(
       access.getByText("Turned off when Moss's setup changed. Turn it on to allow it again."),
     ).toBeVisible();
@@ -277,15 +270,15 @@ test("#3635: the owner allows one bot one ability, sees today's attempts and tur
         timeout: 1000,
       });
     }).toPass();
-    await expect(access.getByTestId("access-bot-line")).toHaveText("1 allowed · Sending off");
     expect(mossOf()).toEqual({ botId: moss, allowed: ["read"], renew: [], stored: true });
 
     // The account never confirmed offers no access at all.
-    await access.getByRole("combobox", { name: "Account" }).selectOption({ label: CLUB });
+    await access.getByRole("button", { name: `Switch, ${DESK}` }).click();
+    await page.getByTestId("connections-accounts").getByRole("button", { name: CLUB }).click();
+    await expect(access.getByTestId("access-address")).toHaveText(CLUB);
     await expect(access.getByTestId("access-notice")).toContainText(
       "Waiting to confirm this account",
     );
-    await expect(access.getByTestId("access-account-state")).toHaveText("Waiting to confirm");
     await expect(access.getByRole("switch")).toHaveCount(0);
   } finally {
     owner.stop();
@@ -299,7 +292,7 @@ test("#3635: the owner allows one bot one ability, sees today's attempts and tur
 
 /**
  * One confirmed account on an engine of the test's own, 35 bots (more than the app lists), and
- * Settings › App access open on the page. `close` stops it all and opens the record to read.
+ * Settings › Connections open on its page. `close` stops it all and opens the record to read.
  */
 async function crowdedDesk(page: Page, count = 35) {
   const errors: string[] = [];
@@ -390,16 +383,13 @@ async function crowdedDesk(page: Page, count = 35) {
       page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${names[0]}(,|$)`) }),
     ).toBeVisible();
     await page.keyboard.press("ControlOrMeta+,");
-    await settingsPage(page).getByRole("button", { name: "App access", exact: true }).click();
-    const access = page.getByTestId("app-access");
-    await expect(access.getByRole("combobox", { name: "Account" })).toHaveValue(desk);
-    const listed = await access
-      .getByRole("combobox", { name: "Bot" })
-      .locator("option")
-      .evaluateAll((rows) => rows.map((each) => (each as HTMLOptionElement).value));
-    const set = async (botId: string, capability: string, mode: string) => {
+    await settingsPage(page).getByRole("button", { name: "Connections", exact: true }).click();
+    await page.getByTestId("connections").getByRole("button").filter({ hasText: DESK }).click();
+    const access = page.getByTestId("connections-account");
+    await expect(access.getByTestId("access-address")).toHaveText(DESK);
+    const set = async (botId: string, capability: string, mode: string, connectionId = desk) => {
       const { sequence } = await owner.command("grant.set", {
-        connectionId: desk,
+        connectionId,
         botId,
         capability,
         mode,
@@ -408,9 +398,7 @@ async function crowdedDesk(page: Page, count = 35) {
       await expect.poll(() => owner.state.connections!.reviewed).toBeGreaterThanOrEqual(sequence);
     };
     const pick = (botId: string) =>
-      access
-        .getByRole("combobox", { name: "Bot" })
-        .selectOption({ label: names[made.indexOf(botId)]! });
+      page.getByRole("tab", { name: names[made.indexOf(botId)]!, exact: true }).click();
     /** Everything stopped, and the record opened to read what it keeps. */
     const close = async () => {
       await stop();
@@ -421,7 +409,6 @@ async function crowdedDesk(page: Page, count = 35) {
       desk,
       names,
       made,
-      listed,
       access,
       set,
       pick,
@@ -446,6 +433,53 @@ async function crowdedDesk(page: Page, count = 35) {
     throw error;
   }
 }
+
+test("#4696: Remove all on a bot's page takes its access on both accounts off the record", async ({
+  page,
+}) => {
+  const desk = await crowdedDesk(page, 2);
+  try {
+    const { owner, made, names, set, signIn } = desk;
+    await signIn(CLUB);
+    const accounts = () => owner.state.connections!.accounts;
+    const club = accounts().find((each) => each.address === CLUB)!.id;
+    await set(made[0]!, "read", "allow");
+    await set(made[0]!, "calendar-read", "allow", club);
+    await set(made[1]!, "read", "allow");
+    await page.getByRole("button", { name: "Back to Connections" }).click();
+    await page.getByRole("radio", { name: "By bot" }).click();
+    const row = (name: string) =>
+      page.getByTestId("connections-by-bot").getByRole("button", { name: new RegExp(`^${name}`) });
+    await expect(row(names[0]!)).toContainText("Gmail and Calendar");
+    await row(names[0]!).click();
+    const shown = page.getByTestId("connections-bot");
+    await expect(shown.getByRole("group")).toHaveCount(2);
+    const all = shown.getByRole("button", { name: `Remove all of ${names[0]}'s access` });
+    await all.click();
+    const ask = page.getByTestId("confirm");
+    await expect(ask).toContainText(DESK);
+    await expect(ask).toContainText(CLUB);
+    await ask.getByRole("button", { name: "Remove access" }).click();
+    await expect(all).toHaveCount(0);
+    await expect(shown.getByRole("switch", { checked: true })).toHaveCount(0);
+    await expect(shown.getByRole("alert")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(row(names[0]!)).toContainText("No access");
+    await expect(row(names[1]!)).toContainText("Gmail");
+    expect(desk.errors).toEqual([]);
+
+    // The record keeps the other bot's alone.
+    const record = await desk.close();
+    try {
+      const kept = record.prepare("SELECT bot_id FROM connection_grants").all();
+      expect(kept.map((each) => each.bot_id)).toEqual([made[1]]);
+    } finally {
+      record.close();
+    }
+  } finally {
+    await desk.remove();
+  }
+});
 
 /**
  * The page's socket to its host, able to hold what reaches the page: the state's updates, or the
@@ -496,7 +530,7 @@ async function heldBridge(page: Page) {
   };
 }
 
-test("#3881 review: after Off, focus goes back to its switch, also when the updated record comes after the answer", async ({
+test("#3881 review: after Off, focus stays on its switch, also when the updated record comes after the answer", async ({
   page,
 }) => {
   const wire = await heldBridge(page);
@@ -506,12 +540,9 @@ test("#3881 review: after Off, focus goes back to its switch, also when the upda
     await set(made[0]!, "read", "allow");
     const gmail = access.getByRole("switch", { name: "Read Gmail", exact: true });
     await expect(gmail).toHaveAttribute("aria-checked", "true");
-    await gmail.click();
-    const ask = access.getByTestId("access-confirm");
     // The answer reaches the page before the record it changed.
     await wire.patches();
-    await ask.getByRole("button", { name: "Turn off" }).click();
-    await expect(ask).toHaveCount(0);
+    await gmail.click();
     await expect(gmail).toBeFocused();
     await expect.poll(wire.waiting).toBeGreaterThan(0);
     await wire.release();
@@ -544,14 +575,15 @@ test("#3881 review: a refused Off shows only under its own bot, also when it ans
       mode: "allow",
       reviewed: owner.state.connections!.reviewed,
     });
-    await gmail.click();
-    const ask = access.getByTestId("access-confirm");
     await wire.results();
-    await ask.getByRole("button", { name: "Turn off" }).click();
+    await gmail.click();
     await expect.poll(wire.waiting).toBeGreaterThan(0);
     // Ledger 2 shown when the refusal comes: it isn't Ledger 2's.
     await pick(made[1]!);
-    await expect(access.getByRole("heading", { name: "Allow Ledger 2 to" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Ledger 2", exact: true })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     await wire.release();
     await expect(gmail).toHaveAttribute("aria-checked", "true");
     await expect(access.getByRole("alert")).toHaveCount(0);
@@ -565,12 +597,12 @@ test("#3881 review: a refused Off shows only under its own bot, also when it ans
   }
 });
 
-test.describe("#3881 review: Today across a clock change", () => {
+test.describe("#3881 review: Activity's today across a clock change", () => {
   test.use({ timezoneId: "America/New_York" });
   /** Attempts made at `times`, the engine's clock held at each, then Today opened at `at`. */
   const todayAt = async (page: Page, times: string[], at: string) => {
     const desk = await crowdedDesk(page, 1);
-    const { access, owner, made } = desk;
+    const { owner, made } = desk;
     const { made: task } = await owner.command("task.create", { botId: made[0]!, title: "Today" });
     const log = async () =>
       (
@@ -591,8 +623,9 @@ test.describe("#3881 review: Today across a clock change", () => {
       }
     }
     await page.clock.setFixedTime(new Date(at));
-    await access.getByRole("tab", { name: "Today", exact: true }).click();
-    return { desk, today: access.getByTestId("access-today").getByRole("listitem") };
+    await page.getByRole("button", { name: "Back to Connections" }).click();
+    await page.getByRole("button", { name: "Activity", exact: true }).click();
+    return { desk, today: page.getByTestId("access-today").getByRole("listitem") };
   };
 
   test("the day the clocks go back: an attempt at 12:15 a.m. is today's at 11:30 p.m.", async ({
@@ -726,13 +759,13 @@ test("#3881 review: a reconnect to an older engine draws no grant controls and s
     await expect(gmail).toHaveAttribute("aria-checked", "true");
     await runtime.reattach({ port: proxy.port, engineId, ownerSecret });
     await expect.poll(proxy.held).toBeGreaterThan(0);
-    // Connected to it, and nothing from the last connection drawn: no state word, no control.
+    // Connected to it, and nothing from the last connection drawn: no account, no control.
     await expect.poll(() => runtime.client.state.connection.serverVersion).toBe("0.2.151");
     await expect(access.getByRole("switch")).toHaveCount(0);
-    await expect(access.getByTestId("access-account-state")).toHaveCount(0);
+    await expect(access.getByTestId("access-address")).toHaveCount(0);
     proxy.release();
     await expect(access.getByTestId("access-update")).toBeVisible();
-    await expect(access.getByTestId("access-account-state")).toHaveCount(0);
+    await expect(access.getByRole("tab")).toHaveCount(0);
     await expect(access.getByRole("switch")).toHaveCount(0);
     expect(proxy.refused).toEqual([]);
   } finally {
@@ -741,10 +774,9 @@ test("#3881 review: a reconnect to an older engine draws no grant controls and s
   }
 });
 
-/** Ledger 1's Read Gmail, its question, and the account card's answer line. */
+/** Ledger 1's Read Gmail, and the account card's answer line. */
 const writing = (access: ReturnType<Page["getByTestId"]>) => ({
   gmail: access.getByRole("switch", { name: "Read Gmail", exact: true }),
-  ask: access.getByTestId("access-confirm"),
   answer: access.getByTestId("access-answer"),
 });
 type Desk = Awaited<ReturnType<typeof crowdedDesk>>;
@@ -763,12 +795,12 @@ const settlePaint = (page: Page) =>
     () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
   );
 
-/** Where the keyboard is: in App access, on the section's heading, or elsewhere. */
+/** Where the keyboard is: on an account's page, on the section's heading, or elsewhere. */
 const keyboardAt = (page: Page) =>
   page.evaluate(() => {
     const active = document.activeElement;
     if (active?.id === "b-section-title") return "heading";
-    return active?.closest('[data-testid="app-access"]') ? "app access" : "elsewhere";
+    return active?.closest('[data-testid="connections-account"]') ? "account" : "elsewhere";
   });
 
 /** Every element the keyboard moves to from now on; `moves()` reads them. */
@@ -805,51 +837,50 @@ async function staleDraft(desk: Desk, wire: Wire) {
   });
 }
 
-test("#3881 review: an Off refused while Today is open shows on Today, in the account card", async ({
+test("#3881 review: an Off refused while Activity is open shows on the account's page once back there", async ({
   page,
 }) => {
   const wire = await heldBridge(page);
   const desk = await crowdedDesk(page, 1);
   try {
-    const { gmail, ask, answer } = writing(desk.access);
+    const { gmail, answer } = writing(desk.access);
     await staleDraft(desk, wire);
-    await gmail.click();
     await wire.results();
-    await ask.getByRole("button", { name: "Turn off" }).press("Enter");
+    await gmail.press("Enter");
     await expect.poll(wire.waiting).toBeGreaterThan(0);
-    await desk.access.getByRole("tab", { name: /^Today/ }).click();
+    await page.getByRole("button", { name: "Back to Connections" }).click();
+    await page.getByRole("button", { name: "Activity", exact: true }).click();
     await wire.release();
+    await expect.poll(wire.waiting).toBe(0);
+    await page.getByRole("button", { name: "Back to Connections" }).click();
+    await page.getByTestId("connections").getByRole("button").filter({ hasText: DESK }).click();
     await expect(answer).toHaveText("The bot or account has changed.");
     await expect(desk.access.getByRole("alert")).toHaveCount(1);
-    await desk.access.getByRole("tab", { name: "Access", exact: true }).click();
-    await expect(answer).toHaveText("The bot or account has changed.");
   } finally {
     await wire.release().catch(() => {});
     await desk.remove();
   }
 });
 
-test("#3881 review: opening and cancelling an Off keeps its earlier refusal, and a new Off clears it once sent", async ({
+test("#3881 review: moving to another bot and back keeps an Off's earlier refusal, and a new Off clears it once sent", async ({
   page,
 }) => {
   const wire = await heldBridge(page);
-  const desk = await crowdedDesk(page, 1);
+  const desk = await crowdedDesk(page, 2);
   try {
-    const { gmail, ask, answer } = writing(desk.access);
+    const { gmail, answer } = writing(desk.access);
     await staleDraft(desk, wire);
     await gmail.click();
-    await ask.getByRole("button", { name: "Turn off" }).click();
     await expect(answer).toHaveText("The bot or account has changed.");
     // The page hears the change now.
     await wire.release();
-    await gmail.click();
-    await expect(answer).toHaveText("The bot or account has changed.");
-    await ask.getByRole("button", { name: "Cancel" }).click();
+    await desk.pick(desk.made[1]!);
+    await expect(answer).toHaveCount(0);
+    await desk.pick(desk.made[0]!);
     await expect(answer).toHaveText("The bot or account has changed.");
     // Sent again with what the page now knows, its answer held: the earlier refusal goes as it's sent.
     await wire.results();
     await gmail.click();
-    await ask.getByRole("button", { name: "Turn off" }).click();
     await expect(answer).toHaveCount(0);
     await expect.poll(wire.waiting).toBeGreaterThan(0);
     await wire.release();
@@ -862,7 +893,7 @@ test("#3881 review: opening and cancelling an Off keeps its earlier refusal, and
 });
 
 for (const ending of ["success", "a refusal", "the engine shutting down"] as const)
-  test(`#3881 review: an Off confirmed with Enter puts focus on its switch at once, and nothing moves it on ${ending}`, async ({
+  test(`#3881 review: an Off pressed with Enter keeps focus on its switch, and nothing moves it on ${ending}`, async ({
     page,
   }) => {
     const wire = await heldBridge(page);
@@ -873,7 +904,7 @@ for (const ending of ["success", "a refusal", "the engine shutting down"] as con
         ? await between(desk.port, undefined, { refuse: [], swallow: ["grant.set"] })
         : null;
     try {
-      const { gmail, ask, answer } = writing(desk.access);
+      const { gmail, answer } = writing(desk.access);
       if (proxy) {
         await desk.runtime.reattach({
           port: proxy.port,
@@ -888,16 +919,14 @@ for (const ending of ["success", "a refusal", "the engine shutting down"] as con
         await desk.set(desk.made[0]!, "read", "allow");
         await expect(gmail).toHaveAttribute("aria-checked", "true");
       }
-      await gmail.click();
       if (!proxy) await wire.results();
-      await ask.getByRole("button", { name: "Turn off" }).press("Enter");
-      await expect(ask).toHaveCount(0);
+      await gmail.press("Enter");
       await expect(gmail).toBeFocused();
       const trace = await focusMoves(page);
       if (proxy) {
         await expect.poll(() => proxy.swallowed.length).toBe(1);
         await desk.halt();
-        // The connection goes with the engine, and the account with it: App access moves the
+        // The connection goes with the engine, and the account with it: Connections moves the
         // keyboard nowhere.
         await expect(gmail).toHaveCount(0);
         await settlePaint(page);
@@ -933,7 +962,7 @@ test("#3950: an Off with no answer lets the section go at its deadline, says so,
     return () => deadlines.delete(fn);
   };
   try {
-    const { gmail, ask, answer } = writing(desk.access);
+    const { gmail, answer } = writing(desk.access);
     const drafts = desk.access.getByRole("switch", { name: "Save drafts", exact: true });
     await desk.runtime.reattach({
       port: proxy.port,
@@ -944,8 +973,7 @@ test("#3950: an Off with no answer lets the section go at its deadline, says so,
     proxy.release();
     await desk.set(desk.made[0]!, "read", "allow");
     await expect(gmail).toHaveAttribute("aria-checked", "true");
-    await gmail.click();
-    await ask.getByRole("button", { name: "Turn off" }).press("Enter");
+    await gmail.press("Enter");
     await expect.poll(() => proxy.swallowed.length).toBe(1);
     // Other updates keep arriving, and the section still waits.
     await desk.set(desk.made[0]!, "draft", "allow");
@@ -982,17 +1010,16 @@ test("#3950: an Off with no answer lets the section go at its deadline, says so,
   }
 });
 
-test("#3881 review: with the switch gone after Off, as on a reconnect, App access moves the keyboard nowhere", async ({
+test("#3881 review: with the switch gone after Off, as on a reconnect, Connections moves the keyboard nowhere", async ({
   page,
 }) => {
   const desk = await crowdedDesk(page, 1);
   const proxy = await between(desk.port);
   try {
-    const { gmail, ask } = writing(desk.access);
+    const { gmail } = writing(desk.access);
     await desk.set(desk.made[0]!, "read", "allow");
     await expect(gmail).toHaveAttribute("aria-checked", "true");
     await gmail.click();
-    await ask.getByRole("button", { name: "Turn off" }).click();
     await expect(gmail).toHaveAttribute("aria-checked", "false");
     await expect(gmail).toBeFocused();
     const trace = await focusMoves(page);
@@ -1040,28 +1067,27 @@ test("#3881 review: a refused Off that answers after its account left the list s
     });
     await expect.poll(proxy.held).toBeGreaterThan(0);
     proxy.release();
-    const picker = desk.access.getByRole("combobox", { name: "Account" });
-    const { gmail, ask, answer } = writing(desk.access);
-    await expect(picker.locator("option")).toHaveCount(2);
-    await picker.selectOption(desk.desk);
+    // The page was opened on desk, and stays on it while it is listed.
+    const address = desk.access.getByTestId("access-address");
+    const { gmail, answer } = writing(desk.access);
+    await expect(desk.access.getByRole("button", { name: `Switch, ${DESK}` })).toBeVisible();
+    await expect(address).toHaveText(DESK);
     await expect(gmail).toHaveAttribute("aria-checked", "true");
-    await gmail.click();
     await wire.results();
-    await ask.getByRole("button", { name: "Turn off" }).press("Enter");
+    await gmail.press("Enter");
     await expect.poll(() => proxy.refused.length).toBe(1);
     await expect.poll(wire.waiting).toBeGreaterThan(0);
-    // The account leaves the list before its refusal reaches the page.
+    // The account leaves the list before its refusal reaches the page: the page shows the other.
     omitDesk = true;
     await desk.set(desk.made[0]!, "draft", "allow");
-    await expect(picker.locator("option")).toHaveCount(1);
+    await expect(address).toHaveText(CLUB);
     await wire.release();
     await expect.poll(wire.waiting).toBe(0);
     await expect(answer).toHaveCount(0);
-    // It comes back: still nothing from that write.
+    // It comes back, and the page with it: still nothing from that write.
     omitDesk = false;
     await desk.set(desk.made[0]!, "draft", "off");
-    await expect(picker.locator("option")).toHaveCount(2);
-    await picker.selectOption(desk.desk);
+    await expect(address).toHaveText(DESK);
     await expect(gmail).toBeVisible();
     await expect(answer).toHaveCount(0);
   } finally {
@@ -1087,8 +1113,9 @@ test("#3881 review: reattaching with the welcome held draws no account in either
       second.getByTestId("bot-list").getByRole("button", { name: /^Ledger 1(,|$)/ }),
     ).toBeVisible();
     await second.keyboard.press("ControlOrMeta+,");
-    await settingsPage(second).getByRole("button", { name: "App access", exact: true }).click();
-    const other = second.getByTestId("app-access");
+    await settingsPage(second).getByRole("button", { name: "Connections", exact: true }).click();
+    await second.getByTestId("connections").getByRole("button").filter({ hasText: DESK }).click();
+    const other = second.getByTestId("connections-account");
     await desk.set(desk.made[0]!, "read", "allow");
     await expect(writing(other).gmail).toHaveAttribute("aria-checked", "true");
     const attach = desk.runtime.reattach({
@@ -1101,7 +1128,7 @@ test("#3881 review: reattaching with the welcome held draws no account in either
     expect(desk.runtime.client.state.connection.status).toBe("connecting");
     // Neither window draws the last connection's account, nor offers its switches.
     for (const access of [desk.access, other]) {
-      await expect(access.getByRole("combobox", { name: "Account" })).toHaveCount(0);
+      await expect(access.getByTestId("access-address")).toHaveCount(0);
       await expect(access.getByRole("switch")).toHaveCount(0);
     }
     expect(proxy.swallowed).toEqual([]);
@@ -1119,7 +1146,7 @@ test("#3881 review: a refused Off whose ability then goes from the account moves
   const wire = await heldBridge(page);
   const desk = await crowdedDesk(page, 2);
   try {
-    const { gmail, ask, answer } = writing(desk.access);
+    const { gmail, answer } = writing(desk.access);
     await staleDraft(desk, wire);
     // The account gives up reading Gmail, unseen here yet.
     const signedIn = await signInGoogle(
@@ -1134,11 +1161,10 @@ test("#3881 review: a refused Off whose ability then goes from the account moves
       .poll(() => desk.owner.state.connections?.accounts[0]?.offered)
       .not.toContain("read");
     await gmail.press("Enter");
-    await ask.getByRole("button", { name: "Turn off" }).press("Enter");
     await expect(answer).toHaveText("The bot or account has changed.");
     await expect(gmail).toBeFocused();
     const trace = await focusMoves(page);
-    // The page hears it: the switch can no longer be used, and App access moves the keyboard to
+    // The page hears it: the switch can no longer be used, and Connections moves the keyboard to
     // nothing else.
     await wire.release();
     await expect(gmail).toBeDisabled();
@@ -1151,7 +1177,7 @@ test("#3881 review: a refused Off whose ability then goes from the account moves
   }
 });
 
-test("#3881 review: a click outside App access is left where it put the keyboard through a later account update", async ({
+test("#3881 review: a click outside the account's page is left where it put the keyboard through a later account update", async ({
   page,
 }) => {
   const desk = await crowdedDesk(page, 1);
@@ -1170,25 +1196,25 @@ test("#3881 review: a click outside App access is left where it put the keyboard
   }
 });
 
-test("#3881 review: tabbing out of App access, and a dialog opened over it, keep their keyboard through an account update", async ({
+test("#3881 review: tabbing out of the account's page, and a dialog opened over it, keep their keyboard through an account update", async ({
   page,
 }) => {
   const desk = await crowdedDesk(page, 1);
   try {
     const { gmail } = writing(desk.access);
-    await desk.access.getByRole("combobox", { name: "Account" }).focus();
+    await desk.access.getByRole("tab", { selected: true }).focus();
     await page.keyboard.press("Shift+Tab");
     expect(
       await page.evaluate(() => {
         const active = document.activeElement;
-        return active !== document.body && !active?.closest('[data-testid="app-access"]');
+        return active !== document.body && !active?.closest('[data-testid="connections-account"]');
       }),
     ).toBe(true);
     const outside = await focused(page);
     await desk.set(desk.made[0]!, "read", "allow");
     await expect(gmail).toHaveAttribute("aria-checked", "true");
     expect(await focused(page)).toEqual(outside);
-    // A dialog of its own takes the keyboard while App access stays underneath.
+    // A dialog of its own takes the keyboard while the account's page stays underneath.
     await gmail.focus();
     await page.evaluate(() => {
       const dialog = document.createElement("dialog");
@@ -1209,7 +1235,7 @@ test("#3881 review: tabbing out of App access, and a dialog opened over it, keep
   }
 });
 
-test("#3881 review: with the keyboard dropped as the window goes to the background, App access moves it nowhere, also once its switch can't hold it", async ({
+test("#3881 review: with the keyboard dropped as the window goes to the background, Connections moves it nowhere, also once its switch can't hold it", async ({
   page,
 }) => {
   const desk = await crowdedDesk(page, 1);
@@ -1225,7 +1251,7 @@ test("#3881 review: with the keyboard dropped as the window goes to the backgrou
     await desk.set(desk.made[0]!, "read", "allow");
     await expect(gmail).toHaveAttribute("aria-checked", "true");
     await settlePaint(page);
-    // App access leaves it for the browser to give back.
+    // Connections leaves it for the browser to give back.
     expect(await focused(page)).toMatchObject({ tag: "BODY" });
     // Reading Gmail is taken away elsewhere: the switch it last held can't take it anymore.
     const signedIn = await signInGoogle(
@@ -1251,12 +1277,11 @@ test("#3881 review: an Off's answer doesn't move the keyboard once the person is
   const wire = await heldBridge(page);
   const desk = await crowdedDesk(page, 1);
   try {
-    const { gmail, ask } = writing(desk.access);
+    const { gmail } = writing(desk.access);
     await desk.set(desk.made[0]!, "read", "allow");
     await expect(gmail).toHaveAttribute("aria-checked", "true");
     await wire.results();
     await gmail.press("Enter");
-    await ask.getByRole("button", { name: "Turn off" }).press("Enter");
     await expect.poll(wire.waiting).toBeGreaterThan(0);
     await expect(gmail).toBeFocused();
     await settingsPage(page).getByRole("button", { name: "Advanced", exact: true }).click();
@@ -1292,34 +1317,34 @@ async function holdFrames(page: Page) {
     page.evaluate(() => (window as unknown as { releaseFrames: () => void }).releaseFrames());
 }
 
-/** The element with the keyboard: its label or text, and whether it's in App access. */
+/** The element with the keyboard: its label or text, and whether it's on the account's page. */
 const holder = (page: Page) =>
   page.evaluate(() => {
     const active = document.activeElement;
     return {
       name: active?.getAttribute("aria-label") ?? active?.textContent ?? null,
-      inside: !!active?.closest('[data-testid="app-access"]'),
+      inside: !!active?.closest('[data-testid="connections-account"]'),
     };
   });
 
 for (const out of [
-  { to: "Bot", presses: 1 },
-  { to: "outside App access", presses: 3 },
+  { to: "Back to Connections", presses: 1 },
+  { to: "outside the account's page", presses: 2 },
 ] as const)
-  test(`#3881 review: an arrow key moves to Today at once, and a Shift+Tab to ${out.to} right after keeps the keyboard there`, async ({
+  test(`#3881 review: an arrow key moves to the next bot at once, and a Shift+Tab to ${out.to} right after keeps the keyboard there`, async ({
     page,
   }) => {
-    const desk = await crowdedDesk(page, 1);
+    const desk = await crowdedDesk(page, 2);
     const release = await holdFrames(page);
     try {
-      const today = desk.access.getByRole("tab", { name: /^Today/ });
-      await desk.access.getByRole("tab", { name: "Access", exact: true }).press("ArrowRight");
-      await expect(today).toHaveAttribute("aria-selected", "true");
-      await expect(today).toBeFocused();
+      const next = page.getByRole("tab", { name: "Ledger 2", exact: true });
+      await page.getByRole("tab", { name: "Ledger 1", exact: true }).press("ArrowRight");
+      await expect(next).toHaveAttribute("aria-selected", "true");
+      await expect(next).toBeFocused();
       for (let at = 0; at < out.presses; at++) await page.keyboard.press("Shift+Tab");
       const there = await holder(page);
-      if (out.to === "Bot")
-        await expect(desk.access.getByRole("combobox", { name: "Bot", exact: true })).toBeFocused();
+      if (out.presses === 1)
+        await expect(page.getByRole("button", { name: "Back to Connections" })).toBeFocused();
       else expect(there.inside).toBe(false);
       await release();
       await settlePaint(page);
@@ -1333,21 +1358,21 @@ for (const out of [
 test("#3881 review: a focus moved in the same task as the arrow key stays there after the next frame", async ({
   page,
 }) => {
-  const desk = await crowdedDesk(page, 1);
+  const desk = await crowdedDesk(page, 2);
   try {
-    const accessTab = desk.access.getByRole("tab", { name: "Access", exact: true });
-    const today = desk.access.getByRole("tab", { name: /^Today/ });
-    await accessTab.focus();
-    const moved = await accessTab.evaluate((tab) => {
+    const first = page.getByRole("tab", { name: "Ledger 1", exact: true });
+    const next = page.getByRole("tab", { name: "Ledger 2", exact: true });
+    await first.focus();
+    const moved = await first.evaluate((tab) => {
       tab.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-      const bot = document.querySelector<HTMLElement>('[aria-label="Bot"]')!;
-      bot.focus();
-      return document.activeElement === bot;
+      const back = document.querySelector<HTMLElement>('[aria-label="Back to Connections"]')!;
+      back.focus();
+      return document.activeElement === back;
     });
     expect(moved).toBe(true);
-    await expect(today).toHaveAttribute("aria-selected", "true");
+    await expect(next).toHaveAttribute("aria-selected", "true");
     await settlePaint(page);
-    await expect(desk.access.getByRole("combobox", { name: "Bot", exact: true })).toBeFocused();
+    await expect(page.getByRole("button", { name: "Back to Connections" })).toBeFocused();
   } finally {
     await desk.remove();
   }
