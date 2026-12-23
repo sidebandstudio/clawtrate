@@ -343,9 +343,8 @@
   inset: -4px;
   border-radius: calc(var(--radius-lg) + 4px);
 }
-/* A progress note among its run's actions, or another bot's message on its line in the chat: within
-   its own room, clear of them. */
-.transcript :is(.run-note, .peer-line)[data-found-ring]::after {
+/* Another bot's message on its line in the chat: within its own room, clear of what is around it. */
+.transcript .peer-line[data-found-ring]::after {
   inset: -4px 0;
 }
 /* The line of a reply that started no run has no room of its own above or below. */
@@ -353,8 +352,8 @@
   inset: 0;
 }
 
-/* Under a message opened from search, a newer one says the same words: quiet as a run's note, clear
-   of the ring, on the message's side. */
+/* Under a message opened from search, a newer one says the same words: quiet, clear of the ring, on
+   the message's side. */
 .newer-note {
   max-width: min(640px, 100%);
   margin: 14px 0 0;
@@ -368,10 +367,6 @@
 }
 .newer-note .link-button {
   font-size: inherit;
-}
-.run-note + .newer-note {
-  margin-bottom: 6px;
-  padding: 0 6px;
 }
 .call-line > .newer-note {
   grid-column: 2;

@@ -77,17 +77,11 @@ const MAX_STEP_STATES = 64;
 export function CardScope({
   taskKey,
   transcript,
-  notesShown = true,
   onTarget,
   children,
 }: {
   taskKey: string;
   transcript: Transcript;
-  /**
-   * Whether the conversation draws the bot's progress notes. One it leaves out is no row for a card
-   * to follow: the card would be left out with it.
-   */
-  notesShown?: boolean;
   /** A card is to be found as the task opens, from "Open in <bot>" or coming back from it. */
   onTarget?: () => void;
   children: ReactNode;
@@ -140,7 +134,7 @@ export function CardScope({
           runs: transcript.runs,
           approvals: transcript.approvals,
           questions: transcript.questions,
-          items: notesShown ? transcript.items : transcript.items.filter((item) => !item.progress),
+          items: transcript.items,
           interSession: transcript.interSession,
         },
         cards.selected,
@@ -148,7 +142,7 @@ export function CardScope({
         lateQuestions,
         { inTime },
       ),
-    [transcript, cards.selected, startedTasks, lateQuestions, inTime, notesShown],
+    [transcript, cards.selected, startedTasks, lateQuestions, inTime],
   );
   // Ordinary steps' states, for the card a step becomes; the newest `MAX_STEP_STATES` kept.
   const stepStates = useRef(new Map<string, StepState>());

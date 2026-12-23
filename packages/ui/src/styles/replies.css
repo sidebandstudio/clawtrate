@@ -457,43 +457,6 @@
   }
 }
 
-.reply-updates {
-  margin: var(--space-3) 0 var(--space-1);
-}
-
-.reply-updates > summary {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  width: fit-content;
-  min-height: 30px;
-  cursor: pointer;
-  list-style: none;
-  color: var(--text-muted);
-  font-size: var(--text-md);
-  border-radius: var(--radius-sm);
-}
-
-.reply-updates > summary::-webkit-details-marker {
-  display: none;
-}
-
-.reply-updates > summary:hover {
-  color: var(--text);
-}
-
-.reply-updates[open] > summary .icon {
-  transform: rotate(90deg);
-}
-
-.reply-updates[open] {
-  margin-bottom: var(--space-3);
-}
-
-[data-input="touch"] .reply-updates > summary {
-  min-height: var(--tap-min);
-}
-
 /* A published page sits on the conversation surface. The native dialog can
    expand the live instance without detaching its frame or replaying the app. */
 .inline-delivery,
