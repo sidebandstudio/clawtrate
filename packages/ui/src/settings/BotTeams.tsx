@@ -585,11 +585,15 @@ function RouteChoice({
 const oneLine = (text: string) => text.replace(/\s*[\r\n]+\s*/g, " ");
 
 /** Whether the engine keeps the team as `settings` give it, as New team and Edit team send them. */
-const keptAs = (team: BotTeam, { name, goal, example, leadBotId, members }: BotTeamSettings) =>
+const keptAs = (
+  team: BotTeam,
+  { name, goal, example, leadBotId, route, members }: BotTeamSettings,
+) =>
   team.name === name &&
   (team.goal ?? "") === goal &&
   (team.example ?? "") === example &&
   team.leadBotId === leadBotId &&
+  team.route === route &&
   team.members.length === members.length &&
   team.members.every(
     ({ botId, role }, at) => botId === members[at]!.botId && role === members[at]!.role,
@@ -610,11 +614,10 @@ function changesOf(was: BotTeam, now: BotTeam, bots: readonly Bot[]): string[] {
     ids(now) !== ids(was) && `Bots: ${rows.map((row) => row.name).join(", ")}`,
     now.example !== was.example && `Example task: ${now.example ?? "none"}`,
     now.leadBotId !== was.leadBotId && `Lead bot: ${lead?.name ?? BOT_TEAM_WORDS.leadGone}`,
+    now.route !== was.route && `Messages: ${TEAM_PAGE_WORDS.routes[now.route]}`,
     ...rows.map((row) => {
       const before = was.members.find(({ botId }) => botId === row.botId);
-      return (
-        before !== undefined && before.role !== row.role && `${row.name}: ${row.role || "none"}`
-      );
+      return (before?.role ?? "") !== row.role && `${row.name}: ${row.role || "none"}`;
     }),
   ].filter((line) => line !== false);
 }
@@ -693,8 +696,32 @@ export function BotTeamSheet({
   const [route, setRoute] = useState<TeamChat["route"]>(team?.route ?? "lead");
   const [error, setError] = useState<{ at: "name" | "bots" | "save"; text: string } | null>(null);
   // A save refused after the team changed makes `team` the team as it is now: the refusal says
-  // what changed since the sheet opened.
+  // what changed since the sheet opened, and what the person left as it was moves on with the team,
+  // so the next save changes only what they changed.
   const [opened] = useState(team);
+  const base = useRef(team);
+  useEffect(() => {
+    const was = base.current;
+    base.current = team;
+    if (team === null || was === null || team.revision === was.revision) return;
+    const ids = (of: BotTeam) => of.members.map(({ botId }) => botId);
+    const roleIn = (of: BotTeam, botId: string) =>
+      of.members.find((member) => member.botId === botId)?.role ?? "";
+    setName((mine) => (mine === was.name ? team.name : mine));
+    setGoal((mine) => (mine === (was.goal ?? "") ? (team.goal ?? "") : mine));
+    setExample((mine) => (mine === (was.example ?? "") ? (team.example ?? "") : mine));
+    setLeadId((mine) => (mine === was.leadBotId ? team.leadBotId : mine));
+    setRoute((mine) => (mine === was.route ? team.route : mine));
+    setPicked((mine) => (mine.join() === ids(was).join() ? ids(team) : mine));
+    setRoles((mine) => ({
+      ...mine,
+      ...Object.fromEntries(
+        team.members
+          .filter(({ botId }) => (mine[botId] ?? "") === roleIn(was, botId))
+          .map(({ botId, role }) => [botId, role]),
+      ),
+    }));
+  }, [team]);
   const since =
     error?.at === "save" && team !== null && opened !== null && team.revision !== opened.revision
       ? changesOf(opened, team, bots)

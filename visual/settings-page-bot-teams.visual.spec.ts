@@ -23,7 +23,8 @@ type Changed =
   | "keeps-none"
   | "member"
   | "no-proposals"
-  | "renamed";
+  | "renamed"
+  | "pip-deleted";
 const changes = (page: Page, what: Changed) =>
   page.evaluate((what) => {
     type Fixture = { setState: (update: (state: ClawtrateState) => ClawtrateState) => void };
@@ -37,12 +38,27 @@ const changes = (page: Page, what: Changed) =>
         return { ...state, connection: { ...state.connection, canManage: false } };
       if (what === "no-proposals")
         return { ...state, connection: { ...state.connection, botTeamProposals: false } };
+      // Another device renames the team, makes Otto lead it in a Team chat, and adds Ada.
       if (what === "renamed")
         return {
           ...state,
+          bots: [...state.bots, { ...state.bots[0]!, id: "ada", name: "Ada" }],
           botTeams: botTeams.map((team) => ({
             ...team,
-            ...{ name: "Homes", leadBotId: "otto", revision: team.revision + 1 },
+            ...{ name: "Homes", leadBotId: "otto", route: "open", revision: team.revision + 1 },
+            members: [...team.members, { botId: "ada", role: "Checks the school runs." }],
+          })),
+        };
+      // Pip, the lead, is deleted for good: it leaves the team, which has no lead.
+      if (what === "pip-deleted")
+        return {
+          ...state,
+          bots: state.bots.filter((bot) => bot.id !== "pip"),
+          botTeams: botTeams.map((team) => ({
+            ...team,
+            leadBotId: null,
+            revision: team.revision + 1,
+            members: team.members.filter((member) => member.botId !== "pip"),
           })),
         };
       return {
@@ -389,7 +405,7 @@ test.describe("bot teams, one size", () => {
     await expect(box).toHaveValue(example);
   });
 
-  test("#4746: a save refused because the team changed says what changed, and the next press saves what was typed", async ({
+  test("#4746: a save refused because the team changed says what changed, and the next press saves only what this person changed, over it", async ({
     page,
   }) => {
     const settings = await open(page, "dark", "one");
@@ -404,14 +420,58 @@ test.describe("bot teams, one size", () => {
     );
     await expect(sheet.locator(".sp-team-since")).toHaveText([
       "Team name: Homes",
+      "Bots: Otto, Pip, Marlow, Ada",
       "Lead bot: Otto",
+      "Messages: Team chat",
+      "Ada: Checks the school runs.",
     ]);
+    // What this person didn't change shows the team as it is now.
+    await expect(sheet.getByTestId("team-lead")).toContainText("Otto");
+    await expect(sheet.getByRole("radio", { name: "Team chat" })).toBeChecked();
+    await expect(sheet.getByRole("textbox", { name: "Ada" })).toHaveValue(
+      "Checks the school runs.",
+    );
     await picture(page, "settings-bot-teams-changed-dark-1440.png");
     await sheet.getByRole("button", { name: "Save changes" }).click();
     await expect(sheet).toHaveCount(0);
-    await expect(settings.getByTestId("rail-notice")).toContainText("Updated Real estate");
-    await expect(settings.getByText("3 bots · Pip leads")).toBeVisible();
+    await expect(settings.getByTestId("rail-notice")).toContainText("Updated Homes");
+    await expect(settings.locator("#sp-team-name")).toHaveText("Homes");
+    await expect(settings.getByText("4 bots · Otto leads")).toBeVisible();
     await expect(settings.getByText("Find a flat to rent.")).toBeVisible();
+    await expect(settings.getByText("Team chat", { exact: true })).toBeVisible();
+  });
+
+  test("#4746: a lead deleted while Edit team is open is chosen again after the refusal, with none chosen", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", "one");
+    await settings.getByTestId("edit-team").click();
+    const sheet = page.getByTestId("bot-team-sheet");
+    await sheet.getByLabel("Shared goal").fill("Find a flat to rent.");
+    await changes(page, "pip-deleted");
+    await sheet.getByRole("button", { name: "Set roles" }).click();
+    await sheet.getByRole("button", { name: "Save changes" }).click();
+    await expect(sheet.locator(".sp-team-since")).toHaveText([
+      "Bots: Otto, Marlow",
+      "Lead bot: Choose a new lead",
+    ]);
+    await expect(sheet.getByTestId("team-lead")).toContainText("Choose a new lead");
+    await expect(sheet.getByTestId("team-lead")).not.toContainText("Otto");
+  });
+
+  test("#4746: a refused save that changes only how the team talks keeps the sheet open", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", "failing");
+    await settings.getByTestId("edit-team").click();
+    const sheet = page.getByTestId("bot-team-sheet");
+    await sheet.getByRole("button", { name: "Set roles" }).click();
+    await sheet.getByRole("radio", { name: "Team chat" }).check();
+    await sheet.getByRole("button", { name: "Save changes" }).click();
+    await expect(sheet.getByRole("alert")).toHaveText(
+      "This team changed since you opened it. Review it again.",
+    );
+    await expect(settings.getByTestId("rail-notice")).toHaveCount(0);
   });
 
   test("#4746: a change whose answer never came, saved again, is said to be saved", async ({
