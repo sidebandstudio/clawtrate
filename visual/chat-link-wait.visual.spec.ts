@@ -227,8 +227,8 @@ const repeats = async (page: Page, key: string) => {
   for (let count = 0; count < 3; count++) await page.keyboard.down(key);
   await settle(page);
 };
-/** The page sees a key's repeats and its release: the press itself went to another app. */
-async function alreadyDown(page: Page, key: "Enter" | " ", command = false) {
+/** The page sees a key's repeats and its release, and no first press, as if that went to another app. */
+async function repeatsAlone(page: Page, key: "Enter" | " ", command = false) {
   const enter = key === "Enter";
   const at = { key, code: enter ? key : "Space", windowsVirtualKeyCode: enter ? 13 : 32 };
   const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
@@ -376,9 +376,7 @@ for (const { name, key, command, place } of [
   { name: "Enter in the How to send menu", key: "Enter", command: false, place: "menu" },
   { name: "Space in the How to send menu", key: " ", command: false, place: "menu" },
 ] as const)
-  test(`#103: a key already down as the window comes forward sends nothing: ${name}`, async ({
-    page,
-  }) => {
+  test(`#103: repeats with no first press send nothing: ${name}`, async ({ page }) => {
     await onStudio(page);
     await link(page);
     await expect(input(page)).toHaveValue(LINKED);
@@ -389,7 +387,7 @@ for (const { name, key, command, place } of [
       await page.keyboard.press("Shift+F10");
       await expect(page.getByRole("menuitem", { name: "Send", exact: true })).toBeFocused();
     }
-    await alreadyDown(page, key, command);
+    await repeatsAlone(page, key, command);
     await settle(page);
     expect(await sent(page)).toEqual([]);
     await expect(input(page)).toHaveValue(LINKED);
@@ -426,6 +424,21 @@ for (const key of ["Enter", "Space"])
         .poll(() => sent(page))
         .toEqual(key === "Enter" ? ["Mine", LINKED] : [`Mine\n\n${LINKED}`]);
     });
+
+test("#103: Enter held on How to send opens its menu and sends nothing", async ({ page }) => {
+  await openFixture(page, `scene=run-working&${OTTO_DISK}&panel=closed&engine=on`);
+  await input(page).fill("Mine");
+  await page.getByRole("button", { name: "How to send: Now" }).focus();
+  await page.keyboard.down("Enter");
+  const menu = page.getByRole("menu", { name: "How to send" });
+  await expect(menu).toBeVisible();
+  await repeats(page, "Enter");
+  await page.keyboard.up("Enter");
+  await settle(page);
+  await expect(menu).toBeVisible();
+  await expect(input(page)).toHaveValue("Mine");
+  expect(await sent(page)).toEqual([]);
+});
 
 test("#103: Shift+Enter held adds lines to a link's words, and an input method's Enter sends nothing", async ({
   page,

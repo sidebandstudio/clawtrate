@@ -123,13 +123,11 @@ async function refused(page: Page) {
   await expect(refusal(page)).toBeVisible();
 }
 
-test("#103: a key already down as the window comes forward doesn't press Send once anyway", async ({
-  page,
-}) => {
+test("#103: repeats with no first press don't press Send once anyway", async ({ page }) => {
   await openChat(page);
   await refused(page);
   await once(page).focus();
-  // The page sees only the repeats: the press itself went to another app.
+  // The page sees only the repeats, as if the first press went to another app.
   const cdp = await page.context().newCDPSession(page);
   for (let count = 0; count < 3; count++)
     await cdp.send("Input.dispatchKeyEvent", {
