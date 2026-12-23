@@ -171,7 +171,8 @@ export class ClaudeAdapter implements AgentAdapter {
 
   /** Whether the version `executable` says now is late enough; no when it says none. */
   async #readAsks(executable: string, input: ProgramInput): Promise<boolean> {
-    return asksEveryTimeOn(await this.#readVersion(executable, input)) && this.#asks(executable);
+    // What this call was told: `#seen` may already be of another folder asked meanwhile.
+    return asksEveryTimeOn(await this.#readVersion(executable, input));
   }
 
   /**
