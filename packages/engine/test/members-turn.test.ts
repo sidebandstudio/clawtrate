@@ -19,7 +19,7 @@ import {
 } from "@clawtrate/agents";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -126,6 +126,13 @@ async function shared(
 ) {
   const home = join(tempDir("members-turn-"), "home");
   const start = async () => {
+    // A port of its own each time: another test may have taken the last one by now.
+    const path = join(home, "record.sqlite");
+    if (existsSync(path)) {
+      const kept = new DatabaseSync(path);
+      kept.exec("DELETE FROM meta WHERE key = 'port'");
+      kept.close();
+    }
     const agents = new Map([
       ["claude", claude!.agent],
       ["codex", codex.agent],

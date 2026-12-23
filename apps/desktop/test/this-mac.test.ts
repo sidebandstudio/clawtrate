@@ -12,6 +12,7 @@ import {
   type EngineClient,
   type EngineSocket,
 } from "@clawtrate/engine-client";
+import { KEY_GONE } from "@clawtrate/engine/key-words";
 import type { Transport } from "@clawtrate/machines";
 import {
   chmodSync,
@@ -681,7 +682,8 @@ describe("where the app says it runs", () => {
 });
 
 describe("a wait for a yes", () => {
-  const over = (owner: EngineClient) => until(owner.store, (state) => state.joining === undefined);
+  const over = (owner: EngineClient) =>
+    until(owner.store, (state) => state.joining?.requests.length === 0);
 
   /** A setup code from that computer's own `pair`, given here, whose wait went past the join's own. */
   async function codeThatWaits(
@@ -1039,6 +1041,47 @@ describe("a start after the engine moved to another port", () => {
     expect(await keptAt(at)).toMatchObject([
       { host: `127.0.0.1:${moved.port}`, device: { id: device!.id } },
     ]);
+  });
+
+  it("#4124: with the engine's key gone, and with a new one, the app stays joined and another joins", async () => {
+    const at = mac();
+    /** Another app on this Mac: its own folders, the same engine. */
+    const beside = (): Mac => ({ ...mac(), home: at.home });
+    const joins = async (app: Awaited<ReturnType<typeof start>>) => {
+      await connected(app.client!);
+      expect(app.here.status()).toMatchObject({ joined: true, offer: null });
+    };
+    const key = join(at.home, "lan", "key.pem");
+    const first = await background(at.home);
+    const before = await start(at);
+    await joins(before);
+    const [device] = await first.devices();
+    await before.quit();
+    await first.close();
+    rmSync(key);
+
+    const said: string[] = [];
+    const engine = await background(at.home, { shares: false, log: (line) => said.push(line) });
+    expect(said).toEqual([KEY_GONE]);
+    const app = await start(at);
+    await joins(app);
+    await joins(await start(beside()));
+    expect(await engine.devices()).toHaveLength(2);
+    expect(existsSync(key)).toBe(false);
+
+    // What `--new-key` asks of the engine.
+    expect(
+      await askControlWithin(at.home, { request: "key-renew" }, process.platform, 5_000),
+    ).toMatchObject({ ok: true, key: expect.any(String) });
+    expect(existsSync(key)).toBe(true);
+    // The open connection goes on, the next start is the same device, and a new app joins.
+    expect(app.client!.store.get().connection).toMatchObject({ status: "connected", hello: 1 });
+    await app.quit();
+    await joins(await start(at));
+    expect((await engine.devices())[0]!.id).toBe(device!.id);
+    expect(await engine.devices()).toHaveLength(2);
+    await joins(await start(beside()));
+    expect(await engine.devices()).toHaveLength(3);
   });
 
   it("#4124: the app opens on it at its new port even when that can't be saved", async () => {

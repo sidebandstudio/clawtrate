@@ -71,8 +71,10 @@ import {
   changedText,
   engineGave,
   givenAfter,
+  givenSaved,
   givenText,
   madeOn,
+  memoryPart,
   type GivenText,
 } from "./made-on.ts";
 import { refusedAccess } from "../tools/google.ts";
@@ -104,6 +106,7 @@ import {
   type ChatService,
   type ContextPart,
   type FilesRefused,
+  type MemoryScope,
 } from "../wire/frames.ts";
 import type { LimitReads } from "../subscriptions/limit-reads.ts";
 import { signedInBy } from "../agents/installers.ts";
@@ -338,7 +341,7 @@ export interface TurnRunnerOptions {
     current?(botId: string): BotSettingsNow | undefined;
     missing?(botId: string): string | undefined;
     /** As a turn resolves it, with nothing recorded; without it the resolver itself. */
-    preview?(botId: string, taskId: string): Promise<BotSetup | undefined>;
+    preview?(botId: string, taskId: string): BotSetup | undefined;
   };
   live: Live;
   clock: TurnClock;
@@ -425,6 +428,8 @@ export interface GrantCalls {
   asksChanges?: boolean | "never";
   /** Real work from a person's private chat: its own few tools, for such turns alone. */
   work?: boolean;
+  /** Runs `save`, a call's write of the bot's memory `file` in `scope` (`MemoryPlace.saving`). */
+  saving?: (file: string, scope: MemoryScope, save: () => void) => void;
 }
 
 /** What the runner asks of the engine's tool endpoint. */
@@ -1498,16 +1503,51 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     );
   };
 
-  /** The conversation has the bot's own text as it is now: kept, so no later turn tells it. */
-  const keepGiven = (turn: Running, held: Held): void => {
-    held.given = held.text && givenAfter(held.given, held.text);
-    commitAs(turn.taskId, `${turn.prefix}:instructions`, "turn.session", {
+  /**
+   * The conversation has the bot's own text as `given` hashes it, as it is now by default: kept, so
+   * no later turn tells it.
+   */
+  const keepGiven = (
+    turn: Running,
+    held: Held,
+    id = "instructions",
+    given = held.text && givenAfter(held.given, held.text),
+  ): void => {
+    held.given = given;
+    commitAs(turn.taskId, `${turn.prefix}:${id}`, "turn.session", {
       taskId: turn.taskId,
       agentSessionId: held.sessionId,
       subscriptionId: madeOn(held.subscription, held.machine),
       given: held.given,
       home: held.home,
     });
+  };
+
+  /**
+   * Runs `save`, a write of the bot's memory by a call of the task's session granted `calls`. A
+   * conversation on Codex that had the part as it was then has it as saved (`givenSaved`), so the
+   * bot isn't told its own save back (#4728).
+   */
+  const ownSave = (
+    taskId: string,
+    calls: object,
+    file: string,
+    scope: MemoryScope,
+    save: () => void,
+  ) => {
+    const held = sessions.get(taskId);
+    const turn = active.get(taskId);
+    const { preview } = resolveBot;
+    if (held?.calls !== calls || held.text === undefined || turn === undefined || !preview)
+      return save();
+    const textNow = () => {
+      const bot = preview(held.botId, taskId);
+      return bot && givenText(bot, held.machine);
+    };
+    const before = textNow();
+    save();
+    const given = givenSaved(held.given, memoryPart(file, scope), before, textNow());
+    if (given !== held.given) keepGiven(turn, held, `saved:${++turn.count}`, given);
   };
 
   /** Once a turn has an answer, a usage limit its subscription was marked with is over. */
@@ -2280,6 +2320,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const proves = (machine === undefined ? adapter : agents.get(bot.agent))?.capabilities();
     const granted = (onlyAnswers ? undefined : tools)?.grant(task.botId, task.id, {
       engineCall: (call) => engineCall(task.id, calls, call),
+      saving: (file, scope, save) => ownSave(task.id, calls, file, scope, save),
       // Whether its calls come with no ticket, or each with its own.
       ...(proves?.engineReceipts === true && { receipts: true }),
       ...(proves?.engineTickets === true && { tickets: true }),

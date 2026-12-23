@@ -119,6 +119,13 @@ export const CARD_SCENES = [
   "t3-failed",
   "t3-unknown",
   "t3-long",
+  "t3-working",
+  "t3-waiting",
+  "t3-finished",
+  "t3-run-failed",
+  "t3-run-stopped",
+  "t3-expired",
+  "t3-heard",
 ] as const;
 
 export type CardSceneName = (typeof CARD_SCENES)[number];
@@ -493,6 +500,10 @@ function linked(state: LinkedRun["state"], now: number): Record<string, LinkedRu
 const T3_SENT =
   "Make the weekly check skip machines that are asleep instead of failing, and add a test for it.\n\n" +
   "Leave the monthly report as it is.";
+/** What the engine writes in the chat once the thread is done. */
+const T3_NEWS =
+  "The T3 Code thread “Weekly check” is done.\n\nIts last message:\n\n" +
+  "The weekly check now skips machines that are asleep, and a test covers it.";
 const T3_REASON = "“Weekly check” is waiting for your answer in T3 Code. Nothing was sent.";
 
 /** The bot's call of the engine's T3 Code tool, with what the engine's record says of it. */
@@ -1064,6 +1075,23 @@ function build(
             "T3 Code didn't answer in time, so it may or may not have got this. Check the thread before you send it again.",
         }).end(ago(1)),
       };
+    case "t3-working":
+      return { b: t3Call(now, { outcome: "sent", watch: "working" }).end(ago(1)) };
+    case "t3-waiting":
+      return { b: t3Call(now, { outcome: "sent", watch: "waiting" }).end(ago(1)) };
+    case "t3-finished":
+      return { b: t3Call(now, { outcome: "sent", watch: "finished" }).end(ago(1)) };
+    case "t3-run-failed":
+      return { b: t3Call(now, { outcome: "sent", watch: "failed" }).end(ago(1)) };
+    case "t3-run-stopped":
+      return { b: t3Call(now, { outcome: "sent", watch: "stopped" }).end(ago(1)) };
+    case "t3-expired":
+      return { b: t3Call(now, { outcome: "sent", watch: "expired" }).end(ago(1)) };
+    case "t3-heard":
+      return {
+        b: new Builder(RECEIVING_TASK, now).start(ago(2), MARLOW_RUN),
+        task: RECEIVING_TASK,
+      };
     case "t3-long":
       return {
         b: t3Call(now, {
@@ -1123,13 +1151,13 @@ function senderItems(now: number): TranscriptItem[] {
   ];
 }
 
-function receiverItems(now: number): TranscriptItem[] {
+function receiverItems(now: number, said: string): TranscriptItem[] {
   return [
     {
       id: "m-in:0",
       role: "user",
       timestamp: now - 2 * MINUTE,
-      blocks: [{ kind: "text", text: SENT }],
+      blocks: [{ kind: "text", text: said }],
       model: null,
     },
   ];
@@ -1183,7 +1211,7 @@ export function cardScene(name: CardSceneName, now: number): CardScene {
     })),
   };
   const items = receiving
-    ? receiverItems(now)
+    ? receiverItems(now, name === "t3-heard" ? T3_NEWS : SENT)
     : name === "messaged-return"
       ? [
           ...filler(now - 40 * MINUTE, 18, "e"),
@@ -1195,12 +1223,16 @@ export function cardScene(name: CardSceneName, now: number): CardScene {
     ? [
         {
           itemId: "m-in:0",
-          text: SENT,
-          sourceSessionKey: CARD_TASK,
-          sourceTool: "sessions_send",
-          senderLabel: "Otto",
-          senderAgentId: "otto",
           timestamp: now - 2 * MINUTE,
+          ...(name === "t3-heard"
+            ? {
+                ...{ text: T3_NEWS, sourceSessionKey: null, sourceTool: null },
+                ...{ senderLabel: "T3 Code", senderAgentId: null, t3Code: true as const },
+              }
+            : {
+                ...{ text: SENT, sourceSessionKey: CARD_TASK, sourceTool: "sessions_send" },
+                ...{ senderLabel: "Otto", senderAgentId: "otto" },
+              }),
         },
       ]
     : name === "incoming-line"

@@ -186,10 +186,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(row(section, PHONE_NEW.id)).toHaveAttribute("data-connected", "true");
       await expect(row(section, PHONE_OLD.id)).toContainText("Last seen yesterday");
       await expect(row(section, PHONE_NEW.id)).toContainText("Connected");
-      // Two of the same name: each says when it paired; a name of its own needs none.
-      await expect(row(section, PHONE_OLD.id)).toContainText("Paired ");
-      await expect(row(section, PHONE_NEW.id)).toContainText("Paired ");
-      await expect(row(section, IPAD.id)).not.toContainText("Paired ");
+      // Each says when it joined.
+      await expect(section).toContainText("Remove any you don't know.");
+      for (const { id } of [OWN, PHONE_OLD, PHONE_NEW, IPAD])
+        await expect(row(section, id)).toContainText(/ · Joined \w+ \d+, \d+:\d\d [AP]M/);
       await picture(page, name("list"));
     });
 
@@ -203,8 +203,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(confirm).toHaveAttribute("aria-labelledby", "device-remove-title");
       await expect(confirm.getByRole("heading", { name: "Remove iPhone?" })).toBeVisible();
       await expect(confirm).toContainText("homelab");
-      // Two are called iPhone: the confirmation says which, by when it paired.
-      await expect(confirm.locator("#device-remove-line")).toContainText("iPhone, paired ");
+      // Two are called iPhone: the confirmation says which, by when it joined.
+      await expect(confirm.locator("#device-remove-line")).toContainText("iPhone, joined ");
       await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
       await picture(page, name("confirm"));
       await confirm.getByRole("button", { name: "Cancel" }).click();
@@ -665,6 +665,32 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
   });
 }
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+  test.describe(`the last other device on this Mac, at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#4124: where a device waits for a yes, Remove on it says what is left to let this app back in", async ({
+      page,
+    }) => {
+      const { section } = await openHere(page, [listed([OWN, PHONE_NEW])]);
+      await page.evaluate(() =>
+        (
+          window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          }
+        ).clawtrateFixture.setState((state) => ({
+          ...state,
+          joining: { letIn: true, requests: [] },
+        })),
+      );
+      await row(section, PHONE_NEW.id).getByTestId("device-remove").click();
+      await expect(page.getByTestId("device-remove-confirm")).toContainText(
+        "This is the last device that could let this app back in. Without it, only the administrator's command on this Mac can.",
+      );
+      await picture(page, `paired-devices-last-other-dark-${size.name}.png`);
+    });
+  });
 
 // Where the keyboard goes once a device's name field closes (#2700), with the page's own focus.
 test.describe("Settings › Machines › Paired devices: focus after a rename", () => {

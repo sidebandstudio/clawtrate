@@ -3,10 +3,11 @@
 // would lose something the app stays as it was. At 1440 and at phone width. The requests are the
 // fixture's (apps/desktop/src/fixture/service-waits.ts), and nothing here is a picture.
 import { test, type Page } from "@playwright/test";
-import type { ClawtrateState } from "../packages/core/src/index.ts";
+import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
 import {
   contextFor,
   expect,
+  NOW,
   openFixture,
   OTTO_DISK,
   settingsPage,
@@ -19,6 +20,7 @@ type Host = {
   clawtrateFixture: {
     setState(change: (state: ClawtrateState) => ClawtrateState): void;
     openLink(raw: string): void;
+    sent: BridgeCommand[];
   };
   listRead?: ClawtrateState["discovery"]["tasksRead"];
 };
@@ -56,6 +58,39 @@ const ask = (page: Page, count: number) =>
     }));
     return asked;
   }, count);
+
+/** As many devices as `count` wait to be let in: the question about the first opens by itself. */
+const join = async (page: Page, count = 1) => {
+  await page.evaluate(
+    ({ count, now }) =>
+      (window as unknown as Host).clawtrateFixture.setState((state) => ({
+        ...state,
+        joining: {
+          letIn: true,
+          requests: Array.from({ length: count }, (_, at) => ({
+            id: `join-${at}`,
+            codeId: `code-${at}`,
+            name: `MacBook ${at + 1}`,
+            askedAt: now,
+            expiresAt: now + 8 * 60_000,
+          })),
+        },
+      })),
+    { count, now: NOW.getTime() },
+  );
+  await expect(joinQuestion(page)).toBeVisible();
+};
+const joinQuestion = (page: Page) => page.getByTestId("join-question");
+const joinRows = (page: Page) => page.getByTestId("rail-needs-you").getByTestId("rail-join");
+const closeJoin = async (page: Page) => {
+  await joinQuestion(page).getByRole("button", { name: "Close" }).click();
+  await expect(joinQuestion(page)).toHaveCount(0);
+};
+/** The answers sent to a device that waits to be let in. */
+const joinAnswers = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as Host).clawtrateFixture.sent.filter(({ type }) => type === "answerJoin"),
+  );
 
 /** The task list isn't read yet, or it is again. */
 const listRead = (page: Page, read: boolean) =>
@@ -210,6 +245,49 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(chatOf(page)).toHaveText("Pip");
     });
 
+    test("#4187: beside a device that waits to be let in, one request shows the list with the keyboard on it, and nothing is answered", async ({
+      page,
+    }) => {
+      await openFixture(page, `${ENGINE}&waits=reply`);
+      await openPip(page);
+      await join(page);
+      // The question is open: it stays, and nothing under it changes.
+      await openLink(page);
+      await settle(page);
+      await expect(joinQuestion(page)).toBeVisible();
+      await expect(chatOf(page)).toHaveText("Pip");
+      await closeJoin(page);
+      await openLink(page);
+      await atList(page, 1);
+      await expect(joinRows(page)).toBeInViewport();
+      await expect(joinQuestion(page)).toHaveCount(0);
+      await page.keyboard.press("Enter");
+      await expect(chatOf(page)).toHaveText("Otto");
+      await expect(card(page)).toBeInViewport();
+      expect(await joinAnswers(page)).toEqual([]);
+    });
+
+    test("#4187: with only a device that waits to be let in, its row has the keyboard, and no key answers it", async ({
+      page,
+    }) => {
+      await openFixture(page, ENGINE);
+      await join(page);
+      await closeJoin(page);
+      await settingsOpen(page);
+      await openLink(page);
+      await expect(settingsPage(page)).toHaveCount(0);
+      await expect(joinRows(page)).toBeFocused();
+      await expect(joinRows(page)).toBeInViewport();
+      await expect(joinQuestion(page)).toHaveCount(0);
+      await page.keyboard.press("Enter");
+      await expect(joinQuestion(page)).toBeVisible();
+      await page.keyboard.press("Enter");
+      await openLink(page);
+      await settle(page);
+      await expect(joinQuestion(page)).toBeVisible();
+      expect(await joinAnswers(page)).toEqual([]);
+    });
+
     test("#4187: a link that comes before the list was read waits for it", async ({ page }) => {
       await openFixture(page, `${ENGINE}&waits=reply`);
       await openPip(page);
@@ -256,6 +334,22 @@ test.describe("Open Clawtrate with the sidebar out of the way", () => {
       await expect(rail).not.toHaveAttribute("data-width", "pictures");
       await atList(page, 5);
     }
+  });
+
+  test("#4187: devices that wait to be let in stay in sight above the request with the keyboard", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 520 });
+    await openFixture(page, ENGINE);
+    await ask(page, 5);
+    await join(page, 3);
+    await closeJoin(page);
+    await page.locator("#bots-rail .bot").last().scrollIntoViewIfNeeded();
+    await expect(joinRows(page).first()).not.toBeInViewport();
+    await openLink(page);
+    await atList(page, 5);
+    await expect(joinRows(page)).toHaveCount(3);
+    await expect(joinRows(page).first()).toBeInViewport();
   });
 
   test("#4187: of several, the Work drawer over the sidebar closes", async ({ page }) => {

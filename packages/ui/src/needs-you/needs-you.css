@@ -79,6 +79,17 @@
   color: var(--text-faint);
 }
 
+/* A device's name gives way before the time it has left. */
+.rail-need-from[data-left] {
+  display: flex;
+  gap: 0.35em;
+}
+
+.rail-need-from[data-left] > bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Answered or closed, here or elsewhere: quiet, still a way back to its task. */
 .rail-need[data-settled] {
   opacity: 0.62;

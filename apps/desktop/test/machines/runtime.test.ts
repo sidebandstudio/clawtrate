@@ -353,7 +353,7 @@ describe("a machine whose engine has this app wait for a yes", () => {
       });
       expect(runtime.client.state.connection.machine?.setup).toBeUndefined();
       await vi.waitFor(() => expect(count(fake.calls, "close")).toBe(1));
-      await until(box.owner.store, (state) => state.joining === undefined);
+      await until(box.owner.store, (state) => state.joining?.requests.length === 0);
       expect((await box.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
       expect(fake.codes).toHaveLength(1);
     },
@@ -364,7 +364,7 @@ describe("a machine whose engine has this app wait for a yes", () => {
     await answerOtherComputerCommand({ type: "otherComputerCancel" }, runtime, () => true);
     const run = await ended(runtime);
     expect(run.results.connect).toEqual({ state: "join-cancelled" });
-    await until(box.owner.store, (state) => state.joining === undefined);
+    await until(box.owner.store, (state) => state.joining?.requests.length === 0);
     await vi.waitFor(() => expect(count(fake.calls, "close")).toBe(1));
     expect(runtime.add("box")).toEqual({ state: "started" });
     await until(box.owner.store, (state) => state.joining?.requests.length === 1);
@@ -375,7 +375,7 @@ describe("a machine whose engine has this app wait for a yes", () => {
     runtime.setup.leave();
     const run = await ended(runtime);
     expect(run.results.connect).toEqual({ state: "join-cancelled" });
-    await until(box.owner.store, (state) => state.joining === undefined);
+    await until(box.owner.store, (state) => state.joining?.requests.length === 0);
   });
 
   it.each(["Cancel", "a quit"])(
@@ -408,7 +408,7 @@ describe("a machine whose engine has this app wait for a yes", () => {
       await until(box.owner.store, (state) => state.joining?.requests.length === 1);
     };
     const gone = async (forwards: number) => {
-      await until(box.owner.store, (state) => state.joining === undefined);
+      await until(box.owner.store, (state) => state.joining?.requests.length === 0);
       await vi.waitFor(() => expect(count(fake.calls, "close")).toBe(forwards));
       expect(await box.devices()).toEqual([]);
     };
@@ -1763,14 +1763,53 @@ describe("a machine reached over SSH", () => {
       fake.say.phone = "door";
       const made = await ask(runtime);
       if (made.kind !== "made") throw new Error("No code.");
+      // What this app's windows are shown: the other request, never the one it answers itself.
+      const shown = new Set<string>();
+      const followed = new Set<string>();
+      const look = (into: Set<string>, { joining }: ClawtrateState) =>
+        joining?.requests.forEach(({ codeId }) => into.add(codeId));
+      onTestFinished(runtime.client.store.subscribe(() => look(shown, runtime.client.state)));
+      onTestFinished(box.owner.store.subscribe(() => look(followed, box.owner.state)));
       const phone = await pairs(box, parseEngineLink(made.link)!.code, "iPhone");
       expect((await box.devices()).map((device) => device.id)).toContain(phone.id);
+      await until(runtime.client.store, ({ joining }) => joining?.answered?.yes === true);
+      expect(followed.size).toBe(2);
+      expect([...shown]).toEqual([another.codeId]);
       const waiting = await until(
         box.owner.store,
         (state) => state.joining?.requests.length === 1 && state.joining.requests,
       );
       expect(waiting).toMatchObject([{ codeId: another.codeId, name: "iPhone" }]);
       expect(stranger.state.connection.status).toBe("connecting");
+    });
+
+    it("#4124: a device that waits there is shown all through a reconnect", async () => {
+      const { box, fake, runtime } = await inUse({}, 20, WAITING);
+      const another = (await doorCode(box.home)) as unknown as { code: string };
+      const waits = createEngineClient({
+        pair: { code: another.code, name: "MacBook" },
+        onPaired() {},
+        waits: true,
+        open: (url) => new WebSocket(url) as unknown as EngineSocket,
+      });
+      onTestFinished(() => waits.stop());
+      void waits.connect({ url: `ws://127.0.0.1:${box.engine.port}/ws` });
+      const { store } = runtime.client;
+      await until(store, ({ joining }) => joining?.requests.length === 1);
+      const shown = new Set<number | undefined>();
+      onTestFinished(
+        store.subscribe(() => {
+          const { connection, joining } = runtime.client.state;
+          if (connection.status === "connected") shown.add(joining?.requests.length);
+        }),
+      );
+      await fake.drop();
+      await until(store, ({ connection }) => connection.status === "reconnecting");
+      await until(store, ({ connection }) => connection.status === "connected");
+      // Its own first read of that computer: the device let go of is gone from it.
+      waits.stop();
+      await until(store, ({ joining }) => joining?.requests.length === 0);
+      expect([...shown]).toEqual([1, 0]);
     });
 
     it("#4124: this app's yes for that code, lost with its connection, is said again on the next one", async () => {

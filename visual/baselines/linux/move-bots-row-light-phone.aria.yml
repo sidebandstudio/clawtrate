@@ -9,7 +9,8 @@
   - text: Connecting a phone isn't available yet.
   - region "Paired devices":
     - heading "Paired devices" [level=4]
-    - text: iPhone Connected
+    - paragraph: Remove any you don't know.
+    - text: iPhone Connected · Joined Nov 13, 5:40 PM
     - button "Rename iPhone": Rename
     - button "Remove iPhone": Remove
   - button "Details"

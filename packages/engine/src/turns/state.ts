@@ -1349,11 +1349,14 @@ export const isChatNote = (message: string) => `(${message}.role = 'system'
 /**
  * What a turn is given late, as a condition on the message `late`: a reply that came back, a
  * person's message handed straight to another bot, an answer an archive set aside, or what was
- * said in a bot team's open chat (`isChatNote`, which has a `from_task` too), never one a turn
- * began with. The same condition says whose words count in the turn (`turns/speaker.ts`).
+ * said in a bot team's open chat (`isChatNote`, which has a `from_task` too), or the engine's word
+ * on a T3 Code thread, never one a turn began with. The same condition says whose words count in the
+ * turn (`turns/speaker.ts`).
  */
 export const givenLate = (late: string) => `(${late}.from_task IS NOT NULL
                OR ${late}.handed_to_json IS NOT NULL
+               OR (${late}.line_json IS NOT NULL
+                 AND json_extract(${late}.line_json, '$.kind') = 't3-thread')
                OR (${late}.answers_json IS NOT NULL AND ${late}.turn_id IS NULL))
              AND NOT EXISTS (SELECT 1 FROM turns AS own WHERE own.message_id = ${late}.id)`;
 

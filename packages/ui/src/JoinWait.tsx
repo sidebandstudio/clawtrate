@@ -2,7 +2,7 @@
 // lets it in with no other device, Cancel, and how a wait ended. The setup code's sheet, the steps
 // of an add over SSH, Connect again's cards and this Mac's own card draw these.
 import { joinCommand, type JoinWait } from "@clawtrate/core";
-import { useEffect, useRef, type Ref } from "react";
+import { useEffect, useLayoutEffect, useRef, type Ref } from "react";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
 import { JOIN_WORDS } from "./join-words.ts";
@@ -44,22 +44,28 @@ export function JoinWaiting({
   );
 }
 
-/** A second press meant for the button Cancel took the place of comes within this. */
+/** A press meant for what was there before comes within this. */
 const SETTLE_MS = 500;
+
+/** Whether what draws this has been there for half a second: until then a press isn't meant for it. */
+export function useSettled(): () => boolean {
+  const at = useRef(Infinity);
+  useLayoutEffect(() => {
+    at.current = performance.now();
+  }, []);
+  return () => performance.now() - at.current >= SETTLE_MS;
+}
 
 /** Cancel, which ignores a press in its first half second. */
 export function JoinCancel({ onCancel, size }: { onCancel: () => void; size?: "sm" | undefined }) {
-  const at = useRef(Infinity);
-  useEffect(() => {
-    at.current = performance.now();
-  }, []);
+  const settled = useSettled();
   return (
     <button
       type="button"
       className="button"
       data-size={size}
       onClick={() => {
-        if (performance.now() - at.current >= SETTLE_MS) onCancel();
+        if (settled()) onCancel();
       }}
     >
       {JOIN_WORDS.cancel}

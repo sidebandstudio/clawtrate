@@ -320,8 +320,9 @@ export type MachineTries = {
 };
 
 /**
- * The new client's state with the bots, tasks and their read its last client had, until its own
- * read lands. A chat it has read itself wins; one it is still loading shows the last one meanwhile.
+ * The new client's state with the bots, tasks, the devices waiting there and their read its last
+ * client had, until its own read lands. A chat it has read itself wins; one it is still loading
+ * shows the last one meanwhile.
  */
 export function withCarried(own: ClawtrateState, held: ClawtrateState): ClawtrateState {
   const transcripts = { ...held.transcripts };
@@ -330,6 +331,7 @@ export function withCarried(own: ClawtrateState, held: ClawtrateState): Clawtrat
       transcripts[taskId] = transcript;
   return {
     ...own,
+    ...(held.joining && { joining: held.joining }),
     bots: held.bots,
     tasksByBot: held.tasksByBot,
     transcripts,
@@ -772,8 +774,16 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
                   ...(used.gaveUp === null ? {} : { gaveUp: used.gaveUp }),
                 },
               };
+    // One this app lets in by itself is never asked about.
+    const own = new Set(ownJoins(state.joining, used.phoneCodes, new Set()));
     return {
       ...state,
+      ...(own.size > 0 && {
+        joining: {
+          ...state.joining!,
+          requests: state.joining!.requests.filter((request) => !own.has(request)),
+        },
+      }),
       botHomes,
       botHomeId: used.id,
       connection: {

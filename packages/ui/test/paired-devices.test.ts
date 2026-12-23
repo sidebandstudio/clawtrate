@@ -212,14 +212,14 @@ describe("devices of the same name told apart", () => {
       second: "2-digit",
     });
 
-  it("by when each paired, to the minute when the minutes differ", () => {
+  it("by when each joined, to the minute when the minutes differ", () => {
     const details = pairedDetails([
       device("a-1111", "iPhone", at),
       device("b-2222", "iPhone", at + 3 * 86_400_000),
       device("c-3333", "iPad", at),
     ]);
-    expect(details.get("a-1111")).toBe(`Paired ${fullDate(at)}`);
-    expect(details.get("b-2222")).toBe(`Paired ${fullDate(at + 3 * 86_400_000)}`);
+    expect(details.get("a-1111")).toBe(`Joined ${fullDate(at)}`);
+    expect(details.get("b-2222")).toBe(`Joined ${fullDate(at + 3 * 86_400_000)}`);
     // A name of its own needs nothing.
     expect(details.has("c-3333")).toBe(false);
   });
@@ -231,8 +231,8 @@ describe("devices of the same name told apart", () => {
       device("a-1111", "iPhone", at),
       device("b-2222", "iPhone", later),
     ]);
-    expect(details.get("a-1111")).toBe(`Paired ${seconds(at)}`);
-    expect(details.get("b-2222")).toBe(`Paired ${seconds(later)}`);
+    expect(details.get("a-1111")).toBe(`Joined ${seconds(at)}`);
+    expect(details.get("b-2222")).toBe(`Joined ${seconds(later)}`);
     expect(details.get("a-1111")).not.toBe(details.get("b-2222"));
   });
 
@@ -241,8 +241,8 @@ describe("devices of the same name told apart", () => {
       device("device-a1f3", "iPhone", at),
       device("device-9c2e", "iPhone", at + 400),
     ]);
-    expect(details.get("device-a1f3")).toBe(`Paired ${seconds(at)} · ID ending a1f3`);
-    expect(details.get("device-9c2e")).toBe(`Paired ${seconds(at)} · ID ending 9c2e`);
+    expect(details.get("device-a1f3")).toBe(`Joined ${seconds(at)} · ID ending a1f3`);
+    expect(details.get("device-9c2e")).toBe(`Joined ${seconds(at)} · ID ending 9c2e`);
     for (const detail of details.values()) expect(detail).not.toContain("device-");
   });
 });

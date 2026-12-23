@@ -182,6 +182,7 @@ import { addLinkWords } from "./link-words.ts";
 import { chatLinkTarget, LINK_WORDS, type ChatDelivery } from "./chat-links.ts";
 import { dropQuotes } from "./quotes.ts";
 import { dragThread } from "./thread-links.ts";
+import { useJoinQuestion } from "./joining/JoinQuestion.tsx";
 import { needsYouRows } from "./needs-you/fold.ts";
 import { NeedsYou } from "./needs-you/NeedsYou.tsx";
 import type { NeedsYouRow } from "./needs-you/words.ts";
@@ -3002,13 +3003,15 @@ export const Rail = memo(function Rail({
     else openTask(bot.id, task.key);
     addWords(link.gateway, task.key, link.text);
   });
-  // The one thing that waits opens as a press on its row does. Of several, the list shows. With
+  // The one thing that waits opens as a press on its row does. Of several, the list shows, and also
+  // where a device waits to be let in: a link never goes past that question, nor opens it. With
   // another machine's row pressed just before, that one opens and this doesn't.
+  const { requests: joins } = useJoinQuestion();
   const [needsAsked, setNeedsAsked] = useState(false);
   const openWaiting = useEffectEvent(() => {
     const rows = needsYouRows(bots, tasksByBot);
-    const only = rows.length === 1 ? rows[0]! : null;
-    if (rows.length === 0 || visit || !onShowWaiting(only)) return;
+    const only = rows.length === 1 && joins.length === 0 ? rows[0]! : null;
+    if (rows.length + joins.length === 0 || visit || !onShowWaiting(only)) return;
     if (only) return openTask(only.botId, only.taskKey);
     setMenu(null);
     setQuery(null);

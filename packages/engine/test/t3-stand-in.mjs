@@ -112,7 +112,7 @@ function run() {
           pendingRequestCount: thread.waiting ? 1 : 0,
           archived: thread.archived === true,
           activeRunId: null,
-          latestRunId: null,
+          latestRunId: thread.latestRunId ?? null,
           updatedAt: thread.updatedAt,
         },
         messages: count === 0 ? [] : (thread.messages ?? []).slice(-count),
@@ -126,20 +126,32 @@ function run() {
         fail(`Thread ${thread.threadId} is archived and cannot receive messages.`);
       // T3 Code began to wait between the engine's look and this send.
       if (state.waitBeforeSend) thread.waiting = true;
-      (thread.messages ??= []).push({ role: "user", runId: null, text });
       if (thread.waiting) {
         thread.waiting = false;
+        (thread.messages ??= []).push({ role: "user", runId: thread.latestRunId ?? null, text });
+        thread.status = "running";
         save();
         return print({ threadId: thread.threadId, requestId: "request-1", delivery: "answered" });
       }
+      // It has a run for it from now on, the thread's latest: under way, or queued behind the work
+      // there. What waits isn't in the thread's messages yet. Once the run before it fails, is
+      // stopped or reaches its limit, T3 Code holds it back and shows that earlier run as the
+      // latest: a check says so by the thread's `status` and `latestRunId`.
+      const busy = ["preparing", "queued", "starting", "running"].includes(thread.status);
+      const delivery = state.delivery ?? (busy ? "queued" : "started");
+      thread.sends = (thread.sends ?? 0) + 1;
+      const runId = `run-${thread.sends}`;
+      thread.latestRunId = runId;
+      thread.status = delivery === "queued" ? "queued" : "running";
+      if (delivery !== "queued") (thread.messages ??= []).push({ role: "user", runId, text });
       save();
       return print({
         threadId: thread.threadId,
         link: link(thread),
-        messageId: "message-1",
-        runId: "run-1",
+        messageId: `message-${thread.sends}`,
+        runId,
         status: "queued",
-        delivery: state.delivery ?? "started",
+        delivery,
       });
     }
     case "start": {
@@ -151,6 +163,7 @@ function run() {
         projectId: project.id,
         title: text.split("\n")[0].slice(0, 80),
         status: "running",
+        latestRunId: "run-2",
         updatedAt: "2026-12-22T12:00:00.000Z",
         messages: [{ role: "user", runId: "run-2", text }],
       });

@@ -50,6 +50,8 @@ export type InterSessionMessage = {
   runId?: string;
   /** On the engine, the files that came with it. */
   files?: MessageFile[];
+  /** On the engine, its word on a T3 Code thread the bot wrote to or started: from T3 Code. */
+  t3Code?: true;
   /** Paths of fields cut to their bound. */
   cut?: string[];
 };
@@ -149,6 +151,11 @@ export type T3CodeState =
   | "queued"
   /** T3 Code took it as the answer it was waiting for. */
   | "answered"
+  /**
+   * It got there, and this is what T3 Code last said of the thread; `waiting` is for the person.
+   * `expired` is once the engine stopped asking after a day.
+   */
+  | NonNullable<NonNullable<Step["t3"]>["watch"]>
   /** T3 Code didn't take it, or it never went out: nothing was sent. */
   | "not-sent"
   /** The call is over, and whether T3 Code took it was never learned. */
@@ -163,7 +170,7 @@ export type T3CodeCard = {
   /** The sender's run. */
   runId: string;
   /** What the engine's record says of the call. */
-  call: Omit<NonNullable<Step["t3"]>, "outcome">;
+  call: Omit<NonNullable<Step["t3"]>, "outcome" | "watch">;
   /** Only the start of what was sent is in `call.sent`. */
   textCut?: true;
   state: T3CodeState;
@@ -502,13 +509,27 @@ function botMessageCard(
   };
 }
 
+/** What a newer engine may say of a thread that this build has no words for is left out. */
+const T3_WATCHES: ReadonlySet<unknown> = new Set([
+  "working",
+  "waiting",
+  "finished",
+  "failed",
+  "stopped",
+  "expired",
+]);
+
 /** The state of a call to T3 Code: the engine's word, and before it has one, the call's own. */
-function t3CodeState(step: Step, run: Run, outcome: NonNullable<Step["t3"]>["outcome"]) {
+function t3CodeState(
+  step: Step,
+  run: Run,
+  { outcome, watch }: Pick<NonNullable<Step["t3"]>, "outcome" | "watch">,
+) {
   switch (outcome) {
     case "sent":
     case "queued":
     case "answered":
-      return outcome;
+      return watch !== undefined && T3_WATCHES.has(watch) ? watch : outcome;
     case "refused":
     case "failed":
       return "not-sent";
@@ -520,7 +541,7 @@ function t3CodeState(step: Step, run: Run, outcome: NonNullable<Step["t3"]>["out
 function t3CodeCard(
   step: Step,
   run: Run,
-  { outcome, ...call }: NonNullable<Step["t3"]>,
+  { outcome, watch, ...call }: NonNullable<Step["t3"]>,
 ): T3CodeCard {
   return {
     id: `${run.id}:${step.id}`,
@@ -529,7 +550,7 @@ function t3CodeCard(
     runId: run.id,
     call,
     ...(step.cut?.includes("t3.sent") ? { textCut: true as const } : {}),
-    state: t3CodeState(step, run, outcome),
+    state: t3CodeState(step, run, { outcome, ...(watch && { watch }) }),
     requestedAt: step.startedAt,
     endedAt: step.endedAt,
     correction: step.correction,

@@ -10,6 +10,9 @@ import { CommandLine } from "./ConnectScreen.tsx";
 
 const THERE =
   "make a new key there, in Clawtrate or with clawtrate-engine pair --new-key in Terminal";
+const IN_TERMINAL = "make a new key with clawtrate-engine pair --new-key in Terminal";
+/** This Mac's own app stays connected: it knows its engine without the key. */
+const OTHERS = "Phones and other computers that check the old one must then be connected again.";
 
 export const KEY_WORDS = {
   here: { gone: KEY_GONE, unreadable: KEY_UNREADABLE },
@@ -18,6 +21,13 @@ export const KEY_WORDS = {
       `${name} lost the key your devices check. To add a device, ${THERE}. Devices that check the old one must then be connected again.`,
     unreadable: (name: string) =>
       `Clawtrate can't read the key your devices check on ${name}. Restart ${name} first. If that doesn't help, ${THERE}; every device then has to be added again.`,
+  },
+  /** This Mac's background engine: the app isn't its owner, so only Terminal makes its key again. */
+  background: {
+    gone: () =>
+      `This Mac lost the key your devices check. To add a device, ${IN_TERMINAL}. ${OTHERS}`,
+    unreadable: () =>
+      `Clawtrate can't read the key your devices check on this Mac. Restart this Mac first. If that doesn't help, ${IN_TERMINAL}. ${OTHERS}`,
   },
   make: "Make a new key",
   title: "Make a new key?",

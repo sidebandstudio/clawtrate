@@ -38,6 +38,7 @@ import {
   T3_KEYS,
   t3Chips,
   t3Note,
+  t3Word,
   questionNote,
   resolvedView,
   sendableDecisions,
@@ -577,11 +578,31 @@ describe("Messaged T3 Code cards from the engine's state", () => {
     for (const [name, word, note] of expected) {
       const calls = cards(name).selected.mcpCalls;
       expect(calls, name).toHaveLength(1);
-      expect(MESSAGED_STATES[T3_KEYS[calls[0]!.state]][1], name).toBe(word);
-      expect(t3Note(calls[0]!), name).toBe(note);
+      expect(t3Word(calls[0]!), name).toBe(word);
+      expect(t3Note(calls[0]!, "Otto"), name).toBe(note);
     }
     // Until the owner's yes there is no message to T3 Code, only the call that asks.
     expect(cards("t3-approval").selected.mcpCalls).toEqual([]);
+  });
+
+  it("#49: once it got there, the card says what T3 Code last said of the thread", () => {
+    const expected: Array<[CardSceneName, string, string]> = [
+      ["t3-working", "Working", "T3 Code is working on it. Otto hears when it's done."],
+      ["t3-waiting", "Waiting for you", "That thread is waiting for your answer in T3 Code."],
+      ["t3-finished", "Finished", "That thread is done."],
+      ["t3-run-failed", "Failed", "T3 Code got it, and its run in that thread failed."],
+      ["t3-run-stopped", "Stopped", "T3 Code got it, and its run in that thread was stopped."],
+      [
+        "t3-expired",
+        "Sent",
+        "Clawtrate stopped checking on this after a day. See how it went in T3 Code.",
+      ],
+    ];
+    for (const [name, word, note] of expected) {
+      const [card] = cards(name).selected.mcpCalls;
+      expect([t3Word(card!), t3Note(card!, "Otto")], name).toEqual([word, note]);
+      expect(sentVerb(T3_KEYS[card!.state]), name).toBe("sent");
+    }
   });
 
   it("#48: it says where it went: the thread or that it is new, a project's folder from home on, never its id, and the computer", () => {
