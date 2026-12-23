@@ -56,6 +56,13 @@ interface Card {
   /** Its line says that there is no answer. One that is posted from Clawtrate still takes it away. */
   over?: boolean;
 }
+/** A line that still has to say that there is no answer, or to go. */
+interface Untold {
+  thread: string;
+  message: string;
+  at: number;
+  remove?: true;
+}
 interface Offer {
   linkId: string;
   thread: string;
@@ -326,13 +333,36 @@ export class Mentions {
     this.#kept.delete(lineKey(linkId, thread));
     await this.#remove(line);
   }
-  async #remove(line: { thread: string; message: string | null }): Promise<void> {
-    if (line.message)
-      await this.#call({ call: "remove", channel: line.thread, message: line.message });
+  async #remove({ thread, message }: { thread: string; message: string | null }): Promise<void> {
+    if (message !== null) await this.#lastly({ thread, message, remove: true });
   }
   async #noAnswer({ thread, message }: { thread: string; message: string | null }): Promise<void> {
-    if (message !== null)
-      await this.#call({ call: "edit", channel: thread, message, content: LINES.noAnswer() });
+    if (message !== null) await this.#lastly({ thread, message });
+  }
+  /** The last that is done to a line. */
+  async #lastly({ thread, message, remove }: Omit<Untold, "at">): Promise<void> {
+    const key = `untold:${message}`;
+    const before = this.#kept.get<Untold>(key);
+    const at = { channel: thread, message };
+    const answer = await this.#call(
+      remove ? { call: "remove", ...at } : { call: "edit", ...at, content: LINES.noAnswer() },
+    );
+    if (answer.ok || (answer.ok === false && answer.why !== "slow-down")) {
+      if (before) this.#kept.delete(key);
+      return;
+    }
+    // Nobody took it, or nobody knows, so without another try the line would stay as it is. Each
+    // wait is as long as all before it.
+    const now = this.#now();
+    const since = before?.at ?? now;
+    if (!before || (remove && !before.remove))
+      this.#kept.put(key, {
+        thread,
+        message,
+        at: since,
+        ...(remove && { remove }),
+      } satisfies Untold);
+    this.#room.plan(now + Math.max(MINUTE, now - since));
   }
 
   // --- Out -------------------------------------------------------------------------------------
@@ -492,12 +522,13 @@ export class Mentions {
 
   /** Says that there is no answer, unless one comes at once. */
   #later(linkId: string, thread: string, rest = REST_MS): void {
-    this.#room.plan(this.#now() + rest);
+    const due = this.#now() + rest;
+    this.#room.plan(due);
     // A short rest is waited out here. The room's own alarm sees to a longer one.
     if (rest > REST_MS) return;
     this.#room.host.background(
       wait(rest).then(() =>
-        this.#room.turn(lane(linkId, thread), () => this.#lastWords(linkId, thread)),
+        this.#room.turn(lane(linkId, thread), () => this.#lastWords(linkId, thread, due)),
       ),
     );
   }
@@ -517,23 +548,30 @@ export class Mentions {
     for (const [key, { linkId, at }] of this.#kept.list<Offer>("offer:"))
       if (!links.some((link) => link.linkId === linkId) || at + KEEP_MS <= now)
         this.#kept.delete(key);
-    await Promise.all([...lanes].map(([name, work]) => this.#room.turn(name, work)));
+    const untold = this.#kept.list<Untold>("untold:");
+    await Promise.all([
+      ...[...lanes].map(([name, work]) => this.#room.turn(name, work)),
+      ...untold.map(([key, one]) =>
+        one.at + KEEP_MS <= now ? this.#kept.delete(key) : this.#lastly(one),
+      ),
+    ]);
   }
 
-  async #lastWords(linkId: string, thread: string): Promise<void> {
-    const now = this.#now();
+  /** `due`: a wait until then is over. By the clock its timer may end a little early. */
+  async #lastWords(linkId: string, thread: string, due = 0): Promise<void> {
+    const now = Math.max(this.#now(), due);
     const linked = this.#room.links().some((link) => link.linkId === linkId);
     let next = Infinity;
     const last: (() => Promise<void>)[] = [];
     for (const [key, card] of this.#kept.list<Card>("card:")) {
       if (card.linkId !== linkId || card.thread !== thread) continue;
       const end = card.at + KEEP_MS;
-      const due = Math.min(card.settled ?? Infinity, (card.seen ?? Infinity) + COPY_MS);
+      const until = Math.min(card.settled ?? Infinity, (card.seen ?? Infinity) + COPY_MS);
       const ended = !linked || end <= now;
-      if (!card.over && (ended || due <= now)) last.push(() => this.#noAnswer(card));
+      if (!card.over && (ended || until <= now)) last.push(() => this.#noAnswer(card));
       if (ended) this.#kept.delete(key);
       else if (card.over) next = Math.min(next, end);
-      else if (due > now) next = Math.min(next, end, due);
+      else if (until > now) next = Math.min(next, end, until);
       else {
         this.#kept.put(key, { ...card, over: true } satisfies Card);
         next = Math.min(next, end);
