@@ -1,9 +1,11 @@
 // This device's credentials go to the system's secure storage through Electron's
-// safeStorage (docs/decisions.md, "This device's credentials in secure storage"). On macOS it keeps one
+// safeStorage (docs/decisions.md, "Pairing and tasks across an update" and "Paired computers in
+// Windows secure storage"). On macOS it keeps one
 // encryption key in the login Keychain, under the app's name and readable
 // without a prompt only by this app's signature, and returns ciphertext the
 // host stores in its data folder. On Windows it keeps that key in the app's data
-// folder, sealed by DPAPI for the signed-in account. It ships with Electron, so no native module
+// folder (`Local State`), sealed by DPAPI for the signed-in account, so any program running as
+// that account can open it. It ships with Electron, so no native module
 // is added, and nothing passes a secret through a command line, as the
 // `security` tool would. The async calls are the ones Electron 45 keeps.
 //
