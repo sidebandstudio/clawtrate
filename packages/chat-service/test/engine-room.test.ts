@@ -49,7 +49,7 @@ function createRoom(entries: [string, unknown][], port: Partial<InstallationPort
     const closed: number[] = [];
     const made: RoomSocket = {
       state,
-      send: (text) => void frames.push(JSON.parse(text)),
+      send: (text) => void frames.push(JSON.parse(String(text))),
       close: (code) => {
         closed.push(code);
         const at = sockets.indexOf(made);
