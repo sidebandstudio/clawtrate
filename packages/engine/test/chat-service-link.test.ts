@@ -139,6 +139,27 @@ it("#4187: a later mention made while the engine was away is said too", async ()
   );
 });
 
+it("#4187: the first place stays the one to confirm, even if the service names another after it", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const { request } = await start(engine);
+  await engine.call("finish", { request, code: "good" });
+  const at = Date.now() - 60_000;
+  service.mention(request, CHANNEL, at);
+  const first = { step: "confirm", placeId: "C1", chosenAt: at };
+  await soon(() => expect(engine.links()?.linking).toMatchObject(first));
+  const other = { t: "place", request, name: "", place: { ...CHANNEL, placeId: "C2" } };
+  service.frame({ ...other, at: at + 1_000 });
+  service.frame({ ...other, at: at + 2_000, later: true });
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ laterIgnored: true }));
+  expect(engine.links()?.linking).toMatchObject(first);
+  await expect(
+    engine.call("confirm", { request, placeId: "C2", botId: "maple", replaces: null }),
+  ).rejects.toThrow("can't be finished");
+  await engine.call("confirm", { request, placeId: "C1", botId: "maple", replaces: null });
+  await soon(() => expect(engine.links()?.links).toMatchObject([{ placeId: "C1" }]));
+});
+
 it("#4187: a link in the same place is replaced only when the person saw it there", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);
