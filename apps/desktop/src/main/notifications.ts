@@ -254,6 +254,9 @@ export function parseNotifyTask(raw: unknown): NotifyTask | null {
     : { gatewayId: gateway, taskKey: key, sessionId: session };
 }
 
+const sameClock = (a: ClockTime, b: ClockTime) => a.hour === b.hour && a.minute === b.minute;
+const sameQuiet = (a: QuietHours, b: QuietHours) =>
+  a.on === b.on && sameClock(a.from, b.from) && sameClock(a.to, b.to);
 const sameTask = (a: NotifyTask, b: NotifyTask) =>
   a.gatewayId === b.gatewayId && a.taskKey === b.taskKey && a.sessionId === b.sessionId;
 
@@ -780,23 +783,35 @@ export function startNotifications(options: {
     loadedNow();
   };
   const deadline = options.setTimer(() => load(null), MAX_NOTIFICATION_READ_MS);
-  // The read's end, however late: the switches it found are taken then. A switch change waits for
-  // it, so a press never writes over saved choices it hasn't read; after a failed read it is refused.
-  let unread = false;
-  const read = options.file.read().then(
-    (text) => {
-      if (!loaded) {
-        load(text);
-        return;
-      }
-      takeSettings(readNotificationFile(text));
-      options.changed(snapshot());
-    },
-    () => {
-      unread = true;
-      load(null);
-    },
-  );
+  // The file is unread until a read of it succeeds: while the launch read is under way, after
+  // it fails, and after one past its limit. A read that ends, however late, while it is unread
+  // is taken then and shown. Only one read is under way at a time: a press after a failed read
+  // starts the next (`change`), and one past its limit is waited on again, not read anew.
+  let unread = true;
+  let reading: Promise<void> | null = null;
+  // The reads that changed quiet hours after the window could show the defaults. The window sends
+  // quiet hours whole, so a press made before such a read would put back the times it showed.
+  let quietRead = 0;
+  const readFile = () =>
+    (reading ??= options.file.read().then(
+      (text) => {
+        reading = null;
+        unread = false;
+        if (!loaded) {
+          load(text);
+          return;
+        }
+        const shown = quiet;
+        takeSettings(readNotificationFile(text));
+        if (!sameQuiet(shown, quiet)) quietRead += 1;
+        options.changed(snapshot());
+      },
+      () => {
+        reading = null;
+        load(null);
+      },
+    ));
+  void readFile();
 
   if (mac) {
     options.system.delivered?.().then(keepDelivered, () => {});
@@ -804,17 +819,32 @@ export function startNotifications(options: {
     if (opened) chooseOnceRead(opened);
   }
 
-  // The change under way; the next one starts after it. The first waits for the read.
-  let switching: Promise<unknown> = read;
+  // The change under way; the next one starts after it.
+  let switching: Promise<unknown> = Promise.resolve();
+  // Presses by count. Those up to `refused` came while a read ran past its limit: refused at once.
+  let presses = 0;
+  let refused = 0;
   /**
    * One change of the settings, each from the one before it: two quick presses keep both, and
    * their writes never share the file aside. Kept in the file first, then taken; a write that
-   * fails changes nothing, and doesn't stop the next. `next` gives null for no change.
+   * fails changes nothing, and doesn't stop the next. `next` gives null for no change. While the
+   * file is unread, a press waits up to `MAX_NOTIFICATION_READ_MS` for a read of it, and is
+   * refused when that read fails or runs past it; past it, so are the presses waiting behind it.
    */
   const change = (
     next: (now: NotificationSettings) => NotificationSettings | null,
   ): Promise<NotificationsSnapshot> => {
+    const press = (presses += 1);
     const done = switching.then(async () => {
+      if (unread && press > refused) {
+        let timer: unknown;
+        const late = new Promise<void>(
+          (past) => (timer = options.setTimer(past, MAX_NOTIFICATION_READ_MS)),
+        );
+        await Promise.race([readFile(), late]);
+        options.clearTimer(timer);
+        if (unread && reading) refused = presses;
+      }
       if (unread)
         throw new Error("The notification settings saved on this device couldn't be read.");
       const settings = next({ enabled, off, quiet, tasks });
@@ -871,7 +901,12 @@ export function startNotifications(options: {
     async setQuiet(raw: unknown): Promise<NotificationsSnapshot> {
       const next = parseQuietHours(raw);
       if (next === null) throw new Error("invalid quiet hours");
-      return change((now) => ({ ...now, quiet: next }));
+      const seen = quietRead;
+      return change((now) => {
+        if (quietRead !== seen)
+          throw new Error("Your saved quiet hours just loaded. Check them and try again.");
+        return { ...now, quiet: next };
+      });
     },
     /**
      * A task's own setting (F-367): taken only for a task the engine lists now, read on the
