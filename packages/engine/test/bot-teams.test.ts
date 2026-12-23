@@ -17,7 +17,7 @@ import {
   BOT_TEAM_NAME_REFUSED,
   BOT_TEAM_NAME_TAKEN,
   BOT_TEAM_NOT_KEPT,
-  BOT_TEAM_OPEN_REFUSED,
+  BOT_TEAM_ROUTE_REFUSED,
   BOT_TEAM_ROLE_REFUSED,
   BOT_TEAM_TOO_FEW,
   BOT_TEAM_TOO_MANY,
@@ -159,7 +159,7 @@ describe("a bot team", () => {
     ).toBe(BOT_TEAM_ROLE_REFUSED);
     expect(refused({ leadBotId: "otto" })).toBe(BOT_TEAM_LEAD_REFUSED);
     expect(refused({ leadBotId: undefined })).toBe(BOT_TEAM_LEAD_REFUSED);
-    expect(refused({ route: "open" })).toBe(BOT_TEAM_OPEN_REFUSED);
+    expect(refused({ route: "all" })).toBe(BOT_TEAM_ROUTE_REFUSED);
     expect(s.teams()).toEqual([]);
     expect(refused({ members: members(...all.slice(0, 6)) })).toBeNull();
     expect(refused({ name: "HOMES" })).toBe(BOT_TEAM_NAME_TAKEN);

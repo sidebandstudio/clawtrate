@@ -1282,9 +1282,18 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
 };
 
 /**
+ * In SQL, whether the message is the line that says its task's bot is given what was said in a bot
+ * team's open chat (`chat-note.ts`).
+ */
+export const isChatNote = (message: string) => `(${message}.role = 'system'
+             AND ${message}.from_task IS NOT NULL AND ${message}.line_json IS NOT NULL
+             AND json_extract(${message}.line_json, '$.kind') = 'team-chat-given')`;
+
+/**
  * What a turn is given late, as a condition on the message `late`: a reply that came back, a
- * person's message handed straight to another bot, or an answer an archive set aside, never one a
- * turn began with. The same condition says whose words count in the turn (`turns/speaker.ts`).
+ * person's message handed straight to another bot, an answer an archive set aside, or what was
+ * said in a bot team's open chat (`isChatNote`, which has a `from_task` too), never one a turn
+ * began with. The same condition says whose words count in the turn (`turns/speaker.ts`).
  */
 export const givenLate = (late: string) => `(${late}.from_task IS NOT NULL
                OR ${late}.handed_to_json IS NOT NULL

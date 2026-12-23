@@ -176,6 +176,14 @@ export interface Message {
         name: string;
         once: boolean;
       };
+  /**
+   * On the line in a task a bot team's open chat started (`fromTask`): its bot is given, with the
+   * message before the line, what was said in that chat. Its text says so in plain words. Separate
+   * from `line`, as `missedRun` is.
+   */
+  chatGiven?: ChatGiven;
+  /** On the line a Stop of a bot team's open chat leaves there: what it found of each bot. */
+  chatStopped?: ChatStopped;
   /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
   reactions: string[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
@@ -596,6 +604,17 @@ export const EXCHANGE_PAGE = 50;
  */
 export const EXCHANGE_PAGE_BYTES = 200_000;
 
+/** How much of a bot team's open chat a bot is given with a request made there. */
+export interface ChatGiven {
+  kind: "team-chat-given";
+  /** How many messages it is given, the newest. */
+  messages: number;
+  /** How many it isn't, for their size. */
+  left: number;
+  /** There are older ones still, not counted. */
+  more?: true;
+}
+
 /** Where a message stands in the exchange: when it was sent, then the order they were made in. */
 export interface ExchangePlace {
   at: number;
@@ -636,6 +655,104 @@ export interface Exchange {
    * turn started a task, which isn't in the exchange. It is still in the other bot's tasks.
    */
   older?: true;
+}
+
+/** What asked a bot from a bot team's chat: a run of its lead's, or a person's "@" there. */
+export interface BotTeamAskedBy {
+  at: number;
+  /** The lead's run that asked; null for a person's message. */
+  turnId: string | null;
+  /** The person's message in the chat (`Message.handedTo`); null for the lead's. */
+  messageId: string | null;
+}
+
+/**
+ * One thing another bot said or asked for the chat: its answer to a request made there, whole from
+ * the task it was written in, or an approval or a question of its run.
+ */
+export type BotTeamEntry = ExchangePlace & {
+  id: string;
+  botId: string;
+  /** The task the request started, as the chat's own message of the answer has in `fromTask`. */
+  taskId: string;
+  asked: BotTeamAskedBy;
+} & (
+    | {
+        kind: "answer";
+        text: string;
+        files: TaskFile[];
+        cut?: true;
+        /**
+         * It came after the chat had gone on without it: from a run tried again, or once the call
+         * that waited for it had stopped waiting. `asked` says for which request.
+         */
+        late?: true;
+      }
+    | { kind: "request"; request: AgentRequest }
+  );
+
+/** What `botTeam.entries` answers: a page, oldest first, the newest page first. */
+export interface BotTeamEntries {
+  entries: BotTeamEntry[];
+  /** Where the page before this one ends (`before`); null when there is none. */
+  earlier: ExchangePlace | null;
+}
+
+/**
+ * Where a bot asked from the chat stands: its run waits for a place (`queued`), is at work, waits
+ * for a person's answer (`waiting`), answered, ended with no words, failed (also one that ran too
+ * long), or was stopped, one taken back before it began too; `gone` once its task is.
+ */
+export type BotTeamAskedState =
+  | "queued"
+  | "working"
+  | "waiting"
+  | "answered"
+  | "no-reply"
+  | "failed"
+  | "stopped"
+  | "gone";
+
+/** A bot asked from a bot team's chat. */
+export interface BotTeamAsked {
+  taskId: string;
+  botId: string;
+  asked: BotTeamAskedBy;
+  state: BotTeamAskedState;
+  /** How many things its run did so far, its thinking left out. */
+  actions: number;
+  /** The run, or the latest that tries it again; null when it was taken back or is gone. */
+  run: Turn | null;
+}
+
+/** What `botTeam.asked` answers: the newest `BOT_TEAM_ASKED_MAX` requests, oldest first. */
+export interface BotTeamAskedList {
+  /** The way of talking the chat began with. */
+  route: BotTeamRoute;
+  asked: BotTeamAsked[];
+  /** There are older ones. */
+  more?: true;
+}
+
+export const BOT_TEAM_ASKED_MAX = 100;
+
+/**
+ * What a Stop of an open chat found (`botTeam.stop`), on the line it leaves there: each run it
+ * stopped, and each bot that had answered already what was asked in the same round. How a stopped
+ * run then ended is its own (`BotTeamAsked`, and the lead's in the chat).
+ */
+export interface ChatStopped {
+  kind: "team-chat-stopped";
+  runs: {
+    botId: string;
+    taskId: string;
+    turnId: string;
+    /**
+     * `working` it was stopped; `waiting` so too, and the approval it waited for is closed; `queued`
+     * it was taken back before it began; `answered` it was done.
+     */
+    was: "working" | "waiting" | "queued" | "answered";
+  }[];
 }
 
 /** A file in a task: what a message shows of it. Its bytes are read with `task.file`. */
@@ -2921,8 +3038,8 @@ export const BOT_TEAM_GOAL_MAX_CHARS = 300;
 export const BOT_TEAM_ROLE_MAX_CHARS = 128;
 
 /**
- * How a bot team talks: `lead`, through its lead, or `open`, where every bot is given what is said
- * in the team's chat. The engine refuses `open` for now.
+ * How a bot team talks: `lead`, through its lead, or `open`, where a bot asked from the team's chat
+ * is given what was said there. An engine takes `open` when its welcome says so (`botTeams.open`).
  */
 export type BotTeamRoute = "lead" | "open";
 
@@ -3550,7 +3667,7 @@ export type ServerFrame =
        * asks (`follow`). An app lists its Bot teams page only after this. What else a team can do is
        * told inside: `proposals`, that a bot can propose one, and `botTeam.create` and
        * `botTeam.update` take the `proposal` they were reviewed from and write its receipt or refuse
-       * whole; `open: true` will be for Team chat.
+       * whole; `open`, that a team can talk in the open (`BotTeamRoute`).
        */
       botTeams?: { proposals?: true; open?: true };
       /** This connection may ask for `skills.inventory`. */
