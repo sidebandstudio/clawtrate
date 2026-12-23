@@ -8,7 +8,7 @@ import { BOT_FILE_MAX_BYTES, hasForbiddenControlCharacter, type Payload } from "
 import type { EngineRecord } from "../record.ts";
 import type { Caller } from "../devices/devices.ts";
 import type { FileStore } from "../tools/files.ts";
-import { BotError, isNewPlainName, walk } from "../bots/files.ts";
+import { BotError, inTurns, isNewPlainName, walk } from "../bots/files.ts";
 import { SKILL_MAX_BYTES } from "../bots/index.ts";
 import { isSkillName } from "../bots/skills.ts";
 import { isOther, readSkillFiles } from "../bots/skill-files.ts";
@@ -40,12 +40,37 @@ export const LIBRARY_BOT_ELSEWHERE =
   "A shared skill can't reach a bot that works on another computer yet.";
 export const libraryNoOwnSkill = (name: string): string =>
   `That bot has no skill named ${name} in its skills folder.`;
+export const libraryOwnSkill = (bots: readonly string[], name: string): string => {
+  const several = bots.length > 1;
+  const names = several ? `${bots.slice(0, -1).join(", ")} and ${bots.at(-1)}` : bots[0]!;
+  return `${names} already ${several ? "have their" : "has its"} own skill named ${name}. A bot can have only one skill of that name.`;
+};
 const NO_SUCH_BOT = "No such bot.";
 const BAD_REQUEST = "Bad request.";
 const MAIN = "SKILL.md";
 
-type Answer = { value: unknown } | { refused: string };
+type Answer = { value: unknown } | { refused: string; kind?: "own-skill"; botIds?: string[] };
 type LibraryCall = (payload: Payload, signal?: AbortSignal, caller?: Caller) => Answer;
+type LibraryLook = (payload: Payload) => Promise<Answer>;
+
+/** Refused for bots with a skill of their own by the name: a bot has one of each. */
+class OwnSkillRefusal extends LibraryRefusal {
+  readonly botIds: string[];
+  constructor(sentence: string, botIds: string[]) {
+    super(sentence);
+    this.botIds = botIds;
+  }
+}
+
+/** How a shared skill stands with a bot it is on for, or whose folder still holds a copy. */
+export interface SkillStanding {
+  botId: string;
+  on: boolean;
+  /** Its folder was given the current version: until then the bot has it from its next run. */
+  current: boolean;
+  /** It changed its copy, which it keeps: null when that isn't known. */
+  changed: boolean | null;
+}
 
 /** A file to keep: its path in the skill, its bytes and whether it runs. */
 interface GivenFile {
@@ -128,7 +153,8 @@ const renamed = (written: string, name: string): string =>
   written.replace(/^(---\r?\n(?:(?!---)[^\n]*\n)*?)name:[^\r\n]*/, `$1name: ${name}`);
 
 export interface Library {
-  readers: Record<string, LibraryCall>;
+  readers: Record<"library.skill" | "library.history", LibraryCall> &
+    Record<"library.skills" | "library.own", LibraryLook>;
   callers: Record<string, LibraryCall>;
   /** Runs the one rule for old text now, and removes the bytes no version holds. */
   clean(): void;
@@ -166,6 +192,20 @@ export function createLibrary(options: {
     if (bot.worksOn !== null) throw new LibraryRefusal(LIBRARY_BOT_ELSEWHERE);
     return botId;
   };
+  /** The bots an answer names: ready and on this computer, or the one asked about. */
+  const botsHere = (botId?: string): string[] =>
+    record
+      .view((state) => state.bots())
+      .filter((bot) => bot.status === "ready" && bot.worksOn === null)
+      .map((bot) => bot.id)
+      .filter((id) => botId === undefined || id === botId);
+  /** Refuses a skill for the bots that have one of their own by its name, and names them. */
+  const refuseOwn = (botIds: readonly string[], name: string) => {
+    const having = botIds.filter((botId) => copies.hasOwn(botId, name));
+    if (having.length === 0) return;
+    const names = having.map((botId) => record.view((state) => state.bot(botId))!.name);
+    throw new OwnSkillRefusal(libraryOwnSkill(names, name), having);
+  };
   /** The bytes kept, then `commit` with their rows; the bytes a refused commit held go at once. */
   const keep = <T>(given: readonly GivenFile[], commit: (files: LibraryFile[]) => T): T => {
     const held: string[] = [];
@@ -201,14 +241,30 @@ export function createLibrary(options: {
       throw error;
     }
   };
+  const refusalOf = (error: unknown): Answer => {
+    if (error instanceof OwnSkillRefusal) {
+      return { refused: error.message, kind: "own-skill", botIds: error.botIds };
+    }
+    if (error instanceof LibraryRefusal) return { refused: error.message };
+    throw error;
+  };
   const answer =
     (fn: (payload: Payload, caller: Caller | undefined) => unknown): LibraryCall =>
     (payload, _signal, caller) => {
       try {
         return { value: fn(payload, caller) };
       } catch (error) {
-        if (error instanceof LibraryRefusal) return { refused: error.message };
-        throw error;
+        return refusalOf(error);
+      }
+    };
+  /** A read that looks in the bots' folders: one skill a step, so other work goes on between two. */
+  const looking =
+    (fn: (payload: Payload) => Generator<void, unknown>): LibraryLook =>
+    async (payload) => {
+      try {
+        return { value: await inTurns(fn(payload)) };
+      } catch (error) {
+        return refusalOf(error);
       }
     };
   /** The new `SKILL.md` in place of the old one, the other files as they were. */
@@ -240,30 +296,60 @@ export function createLibrary(options: {
       copies.close();
     },
     readers: {
-      // The skills, by name, with their files and the bots each is on; `deleted` lists the deleted.
-      "library.skills": answer((payload) => {
+      // The skills, by name, with their files and how each stands with each bot; `deleted` lists the
+      // deleted, with the bots each was on for.
+      "library.skills": looking(function* (payload) {
         const deleted = payload.deleted === true;
-        return {
-          skills: rows.list(deleted).map((skill) => {
-            const files = skill.files as LibraryFile[];
-            const main = mainText(files);
-            return {
-              ...skill,
-              files: files.map(({ path, size, executable }) => ({ path, size, executable })),
-              description: main === null ? "" : splitSkill(main).description,
-            };
-          }),
-        };
+        const bots = botsHere();
+        const [listed, switched] = [rows.list(deleted), rows.switchedOn()];
+        const room = copies.lookRoom();
+        const skills = [];
+        for (const { files, ...skill } of listed) {
+          const main = mainText(files);
+          const on = bots.filter((botId) => switched.get(skill.id)?.includes(botId));
+          const standing: SkillStanding[] = [];
+          for (const botId of deleted ? [] : bots) {
+            // Asked in the step that looks in the folder: the bot's run may start between two.
+            const copy = rows.copy(skill.id, botId);
+            const none = copy.has === null && copy.placing === null;
+            if (!copy.on && none) continue;
+            const changed = none ? false : copies.isChanged(botId, copy, room);
+            const current = copy.has?.id === copy.now.id;
+            standing.push({ botId, on: copy.on, current, changed });
+            yield;
+          }
+          skills.push({
+            ...skill,
+            files: files.map(({ path, size, executable }) => ({ path, size, executable })),
+            on: deleted ? [] : on,
+            ...(deleted ? { wasOn: on } : { bots: standing }),
+            description: main === null ? "" : splitSkill(main).description,
+          });
+          yield;
+        }
+        return { skills };
+      }),
+      // Each bot's own skills, or one bot's: none that is a copy of a shared one.
+      "library.own": looking(function* (payload) {
+        const botId = payload.botId === undefined ? undefined : text(payload, "botId");
+        const bots = botsHere(botId);
+        if (botId !== undefined && bots.length === 0) throw new LibraryRefusal(NO_SUCH_BOT);
+        const room = copies.lookRoom();
+        const skills = [];
+        for (const each of bots) skills.push(...(yield* copies.own(each, room)));
+        return { skills };
       }),
       // One skill as a version holds it, its current one unless named: `text` is its `SKILL.md`.
       "library.skill": answer((payload) => {
         const versionId = payload.versionId === undefined ? undefined : text(payload, "versionId");
         const skill = rows.skill(text(payload, "skillId"), versionId);
         const files = skill.files as LibraryFile[];
+        const on = rows.switchedOn().get(String(skill.id));
         return {
           ...skill,
           files: files.map(({ path, size, executable }) => ({ path, size, executable })),
           text: mainText(files),
+          on: skill.deleted ? [] : botsHere().filter((botId) => on?.includes(botId)),
         };
       }),
       // Every change and switch of a skill, newest first, with who and when.
@@ -272,7 +358,8 @@ export function createLibrary(options: {
     callers: {
       /**
        * Shares a skill and switches it on for `botIds`: one written here (`description`, `text`), or
-       * the bot `botId`'s own `skills/<name>/`, every file, which stays on for it too.
+       * the bot `botId`'s own `skills/<name>/`, every file, which stays on for it too. Refused when one
+       * of the others has its own skill of that name.
        */
       "library.share": answer((payload, caller) => {
         const name = skillName(payload);
@@ -293,6 +380,10 @@ export function createLibrary(options: {
           const body = text(payload, "text");
           given = [writtenFile(joinSkill("", name, { description, body }))];
         }
+        refuseOwn(
+          on.filter((botId) => botId !== fromBotId),
+          name,
+        );
         return keep(given, (files) =>
           rows.share({
             name,
@@ -346,6 +437,7 @@ export function createLibrary(options: {
         if (typeof payload.on !== "boolean") throw new LibraryRefusal(BAD_REQUEST);
         // Off is for any bot the record has; on only for one that runs here.
         const botId = payload.on ? hereBot(payload.botId) : text(payload, "botId");
+        if (payload.on) refuseOwn([botId], rows.current(skillId).name);
         rows.switchBot(skillId, botId, payload.on, caller?.from, now());
         return {};
       }),

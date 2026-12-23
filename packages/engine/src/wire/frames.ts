@@ -3119,7 +3119,13 @@ export type ConnectionRefusal =
   | "already-connected"
   // Consent came back with no permission a bot could use. Both keep an older client's sentence.
   | "nothing-granted";
-export type RefusalKind = "active-run" | "undo-blocked" | "undo-unfinished" | ConnectionRefusal;
+export type RefusalKind =
+  | "active-run"
+  | "undo-blocked"
+  | "undo-unfinished"
+  // A bot has its own skill of a shared one's name, and can have only one.
+  | "own-skill"
+  | ConnectionRefusal;
 export function isConnectionRefusal(kind: unknown): kind is ConnectionRefusal {
   return (
     kind === "group-unavailable" ||
@@ -3196,6 +3202,8 @@ export type ServerFrame =
       handTo?: { files?: true };
       /** This connection may ask for `skills.inventory`. */
       skillInventory?: true;
+      /** This connection may read the skills bots share (`library.*`), and change them with `manage`. */
+      library?: true;
       /** A paired manager can approve and revoke this Mac's computer use. */
       macComputer?: true;
       /** The Mac accepts grants but has no remote screen or input. */
@@ -3263,8 +3271,19 @@ export type ServerFrame =
    */
   | { t: "result"; id: string; ok: false; reason: string; taskId?: string; kind?: RefusalKind }
   | { t: "answer"; id: string; ok: true; value: unknown }
-  /** `connectionId`: with `already-connected`, the id of the account row already kept. */
-  | { t: "answer"; id: string; ok: false; reason: string; kind?: string; connectionId?: string }
+  /**
+   * `connectionId`: with `already-connected`, the id of the account row already kept. `botIds`: with
+   * `own-skill`, the bots that have one.
+   */
+  | {
+      t: "answer";
+      id: string;
+      ok: false;
+      reason: string;
+      kind?: string;
+      connectionId?: string;
+      botIds?: string[];
+    }
   | ({ t: "shell" } & Shell)
   | { t: "task.events"; taskId: string; events: StoredEvent[] }
   | {
