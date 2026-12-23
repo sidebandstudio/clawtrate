@@ -12109,11 +12109,11 @@ describe("the iOS app", () => {
           most: 12 * sent.length,
           perFlow,
           shown,
+          // Own answer in parts too: folded, at the largest size, it takes more than half of what
+          // shows, and by where the drags leave it no one layout has it whole.
           done: (at) => {
-            const area = shown(at);
-            rows.add(at, area);
-            const own = at.get("question-own")?.[0];
-            return !!own && own.y1 >= area.top - 1 && own.y2 <= area.bottom + 1;
+            rows.add(at, shown(at));
+            return rows.ownAnswer;
           },
         });
         if (!end) throw new Error(`${name}: Own answer out of reach after ${rows.letters}`);
